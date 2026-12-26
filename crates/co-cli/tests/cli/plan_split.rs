@@ -215,3 +215,25 @@ fn a_new_row_that_waits_for_an_open_one_is_asked_what_it_needs_from_it() {
             .contains("What does it need from it")
     );
 }
+
+/// Breaks: let a new row's text name an open row that it comes after and its `after` cell leave it out, unasked; or ask it of
+/// a row whose cell names it, or of a word that is no open row.
+#[test]
+fn a_new_row_that_says_it_comes_after_an_open_one_is_asked_for_its_after_cell() {
+    let split = Split::new();
+    let says = MENU.replace(
+        "its part",
+        "its part, once Core has merged and after Christmas",
+    );
+    let asks = "The text of `Menu` says that it comes after `Core`, which is open";
+    let more = plan(&[&ROWS[..], &[&says]].concat());
+    let why = split.plan(&more, None).expect("a refusal");
+    assert_eq!(why.matches("says that it comes after").count(), 1, "{why}");
+    assert!(why.contains(asks), "{why}");
+    let cell = more.replace(
+        "Christmas | free (developer) |  |",
+        "Christmas | free (developer) | Core |",
+    );
+    let why = split.plan(&cell, None).expect("a refusal");
+    assert!(!why.contains("says that it comes after"), "{why}");
+}

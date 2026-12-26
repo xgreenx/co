@@ -479,7 +479,8 @@ impl TellsCompares for Long {
     }
 }
 
-/// Break: count no bytes, and long patches fill the memory of a program that runs for days.
+/// Breaks: count no bytes, and long patches fill the memory of a program that runs for days; or let go of a pair while there
+/// is room for all, and each look reads every one of them again.
 #[test]
 fn the_kept_compares_hold_so_many_bytes_at_most() {
     let github = FakeGitHub::cloned(Path::new("."));
@@ -487,9 +488,18 @@ fn the_kept_compares_hold_so_many_bytes_at_most() {
     let ids: Vec<Sha> = ["a", "b", "c", "d"]
         .map(|one| commit_id(&one.repeat(40)))
         .to_vec();
-    for (bytes, asked) in [(KEPT_PATCHES / 8, 2), (KEPT_PATCHES * 2 / 3, 4)] {
+    let long = KEPT_PATCHES * 2 / 3;
+    for (bytes, most, asked) in [
+        (KEPT_PATCHES / 8, None, 2),
+        (long, None, 4),
+        (long, Some(2 * long), 2),
+    ] {
         let long = Arc::new(Long(bytes, AtomicUsize::new(0)));
         let known = Known::new(cache.path()).compared_by(long.clone());
+        let known = match most {
+            Some(most) => known.holding(most),
+            None => known,
+        };
         let mut carry = Carry::new(&github, known, Carry::monotonic());
         for _ in 0..2 {
             for [base, head] in [[&ids[0], &ids[1]], [&ids[2], &ids[3]]] {
@@ -508,7 +518,7 @@ fn the_kept_compares_hold_so_many_bytes_at_most() {
         assert_eq!(
             long.1.load(Ordering::Relaxed),
             asked,
-            "{bytes} bytes a compare"
+            "{bytes} bytes a compare, {most:?} at most"
         );
     }
 }

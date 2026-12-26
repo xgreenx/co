@@ -60,10 +60,8 @@ use co_github::{
 };
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
-use co_sys::{
-    Bytes,
-    FileLock,
-};
+use co_sys::FileLock;
+use co_watch::diskspace::Room;
 use serde::{
     Deserialize,
     Serialize,
@@ -110,6 +108,7 @@ use stopped::{
 pub use stopped::{
     Failed,
     FailedRoute,
+    Serving,
     Step,
     TakeSettingsRoute,
     Tell,
@@ -155,8 +154,6 @@ const SETTINGS: &str = "build/company.toml";
 const LOCK: &str = ".co-update.lock";
 /// The command by which a binary reads the acts in a folder.
 const CHECK: [&str; 2] = ["settings", "acts"];
-/// 43 GB: under it the current binary keeps serving.
-const MIN_FREE: u64 = 43 * Bytes::GB;
 /// How long a git read may take.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.
@@ -276,7 +273,7 @@ impl CliCommand for UpdateArgs {
             env: ctx.company.env(),
             tell: &tell,
             page: &tell,
-            min_free: MIN_FREE,
+            min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -620,6 +617,10 @@ impl Update<'_> {
             self.restart(&bin, &tree, out, err);
         }
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
+        // One of launchd's that did not restart keeps its marker, and was told of.
+        if !bin.join(Job::Daemon.marker()).exists() {
+            self.left(&binary, out, err);
+        }
         drop(lock);
         answered
     }

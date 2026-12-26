@@ -38,6 +38,7 @@ use co_core::{
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_store::hooks::HookFolder;
+use co_usage::tokens::PriceList;
 use co_web::{
     WebPage,
     sample,
@@ -328,6 +329,14 @@ impl Found {
         else {
             return;
         };
+        let unknown = company
+            .models()
+            .into_iter()
+            .filter(|(_, model)| !PriceList::lists(model));
+        // A new model may serve before co knows its price: it is told, and holds no settings back.
+        self.told.extend(unknown.map(|(key, model)| {
+            format!("{what}: `{key}` of `models` under `[claude]` is {model}, a model whose price co does not know")
+        }));
         // Settings that do not load are told where the lines are asked.
         if let Ok(config) = Config::load(build) {
             self.hold(

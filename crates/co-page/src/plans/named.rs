@@ -35,7 +35,8 @@ pub(crate) fn named<'p>(cell: &str, plan: impl Fn(&TaskId) -> &'p [Row]) -> Vec<
     let mut end = |task: &Option<TaskId>, clause: &mut Vec<&str>| {
         let words = std::mem::take(clause);
         if let Some(task) = task {
-            found.extend(clause_rows(task, &words, plan(task)));
+            let rows = plan(task);
+            found.extend(Planned { task, rows }.of_clause(&words));
         }
     };
     for word in cell.split_whitespace() {
@@ -66,30 +67,38 @@ pub(crate) fn named<'p>(cell: &str, plan: impl Fn(&TaskId) -> &'p [Row]) -> Vec<
     once
 }
 
-/// The rows one clause names among `rows`, those of `task`'s plan.
-fn clause_rows(task: &TaskId, words: &[&str], rows: &[Row]) -> Vec<Named> {
-    let ids: Vec<&str> = rows.iter().map(Row::id).collect();
-    let place = |word: &str| ids.iter().position(|id| *id == word);
-    let name = |id: &str| Named {
-        task: task.clone(),
-        id: id.to_owned(),
-        found: place(id).is_some(),
-    };
-    match words {
-        [only] if place(only).is_some() || like_an_id(only) => vec![name(only)],
-        [first, TO, last] if like_an_id(first) && like_an_id(last) => {
-            match (place(first), place(last)) {
-                (Some(first), Some(last)) if first <= last => {
-                    ids[first..=last].iter().map(|id| name(id)).collect()
+/// The rows of a task's plan, which a wish names.
+struct Planned<'p> {
+    task: &'p TaskId,
+    rows: &'p [Row],
+}
+
+impl Planned<'_> {
+    /// Those that `words`, one clause, name.
+    fn of_clause(&self, words: &[&str]) -> Vec<Named> {
+        let ids: Vec<&str> = self.rows.iter().map(Row::id).collect();
+        let place = |word: &str| ids.iter().position(|id| *id == word);
+        let name = |id: &str| Named {
+            task: self.task.clone(),
+            id: id.to_owned(),
+            found: place(id).is_some(),
+        };
+        match words {
+            [only] if place(only).is_some() || like_an_id(only) => vec![name(only)],
+            [first, TO, last] if like_an_id(first) && like_an_id(last) => {
+                match (place(first), place(last)) {
+                    (Some(first), Some(last)) if first <= last => {
+                        ids[first..=last].iter().map(|id| name(id)).collect()
+                    }
+                    _ => vec![name(first), name(last)],
                 }
-                _ => vec![name(first), name(last)],
             }
+            _ => words
+                .iter()
+                .filter(|word| place(word).is_some())
+                .map(|word| name(word))
+                .collect(),
         }
-        _ => words
-            .iter()
-            .filter(|word| place(word).is_some())
-            .map(|word| name(word))
-            .collect(),
     }
 }
 

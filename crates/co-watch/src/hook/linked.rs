@@ -90,7 +90,14 @@ impl Linked {
     }
 }
 
-/// The words of a notice that name when what it tells of came; none for a time GitHub gave none of.
-pub(crate) fn since(at: Option<At>) -> String {
-    at.map(|at| format!(" since {at}")).unwrap_or_default()
+/// A moment in words.
+pub(crate) trait Since {
+    /// The words of a notice that name when what it tells of came; none for a time GitHub gave none of.
+    fn since(self) -> String;
+}
+
+impl Since for Option<At> {
+    fn since(self) -> String {
+        self.map(|at| format!(" since {at}")).unwrap_or_default()
+    }
 }

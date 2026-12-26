@@ -256,7 +256,7 @@ impl Joined {
             }
             if !within(*at)
                 && let Some(expanded) = code.sources.iter().find_map(|source| {
-                    innermost(source, *at, |item| item.symbol.ends_with('!'))
+                    source.innermost(*at, |item| item.symbol.ends_with('!'))
                 })
             {
                 self.name(&holder.at, expanded.symbol.clone(), true);
@@ -298,16 +298,18 @@ impl From<&Defined> for Holder {
     }
 }
 
-/// The smallest item of `source` that `fits` and holds the place `at`.
-fn innermost<'s>(
-    source: &'s Source,
-    at: lists::At<'_>,
-    fits: impl Fn(&Defined) -> bool,
-) -> Option<&'s Defined> {
-    let around = source.defined.iter().filter(|item| {
-        item.at.file == at.file && item.lines.contains(&at.line) && fits(item)
-    });
-    around.min_by_key(|item| item.lines.end() - item.lines.start())
+impl Source {
+    /// The smallest item that `fits` and holds the place `at`.
+    fn innermost(
+        &self,
+        at: lists::At<'_>,
+        fits: impl Fn(&Defined) -> bool,
+    ) -> Option<&Defined> {
+        let around = self.defined.iter().filter(|item| {
+            item.at.file == at.file && item.lines.contains(&at.line) && fits(item)
+        });
+        around.min_by_key(|item| item.lines.end() - item.lines.start())
+    }
 }
 
 /// A name as the compiler writes it.
@@ -880,7 +882,7 @@ impl Crates<'_> {
     fn of_macro(&self, body: &Body<'_>) -> Option<Holder> {
         let mut sources = self.sources.iter();
         let own = sources.find_map(|source| {
-            innermost(source, body.at, |item| item.symbol.ends_with('!'))
+            source.innermost(body.at, |item| item.symbol.ends_with('!'))
         })?;
         Some(own.into())
     }
@@ -902,7 +904,7 @@ impl Crates<'_> {
     /// The item that `body` of the crate `number` belongs to.
     fn holder(&mut self, number: usize, body: &Body<'_>) -> Option<Holder> {
         let source = self.sources.get(number)?;
-        if let Some(item) = innermost(source, body.at, |item| item.body) {
+        if let Some(item) = source.innermost(body.at, |item| item.body) {
             return Some(item.into());
         }
         let path: Vec<String> = match body.name.starts_with('<') {
@@ -916,7 +918,7 @@ impl Crates<'_> {
         };
         let Some((name, module)) = path.split_last() else {
             // What a type derives.
-            return innermost(source, body.at, |_| true).map(Holder::from);
+            return source.innermost(body.at, |_| true).map(Holder::from);
         };
         let own = self.items(number, module, slice::from_ref(name));
         let source = self.sources.get_mut(number)?;
@@ -957,7 +959,7 @@ impl Crates<'_> {
             self.known.take();
             return Some(holder);
         }
-        innermost(source, body.at, |_| true).map(Holder::from)
+        source.innermost(body.at, |_| true).map(Holder::from)
     }
 }
 

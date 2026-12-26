@@ -231,12 +231,19 @@ fn waits(told: Told) -> OnOwner {
     Page::open().waits_with(vec![button().into()], Some(told))
 }
 
-/// Item 1 as the page gets it once GitHub was read.
-fn read(route: &OwnerWaits) -> WaitingItem {
-    route.buttons.as_ref().expect("buttons").read_due();
-    let mut waits = route.serve(()).expect("an answer");
-    assert_eq!(waits.items.len(), 1, "{waits:?}");
-    waits.items.remove(0)
+/// The list of what waits, once GitHub was read.
+trait ReadsFirst {
+    /// Item 1 as the page gets it once GitHub was read.
+    fn read_first(&self) -> WaitingItem;
+}
+
+impl ReadsFirst for OwnerWaits {
+    fn read_first(&self) -> WaitingItem {
+        self.buttons.as_ref().expect("buttons").read_due();
+        let mut waits = self.serve(()).expect("an answer");
+        assert_eq!(waits.items.len(), 1, "{waits:?}");
+        waits.items.remove(0)
+    }
 }
 
 /// Where the button of the one item stands.
@@ -576,7 +583,7 @@ fn the_marks_the_page_gets_are_those_an_answer_and_a_press_need() {
         let item = route.room.read(|room| room.items().next());
         item.expect("the item").mark().expect("a mark")
     };
-    let first = read(&route);
+    let first = route.read_first();
     assert_eq!(first.mark, listed());
 
     let edited = AwaitedEdited {
@@ -592,7 +599,7 @@ fn the_marks_the_page_gets_are_those_an_answer_and_a_press_need() {
         .room
         .add(vec![Record::AwaitedEdited(edited)])
         .expect("the edit");
-    let anew = read(&route);
+    let anew = route.read_first();
     assert_ne!(anew.mark, first.mark);
     assert_eq!(anew.mark, listed());
     assert_eq!(

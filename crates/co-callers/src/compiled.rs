@@ -189,7 +189,7 @@ impl Build<'_> {
             // The outermost must compile. A later one that does not is told as missing.
             match self.compile(&folder, &mut done, &mut compiled, runner) {
                 Err(CompileError::Run(refused)) if !done.is_empty() => {
-                    compiled.unread.insert(folder, first_error(&refused));
+                    compiled.unread.insert(folder, refused.first_error());
                 }
                 other => other?,
             }
@@ -255,7 +255,7 @@ impl Build<'_> {
                 let said = workspace.check(&[], &env, runner)?;
                 compiled
                     .no_tests
-                    .insert(folder.to_owned(), first_error(&refused));
+                    .insert(folder.to_owned(), refused.first_error());
                 said
             }
         };
@@ -437,21 +437,28 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
     }
 }
 
-/// The first error that the compiler or cargo wrote, with its place in the code; else why there was no answer.
-fn first_error(refused: &RunError) -> String {
-    let RunError::Failed { stderr, .. } = refused else {
-        return refused.to_string();
-    };
-    let mut lines = stderr.lines().skip_while(|line| !line.starts_with("error"));
-    let Some(error) = lines.next() else {
-        return refused.to_string();
-    };
-    match lines
-        .next()
-        .and_then(|line| line.trim_start().strip_prefix("--> "))
-    {
-        Some(place) => format!("{error}, at {place}"),
-        None => error.to_owned(),
+/// What a refused run of the compiler or of cargo says of the code.
+trait FirstError {
+    /// The first error that it wrote, with its place in the code; else why there was no answer.
+    fn first_error(&self) -> String;
+}
+
+impl FirstError for RunError {
+    fn first_error(&self) -> String {
+        let RunError::Failed { stderr, .. } = self else {
+            return self.to_string();
+        };
+        let mut lines = stderr.lines().skip_while(|line| !line.starts_with("error"));
+        let Some(error) = lines.next() else {
+            return self.to_string();
+        };
+        match lines
+            .next()
+            .and_then(|line| line.trim_start().strip_prefix("--> "))
+        {
+            Some(place) => format!("{error}, at {place}"),
+            None => error.to_owned(),
+        }
     }
 }
 
