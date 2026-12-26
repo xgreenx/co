@@ -508,7 +508,7 @@ fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
             row: free[0].row.id().to_owned(),
             member: member.session.clone(),
         };
-        co.offered(to.into_iter().map(told).collect())?;
+        co.offered(&to.into_iter().map(told).collect::<Vec<_>>())?;
         Ok(())
     };
     let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {

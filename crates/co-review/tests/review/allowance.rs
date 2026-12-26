@@ -524,9 +524,9 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
         ["C"],
         "an offer that is not written yet counts as one that is"
     );
-    co.offered(vec![told(1)])?;
+    co.offered(&[told(1)])?;
     assert_eq!([beside(a)?, beside(b)?], ["C", "BC"]);
-    co.offered(vec![told(0)])?;
+    co.offered(&[told(0)])?;
     assert_eq!(beside(a)?, "BC", "the other heard of both together");
     let Took { joined, .. } = co.take(desk.id(), "A")?;
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();

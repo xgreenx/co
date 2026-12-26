@@ -87,15 +87,20 @@ impl Company<'_> {
     }
 
     /// Records that each member of `offers` hears of its row, all in one write, so none of them is named to it again today.
-    pub fn offered(&mut self, offers: Vec<Offered>) -> Result<(), CompanyError> {
+    /// A task that does not read refuses them all.
+    pub fn offered(&mut self, offers: &[Offered]) -> Result<(), CompanyError> {
         if offers.is_empty() {
             return Ok(());
         }
         let store = self.store;
         store.write(|write| {
             for Offered { task, row, member } in offers {
-                let named = PieceNamed { member, row, why: None };
-                self.append(write, &task, named.into(), None)?;
+                let named = PieceNamed {
+                    member: member.clone(),
+                    row: row.clone(),
+                    why: None,
+                };
+                self.append(write, task, named.into(), None)?;
             }
             Ok(())
         })

@@ -181,8 +181,13 @@ impl Offering for LiveOffers {
         let offers = offers.collect();
         let told = mem::take(&mut round.told);
         drop(round);
-        if let Err(error) = company.offered(told) {
-            tracing::warn!(%error, "co daemon: these offers are not recorded, so their members may hear of them again");
+        if company.offered(&told).is_err() {
+            // One task that does not read keeps the offers of no other from being recorded.
+            for one in told.chunks(1) {
+                if let Err(error) = company.offered(one) {
+                    tracing::warn!(%error, "co daemon: an offer is not recorded, so its member may hear of it again");
+                }
+            }
         }
         Ok(offers)
     }

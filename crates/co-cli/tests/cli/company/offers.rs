@@ -77,6 +77,28 @@ fn more_offers_of_one_pass_read_and_write_the_store_as_often() {
     assert_eq!(asked(&["C", "D", "E", "F"]), asked(&["C"]));
 }
 
+/// Break: record the offers of a pass together or not at all, and one task whose log takes no line has each offer made
+/// again at the next pass.
+#[test]
+fn an_offer_that_is_not_recorded_keeps_no_other_from_it() {
+    let case = Case::new();
+    case.daemon();
+    case.hire("dev-a", "developer");
+    let mut offers = case.offers();
+    let row = |id: &str| format!("{POINTED}| {id}. ring | free (developer) | `build/co/{id}.py` | 5 | open |\n");
+    case.plan(&row("C"));
+    let closed = case.folder.create("Bells", &session("local_manager")).id;
+    let closed = case.folder.root().join(closed);
+    fs::write(closed.join("plan.md"), row("D")).expect("its plan");
+    let log = closed.join("events.jsonl");
+    fs::set_permissions(&log, Permissions::from_mode(0o444)).expect("a log that takes no line");
+
+    assert_eq!(offers.next().len(), 2);
+    let named = "\"piece-named\"";
+    assert!(case.file("events.jsonl").contains(named));
+    assert!(!fs::read_to_string(&log).expect("the log").contains(named));
+}
+
 /// Breaks: tell the lead before the row's time, again at each pass, or without what a member said; offer the row again to
 /// one who heard, or not at all to one who came to rest since; tell of a row that somebody took; or count what was
 /// heard and said before the last take.
