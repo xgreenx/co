@@ -238,8 +238,8 @@ impl Handover<'_> {
         Path::new(SANDBOX).exists()
     }
 
-    /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables of the checkout that holds
-    /// `program`, for which they are.
+    /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables that it serves with: it
+    /// may refuse a key that those of `program`, for which the records are, already hold.
     pub fn left_by(&self, before: &Path, program: &Path, folder: &Path) -> Result<Left, Refusal> {
         let company = Company {
             home: self.home,
@@ -249,7 +249,7 @@ impl Handover<'_> {
         let in_before = |why: String| Refusal::new(format!("the version before, {}: {why}", before.display()));
         // The name that serves is a link, and the settings lie beside what it leads to.
         let serves = before.canonicalize().map_err(|e| in_before(e.to_string()))?;
-        let copy = Copy::lay(&company, &serves, &tables(program), folder)?;
+        let copy = Copy::lay(&company, &serves, &tables(before), folder)?;
         copy.turns(self.turns).map_err(|why| in_before(why.to_string()))?;
         let left = Left {
             copy,
