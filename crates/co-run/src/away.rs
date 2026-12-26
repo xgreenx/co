@@ -36,6 +36,7 @@ mod git;
 mod hosted;
 mod machine;
 mod macos;
+mod nextest;
 mod seen;
 mod sends;
 
@@ -56,6 +57,7 @@ pub use machine::{
     Reach,
 };
 use macos::MacCode;
+use nextest::Nextest;
 pub use seen::Look;
 use seen::{
     GitHub,
@@ -324,7 +326,13 @@ impl Away<'_> {
         Away::for_mac(&git, &goes, &what.command)?;
         let (commit, command) = match &what.in_turn {
             Some(turn) => (git.commit(&goes, &turn.tree)?, turn.command(command)),
-            None => (goes, command),
+            None => {
+                // What `command` has before the member's own words leads to their folder.
+                let mut command = command;
+                let own = command.split_off(command.len() - what.command.len());
+                command.extend(Nextest::instead(&git, &goes, &what.folder, own)?);
+                (goes, command)
+            }
         };
         Ok(Job {
             repo: repo.clone(),

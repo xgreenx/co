@@ -303,7 +303,7 @@ impl Bench {
         })
     }
 
-    fn job(&self, what: &What) -> Outcome<Job> {
+    pub(crate) fn job(&self, what: &What) -> Outcome<Job> {
         Ok(self.since(what, LATER)??)
     }
 
