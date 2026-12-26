@@ -1,3 +1,8 @@
+# After how many requests of others that a member judged its conversation ends and an empty one begins: `for`, a list of
+# members or `"all"`, those of `fresh_start` in `routing.toml` alone.
+# `after`, the number between two reviews.
+# `latest`, the number from which a review still under way holds nothing back.
+
 # After how many requests of others that a member judged its conversation ends and an empty one begins.
 for = ["dev-2"]
 after = 7
