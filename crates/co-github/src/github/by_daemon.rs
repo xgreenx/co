@@ -13,8 +13,9 @@ use serde_json::value::{RawValue, to_raw_value};
 use thiserror::Error;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
+use crate::github::answers::Answers;
 use crate::github::commit::Commit;
-use crate::github::error::GitHubError;
+use crate::github::error::{Cause, GitHubError};
 use crate::github::gh::Gh;
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull, Opened,
@@ -22,7 +23,7 @@ use crate::github::pull_request::{
 };
 use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
-use crate::github::{ByPr, GitHub, Result};
+use crate::github::{GitHub, Result};
 
 /// How long a command waits for the daemon's answer: it looks at the login's limit and at who may read the repository
 /// before the read, which takes several calls of GitHub.
@@ -57,12 +58,7 @@ pub enum Told {
         cap: usize,
     },
     /// The read failed.
-    Unread {
-        /// Why.
-        why: String,
-        /// Whether another try brings the same, as [`GitHubError::answered`] says.
-        answered: bool,
-    },
+    Unread(Cause),
     /// The member has no read left for now, and why.
     Spent(String),
 }
@@ -71,10 +67,7 @@ impl From<GitHubError> for Told {
     fn from(error: GitHubError) -> Told {
         match error {
             GitHubError::Capped { what, listed, cap } => Told::Capped { what, listed, cap },
-            error => Told::Unread {
-                why: error.to_string(),
-                answered: error.answered(),
-            },
+            error => Told::Unread(Cause::from(&error)),
         }
     }
 }
@@ -84,9 +77,9 @@ impl From<GitHubError> for Told {
 #[error("{0:?} is no name of a branch, a tag or a commit")]
 pub struct NoRefName(String);
 
-impl From<NoRefName> for String {
-    fn from(why: NoRefName) -> String {
-        why.to_string()
+impl From<NoRefName> for GitHubError {
+    fn from(why: NoRefName) -> GitHubError {
+        GitHubError::untold(why)
     }
 }
 
@@ -368,12 +361,71 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
     fn read<T: DeserializeOwned>(
         &self,
         read: impl Fn(&G) -> Result<T>,
-        ask: impl FnOnce() -> Result<Read, String>,
+        ask: impl FnOnce() -> Result<Read>,
     ) -> Result<T> {
         match read(&self.app) {
-            Err(GitHubError::OwnersLogin) => {}
-            read => return read,
+            Err(error) if error.closed() => self.owners(read, ask),
+            read => read,
         }
+    }
+
+    /// The same of many pull requests: the daemon is asked for those alone that the App may not read.
+    fn read_each<T: DeserializeOwned>(
+        &self,
+        prs: &[PullRequestRef],
+        read: impl Fn(&G, &[PullRequestRef]) -> Result<Answers<T>>,
+        ask: impl Fn(Vec<PullRequestRef>) -> Read,
+    ) -> Result<Answers<T>> {
+        let owners = |prs: &[PullRequestRef]| self.owners(|github| read(github, prs), || Ok(ask(prs.to_vec())));
+        Self::each(read(&self.app, prs), prs, owners)
+    }
+
+    /// What `read` reads as the App, or in this process on the owner's login: the daemon has no such read.
+    fn alone<T>(&self, read: impl Fn(&G) -> Result<T>) -> Result<T> {
+        match (read(&self.app), &self.open) {
+            (Err(error), Some(open)) if error.closed() => read(open),
+            (read, _) => read,
+        }
+    }
+
+    /// The same of many pull requests: those alone that the App may not read are read on the owner's login.
+    fn alone_each<T>(
+        &self,
+        prs: &[PullRequestRef],
+        read: impl Fn(&G, &[PullRequestRef]) -> Result<Answers<T>>,
+    ) -> Result<Answers<T>> {
+        let owners = |prs: &[PullRequestRef]| match &self.open {
+            Some(open) => read(open, prs),
+            None => Err(GitHubError::OwnersLogin),
+        };
+        Self::each(read(&self.app, prs), prs, owners)
+    }
+
+    /// `app`, the App's answer on `prs`, with what `owners` answers on those that take the owner's login.
+    fn each<T>(
+        app: Result<Answers<T>>,
+        prs: &[PullRequestRef],
+        owners: impl Fn(&[PullRequestRef]) -> Result<Answers<T>>,
+    ) -> Result<Answers<T>> {
+        let (mut told, mut unread) = match app {
+            Err(error) if error.closed() => return owners(prs),
+            app => app?.apart(),
+        };
+        let left = unread.take_closed();
+        if !left.is_empty() {
+            let (more, missing) = Answers::of(owners(&left), &left).apart();
+            told.extend(more);
+            unread.extend(missing);
+        }
+        Ok(Answers::new(told, unread))
+    }
+
+    /// What the daemon answers to `ask`, or `read` in this process where the owner's login is open to it.
+    fn owners<T: DeserializeOwned>(
+        &self,
+        read: impl Fn(&G) -> Result<T>,
+        ask: impl FnOnce() -> Result<Read>,
+    ) -> Result<T> {
         let why = match ask().and_then(|ask| self.told(&ask)) {
             Ok(told) => return told.read(),
             Err(why) => why,
@@ -383,22 +435,15 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
                 tracing::debug!(%why, "co: read in this process");
                 read(open)
             }
-            None => Err(GitHubError::Untold(why)),
-        }
-    }
-
-    /// What `read` reads as the App, or in this process on the owner's login: the daemon has no such read.
-    fn alone<T>(&self, read: impl Fn(&G) -> Result<T>) -> Result<T> {
-        match (read(&self.app), &self.open) {
-            (Err(GitHubError::OwnersLogin), Some(open)) => read(open),
-            (read, _) => read,
+            None => Err(why),
         }
     }
 
     /// The daemon's answer to `ask`, or why it gave none.
-    fn told(&self, ask: &Read) -> Result<Told, String> {
-        let daemon = self.daemon.as_ref().ok_or("there is no daemon to ask")?;
-        daemon::ask::<GitHubRoute>(daemon, ask, ANSWERS).map_err(|why| why.to_string())
+    fn told(&self, ask: &Read) -> Result<Told> {
+        let daemon = self.daemon.as_ref();
+        let daemon = daemon.ok_or_else(|| GitHubError::untold("there is no daemon to ask"))?;
+        daemon::ask::<GitHubRoute>(daemon, ask, ANSWERS).map_err(GitHubError::untold)
     }
 }
 
@@ -408,8 +453,12 @@ impl Told {
         match self {
             Told::Read(answer) => serde_json::from_str(answer.get()).map_err(GitHubError::untold),
             Told::Capped { what, listed, cap } => Err(GitHubError::Capped { what, listed, cap }),
-            Told::Unread { why, answered } => Err(GitHubError::Told { why, answered }),
-            Told::Spent(why) => Err(GitHubError::Told { why, answered: true }),
+            Told::Unread(cause) => Err(GitHubError::Told(cause)),
+            Told::Spent(why) => Err(GitHubError::Told(Cause {
+                why,
+                answered: true,
+                limited: false,
+            })),
         }
     }
 }
@@ -419,12 +468,13 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.read(
             |github| github.pull_request(pr, repo, cwd),
             || {
-                let text = pr.ok_or("name the pull request")?;
+                let text = pr.ok_or_else(|| GitHubError::untold("name the pull request"))?;
                 if let Ok(PullRequestRef { repo, number }) = text.parse() {
                     let named = Named::Number(number);
                     return Ok(Read::PullRequest { repo, named });
                 }
-                let repo = repo.ok_or("name the pull request's repository")?.clone();
+                let repo = repo.ok_or_else(|| GitHubError::untold("name the pull request's repository"))?;
+                let repo = repo.clone();
                 let named = match text.parse() {
                     Ok(number) => Named::Number(number),
                     Err(_) => Named::Branch(text.try_into()?),
@@ -439,8 +489,8 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.search(kind, owners, flags))
     }
 
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
-        self.alone(|github| github.activity(prs))
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {
+        self.alone_each(prs, |github, prs| github.activity(prs))
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
@@ -451,44 +501,43 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.head_record(pr))
     }
 
-    fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        self.read(|github| github.checks(prs), || Ok(Read::Checks { prs: prs.to_vec() }))
+    fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
+        self.read_each(prs, |github, prs| github.checks(prs), |prs| Read::Checks { prs })
     }
 
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
-        self.read(
-            |github| github.merge_states(prs),
-            || Ok(Read::MergeStates { prs: prs.to_vec() }),
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {
+        self.read_each(
+            prs,
+            |github, prs| github.merge_states(prs),
+            |prs| Read::MergeStates { prs },
         )
     }
 
-    fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
-        self.read(|github| github.heads(prs), || Ok(Read::Heads { prs: prs.to_vec() }))
+    fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>> {
+        self.read_each(prs, |github, prs| github.heads(prs), |prs| Read::Heads { prs })
     }
 
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
-        self.read(
-            |github| github.pr_states(prs),
-            || Ok(Read::PrStates { prs: prs.to_vec() }),
-        )
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>> {
+        self.read_each(prs, |github, prs| github.pr_states(prs), |prs| Read::PrStates { prs })
     }
 
-    fn tips(&self, prs: &[PullRequestRef]) -> Result<ByPr<Tips>> {
-        self.alone(|github| github.tips(prs))
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<Answers<Tips>> {
+        self.alone_each(prs, |github, prs| github.tips(prs))
     }
 
-    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>> {
-        self.alone(|github| github.changed_paths(prs))
+    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<Answers<Option<Vec<String>>>> {
+        self.alone_each(prs, |github, prs| github.changed_paths(prs))
     }
 
-    fn looks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Look>> {
-        self.read(|github| github.looks(prs), || Ok(Read::Looks { prs: prs.to_vec() }))
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
+        self.read_each(prs, |github, prs| github.looks(prs), |prs| Read::Looks { prs })
     }
 
-    fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
-        self.read(
-            |github| github.settlements(prs),
-            || Ok(Read::Settlements { prs: prs.to_vec() }),
+    fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>> {
+        self.read_each(
+            prs,
+            |github, prs| github.settlements(prs),
+            |prs| Read::Settlements { prs },
         )
     }
 

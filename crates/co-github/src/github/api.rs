@@ -6,6 +6,7 @@ use std::thread;
 use co_core::{PullRequestRef, Repo, ScopedAnswer, UrlPath};
 use serde::de::DeserializeOwned;
 
+use crate::github::answers::{Answers, Unread};
 use crate::github::asks::Asks;
 use crate::github::beside::Beside as _;
 use crate::github::connection::{Connections, Reply};
@@ -186,7 +187,8 @@ impl Api {
     /// The fragment `F` of each PR; none of a PR GitHub cannot resolve or refuses a part of. The App is asked first,
     /// each account in queries of its own, and the login `gh` holds for the rest: what [`Fragment::READER`] keeps from
     /// the App, the accounts it is not on, and each PR of which it does not see all.
-    pub(crate) fn pull_requests<F: Fragment>(&self, prs: &[PullRequestRef]) -> Result<ByPr<F>> {
+    pub(crate) fn pull_requests<F: Fragment>(&self, prs: &[PullRequestRef]) -> Result<Answers<F>> {
+        let mut failed: Vec<(&[PullRequestRef], GitHubError)> = Vec::new();
         let mut left = Vec::new();
         let mut accounts: BTreeMap<&str, Vec<PullRequestRef>> = BTreeMap::new();
         for pr in prs {
@@ -209,8 +211,12 @@ impl Api {
         let mut found = ByPr::new();
         for ((batch, _), read) in batches.iter().zip(self.batches::<F>(&batches)) {
             let read = match read {
+                Ok(read) => read,
                 Err(error) if error.hidden() || (self.reserve && error.limited()) => ByPr::new(),
-                read => read?,
+                Err(error) => {
+                    failed.push((*batch, error));
+                    continue;
+                }
             };
             let (whole, part): (Vec<_>, Vec<_>) = batch
                 .iter()
@@ -219,10 +225,24 @@ impl Api {
             found.extend(read.into_iter().filter(|(pr, _)| whole.contains(&pr)));
         }
         let batches: Vec<_> = left.chunks(F::BATCH).map(|batch| (batch, None)).collect();
-        for read in self.batches(&batches) {
-            found.extend(read?);
+        for ((batch, _), read) in batches.iter().zip(self.batches(&batches)) {
+            match read {
+                Ok(read) => found.extend(read),
+                Err(error) => failed.push((*batch, error)),
+            }
         }
-        Ok(found.into_iter().filter_map(|(pr, read)| Some((pr, read?))).collect())
+        // None was read: the first error says why, as it came.
+        if failed.iter().map(|(batch, _)| batch.len()).sum::<usize>() == prs.len()
+            && let Some((_, error)) = failed.drain(..).next()
+        {
+            return Err(error);
+        }
+        let mut unread = Unread::default();
+        for (batch, error) in failed {
+            unread.extend(Unread::all(batch, error));
+        }
+        let told = found.into_iter().filter_map(|(pr, read)| Some((pr, read?)));
+        Ok(Answers::new(told.collect(), unread))
     }
 
     /// The answer of [`Api::batch`] to each of `batches`, in their order, [`AT_ONCE`] of them asked together.
@@ -241,9 +261,8 @@ impl Api {
     }
 
     /// Each PR of `prs` as the `T` its fragment `F` reads as; none of a PR [`Api::pull_requests`] leaves out.
-    pub(crate) fn each<F: Fragment + Into<T>, T>(&self, prs: &[PullRequestRef]) -> Result<ByPr<T>> {
-        let read = self.pull_requests::<F>(prs)?.into_iter();
-        Ok(read.map(|(pr, raw)| (pr, raw.into())).collect())
+    pub(crate) fn each<F: Fragment + Into<T>, T>(&self, prs: &[PullRequestRef]) -> Result<Answers<T>> {
+        Ok(self.pull_requests::<F>(prs)?.map(|_, raw| Some(raw.into())))
     }
 
     /// The fragment `F` of each PR of `batch` in one query, one aliased `repository` per PR, asked as `app` or on the

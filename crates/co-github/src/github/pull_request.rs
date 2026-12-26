@@ -989,7 +989,9 @@ pub struct OpenPull {
     pub opened: At,
     /// Its head branch.
     pub branch: String,
-    /// Whether that branch is a fork's.
+    /// Its base branch.
+    pub base: String,
+    /// Whether its head branch is a fork's.
     pub fork: bool,
     /// How many lines it adds and removes.
     pub lines: u64,

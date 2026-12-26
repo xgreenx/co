@@ -23,7 +23,6 @@ use co_github::Commit;
 use co_messages::queue::QueueCheck;
 use co_store::order::Subtask;
 use co_store::store::Store;
-use co_sys::FileLock;
 use co_watch::train::{End, Opened};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -37,6 +36,7 @@ use super::main_git::MainGit;
 use super::pin::{FOLDER, LOCKED, PIN, Pin};
 use super::proofs::{CHECKOUT, Proofs, Tried};
 use super::trial::{Trial, Tries};
+use super::turn::Turn;
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command as CliCommand, Context};
@@ -378,12 +378,11 @@ impl Way<'_> {
     pub(crate) fn goes(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<Option<End>, Halt> {
         let folder = self.folder();
         let unwritten = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
-        fs::create_dir_all(&folder).map_err(unwritten)?;
-        let (lock, under_way) = (folder.join("lock"), folder.join(UNDER_WAY));
-        let Some(_held) = FileLock::try_open(&lock).map_err(unwritten)? else {
+        let Some(_turn) = Turn::of_a_way(&folder).map_err(unwritten)? else {
             return Ok(None);
         };
-        under_way
+        folder
+            .join(UNDER_WAY)
             .replace_with(args.to.to_string().as_bytes())
             .map_err(unwritten)?;
         let way = if args.to == To::Next {

@@ -10,7 +10,7 @@ use co_core::daemon::{Daemon, Route as _, Unanswered};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, ci_at, opened};
 use co_github::{
-    Activity, Association, CheckStands, Committed, Compare, DaemonReads, FileDiff, Gh, GitHub, GitHubError,
+    Activity, Association, Cause, CheckStands, Committed, Compare, DaemonReads, FileDiff, Gh, GitHub, GitHubError,
     GitHubReview, GitHubRoute, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged, Note,
     OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
     Settlement, Title, Told, Touched,
@@ -376,6 +376,40 @@ fn the_app_reads_what_it_sees_and_the_daemon_the_rest() {
     assert_eq!(gh.tokens(), ["reads-acme", "reads-acme"]);
 }
 
+/// Break: ask the daemon for all of them again, or leave out what it could not read, and why.
+#[test]
+fn of_many_requests_the_daemon_is_asked_for_those_the_app_may_not_read() {
+    let gh = ScriptedGh::new(&[Answer::ok(
+        r#"{"data": {"p0": {"pullRequest": {"state": "MERGED", "isDraft": false}}}}"#,
+    )]);
+    let theirs = |number| PullRequestRef {
+        repo: repo("other/r"),
+        number,
+    };
+    let (told, unread) = (theirs(1), theirs(2));
+    let mut held = FakeGitHub::new();
+    held.states.insert(told.to_string(), PrState::Open);
+    held.paused.insert("late".to_owned());
+    let reads = DaemonReads {
+        app: gh.gh().reading_with(Installed).app_alone(),
+        daemon: Some(Reads(held)),
+        open: None,
+    };
+    let late = PullRequestRef {
+        repo: repo("late/r"),
+        number: 3,
+    };
+    let answers = reads
+        .pr_states(&[pr(), told.clone(), unread.clone(), late.clone()])
+        .expect("answers");
+    let (states, missing) = answers.apart();
+    let states: Vec<_> = states.into_iter().collect();
+    assert_eq!(states, [(pr(), PrState::Merged), (told, PrState::Open)]);
+    assert!(missing.why(&unread).is_none(), "GitHub does not show it");
+    assert!(missing.why(&late).is_some_and(|why| why.limited()), "{missing:?}");
+    assert_eq!(gh.tokens(), ["reads-acme"]);
+}
+
 /// Break: take a used-up count for a daemon that doesn't answer.
 #[test]
 fn an_open_login_reads_on_but_for_a_member_without_reads() {
@@ -467,7 +501,7 @@ fn a_caller_names_neither_the_base_of_a_request_nor_a_head_it_left() {
     assert!(matches!(read(&opened(pr(), HEAD)), Told::Read(_)));
     let moved = read(&opened(pr(), OLDER));
     assert!(
-        matches!(&moved, Told::Unread { why, answered: true } if why.contains("moved from")),
+        matches!(&moved, Told::Unread(Cause { why, answered: true, .. }) if why.contains("moved from")),
         "{moved:?}"
     );
     let mut pull = opened(pr(), HEAD);

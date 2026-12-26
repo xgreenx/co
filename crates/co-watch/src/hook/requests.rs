@@ -128,10 +128,11 @@ impl<G: GitHub> Requests<G> {
             tracing::warn!(%task, "co watch.github: no open review task has a team lead to tell of a review request");
             return Ok(());
         };
-        let heads = self.github.heads(&unlinked).map_err(|e| {
+        let answers = self.github.heads(&unlinked).map_err(|e| {
             tracing::warn!(prs = unlinked.len(), error = %e, "co watch.github: unlinked PRs were not read");
             Untold
         })?;
+        let (heads, unread) = answers.apart();
         // A request GitHub gives no time for counts as older than any verdict.
         let reviewed = |pr: &PullRequestRef, sha: &Sha, asked: &Asked| {
             let mut verdicts = judged.iter().filter(|(judged, _, _)| judged == pr);
@@ -145,6 +146,11 @@ impl<G: GitHub> Requests<G> {
             if !log.opened(&opening)? {
                 log.once(&lead, &self.reviews.text(&opening, head), Wake::Now)?;
             }
+        }
+        if !unread.is_empty() {
+            // The event comes again for them, and the log knows those opened now.
+            tracing::warn!(%unread, "co watch.github: some unlinked PRs were not read");
+            return Err(Untold);
         }
         Ok(())
     }

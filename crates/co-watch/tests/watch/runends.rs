@@ -9,7 +9,7 @@ use co_core::At;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Part;
-use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, SlowServer, What};
+use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, SlowServer, USUAL_BACK, What};
 use co_watch::duty::{Duty as _, Passed};
 use co_watch::runends::RunEnds;
 use jiff::{SignedDuration, Timestamp};
@@ -326,16 +326,17 @@ fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
     }
 }
 
-/// Breaks: tell a run under ten minutes; take another command's time for its own; count a quiet run; or tell it at each
-/// pass.
+/// Breaks: tell a run under ten minutes; take another command's time for its own; count a quiet run; look back at every
+/// run that is kept; or tell it at each pass.
 #[test]
 fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
-    for (before, usual, quiet, minutes, told) in [
-        (5, 4, false, 12, true),
-        (5, 4, false, 11, false),
-        (5, 1, false, 9, false),
-        (5, 4, true, 60, false),
-        (4, 4, false, 60, false),
+    for (before, usual, quiet, minutes, since, told) in [
+        (5, 4, false, 12, 0, true),
+        (5, 4, false, 11, 0, false),
+        (5, 1, false, 9, 0, false),
+        (5, 4, true, 60, 0, false),
+        (4, 4, false, 60, 0, false),
+        (5, 4, false, 60, USUAL_BACK, false),
     ] {
         let case = Case::new();
         let went = |place: &Place, minutes: i64| {
@@ -360,6 +361,10 @@ fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
             });
             case.runs.leaves(place);
         }
+        if since > 0 {
+            // The queue gives the number after the one in this file.
+            fs::write(case.folder.path().join("order"), since.to_string()).expect("the last number");
+        }
         let run = case.add(ADA);
         write(&went(&run, minutes));
         let texts: Vec<String> = case.told().into_iter().map(|(_, text)| text).collect();
@@ -367,7 +372,8 @@ fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
             "**Run {} is slow:** it has gone for {minutes} minutes, and the same command usually takes {usual} minutes here.",
             run.id()
         );
-        let of = format!("{before} of {usual} minutes before, quiet {quiet}, {minutes} minutes: {texts:?}");
+        let of =
+            format!("{before} of {usual} minutes {since} runs before, quiet {quiet}, {minutes} minutes: {texts:?}");
         assert_eq!(texts.iter().any(|text| text.starts_with(&slow)), told, "{of}");
         assert_eq!(texts.len(), usize::from(told), "{of}");
         assert_eq!(case.told(), [], "{of}");

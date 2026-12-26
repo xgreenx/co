@@ -58,6 +58,7 @@ pub mod proofs;
 mod stopped;
 mod swapped;
 pub mod trial;
+pub mod turn;
 pub mod version;
 pub mod waited;
 pub(crate) mod web;

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use co_core::company::BOARD_FIXTURES;
 use co_core::{At, PrState, PullRequestRef};
-use co_github::{Activity, ByPr, GitHubError, MergeState};
+use co_github::{Activity, Answers, ByPr, GitHubError, MergeState};
 use co_store::roster::Roster;
 use co_store::task::{Listing, NoCarry, Said, Task, Who};
 use indexmap::IndexMap;
@@ -136,11 +136,13 @@ impl<'t> Company<'t> {
             .collect()
     }
 
-    /// Its open PRs with their approvals in that wait on their team lead, but for those `waiting` on a person.
+    /// Its open PRs with their approvals in that wait on their team lead, but for those `waiting` on a person; one whose
+    /// account has its limit used up goes to `unread`.
     pub(crate) fn unmerged(
         &self,
         reads: &Reads<'_>,
         waiting: &BTreeSet<&PullRequestRef>,
+        unread: &mut BTreeSet<PullRequestRef>,
     ) -> Result<Vec<Approved>, NeedsError> {
         let roster = Roster::of(reads.store)?;
         // A PR of an account the board does not search is asked for by its link.
@@ -150,7 +152,8 @@ impl<'t> Company<'t> {
             .filter(|done| !waiting.contains(&done.pr) && !parked(&done.pr) && self.age(&done.since) >= LEAD)
             .collect();
         let listed: Vec<PullRequestRef> = unmerged.iter().map(|done| done.pr.clone()).collect();
-        let open = reads.github.pr_states(&listed)?;
+        let (open, untold) = Answers::past_limit(reads.github.pr_states(&listed), &listed)?.apart();
+        unread.extend(untold.prs().cloned());
         unmerged.retain(|done| open.get(&done.pr) == Some(&PrState::Open));
         Ok(unmerged)
     }
@@ -204,18 +207,25 @@ pub(crate) struct AtMerge {
 
 impl AtMerge {
     /// What a person merges now, by rank: those of it that `owner_merges` gives to the owner and the `approved` ones,
-    /// each with what `states` says still blocks it, and the PRs stacked on them right after each.
+    /// each with what `states` says still blocks it, and the PRs stacked on them right after each. One of an
+    /// account whose limit is used up goes to `unread`, where GitHub does not tell whose merge it is.
     pub(crate) fn merge(
         mut self,
         approved: &Prs,
         states: &ByPr<MergeState>,
         owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
+        unread: &mut BTreeSet<PullRequestRef>,
     ) -> Result<Prs, NeedsError> {
         let stacked = |pr: &PullRequestRef| states.get(pr).and_then(|state| state.stacked_on.as_ref());
         let mut gated = Vec::new();
         for one in self.prs.iter().filter(|(pr, _)| stacked(pr).is_none()) {
-            if owner_merges(&one.0, &self.said.remove(&one.0).unwrap_or_default())? {
-                gated.push(one);
+            match owner_merges(&one.0, &self.said.remove(&one.0).unwrap_or_default()) {
+                Ok(true) => gated.push(one),
+                Ok(false) => {}
+                Err(error) if error.limited() => {
+                    unread.insert(one.0.clone());
+                }
+                Err(error) => return Err(error.into()),
             }
         }
         let mut merge: Prs = gated

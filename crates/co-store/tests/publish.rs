@@ -20,7 +20,8 @@ use co_fixtures::tasks::session;
 use co_store::board::Table;
 use co_store::origin::{Origin, OriginError};
 use co_store::publish::{
-    AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall, TOGETHER, UNPUBLISHED, Woke,
+    AT_ONCE, AppLogin, LoginError, Logs, Pause, PublishError, Publisher, Push, Spawn, Stall, TOGETHER, UNPUBLISHED,
+    Woke,
 };
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry};
@@ -865,11 +866,14 @@ fn a_write_starts_a_publisher_only_while_none_is_at_work() {
 fn the_table_names_co_publish_and_its_log_once_commits_wait_too_long() {
     let main = Main::open();
     Main::write(&main.store(), "{}");
-    let log = main.home.join(LOG);
+    let logs = Logs {
+        daemon: main.home.join("daemon.log"),
+        commands: main.home.join("commands.log"),
+    };
     let table = |later: Duration| {
         let now = Timestamp::now() + later;
         let store = main.store().with_clock(StoppedAt(now));
-        let table = Table::of(&store, &log, &BTreeMap::new());
+        let table = Table::of(&store, &logs, &BTreeMap::new());
         table.expect("the table").to_string()
     };
 
@@ -877,8 +881,5 @@ fn the_table_names_co_publish_and_its_log_once_commits_wait_too_long() {
     let table = table(2 * UNPUBLISHED);
     let last = table.lines().last().expect("a line");
     assert!(last.contains(" unpublished since "), "{table}");
-    assert!(
-        last.ends_with(&format!("; `co publish` logs why in {}", log.display())),
-        "{table}"
-    );
+    assert!(last.ends_with(&format!("; `co publish` logs why in {logs}")), "{table}");
 }

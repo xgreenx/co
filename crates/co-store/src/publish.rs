@@ -14,7 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use co_core::company::OWNER;
-use co_core::{Done, Env, IfThere as _, OneLine as _, Routing, RunError};
+use co_core::daemon::StoreId;
+use co_core::{Done, Env, Home, IfThere as _, OneLine as _, Routing, RunError};
 use co_github::{Ancestry, Holds};
 use co_sys::{FileLock, NewSession};
 use jiff::Timestamp;
@@ -39,8 +40,8 @@ pub const RETRY: Duration = Duration::from_secs(30);
 pub const LATE: Duration = Duration::from_secs(600);
 /// The command a [`Spawn`] starts.
 pub const COMMAND: &str = "publish";
-/// The publisher's log, in the co daemon's folder of the store.
-pub const LOG: &str = "publish.log";
+/// The publisher's log.
+const LOG: &str = "publish.log";
 /// How a push names origin's branch holding commits this clone does not: `!<tab><from>:refs/heads/tasks<tab>[rejected]
 /// (…)`. `[remote rejected]` is the server's own refusal, which may pass.
 const REJECTED: &str = "[rejected]";
@@ -721,6 +722,32 @@ impl<'s> Publisher<'s> {
 impl Ancestry for Publisher<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
         self.git(args)
+    }
+}
+
+/// The logs of a store's publishers. The daemon keeps its own, in its own folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Logs {
+    /// Of those that the daemon started.
+    pub daemon: PathBuf,
+    /// Of those that members' commands started.
+    pub commands: PathBuf,
+}
+
+impl Logs {
+    /// Those of the store `id` under `home`.
+    pub fn of(home: &Home, id: &StoreId) -> Logs {
+        Logs {
+            daemon: home.state_dir(id).join(LOG),
+            commands: home.members_dir(id).join(LOG),
+        }
+    }
+}
+
+/// Where to look for why a push failed.
+impl fmt::Display for Logs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} or {}", self.daemon.display(), self.commands.display())
     }
 }
 

@@ -35,13 +35,14 @@ pub use github::actions::{
 pub use github::acts::{Asset, Placed, Publication, Release, Waiting};
 pub use github::again::AskAgain;
 pub use github::ancestry::{Ancestry, Fork, Holds};
+pub use github::answers::{Answers, Unread};
 pub use github::beside::Beside;
 pub use github::by_daemon::{DaemonReads, GitHubRoute, Named, NoRefName, Read, RefName, Told};
 pub use github::checkout::{FetchesMain, Git, GitReads};
 pub use github::commit::{Commit, CommitError};
 pub use github::connection::{ConnectionError, Connections, Reach};
 pub use github::counts::{Counted, Counts, Limit, Limits, Part, Payer, Route, Times};
-pub use github::error::GitHubError;
+pub use github::error::{Cause, GitHubError};
 pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};
 pub use github::gh::{COMPARE_FILES, Gh, PR_FILES};
 pub use github::login::Login;
