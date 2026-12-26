@@ -238,6 +238,8 @@ pub enum StopKind {
     Run,
     /// Whoever merges reads it.
     ToRead,
+    /// Whoever merges reads which checks failed or still run.
+    Checks,
 }
 
 impl StopKind {
@@ -252,7 +254,10 @@ impl StopKind {
     /// Whether it keeps `co pr merge` from merging until it is lifted: a merger lifts what is to be read by reading it,
     /// and what is only told lifts nothing.
     fn stands(&self) -> bool {
-        !matches!(self, StopKind::Review | StopKind::Run | StopKind::ToRead)
+        !matches!(
+            self,
+            StopKind::Review | StopKind::Run | StopKind::ToRead | StopKind::Checks
+        )
     }
 }
 
@@ -286,7 +291,9 @@ impl Stop {
         if let Some(stop) = stops.iter().find(|stop| stop.kind.stands()) {
             return Some(Refusal::new(stop.why.clone()));
         }
-        let to_read = stops.iter().filter(|stop| stop.kind == StopKind::ToRead);
+        let to_read = stops
+            .iter()
+            .filter(|stop| matches!(stop.kind, StopKind::ToRead | StopKind::Checks));
         let why: Vec<&str> = to_read.map(|stop| stop.why.as_str()).collect();
         (!why.is_empty()).then(|| {
             Refusal::new(format!(
@@ -467,13 +474,16 @@ impl State {
         let points = (!points.is_empty()).then(|| format!("open points of the repo's people:\n{}", points.trim_end()));
         let objections = self.objections(seen);
         let objections = objections.map(|reviewers| format!("still asking for changes: {reviewers}"));
+        [points, objections].into_iter().flatten()
+    }
+
+    /// What its checks still owe, but for what came before the look they `read`.
+    fn unread_checks(&self, read: Option<At>) -> Option<String> {
         // Any look read a check GitHub gives no time for.
-        let checks = self.owed_checks().filter(|_| match self.standing.ci.last_owed {
-            Some(owed) => !seen(owed),
+        self.owed_checks().filter(|_| match self.standing.ci.last_owed {
+            Some(owed) => read.is_none_or(|read| owed >= read),
             None => read.is_none(),
-        });
-        let owed = [points, objections, checks];
-        owed.into_iter().flatten()
+        })
     }
 
     /// What the checks still owe: the failed ones by name, those billing kept from starting aside, that they failed
@@ -948,8 +958,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .unread(request.look(state.at))
                 .map(|why| Stop::new(StopKind::ToRead, why)),
         );
-        // Read last and only where nothing else stops it, since an unread head is read from GitHub.
-        if let (true, Some((task_id, _))) = (stops.is_empty(), &state.reviews)
+        let checks = state.unread_checks(request.look(state.at));
+        stops.extend(checks.map(|why| Stop::new(StopKind::Checks, why)));
+        // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub: a merge by
+        // itself passes over checks that no rule requires.
+        let may_pass = stops.iter().all(|stop| stop.kind == StopKind::Checks);
+        if let (true, Some((task_id, _))) = (may_pass, &state.reviews)
             && let Some(why) = self.unjudged(
                 github,
                 AskedAt {

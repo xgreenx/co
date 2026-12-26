@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::process::Command;
 
-use co_callers::{Answer, TraceShelf, Traces};
+use co_callers::{Answer, Index, Shelf, TraceShelf, Traces};
 use co_cli::Company;
 use co_cli::cmd::callers::InClone;
 use co_core::daemon::StoreId;
@@ -181,8 +181,9 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
     TraceShelf::of(&state, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
     let few = world.co(&["traces", pr])?;
-    let shortest = "fresh, src/main.rs:3: 12 traces\n  the shortest from 1 of 1 entry points:\n  command `go`: main, src/main.rs:20 > ";
-    assert!(few.stdout.starts_with(shortest), "{few}");
+    let shortest = "The traces of its commit @HEAD@, the last one that has them.\nfresh, src/main.rs:3: 12 traces\n  the shortest from 1 of 1 entry points:\n  command `go`: main, src/main.rs:20 > ";
+    let shortest = shortest.replace("@HEAD@", &head[..7]);
+    assert!(few.stdout.starts_with(&shortest), "{few}");
     assert!(
         few.stdout
             .contains(&format!("`co callers traces {pr} --name 'fresh' --all`")),
@@ -190,6 +191,27 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     );
     let all = world.co(&["traces", pr, "--name", "fresh", "--all"])?;
     assert_eq!(all.stdout.matches("command `go`: ").count(), 12, "{all}");
+    Ok(())
+}
+
+/// Break: leave `--since` out of the command for the rest, and it tells of another change.
+#[test]
+fn the_command_for_the_rest_starts_where_this_one_did() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("src/main.rs"), "fn main() {\n    1;\n}\n")?;
+    clone.commit_all("a longer main");
+    let main = r#"{"name":"main","at":{"file":"src/main.rs","line":1},"first":1,"last":1,"is_type":false,"test":false,
+        "entry":["command","go"],"tested":true,"callers":[]}"#;
+    let index = format!(
+        r#"{{"commit":"{}","items":[{main}],"traits":[],"test_modules":[]}}"#,
+        world.base
+    );
+    let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
+    Shelf::of(&state, &"acme/station".parse()?).keep(&Index::read(index.as_bytes())?)?;
+    let told = world.co(&["traces", "--since", &world.base, "--most", "0"])?;
+    let rest = format!("`co callers traces HEAD --since {} --name 'main' --all`", world.base);
+    assert!(told.stdout.contains(&rest), "{told}");
     Ok(())
 }
 

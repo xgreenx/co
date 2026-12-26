@@ -7,6 +7,7 @@ use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict
 use co_fixtures::Suite;
 use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
+use co_github::RollupState;
 use co_review::answers::{AskedAt, AskedTask, Callers, GivenAnswers, NoCallers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
@@ -854,7 +855,8 @@ fn an_answer_names_its_commit_by_the_first_digits() -> Outcome {
 
 /// A merge of the approves alone waits for the judgement, at a head nobody was asked at too.
 ///
-/// Break: read only heads the log holds.
+/// Breaks: read only heads the log holds; or don't ask where a check failed, which holds no merge by itself where no rule
+/// requires it.
 #[test]
 fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     let mut case = Case::open("held")?;
@@ -881,6 +883,17 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
         matches!(&stopped[..], [why] if why.contains("wait for the author's answers")),
         "{stopped:?}"
     );
+    let ci = case.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+    let passed = ci.clone();
+    ci.state = Some(RollupState::Failure);
+    ci.failing = vec!["Index".to_owned()];
+    ci.last_owed = Some(LATER.parse()?);
+    let stopped = stops(&case)?;
+    assert!(
+        matches!(&stopped[..], [failed, why] if failed.contains("Index") && why.contains("wait for the author's answers")),
+        "{stopped:?}"
+    );
+    case.github.ci.insert(URL.to_owned(), passed);
     case.link("developer", Some(&ANSWERS))?;
     assert_eq!(case.refused(&HELD)?, "");
     assert_eq!(stops(&case)?, Vec::<String>::new());

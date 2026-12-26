@@ -462,7 +462,7 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
         (StopKind::Company, "bo asked for changes"),
         (StopKind::Review, "has no approval of its newest version"),
         (StopKind::Run, "holds the words `cargo test -p company`"),
-        (StopKind::ToRead, "these checks failed: lint"),
+        (StopKind::Checks, "these checks failed: lint"),
     ];
     for (read, expected) in [(None, &all[..]), (Some(LATER.parse()?), &all[..5])] {
         let request = MergeRequest {

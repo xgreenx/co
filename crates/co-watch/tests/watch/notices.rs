@@ -3373,6 +3373,33 @@ fn the_last_review_before_ci_ends_waits_for_it_and_gives_one_line() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// Break: hold the word back until each check of the head passed, though the rules ask for `ci` alone.
+#[test]
+fn the_last_review_is_told_while_a_check_that_no_rule_requires_runs_and_once_it_failed() {
+    let beside = |state, failing: &[&str]| Ci {
+        required: vec!["ci".to_owned()],
+        passed: vec!["ci".to_owned()],
+        ..ci(state, failing)
+    };
+    let runs = Ci {
+        running: vec!["Index".to_owned()],
+        ..beside(RollupState::Pending, &[])
+    };
+    for stands in [runs, beside(RollupState::Failure, &["Index"])] {
+        let github = FakeGitHub {
+            ci: [(URL.to_owned(), stands)].into(),
+            ..open_at(HEAD)
+        };
+        let watched = Watched::with(github, false, |folder, task| {
+            for by in [PEER, LEAD] {
+                decided(folder, &task.id, by, Decision::Approve);
+            }
+        });
+        watched.approve();
+        assert_eq!(watched.next(), complete(&watched));
+    }
+}
+
 /// Breaks: take a red head, or one whose required check never ran, for one that runs none; ask that CI passed, and the
 /// author in a repository without checks never hears.
 #[test]

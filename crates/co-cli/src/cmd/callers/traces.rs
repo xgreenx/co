@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use clap::Args;
 use co_callers::{Asked, Count, Shelf, Step, TraceShelf, Traces, Way};
-use co_core::{PullRequestRef, Refusal, System};
+use co_core::{PullRequestRef, Refusal, ShortSha as _, System};
 
 use super::{By, Here, name};
 use crate::Context;
@@ -59,6 +59,15 @@ impl TracesArgs {
     }
 
     fn write(&self, traces: &Traces, out: &mut dyn Write) -> io::Result<()> {
+        let since = self.since.as_ref().map(|since| format!(" --since {since}"));
+        let since = since.unwrap_or_default();
+        if self.of.parse::<PullRequestRef>().is_ok() {
+            writeln!(
+                out,
+                "The traces of its commit {}, the last one that has them.",
+                traces.head.short_sha()
+            )?;
+        }
         let mut told: Vec<&str> = Vec::new();
         for (changed, at) in traces.changed() {
             if told.contains(&changed) || !(self.name.is_empty() || self.name.iter().any(|name| name == changed)) {
@@ -86,7 +95,7 @@ impl TracesArgs {
             }
             writeln!(
                 out,
-                "  every one: `co callers traces {} --name '{changed}' --all`",
+                "  every one: `co callers traces {}{since} --name '{changed}' --all`",
                 self.of
             )?;
         }
