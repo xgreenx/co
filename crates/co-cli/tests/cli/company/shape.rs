@@ -31,27 +31,21 @@ fn printed(text: &str) -> String {
     )
 }
 
-/// `co <args>` of the row's owner, claude being the script in `bin`.
-fn runs(desk: &Desk, bin: &Path, args: &[&str]) -> Result<String, Refusal> {
-    let mut env = desk.env("developer");
-    let path = format!("{}:/bin:/usr/bin", bin.display());
-    env.0.insert("PATH".into(), path.into());
-    let mut out = Vec::new();
-    let mut ctx = Context {
-        company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
-        out: &mut out,
-    };
-    assert_eq!(ctx.run(action(args))?, ExitCode::SUCCESS);
-    Ok(String::from_utf8(out).expect("text"))
-}
-
-/// The same, of words made here.
-fn asks(desk: &Desk, bin: &Path, args: &[String]) -> Result<String, Refusal> {
-    runs(
-        desk,
-        bin,
-        &args.iter().map(String::as_str).collect::<Vec<_>>(),
-    )
+impl Desk {
+    /// `co <args>` of the row's owner, claude being the script in `bin`.
+    fn shaped(&self, bin: &Path, args: &[impl AsRef<str>]) -> Result<String, Refusal> {
+        let mut env = self.env("developer");
+        let path = format!("{}:/bin:/usr/bin", bin.display());
+        env.0.insert("PATH".into(), path.into());
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&self.build), SystemClock),
+            out: &mut out,
+        };
+        let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+        assert_eq!(ctx.run(action(&args))?, ExitCode::SUCCESS);
+        Ok(String::from_utf8(out).expect("text"))
+    }
 }
 
 /// Breaks: ask with another card than the architect's of main's newest commit, or without saying how it gets there; keep
@@ -99,17 +93,21 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
         let ask = ask.iter().map(ToString::to_string);
         ask.chain([member.to_owned()]).collect()
     };
-    let nobody = asks(&desk, &bin, &to("dry-developer")).expect_err("a developer");
+    let nobody = desk
+        .shaped(&bin, &to("dry-developer"))
+        .expect_err("a developer");
     assert!(nobody.to_string().contains("is no architect"), "{nobody}");
 
-    let refused = asks(&desk, &bin, &to("arch-5")).expect_err("no card is there");
+    let refused = desk
+        .shaped(&bin, &to("arch-5"))
+        .expect_err("no card is there");
     assert!(refused.to_string().contains("`co roles card`"), "{refused}");
     let head = fs::read_to_string(main.join(".git/refs/heads/main")).expect("a commit");
     let cards = main.join(EXPORT).join(format!("{}{PROMPTS}", head.trim()));
     fs::create_dir_all(&cards).expect("a folder");
     fs::write(cards.join("architect.md"), "You are an architect.").expect("a card");
 
-    let told = asks(&desk, &bin, &to("arch-5")).expect("an answer");
+    let told = desk.shaped(&bin, &to("arch-5")).expect("an answer");
     assert!(told.contains("**Another main object for"), "{told}");
     let sent = desk.sent.inbox("arch-5").concat();
     assert!(
@@ -120,12 +118,12 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
     let noted = |name: &str| fs::read_to_string(bin.join(name)).expect("claude ran");
     assert!(noted("argv").contains("\nYou are an architect.\n"));
     assert!(noted("asked").contains("A grate that turns."));
-    let again = asks(&desk, &bin, &to("arch-5")).expect_err("it was asked");
+    let again = desk.shaped(&bin, &to("arch-5")).expect_err("it was asked");
     assert!(again.to_string().contains("it is asked once"), "{again}");
 
     let not = ["shape", "not", desk.task(), "Oven", "the fire is rented"];
     assert_eq!(
-        runs(&desk, &bin, &not).expect("noted"),
+        desk.shaped(&bin, &not).expect("noted"),
         "Noted: not taken.\n"
     );
 }
