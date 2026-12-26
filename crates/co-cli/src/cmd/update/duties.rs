@@ -22,6 +22,7 @@ use co_messages::messages::record::{MessageId, Record, Sent};
 use co_store::log::LogRow as _;
 use co_store::roster::{self, Change, Roster};
 use co_store::store::ReadStore;
+use co_watch::diskspace::ABOUT_THE_DISK;
 use co_watch::duty::{Duty, Records, Tell};
 use co_watch::lastmerge::ASKS_OF_A_ROW;
 use jiff::{Timestamp, Zoned};
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use super::fetch::Version;
 use super::trial::{CALL, Running, TOOLS, Told as _};
 use super::{ANSWER, BUILT, CompanyDaemon};
+use crate::cmd::daemon::untaken::NOBODY_TOOK;
 use crate::cmd::offer::FREE;
 use crate::cmd::settings::Setting;
 use crate::unwound::Unwound;
@@ -96,6 +98,8 @@ pub const PACE: Pace = Pace {
 const MOST: usize = 10;
 /// How often one thing may be told.
 const TWICE: usize = 2;
+/// How the messages begin that tell of this machine, or of what no member can do in a copy.
+const NOT_OF_THE_VERSION: [&str; 2] = [ABOUT_THE_DISK, NOBODY_TOOK];
 /// The most a daemon at rest may take of one core, in percent.
 const AT_REST: u32 = 5;
 
@@ -115,6 +119,8 @@ pub enum Fault {
     AskedAgain(usize),
     /// This many rows were offered to one member more than twice.
     OfferedAgain(usize),
+    /// This often somebody was told more than twice of the machine's disk, or of free rows that nobody took.
+    Repeated(usize),
     /// The daemon at rest took this much of a core, in percent.
     Restless(u32),
     /// The watch over the runs left no record.
@@ -136,6 +142,10 @@ impl fmt::Display for Fault {
                 "the owners of {rows} rows were asked more than twice whether they are done"
             ),
             Fault::OfferedAgain(offers) => write!(f, "{offers} rows were offered to one member more than twice"),
+            Fault::Repeated(times) => write!(
+                f,
+                "{times} times somebody was told more than twice of the disk, or of free rows that nobody took"
+            ),
             Fault::Restless(percent) => write!(
                 f,
                 "the daemon at rest took {percent} % of a core, and {AT_REST} % is the most"
@@ -596,11 +606,12 @@ impl Said {
 
     /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks each row whose requests are
     /// all merged once more whether it is done, and each free row goes to members until one takes it: both grow with the
-    /// plans, so they count apart.
+    /// plans, so they count apart. So do [`NOT_OF_THE_VERSION`].
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
         let asked = asked.to_string();
         let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
         let mut offers: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        let mut repeats: BTreeMap<(&str, &str), usize> = BTreeMap::new();
         let (mut told, mut others) = (0, 0);
         for sent in &self.0 {
             if sent.names(&asked) {
@@ -613,18 +624,22 @@ impl Said {
                 *rows.entry(row).or_default() += 1;
             } else if let Some((row, _)) = sent.text.split_once(FREE) {
                 *offers.entry((row, &sent.address)).or_default() += 1;
+            } else if let Some(kind) = NOT_OF_THE_VERSION.into_iter().find(|kind| sent.text.starts_with(kind)) {
+                *repeats.entry((kind, &sent.address)).or_default() += 1;
             } else {
                 others += 1;
             }
         }
         let again = rows.values().filter(|times| **times > TWICE).count();
         let offered = offers.values().filter(|times| **times > TWICE).count();
+        let repeated = repeats.values().filter(|times| **times > TWICE).count();
         [
             (others > MOST).then_some(Fault::Flood(others)),
             (told == 0).then_some(Fault::Untold),
             (told > TWICE).then_some(Fault::ToldAgain(told)),
             (again > 0).then_some(Fault::AskedAgain(again)),
             (offered > 0).then_some(Fault::OfferedAgain(offered)),
+            (repeated > 0).then_some(Fault::Repeated(repeated)),
         ]
         .into_iter()
         .flatten()

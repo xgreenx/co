@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, Tell};
 
+/// How a message of this duty begins; how much is free follows.
+pub const ABOUT_THE_DISK: &str = "**The disk has ";
 /// How much is free once what was told is forgotten, so a disk that hovers at a mark is told once.
 const ROOMY: u64 = 59 * Bytes::GB;
 /// How long after a pass the next one looks.
@@ -110,7 +112,7 @@ impl<D: Disk> Duty for DiskSpace<D> {
         };
         told.mark = Some(mark);
         let mut text = format!(
-            "**The disk has {} free, under {}.** Nothing is deleted.",
+            "{ABOUT_THE_DISK}{} free, under {}.** Nothing is deleted.",
             Bytes(free),
             Bytes(mark.bytes())
         );
