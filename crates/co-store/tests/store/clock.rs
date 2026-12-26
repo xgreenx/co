@@ -131,7 +131,7 @@ fn a_row_whose_change_joined_another_task_s_request_rests_until_the_merge() -> O
     assert_eq!(task.rows_of(&URL.parse()?), ["Oven"]);
     assert!(task.prs.is_empty() && task.joined_open().next().is_none());
     let clock = task.clock("Oven", &(at("10:00")?..at("11:17")?), &Beside::default());
-    assert_eq!(minutes(&clock), [20, 0, 0, 57]);
+    assert_eq!(clock.minutes(), [20, 0, 0, 57]);
     Ok(())
 }
 
