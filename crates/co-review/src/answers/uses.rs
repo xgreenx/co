@@ -1,93 +1,76 @@
-//! The names that a change takes away or alters and that scripts, workflows and texts use: its author is asked about each.
+//! The names that a change takes away or alters and that scripts, workflows, settings and texts use, as its author and its
+//! reviewers are told them.
 
 use std::fmt;
 
-use co_callers::{NameKind, Used};
-use serde::{Deserialize, Serialize};
-
-use super::{AskedLine, AskedPlace, AskedPoint, SetName};
-use crate::outside::{CallId, CallKind};
-use crate::sets::UsesAsked;
+use co_callers::{Found, NameKind, Used};
 
 /// How many of the lines that use a name are told.
 const TOLD: usize = 3;
 
-/// A name that is used, as the change was asked about it at one head.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct AskedUse {
-    /// Its declaration: known at a later head by its file, the name and its type. An earlier version reads these fields as
-    /// a line's.
-    #[serde(flatten)]
-    declared: AskedLine,
-    /// The name.
-    name: String,
-    /// Whether the change takes it away.
-    gone: bool,
-    /// The first lines that use it, as `<repository> <file>:<line>`, without the repository where that is the change's own.
-    used: Vec<String>,
-    /// How many others do.
-    #[serde(default)]
-    more: usize,
+/// The names of a change that are used outside the code, at most `most` of them told by name.
+#[derive(Debug)]
+pub(crate) struct ToldUses {
+    pub(crate) found: Found,
+    pub(crate) most: usize,
 }
 
-impl AskedUse {
-    fn of(used: &Used) -> AskedUse {
-        let kind = CallKind::fixed(match used.kind {
+impl fmt::Display for ToldUses {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Found { used, too_many } = &self.found;
+        if let Some(names) = too_many {
+            writeln!(f, "nobody looked who uses {names} of the change: they are too many.")?;
+        }
+        if used.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "used outside the code, so look whether each place still holds; `co callers uses` tells them all:"
+        )?;
+        // One that is gone breaks whoever uses it.
+        let (gone, altered): (Vec<_>, Vec<_>) = used.iter().partition(|used| used.gone);
+        for used in gone.into_iter().chain(altered).take(self.most) {
+            ToldUse(used).fmt(f)?;
+        }
+        match used.len().saturating_sub(self.most) {
+            0 => Ok(()),
+            more => writeln!(f, "- names beside these: {more}"),
+        }
+    }
+}
+
+/// A name and the first lines that use it.
+struct ToldUse<'u>(&'u Used);
+
+impl fmt::Display for ToldUse<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Used {
+            kind,
+            name,
+            gone,
+            at,
+            uses,
+            ..
+        } = self.0;
+        let kind = match kind {
             NameKind::Command => "command",
             NameKind::Option => "option",
             NameKind::Field => "field",
             NameKind::Word => "word",
-        });
-        let lines = used.uses.iter().take(TOLD).map(|one| match &one.repo {
-            Some(repo) => format!("{repo} {}", one.at),
-            None => one.at.to_string(),
-        });
-        AskedUse {
-            declared: AskedLine {
-                id: CallId {
-                    file: used.at.file.clone(),
-                    text: format!("{} of {}", used.name, used.of),
-                    nth: 1,
-                },
-                of: kind,
-                line: used.at.line.try_into().unwrap_or(usize::MAX),
-            },
-            name: used.name.clone(),
-            gone: used.gone,
-            used: lines.collect(),
-            more: used.uses.len().saturating_sub(TOLD),
+        };
+        let is = if *gone { "gone" } else { "altered" };
+        write!(f, "- the {kind} `{name}` ({at}) is {is}:")?;
+        for (nth, one) in uses.iter().take(TOLD).enumerate() {
+            let comma = if nth == 0 { "" } else { "," };
+            match &one.repo {
+                Some(repo) => write!(f, "{comma} {repo} {}", one.at)?,
+                None => write!(f, "{comma} {}", one.at)?,
+            }
         }
-    }
-
-    /// What it is known by at a later head.
-    pub(crate) fn id(&self) -> &CallId {
-        &self.declared.id
-    }
-
-    /// What the settings `asked` ask about `used`, those first that the change takes away, and how many are left out.
-    pub(crate) fn asked(used: &[Used], asked: &UsesAsked) -> (Vec<AskedPoint>, usize) {
-        let (gone, altered): (Vec<_>, Vec<_>) = used.iter().partition(|used| used.gone);
-        let first = gone.into_iter().chain(altered).take(asked.most);
-        let points = first.map(|used| AskedPoint {
-            set: SetName::uses(),
-            place: AskedPlace::Use(AskedUse::of(used)),
-            questions: vec![asked.question.name.clone()],
-        });
-        (points.collect(), used.len().saturating_sub(asked.most))
-    }
-}
-
-impl fmt::Display for AskedUse {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let AskedLine { id, of, line } = &self.declared;
-        let is = if self.gone { "gone" } else { "altered" };
-        write!(f, "the {of} `{}` ({}:{line}) is {is}, and used in ", self.name, id.file)?;
-        for (at, used) in self.used.iter().enumerate() {
-            write!(f, "{}{used}", if at == 0 { "" } else { ", " })?;
-        }
-        match self.more {
-            0 => Ok(()),
-            more => write!(f, " and {more} more: `co callers uses --name {}`", self.name),
+        match uses.len().saturating_sub(TOLD) {
+            0 => writeln!(f),
+            more => writeln!(f, " and {more} more"),
         }
     }
 }
