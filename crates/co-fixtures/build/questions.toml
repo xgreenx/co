@@ -25,6 +25,18 @@ asked_at_once = { small = 3, large = 5, lines = 100 }
 # the first `each` of both.
 # by_lot = { text = "Look once more for faults.", each = 700 }
 
+# The author is asked about each way up from its change to a command, a route or a duty that no test goes through, the
+# shortest first, at most `most` of them. It needs the index that `co callers` reads.
+# [ways]
+# most = 3
+# question = { name = "tested", text = "Which test goes this way?", card = "cards/developer.md:4" }
+
+# A reviewer is asked about each trace from such a place to a function that the change touches, or to those alone that the
+# author named as stricter. `{entry}` and `{changed}` stand for the two ends.
+# [traces]
+# most = 4
+# question = { name = "handed", text = "`{entry}` now meets the rule of `{changed}`: is what it hands down still accepted?", card = "cards/reviewer.md:4" }
+
 # A set is asked of a change in one of its `scopes`, or of each change with `any = true`:
 # [[set]]
 # name = "public"
