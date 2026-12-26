@@ -46,8 +46,8 @@ pub(crate) struct Clones<'a> {
 /// What git holds of a clone.
 pub(crate) struct Kept<'a> {
     top: PathBuf,
-    /// The clone's commit.
-    head: Sha,
+    /// The clone's commit; none before its first.
+    head: Option<Sha>,
     lent: LentRepo<'a>,
     /// The blob of each lockfile in its index, by path; none in a merge conflict.
     staged: BTreeMap<PathBuf, Option<String>>,
@@ -154,16 +154,16 @@ impl<'a> Kept<'a> {
     fn unchanged(&self) -> Result<BTreeSet<PathBuf>, CloneError> {
         let mut folders = self.installs();
         folders.retain(|folder| self.top.join(folder).join(PACKAGES).exists());
-        if folders.is_empty() {
+        let Some(head) = self.head.as_ref().filter(|_| !folders.is_empty()) else {
             return Ok(BTreeSet::new());
-        }
+        };
         let lockfiles = |folder: &Path| LOCKFILES.map(|name| folder.join(name));
         let paths: Vec<String> = folders
             .iter()
             .flat_map(|folder| lockfiles(folder))
             .map(|path| path.display().to_string())
             .collect();
-        let mut asked = vec!["ls-tree", "-z", "--full-tree", self.head.as_str(), "--"];
+        let mut asked = vec!["ls-tree", "-z", "--full-tree", head.as_str(), "--"];
         asked.extend(paths.iter().map(String::as_str));
         // `<mode> blob <blob>`, a tab and the path.
         let committed: BTreeMap<PathBuf, String> = Kept::entries(&self.printed(&asked, "")?)

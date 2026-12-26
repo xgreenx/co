@@ -29,8 +29,8 @@ pub enum LentError {
     /// Git does not make it, or does not answer in the clone.
     #[error(transparent)]
     Git(#[from] RunError),
-    /// The clone names no index, no objects or no commit.
-    #[error("git tells no commit of it")]
+    /// The clone names no index and no objects.
+    #[error("git does not tell where it keeps its files")]
     Untold,
 }
 
@@ -57,19 +57,21 @@ impl<'a> LentRepo<'a> {
         }
     }
 
-    /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit. It lists the files of the
-    /// clone's index, which git only reads.
-    pub fn borrows_of(&self, top: &Path) -> Result<(LentRepo<'a>, Sha), LentError> {
+    /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit; none before its first.
+    /// It lists the files of the clone's index, which git only reads.
+    pub fn borrows_of(&self, top: &Path) -> Result<(LentRepo<'a>, Option<Sha>), LentError> {
         let git = format!("--git-dir={}", top.join(".git").display());
         let paths = ["--path-format=absolute", "--git-path", "index", "--git-path", "objects"];
-        let asked = [&[git.as_str(), "rev-parse"], &paths[..], &["HEAD"]].concat();
+        let asked = [&[git.as_str(), "rev-parse"], &paths[..], &["--default", "HEAD"]].concat();
         let done = self.asks(&asked, top, &[]);
         let done = self.runner.run(&done)?.checked()?;
         let told = String::from_utf8_lossy(&done.stdout).into_owned();
-        let [index, objects, head] = told.lines().collect::<Vec<_>>()[..] else {
+        let mut told = told.lines();
+        let (Some(index), Some(objects)) = (told.next(), told.next()) else {
             return Err(LentError::Untold);
         };
-        let head = head.parse().map_err(|_| LentError::Untold)?;
+        let head = told.next().map(str::parse).transpose();
+        let head = head.map_err(|_| LentError::Untold)?;
         let mut repo = self.borrows(Path::new(objects));
         repo.lent.push(("GIT_INDEX_FILE".into(), PathBuf::from(index).into()));
         Ok((repo, head))

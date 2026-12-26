@@ -381,6 +381,20 @@ fn each_question_to_a_clone_goes_with_the_same_switches() {
     assert!(!mark.exists());
 }
 
+/// Break: ask for its commit as for its paths, and the clone doesn't read.
+#[test]
+fn a_clone_before_its_first_commit_lets_its_build_folder_go() {
+    let home = Home::new();
+    home.git(&["update-ref", "-d", "HEAD"]);
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["rm", "-rq", "--cached", "."]);
+    home.git(&["add", "web/package-lock.json"]);
+    assert_eq!(home.kind(KindName::Builds).goes.len(), 1);
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.stays[0].why, "we couldn't install exactly the same again");
+}
+
 /// A system that counts what it starts.
 #[derive(Default)]
 struct Counts(AtomicUsize);
