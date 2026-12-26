@@ -8,7 +8,9 @@ use std::{fs, io};
 use crate::entry::What;
 use crate::lanes::Lane;
 use crate::package::Manifest;
-use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refusal, Refuses, Repo, RunError, Sha, System};
+use co_core::{
+    Command, CommandRunner, Env, GitDir, NotASha, ORIGIN_MAIN, Refusal, Refuses, Repo, RunError, Sha, System,
+};
 
 /// How long git has for each step.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
@@ -110,13 +112,22 @@ impl Files {
         })
     }
 
-    /// The path of each file, from the clone's top.
-    pub fn paths(&self) -> Result<Vec<PathBuf>, TreeError> {
-        let named = Files::git(
-            &self.clone,
-            None,
-            &["ls-tree", "-r", "-z", "--name-only", self.tree.as_str()],
-        )?;
+    /// The path from the clone's top of each file that origin's main, as last fetched, holds otherwise or not at all; of
+    /// every file in a clone that has no such main.
+    pub fn changed(&self) -> Result<Vec<PathBuf>, TreeError> {
+        let tree = self.tree.as_str();
+        let changed = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=d",
+            ORIGIN_MAIN,
+            tree,
+        ];
+        let named = Files::git(&self.clone, None, &changed)
+            .or_else(|_| Files::git(&self.clone, None, &["ls-tree", "-r", "-z", "--name-only", tree]))?;
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
     }
 

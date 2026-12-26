@@ -7,6 +7,7 @@ use std::thread;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Refusal, TaskId, Way};
 use co_docker::{OwnersMachine, Wish};
+use co_github::Part;
 use co_ledger::decisions::RowName;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -257,7 +258,10 @@ impl Presses {
                 presses.pressing.run_list(list, || presses.may_run(list));
             }
         };
-        if let Err(error) = thread::Builder::new().name("press".to_owned()).spawn(run) {
+        if let Err(error) = thread::Builder::new()
+            .name("press".to_owned())
+            .spawn(move || Part::here().does(run))
+        {
             // The next look at what became of it says that it did not start.
             tracing::error!(%error, "a press was written down and not started");
         }

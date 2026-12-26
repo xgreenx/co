@@ -237,6 +237,11 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells the commits that go out and their texts",
     )]),
+    typed("developer", "callers uses --since HEAD~1").may(&[grows(
+        What::Programs,
+        0,
+        "git tells what the change does and who uses its names",
+    )]),
     typed("developer", "commands"),
     typed("developer", "settings acts ."),
     // It ends with 3: the sample's settings ask nothing about the ways to a change.
@@ -282,6 +287,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
+    asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),
     asks("developer", "pr unhold $PR", &["queue.open", "pr.unhold"]),
     asks(

@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use co_callers::TooManyNames;
 use co_core::{At, PullRequestRef, RoleKey, Sha, checked_text};
 use co_ledger::LogError;
 use co_store::log::TaskRow;
@@ -22,12 +23,14 @@ use crate::scope::{InScope, ScopeName};
 mod asking;
 mod given;
 mod traces;
+mod uses;
 mod ways;
 
 pub use asking::{AskedAt, AskedTask, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, GivenTrace, Own};
 use traces::{TraceAnswered, Traced};
+pub use uses::AskedUse;
 use ways::Followed;
 pub use ways::{AskedWay, Callers, NoCallers};
 
@@ -62,6 +65,11 @@ impl SetName {
     /// The set asked once for each trace of the change.
     pub(crate) fn traces() -> SetName {
         SetName("traces".to_owned())
+    }
+
+    /// The set asked once for each name of the change that is used outside the code.
+    pub(crate) fn uses() -> SetName {
+        SetName("uses".to_owned())
     }
 
     /// The name that the settings keep for the question which ends every review.
@@ -172,6 +180,18 @@ struct AskedHere {
     /// What following the change up its callers came to; none where nobody could.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     followed: Option<Followed>,
+    /// How many names that are used outside the code nobody is asked about, past the settings' number.
+    #[serde(default, skip_serializing_if = "is_none")]
+    unasked_uses: usize,
+    /// The names of the change that are too many to look for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    too_many_names: Option<TooManyNames>,
+}
+
+/// Whether nothing is left out.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands a reference")]
+const fn is_none(left: &usize) -> bool {
+    *left == 0
 }
 
 /// One place of a change and the questions it is asked.
@@ -191,6 +211,8 @@ pub struct AskedPoint {
 pub enum AskedPlace {
     /// A way from the change up to an entry point; it holds all that a line does, so it is tried first.
     Way(AskedWay),
+    /// A name that is used outside the code; it holds all that a line does too.
+    Use(AskedUse),
     /// A line.
     Line(AskedLine),
     /// The whole change.
@@ -238,6 +260,7 @@ impl AskedPlace {
     fn id(&self) -> PlaceId {
         match self {
             AskedPlace::Way(way) => PlaceId::Line(way.id().clone()),
+            AskedPlace::Use(used) => PlaceId::Line(used.id().clone()),
             AskedPlace::Line(line) => PlaceId::Line(line.id.clone()),
             AskedPlace::Change { .. } => PlaceId::Change,
         }
@@ -246,7 +269,7 @@ impl AskedPlace {
     /// The lines it keeps of those that put the change in its scopes.
     fn touched(&self) -> &[TouchedLine] {
         match self {
-            AskedPlace::Way(_) | AskedPlace::Line(_) => &[],
+            AskedPlace::Way(_) | AskedPlace::Use(_) | AskedPlace::Line(_) => &[],
             AskedPlace::Change { touched, .. } => touched,
         }
     }
@@ -263,6 +286,7 @@ impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AskedPlace::Way(way) => way.fmt(f),
+            AskedPlace::Use(used) => used.fmt(f),
             AskedPlace::Line(AskedLine { id, of, line }) => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
             AskedPlace::Change { scopes, touched, lines } => {
                 f.write_str("the change")?;
@@ -513,8 +537,9 @@ impl AnswerLog {
             };
             (point.place.clone(), point.questions.iter().map(stands).collect())
         });
-        // The ways have a number of their own.
-        let limited = asked.points.iter().filter(|point| point.set != SetName::ways());
+        // The ways and the uses have a number of their own.
+        let own_number = [SetName::ways(), SetName::uses()];
+        let limited = asked.points.iter().filter(|point| !own_number.contains(&point.set));
         let names: IndexSet<&QuestionName> = limited.flat_map(|point| &point.questions).collect();
         let later = names.into_iter().skip(asked.limit.unwrap_or(usize::MAX));
         Some(AskedHead {
@@ -522,6 +547,8 @@ impl AnswerLog {
             later: later.cloned().collect(),
             unread: asked.unread.clone(),
             followed: asked.followed.clone(),
+            unasked_uses: asked.unasked_uses,
+            too_many_names: asked.too_many_names,
             marked: self.stricter().is_some(),
         })
     }
@@ -586,6 +613,10 @@ struct AskedHead {
     later: Vec<QuestionName>,
     unread: Vec<String>,
     followed: Option<Followed>,
+    /// How many names that are used outside the code nobody is asked about.
+    unasked_uses: usize,
+    /// Its names that are too many to look for.
+    too_many_names: Option<TooManyNames>,
     /// Whether the author said which functions got stricter.
     marked: bool,
 }

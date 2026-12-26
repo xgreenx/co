@@ -311,7 +311,7 @@ impl RealGh<'_> {
             match self.asked(&OwnersRead::of(args, &shim).ok()?) {
                 Ok(Answered::Shown(shown)) => Some(shown),
                 // A look at a login is not worth a wait for a place.
-                Ok(Answered::Spent(_) | Answered::Full) | Err(_) => None,
+                Ok(Answered::Full) | Err(_) => None,
             }
         }) {
             Ok(advice) => advice,
@@ -336,9 +336,6 @@ impl RealGh<'_> {
         }
         match self.by_daemon(&shim) {
             ByDaemon::Shown(shown) => {
-                if let Some(told) = shown.told {
-                    writeln!(io::stderr(), "gh-app: {told}").ok();
-                }
                 // Who reads this output may have closed it, as `head` does; the exit code is gh's all the same.
                 io::stdout().write_all(shown.out.as_bytes()).ok();
                 io::stderr().write_all(shown.err.as_bytes()).ok();
@@ -373,7 +370,6 @@ impl RealGh<'_> {
         loop {
             match self.asked(&read) {
                 Ok(Answered::Shown(shown)) => return ByDaemon::Shown(shown),
-                Ok(Answered::Spent(why)) => return ByDaemon::Not(why),
                 // It waits here, as each wait in the daemon would hold a connection that others need.
                 Ok(Answered::Full) => SystemClock.sleep(PLACE),
                 Err(why) if shim.env.login_closed() => return ByDaemon::Not(why),

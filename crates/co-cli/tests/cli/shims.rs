@@ -377,7 +377,7 @@ fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// Break: end at the daemon's word that all the member's places are taken, or drop its word to the member.
+/// Break: end at the daemon's word that all the member's places are taken.
 #[test]
 fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
@@ -402,7 +402,6 @@ fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dy
             out: "bread\n".to_owned(),
             err: "said\n".to_owned(),
             code: 8,
-            told: Some("too many".to_owned()),
         }))
     });
     let bin = tempfile::tempdir()?;
@@ -415,7 +414,7 @@ fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dy
         .env("CO_STORE", folder.root())
         .output()?;
     assert_eq!(String::from_utf8(done.stdout)?, "bread\n");
-    assert_eq!(String::from_utf8(done.stderr)?, "gh-app: too many\nsaid\n");
+    assert_eq!(String::from_utf8(done.stderr)?, "said\n");
     assert_eq!(done.status.code(), Some(8));
     Ok(())
 }

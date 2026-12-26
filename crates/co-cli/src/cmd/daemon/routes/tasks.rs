@@ -18,19 +18,10 @@ use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
-    /// The handlers of the tasks, their rows, talk and history, and of what waits for the owner, which says where
-    /// `buttons` stand.
-    pub fn tasks(&self, buttons: Option<Arc<KeptButtons>>) -> Handlers {
-        let Daemon { store, .. } = self.daemon;
-        let open = self.open_tasks();
-        let rows = TaskPlan {
-            questions: self.room.clone(),
-            store: Arc::clone(store.reading()),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-        };
-        let waits = OwnerWaits {
-            store: Arc::clone(store.reading()),
+    /// What waits for the owner, which says where `buttons` stand.
+    pub fn waits(&self, buttons: Option<Arc<KeptButtons>>) -> OwnerWaits {
+        OwnerWaits {
+            store: Arc::clone(self.daemon.store.reading()),
             room: self.room.clone(),
             words: self.words.clone(),
             buttons,
@@ -38,6 +29,18 @@ impl Common<'_> {
             screens: self.screens.clone(),
             clock: self.clock.clone(),
             build: self.daemon.build.clone(),
+        }
+    }
+
+    /// The handlers of the tasks, their rows, talk and history, and of what `waits` for the owner.
+    pub fn tasks(&self, waits: Arc<OwnerWaits>) -> Handlers {
+        let Daemon { store, .. } = self.daemon;
+        let open = self.open_tasks();
+        let rows = TaskPlan {
+            questions: self.room.clone(),
+            store: Arc::clone(store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
         };
         let talk = Arc::new(self.talk());
         let unread = Unread {
@@ -74,7 +77,7 @@ impl Common<'_> {
             Arc::new(wishes),
             Arc::new(rows),
             Arc::new(open),
-            Arc::new(waits),
+            waits,
             talk,
             Arc::new(unread),
             Arc::new(history),

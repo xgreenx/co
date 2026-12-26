@@ -2,7 +2,10 @@
 
 use co_core::PullRequestRef;
 use co_github::Checks;
-use co_store::{Lacks, Need, Needed, Next, OwnerCell, Requested, RowRequest, RowState, Served, Stage, Stands, Wait};
+use co_store::steps::OpenStep;
+use co_store::{
+    Lacks, Need, Needed, Next, OwnerCell, OwnerWords, Requested, RowRequest, RowState, Served, Stage, Stands, Wait,
+};
 
 pub(crate) fn requests(stands: &[Requested]) -> Vec<RowRequest> {
     let pr: PullRequestRef = "https://github.com/ada/company/pull/9".parse().expect("a link");
@@ -53,7 +56,7 @@ fn a_taken_row_is_as_far_as_its_requests() {
         (
             vec![open(Checks::Pending, lead())],
             Stage::InReview,
-            "waits for the approval of team-lead",
+            "waits for the approval of a team-lead",
         ),
         (
             vec![open(Checks::Passing, Lacks::Approves(vec![]))],
@@ -149,24 +152,46 @@ fn a_wait_says_whether_co_follows_its_cause() {
     }
 }
 
-/// A reader that lists what a row waits for gets the words without the names, a stopped one's too, and none where the plan
-/// names nothing. Breaks, in `Next::unnamed()`: leave the names in; pass over the stop; give words for a hold.
+/// The owner reads neither a name that only the plan knows, nor what a member has to do or build. Breaks, in
+/// `Next::for_owner()`: give what the members read of a wait, of a hold that `co` does not follow, or of a step; or pass
+/// over the stop.
 #[test]
-fn the_words_of_a_wait_stand_without_its_names() {
+fn the_owner_reads_how_a_row_stands_without_our_own_words() {
     let door = Needed {
         need: Need::of("Door"),
         stands: Stands::Open,
     };
     let waits = Next::Come(Wait::For(vec![door]));
-    assert_eq!(waits.unnamed().as_deref(), Some("waits for"));
-    let stopped = "goes on once the owner lifts the stop; it stood at: waiting: waits for";
-    assert_eq!(waits.stopped().unnamed().as_deref(), Some(stopped));
-    for next in [
-        Next::Come(Wait::State("held".to_owned())),
-        Next::Write,
-        Next::Write.stopped(),
+    let held = Next::Come(Wait::State("held: the key".to_owned()));
+    let build = Next::Build(OpenStep {
+        number: 2,
+        all: 3,
+        text: "Build it".parse().expect("a step"),
+    });
+    let groups = [vec!["developer"], vec!["architect", "team-lead"]];
+    let approve = Next::Approve(
+        groups
+            .map(|group| group.into_iter().map(str::to_owned).collect())
+            .to_vec(),
+    );
+    for (next, says, lists) in [
+        (waits.clone(), "waits for", true),
+        (waits.stopped(), "Stopped by you. Before that it waited for", true),
+        (held.clone(), "is held: the key", false),
+        (held.stopped(), "Stopped by you. Before that: is held: the key", false),
+        (build, "is being written, step 2 of 3", false),
+        (
+            approve,
+            "waits for the approval of a developer and an architect or a team-lead",
+            false,
+        ),
+        (Next::Write, "is being written", false),
     ] {
-        assert_eq!(next.unnamed(), None, "{next}");
+        let words = OwnerWords {
+            says: says.to_owned(),
+            lists,
+        };
+        assert_eq!(next.for_owner(), words);
     }
 }
 

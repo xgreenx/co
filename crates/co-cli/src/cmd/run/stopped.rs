@@ -1,6 +1,7 @@
 //! The runs that the owner's stop with excepted rows holds. A run is for the row it names; else for the open rows its
 //! member owns in the task it names, or for that task as a whole where the member owns none there, as a reviewer's
-//! run is; else for every open row its member owns. It goes on where one of those rows goes on.
+//! run is; else for every open row its member owns. It goes on where one of those rows goes on, or is the member's
+//! review of a request from outside the company.
 
 use co_core::company::OWNER;
 use co_core::{At, Refusal, TaskId};
@@ -12,8 +13,16 @@ use co_store::task::Tasks as _;
 /// The owner's stop as it stands for the runs of one member.
 pub(crate) struct Stopped {
     hold: Hold,
-    /// The open rows the member owns, each as its task and its id.
-    owned: Vec<(String, String)>,
+    /// The open rows the member owns.
+    owned: Vec<Owned>,
+}
+
+/// An open row that the member owns.
+struct Owned {
+    task: String,
+    row: String,
+    /// Whether the stop holds its runs: those of a review of a request from outside the company go on, though no push does.
+    held: bool,
 }
 
 impl Stopped {
@@ -54,10 +63,11 @@ impl Stopped {
         let mut owned = Vec::new();
         for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
             let rows = store.plan(&task.id)?.open_rows().into_iter();
-            owned.extend(
-                rows.filter(|row| row.owned_by(owner))
-                    .map(|row| (task.id.clone(), row.id().to_owned())),
-            );
+            owned.extend(rows.filter(|row| row.owned_by(owner)).map(|row| Owned {
+                task: task.id.clone(),
+                row: row.id().to_owned(),
+                held: hold.stops(&task, &row),
+            }));
         }
         Ok(Stopped { hold, owned })
     }
@@ -65,17 +75,14 @@ impl Stopped {
     /// Why the stop holds a run of `task` for `row`, with the command that adds it for a row that goes on; none where
     /// the run goes on.
     pub(crate) fn why(&self, task: Option<&TaskId>, row: Option<&str>, command: &[String]) -> Option<String> {
-        let going = |(task, row): &&(String, String)| !self.hold.holds(task, row);
         let held = match (task, row) {
-            (Some(task), Some(row)) => self.hold.holds(task.as_str(), row),
-            (Some(task), None) => {
-                let mut here = self.owned.iter().filter(|(of, _)| of == task.as_str()).peekable();
-                match here.peek() {
-                    Some(_) => !here.any(|owned| going(&owned)),
-                    None => self.hold.holds_all(task.as_str()),
-                }
-            }
-            (None, _) => !self.owned.iter().any(|owned| going(&owned)),
+            (Some(task), Some(row)) => match self.of_task(task.as_str()).find(|owned| owned.row == row) {
+                Some(owned) => owned.held,
+                None => self.hold.holds(task.as_str(), row),
+            },
+            (Some(task), None) if self.of_task(task.as_str()).next().is_none() => self.hold.holds_all(task.as_str()),
+            (Some(task), None) => self.of_task(task.as_str()).all(|owned| owned.held),
+            (None, _) => self.owned.iter().all(|owned| owned.held),
         };
         if !held {
             return None;
@@ -84,8 +91,8 @@ impl Stopped {
         let mine = self
             .owned
             .iter()
-            .find(going)
-            .map(|(task, row)| (task.as_str(), Some(row.as_str())));
+            .find(|owned| !owned.held)
+            .map(|owned| (owned.task.as_str(), Some(owned.row.as_str())));
         let of_task = task.and_then(|task| Some((task.as_str(), Some(self.hold.going(task.as_str()).next()?))));
         let any = self
             .hold
@@ -107,6 +114,11 @@ impl Stopped {
         Some(format!("{}{again}", self.hold))
     }
 
+    /// The open rows of `task` that the member owns.
+    fn of_task<'s>(&'s self, task: &'s str) -> impl Iterator<Item = &'s Owned> {
+        self.owned.iter().filter(move |owned| owned.task == task)
+    }
+
     /// The stop itself.
     pub(crate) fn hold(&self) -> &Hold {
         &self.hold
@@ -122,13 +134,9 @@ impl Stopped {
         self.hold.holds_request(task, rows)
     }
 
-    /// The rows of `task` that go on: the member's own first, then the task's others.
+    /// The rows of `task` whose pushes go on: the member's own first, then the task's others.
     pub(crate) fn going<'s>(&'s self, task: &'s str) -> impl Iterator<Item = &'s str> {
-        let own = self
-            .owned
-            .iter()
-            .filter(move |(of, _)| of == task)
-            .map(|(_, row)| row.as_str());
+        let own = self.of_task(task).map(|owned| owned.row.as_str());
         let own = own.filter(move |row| !self.hold.holds(task, row));
         own.chain(self.hold.going(task))
     }
@@ -136,7 +144,7 @@ impl Stopped {
     /// The member's open row, where it owns one alone, as its task and its id.
     pub(crate) fn only_row(&self) -> Option<(&str, &str)> {
         match self.owned.as_slice() {
-            [(task, row)] => Some((task, row)),
+            [owned] => Some((&owned.task, &owned.row)),
             _ => None,
         }
     }

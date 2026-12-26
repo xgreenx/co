@@ -1713,3 +1713,55 @@ fn a_question_that_an_item_asks_already_ends_with_that_item() {
     let told = office.last(PEER);
     assert!(told.text.contains("yes: The menu goes live."), "{}", told.text);
 }
+
+/// Breaks, each in a fold of `Questions`: leave out its count, and whoever goes by it shows what stood before; or count
+/// each record, and a message that is no question moves it.
+#[test]
+fn the_count_of_the_questions_moves_with_what_they_tell_and_with_nothing_else() {
+    let office = Office::new();
+    let now = || {
+        let changes = office.kitchen.desk.room.read(|mailroom| mailroom.questions().changes());
+        (office.kitchen.raised(), changes)
+    };
+    let step = |what: &str, act: &dyn Fn()| {
+        let (told, changes) = now();
+        act();
+        let (told_after, changes_after) = now();
+        assert_ne!(told, told_after, "{what}");
+        assert_ne!(changes, changes_after, "{what}");
+    };
+    step("one is asked", &|| {
+        office.kitchen.asked();
+    });
+    let id = office.kitchen.open()[0];
+    step("it goes up", &|| {
+        office.kitchen.act(LEAD, id, up("Wait.")).expect("it goes up");
+    });
+    step("it goes to the owner", &|| {
+        office
+            .kitchen
+            .act(MANAGER, id, to_owner())
+            .expect("it goes to the owner");
+    });
+    let item = office.items().pop().expect("an item");
+    let same = office.with_the_manager();
+    step("another ends with its item", &|| {
+        let ends = Reply::Same { item: item.n };
+        office.kitchen.act(MANAGER, same, ends).expect("it ends");
+    });
+    step("the owner answers", &|| drop(office.answers(1, &item, "no")));
+    let last = office.kitchen.asked();
+    step("one is taken back", &|| {
+        office.kitchen.act(DEVELOPER, last, Reply::TakeBack).expect("its own");
+    });
+
+    let (told, changes) = now();
+    office.say(
+        2,
+        Word::Line {
+            to: "dry-developer".parse().expect("a name"),
+            text: "Go on.".to_owned(),
+        },
+    );
+    assert_eq!(now(), (told, changes));
+}

@@ -900,7 +900,7 @@ impl Company<'_> {
                 if stops {
                     return Some(Refusal::new(format!("row {} of {task_id} {state}.", row.id())));
                 }
-                let hold = hold.filter(|hold| board.is_some() && hold.holds(&task.id, row.id()))?;
+                let hold = hold.filter(|hold| board.is_some() && hold.stops(&task, row))?;
                 Some(Refusal::of(hold))
             };
             for (words, row) in named {

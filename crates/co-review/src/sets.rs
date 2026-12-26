@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use co_core::{Build, ConfigError, Refuses, RoleKey, checked_text};
+use co_core::{Build, ConfigError, Globs, Refuses, RoleKey, checked_text};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
@@ -37,6 +37,10 @@ pub struct QuestionSets {
     /// What a reviewer is asked about each trace from a changed function to an entry point; none for nothing.
     #[serde(default)]
     traces: Option<WaysAsked>,
+    /// What is asked about each name that the change takes away or alters and that is used outside the code; none for
+    /// nothing.
+    #[serde(default)]
+    uses: Option<UsesAsked>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
@@ -49,6 +53,19 @@ pub(crate) struct WaysAsked {
     /// About how many of them at most.
     pub(crate) most: usize,
     /// The question. One for a reviewer may name the ends of its trace: `{entry}` and `{changed}`.
+    pub(crate) question: SetQuestion,
+}
+
+/// What is asked about the names of a change that are used outside the code.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UsesAsked {
+    /// About how many of them at most.
+    pub(crate) most: usize,
+    /// The files, in any repository, that tell what was: a name taken away stands there rightly.
+    #[serde(default)]
+    pub(crate) past: Globs,
+    /// The question.
     pub(crate) question: SetQuestion,
 }
 
@@ -186,7 +203,8 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the ways, of the traces or of the closing question.
+    /// Two sets have one name, or a set has that of the calls, of the ways, of the traces, of the uses or of the closing
+    /// question.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -235,7 +253,8 @@ impl Questions {
     /// The settings that ask something.
     fn on(calls: Option<OutsideCalls>, sets: Option<QuestionSets>, scopes: Option<Scopes>) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
-        let sets = sets.filter(|sets| !sets.set.is_empty() || sets.ways.is_some() || sets.traces.is_some());
+        let of_reach = |sets: &QuestionSets| sets.ways.is_some() || sets.traces.is_some() || sets.uses.is_some();
+        let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
         (calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes })
     }
 
@@ -260,6 +279,16 @@ impl Questions {
         self.sets.as_ref()?.traces.as_ref()
     }
 
+    /// What is asked about the names of a change that are used outside the code.
+    pub(crate) fn uses(&self) -> Option<&UsesAsked> {
+        self.sets.as_ref()?.uses.as_ref()
+    }
+
+    /// The files that tell what was, where a name taken away stands rightly.
+    pub fn past(&self) -> Globs {
+        self.uses().map(|uses| uses.past.clone()).unwrap_or_default()
+    }
+
     /// The words of the question `name`.
     pub(crate) fn text(&self, name: &QuestionName) -> Option<&str> {
         let of_calls = self.calls.as_ref().and_then(|calls| calls.question.get(name));
@@ -269,7 +298,8 @@ impl Questions {
             .flat_map(|sets| &sets.set)
             .flat_map(|set| &set.question)
             .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
-            .chain(self.ways().map(|ways| &ways.question));
+            .chain(self.ways().map(|ways| &ways.question))
+            .chain(self.uses().map(|uses| &uses.question));
         of_calls
             .or_else(|| {
                 of_sets
@@ -405,8 +435,12 @@ impl QuestionSets {
                 question: closing.name.clone(),
             });
         }
-        for (set, asked) in [(SetName::ways(), &self.ways), (SetName::traces(), &self.traces)] {
-            if let Some(WaysAsked { question, .. }) = asked
+        for (set, question) in [
+            (SetName::ways(), self.ways.as_ref().map(|ways| &ways.question)),
+            (SetName::traces(), self.traces.as_ref().map(|traces| &traces.question)),
+            (SetName::uses(), self.uses.as_ref().map(|uses| &uses.question)),
+        ] {
+            if let Some(question) = question
                 && (!names.insert(&question.name) || !texts.insert(question.text.trim()))
             {
                 return Err(QuestionsError::Twice {
@@ -415,7 +449,13 @@ impl QuestionSets {
                 });
             }
         }
-        let mut sets = HashSet::from([SetName::calls(), SetName::closing(), SetName::ways(), SetName::traces()]);
+        let mut sets = HashSet::from([
+            SetName::calls(),
+            SetName::closing(),
+            SetName::ways(),
+            SetName::traces(),
+            SetName::uses(),
+        ]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {
                 return Err(QuestionsError::SameSet(set.name.clone()));

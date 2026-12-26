@@ -11,6 +11,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Clock, CommandRunner, Home, Refusal, Whole as _};
 use co_disk::{Disk, DiskRules, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
 use co_docker::{GaveBack, Machine, OwnersMachine};
+use co_github::Part as Worker;
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
@@ -40,9 +41,19 @@ pub struct AskDisk {
     pub again: bool,
 }
 
-/// How the disk stood at the last look.
+/// How the disk stood at the last look, and what could go from it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskStands {
+    /// How it stood.
+    #[serde(flatten)]
+    pub facts: DiskFacts,
+    /// What could go, by kind.
+    pub kinds: Vec<ShownKind>,
+}
+
+/// How the disk stood at the last look.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskFacts {
     /// When it began; none before the first.
     pub looked_at: Option<At>,
     /// Whether a new one is on its way.
@@ -51,8 +62,6 @@ pub struct DiskStands {
     pub failed: Option<String>,
     /// The disk's free bytes now.
     pub free: u64,
-    /// What could go, by kind.
-    pub kinds: Vec<ShownKind>,
     /// Whether Docker did not answer, so nobody knows what its containers use and everything stays.
     pub docker_off: bool,
     /// Whether Docker is off, and its machine's settings said what its containers can see.
@@ -76,7 +85,8 @@ impl DiskStands {
             let goes = kind.goes.iter_mut().map(|thing| &mut thing.name);
             goes.chain(kind.stays.iter_mut().flat_map(Self::texts))
         });
-        let ran = self.run.iter_mut().flat_map(|run| {
+        let facts = &mut self.facts;
+        let ran = facts.run.iter_mut().flat_map(|run| {
             let docker = run.docker.iter_mut().filter_map(|gave| match gave {
                 GaveBack::Nothing(why) => Some(why),
                 GaveBack::Bytes(_) => None,
@@ -86,9 +96,9 @@ impl DiskStands {
                 .flat_map(|kept| Self::texts(&mut kept.stay))
                 .chain(docker)
         });
-        self.docker = self.docker.map(|machine| machine.screened(screen));
-        let docker = self.docker.iter_mut().flat_map(ShownMachine::texts);
-        let failed = self.failed.iter_mut().chain(&mut self.run_failed);
+        facts.docker = facts.docker.take().map(|machine| machine.screened(screen));
+        let docker = facts.docker.iter_mut().flat_map(ShownMachine::texts);
+        let failed = facts.failed.iter_mut().chain(&mut facts.run_failed);
         let texts = shown.chain(ran).chain(docker).chain(failed);
         for text in texts {
             if Line::of(text, screen, &[]).is_err() {
@@ -249,7 +259,7 @@ impl DiskLooks {
         let kept = Arc::clone(&self.0);
         let begun = thread::Builder::new()
             .name("co disk".to_owned())
-            .spawn(move || work(&kept));
+            .spawn(move || Worker::here().does(|| work(&kept)));
         begun
             .map(|_| ())
             .map_err(|error| Refusal::new(format!("the clean-up didn't start: {error}")))
@@ -297,14 +307,13 @@ impl Serves for DiskLooks {
         let screen = self.0.looker.screens.screen()?;
         let looks = self.0.looks();
         let last = looks.last.clone();
-        let stands = DiskStands {
+        let facts = DiskFacts {
             looked_at: last.as_ref().map(|found| found.looked_at),
             looking: looks.looking,
             failed: looks.failed.clone(),
             free,
             docker_off: last.as_ref().is_some_and(|found| found.docker_off),
             by_settings: last.as_ref().is_some_and(|found| found.by_settings),
-            kinds: last.map(|found| found.kinds).unwrap_or_default(),
             freeing: looks.freeing,
             run,
             run_failed: looks.run_failed.clone(),
@@ -316,6 +325,8 @@ impl Serves for DiskLooks {
                 .map(|docker| ShownMachine::from(docker.stands())),
         };
         drop(looks);
+        let kinds = last.map(|found| found.kinds).unwrap_or_default();
+        let stands = DiskStands { facts, kinds };
         Ok(stands.screened(&screen))
     }
 }

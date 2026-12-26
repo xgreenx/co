@@ -2,12 +2,13 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 
-use co_core::{At, CommandRunner, Sha};
+use co_core::{At, CommandRunner, Repo, Sha};
 
 use super::git::{Git, Objects};
-use super::{Away, Goes, Job, Leaves, Machine, Parcel, Search, Stays};
+use super::{Away, Goes, Job, Leaves, Look, Machine, Parcel, Search, Stays};
 use crate::entry::What;
 
 /// All it takes to send a run: what may leave is asked again at the turn, since a branch can be hidden, or what was public
@@ -20,19 +21,25 @@ pub struct Sends<'a> {
     /// The search before a push.
     pub search: &'a dyn Search,
     /// Starts git over the clone.
-    pub runner: Box<dyn CommandRunner + Sync>,
+    pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The other machine, or why there is none.
     pub machine: Result<Machine, Stays>,
 }
 
 impl Sends<'_> {
-    /// Where `what`, added at `since`, runs.
-    pub fn goes(&self, what: &What, since: At) -> Goes {
-        Goes::of(what, &self.job(what, since).map(|(_, job)| job))
+    /// Begins to ask GitHub what it shows of `repo`, the repository of `clone`; none where no machine takes a run.
+    pub fn look(&self, clone: &Path, repo: &Repo) -> Option<Look> {
+        let machine = self.machine.is_ok();
+        machine.then(|| Look::begin(self.github, Arc::clone(&self.runner), clone, repo))
+    }
+
+    /// Where `what`, added at `since`, runs, by `look` where GitHub was asked already.
+    pub fn goes(&self, what: &What, since: At, look: Option<Look>) -> Goes {
+        Goes::of(what, &self.job(what, since, look).map(|(_, job)| job))
     }
 
     /// The machine and what it is asked for.
-    fn job(&self, what: &What, since: At) -> Result<(&Machine, Job), Stays> {
+    fn job(&self, what: &What, since: At, look: Option<Look>) -> Result<(&Machine, Job), Stays> {
         let machine = self.machine.as_ref().map_err(Stays::clone)?;
         let away = Away {
             leaves: &self.leaves,
@@ -40,15 +47,16 @@ impl Sends<'_> {
             search: self.search,
             runner: &*self.runner,
         };
-        Ok((machine, away.job(what, since)?))
+        Ok((machine, away.job(what, since, look)?))
     }
 
     /// Runs `what`, added at `since`, over there and gives its exit code. `waits` stands while it waits for a place.
     pub(crate) fn run(&self, what: &What, since: At, waits: &Path, log: &mut impl Write) -> Result<i32, Stays> {
-        let (machine, job) = self.job(what, since)?;
+        let (machine, job) = self.job(what, since, None)?;
+        let runner = &*self.runner;
         let git = Git {
             clone: &what.clone,
-            runner: &*self.runner,
+            runner,
         };
         let objects = Objects::of(&git)?;
         // Its difference where one from the commit that the machine has may go, else all files.
@@ -60,7 +68,7 @@ impl Sends<'_> {
         };
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.
-            let unbuilt = both.spawn(|| job.unbuilt(&what.clone, &*self.runner));
+            let unbuilt = both.spawn(|| job.unbuilt(&what.clone, runner));
             let code = machine.run(&job, files, waits, log)?;
             let told = match unbuilt.join() {
                 Ok(Ok(files)) if files.is_empty() => return Ok(code),

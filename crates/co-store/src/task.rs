@@ -304,7 +304,8 @@ pub struct Task {
     pub prs: IndexMap<PullRequestRef, String>,
     /// The members that wrote a part of a linked PR and let another go on with it.
     pub wrote: BTreeMap<PullRequestRef, BTreeSet<String>>,
-    /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
+    /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
+    /// opener's GitHub login: no member self-reviews it.
     pub outside: IndexMap<PullRequestRef, String>,
     /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
@@ -1043,6 +1044,11 @@ impl Task {
             return None;
         }
         self.prs.get(pr).map(String::as_str)
+    }
+
+    /// Whether the work of `row` is the review of a request that someone outside the company opened.
+    pub fn reviews_outside(&self, row: &Row) -> bool {
+        row.review_of().is_some_and(|pr| self.outside.contains_key(&pr))
     }
 
     /// Whether `member` holds `row` or held it once.

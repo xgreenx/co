@@ -1,7 +1,7 @@
 //! `pr.hold`, `pr.unhold` and `pr.holds`: any member keeps one pull request from merging, whatever head it is at, until
 //! that member or a manager lets it go. A hold for another member's finding ends by the word of that one.
 
-use co_core::{At, MANAGER, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_core::{At, MANAGER, PullRequestRef, Refusal};
 use co_store::called::called;
 use co_store::roster::Directory;
 
@@ -15,29 +15,14 @@ use crate::send::Sending;
 impl Answer<HoldRoute> for Sending {
     /// Holds it for the caller, whoever else holds it; a second hold of the caller's for the same finder takes the first
     /// one's place, so none for another's finding goes by a new one of the caller's own.
-    /// Refused without a reason, which is all that the stopped merge can tell, and with one that is long, takes more
-    /// than one line or holds a credential.
+    /// Refused without a reason that others can read, which is all that the stopped merge can tell.
     fn answer(&self, asking: &Asking, HoldPr { pr, reason, finding }: HoldPr) -> Result<(), Refusal> {
-        let reason = reason.trim();
-        if reason.is_empty() {
-            return Err(Refusal::new(format!("a hold of {pr} says why: --reason \"…\"")));
-        }
-        if !reason.is_one_line() {
-            return Err(Refusal::new(
-                "the reason of a hold is one line: a refused merge prints it.",
-            ));
-        }
-        TooLong::check(reason)?;
-        if let Some(found) = self.secrets.secret(reason) {
-            return Err(Refusal::new(format!(
-                "the reason holds a credential ({found}); the log keeps every reason."
-            )));
-        }
+        let reason = self.secrets.reason(&reason)?;
         let hold = PrHold {
             pr,
             by: asking.member.as_str().to_owned(),
             at: self.clock.now().into(),
-            reason: reason.to_owned(),
+            reason,
             finder: match finding {
                 Some(finding) => Some(self.finder(finding)?).filter(|finder| finder != asking.member.as_str()),
                 None => None,

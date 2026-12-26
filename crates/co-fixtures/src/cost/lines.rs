@@ -37,8 +37,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Looks,
-                each: 8,
-                why: "eight duties ask for the time of each task's log once each",
+                each: 9,
+                why: "nine duties ask for the time of each task's log once each",
             },
         ],
         again: &[],
@@ -194,6 +194,18 @@ const LINES: &[Line] = &[
     },
     Line {
         of: "overtime",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            STAMP,
+        ],
+        again: &[STAMP],
+    },
+    Line {
+        of: "openers",
         first: &[
             Grows {
                 what: What::Files,

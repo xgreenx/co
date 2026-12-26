@@ -51,6 +51,7 @@ clap = { version = "4.6.7", features = ["derive"] }
 command-fds = "0.3.4"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 globset = "0.4.22"
+heck = "0.5.0"
 hex = "0.4.3"
 hmac = "0.13.0"
 httparse = "1.10.1"

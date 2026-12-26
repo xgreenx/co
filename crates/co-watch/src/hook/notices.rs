@@ -49,7 +49,7 @@ use crate::prs::Hears;
 use crate::watched::LiveRows;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, Home, PrState, PullRequestRef, Refusal, Repo};
-use co_github::{Activity, Carry, GitHub, GitHubError, KeptCarry, Settlement};
+use co_github::{Activity, Carry, GitHub, GitHubError, KeptCarry, Part, Settlement};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
 use co_store::settings::Settings;
@@ -335,7 +335,7 @@ struct Teller<G> {
 impl<G: GitHub> Teller<G> {
     /// Runs `work` on the teller; a panic in it is logged and drops the news it held, and the worker goes on.
     fn guarded(&mut self, what: &'static str, work: impl FnOnce(&mut Self)) {
-        if panic::catch_unwind(AssertUnwindSafe(|| work(self))).is_err() {
+        if panic::catch_unwind(AssertUnwindSafe(|| Part::here().does(|| work(self)))).is_err() {
             tracing::error!(
                 what,
                 "co watch.github: telling panicked; what it held is dropped untold, the worker goes on"

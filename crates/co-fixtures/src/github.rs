@@ -94,6 +94,9 @@ pub type Meanwhile = Box<dyn FnOnce() + Send>;
 pub struct FakeGitHub {
     /// Each PR by its link.
     pub prs: BTreeMap<String, PullRequest>,
+    /// Whether the look at a merge's start, with the login that merges, shows no block where
+    /// [`FakeGitHub::merge_state`] tells one.
+    pub unblocked: bool,
     /// The branches a ruleset or a protection guards.
     pub guarded: BTreeSet<String>,
     /// Each PR's changed paths by its link.
@@ -759,6 +762,7 @@ impl Acting for FakeGitHub {
     fn before(&self, act: &Act, _: &Doer, pressed: bool) -> std::result::Result<Before, ActError> {
         if let Act::Merge { pr, .. } = act
             && !pressed
+            && !self.unblocked
             && self.since.lock().whole().is_none()
             && let Some(merge) = self.merge_state.get(&pr.to_string())
             && merge.status == MergeStatus::Blocked

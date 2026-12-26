@@ -10,7 +10,7 @@ use std::{io, slice, thread};
 use co_core::company::REPOSITORY;
 use co_core::daemon::{Handler, Serves as _};
 use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
-use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, MainRow, Mirrors, SecondLook};
+use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, MainRow, Mirrors, Part, SecondLook};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
@@ -635,7 +635,7 @@ impl Tended {
         }
         let follow = move || {
             loop {
-                takes.tend();
+                Part::here().does(|| takes.tend());
                 if heard.recv_timeout(Self::PERIOD) == Err(mpsc::RecvTimeoutError::Disconnected) {
                     return;
                 }

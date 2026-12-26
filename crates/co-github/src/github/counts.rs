@@ -26,6 +26,15 @@ pub struct Counts(Arc<Mutex<BTreeMap<Counted, Times>>>);
 impl Counts {
     /// Counts `gh <args>`, asked for `payer`, which ended as `answer`.
     pub(crate) fn note<T>(&self, payer: Payer, args: &[&str], answer: &Result<T>) {
+        self.adds(payer, args, answer.as_ref().is_err_and(GitHubError::limited));
+    }
+
+    /// Counts `gh <args>` on the login `gh` holds, which a program of its own ran and `printed` on standard error.
+    pub fn ran(&self, args: &[&str], printed: &str) {
+        self.adds(Payer::Holder, args, printed.to_lowercase().contains("rate limit"));
+    }
+
+    fn adds(&self, payer: Payer, args: &[&str], refused: bool) {
         let asked = Counted {
             payer,
             quota: Quota::of(args),
@@ -35,7 +44,7 @@ impl Counts {
         let mut counts = self.0.lock().whole();
         let times = counts.entry(asked).or_default();
         times.calls += 1;
-        times.refused += u64::from(answer.as_ref().is_err_and(GitHubError::limited));
+        times.refused += u64::from(refused);
     }
 
     /// The calls so far; the count begins again.
@@ -73,13 +82,21 @@ impl Part {
         Part(format!("route {name}"))
     }
 
+    /// What the member `name` reads.
+    pub fn member(name: &str) -> Part {
+        Part(format!("member {name}"))
+    }
+
     /// The part that runs here: the one the thread works for, else by the thread's name.
     pub fn here() -> Part {
-        PART.with_borrow(Option::clone).unwrap_or_else(|| {
-            let thread = thread::current();
-            let name = thread.name().unwrap_or("unnamed");
-            Part(name.strip_prefix("co ").unwrap_or(name).to_owned())
-        })
+        PART.with_borrow(Option::clone).unwrap_or_else(Part::of_thread)
+    }
+
+    /// The part that this thread's name says.
+    pub(crate) fn of_thread() -> Part {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        Part(name.strip_prefix("co ").unwrap_or(name).to_owned())
     }
 
     /// What `work` answers, its calls on this thread counted for this part.

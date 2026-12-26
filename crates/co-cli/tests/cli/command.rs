@@ -16,9 +16,11 @@ use co_cli::cmd::self_merge::Hands;
 use co_cli::piped::{Output, Piped};
 use co_cli::{Area, Checked, Cli, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, CLAUDE_CHILD, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{
+    At, Build, CLAUDE_CHILD, Env, MANAGER, PrOutside, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId,
+};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{TaskFolder, URL};
+use co_fixtures::tasks::{TaskFolder, URL, linked, pull, session};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, ReadRoute, Received, Sender, ShowRoute};
 use co_messages::messages::held_but;
 use co_messages::messages::record::{MergeLine, Wake};
@@ -417,19 +419,16 @@ fn a_step_on_a_request_goes_on_over_a_message_about_another() {
     }
 }
 
-/// A step on a row of a task.
-struct OnRow {
-    task: TaskId,
-    row: String,
-}
+/// A step about `.0`.
+struct On(About);
 
-impl Command for OnRow {
+impl Command for On {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
     }
 
     fn about(&self) -> Option<About> {
-        Some(About::default().rows([&self.row]).within(&self.task))
+        Some(self.0.clone())
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -439,12 +438,18 @@ impl Command for OnRow {
 }
 
 /// Breaks: stop every step at the word of a stop; let a row go on that the stop does not name; take a member's text for
-/// `co`'s own word; or take the rows from the word, where the stop that stands says otherwise.
+/// `co`'s own word; take the rows from the word, where the stop that stands says otherwise; or stop the review of a
+/// request from outside the company, by its link or by its row, which the stop lets go on.
 #[test]
 fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
     let id: MessageId = "M-0001".parse().expect("an id");
     let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
-    let only = |row: &str| Except::from([format!("T-0001/{row}")]);
+    let theirs = "https://github.com/ada/engine/pull/7";
+    let plan = format!(
+        "| task | owner | files | state |\n|---|---|---|---|\n| Oven: its part | ada | a.rs | open |\n\
+         | Theirs: the review of {theirs} | ada | none, a review | open |\n\
+         | Mends: what {theirs} lacks | ada | b.rs | open |\n"
+    );
     let peer = Sender::Member("local_peer".parse().expect("a session"));
     for (stands, told, sender, row, runs) in [
         (Some("Oven"), "Oven", Sender::Watcher, "Oven", true),
@@ -452,8 +457,23 @@ fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
         (Some("Oven"), "Oven", peer, "Oven", false),
         (Some("Door"), "Oven", Sender::Watcher, "Oven", false),
         (None, "Oven", Sender::Watcher, "Oven", false),
+        (Some("Oven"), "Oven", Sender::Watcher, "Theirs", true),
+        (Some("Oven"), "Oven", Sender::Watcher, "Mends", false),
+        (Some("Oven"), "Oven", Sender::Watcher, theirs, true),
+        (Some("Oven"), "Oven", Sender::Watcher, URL, false),
     ] {
         let case = Case::new("local_developer");
+        let lead = session("local_lead");
+        let task = case.folder.create("Brakes", &lead).id;
+        fs::write(case.folder.root().join(&task).join("plan.md"), &plan).expect("a plan");
+        let outside = PrOutside {
+            url: pull(theirs),
+            author: "hedy".to_owned(),
+        };
+        for body in [linked(theirs), linked(URL), outside.into()] {
+            case.folder.append(&task, &lead, body, None).expect("a write");
+        }
+        let only = |row: &str| Except::from([format!("{task}/{row}")]);
         if let Some(goes) = stands {
             let held = Change::Held {
                 at,
@@ -497,11 +517,13 @@ fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
                 (route, _) => Answer::refused(route),
             },
         );
-        let step = OnRow {
-            task: "T-0001".parse().expect("a task"),
-            row: row.to_owned(),
+        let about = match row.parse() {
+            Ok(request) => About::requests([&request]),
+            Err(_) => About::default()
+                .rows([&row.to_owned()])
+                .within(&task.parse().expect("a task")),
         };
-        assert_eq!(case.printed(step).0.is_ok(), runs, "{said}");
+        assert_eq!(case.printed(On(about)).0.is_ok(), runs, "{said}");
     }
 }
 
@@ -982,6 +1004,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory read N-0001",
                 "memory propose --body-file -",
                 "pr diff https://github.com/ada/company/pull/9",
+                "pr first oven --because w",
                 "pr take",
                 "pr take https://github.com/ada/company/pull/9",
                 "wait add ask --recommend yes",
@@ -1011,6 +1034,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "word show W-0001",
                 "callers of",
                 "callers traces",
+                "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
                 "disk",
                 "disk --stays",
@@ -1243,7 +1267,8 @@ fn a_command_that_waits_is_not_timed() {
         "update",
         "version 0.3.0",
         "cargo +nightly fmt --check",
-        "run add -- cargo test",
+        "run turn {}",
+        "run call",
         "agent",
         "webhook",
         "msg wait",
@@ -1259,6 +1284,7 @@ fn a_command_that_waits_is_not_timed() {
         "msg inbox",
         "msg send dev-2 --body-file -",
         "hook stop",
+        "run add -- cargo test",
         "wait list",
     ] {
         assert!(!waits(line), "{line}");

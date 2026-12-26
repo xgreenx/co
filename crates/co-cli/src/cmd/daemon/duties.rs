@@ -29,6 +29,7 @@ mod lost_entries;
 mod note_sources;
 mod offers;
 mod old_rehearsals;
+mod openers;
 mod overtime;
 mod own_login;
 mod pace;
@@ -186,6 +187,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["old-rehearsals"],
         start: |starting| starting.old_rehearsals(),
+    },
+    Timed {
+        names: &["openers"],
+        start: |starting| starting.openers(),
     },
     Timed {
         names: &["overtime"],

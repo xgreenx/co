@@ -88,6 +88,31 @@ fn a_new_branch_is_shown_from_where_it_leaves_main_then_pushed_and_read_back() {
     assert_eq!(pair.show(&sha).expect("read").1, None);
 }
 
+/// Break: ask only the commits that the branch holds where it leaves main, and it is refused once main moved.
+#[test]
+fn a_new_branch_is_shown_from_where_it_left_main_once_main_moved() {
+    let pair = Pair::new();
+    let left = pair.at(&pair.remote(), "main");
+    git(&pair.clone(), &["switch", "-q", "-c", "fix"]);
+    let sha = pair.commit("a", "1\n");
+    git(&pair.clone(), &["switch", "-q", "main"]);
+    pair.commit("b", "2\n");
+    git(&pair.clone(), &["push", "-q", "origin", "main"]);
+    let (_, shown) = pair.show(&sha).expect("shown");
+    let shown = shown.expect("a change");
+    assert_eq!((shown.base, shown.names), (left, vec!["a".to_owned()]));
+}
+
+/// Break: take main's tip for the start where the two share no commit.
+#[test]
+fn a_branch_that_shares_no_commit_with_main_is_refused() {
+    let pair = Pair::new();
+    git(&pair.clone(), &["switch", "-q", "--orphan", "fix"]);
+    let sha = pair.commit("a", "1\n");
+    let refused = pair.show(&sha).map(|_| ()).expect_err("no start");
+    assert!(refused.contains("shares no commit with main"), "{refused}");
+}
+
 /// Break: push with `+`, or leave out the check of the branch's commit.
 #[test]
 fn a_push_lands_only_as_a_fast_forward() {
