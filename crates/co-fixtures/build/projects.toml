@@ -1,3 +1,10 @@
-# The repositories that make a project, as `owner/name` patterns.
+# The repositories that make a project, as `owner/name` patterns. A project that began before its record is a table, which
+# also names the day the record begins and the files from before it, each below the checkout or after `~/`: `co recall`
+# names them where it finds none of the owner's words, and `co ask` where a question goes on the owner's list.
 core = ["acme-labs/*"]
 site = ["acme/site", "acme-labs/indexer"]
+
+[garden]
+repositories = ["acme/garden"]
+record_begins = "2026-11-21"
+earlier = ["docs/keys.md", "docs/plants.md"]

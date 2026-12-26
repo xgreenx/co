@@ -521,7 +521,7 @@ fn a_reach_names_a_task_a_row_and_a_project_that_exist() -> Outcome {
     assert_eq!(refused(gone, Ends::Task)?, "T-9999 is no task");
     assert_eq!(
         refused("project:web".parse()?, Ends::Replaced)?,
-        "web is no project; there are: core, site"
+        "web is no project; there are: core, garden, site"
     );
     Ok(())
 }

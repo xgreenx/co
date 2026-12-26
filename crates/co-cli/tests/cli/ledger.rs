@@ -73,6 +73,7 @@ use co_core::{
     NoteId,
     PrLinked,
     Refusal,
+    ReposAdded,
     TaskId,
     Verdict,
     Way,
@@ -1493,6 +1494,50 @@ fn recall_says_where_else_to_look() -> Outcome {
     assert!(asked.ends_with(NONE_FITS), "{asked}");
     let named = desk.recall(&["D-004"], false)?;
     assert!(!named.contains(NONE_FITS.trim()), "{named}");
+    Ok(())
+}
+
+/// A member of a project that began before its record hears which texts are from before it, once, when no record with the
+/// owner's words holds half of the question; not when one does, nor for a bare id, nor on no task of the project. Breaks:
+/// tell it for every question; tell it to a caller on no task; count a record that shares one word as an answer.
+#[test]
+fn recall_names_the_texts_from_before_a_projects_record() -> Outcome {
+    let desk = Desk::open();
+    desk.add("manager", decision("the cellar stays locked"))?;
+    let garden = ReposAdded {
+        repos: vec!["acme/garden".to_owned()],
+    };
+    let manager = session("local_manager");
+    desk.folder
+        .append(&desk.task, &manager, garden.into(), None)?;
+    let asked = |key: &str, term: &str| {
+        let recall = RecallArgs {
+            terms: vec![term.to_owned()],
+            all: false,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let older = "\ngarden began before its record, which begins 2026-11-21; read first: docs/keys.md; gone: docs/plants.md\n";
+    for (key, term, told) in [
+        (
+            "developer",
+            "which gravel fills those raised cellar beds",
+            1,
+        ),
+        ("developer", "stays the cellar locked", 0),
+        ("developer", "P-0001", 0),
+        ("stranger", "which gravel fills those raised cellar beds", 0),
+    ] {
+        let printed = asked(key, term)?;
+        assert_eq!(
+            printed.matches(older).count(),
+            told,
+            "{key}, {term}: {printed}"
+        );
+    }
     Ok(())
 }
 

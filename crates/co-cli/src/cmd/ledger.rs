@@ -516,12 +516,26 @@ impl Office<'_> {
 
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
     fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, ReadStore>, Refusal> {
-        let me = staffed.directory.member(self.session);
-        let mine = staffed.tasks.iter().filter(|task| {
-            task.open() && me.is_some_and(|me| task.members.contains_key(me))
-        });
         let moment = Moment::at(self.store, self.today());
+        let mine = self.mine(staffed);
         Ok(Asker::of(moment, mine, &Projects::of(self.build)?))
+    }
+
+    /// The open tasks the caller is on.
+    fn mine<'s>(&self, staffed: &'s Staffed) -> impl Iterator<Item = &'s Task> {
+        let me = staffed.directory.member(self.session);
+        staffed.tasks.iter().filter(move |task| {
+            task.open() && me.is_some_and(|me| task.members.contains_key(me))
+        })
+    }
+
+    /// Where the older answers of the projects of the caller's open tasks stand, a line for each that began before its
+    /// record.
+    fn older(&self, staffed: &Staffed) -> Result<String, Refusal> {
+        let repos = self.mine(staffed).flat_map(|task| &task.repos);
+        let older =
+            Projects::of(self.build)?.older(repos.map(String::as_str), self.build)?;
+        Ok(older.iter().map(|one| format!("{one}\n")).collect())
     }
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
@@ -648,18 +662,24 @@ impl Office<'_> {
         Ok(units)
     }
 
-    /// The `limit` best of the records the caller may read, with `mail` its messages among them.
+    /// The `limit` best of the records the caller may read, with `mail` its messages among them, and where older answers
+    /// stand when none of the owner's words is among them.
     fn recalled(
         &self,
         recall: &Recall,
         mail: Option<&[Received]>,
         limit: usize,
-    ) -> Result<Hits, Refusal> {
+    ) -> Result<(Hits, String), Refusal> {
         let staffed = Staffed::of(self.store, self.build)?;
         let units = self.units(&staffed, mail)?;
         let ledger =
             Ledger::of(self.store)?.shown(|task| staffed.shows(task, self.session));
-        Ok(recall.search(&ledger, &units, &self.asker(&staffed)?, limit))
+        let hits = recall.search(&ledger, &units, &self.asker(&staffed)?, limit);
+        let older = match hits.unanswered() {
+            true => self.older(&staffed)?,
+            false => String::new(),
+        };
+        Ok((hits, older))
     }
 }
 
@@ -693,8 +713,8 @@ impl RecallArgs {
             let hits = office.recalled(&recall, mail.as_deref(), self.limit);
             (hits, notes.joined())
         });
-        let hits = hits?;
-        let mut printed = notes.nearest + &hits.to_string();
+        let (hits, older) = hits?;
+        let mut printed = notes.nearest + &hits.to_string() + &older;
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
         }
