@@ -46,6 +46,7 @@ fn a_use_that_no_older_version_has_takes_no_folder() -> Result<(), Box<dyn Error
     let copies = StateCopies::of(state.path().to_owned());
     assert!(copies.take_over().is_empty());
     assert!(!copies.at(CopyUse::Names).exists());
+    assert!(state.path().join("names").is_dir());
     Ok(())
 }
 
