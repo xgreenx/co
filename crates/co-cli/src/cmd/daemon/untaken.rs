@@ -54,8 +54,6 @@ impl Duty for LeftFree {
     }
 
     fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        // A pass that fails names no moment, or the next one would run at once.
-        self.next = None;
         let roster = self.offers.store.reading().roster()?;
         let all = self.offers.looks.company().untaken(&roster)?;
         let (due, waits): (Vec<Untaken>, Vec<Untaken>) = all.into_iter().partition(|one| one.due() <= now);

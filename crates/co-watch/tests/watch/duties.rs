@@ -32,7 +32,7 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
 use co_watch::checks::ChecksTold;
-use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
+use co_watch::duty::{CALM, Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
 use co_watch::runwatch::{Runs, RunsTold};
 use co_watch::tried::Tried;
 use jiff::{SignedDuration, Timestamp};
@@ -1043,17 +1043,17 @@ fn the_next_look_is_at_its_moment_within_the_pause_and_the_pace() {
     assert_eq!(wait(Some(-3_600)), Duration::from_millis(50));
 }
 
-/// Break: end a duty's turns at a pass that failed.
+/// A duty whose moment passed while its source does not read runs again, though not before [`CALM`] is over.
+/// Break: wait [`Duty::PAUSE`] alone after a failed turn, and it runs each second for as long as the fault lasts.
 #[test]
-fn a_duty_that_fails_is_looked_at_again() {
+fn a_duty_that_fails_past_its_moment_is_looked_at_again_in_a_minute() {
     let desk = Desk::new();
     let (passed, passes) = mpsc::channel();
-    let mut running = Running::default();
-    running
-        .start(&desk.duties, Due(Some(Timestamp::UNIX_EPOCH), passed))
-        .unwrap();
-    for _ in 0..3 {
-        passes.recv_timeout(BOUND).expect("a pass after one that failed");
+    let mut due = Due(Some(Timestamp::UNIX_EPOCH), passed);
+    for _ in 0..2 {
+        let turn = desk.duties.turn(&mut due);
+        assert_eq!(turn, Passed::Failed);
+        assert_eq!(turn.wait(due.every(desk.duties.clock.now())), CALM);
     }
-    running.stop();
+    assert_eq!(passes.try_iter().count(), 2);
 }

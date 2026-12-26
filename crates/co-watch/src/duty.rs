@@ -41,6 +41,8 @@ use crate::watcher::Input;
 pub(crate) const STORE_REST: Duration = Duration::from_secs(10);
 /// How soon a duty looks again while the owner's hold stands.
 pub const RECHECK: Duration = Duration::from_secs(30);
+/// The shortest a duty waits after a failed turn, whose moment may have passed while the fault lasts.
+pub const CALM: Duration = Duration::from_secs(60);
 /// The longest a duty waits after a failed turn, so one whose next pass is a day away tries again the same day.
 pub const RETRY: Duration = Duration::from_secs(300);
 /// The role that looks into an alert, a failed run or a visitor's report.
@@ -132,8 +134,7 @@ pub trait Duty: Send + 'static {
     /// The longest the duty goes without a pass.
     const EVERY: Duration;
 
-    /// The shortest wait for [`Duty::next`]: a moment that is past already, as after a pass that failed, brings no pass
-    /// upon pass.
+    /// The shortest wait for [`Duty::next`]: a moment that is past already brings no pass upon pass.
     const PAUSE: Duration = Duration::from_secs(1);
 
     /// What the duty keeps between passes; a duty with no record yet starts from its default.
@@ -333,12 +334,13 @@ pub enum Passed {
 }
 
 impl Passed {
-    /// How long until the next turn of a duty whose next pass is `every` away: within [`RETRY`] after a failed turn.
+    /// How long until the next turn of a duty whose next pass is `every` away: after a failed turn, [`CALM`] at the
+    /// least and [`RETRY`] at the most.
     pub fn wait(&self, every: Duration) -> Duration {
         match self {
             Passed::Held => RECHECK,
             Passed::Told(_) => every,
-            Passed::Failed => every.min(RETRY),
+            Passed::Failed => every.clamp(CALM, RETRY),
         }
     }
 }
