@@ -46,7 +46,9 @@ fn a_wait_ends_once_its_count_is_another() {
 
     let mut moves = CountNews::since(Some(7), &room, counted);
     thread::scope(|scope| {
-        let waits = scope.spawn(|| {
+        let count = &*count;
+        // It takes what counts with it, so a wait that ends too soon ends the looks as well.
+        let waits = scope.spawn(move || {
             moves.wait().expect("it moved");
             count.load(Ordering::SeqCst)
         });
