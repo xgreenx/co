@@ -566,8 +566,10 @@ impl LockFolder {
             rule("deny file-write-unlink", &above),
             format!("(deny file-read-data (literal \"{own}/sign\"))\n"),
             rule("deny process-exec*", &each(&lock.outside)),
-            // A shell that this machine's own sign-in starts stands outside the lock. `localhost` is each address of it.
+            // A shell that this machine's own sign-in starts stands outside the lock. `localhost` is each address of it but
+            // for an IPv4 one written as IPv6, which only `*` matches: so port 22 is closed over IPv6 to other machines too.
             "(deny network-outbound (remote ip \"localhost:22\"))\n".to_owned(),
+            "(deny network-outbound (remote tcp6 \"*:22\"))\n".to_owned(),
             "(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
             rule("allow appleevent-send", &steered),
             rule("allow process-exec* (with no-sandbox)", &each(&lock.free_programs)),

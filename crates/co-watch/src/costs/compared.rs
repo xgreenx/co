@@ -17,8 +17,9 @@ const TIMES: f64 = 1.5;
 /// How often a command has to have run in both hours for its middle time to say something.
 const RUNS: usize = 20;
 /// The commands that last as long as what they wait for or run.
-const WAITING: [&str; 11] = [
-    "agent", "claude", "daemon", "msg wait", "page", "run", "slack", "timeout", "update", "version", "webhook",
+const WAITING: [&str; 13] = [
+    "agent", "cargo", "claude", "daemon", "forge", "msg wait", "page", "run", "slack", "timeout", "update", "version",
+    "webhook",
 ];
 
 /// What is measured, each with how much more of it in an hour is worth a word.

@@ -207,7 +207,7 @@ fn an_hour_goes_on_after_a_restart_until_it_is_full() {
     drop(meter);
 }
 
-/// Breaks: compare by the hour alone, or by the run alone; take the last hour of the version before, not its first.
+/// Breaks: compare by the hour alone, or by the run alone; judge a command that waits; take the last hour of the version before, not its first.
 #[test]
 fn a_part_is_costlier_by_the_hour_and_by_the_run() {
     let before = hour("1.0", 0, (100, 50), 100);
@@ -223,6 +223,24 @@ fn a_part_is_costlier_by_the_hour_and_by_the_run() {
     assert_eq!(costlier(hour("2.0", 2, (100, 50), 130)), [""; 0], "not clearly");
     assert_eq!(costlier(hour("2.0", 2, (100, 200), 100)), ["co next"]);
     assert_eq!(costlier(hour("2.0", 2, (10, 200), 10)), [""; 0], "too few runs");
+
+    let builds = |ms| {
+        let mut hour = hour("2.0", 2, (100, 50), 100);
+        for command in ["cargo", "run add", "msg wait"] {
+            hour.commands.insert(command.to_owned(), vec![ms; 100]);
+        }
+        hour
+    };
+    let hours = [
+        Hour {
+            version: "1.0".to_owned(),
+            began: at(0),
+            ..builds(100)
+        },
+        builds(9000),
+    ];
+    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
+    assert_eq!(compared.costlier(), [], "they last as long as what they wait for");
 
     let small = [hour("1.0", 0, (100, 50), 1), hour("2.0", 1, (100, 50), 9)];
     let compared = Compared::before(&small, &small[1]).expect("a version before");
