@@ -42,13 +42,12 @@ pub(crate) trait LintsHere {
 impl LintsHere for Whole {
     fn linted_here(&self, clone: &Path) -> String {
         let read = (|| {
-            let own = env::current_exe().map_err(|e| format!("this binary's path: {e}"))?;
-            let words = vec![own.display().to_string(), FreeFunctionsArgs::NAME.to_owned()];
+            let reader = FreeFunctionsArgs::reader().map_err(|e| format!("this binary's path: {e}"))?;
             let (start, head) = self.sides();
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            Linter::read(&Reader(Arc::new(Program(words))), clone, (&start, &head), sides).map_err(|e| e.to_string())
+            Linter::read(&reader, clone, (&start, &head), sides).map_err(|e| e.to_string())
         })();
         match read.map(|added| added.to_string()) {
             Ok(says) if says.is_empty() => "the lint finds no free function in the Rust this request adds\n".to_owned(),
@@ -65,6 +64,12 @@ pub struct FreeFunctionsArgs {}
 impl FreeFunctionsArgs {
     /// The command below `co`.
     pub(crate) const NAME: &'static str = "free-functions";
+
+    /// The lint's reader that starts this binary's `co free-functions` for each file it parses.
+    pub(crate) fn reader() -> io::Result<Reader> {
+        let words = vec![env::current_exe()?.display().to_string(), Self::NAME.to_owned()];
+        Ok(Reader(Arc::new(Program(words))))
+    }
 }
 
 impl Command for FreeFunctionsArgs {
