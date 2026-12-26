@@ -1,5 +1,7 @@
 //! The free functions that a change adds, told by its own two sides: a repository needs no list for it.
 
+use std::collections::BTreeSet;
+
 use crate::{
     apart::Sides,
     find::{
@@ -9,10 +11,7 @@ use crate::{
         Linted,
     },
     free::Free,
-    lints::{
-        FREE_FUNCTION,
-        Lint,
-    },
+    lints::FREE_FUNCTION,
     standing::MEND,
 };
 
@@ -36,6 +35,8 @@ pub struct Added {
     pub unread: Vec<(String, String)>,
     /// What the lints that read one file at a time find.
     pub found: Vec<Found>,
+    /// The lints that ran.
+    pub read: BTreeSet<LintName>,
 }
 
 impl Added {
@@ -51,6 +52,7 @@ impl Added {
                 before,
                 after,
                 found,
+                unread,
             }) = sides
             else {
                 let why = "it nests too deep or takes too long".to_owned();
@@ -58,6 +60,10 @@ impl Added {
                 continue;
             };
             added.found.extend(found);
+            // A text that does not read says so once.
+            if let Some(why) = unread.filter(|_| after.is_ok()) {
+                added.unread.push((path.to_owned(), why));
+            }
             // What a file held that did not read is not known, so nothing in it is called new.
             let Some(before) = before else { continue };
             let mut before: Vec<Option<Free>> = before.into_iter().map(Some).collect();
@@ -103,11 +109,11 @@ impl Added {
         });
         let unread = self.unread.into_iter();
         Linted {
-            read: Lint::by_text().collect(),
+            read: self.read,
             finds: free.chain(self.found).collect(),
             unread: unread
                 .map(|(path, why)| {
-                    format!("{path} does not read, so nothing is said of it: {why}")
+                    format!("{path} does not read, so a lint says nothing of it: {why}")
                 })
                 .collect(),
         }

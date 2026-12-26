@@ -31,7 +31,6 @@ use co_github::{
 };
 use co_lints::{
     Edited,
-    Lint,
     LintRules,
     Linted,
     LintsError,
@@ -89,7 +88,7 @@ pub enum LintError {
     /// The files were not parsed.
     #[error(transparent)]
     Read(#[from] ReadError),
-    /// The settings do not say what each lint does.
+    /// The settings do not read.
     #[error(transparent)]
     Rules(#[from] LintsError),
 }
@@ -109,22 +108,23 @@ impl Linter {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                Linter::read((&rules, &self.reader), clone, (start, head), sides)
+                Linter::read(&self.reader, &rules, clone, (start, head), sides)
             })?
     }
 
     /// What the lints say of the change in `clone` from `start` to `head`, by `sides`: the path of each changed file
-    /// before and after. Files that no lint reads are passed over. Those of the whole repository are read where `rules` let
-    /// a lint run that compares the change with them.
+    /// before and after. Files that no lint reads are passed over, and `rules` tell which run. Those of the whole
+    /// repository are read where a lint runs that compares the change with them.
     pub fn read<'p>(
-        (rules, reader): (&LintRules, &Reader),
+        reader: &Reader,
+        rules: &LintRules,
         clone: &Path,
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Result<Linted, LintError> {
         let sides: Vec<(&str, &str)> = sides
             .into_iter()
-            .filter(|(_, new)| Lint::any_reads(new))
+            .filter(|(_, new)| rules.read(new))
             .collect();
         let runner = System::default();
         let files = |commit| Files {
@@ -142,7 +142,7 @@ impl Linter {
                 after: after.get(*new).map(String::as_str),
             })
             .collect();
-        let mut linted = reader.added(&edited)?.linted();
+        let mut linted = reader.added(&edited, rules.by_text())?.linted();
         let paths: Vec<&str> = edited.iter().map(|file| file.path).collect();
         let over_tree = rules.over_tree(&paths);
         if over_tree.is_empty() {
@@ -150,7 +150,7 @@ impl Linter {
         }
         let paths = files(head).paths()?;
         let tree = files(head).texts(paths.lines().filter(|path| Tree::reads(path)))?;
-        match reader.over_tree(&over_tree, &edited, tree) {
+        match reader.over_tree(over_tree.clone(), &edited, tree) {
             Ok(finds) => {
                 linted.finds.extend(finds);
                 linted.read.extend(over_tree);

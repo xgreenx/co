@@ -1,7 +1,7 @@
 //! Files read in a process of their own, which some of them end.
 
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     sync::{
         Arc,
         atomic::{
@@ -19,6 +19,8 @@ use co_core::{
 use co_lints::{
     Answers,
     Edited,
+    Handed,
+    LintName,
     ReadError,
     Reader,
     Sides,
@@ -50,15 +52,12 @@ impl Scripted {
     }
 }
 
-/// A file's path, and its text before and after a change.
-type Texts = (String, Option<String>, Option<String>);
-
 impl Answers for Scripted {
     fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {
         self.started.fetch_add(1, Ordering::Relaxed);
-        let mut given: BTreeMap<String, Vec<Texts>> =
-            serde_json::from_slice(&given).expect("the files");
-        let files = given.remove("files").expect("the files");
+        let Handed {
+            lints, mut files, ..
+        } = serde_json::from_slice(&given).expect("the files");
         let ends = |file: &Texts| {
             let after = file.2.as_deref();
             [DEEP, LONG, SHORT]
@@ -66,8 +65,13 @@ impl Answers for Scripted {
                 .find(|end| after == Some(end))
         };
         let at = files.iter().position(|file| ends(file).is_some());
-        let read = &files[..at.unwrap_or(files.len())];
         let end = at.and_then(|at| ends(&files[at]));
+        files.truncate(at.unwrap_or(files.len()));
+        let read = Handed {
+            lints,
+            files,
+            tree: None,
+        };
         if end == Some(LONG) {
             return Err(RunError::Timeout {
                 program: "scripted".to_owned(),
@@ -76,9 +80,7 @@ impl Answers for Scripted {
         }
         let mut stdout = Vec::new();
         Sides::answer(
-            serde_json::to_vec(&BTreeMap::from([("files", read)]))
-                .expect("the files")
-                .as_slice(),
+            serde_json::to_vec(&read).expect("the files").as_slice(),
             &mut stdout,
         )
         .expect("they are read");
@@ -105,6 +107,11 @@ fn new<'t>(path: &'t str, after: &'t str) -> Edited<'t> {
     }
 }
 
+/// The lint for free functions alone.
+pub(crate) fn functions() -> BTreeSet<LintName> {
+    ["free-function".parse().expect("a lint's name")].into()
+}
+
 const ADDS: &str = "fn next(row: &Row) {}";
 
 /// Breaks: end with the process; name another file than the one that ended it; or leave those after it unread.
@@ -117,7 +124,9 @@ fn a_file_that_ends_the_process_does_not_read_and_the_others_do() {
         new("d.rs", ADDS),
     ];
     let (reader, process) = Scripted::default().starts();
-    let added = reader.added(&files).expect("the change is read");
+    let added = reader
+        .added(&files, functions())
+        .expect("the change is read");
     let new: Vec<&str> = added.new.iter().map(|(path, _)| path.as_str()).collect();
     let unread: Vec<&str> = added.unread.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!((new, unread), (vec!["a.rs", "d.rs"], vec!["b.rs", "c.rs"]));
@@ -128,7 +137,7 @@ fn a_file_that_ends_the_process_does_not_read_and_the_others_do() {
     );
     let told = added.linted().unread().unwrap_or_default();
     assert!(
-        told.contains("- b.rs does not read, so nothing is said of it: "),
+        told.contains("- b.rs does not read, so a lint says nothing of it: "),
         "{told}"
     );
 }
@@ -138,7 +147,7 @@ fn a_file_that_ends_the_process_does_not_read_and_the_others_do() {
 fn files_that_take_too_long_do_not_read() {
     let (reader, process) = Scripted::default().starts();
     let added = reader
-        .added(&[new("a.rs", LONG), new("b.rs", ADDS)])
+        .added(&[new("a.rs", LONG), new("b.rs", ADDS)], functions())
         .expect("it ends");
     assert_eq!((added.new.len(), added.unread.len()), (0, 2));
     assert_eq!(process.started.load(Ordering::Relaxed), 1);
@@ -147,7 +156,8 @@ fn files_that_take_too_long_do_not_read() {
 /// Break: take the files that a process left out for files that add nothing.
 #[test]
 fn a_process_that_leaves_files_out_has_read_nothing() {
-    let read = Scripted::reader().added(&[new("a.rs", ADDS), new("b.rs", SHORT)]);
+    let read =
+        Scripted::reader().added(&[new("a.rs", ADDS), new("b.rs", SHORT)], functions());
     assert!(
         matches!(read, Err(ReadError::Short { told: 1, given: 2 })),
         "{read:?}"
@@ -158,6 +168,43 @@ fn a_process_that_leaves_files_out_has_read_nothing() {
 #[test]
 fn no_file_starts_no_process() {
     let (reader, process) = Scripted::default().starts();
-    assert!(reader.added(&[]).expect("nothing to read").new.is_empty());
+    assert!(
+        reader
+            .added(&[], functions())
+            .expect("nothing to read")
+            .new
+            .is_empty()
+    );
     assert_eq!(process.started.load(Ordering::Relaxed), 0);
+}
+
+/// A process that tells of one file, where a lint gave up and a free function stands.
+struct GaveUp;
+
+impl Answers for GaveUp {
+    fn answer(&self, _: Vec<u8>) -> Result<Done, RunError> {
+        let line = r#"{"before":[],"after":{"Ok":[{"line":1,"name":"next","on":"Row"}]},"unread":"too long"}"#;
+        Ok(Done {
+            program: "scripted".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: format!("{line}\n").into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// Break: put the word of the lint that gave up in the place of the file's free functions.
+#[test]
+fn a_lint_that_gives_up_on_a_file_silences_no_other() {
+    let reader = Reader(Arc::new(GaveUp));
+    let added = reader
+        .added(&[new("a.rs", ADDS)], functions())
+        .expect("it is read");
+    let said = added.linted();
+    assert_eq!(said.finds.len(), 1, "{said}");
+    assert_eq!(
+        said.unread,
+        ["a.rs does not read, so a lint says nothing of it: too long"]
+    );
 }

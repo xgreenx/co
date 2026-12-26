@@ -10,10 +10,12 @@ use co_lints::{
     Edited,
     Find,
     Finds,
+    Found,
     Lint,
     LintMode,
     LintName,
     LintRules,
+    Linted,
 };
 
 fn rules(text: &str) -> Result<LintRules, String> {
@@ -60,7 +62,7 @@ fn the_settings_say_what_a_lint_does() {
         .iter()
         .map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
     let off = rules(&off.collect::<String>()).expect("they read");
-    assert!(!off.ask());
+    assert!(!off.ask() && off.by_text().is_empty() && !off.read("a.rs"));
 
     let nobody = rules("asked = false\n[lint.free-function]\nmode = \"ask\"\n");
     let nobody = nobody.expect("they read");
@@ -100,7 +102,7 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
         before: None,
         after: Some("let a;"),
     };
-    let (found, unread) = Lint::in_file(&lints, &file);
+    let (found, unread) = Lint::in_file(lints.iter(), &file);
     let found: Vec<String> = found
         .iter()
         .map(|found| format!("{} {found}", found.lint))
@@ -127,4 +129,31 @@ fn a_repository_is_read_for_the_lints_that_run_over_it() {
     assert_eq!(names(&started, "a.md"), [""; 0]);
     let off = rules("[lint.copied-block]\nmode = \"off\"\n").expect("they read");
     assert_eq!(names(&off, "a.rs"), [""; 0]);
+}
+
+/// Breaks: hand a stranger's reviewer what is only told; or keep what refuses back.
+#[test]
+fn only_what_asks_or_refuses_is_held_against_a_request() {
+    let said = |mode: &str| {
+        let rules = rules(&format!("[lint.free-function]\nmode = \"{mode}\"\n"));
+        let found = Linted {
+            finds: vec![Found {
+                lint: "free-function".parse().expect("a lint's name"),
+                file: "a.rs".to_owned(),
+                find: Find {
+                    line: 1,
+                    key: "fn next".to_owned(),
+                    says: "fn next belongs on Row".to_owned(),
+                },
+            }],
+            ..Linted::default()
+        };
+        found.held(&rules.expect("they read")).to_string()
+    };
+    for mode in ["ask", "refuse"] {
+        assert_eq!(said(mode), "- a.rs:1: fn next belongs on Row\n", "{mode}");
+    }
+    for mode in ["off", "told"] {
+        assert_eq!(said(mode), "", "{mode}");
+    }
 }

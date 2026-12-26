@@ -8,6 +8,7 @@ use std::{
         HashSet,
     },
     fmt,
+    mem,
     sync::Arc,
 };
 
@@ -79,9 +80,8 @@ impl AskedPoint {
 }
 
 impl AskedHere {
-    /// `asked` with what the lints find after its other places, whose numbers stay: what the head was asked before, in
-    /// `here`, and the finds in `linted` of the lints that had not looked then. Where nothing new is asked, `here` takes
-    /// those; none where there are none.
+    /// What a head is asked: each place of `here`, what it was asked before, under the number it has there, then what is new
+    /// of `asked`, and then the finds in `linted` of the lints that had not looked. None where nothing is new.
     pub(crate) fn linted(
         asked: Option<AskedHere>,
         here: Option<&AskedHere>,
@@ -96,10 +96,12 @@ impl AskedHere {
         let new: BTreeSet<LintName> = read.filter(asks).cloned().collect();
         let mut asked = match asked {
             Some(mut asked) => {
-                let before = here.iter().flat_map(|here| &here.points);
-                let of_lints = before.filter(|point| point.set == SetName::lints());
-                asked.points.extend(of_lints.cloned());
-                asked.lints = here.map(|here| here.lints.clone()).unwrap_or_default();
+                if let Some(here) = here {
+                    let new = mem::replace(&mut asked.points, here.points.clone());
+                    let new = new.into_iter().filter(|point| !here.asks(point));
+                    asked.points.extend(new);
+                    asked.lints = here.lints.clone();
+                }
                 asked
             }
             None if new.is_empty() => return None,
@@ -115,6 +117,13 @@ impl AskedHere {
         asked.lints.extend(new);
         Some(asked)
     }
+
+    /// Whether `point` is among its places.
+    fn asks(&self, point: &AskedPoint) -> bool {
+        let same =
+            |one: &AskedPoint| one.set == point.set && one.place.id() == point.place.id();
+        self.points.iter().any(same)
+    }
 }
 
 /// What came of the places that one lint found.
@@ -129,9 +138,12 @@ pub struct LintCount {
 }
 
 impl LintCount {
-    /// Whether it asks in vain more often than not.
+    /// How many finds came to an end before a lint is judged by them.
+    pub const JUDGED_FROM: usize = 10;
+
+    /// Whether it asks in vain more often than not, once enough of its finds came to an end.
     pub fn is_idle(&self) -> bool {
-        self.why_not > self.mended
+        self.mended + self.why_not >= LintCount::JUDGED_FROM && self.why_not > self.mended
     }
 }
 

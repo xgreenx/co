@@ -56,7 +56,7 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
     let lint = named.to_owned().try_into().expect("a lint's name");
     let reader = Reader(Arc::new(Here));
     let finds = reader
-        .over_tree(&[lint], &edited, files)
+        .over_tree([lint].into(), &edited, files)
         .expect("it is read");
     finds.iter().map(ToString::to_string).collect()
 }

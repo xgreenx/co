@@ -37,7 +37,13 @@ fn a_text_that_nests_too_deep_ends_no_caller() {
         before: None,
         after: Some(after),
     });
-    let told = reader.added(&files).expect("the change is read").linted();
+    let told = reader
+        .added(
+            &files,
+            ["free-function".parse().expect("a lint's name")].into(),
+        )
+        .expect("the change is read")
+        .linted();
     let told = told.to_string();
     assert!(
         told.contains("- next.rs:1: fn next belongs on Row: "),
@@ -80,7 +86,7 @@ fn a_change_in_a_clone_tells_what_it_adds_and_what_did_not_read() {
     let reader = Reader(Arc::new(Program(words.to_vec())));
     let rules = LintRules::of(&Build::compiled()).expect("the settings");
     let paths = ["deep.rs", "notes.md", "old.rs"].map(|path| (path, path));
-    let told = Linter::read((&rules, &reader), clone, (&start, &head), paths)
+    let told = Linter::read(&reader, &rules, clone, (&start, &head), paths)
         .expect("the change is read");
     let told = told.to_string();
     assert!(

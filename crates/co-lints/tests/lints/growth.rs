@@ -20,7 +20,7 @@ fn asked(path: &str, before: Option<&str>, after: &str) -> Vec<String> {
         before,
         after: Some(after),
     };
-    let (found, unread) = Lint::in_file(Lint::ALL, &edited);
+    let (found, unread) = Lint::in_file(Lint::ALL.iter(), &edited);
     assert_eq!(unread, None);
     let found = found.iter().filter(|found| found.lint.as_str() == GROWING);
     found

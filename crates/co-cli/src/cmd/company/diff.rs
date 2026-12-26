@@ -21,6 +21,7 @@ use co_github::{
     GitHub,
     Source,
 };
+use co_lints::LintRules;
 use co_messages::queue::QueueCheck;
 use co_review::{
     answers::{
@@ -140,7 +141,10 @@ impl DiffArgs {
         let mut change = co.diff(&asked)?;
         // The daemon parses no stranger's text, so the lint of a request from outside the company is read here.
         if pull.outside() {
-            change.push_str(&whole.linted_here(co.build, clone.checkout().path()));
+            change.push_str(&match LintRules::of(co.build) {
+                Ok(rules) => whole.linted_here(clone.checkout().path(), &rules),
+                Err(why) => format!("the lints did not read this request: {why}\n"),
+            });
         }
         // The change is read all the same where what it is for does not read.
         let change = match co.handed(&asked) {
