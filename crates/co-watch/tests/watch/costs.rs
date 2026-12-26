@@ -255,13 +255,23 @@ impl Company {
 
     /// Each request has the approves it requires, at its head.
     fn approves(&self) {
+        self.approved_by(&[("local_second", "developer"), ("local_team-lead", "team-lead")]);
+    }
+
+    /// Each request has its author's approve and its reviewer's at its head, and waits for its lead.
+    fn waits_for_leads(&self) {
+        self.approved_by(&[(MEMBER, "developer"), ("local_second", "developer")]);
+    }
+
+    /// Each request has an approve of each of `members`, one in a position, at its head.
+    fn approved_by(&self, members: &[(&str, &str)]) {
         let tasks = self.desk.tasks.store().reading().tasks().unwrap();
         for task in tasks.iter() {
             for (pr, _) in &task.prs {
                 let Some(open) = self.github.head_states.get(&pr.to_string()) else {
                     continue;
                 };
-                for (by, role) in [("local_second", "developer"), ("local_team-lead", "team-lead")] {
+                for (by, role) in members {
                     let verdict = Verdict {
                         subject: Subject::PullRequest(pr.clone()),
                         sha: Some(open.sha.clone()),
@@ -319,12 +329,15 @@ impl Company {
     }
 
     fn lead_last(&self) -> LeadLast<FakeGitHub> {
+        let mut config = Config::load(&Build::compiled()).unwrap();
+        // The reviewers' calls ask the leads.
+        config.routing.reviewers_called = Some("2026-12-01T00:00:00+00:00".parse().unwrap());
         LeadLast {
             staff: self.staff(),
             sends: self.desk.duties.sends.clone(),
             carry: self.desk.carry(&self.github),
             github: Arc::clone(&self.github),
-            settings: settings(StaffLimits::default()),
+            settings: configured(config, StaffLimits::default()),
             looked: Looked::default(),
         }
     }
@@ -617,11 +630,12 @@ fn an_event_asks_only_about_the_request_at_its_commit() {
     line(OPEN_REQUESTS).holds_costs(&few, &many);
 }
 
+/// Break: go through the verdicts on a request again for each question about them.
 #[test]
 fn the_lead_last_duty_asks_for_all_requests_at_once() {
     let [few, many] = [FEW, MANY].map(|size| {
         let company = Company::of(size, PrState::Open);
-        company.approves();
+        company.waits_for_leads();
         company.turns(company.lead_last())
     });
     line(LeadLast::<FakeGitHub>::NAME).holds_costs(&few, &many);
