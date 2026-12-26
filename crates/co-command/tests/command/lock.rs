@@ -30,8 +30,17 @@ use co_command::lock::{
     LockedPathError,
     Remark,
     rules::ToolRules,
+    writing::JobProgram,
 };
-use co_core::Home as HomeFolder;
+#[cfg(target_os = "macos")]
+use co_core::System;
+use co_core::{
+    Command as Started,
+    CommandRunner,
+    Done,
+    Home as HomeFolder,
+    RunError,
+};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -964,6 +973,7 @@ fn no_locked_command_writes_what_runs_outside_the_lock_later() -> Outcome {
             format!("rm -f '{file}'"),
             format!("echo x > work/new && mv -f work/new '{file}'"),
             format!("mv \"$(dirname '{file}')\" work/away"),
+            format!("mv \"$(printf %s '{file}' | cut -d/ -f1)\" work/away"),
         ] {
             // The home itself, which the first one lies in, can't go into a folder of its own.
             assert!(!home.runs("member", &line)?.0, "{line}");
@@ -978,6 +988,161 @@ fn no_locked_command_writes_what_runs_outside_the_lock_later() -> Outcome {
             (true, "as it was".to_owned())
         );
     }
+    Ok(())
+}
+
+/// Spells the job files as macOS would, whatever they hold.
+struct Spelled(String);
+
+impl CommandRunner for Spelled {
+    fn run(&self, command: &Started) -> Result<Done, RunError> {
+        Ok(Done {
+            program: command.argv()[0].clone(),
+            code: Some(0),
+            signal: None,
+            stdout: self.0.clone().into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// Breaks: count a file whose names all lie in kept places, a place inside another one twice, or what is harmless.
+#[test]
+fn a_kept_file_with_a_name_outside_the_kept_places_is_counted_once() -> Outcome {
+    let home = Home::open()?;
+    let kept = home.folder.join("kept");
+    fs::create_dir_all(kept.join("in"))?;
+    for name in ["alone", "within", "in/out"] {
+        fs::write(kept.join(name), "made up")?;
+    }
+    fs::hard_link(kept.join("within"), kept.join("in/within"))?;
+    fs::hard_link(kept.join("in/out"), kept.join("again"))?;
+    fs::hard_link(kept.join("in/out"), home.folder.join("work/out"))?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.kept = vec!["~/kept".parse()?, "~/kept/in".parse()?];
+    let second = |lock: &Lock| lock.writable(&home.folder, &[], &Spelled(String::new()));
+
+    assert_eq!(second(&lock)?.second, [kept.join("again")]);
+    lock.harmless = vec!["~/kept/again".parse()?];
+    assert_eq!(second(&lock)?.second, Vec::<PathBuf>::new());
+    Ok(())
+}
+
+/// Each job starts, from a kept folder or by a kept link, something in a folder that is not kept. Breaks: follow no link,
+/// no `#!` line, no line of a shell or no relative path; pass over the folders a job looks for programs in; or tell of
+/// what is kept.
+#[test]
+fn a_program_of_a_job_is_followed_to_where_a_member_writes() -> Outcome {
+    let home = Home::open()?;
+    let at = |path: &str| home.folder.join(path);
+    let spelled = |path: &str| at(path).display().to_string();
+    for folder in ["shut/bin", "open", "jobs"] {
+        fs::create_dir_all(at(folder))?;
+    }
+    for file in ["led", "line", "shell", "tool", "here", "found"] {
+        fs::write(at("work").join(file), "made up")?;
+    }
+    fs::write(at("shut/run"), "made up")?;
+    symlink(at("work/led"), at("shut/link"))?;
+    fs::write(
+        at("shut/headed"),
+        format!("#!{} -x\n", spelled("work/shell")),
+    )?;
+    symlink("../../work/tool", at("shut/bin/tool"))?;
+    symlink(at("work/found"), at("shut/bin/found"))?;
+    symlink(at("shut/run"), at("work/turned"))?;
+    let job = |label: &str, rest: String| {
+        fs::write(at("jobs").join(label).with_extension("plist"), "")?;
+        Ok::<_, std::io::Error>(format!("{{\"Label\":\"{label}\",{rest}}}"))
+    };
+    let program = |path: &str| format!("\"Program\":\"{}\"", spelled(path));
+    let searches = |path: &str| {
+        let path = spelled(path);
+        format!("\"EnvironmentVariables\":{{\"PATH\":\"{path}\",\"OTHER\":\"x\"}}")
+    };
+    let jobs = [
+        job("kept", program("shut/run"))?,
+        job("led", program("shut/link"))?,
+        job(
+            "line",
+            format!(
+                "\"ProgramArguments\":[\"/bin/sh\",\"-c\",\"cd /;exec {} -x\"]",
+                spelled("work/line")
+            ),
+        )?,
+        job("headed", program("shut/headed"))?,
+        job(
+            "here",
+            format!(
+                "\"ProgramArguments\":[\"/bin/sh\",\"here\"],\"WorkingDirectory\":\"{}\"",
+                spelled("work")
+            ),
+        )?,
+        job("finds", searches("shut/bin"))?,
+        job("looks", searches("open"))?,
+        job("turned", program("work/turned"))?,
+    ];
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.kept = vec!["~/shut".parse()?];
+    let look = |lock: &Lock, jobs: &[String]| {
+        lock.writable(&home.folder, &[at("jobs")], &Spelled(jobs.concat()))
+    };
+
+    let found = look(&lock, &jobs)?;
+    // Where the tests run as root, it writes the system's programs too.
+    let own: BTreeSet<(String, PathBuf)> = found
+        .programs
+        .into_iter()
+        .map(|JobProgram { job, file }| (job, file))
+        .filter(|(_, file)| file.starts_with(&home.folder))
+        .collect();
+    let expected = [
+        ("led", "work/led"),
+        ("line", "work/line"),
+        ("headed", "work/shell"),
+        ("here", "work/here"),
+        ("finds", "work/tool"),
+        ("finds", "work/found"),
+        ("looks", "open"),
+        ("turned", "work/turned"),
+    ]
+    .map(|(job, file)| (job.to_owned(), at(file)));
+    assert_eq!(own, BTreeSet::from(expected));
+    assert_eq!(found.unread, 0);
+
+    assert_eq!(look(&lock, &jobs[..6])?.unread, 2);
+    lock.harmless = vec!["~/work".parse()?, "~/open".parse()?];
+    let left = look(&lock, &jobs)?.programs;
+    assert!(
+        !left.iter().any(|one| one.file.starts_with(&home.folder)),
+        "{left:?}"
+    );
+    Ok(())
+}
+
+/// Break: end at the first file that macOS can't spell.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_job_file_that_does_not_read_is_counted_and_the_others_are_read() -> Outcome {
+    let home = Home::open()?;
+    let jobs = home.folder.join("jobs");
+    fs::create_dir(&jobs)?;
+    fs::write(jobs.join("a.plist"), "no job")?;
+    let program = home.folder.join("work/word");
+    let job = format!(
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Label</key><string>b</string>\
+         <key>Program</key><string>{}</string></dict></plist>",
+        program.display()
+    );
+    fs::write(jobs.join("b.plist"), job)?;
+
+    let lock: Lock = toml::from_str(TABLE)?;
+    let found = lock.writable(&home.folder, &[jobs], &System::default())?;
+    let one = JobProgram {
+        job: "b".to_owned(),
+        file: program,
+    };
+    assert_eq!((found.programs, found.unread), (vec![one], 1));
     Ok(())
 }
 
