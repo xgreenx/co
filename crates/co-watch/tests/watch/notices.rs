@@ -349,7 +349,7 @@ impl Worker {
         let unlinked = Unlinked {
             reviews: on.reviewing.clone().map(|task| Reviews {
                 task,
-                owners: vec![OWNER_LOGIN.to_owned()],
+                owners: vec![OWNER_LOGIN.to_owned(), "elsewhere".to_owned()],
             }),
             reports: Some(Reports {
                 rows: vec![issue_watch()],
@@ -1484,6 +1484,9 @@ fn a_push_to_a_head_that_runs_no_check_tells_each_reviewer_it_left_behind_once()
 
         watched.event(Kind::PullRequest, Some(9));
         if restarted {
+            // Told of once the worker is done with the push.
+            watched.event(Kind::PullRequestReview, Some(9));
+            assert_eq!(watched.next(), watched.reviewed());
             let again = watched.again();
             assert_eq!(again.next(), watched.past("local_architect"));
             assert_eq!(again.next(), watched.past("local_peer"));
@@ -4625,4 +4628,34 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         ),
         "both of a task that asks the owner, each the company's by its files"
     );
+}
+
+/// A pull request of another account than PR 9's.
+const ELSEWHERE: &str = "https://github.com/elsewhere/shop/pull/12";
+
+/// Break: hear of no merge that came before the start while one account's limit is used up.
+#[test]
+fn a_merge_before_the_start_is_heard_though_another_account_is_paused() {
+    let github = FakeGitHub {
+        paused: ["elsewhere".to_owned()].into(),
+        ..merged().answering_at_start()
+    };
+    let watched = Watched::with(github, false, |folder, task| folder.link(&task.id, ELSEWHERE));
+
+    assert_eq!(watched.next(), watched.merged());
+}
+
+/// Break: tell nobody of a requested review while the account of another one has its limit used up.
+#[test]
+fn a_requested_review_is_told_though_another_account_is_paused() {
+    let mut github = finding([12], heads([(pr(12), asking()), (ELSEWHERE.to_owned(), asking())]));
+    let elsewhere = SearchHit {
+        url: ELSEWHERE.to_owned(),
+        ..hit(12)
+    };
+    github.found.values_mut().for_each(|hits| hits.push(elsewhere.clone()));
+    github.paused.insert("elsewhere".to_owned());
+    let watched = Watched::reviewing(github);
+
+    assert_eq!(watched.next(), watched.requested(HEAD));
 }

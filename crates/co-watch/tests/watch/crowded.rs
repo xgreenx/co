@@ -45,6 +45,7 @@ pub(crate) fn open(n: u64, file: &str) -> OpenPull {
         draft: false,
         opened: opened.parse::<At>().expect("a time"),
         branch: format!("change-{n}"),
+        base: "main".to_owned(),
         fork: false,
         lines: 1,
         files: vec![file.to_owned()],
@@ -72,7 +73,9 @@ impl Judge {
             store: Arc::clone(desk.store.reading()),
             pulls: Arc::new(OpenPulls::of(github)),
             board,
-            line: Arc::new(PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE)).expect("a line")),
+            line: Arc::new(
+                PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE), Arc::clone(&desk.room)).expect("a line"),
+            ),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
         }))
     }

@@ -27,6 +27,7 @@ use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
 use co_cli::cmd::update::trial::{Passed, Tries};
+use co_cli::cmd::update::turn::Turn;
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
@@ -2416,6 +2417,7 @@ fn only_the_files_the_services_read_once_restart_them() {
         others,
         [
             "asks.toml",
+            "aws.toml",
             "buttons.toml",
             "consents.toml",
             "disk.toml",
@@ -4869,6 +4871,23 @@ fn a_second_call_says_which_version_is_under_way() {
 
         assert_eq!(second, "`co version 0.3.0` is under way");
         first.join().expect("the first one").expect("a request");
+    });
+}
+
+/// Nothing would start it again soon. Break: refuse it there as beside another version.
+#[test]
+fn a_version_waits_until_the_main_checkout_has_moved() {
+    let versions = Versions::open("");
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    let moves = Turn::of_a_move(&folder).expect("the folder").expect("its turn");
+    let (ends, ended) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| ends.send(versions.go("0.3.0").map_err(|e| e.to_string())));
+        // Nothing announces that it waits; one that starts later finds the move over.
+        let beside = ended.recv_timeout(Duration::from_millis(300));
+        assert!(beside.is_err(), "it ended beside the move: {beside:?}");
+        drop(moves);
+        ended.recv().expect("the version").expect("a request");
     });
 }
 

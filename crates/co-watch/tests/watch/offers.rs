@@ -639,3 +639,15 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
     desk.hears();
     hearing.join().expect("the bell's thread");
 }
+
+/// Break: end the pass with an error where the request's account has its limit used up, or never look at it again.
+#[test]
+fn a_request_of_a_paused_account_is_offered_once_its_limit_is_back() {
+    let mut desk = Desk::open(owners(HEAD));
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.insert("ada".to_owned());
+    assert_eq!(desk.passes(0), (0, Vec::new()));
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.clear();
+    assert_eq!(desk.passes(10).1.len(), 1);
+}

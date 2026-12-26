@@ -107,12 +107,12 @@ pub struct GitHubSettlements<G>(pub Arc<G>);
 
 impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
     fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        let read = self.0.settlements(slice::from_ref(pr))?;
+        let read = self.0.settlements(slice::from_ref(pr))?.whole()?;
         Ok(read.values().find_map(Merging::ending))
     }
 
     fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal> {
-        let read = self.0.settlements(slice::from_ref(pr))?;
+        let read = self.0.settlements(slice::from_ref(pr))?.whole()?;
         Ok(read.values().find_map(Merging::settling))
     }
 

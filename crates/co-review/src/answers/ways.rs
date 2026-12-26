@@ -95,6 +95,22 @@ impl fmt::Display for AskedWay {
     }
 }
 
+/// Why callers of a change may be missing from what is shown, for who reads it.
+pub(crate) struct Lacks<'l>(pub(crate) &'l [String]);
+
+impl fmt::Display for Lacks<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "Callers of the change may be missing here, so look for them in the code:"
+        )?;
+        self.0.iter().try_for_each(|why| writeln!(f, "- {why}"))
+    }
+}
+
 impl CallKind {
     /// The kind of an entry point.
     pub(crate) fn entry(kind: Kind) -> CallKind {
@@ -121,6 +137,9 @@ pub(crate) struct Followed {
     /// The changed functions that an entry point leads to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) reached: Vec<Reached>,
+    /// Why a way may be missing, a sentence each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lacks: Vec<String>,
 }
 
 impl Followed {
@@ -144,6 +163,7 @@ impl Followed {
             past: asked.map_or(0, |_| open.len().saturating_sub(most)),
             tested: tested.len(),
             reached: Reached::all(reaches),
+            lacks: reaches.lacks(),
         };
         (points.collect(), followed)
     }
@@ -158,6 +178,6 @@ impl fmt::Display for Followed {
                 self.past
             )?;
         }
-        Ok(())
+        Lacks(&self.lacks).fmt(f)
     }
 }

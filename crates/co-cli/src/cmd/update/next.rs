@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::slice;
 
 use co_core::{IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Replace as _, Sha};
-use co_github::Commit;
+use co_github::{Answers, Commit};
 use co_watch::train::{End, LastCall};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -315,7 +315,11 @@ impl Way<'_> {
         let Some(request) = self.proofs().kept::<PullRequestRef>(commit, REQUEST)? else {
             return Ok(None);
         };
-        let states = self.update.github.pr_states(slice::from_ref(&request));
+        let states = self
+            .update
+            .github
+            .pr_states(slice::from_ref(&request))
+            .and_then(Answers::whole);
         match states.map_err(Refusal::of)?.get(&request) {
             Some(PrState::Closed) => Ok(Some(format!("{request}, the request of {version}, was closed."))),
             Some(PrState::Open | PrState::Merged) => Ok(None),

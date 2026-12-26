@@ -4,19 +4,21 @@
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
+use std::slice;
 use std::sync::Arc;
 
 use co_core::company::OWNER;
 use co_core::{At, Build, CompanySession, Config, HookRoom, ReposAdded};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::tasks::{AT, TaskFolder, session};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, WORDS_DECIDE};
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
+use co_store::roster::Change;
 use co_store::store::{CURRENT, StoreError};
 use co_store::task::{TaskFile, Tasks as _};
 use tempfile::TempDir;
@@ -64,6 +66,20 @@ impl Company {
     /// Writes the task's plan as an editor does, past the store.
     fn edit(&self, text: &str) -> Outcome {
         Ok(fs::write(self.folder.root().join(&self.task).join("plan.md"), text)?)
+    }
+
+    /// Records that the owner stopped all work but `except`.
+    fn hold(&self, except: &[String]) -> Outcome {
+        let held = Change::Held {
+            at: AT.parse()?,
+            entry: "u-1".into(),
+            words: "stop all but these".into(),
+            except: except.iter().cloned().collect(),
+        };
+        self.folder
+            .store()
+            .write(|write| write.add_rows(&[held], "staff hold"))?;
+        Ok(())
     }
 
     /// Records that the owner decided `settles` for `rows`, or for the whole task when it names none.
@@ -258,6 +274,40 @@ fn a_session_that_starts_reads_all_that_holds() -> Outcome {
     Ok(())
 }
 
+/// While a stop of the owner's holds a row, a start names the row and leaves out what was decided for it, which comes once
+/// the row goes on again. Breaks: read the stop as none, and the start lists it; count what a stopped row brings as shown,
+/// and nobody tells it after the stop.
+#[test]
+fn a_start_names_the_rows_a_stop_holds_and_keeps_their_decisions_for_later() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.decide("the page is blue", &["A"])?;
+    company.decide("the log is short", &["B"])?;
+    company.hold(&[format!("{}/A", company.task)])?;
+    let daemon = company.daemon()?;
+    let text = daemon.in_force(HookRoom::hook())?.ok_or("nothing holds")?;
+    assert_eq!(settled(&text), ["the page is blue"]);
+    let stopped = format!("\nStopped, so do no work on them: {}/B.", company.task);
+    assert!(text.ends_with(&stopped), "{text}");
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.hold(slice::from_ref(&company.task))?;
+    assert_eq!(daemon.new_for("developer")?, ["the log is short"]);
+    Ok(())
+}
+
+/// A member whose every row a stop holds reads their names, with no decision beside them, and still when the owner's own
+/// words are to be read. Breaks: say nothing where no decision is left to show; or leave the sentence to the decisions.
+#[test]
+fn a_member_whose_every_row_is_stopped_reads_their_names() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    company.hold(&["T-0999".to_owned()])?;
+    let text = company.daemon()?.in_force(HookRoom::hook())?;
+    let stopped = format!("Stopped, so do no work on them: {}/A.", company.task);
+    assert_eq!(text, Some(format!("{}\n{stopped}", *WORDS_DECIDE)));
+    Ok(())
+}
+
 /// What does not fit is counted, with the command that prints it. Where not even that fits, nothing is shown and nothing
 /// counts as shown. Break: record what found no room, and the member never reads it.
 #[test]
@@ -363,5 +413,22 @@ fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
     assert!(line.starts_with(&kept), "{line}");
     let read: Record = serde_json::from_str(line)?;
     assert!(matches!(read, Record::DecisionsShown(shown) if shown.member == "local_developer"));
+    Ok(())
+}
+
+/// Decisions for which only the stopped rows left no room come as a message. Break: count them as shown with the text that
+/// leaves them out.
+#[test]
+fn decisions_without_room_beside_the_stopped_rows_come_as_a_message() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.decide("the page is blue", &["A"])?;
+    company.hold(&[format!("{}/A", company.task)])?;
+    let daemon = company.daemon()?;
+    let stopped = format!("{}\nStopped, so do no work on them: {}/B.", *WORDS_DECIDE, company.task);
+    let mut room = HookRoom::hook();
+    assert!(room.take(&"x".repeat(HookRoom::KEPT - stopped.encode_utf16().count())));
+    assert_eq!(daemon.in_force(room)?, Some(stopped));
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
     Ok(())
 }

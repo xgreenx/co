@@ -16,7 +16,7 @@ use co_core::{
     At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, RoleKey, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
-use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, Head, KeptCarry, Measured};
+use co_github::{Answers, ByPr, Carry, CarryError, FileDiff, GitHub, GitHubError, Head, KeptCarry, Measured, Unread};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Wake;
@@ -419,16 +419,24 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         if due.is_empty() {
             return Ok(());
         }
-        let mut unread = false;
-        let heads = self.github.heads(&due)?;
+        let (heads, mut unread) = Answers::past_limit(self.github.heads(&due), &due)?.apart();
         let is_ready = |head: &Head| head.state == PrState::Open && !head.draft;
         let asked: Vec<PullRequestRef> = heads
             .iter()
             .filter(|(_, head)| is_ready(head))
             .map(|(pr, _)| pr.clone())
             .collect();
-        let mut paths = self.github.changed_paths(&asked)?;
+        let mut paths = ByPr::new();
+        if !asked.is_empty() {
+            // Those whose heads were read are called, whatever becomes of the rest.
+            let (told, unlisted) = Answers::of(self.github.changed_paths(&asked), &asked).apart();
+            paths = told;
+            unread.extend(unlisted);
+        }
         for (pr, head) in heads {
+            if unread.why(&pr).is_some() {
+                continue;
+            }
             let ready = is_ready(&head);
             let files = match paths.remove(&pr).flatten() {
                 Some(paths) => Ok(paths),
@@ -438,9 +446,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let files = match files {
                 Ok(files) => files,
                 Err(error) => {
-                    // The others are called all the same; the next pass reads this one again.
-                    tracing::warn!(%error, %pr, "co_watch::calls: its files did not read");
-                    unread = true;
+                    unread.extend(Unread::all(slice::from_ref(&pr), error));
                     continue;
                 }
             };
@@ -453,7 +459,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             };
             self.looked.live.insert(pr, live);
         }
-        if unread {
+        if !unread.is_empty() {
+            // The others are called all the same; the next pass reads these again.
+            tracing::warn!(%unread, "co_watch::calls: how they stand is not known");
             self.wake(now + AGAIN);
         }
         Ok(())

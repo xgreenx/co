@@ -311,14 +311,16 @@ fn a_review_of_a_draft_is_not_recorded_and_its_words_wait() {
     desk.github.drafts.insert(URL.to_owned());
     let refused = desk.verdict("peer", &[URL]).expect_err("a draft").to_string();
     assert!(refused.contains("is a draft") && !refused.contains("kept"), "{refused}");
+    desk.judge("developer", &["approve"]);
+    let recorded = fs::read(desk.thread()).expect("the author's own verdict");
     let early = desk.verdict("peer", &[URL, "changes", "--sha", HEAD, "--note", "a race in the menu"]);
     let early = early.expect_err("a draft").to_string();
     assert!(
         early.contains("is a draft") && early.contains("Your words are kept"),
         "{early}"
     );
-    assert!(!desk.thread().exists(), "no verdict is recorded");
-    desk.judge("developer", &["approve"]);
+    let after = fs::read(desk.thread()).expect("the thread");
+    assert_eq!(after, recorded, "no verdict is recorded");
 
     desk.github.drafts.clear();
     let offered = desk.verdict("peer", &[URL]).expect("the words");

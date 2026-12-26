@@ -6,7 +6,7 @@ use crate::hook::notices::Teller;
 use crate::hook::notices::told::Told;
 use crate::hook::pushed::Pushed;
 use co_core::{PrState, PullRequestRef, Sha};
-use co_github::{Activity, GitHub, GitHubError};
+use co_github::{Activity, Answers, GitHub, GitHubError};
 use co_ledger::{Consent, ConsentError};
 use co_messages::messages::record::Wake;
 use co_store::task::Task;
@@ -106,7 +106,11 @@ impl<G: GitHub> Teller<G> {
             tracing::warn!(url = %pr, error = %e, "co watch.github: a pushed PR was not read");
             Untold
         };
-        let checks = self.reads.checks.read(slice::from_ref(pr), self.reads.clock.now());
+        let checks = self
+            .reads
+            .checks
+            .read(slice::from_ref(pr), self.reads.clock.now())
+            .and_then(Answers::whole);
         if checks.map_err(unread)?.values().any(|ci| ci.state.is_some()) {
             return Ok(());
         }

@@ -13,7 +13,7 @@ use co_store::settings::Settings;
 use crate::cmd::update::version::Trials;
 
 /// How long a fetch of main's head, or a read of it, may take.
-const FETCH: Duration = Duration::from_secs(60);
+pub(crate) const FETCH: Duration = Duration::from_secs(60);
 
 /// origin's main in the main checkout, read with the real git and gh.
 pub struct MainHead<'m> {

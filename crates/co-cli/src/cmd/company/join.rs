@@ -9,7 +9,7 @@ use std::time::Duration;
 use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
 use co_core::{Env, PullRequestRef, Refusal};
-use co_github::{GitHub as _, GitHubError, OpenPull};
+use co_github::{FetchesMain as _, GitHub as _, GitHubError, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company;
@@ -236,7 +236,9 @@ impl Tools<'_> {
                 "this folder has changes that no commit holds: commit them first",
             ));
         }
-        self.git(&["fetch", "--quiet", "origin", &format!("refs/heads/{}", into.branch)])?;
+        let [theirs, base] = [&into.branch, &into.base].map(|branch| format!("refs/heads/{branch}"));
+        let fetch = ["fetch", "--quiet", "origin", &theirs, &base];
+        self.folder.fetches_main(|| self.git(&fetch).map(drop))?;
         let (theirs, own) = (
             self.git(&["rev-parse", "FETCH_HEAD"])?,
             self.git(&["rev-parse", "HEAD"])?,
@@ -254,8 +256,9 @@ impl Tools<'_> {
                 into.pr
             )));
         }
-        // What a merge of the base brought is no work of this branch.
-        let subjects = self.git(&["log", "--first-parent", "--no-merges", "--format=%s", &range])?;
+        // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
+        let base = format!("^refs/remotes/origin/{}", into.base);
+        let subjects = self.git(&["log", "--first-parent", "--no-merges", "--format=%s", &range, &base])?;
         let folder = tempfile::tempdir().map_err(|e| Refusal::new(format!("no folder to join in: {e}")))?;
         let tree = Tree {
             of: self,

@@ -160,7 +160,7 @@ impl<'g, 'i> Above<'g, 'i> {
                 name(*by)
             )
         });
-        self.graph.gaps().iter().cloned().chain(gone).collect()
+        self.graph.gaps().into_iter().chain(gone).collect()
     }
 
     /// Everything above the changed names, those included.

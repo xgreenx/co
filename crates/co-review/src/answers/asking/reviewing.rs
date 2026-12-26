@@ -10,6 +10,7 @@ use co_store::store::Store;
 use co_store::task::Task;
 use indexmap::IndexMap;
 
+use super::by_trace::Put;
 use super::pick::{Past, Picked};
 use super::{AskedAt, HeadTexts};
 use crate::answers::{AddAnswers, AnswerLog, AnswerRow, Callers, NoCallers, Own, OwnAnswered, RowBody};
@@ -90,8 +91,9 @@ impl Company<'_, Store> {
         let role = &asker.role;
         let fitting = !asked.is_empty();
         self.keep_open(at, &mut asked)?;
-        let traces = self.traces_open(&mut texts, &questions, &asker);
-        if let Some(traces) = traces {
+        let put = self.traces_open(&mut texts, &questions, &asker);
+        let untold = put.as_ref().map(Put::untold).unwrap_or_default();
+        if let Some(traces) = put.filter(|put| !put.is_empty()) {
             return Ok(Some(format!(
                 "{}{traces}\nNo verdict is recorded yet.\n",
                 questions.listed(&asked)
@@ -99,7 +101,7 @@ impl Company<'_, Store> {
         }
         if fitting && asked.is_empty() {
             return Ok(Some(format!(
-                "you answered each question of the {} about {} at {}; no verdict is recorded.\n",
+                "{untold}you answered each question of the {} about {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
@@ -107,14 +109,14 @@ impl Company<'_, Store> {
         }
         if asked.is_empty() {
             return Ok(Some(format!(
-                "no question of the {} fits {} at {}; no verdict is recorded.\n",
+                "{untold}no question of the {} fits {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
             )));
         }
         Ok(Some(format!(
-            "{}No verdict is recorded yet.\n",
+            "{}{untold}No verdict is recorded yet.\n",
             questions.listed(&asked)
         )))
     }
@@ -154,21 +156,26 @@ impl Company<'_, Store> {
         };
         let mut asked = self.put(at, &questions, &asker)?;
         self.keep_open(at, &mut asked)?;
-        let traces = self.traces_open(&mut texts, &questions, &asker);
+        let traces = self
+            .traces_open(&mut texts, &questions, &asker)
+            .map(|put| match put.is_empty() {
+                true => put.untold(),
+                false => put.to_string(),
+            });
         let put = questions.listed(&asked) + &traces.unwrap_or_default();
         Ok((!put.is_empty()).then_some(put))
     }
 
-    /// The traces that this session has still to answer about; none where there is none. A change that can't be followed
-    /// is reviewed all the same.
-    fn traces_open<G: GitHub>(
+    /// The traces put to this session; none where it is asked about none. A change that can't be followed is reviewed all
+    /// the same.
+    fn traces_open<'q, G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
-        questions: &Questions,
+        questions: &'q Questions,
         asker: &Asker,
-    ) -> Option<String> {
+    ) -> Option<Put<'q>> {
         match self.put_traces(texts, questions, asker) {
-            Ok(put) => put.filter(|put| !put.is_empty()).map(|put| put.to_string()),
+            Ok(put) => put,
             Err(why) => {
                 tracing::warn!(%why, "co-review: the traces of a change were not put, and its verdict waits for none");
                 None
