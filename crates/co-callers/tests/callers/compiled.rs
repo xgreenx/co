@@ -378,13 +378,18 @@ impl Program {
 
     /// `co-callers compile` of the commit `commit`.
     fn compile(&self, commit: &str) -> Outcome<Output> {
+        Ok(self.compiling(commit).output()?)
+    }
+
+    fn compiling(&self, commit: &str) -> Command {
         let mut compile = Command::new(env!("CARGO_BIN_EXE_co-callers"));
         compile
             .arg("compile")
             .arg(self.kept.path())
             .arg(commit)
-            .arg(self.index());
-        Ok(compile.current_dir(self.clone.path()).output()?)
+            .arg(self.index())
+            .current_dir(self.clone.path());
+        compile
     }
 
     fn index(&self) -> std::path::PathBuf {
@@ -741,6 +746,29 @@ fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
     assert_eq!(fs::read_to_string(program.index())?, without_edit);
     assert_eq!(times()?, before);
     assert!(!program.clone.path().join("target").exists());
+    Ok(())
+}
+
+/// Break: let git take the repository from the names that a hook hands on.
+#[test]
+fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {
+    let program = Program::new()?;
+    program.indexed()?;
+    let clone = program.clone.path();
+    let first = clone.head();
+    program.write("shop/src/lib.rs", &SHOP.replace("    80\n", "    81\n"))?;
+    let second = clone.commit_all("another size");
+    let index = clone.join(".git/index");
+    let staged = fs::read(&index)?;
+    let mut compile = program.compiling(&first);
+    let made = compile
+        .env("GIT_DIR", clone.join(".git"))
+        .env("GIT_INDEX_FILE", &index)
+        .output()?;
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert_eq!(clone.head(), second);
+    assert_eq!(fs::read(&index)?, staged);
+    assert_eq!(Index::read(&fs::read(program.index())?)?.commit().to_string(), first);
     Ok(())
 }
 

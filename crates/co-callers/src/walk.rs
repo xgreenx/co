@@ -6,7 +6,7 @@ use crate::index::Index;
 use crate::texts::Files;
 use crate::traces::Traces;
 use crate::{Asked, Caller, Changed, Entry, Kind, Place, Reaches, Step, Way};
-use co_core::{Command, CommandRunner, RunError, Sha};
+use co_core::{Command, CommandRunner, Env, RunError, Sha};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::time::Duration;
@@ -316,7 +316,9 @@ impl Asked<'_> {
             return Ok(0);
         }
         let range = format!("{index}..{}", self.base);
-        let command = Command::git(["rev-list", "--count", &range, "--"], GIT).cwd(self.clone);
+        let command = Command::git(["rev-list", "--count", &range, "--"], GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().for_repo());
         let done = runner.run(&command)?.checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).trim().parse().unwrap_or(u32::MAX))
     }
@@ -335,7 +337,9 @@ impl Asked<'_> {
             "--dst-prefix=b/",
         ];
         let ends = [from.as_str(), self.head.as_str(), "--"];
-        let command = Command::git(fixed.iter().chain(&ends), GIT).cwd(self.clone);
+        let command = Command::git(fixed.iter().chain(&ends), GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().for_repo());
         let done = runner.run(&command)?.checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }

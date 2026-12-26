@@ -1,6 +1,6 @@
 //! The text of a commit's files, as git holds it.
 
-use co_core::{Command, CommandRunner, RunError, Sha};
+use co_core::{Command, CommandRunner, Env, RunError, Sha};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -21,7 +21,9 @@ pub(crate) struct Files<'c> {
 impl Files<'_> {
     /// The path of each, one a line; a path with a line's end in it is in quotes.
     pub(crate) fn paths(&self) -> Result<String, RunError> {
-        let command = Command::git(["ls-tree", "-r", "--name-only", &self.commit.to_string()], GIT).cwd(self.clone);
+        let command = Command::git(["ls-tree", "-r", "--name-only", &self.commit.to_string()], GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().for_repo());
         let listed = self.runner.run(&command)?.checked()?.stdout;
         Ok(String::from_utf8_lossy(&listed).into_owned())
     }
@@ -33,7 +35,10 @@ impl Files<'_> {
             return Ok(Texts::new());
         }
         let asks: String = files.iter().map(|file| format!("{}:{file}\n", self.commit)).collect();
-        let command = Command::git(["cat-file", "--batch"], GIT).cwd(self.clone).input(asks);
+        let command = Command::git(["cat-file", "--batch"], GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().for_repo())
+            .input(asks);
         let answered = self.runner.run(&command)?.checked()?.stdout;
         let (mut texts, mut rest) = (Texts::new(), answered.as_slice());
         for file in files {

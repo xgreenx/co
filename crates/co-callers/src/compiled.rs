@@ -159,7 +159,7 @@ impl Build<'_> {
         let told = runner.run(&asked)?.checked()?.stdout;
         let told = String::from_utf8_lossy(&told);
         let compiler = told.lines().find_map(|line| line.strip_prefix("commit-hash: "));
-        let mut env = Env::current();
+        let mut env = Env::current().for_repo();
         for (name, value) in [
             (COMPILER, compiler.unwrap_or("unknown").into()),
             (FOLDER, lists.as_os_str().to_owned()),
@@ -193,7 +193,9 @@ impl Build<'_> {
     fn check_out(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<(), CompileError> {
         let code = self.code();
         fs::create_dir_all(&code).map_err(io_at(&code))?;
-        let git = |args: &[&str], at: &Path| runner.run(&Command::git(args, ASK).cwd(at));
+        // A git hook hands on the names of its own repository, which would otherwise be the one written to.
+        let env = Env::current().real().for_repo();
+        let git = |args: &[&str], at: &Path| runner.run(&Command::git(args, ASK).cwd(at).env(env.clone()));
         let objects = ["rev-parse", "--path-format=absolute", "--git-path", "objects"];
         let objects = git(&objects, self.clone)?.checked()?.stdout;
         git(&["init", "--quiet"], &code)?.checked()?;
