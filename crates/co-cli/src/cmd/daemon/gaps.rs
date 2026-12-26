@@ -1,5 +1,5 @@
 //! What the lock of macOS closes and leaves open all the same: a file with a second name, or a link that leads out of a
-//! closed place. The manager and a team lead hear of each once, while it stands.
+//! closed place. The manager and a team lead hear once how many are new.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -10,13 +10,13 @@ use co_command::lock::{LockFolder, Turned};
 use co_core::{Build, Home, Refusal};
 use co_watch::duty::{Duty, Tell};
 use jiff::Timestamp;
+use sha2::{Digest as _, Sha256};
 
 use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::lock::Ways;
 
 /// How long after a look the next one is.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-/// How many one message names.
-const NAMED: usize = 20;
 
 /// The duty: a look through all closed places at the daemon's start, once a day, and at once after the lock was laid or
 /// switched.
@@ -33,7 +33,7 @@ impl Duty for LockGaps {
     const NAME: &'static str = "lock-gaps";
     const EVERY: Duration = EVERY;
 
-    /// Those told of, each in its own words, for as long as they stand.
+    /// The sum of each one's words that was told of, for as long as it stands.
     type Told = BTreeSet<String>;
     type Error = Refusal;
 
@@ -68,21 +68,19 @@ impl Duty for LockGaps {
         }
         let gaps = lock.gaps(folder.home()).map_err(unread)?;
         self.looked = Some((now, turned));
-        let gaps: BTreeSet<String> = gaps.iter().map(ToString::to_string).collect();
-        let fresh: Vec<String> = gaps.difference(told).map(|gap| format!("- {gap}")).collect();
+        let gaps: BTreeSet<String> = gaps
+            .iter()
+            .map(|gap| hex::encode(Sha256::digest(gap.to_string())))
+            .collect();
+        let ways = Ways {
+            count: gaps.difference(told).count(),
+            new: true,
+        };
         *told = gaps;
-        if fresh.is_empty() {
+        if ways.count == 0 {
             return Ok(Vec::new());
         }
-        let more = match fresh.len().saturating_sub(NAMED) {
-            0 => String::new(),
-            more => format!("\n- and {more} more: `co lock check` prints all"),
-        };
-        let text = format!(
-            "**The lock closes these places, and this in them reads all the same.** Take the second name or the link away, \
-             close what it leads to, or name it `harmless` in `[lock]` of build/shell.toml.\n\n{}{more}",
-            fresh[..fresh.len().min(NAMED)].join("\n")
-        );
+        let text = format!("{ways}: `co lock check` prints them");
         Ok(Tell::leads(&text).into())
     }
 }

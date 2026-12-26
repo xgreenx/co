@@ -16,6 +16,7 @@ use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Env, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
+use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_review::merge::{Files, HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
@@ -1365,6 +1366,59 @@ fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() 
     let (code, said) = co("on")?;
     assert!(code == Some(0) && found(&said), "{code:?}: {said}");
     assert!(!home.path().join(".local/state/co/lock/off").exists());
+    Ok(())
+}
+
+/// Breaks, each in turn: let every member look; let none; or name a place to a member as the lock is laid or switched on.
+#[test]
+fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let shut = home.path().join("shut");
+    fs::create_dir(&shut)?;
+    symlink("/", shut.join("out"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let build = installed.0.path().join("build");
+    fs::create_dir(&build)?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
+    fs::write(build.join("shell.toml"), table)?;
+    Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    let tasks = tempfile::tempdir()?;
+    let staff = tasks.path().join(FOLDER);
+    fs::create_dir(&staff)?;
+    let roles = ["developer", "team-lead", "manager"];
+    let hires = roles.map(|role| hired("2026-12-17T09:00:00+00:00", &format!("local_{role}"), role, role));
+    fs::write(staff.join("events.jsonl"), hires.join("\n") + "\n")?;
+    let co = |who: &str, args: &[&str]| -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let ran = Command::new(installed.program()?)
+            .args(args)
+            .env("HOME", home.path())
+            .env("CO_STORE", tasks.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{who}"))
+            .output()?;
+        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
+        Ok((ran.status.code(), said))
+    };
+    let named = |said: &str| said.contains("out leads out of it");
+    let lay = ["settings", "lay", "--lock"];
+
+    for lead in ["team-lead", "manager"] {
+        let (code, said) = co(lead, &["lock", "check"])?;
+        assert!(code == Some(3) && named(&said), "{lead}, {code:?}: {said}");
+        assert!(
+            named(&co(lead, &["lock", "on"])?.1) && named(&co(lead, &lay)?.1),
+            "{lead}"
+        );
+    }
+    for other in ["developer", "nobody"] {
+        let (code, said) = co(other, &["lock", "check"])?;
+        let refused = said.contains("ask a team lead to run it") && !said.contains("shut");
+        assert!(code == Some(1) && refused, "{other}, {code:?}: {said}");
+        for args in [&["lock", "on"][..], &lay] {
+            let said = co(other, args)?.1;
+            let counted = said.contains("1 way into closed places") && !said.contains("shut");
+            assert!(counted, "{other}, {args:?}: {said}");
+        }
+    }
     Ok(())
 }
 

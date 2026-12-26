@@ -55,6 +55,7 @@ use self::check::Found;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
+use crate::cmd::lock::Gaps;
 use crate::cmd::msg::Print;
 use crate::cmd::update::version::Trials;
 use crate::{Checked, Command, Context, NO};
@@ -143,9 +144,9 @@ impl Command for SettingsArgs {
                 if let Some(idle) = parts.idle(&lock).map_err(|e| refused(&e))? {
                     writeln!(io::stderr(), "co settings lay: {idle}").ok();
                 }
-                let gaps = lock.gaps(parts.home()).map_err(|e| refused(&e))?;
-                for gap in &gaps {
-                    writeln!(io::stderr(), "co settings lay: {gap}").ok();
+                let gaps = Gaps::of(ctx, Some(&lock), &parts)?;
+                for line in gaps.lines() {
+                    writeln!(io::stderr(), "co settings lay: {line}").ok();
                 }
                 return Ok(match gaps.is_empty() {
                     true => ExitCode::SUCCESS,

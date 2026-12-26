@@ -576,7 +576,7 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
 }
 
 /// Breaks: go through the places at each change of the lock's folder; wait a day after the lock was switched; tell a gap at
-/// each look; or keep one that is gone, and it isn't told as it comes again.
+/// each look; name a place in the message or in what is kept; or keep one that is gone, and it isn't told as it comes again.
 #[test]
 fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Error>> {
     let company = Company::new();
@@ -605,16 +605,17 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
     let tells = pass(2)?;
     let to: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
     assert_eq!(to, [co_core::MANAGER, TEAM_LEAD]);
-    let both = |text: &str| text.contains("word has a second name") && text.contains("out leads out of it");
-    assert!(tells.iter().all(|tell| both(&tell.text)), "{tells:?}");
+    let count = |ways: &str| format!("{ways} into closed places: `co lock check` prints them");
+    assert!(tells.iter().all(|tell| tell.text == count("2 new ways")), "{tells:?}");
     assert_eq!(pass(30)?, []);
 
     fs::remove_file(&copy)?;
     assert_eq!(pass(60)?, []);
     fs::hard_link(shut.join("word"), &copy)?;
     let tells = pass(90)?;
-    assert_eq!(tells.len(), 2);
-    assert!(!tells[0].text.contains("out leads"), "{tells:?}");
+    assert!(tells.iter().all(|tell| tell.text == count("1 new way")), "{tells:?}");
+    let sum = |word: &str| word.len() == 64 && word.bytes().all(|byte| byte.is_ascii_hexdigit());
+    assert!(told.len() == 2 && told.iter().all(|one| sum(one)), "{told:?}");
     Ok(())
 }
 

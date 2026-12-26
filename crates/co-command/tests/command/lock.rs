@@ -528,7 +528,7 @@ fn a_link_to_nothing_is_a_place_that_is_not_there_and_another_fault_names_its_pa
 
     let shut = home.folder.join("keys/shut");
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
-    let failed = toml::from_str::<Lock>(TABLE)?.standing(&home.folder);
+    let failed = toml::from_str::<Lock>(TABLE)?.gaps(&home.folder);
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))?;
     let why = failed.expect_err("a folder that does not open").to_string();
     assert!(why.starts_with(&shut.display().to_string()), "{why}");
