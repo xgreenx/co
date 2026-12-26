@@ -2,28 +2,15 @@
 //! many no member holds, which the manager reads to hire reviewers.
 
 use std::fmt;
-use std::sync::Arc;
 
-use co_core::daemon::{Route, Serves};
 use co_core::{At, Group, PullRequestRef, StaffLimits};
-use co_github::KeptCarry;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
-use crate::task::{Ahead as _, Carries, Seated, Task, Tasks};
-
-/// `store.queue`: `co queue` in either form.
-pub struct QueueRoute;
-
-impl Route for QueueRoute {
-    const NAME: &'static str = "store.queue";
-    type Ask = ();
-    type Answer = Queue;
-    const WRITES: bool = false;
-}
+use crate::task::{Carries, Seated, Task, Tasks};
 
 /// Each seat type PRs wait on, the one with the oldest wait first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,32 +133,5 @@ impl fmt::Display for Queue {
             writeln!(f, "unread: {url}: GitHub did not tell which earlier verdicts count")?;
         }
         Ok(())
-    }
-}
-
-/// The daemon's answer to [`QueueRoute`]: its store folded at each ask, with the daemon's one carry.
-pub struct Queues {
-    /// The store.
-    pub store: Arc<ReadStore>,
-    /// What the daemon has read of GitHub to tell which earlier verdicts count.
-    pub carry: Arc<KeptCarry>,
-    /// What the standing members never take.
-    pub limits: StaffLimits,
-}
-
-impl Queues {
-    /// The queue now.
-    pub fn queue(&self) -> Result<Queue, QueueError> {
-        self.carry.read_ahead(&self.store)?;
-        self.carry.lend(|carry| Queue::read(&self.store, &self.limits, carry))
-    }
-}
-
-impl Serves for Queues {
-    type Route = QueueRoute;
-    type Error = QueueError;
-
-    fn serve(&self, (): ()) -> Result<Queue, QueueError> {
-        self.queue()
     }
 }

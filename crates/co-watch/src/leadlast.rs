@@ -28,7 +28,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, STORE_REST, Tell};
 
 /// How often the requests are read with no change of a task, at least: a hold ends without one.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -232,7 +232,7 @@ struct Open {
     /// Whether its reviewers are called, its lead among them.
     called: bool,
     /// Its task, where that changed since the last look.
-    task: Option<Task>,
+    task: Option<Arc<Task>>,
 }
 
 impl Open {
@@ -244,7 +244,7 @@ impl Open {
         looked: &Looked,
     ) -> Vec<Open> {
         let mut open = Vec::new();
-        for task in index.tasks() {
+        for task in &index.shared() {
             let events = task.events.len();
             for (pr, author) in task.unsettled_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
@@ -262,7 +262,7 @@ impl Open {
                         .to_owned(),
                     events,
                     called: task.linked_at(pr).is_some_and(|at| routing.calls_reviewers(at)),
-                    task: (!same).then(|| task.clone()),
+                    task: (!same).then(|| Arc::clone(task)),
                 });
             }
         }
@@ -306,6 +306,7 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "lead-last";
     type Told = LeadLastTold;
     type Error = LeadLastError;

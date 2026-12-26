@@ -35,7 +35,7 @@ mod template;
 
 pub use plan::{
     Label, Lacks, Need, Needed, NewCell, NewCellError, Next, NoOwner, OffScale, Outside, OwnerCell, Plain, Plan,
-    Points, Requested, Row, RowError, RowRequest, RowState, Served, Stage, Stands, Stood, TableLine, Typed, Untyped,
-    Wait, Waits, What, unmarked,
+    Points, Requested, Row, RowChange, RowError, RowRequest, RowState, Served, Stage, Stands, Stood, TableLine, Typed,
+    Untyped, Wait, Waits, What, unmarked,
 };
 pub use template::{Template, TemplateError};

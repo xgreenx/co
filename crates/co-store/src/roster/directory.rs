@@ -274,6 +274,13 @@ impl Directory {
             .map_or(member, String::as_str)
     }
 
+    /// The session of `recipient`, as a message's record holds it: a session, or in an old record the name of a member,
+    /// whose session now it is; none where nobody on the staff has that name.
+    pub fn recipient(&self, recipient: &str) -> Option<CompanySession> {
+        let named = || self.standing(recipient)?.parse().ok();
+        recipient.parse().ok().or_else(named)
+    }
+
     /// The member's name as [`Directory::label`] gives it; its session where a task recorded a text that is no name.
     pub fn name_of(&self, member: &CompanySession) -> MemberName {
         self.label(member.as_str()).parse().unwrap_or_else(|_| member.into())
