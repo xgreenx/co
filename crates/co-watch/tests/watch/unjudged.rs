@@ -2,6 +2,7 @@
 
 use std::{
     error::Error,
+    slice,
     sync::Arc,
 };
 
@@ -112,7 +113,7 @@ impl Case {
         let now: At = DAY_ONE.parse()?;
         let (added, line) =
             Notes::of(&**store)?.add(form.checked(&approvals)?, by, None, now)?;
-        store.write(|write| write.add_rows(&[line], "note"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
         Ok(added.note.id)
     }
 
@@ -132,7 +133,7 @@ impl Case {
             signature,
             &approvals,
         )?;
-        store.write(|write| write.add_rows(&[line], "note"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
         Ok(())
     }
 

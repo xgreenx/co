@@ -4,13 +4,8 @@ use co_core::{
     At,
     Build,
     MANAGER,
-    PANEL,
     Refusal,
-    WATCHER,
-    company::{
-        OWNER_LOGIN,
-        OWNER_WORD,
-    },
+    RoleNames,
 };
 use jiff::Timestamp;
 
@@ -67,9 +62,7 @@ impl Roster {
                 roles.join(", ")
             )));
         };
-        if names.key(name).is_some()
-            || [MANAGER, OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER].contains(&name)
-        {
+        if names.key(name).is_some() || name == MANAGER || RoleNames::is_kept(name) {
             return Err(Refusal::new(format!(
                 "{name} is the name of a role, of the owner or of co itself: give the member another"
             )));
