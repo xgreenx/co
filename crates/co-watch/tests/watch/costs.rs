@@ -138,7 +138,6 @@ use co_watch::{
         LeadLast,
         Looked,
     },
-    leadless::Leadless,
     leftapprovals::LeftApprovalsDuty,
     leftrows::LeftRows,
     offers::{
@@ -820,7 +819,7 @@ impl Sizes {
     /// Those whose requests are open and have each approve they need.
     fn approved() -> Sizes {
         let sizes = Sizes::open();
-        sizes.0.each_ref().map(Company::approves);
+        sizes.0.iter().for_each(Company::approves);
         sizes
     }
 

@@ -860,7 +860,7 @@ fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
     if std::env::var_os("CO_DAEMON_TEST_WAIT").is_some() {
         let fake = Fake::new();
         fake.stopped();
-        let socket = fake.socket().restarting_within(Duration::from_secs(5));
+        let socket = fake.socket().restarting_within(Duration::from_millis(3500));
         let unanswered = ask::<Echo>(&socket, &said("hi"), LONG).expect_err("no daemon");
         assert!(
             matches!(unanswered, Unanswered::NotRunning),
@@ -884,7 +884,7 @@ fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
         String::from_utf8_lossy(&ran.stdout)
     );
     assert!(
-        started.elapsed() >= Duration::from_secs(5),
+        started.elapsed() >= Duration::from_millis(3500),
         "{:?}",
         started.elapsed()
     );
