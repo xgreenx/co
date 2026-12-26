@@ -60,9 +60,9 @@ use super::{
         JOB,
         Pieces,
         REFUSED,
+        Relay as _,
         Relayed,
         Side,
-        relay,
     },
 };
 
@@ -208,7 +208,7 @@ impl Machine {
     /// to.
     pub fn relays(&self, caller: &UnixStream) -> io::Result<Relayed> {
         match &self.call {
-            Reach::Program(call) => relay(&mut Machine::command(call)?, caller),
+            Reach::Program(call) => Machine::command(call)?.relay(caller),
             Reach::Door(_) => Err(io::Error::other("a call goes through one door")),
         }
     }

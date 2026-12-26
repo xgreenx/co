@@ -150,13 +150,19 @@ impl Desk {
     }
 }
 
-/// The other rows of `closed`, each as `T-0001 B`.
-fn others(closed: &Closed) -> Vec<String> {
-    closed
-        .others
-        .iter()
-        .map(|(task, row)| format!("{task} {}", row.id()))
-        .collect()
+/// The rows that ended with it.
+trait OtherRows {
+    /// The other rows, each as `T-0001 B`.
+    fn other_rows(&self) -> Vec<String>;
+}
+
+impl OtherRows for Closed {
+    fn other_rows(&self) -> Vec<String> {
+        self.others
+            .iter()
+            .map(|(task, row)| format!("{task} {}", row.id()))
+            .collect()
+    }
 }
 
 /// Break: leave out the event, and the log does not say what the row left; end every row of the plan.
@@ -170,7 +176,7 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
     desk.settled("dev-row", ONE, PrState::Merged)?;
     let closed = desk.ended("dev-row", "A", done(&[]))?;
     assert_eq!(closed.results, [ONE]);
-    assert_eq!(others(&closed), [format!("{} B", desk.task)]);
+    assert_eq!(closed.other_rows(), [format!("{} B", desk.task)]);
     let plan = desk.file("plan.md");
     assert!(
         plan.contains("| A. one | dev-row (took; was free (developer)) | | done |"),
@@ -427,7 +433,7 @@ fn an_owner_or_a_lead_ends_a_row_and_a_lead_alone_gives_one_up() -> Outcome {
     assert!(refused.contains("gives a row up"), "{refused}");
     let closed = desk.ended("team-lead", "A", How::Dropped("no use"))?;
     assert_eq!(
-        (closed.results.len(), others(&closed)),
+        (closed.results.len(), closed.other_rows()),
         (0, vec![format!("{} B", desk.task)])
     );
     assert!(
@@ -454,7 +460,7 @@ fn only_a_row_that_waited_for_this_one_alone_starts() -> Outcome {
     fs::write(desk.store().root().join(&other).join("plan.md"), plan)?;
     desk.settled("dev-row", ONE, PrState::Merged)?;
     let closed = desk.ended("dev-row", "A", done(&[Proof::Request(pull(ONE))]))?;
-    assert_eq!(others(&closed), [format!("{other} E")]);
+    assert_eq!(closed.other_rows(), [format!("{other} E")]);
     Ok(())
 }
 
@@ -816,49 +822,51 @@ fn a_row_that_went_wrong_ends_once_its_owner_said_what_of_each() -> Outcome {
     Ok(())
 }
 
-/// Row A of [`hard`], ended by its owner with `met` said of what went wrong.
-fn ended(desk: &Desk, met: &[&str]) -> Result<Finish, CompanyError> {
-    let met: Vec<MetAnswer> = met
-        .iter()
-        .map(|text| text.parse().expect("an answer"))
-        .collect();
-    let done = Done {
-        results: &[],
-        seen: Some(&LOOK.parse().expect("a look")),
-        parts: &["1=done".parse().expect("a part")],
-        met: &met,
-        runs: Some(&Red(5)),
-    };
-    desk.ends("dev-row", "A", How::Done(done))
-}
+impl Desk {
+    /// Row A of [`hard`], ended by its owner with `met` said of what went wrong.
+    fn ended_with(&self, met: &[&str]) -> Result<Finish, CompanyError> {
+        let met: Vec<MetAnswer> = met
+            .iter()
+            .map(|text| text.parse().expect("an answer"))
+            .collect();
+        let done = Done {
+            results: &[],
+            seen: Some(&LOOK.parse().expect("a look")),
+            parts: &["1=done".parse().expect("a part")],
+            met: &met,
+            runs: Some(&Red(5)),
+        };
+        self.ends("dev-row", "A", How::Done(done))
+    }
 
-/// The gripes of `desk`, by id.
-fn gripes(desk: &Desk) -> Outcome<Vec<Gripe>> {
-    let gripes = Gripes::of(desk.store())?;
-    let mut gripes: Vec<Gripe> = gripes.by_cost().into_iter().cloned().collect();
-    gripes.sort_by_key(|gripe| gripe.id);
-    Ok(gripes)
-}
+    /// The gripes, by id.
+    fn gripes(&self) -> Outcome<Vec<Gripe>> {
+        let gripes = Gripes::of(self.store())?;
+        let mut gripes: Vec<Gripe> = gripes.by_cost().into_iter().cloned().collect();
+        gripes.sort_by_key(|gripe| gripe.id);
+        Ok(gripes)
+    }
 
-/// `text` named by `by` as a gripe of its own.
-fn griped(desk: &Desk, by: &str, text: &str) -> Outcome {
-    let naming = Naming {
-        at: desk.store().now().into(),
-        by: by.into(),
-        row: None,
-        text: text.into(),
-        minutes: None,
-    };
-    let gripes = Gripes::of(desk.store())?;
-    let named = gripes.name(Which::New, naming, &desk.config().approvals, |_| {
-        unreachable!("no gripe ended")
-    })?;
-    let Named::Recorded { line, .. } = named else {
-        return Err("a new gripe is recorded".into());
-    };
-    desk.store()
-        .write(|write| write.add_rows(&[line], "gripe"))?;
-    Ok(())
+    /// `text` named by `by` as a gripe of its own.
+    fn griped(&self, by: &str, text: &str) -> Outcome {
+        let naming = Naming {
+            at: self.store().now().into(),
+            by: by.into(),
+            row: None,
+            text: text.into(),
+            minutes: None,
+        };
+        let gripes = Gripes::of(self.store())?;
+        let named = gripes.name(Which::New, naming, &self.config().approvals, |_| {
+            unreachable!("no gripe ended")
+        })?;
+        let Named::Recorded { line, .. } = named else {
+            return Err("a new gripe is recorded".into());
+        };
+        self.store()
+            .write(|write| write.add_rows(&[line], "gripe"))?;
+        Ok(())
+    }
 }
 
 /// Breaks: record the end without the id of the gripe; leave the lost minutes or the row out; read the list once for all
@@ -866,17 +874,14 @@ fn griped(desk: &Desk, by: &str, text: &str) -> Outcome {
 #[test]
 fn a_fault_goes_on_the_list_of_gripes_and_its_id_into_the_end() -> Outcome {
     let desk = hard()?;
-    let Finish::Closed(closed) = ended(
-        &desk,
-        &[
-            "1=fault the tests need a disk",
-            "2=fault verdicts read stale commits",
-        ],
-    )?
+    let Finish::Closed(closed) = desk.ended_with(&[
+        "1=fault the tests need a disk",
+        "2=fault verdicts read stale commits",
+    ])?
     else {
         return Err("the row was over".into());
     };
-    let gripes = gripes(&desk)?;
+    let gripes = desk.gripes()?;
     let [disk, stale, _] = &gripes[..] else {
         return Err(format!("{gripes:?}").into());
     };
@@ -911,9 +916,11 @@ fn a_fault_goes_on_the_list_of_gripes_and_its_id_into_the_end() -> Outcome {
 #[test]
 fn a_fault_near_a_gripe_ends_nothing_until_its_member_says_which_it_is() -> Outcome {
     let desk = hard()?;
-    griped(&desk, "ada", "tests need too much disk")?;
+    desk.griped("ada", "tests need too much disk")?;
     let once = "2=once ada read an old commit";
-    let refused = ended(&desk, &["1=fault the tests need a disk", once]).refused();
+    let refused = desk
+        .ended_with(&["1=fault the tests need a disk", once])
+        .refused();
     assert!(
         refused.contains("\n1. `cargo test` ended red 5 times: 10 min\n   G-0001: tests need too much disk\n"),
         "{refused}"
@@ -922,17 +929,17 @@ fn a_fault_near_a_gripe_ends_nothing_until_its_member_says_which_it_is() -> Outc
         "1=new fault the oven has no door",
         "2=fault the tests need a disk",
     ];
-    assert!(ended(&desk, &new).refused().contains("   G-0001: "));
+    assert!(desk.ended_with(&new).refused().contains("   G-0001: "));
     assert!(
-        ended(&desk, &["1=G-0007", once])
+        desk.ended_with(&["1=G-0007", once])
             .refused()
             .contains("G-0007 is no gripe")
     );
-    assert_eq!(gripes(&desk)?[0].named.len(), 1);
-    assert_eq!(gripes(&desk)?.len(), 1, "a refused end records no gripe");
+    assert_eq!(desk.gripes()?[0].named.len(), 1);
+    assert_eq!(desk.gripes()?.len(), 1, "a refused end records no gripe");
 
-    ended(&desk, &["1=G-0001", once])?;
-    let gripes = gripes(&desk)?;
+    desk.ended_with(&["1=G-0001", once])?;
+    let gripes = desk.gripes()?;
     assert_eq!(gripes[0].named.len(), 2);
     assert_eq!(gripes[0].minutes(), Minutes(10));
     Ok(())
@@ -964,7 +971,7 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
             by: "manager",
             at: desk.store().now().into(),
         };
-        let waits = gripes(&desk)?.remove(0).id;
+        let waits = desk.gripes()?.remove(0).id;
         let (_, line) = Gripes::of(desk.store())?.end(
             waits,
             end,
@@ -979,7 +986,7 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
     let mend: Subtask = format!("{}/A", desk.id()).parse()?;
     answered(End::Subtask { subtask: mend })?;
     end("B")?;
-    let opened = gripes(&desk)?;
+    let opened = desk.gripes()?;
     assert_eq!((opened.len(), opened[0].minutes()), (1, Minutes(20)));
     let standing = opened[0].standing(|subtask| Mend::of(desk.store(), subtask))?;
     assert_eq!(standing, Standing::Open);
@@ -987,7 +994,7 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
     let reason = "one more machine came".to_owned();
     answered(End::No { reason })?;
     end("C")?;
-    let held = gripes(&desk)?;
+    let held = desk.gripes()?;
     assert_eq!((held.len(), held[0].minutes()), (1, Minutes(20)));
     Ok(())
 }

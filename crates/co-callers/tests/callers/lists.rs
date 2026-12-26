@@ -89,41 +89,50 @@ fn workspace(code: &str) -> Outcome<TempDir> {
     Ok(folder)
 }
 
-/// `cargo check` there, where the program stands before the compiler.
-fn check(folder: &TempDir, incremental: &str) -> Outcome<Output> {
-    let mut cargo = Command::new(env!("CARGO"));
-    cargo
+/// A folder that holds a program for cargo.
+trait Checked {
+    /// `cargo check` there, where the program stands before the compiler.
+    fn check(&self, incremental: &str) -> Outcome<Output>;
+
+    /// The list of the crate `name`, this user's alone to read.
+    fn list(&self, name: &str) -> Outcome<Option<String>>;
+}
+
+impl Checked for TempDir {
+    fn check(&self, incremental: &str) -> Outcome<Output> {
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo
         .args(["check", "--workspace", "--offline"])
-        .current_dir(folder.path())
-        .env("CARGO_TARGET_DIR", folder.path().join("target"))
+        .current_dir(self.path())
+        .env("CARGO_TARGET_DIR", self.path().join("target"))
         .env("CARGO_INCREMENTAL", incremental)
         // One of the machine, such as sccache, refuses the incremental mode before ours is asked. An empty one is none.
         .env("RUSTC_WRAPPER", "")
         .env("RUSTC_WORKSPACE_WRAPPER", env!("CARGO_BIN_EXE_co-callers"))
-        .env(FOLDER, folder.path().join("lists"))
+        .env(FOLDER, self.path().join("lists"))
         .env(COMPILER, "abc");
-    Ok(cargo.output()?)
-}
-
-/// The list of the crate `name`, this user's alone to read.
-fn list(folder: &TempDir, name: &str) -> Outcome<Option<String>> {
-    for file in fs::read_dir(folder.path().join("lists"))? {
-        let path = file?.path();
-        let of = path
-            .file_name()
-            .map(|file| file.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if of.starts_with(name) && of.ends_with(ENDING) {
-            assert_eq!(
-                fs::metadata(&path)?.permissions().mode() & 0o777,
-                0o600,
-                "{}",
-                path.display()
-            );
-            return Ok(Some(fs::read_to_string(path)?));
-        }
+        Ok(cargo.output()?)
     }
-    Ok(None)
+
+    fn list(&self, name: &str) -> Outcome<Option<String>> {
+        for file in fs::read_dir(self.path().join("lists"))? {
+            let path = file?.path();
+            let of = path
+                .file_name()
+                .map(|file| file.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if of.starts_with(name) && of.ends_with(ENDING) {
+                assert_eq!(
+                    fs::metadata(&path)?.permissions().mode() & 0o777,
+                    0o600,
+                    "{}",
+                    path.display()
+                );
+                return Ok(Some(fs::read_to_string(path)?));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// What the list says below the function `name`, but the calls of the standard traits on standard types.
@@ -145,13 +154,13 @@ fn below<'l>(list: &'l str, name: &str) -> Vec<&'l str> {
 #[test]
 fn a_call_of_each_kind_is_listed() -> Outcome {
     let folder = workspace(KINDS)?;
-    let checked = check(&folder, "0")?;
+    let checked = folder.check("0")?;
     assert!(
         checked.status.success(),
         "{}",
         String::from_utf8_lossy(&checked.stderr)
     );
-    let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
+    let list = folder.list("kinds")?.ok_or("no list of kinds")?;
     assert!(list.starts_with(&format!("{FORM}\tkinds\tabc\n")), "{list}");
     assert!(list.contains("F\tplain\tkinds/src/lib.rs:4\n"), "{list}");
     assert!(
@@ -201,13 +210,13 @@ fn a_call_of_each_kind_is_listed() -> Outcome {
 #[test]
 fn a_constant_and_a_static_are_listed_where_they_are_read() -> Outcome {
     let folder = workspace(KINDS)?;
-    let checked = check(&folder, "0")?;
+    let checked = folder.check("0")?;
     assert!(
         checked.status.success(),
         "{}",
         String::from_utf8_lossy(&checked.stderr)
     );
-    let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
+    let list = folder.list("kinds")?.ok_or("no list of kinds")?;
     for (by, expected) in [
         ("reads_constant", vec!["C\tSIZE\tkinds/src/lib.rs:15"]),
         ("reads_lent", vec!["C\tlend::LENT\tkinds/src/lib.rs:17"]),
@@ -230,13 +239,13 @@ fn a_constant_and_a_static_are_listed_where_they_are_read() -> Outcome {
 #[test]
 fn a_type_is_listed_where_a_function_holds_it() -> Outcome {
     let folder = workspace(KINDS)?;
-    let checked = check(&folder, "0")?;
+    let checked = folder.check("0")?;
     assert!(
         checked.status.success(),
         "{}",
         String::from_utf8_lossy(&checked.stderr)
     );
-    let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
+    let list = folder.list("kinds")?.ok_or("no list of kinds")?;
     for (by, expected) in [
         ("make", vec!["T\tCup\tkinds/src/lib.rs:21"]),
         (
@@ -271,11 +280,11 @@ fn a_type_is_listed_where_a_function_holds_it() -> Outcome {
 #[test]
 fn the_incremental_mode_is_refused() -> Outcome {
     let folder = workspace(KINDS)?;
-    let refused = check(&folder, "1")?;
+    let refused = folder.check("1")?;
     assert!(!refused.status.success());
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(said.contains("set CARGO_INCREMENTAL=0"), "{said}");
-    assert_eq!(list(&folder, "kinds")?, None);
+    assert_eq!(folder.list("kinds")?, None);
     Ok(())
 }
 
@@ -283,16 +292,16 @@ fn the_incremental_mode_is_refused() -> Outcome {
 #[test]
 fn a_crate_that_does_not_compile_leaves_its_list_as_it_was() -> Outcome {
     let folder = workspace(KINDS)?;
-    assert!(check(&folder, "0")?.status.success());
-    let before = list(&folder, "kinds")?.ok_or("no list of kinds")?;
+    assert!(folder.check("0")?.status.success());
+    let before = folder.list("kinds")?.ok_or("no list of kinds")?;
     fs::write(
         folder.path().join("kinds/src/lib.rs"),
         "pub fn plain() -> u8 {}\n",
     )?;
-    let failed = check(&folder, "0")?;
+    let failed = folder.check("0")?;
     let said = String::from_utf8_lossy(&failed.stderr);
     assert!(said.contains("mismatched types"), "{said}");
-    assert_eq!(list(&folder, "kinds")?.as_deref(), Some(before.as_str()));
+    assert_eq!(folder.list("kinds")?.as_deref(), Some(before.as_str()));
     let left = fs::read_dir(folder.path().join("lists"))?.count();
     assert_eq!(left, 2, "a list for each crate and nothing else");
     Ok(())

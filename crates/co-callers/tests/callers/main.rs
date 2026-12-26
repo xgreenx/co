@@ -39,26 +39,33 @@ use std::time::{
     SystemTime,
 };
 
-/// A way in one line: its entry point, then its callers from the changed name on, an unsure one with a `?`.
-fn told(way: &Way) -> String {
-    let through: Vec<String> = way
-        .through
-        .iter()
-        .map(|step| format!("{}{}", step.name, if step.unsure { "?" } else { "" }))
-        .collect();
-    let tested = if way.tested { "" } else { ", untested" };
-    format!(
-        "{:?} {}{tested}: {}",
-        way.entry.kind,
-        way.entry.name,
-        through.join(" < ")
-    )
+/// A way as a test reads it.
+trait Told {
+    /// The way in one line: its entry point, then its callers from the changed name on, an unsure one with a `?`.
+    fn told(&self) -> String;
+}
+
+impl Told for Way {
+    fn told(&self) -> String {
+        let through: Vec<String> = self
+            .through
+            .iter()
+            .map(|step| format!("{}{}", step.name, if step.unsure { "?" } else { "" }))
+            .collect();
+        let tested = if self.tested { "" } else { ", untested" };
+        format!(
+            "{:?} {}{tested}: {}",
+            self.entry.kind,
+            self.entry.name,
+            through.join(" < ")
+        )
+    }
 }
 
 /// The one changed name of `changed`, with its ways.
 fn only(changed: Vec<Changed>) -> (String, Vec<String>) {
     let [changed] = <[Changed; 1]>::try_from(changed).expect("one changed name");
-    (changed.name, changed.ways.iter().map(told).collect())
+    (changed.name, changed.ways.iter().map(Way::told).collect())
 }
 
 #[test]
@@ -142,7 +149,7 @@ fn a_new_function_is_reached_from_its_new_callers() {
         .find(|changed| changed.name == "fresh")
         .expect("it is told");
     assert_eq!(
-        told(&fresh.ways[0]),
+        fresh.ways[0].told(),
         "Command send: size < checked < deliver < SendArgs::run"
     );
     assert_eq!(fresh.at.line, fresh.ways[0].through[0].at.line + 3);
@@ -151,7 +158,7 @@ fn a_new_function_is_reached_from_its_new_callers() {
         .find(|changed| changed.name == "fresher")
         .expect("it is told");
     assert_eq!(
-        told(&fresher.ways[0]),
+        fresher.ways[0].told(),
         "Command send: fresh < size < checked < deliver < SendArgs::run"
     );
 }
@@ -171,7 +178,7 @@ fn a_word_on_a_new_line_that_many_have_means_none_of_them() {
         .iter()
         .find(|changed| changed.name == "Drill::pass")
         .expect("it is told");
-    let ways: Vec<String> = pass.ways.iter().map(told).collect();
+    let ways: Vec<String> = pass.ways.iter().map(Way::told).collect();
     assert_eq!(
         ways[1],
         "Command send: size < checked < deliver < SendArgs::run"
@@ -419,7 +426,12 @@ fn each_direct_caller_is_told_though_two_lead_to_one_command() {
     let callers: Vec<(&str, Option<String>)> = size
         .callers
         .iter()
-        .map(|caller| (caller.step.name.as_str(), caller.way.as_ref().map(told)))
+        .map(|caller| {
+            (
+                caller.step.name.as_str(),
+                caller.way.as_ref().map(Way::told),
+            )
+        })
         .collect();
     let command = |through: &str| Some(format!("Command send: {through}"));
     assert_eq!(
@@ -432,17 +444,24 @@ fn each_direct_caller_is_told_though_two_lead_to_one_command() {
     assert_eq!(size.above, 4);
 }
 
-/// Each entry point with the changed names it has a trace to, and how many it reaches beside them.
-fn traced(entries: &Entries<'_>) -> Vec<(String, Vec<String>, usize)> {
-    let of = entries.of.iter().map(|one| {
-        let to = one
-            .traces
-            .iter()
-            .map(|trace| trace.to.name.clone())
-            .collect();
-        (one.entry.name.clone(), to, one.others)
-    });
-    of.collect()
+/// The entry points that a change reaches, as a test reads them.
+trait Traced {
+    /// Each entry point with the changed names it has a trace to, and how many it reaches beside them.
+    fn traced(&self) -> Vec<(String, Vec<String>, usize)>;
+}
+
+impl Traced for Entries<'_> {
+    fn traced(&self) -> Vec<(String, Vec<String>, usize)> {
+        let of = self.of.iter().map(|one| {
+            let to = one
+                .traces
+                .iter()
+                .map(|trace| trace.to.name.clone())
+                .collect();
+            (one.entry.name.clone(), to, one.others)
+        });
+        of.collect()
+    }
 }
 
 #[test]
@@ -461,7 +480,7 @@ fn each_entry_point_is_told_once_with_a_trace_to_each_changed_name() {
         names.iter().map(|name| (*name).to_owned()).collect()
     };
     assert_eq!(
-        traced(&all),
+        all.traced(),
         [
             ("look".to_owned(), names(&["WatchArgs::run", "fresh"]), 0),
             ("send".to_owned(), names(&["LIMIT"]), 0),
@@ -471,7 +490,7 @@ fn each_entry_point_is_told_once_with_a_trace_to_each_changed_name() {
     assert_eq!((all.wide.len(), all.elsewhere), (0, 0));
 
     let marked = reaches.entries(&names(&["fresh"]));
-    assert_eq!(traced(&marked), [("look".to_owned(), names(&["fresh"]), 1)]);
+    assert_eq!(marked.traced(), [("look".to_owned(), names(&["fresh"]), 1)]);
     assert_eq!(marked.elsewhere, 2);
 }
 
@@ -692,7 +711,7 @@ fn every_way_is_kept_and_read_again() {
     assert!(!kept.holds(&head).expect("a look"));
     kept.keep(&traces).expect("kept");
     let traces = kept.read(&head).expect("read").expect("it is kept");
-    let mut told: Vec<String> = traces.each("size").map(|way| told(&way)).collect();
+    let mut told: Vec<String> = traces.each("size").map(|way| way.told()).collect();
     told.sort_unstable();
     assert_eq!(
         told,
@@ -704,7 +723,7 @@ fn every_way_is_kept_and_read_again() {
     );
     assert_eq!(traces.count("size"), Count::All(3));
     let shortest = traces.shortest("size");
-    let shortest: Vec<String> = shortest.iter().map(crate::told).collect();
+    let shortest: Vec<String> = shortest.iter().map(|way| way.told()).collect();
     assert_eq!(
         shortest,
         [
@@ -734,7 +753,7 @@ fn a_loop_is_named_and_gone_through_once() {
     assert_eq!(traces.count("size"), Count::All(2));
     circle.iter_mut().for_each(|names| names.sort_unstable());
     assert_eq!(circle, [["checked", "deliver", "size"]]);
-    let mut told: Vec<String> = traces.each("size").map(|way| told(&way)).collect();
+    let mut told: Vec<String> = traces.each("size").map(|way| way.told()).collect();
     told.sort_unstable();
     assert_eq!(
         told,

@@ -14,7 +14,7 @@ use co_core::company::WORK;
 use co_fixtures::Program as _;
 use tempfile::TempDir;
 
-use super::text;
+use super::CompanyText as _;
 
 /// Says how it was started into the fifo beside the checkout, whose reader so waits for it.
 const CO: &str = r#"#!/bin/sh
@@ -44,7 +44,7 @@ impl Fixture {
         fixture.git(&["branch", "merged"]);
         fixture.git(&["reset", "-q", "--hard", "HEAD~1"]);
         main.join(".git/hooks/post-merge")
-            .script(&text(Laid::PostMerge))
+            .script(&Laid::PostMerge.company_text())
             .expect("the hook");
         fixture
     }

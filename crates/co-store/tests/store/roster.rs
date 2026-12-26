@@ -1002,14 +1002,21 @@ fn moment(text: &str) -> Timestamp {
     text.parse().expect("a moment")
 }
 
-/// When each lifted hold that held `row` of T-0001 began and ended.
-fn hours_held(roster: &Roster, row: &str) -> Vec<(Timestamp, Timestamp)> {
-    let held = roster
-        .ended_holds
-        .iter()
-        .filter(|ended| ended.holds("T-0001", row));
-    held.map(|ended| (ended.began.into(), ended.ended.into()))
-        .collect()
+/// The holds that a roster keeps.
+trait HoursHeld {
+    /// When each lifted hold that held `row` of T-0001 began and ended.
+    fn hours_held(&self, row: &str) -> Vec<(Timestamp, Timestamp)>;
+}
+
+impl HoursHeld for Roster {
+    fn hours_held(&self, row: &str) -> Vec<(Timestamp, Timestamp)> {
+        let held = self
+            .ended_holds
+            .iter()
+            .filter(|ended| ended.holds("T-0001", row));
+        held.map(|ended| (ended.began.into(), ended.ended.into()))
+            .collect()
+    }
 }
 
 /// The owner's words held all work: the newest prompt holding the whole of them, however their spaces fall, is the
@@ -1353,8 +1360,8 @@ fn every_lifted_hold_keeps_its_hours_and_the_rows_it_excepted() {
         moment("2026-12-17T12:00:00Z"),
         moment("2026-12-17T14:00:00Z"),
     );
-    assert_eq!(hours_held(&roster, "Other"), [first, second]);
-    assert_eq!(hours_held(&roster, "Row"), [first]);
+    assert_eq!(roster.hours_held("Other"), [first, second]);
+    assert_eq!(roster.hours_held("Row"), [first]);
 }
 
 /// Breaks: let a request linked for no row through, and it merges past the hold; hold one whose rows are all excepted,
@@ -1476,7 +1483,7 @@ fn rows_let_go_go_on_beside_the_others_until_the_next_hold() {
     };
     assert_eq!(held(&hold), [false, false, false, true]);
     assert_eq!(
-        hours_held(&log.roster(), "Lamp"),
+        log.roster().hours_held("Lamp"),
         [(moment("2026-12-17T10:00:00Z"), now)]
     );
 
@@ -1612,6 +1619,6 @@ fn the_hours_before_a_row_was_excepted_were_held() {
         moment("2026-12-17T12:00:00Z"),
         moment("2026-12-17T14:00:00Z"),
     );
-    assert_eq!(hours_held(&roster, "Row"), [full]);
-    assert_eq!(hours_held(&roster, "Other"), [full, excepting]);
+    assert_eq!(roster.hours_held("Row"), [full]);
+    assert_eq!(roster.hours_held("Other"), [full, excepting]);
 }

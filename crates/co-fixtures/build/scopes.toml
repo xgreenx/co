@@ -10,3 +10,14 @@ tests = ['^\s*#\[cfg\(test\)\]']
 name = "public-item"
 files = ['\.rs$']
 added = ['^\s*pub fn (?P<name>\w+)']
+
+# The same for TypeScript and for Python, where a name that begins with `_` is the module's own:
+# [[scope]]
+# name = "exported"
+# files = ['\.tsx?$']
+# added = ['^export (async )?(function|const|class|interface|type) (?P<name>\w+)']
+#
+# [[scope]]
+# name = "module-function"
+# files = ['\.py$']
+# added = ['^(async )?def (?P<name>[a-z]\w*)']

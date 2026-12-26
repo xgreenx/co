@@ -97,14 +97,33 @@ impl MadeUp {
     }
 }
 
-/// What `heard` is told where the model reads it as `ask`, `seconds` after the first message.
-fn told(ask: Ask, heard: &Heard, seconds: i64) -> Vec<String> {
-    let (slack, office) = (slack(&[]), Office::that_reads(ask));
-    slack
-        .attendant(&office)
-        .settle_at(heard, seconds)
-        .expect("settled");
-    slack.said()
+/// A message that reaches the attendant.
+trait Reaches {
+    /// What its author is told where the model reads it as `ask`, `seconds` after the first message.
+    fn told_as(&self, ask: Ask, seconds: i64) -> Vec<String>;
+
+    /// The news that it is to be forgotten.
+    fn forgotten(&self) -> News;
+}
+
+impl Reaches for Heard {
+    fn told_as(&self, ask: Ask, seconds: i64) -> Vec<String> {
+        let (slack, office) = (slack(&[]), Office::that_reads(ask));
+        slack
+            .attendant(&office)
+            .settle_at(self, seconds)
+            .expect("settled");
+        slack.said()
+    }
+
+    fn forgotten(&self) -> News {
+        News {
+            id: NewsId(8),
+            what: NewsKind::Forget {
+                message: self.message(),
+            },
+        }
+    }
 }
 
 #[test]
@@ -377,11 +396,11 @@ fn words_that_are_neither_get_the_question_back() {
     let line =
         "A task or a question? Please write it again, and begin a task with \"Task:\".";
     assert_eq!(
-        told(Ask::Unclear, &heard("U0ADA", "The door", 0), 1),
+        heard("U0ADA", "The door", 0).told_as(Ask::Unclear, 1),
         [line]
     );
     assert_eq!(
-        told(Ask::Unclear, &heard("U0CAT", "The door", 0), 1),
+        heard("U0CAT", "The door", 0).told_as(Ask::Unclear, 1),
         ["At six."]
     );
 }
@@ -389,16 +408,16 @@ fn words_that_are_neither_get_the_question_back() {
 #[test]
 fn what_is_too_old_is_asked_for_again() {
     let question = heard("U0ADA", "When is it shut?", 0);
-    assert_eq!(told(Ask::Question, &question, 3_500), ["At six."]);
+    assert_eq!(question.told_as(Ask::Question, 3_500), ["At six."]);
     let away = "I was away. Please ask again if you still want to know.";
-    assert_eq!(told(Ask::Question, &question, 3_700), [away]);
+    assert_eq!(question.told_as(Ask::Question, 3_700), [away]);
     let task = heard("U0ADA", "Task: paint", 0);
     assert_eq!(
-        told(Ask::Task, &task, 86_000),
+        task.told_as(Ask::Task, 86_000),
         ["Taken as a task: “Task: paint”."]
     );
     let stale = "I was away. Is this task still wanted? Then please send it again.";
-    assert_eq!(told(Ask::Task, &task, 87_000), [stale]);
+    assert_eq!(task.told_as(Ask::Task, 87_000), [stale]);
 }
 
 #[test]
@@ -408,9 +427,9 @@ fn a_message_with_a_file_or_without_words_is_told_what_is_missing() {
         ..heard("U0ADA", "What is this?", 0)
     };
     let file = "I can't see pictures or files. Please paste the text.";
-    assert_eq!(told(Ask::Question, &picture, 1), [file]);
+    assert_eq!(picture.told_as(Ask::Question, 1), [file]);
     let empty = "Please write what you want in the same message as my name.";
-    assert_eq!(told(Ask::Question, &heard("U0ADA", "", 0), 1), [empty]);
+    assert_eq!(heard("U0ADA", "", 0).told_as(Ask::Question, 1), [empty]);
 }
 
 /// Break: send whoever may only ask an answer that nobody else sees.
@@ -421,14 +440,14 @@ fn a_direct_message_answers_those_who_give_tasks_alone() {
         ..heard(user, "Task: paint", 0)
     };
     assert_eq!(
-        told(Ask::Task, &direct("U0ADA"), 1),
+        direct("U0ADA").told_as(Ask::Task, 1),
         ["Taken as a task: “Task: paint”."]
     );
     assert_eq!(
-        told(Ask::Task, &direct("U0CAT"), 1),
+        direct("U0CAT").told_as(Ask::Task, 1),
         ["Please ask me in a channel."]
     );
-    assert_eq!(told(Ask::Task, &direct("U0GUS"), 1), [""; 0]);
+    assert_eq!(direct("U0GUS").told_as(Ask::Task, 1), [""; 0]);
 }
 
 /// Break: name the reply as the task to cancel.
@@ -470,16 +489,6 @@ fn news(kind: TaskNewsKind) -> News {
     }
 }
 
-/// That `heard` is to be forgotten.
-fn forget(heard: &Heard) -> News {
-    News {
-        id: NewsId(8),
-        what: NewsKind::Forget {
-            message: heard.message(),
-        },
-    }
-}
-
 /// Break: forget the record first, and the answer stays once Slack fails.
 #[test]
 fn a_message_is_forgotten_once_its_answer_is_gone() {
@@ -489,7 +498,7 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
     let question = heard("U0ADA", "When is it shut?", 0);
     attendant.settle_at(&question, 1).expect("settled");
     attendant
-        .tell(&forget(&question))
+        .tell(&question.forgotten())
         .expect_err("Slack is down");
     let last = |attendant: &Attendant<_, _>| {
         let book = attendant.book();
@@ -498,11 +507,11 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
             .map(|last| last.step.clone())
     };
     assert!(matches!(last(&attendant), Some(ChatStep::Done { .. })));
-    attendant.tell(&forget(&question)).expect("forgotten");
+    attendant.tell(&question.forgotten()).expect("forgotten");
     assert_eq!(last(&attendant), Some(ChatStep::Forgotten));
     assert_eq!(slack.unsaid(), 2);
     attendant
-        .tell(&forget(&question))
+        .tell(&question.forgotten())
         .expect("forgotten before");
     assert_eq!(slack.unsaid(), 0);
 }
@@ -512,31 +521,33 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
 #[test]
 fn an_answer_the_record_does_not_name_is_forgotten_too() {
     const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"channel_not_found"}"#);
-    assert_eq!(unsaid_after_a_death(ANSWERED), 1);
-    assert_eq!(unsaid_after_a_death(GONE), 0);
-    assert_eq!(unsaid_after_a_death(UNREADABLE), 0);
+    assert_eq!(ANSWERED.unsaid_after_a_death(), 1);
+    assert_eq!(GONE.unsaid_after_a_death(), 0);
+    assert_eq!(UNREADABLE.unsaid_after_a_death(), 0);
 }
 
-/// How often an answer is taken out where the record names none and the thread is `thread`.
-fn unsaid_after_a_death(thread: Reply) -> usize {
-    let slack = slack(&[(REPLIES, &[thread])]);
-    let office = Office::that_reads(Ask::Question);
-    let attendant = slack.attendant(&office);
-    let question = heard("U0ADA", "When is it shut?", 0);
-    let words = "At six.".to_owned();
-    attendant.book().take(&question, at(1)).expect("taken");
-    attendant
-        .book()
-        .step(&question.message(), ChatStep::Says { words }, at(1))
-        .expect("a step");
-    attendant.tell(&forget(&question)).expect("forgotten");
-    let last = attendant
-        .book()
-        .steps(&question.message())
-        .last()
-        .map(|last| last.step.clone());
-    assert_eq!(last, Some(ChatStep::Forgotten));
-    slack.unsaid()
+impl Reply {
+    /// How often an answer is taken out where the record names none and the thread is this.
+    fn unsaid_after_a_death(self) -> usize {
+        let slack = slack(&[(REPLIES, &[self])]);
+        let office = Office::that_reads(Ask::Question);
+        let attendant = slack.attendant(&office);
+        let question = heard("U0ADA", "When is it shut?", 0);
+        let words = "At six.".to_owned();
+        attendant.book().take(&question, at(1)).expect("taken");
+        attendant
+            .book()
+            .step(&question.message(), ChatStep::Says { words }, at(1))
+            .expect("a step");
+        attendant.tell(&question.forgotten()).expect("forgotten");
+        let last = attendant
+            .book()
+            .steps(&question.message())
+            .last()
+            .map(|last| last.step.clone());
+        assert_eq!(last, Some(ChatStep::Forgotten));
+        slack.unsaid()
+    }
 }
 
 /// Break: name the post by the task, and only its first news is told.
@@ -650,7 +661,7 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         serde_json::from_str::<News>(&serde_json::to_string(&news)?)?,
         news
     );
-    let forget = forget(&heard("U0ADA", "", 1));
+    let forget = heard("U0ADA", "", 1).forgotten();
     assert_eq!(
         serde_json::from_str::<News>(&serde_json::to_string(&forget)?)?,
         forget
