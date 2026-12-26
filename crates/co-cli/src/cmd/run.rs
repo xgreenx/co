@@ -162,7 +162,7 @@ pub enum RunCommand {
 }
 
 /// `co run add`.
-#[derive(Debug, Args)]
+#[derive(Clone, Debug, Args)]
 pub struct AddArgs {
     /// The task it is for.
     #[arg(long)]
@@ -635,8 +635,37 @@ impl fmt::Display for Added {
 }
 
 impl AddArgs {
+    /// Adds the run, and behind it those that the settings put beside it.
     fn run(self, queue: &Queue<'_, '_>) -> Result<Added, Refusal> {
         let lanes = Lanes::of(queue.company.build())?;
+        let asked = self.clone();
+        let (repo, added) = self.add(queue, &lanes)?;
+        let (repo, mut said) = match (repo, added) {
+            (Some(repo), Added::Queued(said)) => (repo, said),
+            (_, added) => return Ok(added),
+        };
+        for command in lanes.beside(&repo, &asked.command) {
+            let words = command.join(" ");
+            let beside = AddArgs {
+                command,
+                ..asked.clone()
+            };
+            // The run that was asked for waits already, so what stops this one is said and stops nothing.
+            let line = match beside.add(queue, &lanes) {
+                Ok((_, beside)) => format!("beside it `{words}`: {beside}"),
+                Err(why) => format!("beside it `{words}` does not run: {why}\n"),
+            };
+            said.push_str(&line);
+        }
+        Ok(Added::Queued(said))
+    }
+
+    /// Adds this one alone; gives the repository it runs in, where that is known.
+    fn add(
+        self,
+        queue: &Queue<'_, '_>,
+        lanes: &Lanes,
+    ) -> Result<(Option<Repo>, Added), Refusal> {
         lanes.admits(&self.command)?;
         let front = self
             .front
@@ -650,12 +679,12 @@ impl AddArgs {
         let folder = std::env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let look = match self.mac {
-            None => queue.look(&folder, &lanes)?,
+            None => queue.look(&folder, lanes)?,
             Some(_) => None,
         };
         let files = Files::of(&folder)?;
         // One sent back by the other machine runs in the main lane.
-        let back = queue.starts(files.repo.as_ref(), Lane::Main, &lanes)?;
+        let back = queue.starts(files.repo.as_ref(), Lane::Main, lanes)?;
         if matches!(back, Starts::Copy(_)) {
             files.builds(&self.command)?;
             queue.unnamed(&files, &self.command)?;
@@ -696,7 +725,7 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
-        let first = queue.starts(what.repo.as_ref(), lane, &lanes)?;
+        let first = queue.starts(what.repo.as_ref(), lane, lanes)?;
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
@@ -713,8 +742,10 @@ impl AddArgs {
             "in the folder itself: change no file there before it starts, or it may not start, and keep the folder until \
              it ends"
         };
-        let github = match queue.github(&what, &lanes) {
-            Ok(Some(Said::Answered(answer))) => return Ok(Added::Answered(answer)),
+        let github = match queue.github(&what, lanes) {
+            Ok(Some(Said::Answered(answer))) => {
+                return Ok((what.repo, Added::Answered(answer)))
+            }
             said => {
                 let wait = match &said {
                     Ok(Some(Said::Unseen)) => {
@@ -745,7 +776,7 @@ impl AddArgs {
         };
         let goes = match &first {
             Starts::There(sends) => sends.goes(&what, SystemClock.now().into(), look),
-            _ => queue.goes(&what, &lanes),
+            _ => queue.goes(&what, lanes),
         };
         let here = match goes {
             Goes::There => String::new(),
@@ -767,13 +798,15 @@ impl AddArgs {
                 )));
             }
         };
+        let repo = what.repo.clone();
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
-        Ok(Added::Queued(format!(
+        let said = format!(
             "{github}{untold}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
-        )))
+        );
+        Ok((repo, Added::Queued(said)))
     }
 }
 
