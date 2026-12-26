@@ -472,9 +472,9 @@ impl AnswerLog {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// Why the change at `at` can't merge yet: the other side of a bond of its rows stands at a commit that its author, or
-    /// each of its reviewers, has not compared. GitHub is asked for a change with a bond alone, and nobody is asked about
-    /// one from outside the staff.
+    /// Why the change at `at` can't merge yet: the other side of a bond of its rows stands at a commit that its author has
+    /// not compared, or that no reviewer has: one is enough. GitHub is asked for a change with a bond alone, and nobody is
+    /// asked about one from outside the staff.
     pub(crate) fn unfitting(
         &self,
         github: &impl GitHub,
