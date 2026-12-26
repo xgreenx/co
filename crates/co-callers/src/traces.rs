@@ -1,6 +1,8 @@
 //! Every way between a change and the entry points that reach it, kept as the graph they lie in: the ways can be more than
 //! anybody counts, the graph stays small, and each way is read from it again.
 
+#[cfg(doc)]
+use crate::Changed;
 use crate::index::Index;
 use crate::walk::Above;
 use crate::{Entry, Kind, Place, Source, Step, Way};
@@ -51,6 +53,28 @@ struct Node {
     changed: bool,
     #[serde(default)]
     entry: Option<Known>,
+    /// As in [`Changed::open_end`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    open_end: Option<String>,
+}
+
+/// A changed name, wherever it stands or at one place alone.
+#[derive(Clone, Copy, Debug)]
+pub struct Pick<'p> {
+    name: &'p str,
+    at: Option<&'p Place>,
+}
+
+impl<'p> From<&'p str> for Pick<'p> {
+    fn from(name: &'p str) -> Pick<'p> {
+        Pick { name, at: None }
+    }
+}
+
+impl<'p> From<(&'p str, &'p Place)> for Pick<'p> {
+    fn from((name, at): (&'p str, &'p Place)) -> Pick<'p> {
+        Pick { name, at: Some(at) }
+    }
 }
 
 /// What a person or a program knows a function as.
@@ -81,6 +105,16 @@ pub enum Count {
     MoreThan(usize),
 }
 
+impl Count {
+    /// How many are left once `told` of them are told.
+    pub fn without(self, told: usize) -> Count {
+        match self {
+            Count::All(count) => Count::All(count.saturating_sub(told)),
+            Count::MoreThan(count) => Count::MoreThan(count.saturating_sub(told)),
+        }
+    }
+}
+
 impl fmt::Display for Count {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -105,6 +139,7 @@ impl Traces {
                 }
             }
         }
+        let unreached: BTreeSet<u32> = starts.difference(&kept).copied().collect();
         kept.extend(&starts);
         let places: HashMap<u32, usize> = kept.iter().copied().zip(0..).collect();
         let links = kept.iter().zip(0..).flat_map(|(item, to)| {
@@ -140,6 +175,7 @@ impl Traces {
                         name: name.to_owned(),
                         tested,
                     }),
+                    open_end: unreached.contains(item).then(|| above.open_end(*item)).flatten(),
                 })
                 .collect(),
         }
@@ -161,6 +197,14 @@ impl Traces {
         changed.map(|item| (item.name.as_str(), &item.at))
     }
 
+    /// The open end of each changed name that has one, as in [`Changed::open_end`], by where the name stands.
+    pub fn open_ends(&self) -> HashMap<&Place, &str> {
+        let changed = self.items.iter().filter(|item| item.changed);
+        changed
+            .filter_map(|item| Some((&item.at, item.open_end.as_deref()?)))
+            .collect()
+    }
+
     /// How many functions and constants lie on the ways, and how many calls.
     pub fn size(&self) -> (usize, usize) {
         (self.items.len(), self.calls.len())
@@ -171,13 +215,12 @@ impl Traces {
         self.items.iter().any(|item| item.at.file == file)
     }
 
-    /// Every way from the changed names `name` up to an entry point, one after the other. A function stands once on a
-    /// way.
-    pub fn each<'t>(&'t self, name: &str) -> Each<'t> {
+    /// Every way from the changed names `of` up to an entry point, one after the other. A function stands once on a way.
+    pub fn each<'t, 'p>(&'t self, of: impl Into<Pick<'p>>) -> Each<'t> {
         Each {
             traces: self,
             above: self.above(),
-            starts: self.starts(name).collect(),
+            starts: self.starts(of.into()).collect(),
             open: Vec::new(),
             way: Vec::new(),
             on: vec![false; self.items.len()],
@@ -186,10 +229,10 @@ impl Traces {
     }
 
     /// The shortest of them to each entry point, the shortest first.
-    pub fn shortest(&self, name: &str) -> Vec<Way> {
+    pub fn shortest<'p>(&self, of: impl Into<Pick<'p>>) -> Vec<Way> {
         let above = self.above();
-        let mut came: HashMap<usize, Option<&Link>> = self.starts(name).map(|start| (start, None)).collect();
-        let mut open: VecDeque<usize> = self.starts(name).collect();
+        let mut open: VecDeque<usize> = self.starts(of.into()).collect();
+        let mut came: HashMap<usize, Option<&Link>> = open.iter().map(|start| (*start, None)).collect();
         let mut arrived = HashSet::new();
         let mut ways = Vec::new();
         while let Some(item) = open.pop_front() {
@@ -225,11 +268,11 @@ impl Traces {
         above
     }
 
-    /// The changed items that have the name `name`.
-    fn starts(&self, name: &str) -> impl Iterator<Item = usize> {
+    /// The changed items that `of` picks.
+    fn starts(&self, of: Pick<'_>) -> impl Iterator<Item = usize> {
         let items = self.items.iter().zip(0..);
         items
-            .filter(move |(item, _)| item.changed && item.name == name)
+            .filter(move |(item, _)| item.changed && item.name == of.name && of.at.is_none_or(|at| item.at == *at))
             .map(|(_, at)| at)
     }
 
@@ -260,15 +303,16 @@ impl Traces {
         })
     }
 
-    /// How many ways [`Traces::each`] gives: all of them, or more than [`COUNTED`] where names above `name` call each
-    /// other in a circle.
-    pub fn count(&self, name: &str) -> Count {
+    /// How many ways [`Traces::each`] gives: all of them, or more than [`COUNTED`] where names above `of` call each other
+    /// in a circle.
+    pub fn count<'p>(&self, of: impl Into<Pick<'p>>) -> Count {
+        let of = of.into();
         let above = self.above();
         let mut known = HashMap::new();
-        let sum = self.starts(name).try_fold(0_usize, |sum, start| {
+        let sum = self.starts(of).try_fold(0_usize, |sum, start| {
             sum.checked_add(self.sum(start, &above, &mut known)?)
         });
-        sum.map_or_else(|| self.counted(name), Count::All)
+        sum.map_or_else(|| self.counted(of), Count::All)
     }
 
     /// How many ways lead up from `start`, by those from each of its callers, which `known` keeps; none where they come
@@ -309,8 +353,8 @@ impl Traces {
     }
 
     /// How many there are, by going each of them.
-    fn counted(&self, name: &str) -> Count {
-        let mut each = self.each(name);
+    fn counted(&self, of: Pick<'_>) -> Count {
+        let mut each = self.each(of);
         let mut count = 0;
         loop {
             if each.steps > STEPS || count > COUNTED {

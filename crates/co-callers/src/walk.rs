@@ -1,14 +1,16 @@
 //! The ways from what a change changes up to the entry points.
 
 use crate::change::Change;
-use crate::graph::{Graph, Names};
+use crate::graph::{Differs, Graph, Names};
 use crate::index::Index;
 use crate::texts::Files;
 use crate::traces::Traces;
 use crate::{Asked, Caller, Changed, Entry, Kind, Place, Reaches, Step, Way};
 use co_core::{Command, CommandRunner, Env, RunError, Sha};
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
+use std::path::Path;
 use std::time::Duration;
 
 /// How long git may take for one diff.
@@ -27,29 +29,46 @@ impl Index {
         })
     }
 
-    /// What `read` reads from the code at the head of `asked`, given how many commits this index is behind its base.
+    /// What `tell` tells of the code at the head of `asked`, given how many commits this index is behind its base.
     fn over<T>(
         &self,
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
-        read: impl FnOnce(&Graph<'_>, u32) -> T,
+        tell: impl FnOnce(&Graph<'_>, u32) -> T,
     ) -> Result<T, RunError> {
         let diff = asked.diff(&asked.base, runner)?;
         let own = Change::read(&diff);
         let since;
-        // What the change does, and all that is another way than the index has it.
-        let (change, moves) = if self.commit == asked.base {
-            (own, Change::whole(&diff))
+        let differs = if self.commit == asked.base {
+            Differs {
+                change: own,
+                moves: Change::whole(&diff),
+                beside: None,
+            }
         } else if self.commit == asked.head {
-            (own.after(), Change::default())
+            Differs {
+                change: own.after(),
+                ..Differs::default()
+            }
         } else {
             since = asked.diff(&self.commit, runner)?;
-            (Change::read(&since).only_with(&own), Change::whole(&since))
+            Differs {
+                change: Change::read(&since).only_with(&own),
+                moves: Change::whole(&since),
+                beside: Some(own),
+            }
         };
-        let new = change
-            .0
-            .iter()
-            .filter(|(_, hunks)| hunks.parts.iter().any(|hunk| !hunk.added.is_empty()));
+        let read = match self.commit == asked.head {
+            true => &differs.change,
+            false => &differs.moves,
+        };
+        // Of those that another change changed, the ones in a language that the index knows.
+        let kind = |file: &str| Path::new(file).extension().map(OsStr::to_owned);
+        let kinds: HashSet<_> = self.items.iter().map(|item| kind(&item.at.file)).collect();
+        let new = read.0.iter().filter(|(file, hunks)| {
+            let known = differs.change.0.contains_key(*file) || kinds.contains(&kind(file));
+            known && !hunks.gone
+        });
         let head = Files {
             clone: asked.clone,
             commit: &asked.head,
@@ -60,7 +79,7 @@ impl Index {
             true => 0,
             false => asked.since(&self.commit, runner)?,
         };
-        Ok(read(&Graph::of(self, (&change, &moves), &texts, &asked.head), behind))
+        Ok(tell(&Graph::of(self, &differs, &texts, &asked.head), behind))
     }
 
     fn walk(&self, graph: &Graph<'_>, behind: u32) -> Reaches {
@@ -76,6 +95,7 @@ impl Index {
                 body: graph.body(start),
                 callers: above.direct(start, &nearest),
                 above: count,
+                open_end: ways.is_empty().then(|| above.open_end(start)).flatten(),
                 ways,
             }
         });
@@ -162,6 +182,21 @@ impl<'g, 'i> Above<'g, 'i> {
             }
         }
         below
+    }
+
+    /// The name of the first item from `start` up that the index does not hold and that no new line names: who calls it is
+    /// not known. It may be `start` itself.
+    pub(crate) fn open_end(&self, start: u32) -> Option<String> {
+        let mut seen = HashSet::from([start]);
+        let mut open = VecDeque::from([start]);
+        while let Some(item) = open.pop_front() {
+            let callers = self.callers(item);
+            if callers.is_empty() && self.graph.is_beyond(item) {
+                return Some(self.graph.name(item).to_owned());
+            }
+            open.extend(callers.iter().map(|names| names.by).filter(|by| seen.insert(*by)));
+        }
+        None
     }
 
     /// The way up from each item that has an entry point above.
@@ -300,9 +335,6 @@ impl<'d> Change<'d> {
                     // Its lines still move those below them.
                     hunk.removed.clear();
                     hunk.added.clear();
-                } else {
-                    let theirs = |line: &u32| !own.iter().any(|own| own.new.contains(line));
-                    hunk.others = hunk.new.clone().filter(theirs).collect();
                 }
             }
         }

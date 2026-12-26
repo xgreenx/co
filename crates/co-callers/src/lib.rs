@@ -39,4 +39,4 @@ pub use reaches::{
 };
 pub use scip::NotScip;
 pub use shelf::{Shelf, ShelfError, TraceShelf};
-pub use traces::{COUNTED, Count, Each, Traces};
+pub use traces::{COUNTED, Count, Each, Pick, Traces};

@@ -4,6 +4,7 @@
 mod code;
 mod compiled;
 mod lists;
+mod newcode;
 
 use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, Source, TraceShelf, WIDE, Way};
 use co_core::{Sha, System};
@@ -635,7 +636,7 @@ fn a_trace_holds_the_repository_s_own_code_alone_and_no_test() {
         .expect("git answers");
     let changed: Vec<&str> = traces.changed().map(|(name, _)| name).collect();
     assert_eq!(changed, ["size", "Settings::from_str"]);
-    let ways: Vec<Way> = changed.iter().flat_map(|name| traces.each(name)).collect();
+    let ways: Vec<Way> = changed.iter().flat_map(|name| traces.each(*name)).collect();
     assert_eq!(ways.len(), 3);
     for step in ways.iter().flat_map(|way| &way.through) {
         assert_eq!(step.at.file, LIB, "{}", step.name);

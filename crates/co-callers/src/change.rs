@@ -1,6 +1,6 @@
 //! What a change does to the lines of each file, as `git diff -U0` writes it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -33,8 +33,6 @@ pub(crate) struct Hunk<'d> {
     pub(crate) removed: Vec<&'d str>,
     /// The text it puts in.
     pub(crate) added: Vec<&'d str>,
-    /// Which of the lines it puts in are another change's, between the index and the base.
-    pub(crate) others: BTreeSet<u32>,
 }
 
 impl<'d> Change<'d> {
@@ -119,11 +117,6 @@ impl Hunk<'_> {
         } else {
             self.old.start <= last && first < self.old.end
         }
-    }
-
-    /// Whether it takes out all the lines `first` to `last`.
-    pub(crate) fn takes(&self, first: u32, last: u32) -> bool {
-        self.old.start <= first && last < self.old.end
     }
 }
 

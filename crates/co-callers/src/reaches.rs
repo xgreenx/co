@@ -167,6 +167,9 @@ pub struct Changed {
     pub above: usize,
     /// The shortest way up to each entry point, the shortest first; none where no entry point is known.
     pub ways: Vec<Way>,
+    /// Without a way: the name, its own or one above it, that is newer than the index and that no new line of the change's
+    /// files names, so that who calls it is not known.
+    pub open_end: Option<String>,
 }
 
 /// What names a changed name by itself.
