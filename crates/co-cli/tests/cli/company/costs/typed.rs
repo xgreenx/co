@@ -116,6 +116,11 @@ const GH_AND_GIT: Grows = grows(
     0,
     "gh, for each call, and git, which tells what the clone holds",
 );
+const VERDICTS: Grows = grows(
+    What::Tallies,
+    0,
+    "the verdicts on the request named, or on those of the task named",
+);
 const NAME_AND_ADDRESS: Grows = grows(
     What::Programs,
     0,
@@ -226,7 +231,7 @@ pub(super) const TYPED: &[Typed] = &[
         .then(&[NAMED]),
     typed("manager", "staff hire --name dev-7 local_dev-7 developer").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
-    typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
+    typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "verdict $TASK $PR --sha $HEAD --findings $REVIEW").may(&[
         LOGS,
@@ -235,6 +240,7 @@ pub(super) const TYPED: &[Typed] = &[
             5,
             "breach: the time of each task's log is asked for five times in one verdict",
         ),
+        VERDICTS,
         ASKED_OF_GITHUB,
         GH_AND_GIT,
     ]),
@@ -255,7 +261,7 @@ pub(super) const TYPED: &[Typed] = &[
     )
     .may(&[PLANS])
     .then(&[NAMED]),
-    typed("manager", "task keep-back $TASK").may(&[NAMED]),
+    typed("manager", "task keep-back $TASK").may(&[NAMED, VERDICTS]),
     typed("manager", "task merges $TASK off").may(&[NAMED]),
     typed("manager", "staff quiet on").may(&[LOGS, STAMPS]),
 ];
