@@ -115,15 +115,17 @@ pub struct Offer<'a> {
     pub title: &'a str,
     /// Its text.
     pub body: &'a str,
+    /// Why it is joined with no other request.
+    pub alone: &'a str,
 }
+
+/// Why a request that brings a version or a page stands alone.
+pub(crate) const GOES_LIVE: &str = "what goes live is merged by itself.";
 
 impl Offer<'_> {
     /// The text the call sends: its own, and why it is joined with no other request, however many are ready.
     pub fn text(&self) -> String {
-        format!(
-            "{}\n\n{ALONE} what goes live is merged by itself.\n",
-            self.body.trim_end()
-        )
+        format!("{}\n\n{ALONE} {}\n", self.body.trim_end(), self.alone)
     }
 
     /// The words of the gh call that opens it, [`Offer::text`] on standard input: as a draft, for its author answers the
@@ -196,6 +198,8 @@ impl Offered<'_> {
 
 /// Where the request that names the page's commit is opened and merged.
 pub trait Requests {
+    /// Who sees `repo`, in GitHub's word.
+    fn visibility(&self, repo: &Repo) -> Result<String, Refusal>;
     /// Opens `offer`.
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal>;
     /// Links `offered` to `row` with the caller as its author: what `co pr link` prints, the questions on it.
@@ -206,13 +210,32 @@ pub trait Requests {
 
 /// The company's own: gh as its shim runs it, and `co pr merge`.
 pub(crate) struct CompanyRequests<'a> {
-    /// The main checkout.
+    /// The folder in which they run: the main checkout, or one that holds the branch of a request.
     pub(crate) main: &'a Path,
     /// The environment gh and co run with.
     pub(crate) env: &'a Env,
 }
 
 impl Requests for CompanyRequests<'_> {
+    fn visibility(&self, repo: &Repo) -> Result<String, Refusal> {
+        let route = format!("repos/{repo}");
+        let gh = [
+            "gh-app",
+            "gh",
+            "api",
+            "--method=GET",
+            "--jq=.visibility",
+            &route,
+        ];
+        let said = self.ran(Command::new(
+            [CompanyRequests::own()?]
+                .into_iter()
+                .chain(gh.map(str::to_owned)),
+            CALL,
+        ))?;
+        Ok(String::from_utf8_lossy(&said.stdout).trim().to_owned())
+    }
+
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let gh = [
             CompanyRequests::own()?,
@@ -319,6 +342,7 @@ impl Live<'_> {
                 branch: &branch,
                 title: &next.title(),
                 body: &next.body(),
+                alone: GOES_LIVE,
             };
             let link = self.requests.open(&offer)?;
             out.print(format_args!("{link} names {newest}\n"))?;

@@ -8,6 +8,7 @@ mod files;
 mod git;
 mod guard;
 mod handed;
+mod hold;
 mod journal;
 mod live;
 mod logs;
@@ -390,9 +391,9 @@ pub enum StoreError {
     )]
     MayStand {
         /// How the commit failed.
-        failed: Box<StoreError>,
+        failed: Arc<StoreError>,
         /// How the read of HEAD failed.
-        unread: Box<StoreError>,
+        unread: Arc<StoreError>,
     },
     /// A git-backed store's checkout has its folder and no commit on the branch.
     #[error("{} has a task store and no commit on its branch, {HEADS}: {source}", checkout.display())]

@@ -92,18 +92,21 @@ impl Way for Applier {
     }
 }
 
+/// Why a write was not applied.
 #[derive(Debug, thiserror::Error)]
-enum Wrong {
+pub(crate) enum Wrong {
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
     Shape(#[from] NotOurs),
+    #[error("not yours")]
+    Refused,
 }
 
 /// A line of a log outside every task.
 #[derive(serde::Serialize)]
-struct Line {
-    text: &'static str,
+pub(crate) struct Line {
+    pub(crate) text: &'static str,
 }
 
 impl LogRow for Line {

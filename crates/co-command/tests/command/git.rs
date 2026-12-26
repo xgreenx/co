@@ -6,6 +6,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs,
+    path::Path,
     process::Command,
 };
 
@@ -113,6 +114,60 @@ fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does()
                 assert_eq!(email(&address)?, expected, "{address}");
             }
         }
+    }
+    Ok(())
+}
+
+/// git itself reads the file. Breaks: name the checkout alone, or its worktrees alone; or end the pattern of the checkout in a
+/// slash, and git holds none for it.
+#[test]
+fn the_checkout_and_its_worktrees_read_the_company_s_own_file_and_no_clone_does()
+-> Result<(), Box<dyn Error>> {
+    let home = tempfile::tempdir()?;
+    let checkout = home.path().join(&*CHECKOUT);
+    let hooks = checkout.join("build/git-hooks");
+    fs::create_dir_all(hooks.join("company"))?;
+    fs::write(hooks.join("public.config"), PublicClones.to_string())?;
+    fs::write(
+        hooks.join("company/config"),
+        "[branch]\n\tautoSetupMerge = false\n",
+    )?;
+    let env = GitSettings::SESSION.env();
+    let git = |folder: &Path, args: &[&str]| -> Result<String, Box<dyn Error>> {
+        let ran = Command::new("git")
+            .args(args)
+            .current_dir(folder)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(&env)
+            .output()?;
+        Ok(String::from_utf8(ran.stdout)?)
+    };
+    let author = ["-c", "user.name=Ada", "-c", "user.email=ada@example.org"];
+    let commit = ["commit", "--quiet", "--allow-empty", "--message=one"];
+    git(&checkout, &["init", "--quiet"])?;
+    git(&checkout, &[&author[..], &commit].concat())?;
+    let (inside, beside) = (checkout.join("trees/a"), home.path().join("b"));
+    for tree in [&inside, &beside] {
+        let tree = tree.display().to_string();
+        git(
+            &checkout,
+            &["worktree", "add", "--quiet", "--detach", &tree],
+        )?;
+    }
+    let clones = [checkout.join("clone"), home.path().join("clone")];
+    for clone in &clones {
+        let clone = clone.display().to_string();
+        git(&checkout, &["clone", "--quiet", ".", &clone])?;
+    }
+    let tracks = |folder: &Path| git(folder, &["config", "branch.autoSetupMerge"]);
+    for own in [&checkout, &inside, &beside] {
+        assert_eq!(tracks(own)?, "false\n", "{}", own.display());
+    }
+    for clone in &clones {
+        assert_eq!(tracks(clone)?, "", "{}", clone.display());
     }
     Ok(())
 }
