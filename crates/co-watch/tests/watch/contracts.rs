@@ -184,7 +184,7 @@ fn no_compiler_starts_on_what_others_wrote_before_the_default_branch_holds_it() 
         let given = contracts.given(&change, &rules);
         let given = given.expect("a clone that holds it");
         let linted = given.expect("it touches a contract").read.linted;
-        assert_eq!(linted.finds.is_empty(), !linted.unread.is_empty());
+        assert_eq!(linted.read.is_empty(), !linted.unread.is_empty());
         linted.unread.into_iter().next()
     };
     let says = |why: Option<String>, words: &str| {
@@ -196,7 +196,7 @@ fn no_compiler_starts_on_what_others_wrote_before_the_default_branch_holds_it() 
     let by_github = |login: &str| format!("1+{login}@users.noreply.github.com");
     for (mail, is_ours) in [
         (by_github("grace"), false),
-        ("grace@example.com".to_owned()),
+        ("grace@example.com".to_owned(), false),
         ("t@t".to_owned(), true),
         (by_github(&OWNER_LOGIN), true),
         (by_github(&APP_LOGIN), true),
