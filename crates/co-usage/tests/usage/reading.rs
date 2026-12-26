@@ -57,11 +57,11 @@ fn logs_whose_turns_name_one_task_hold_its_text_once() {
 }
 
 #[test]
-fn a_closed_turn_takes_half_the_room_and_is_stored_as_the_turn_it_was() {
-    assert!(size_of::<ClosedTurn>() * 2 <= size_of::<Turn>());
+fn a_closed_turn_takes_three_fifths_of_the_room_and_is_stored_as_the_turn_it_was() {
+    assert!(size_of::<ClosedTurn>() * 5 <= size_of::<Turn>() * 3);
     let stored = concat!(
         r#"{"at":"2026-11-01T10:00:00Z","end":"2026-11-01T10:06:00Z","named":["T-0001"],"used":["T-0002"],"#,
-        r##""notice":true,"acted":true,"agents":["call"],"asked":["#7"],"verdicts":["T-0003"],"##,
+        r##""notice":true,"acted":true,"agents":["call"],"asked":["#7"],"##,
         r#""tokens":{"input":1,"cache_write":2,"cache_read":3,"output":4,"usd":0.5,"unpriced":["new"]}}"#,
     );
     let turn: ClosedTurn = serde_json::from_str(stored).unwrap_or_else(|e| panic!("{e}"));

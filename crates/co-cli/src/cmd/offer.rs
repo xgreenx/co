@@ -24,6 +24,9 @@ use co_watch::ring::{Cuts, Processes as _};
 use super::daemon::pressing::LiveLooks;
 use super::msg::ring::Machine;
 
+/// What stands between the row of an offer, by its task and its name, and the role it is free for.
+pub const FREE: &str = " is free for a ";
+
 /// So many rows one member hears of at once, as when the owner's hold ends: it hears of the others as its turns end.
 const AT_ONCE: usize = 5;
 
@@ -47,7 +50,7 @@ impl fmt::Display for Offered<'_> {
         let (task, row) = (self.task, &self.freed.row);
         write!(
             f,
-            "{task} row {} is free for a {}: run `{} take {task} {}{}`.\n{}",
+            "{task} row {}{FREE}{}: run `{} take {task} {}{}`.\n{}",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),

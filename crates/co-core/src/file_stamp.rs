@@ -13,8 +13,8 @@ use crate::IfThere as _;
 /// A file's identity, length and last write: another one means that its text may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileStamp {
-    device: u64,
-    inode: u64,
+    /// Its device and its number there.
+    file: (u64, u64),
     /// Its length in bytes.
     pub length: u64,
     written: SystemTime,
@@ -24,17 +24,13 @@ impl FileStamp {
     /// How the file at `path` stands; none where there is none.
     pub fn of(path: &Path) -> io::Result<Option<FileStamp>> {
         let file = fs::metadata(path).if_there()?;
-        file.as_ref().map(FileStamp::try_from).transpose()
+        file.as_ref().map(FileStamp::told_by).transpose()
     }
-}
 
-impl TryFrom<&Metadata> for FileStamp {
-    type Error = io::Error;
-
-    fn try_from(file: &Metadata) -> io::Result<FileStamp> {
+    /// How the file that `file` tells of stands.
+    pub fn told_by(file: &Metadata) -> io::Result<FileStamp> {
         Ok(FileStamp {
-            device: file.dev(),
-            inode: file.ino(),
+            file: (file.dev(), file.ino()),
             length: file.len(),
             written: file.modified()?,
         })

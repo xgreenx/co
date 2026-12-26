@@ -6,10 +6,12 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
 
 use co_core::daemon::StoreId;
 use co_core::{Build, Home, Presence, StaffRow};
 use co_fixtures::Program as _;
+use co_store::store::ReadStore;
 use co_usage::{Ask, Document, JobSpend, Jobs, Places, Tally, Tokens};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -91,10 +93,11 @@ impl Desk {
             self.folder("messages"),
             &self.state()?,
         );
-        let tally = Tally::new(Places {
+        let places = Places {
             build: Build::at("/nonexistent/build"),
             ..places
-        });
+        };
+        let tally = Tally::new(places, Arc::new(ReadStore::folder(self.folder("tasks"))));
         tally.first_pass();
         let staff = StaffRow {
             session: SESSION.to_owned(),

@@ -17,7 +17,7 @@ refuse = ["made-up-key-[A-Za-z0-9]{36,}", "ghp_[A-Za-z0-9]{36,}", "AKIA[0-9A-Z]{
 # A note holds none of these either. A match counts only when the text its `mixed` group names holds a digit and a
 # letter.
 [notes]
-refuse = ['\bnpm_[A-Za-z0-9]{36}', 'made-up-token=(?P<mixed>[\w-]{20,})']
+refuse = ['\bnpm_[A-Za-z0-9]{36}', 'made-up-token=(?P<mixed>[\w-]{20,})', '\bmade-up-seal-[0-9]{8}\b']
 
 [gate.ready]
 owners = [
