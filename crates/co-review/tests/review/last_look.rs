@@ -265,7 +265,8 @@ fn a_row_that_does_not_work_is_free_before_all_others_until_it_is_taken() -> Out
     Ok(())
 }
 
-/// Breaks: list a row that a look opened again like one that nobody built; or go on saying so once somebody has it.
+/// Breaks: list a row that a look opened again like one that nobody built; show all that was found, however long; or go on
+/// saying so once somebody has it.
 #[test]
 fn a_row_that_does_not_work_is_listed_with_what_was_found() -> Outcome {
     let desk = desk("free (developer)")?;
@@ -278,11 +279,13 @@ fn a_row_that_does_not_work_is_listed_with_what_was_found() -> Outcome {
         Ok(line.map(str::to_owned))
     };
     desk.co("rel-1").take_look(desk.id(), "A")?;
-    let found = Found::Fails("the second row is missing".into());
+    let long = "the second row is missing ".repeat(20);
+    let found = Found::Fails(long.trim().into());
     desk.co("rel-1").settle_look(desk.id(), "A", found)?;
     let built = listed("A")?.ok_or("it is free")?;
     assert!(
-        built.ends_with(" (built; the last look found: the second row is missing)"),
+        built.ends_with("is missing the second row is…)")
+            && built.contains(" (built; the last look found: the second row is missing "),
         "{built}"
     );
     let never = listed("C")?.ok_or("it is free")?;

@@ -122,7 +122,7 @@ fn a_bond_of_a_task_that_stays_with_its_members_is_told_there_alone() -> Outcome
     Ok(())
 }
 
-/// Breaks, each in turn: take a row that no plan has, of this plan or of another; an empty part; or two rows of one
+/// Breaks, each in turn: take a row that no plan has, of this plan or of another; an empty part; two rows of one
 /// repository.
 #[test]
 fn a_bond_that_cannot_be_is_refused_and_nothing_is_written() -> Outcome {
@@ -137,6 +137,7 @@ fn a_bond_that_cannot_be_is_refused_and_nothing_is_written() -> Outcome {
             "Stream: the marks",
             "`shares` is for rows of two repositories",
         ),
+        (SECOND_REPO, "Marks: the marks", "which is the row itself"),
     ] {
         let text = plan(&[
             ("Stream", REPO, "–", "open"),
@@ -168,5 +169,31 @@ fn a_write_that_takes_the_other_row_away_is_refused() -> Outcome {
         .plan(&desk.rewrite(HandFile::Plan, &alone, None))
         .refused();
     assert!(refusal.contains("which no plan has"), "{refusal}");
+    Ok(())
+}
+
+/// The other row has another id in its own plan, which asks nobody of this one. Break: show the bond as if the row were
+/// there.
+#[test]
+fn a_bond_whose_other_row_is_gone_says_so() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    let page: TaskId = desk.open_task("The page")?.parse()?;
+    let shares = format!("{page}/Stream: the marks");
+    let marks = plan(&[("Marks", SECOND_REPO, &shares, "open")]);
+    for (row, told) in [("Stream", ""), ("Flow", ", which no plan has now")] {
+        let stream = plan(&[(row, REPO, "–", "open")]);
+        let mut other = desk.rewrite(HandFile::Plan, &stream, None);
+        other.task_id = &page;
+        desk.co("manager").plan(&other)?;
+        desk.co("team-lead")
+            .plan(&desk.rewrite(HandFile::Plan, &marks, None))?;
+        let bonds = desk.bonds(desk.id(), "Marks")?;
+        let [bond] = bonds.as_slice() else {
+            return Err(format!("{row}: {bonds:?}").into());
+        };
+        let begins = format!("shares the marks with {page}/Stream{told}");
+        assert!(bond.starts_with(&begins), "{bond}");
+        assert_eq!(bond.contains("no plan"), !told.is_empty(), "{bond}");
+    }
     Ok(())
 }
