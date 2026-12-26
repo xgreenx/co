@@ -24,6 +24,8 @@ pub enum Proof<'p> {
     Quoted {
         /// The decision's words.
         words: &'p str,
+        /// The owner said them before this moment: a later prompt that holds them too is another word.
+        before: Timestamp,
         /// What a person typed into that session, oldest first.
         typed: &'p [Prompted],
     },
@@ -38,22 +40,37 @@ pub enum Proof<'p> {
     },
 }
 
-/// The newest holds that no lift has ended, one of each kind: a word that lifts was said after both.
-#[derive(Clone, Copy, Default, PartialEq)]
+/// The holds that no lift has ended: a word that lifts was said after the newest of each kind.
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Unlifted {
-    /// When the newest one on a prompt was written.
-    prompt: Option<At>,
-    /// The newest one's word. Its number says when it was said; its line may be written long after.
-    word: Option<WordId>,
+    /// The prompt or the word each stands on, and when it was written.
+    holds: Vec<(String, At)>,
 }
 
 impl Unlifted {
     /// Counts `hold` in.
     pub(crate) fn add(&mut self, hold: &Hold) {
-        match hold.entry.parse() {
-            Ok(word) => self.word = self.word.max(Some(word)),
-            Err(_) => self.prompt = self.prompt.max(Some(hold.at)),
-        }
+        self.holds.push((hold.entry.clone(), hold.at));
+    }
+
+    /// The newest one's word. Its number says when it was said; its line may be written long after.
+    fn word(&self) -> Option<WordId> {
+        self.holds.iter().filter_map(|(entry, _)| entry.parse().ok()).max()
+    }
+
+    /// When the newest one on a prompt was written.
+    fn prompt(&self) -> Option<At> {
+        let prompts = self.holds.iter().filter(|(entry, _)| entry.parse::<WordId>().is_err());
+        prompts.map(|(_, written)| *written).max()
+    }
+
+    /// When the owner said the last of them: the time of its prompt, or of its line where `typed` has no such prompt.
+    fn said(&self, typed: &[Prompted]) -> Option<SystemTime> {
+        let said = |(entry, written): &(String, At)| {
+            let prompt = typed.iter().find(|prompt| prompt.uuid == *entry);
+            prompt.map_or_else(|| Timestamp::from(*written).into(), |prompt| prompt.at)
+        };
+        self.holds.iter().map(said).max()
     }
 }
 
@@ -80,20 +97,38 @@ impl Proof<'_> {
     pub(crate) fn after_hold(
         &self,
         hold: &Hold,
-        unlifted: Unlifted,
+        unlifted: &Unlifted,
         lifts: &BTreeSet<String>,
     ) -> Result<Proven, Refusal> {
         let Proof::Word { id, at, typed } = self else {
             return self.after(Timestamp::from(hold.at), "hold", lifts);
         };
-        if let Some(held) = unlifted.word.filter(|held| id <= held) {
+        if let Some(held) = unlifted.word().filter(|held| id <= held) {
             return Err(Refusal::new(format!(
                 "{id} was not said after {held}, which holds all work: a word lifts only what began before it"
             )));
         }
-        match unlifted.prompt {
+        match unlifted.prompt() {
             Some(began) => self.after(Timestamp::from(began), "hold", lifts),
             None => Proof::unused(*id, *at, typed, lifts),
+        }
+    }
+
+    /// The words that let rows go on beside `hold`, said after the words of each of `unlifted` and in none of `lifts`. A
+    /// hold may be written down long after its words, and what the owner said in between counts.
+    pub(crate) fn letting(
+        &self,
+        hold: &Hold,
+        unlifted: &Unlifted,
+        lifts: &BTreeSet<String>,
+    ) -> Result<Proven, Refusal> {
+        let said = match self {
+            Proof::Prompt { typed, .. } | Proof::Quoted { typed, .. } => unlifted.said(typed),
+            Proof::Word { .. } => None,
+        };
+        match said.map(Timestamp::try_from) {
+            Some(Ok(said)) => self.after(said, "hold", lifts),
+            Some(Err(_)) | None => self.after_hold(hold, unlifted, lifts),
         }
     }
 
@@ -140,14 +175,16 @@ impl Proof<'_> {
     fn newest<'t>(&self, typed: impl DoubleEndedIterator<Item = &'t Prompted>, which: &str) -> Result<Proven, Refusal> {
         let says = |prompt: &&Prompted| match self {
             Proof::Prompt { words, .. } => prompt.says(words),
-            Proof::Quoted { words, .. } => prompt.quotes(words),
+            Proof::Quoted { words, before, .. } => prompt.at < SystemTime::from(*before) && prompt.quotes(words),
             Proof::Word { .. } => false,
         };
         let prompt = typed.rev().find(says).ok_or_else(|| {
             Refusal::new(match self {
-                Proof::Quoted { .. } => {
-                    format!("no prompt a person typed into your session{which} holds the words of that decision")
-                }
+                Proof::Quoted { before, .. } => format!(
+                    "no prompt a person typed into your session{which} holds the words of that decision, said before \
+                     {} UTC",
+                    before.strftime("%Y-%m-%d %H:%M:%S")
+                ),
                 Proof::Prompt { .. } | Proof::Word { .. } => format!(
                     "no prompt a person typed into your session{which} holds exactly these words: give the whole of \
                      {OWNER}'s message, without what the app put around it"

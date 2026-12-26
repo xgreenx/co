@@ -11,7 +11,7 @@ use co_core::{
     At, Build, Clock, CompanySession, DecisionId, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit,
     Refusal, SessionRecords, StaffRoute, TEAM_LEAD, TaskId, WordId,
 };
-use co_ledger::decisions::Ledger;
+use co_ledger::decisions::{Ledger, Moment};
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{Item, QueueCheck, Stop};
@@ -29,6 +29,7 @@ use co_store::roster::{Began, Change, Directory, Except, Hire, Proof, Quieted, R
 use co_store::store::{ReadStore, Store};
 use co_store::task::Tasks as _;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -558,8 +559,13 @@ impl<'g> Given<'g> {
 enum Spoken {
     /// Words the manager gives, and the prompts typed into the manager's current conversation, oldest first.
     Prompt { words: String, typed: Vec<Prompted> },
-    /// A decision's words, and the prompts typed into the manager's current conversation, oldest first.
-    Quoted { words: String, typed: Vec<Prompted> },
+    /// A decision's words, the moment they were said before, and the prompts typed into the manager's current
+    /// conversation, oldest first.
+    Quoted {
+        words: String,
+        before: Timestamp,
+        typed: Vec<Prompted>,
+    },
     /// A word from the page: its number, when it was said, and what the owner typed.
     Word { id: WordId, at: At, typed: String },
 }
@@ -568,7 +574,11 @@ impl Spoken {
     fn proof(&self) -> Proof<'_> {
         match self {
             Spoken::Prompt { words, typed } => Proof::Prompt { words, typed },
-            Spoken::Quoted { words, typed } => Proof::Quoted { words, typed },
+            Spoken::Quoted { words, before, typed } => Proof::Quoted {
+                words,
+                before: *before,
+                typed,
+            },
             Spoken::Word { id, at, typed } => Proof::Word {
                 id: *id,
                 at: *at,
@@ -653,14 +663,13 @@ impl<'w> Words<'w> {
             Given::Word(id) => word(&id)?,
             Given::Decision(id) => {
                 let ledger = Ledger::of(&**store.reading())?;
-                let decision = ledger.recorded(id).filter(|_| ledger.stands(id));
-                let decision = decision.ok_or_else(|| {
-                    Refusal::new(format!("{id} is no decision of the ledger, or another replaced it"))
-                })?;
+                let today = company.clock().now().to_zoned(TimeZone::UTC).date();
+                let decision = ledger.in_force(id, &Moment::at(&**store.reading(), today))?;
                 match &decision.word {
                     Some(said) => word(&said.id)?,
                     None => Spoken::Quoted {
                         words: decision.words.clone(),
+                        before: decision.said_before(),
                         typed: hearing.typed(&me)?,
                     },
                 }
