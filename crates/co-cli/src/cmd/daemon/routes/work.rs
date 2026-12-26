@@ -11,7 +11,7 @@ use co_review::merge::FilesRoute;
 use co_review::settled::SettledStates;
 use co_review::state::StateRoute;
 use co_watch::conflicts::given::{GivenRoute, Givens};
-use co_watch::crowded::CrowdRoute;
+use co_watch::crowded::{CrowdRoute, FirstRoute};
 use co_watch::duty::Records;
 use co_watch::next::{NextRoute, Nexts};
 
@@ -112,10 +112,7 @@ impl Common<'_> {
         };
         let tokens = self.daemon.tokens(identify.clone());
         let sessions = self.daemon.aws_sessions(identify.clone());
-        let reads = self.daemon.owners_reads(
-            identify.clone(),
-            self.daemon.sends(&self.room, &self.staff, Arc::clone(&self.clock)),
-        );
+        let reads = self.daemon.owners_reads(identify.clone());
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
@@ -124,6 +121,7 @@ impl Common<'_> {
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
+            Arc::new(Served::<FirstRoute, _>::of(self.crowd.clone(), identify.clone())),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),

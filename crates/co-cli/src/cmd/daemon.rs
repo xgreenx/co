@@ -122,7 +122,7 @@ use now::Now;
 use open_files::OpenFiles;
 use parts::Parts;
 use pressing::{LiveStages, Tended};
-use reads::OwnersReads;
+use reads::{Counting, OwnersReads};
 use serves::{Rehearsal, Serves};
 use sessions::AwsSessions;
 use tokens::Tokens;
@@ -947,11 +947,14 @@ impl Daemon {
     }
 
     /// What reads on the owner's login for the members that `identify` names; over a copy of the store it reads nothing.
-    pub fn owners_reads(&self, identify: Arc<dyn Identify>, lead: WatcherSends) -> OwnersReads<System, SystemClock> {
+    pub fn owners_reads(&self, identify: Arc<dyn Identify>) -> OwnersReads<Counting<System>, SystemClock> {
         let gh = Env::current().real_tool("gh", &self.main);
-        let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
+        let runner = Counting {
+            runner: System::default(),
+            counts: self.asked.clone(),
+        };
+        let gh = OwnersGh::of(runner, SystemClock, gh, self.home.path().to_owned());
         OwnersReads {
-            lead: Arc::new(lead),
             gh: (self.serves == Serves::Company).then_some(gh),
             // A verdict waits for no limit of the App's.
             github: self

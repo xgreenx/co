@@ -26,6 +26,15 @@ pub struct Counts(Arc<Mutex<BTreeMap<Counted, Times>>>);
 impl Counts {
     /// Counts `gh <args>`, asked for `payer`, which ended as `answer`.
     pub(crate) fn note<T>(&self, payer: Payer, args: &[&str], answer: &Result<T>) {
+        self.adds(payer, args, answer.as_ref().is_err_and(GitHubError::limited));
+    }
+
+    /// Counts `gh <args>` on the login `gh` holds, which a program of its own ran and `printed` on standard error.
+    pub fn ran(&self, args: &[&str], printed: &str) {
+        self.adds(Payer::Holder, args, printed.to_lowercase().contains("rate limit"));
+    }
+
+    fn adds(&self, payer: Payer, args: &[&str], refused: bool) {
         let asked = Counted {
             payer,
             quota: Quota::of(args),
@@ -35,7 +44,7 @@ impl Counts {
         let mut counts = self.0.lock().whole();
         let times = counts.entry(asked).or_default();
         times.calls += 1;
-        times.refused += u64::from(answer.as_ref().is_err_and(GitHubError::limited));
+        times.refused += u64::from(refused);
     }
 
     /// The calls so far; the count begins again.
@@ -71,6 +80,11 @@ impl Part {
     /// The part that answers the daemon's route `name`.
     pub fn route(name: &str) -> Part {
         Part(format!("route {name}"))
+    }
+
+    /// What the member `name` reads.
+    pub fn member(name: &str) -> Part {
+        Part(format!("member {name}"))
     }
 
     /// The part that runs here: the one the thread works for, else by the thread's name.

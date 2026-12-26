@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::fmt;
 
 use co_core::{At, PullRequestRef, Repo};
 use jiff::{SignedDuration, Timestamp};
@@ -16,6 +17,16 @@ pub const ALONE: &str = "Alone:";
 
 /// How the text of a pull request begins the line that names the red run on the main branch that it mends, by its link.
 pub const MENDS: &str = "Mends:";
+
+/// How a request's list of what it took in names, at the end of a line, a branch that had no request of its own.
+#[derive(Clone, Copy, Debug)]
+pub struct FromBranch<'b>(pub &'b str);
+
+impl fmt::Display for FromBranch<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, ", from the branch `{}`", self.0)
+    }
+}
 
 /// How long nobody pushed to a draft whose checks passed before it counts as finished.
 const RESTS: SignedDuration = SignedDuration::from_mins(10);
@@ -45,6 +56,12 @@ impl Change<'_> {
     /// Whether its text says why it stands alone, or which red run it mends.
     pub fn alone(&self) -> bool {
         self.says(ALONE).or_else(|| self.mends()).is_some()
+    }
+
+    /// Whether its text names `branch` among what it took in.
+    pub fn took_in(&self, branch: &str) -> bool {
+        let from = FromBranch(branch).to_string();
+        self.text.lines().any(|line| line.trim_end().ends_with(&from))
     }
 
     /// The run that it mends, by the link in its text.
