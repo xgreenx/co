@@ -1653,7 +1653,7 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     let differs = "it is not as co lays it";
     assert_eq!(
         co(&["settings", "check"], root)?.0.matches(differs).count(),
-        3
+        5
     );
 
     let (script, open) = co(&["settings", "lay", "--lock"], root)?;
