@@ -201,6 +201,22 @@ impl Machine {
         }
     }
 
+    /// The run of [`Machine::talking`] whose command first leaves a server behind, outside its group: both have started.
+    fn leaving(&self, name: &str) -> u64 {
+        let (up, go) = (self.pipe("server.up"), self.pipe("server.go"));
+        let mut what = self.talking(name);
+        let server = format!(
+            "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
+            up.display(),
+            go.display()
+        );
+        what.command[2].insert_str(0, &server);
+        let id = self.add(what);
+        self.started("server");
+        self.started(name);
+        id
+    }
+
     fn add(&self, what: What) -> u64 {
         self.add_with(what, &[])
     }
@@ -1541,17 +1557,7 @@ fn no_signal_goes_to_a_group_whose_number_another_process_has_by_now() {
 #[test]
 fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
     let machine = Machine::new();
-    let (up, go) = (machine.pipe("server.up"), machine.pipe("server.go"));
-    let mut left = machine.talking("left");
-    let server = format!(
-        "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
-        up.display(),
-        go.display()
-    );
-    left.command[2].insert_str(0, &server);
-    let left = machine.add(left);
-    machine.started("server");
-    machine.started("left");
+    let left = machine.leaving("left");
     let out = Out {
         by: "Grace".to_owned(),
         why: "over".to_owned(),
@@ -1574,6 +1580,24 @@ fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
     assert!(!machine.state(left).open(), "its place is free");
     machine.go("next");
     machine.ended(next);
+}
+
+/// Break: write how the command ended though somebody took the run out, and its place is free under what it left behind.
+#[test]
+fn a_run_taken_out_says_no_end_of_its_own() {
+    let machine = Machine::new();
+    let left = machine.leaving("left");
+    let out = Out {
+        by: "Grace".to_owned(),
+        why: "over".to_owned(),
+        at: At::from(SystemClock.now()),
+    };
+    // As it stands once the word is written and the command alone has heard it.
+    let word = serde_json::to_string(&out).expect("a document");
+    fs::write(machine.path(&format!("runs/{left}.out")), word).expect("its word");
+    machine.go("left");
+    assert_eq!(machine.ended(left), State::Out { out, building: true });
+    machine.go("server");
 }
 
 #[test]
