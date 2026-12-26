@@ -252,6 +252,8 @@ where
 /// Each topic, as the test sets it.
 struct Company {
     page: Page,
+    /// What the table is worked out from.
+    work: Arc<dyn Source>,
     table: Arc<Kept<TableRoute>>,
     open: Arc<Kept<TasksRoute>>,
     staff: Arc<Kept<MembersRoute>>,
@@ -282,12 +284,12 @@ impl Company {
         let mail = Kept::of(Mail { tasks: Vec::new() });
         let waits = Kept::of(Waits::open().waits_with(Vec::new(), None));
         let disk = Kept::of(no_disk());
-        let work = OpenWork {
+        let work = Arc::new(OpenWork {
             table: table.clone(),
             open: open.clone(),
-        };
+        });
         let sources: Vec<Arc<dyn Source>> = vec![
-            Arc::new(work),
+            work.clone(),
             staff.clone(),
             runs.clone(),
             merges.clone(),
@@ -297,6 +299,7 @@ impl Company {
         ];
         Company {
             page: Page::telling(sources, desk),
+            work,
             table,
             open,
             staff,
@@ -899,17 +902,11 @@ fn a_look_at_the_disk_sends_the_kinds_that_changed() {
 #[test]
 fn a_message_that_is_no_question_leaves_the_table_as_it_is() {
     let company = Company::of(&[]);
-    let first = company.page.since(None);
-    let room = &company.page.desk.said.mail.room;
-    room.add(vec![Record::Awaited(question())]).expect("an item");
-    let still = company.page.asks(Some(&first.held), &[Topic::Table], Duration::ZERO);
-    assert!(still.expect("an answer").whole, "another caller's topics");
-    assert_eq!((company.table.asked(), company.open.asked()), (1, 1));
-
-    if let Ok(table) = &mut *company.table.answer.lock().expect("the table") {
-        table.hidden = 1;
-    }
+    let mail = &company.page.desk.said.mail;
+    let moved = || mail.room.read(|mailroom| company.work.moved(&mail.room, mailroom));
+    let before = moved();
+    mail.room.add(vec![Record::Awaited(question())]).expect("an item");
+    assert_eq!(moved(), before);
     company.page.desk.said.asks(Awaited { n: 2, ..question() });
-    company.page.since(Some(&first.held));
-    assert_eq!((company.table.asked(), company.open.asked()), (2, 2));
+    assert_ne!(moved(), before);
 }
