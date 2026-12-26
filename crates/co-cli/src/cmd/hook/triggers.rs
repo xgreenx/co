@@ -11,11 +11,12 @@ use std::mem;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::LazyLock;
 
 use clap::Args;
-use co_core::{Build, ConfigError, Refusal, Refuses};
-use co_usage::shell::{Ran, Then};
+use co_core::{Build, ConfigError, Refusal, Refuses, pattern};
 use jiff::SignedDuration;
+use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -87,6 +88,11 @@ impl TriggersHook {
         Ok(ExitCode::SUCCESS)
     }
 }
+
+/// A line that runs one command, after a step into a folder or none: its program without a folder, and its subcommand.
+static ALONE: LazyLock<Regex> = pattern!(
+    r"^\s*(?:cd\s+[^\s;&|]+\s*&&\s*)?(?:[^\s;&|]*/)?([a-z0-9-]+)\s+(?:-[Cc]\s+\S+\s+)*([a-z][a-z0-9-]*)(?:\s+(?:[^;&|\n]|>&\d)*)?\s*$"
+);
 
 /// A trigger table that cannot be read or does not parse, a pattern that is no regular expression included.
 #[derive(Debug, Error)]
@@ -212,25 +218,17 @@ impl Table {
             .filter(|said| said.file.is_some())
     }
 
-    /// The program and subcommand whose exit code `call` ended with; none when a pipe or the background hides it, no
-    /// exit code was given, or the table names it in `tried`.
+    /// The program and subcommand whose exit code `call` ended with, where its line runs nothing else but a step into a
+    /// folder before it; none in the background, without an exit code, or for one the table names in `tried`.
     pub fn command_of(&self, call: &ToolCall) -> Option<String> {
         let input = &call.tool_input;
         if input.run_in_background || call.error.as_ref().is_some_and(|error| !error.starts_with(EXITED)) {
             return None;
         }
-        let ran = Ran::all(input.command.as_deref()?);
-        let (last, before) = ran.split_last()?;
-        if before.last().is_some_and(|ran| ran.then == Then::Pipe) || self.tried.iter().any(|one| one.is(last)) {
-            return None;
-        }
-        let plain = |word: &str| {
-            word.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        };
-        let named = |verb: &str| verb.starts_with(|c: char| c.is_ascii_lowercase()) && plain(verb);
-        let verb = last.verb().filter(|verb| named(verb) && plain(&last.program))?;
-        Some(format!("{} {verb}", last.program))
+        let found = ALONE.captures(input.command.as_deref()?)?;
+        let (program, verb) = (&found[1], &found[2]);
+        let tried = self.tried.iter().any(|one| one.is(program, verb));
+        (!tried).then(|| format!("{program} {verb}"))
     }
 
     /// The step a battery with `percent` left is at, the lowest one of a live rule not under it, with that rule's line.

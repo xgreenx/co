@@ -8,9 +8,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{Beginning as _, Build, Home, HookRoom, IfThere as _, OneLine as _, ToolUseId, pattern};
-use co_usage::shell::Ran;
 use jiff::{SignedDuration, Timestamp};
-use regex::Regex;
+use regex::{NoExpand, Regex};
 use serde::{Deserialize, Serialize};
 
 use crate::cmd::hook::call::ToolCall;
@@ -38,6 +37,8 @@ static WAITS: LazyLock<Regex> = pattern!(
     | \b(?:flock|lockf|kqueue|serve|port-forward|caffeinate)\b | \bwait_for_\w+\(
     | \bemulator\b.*\ -avd\b | \bdocker\ (?:logs\ -f|wait)\b"#
 );
+/// The home folder as a line names it.
+static HOME: LazyLock<Regex> = pattern!(r"\$(?:HOME\b|\{HOME\})");
 /// A script's file.
 static SCRIPT: LazyLock<Regex> = pattern!(r"([~$\w{}./+-]+\.(?:sh|py|mjs|js|ts|zsh))\b");
 /// A script's file where a command starts it.
@@ -96,7 +97,7 @@ impl Behind {
     /// Whether it waits, or may: its own words or those of a script it names say so, or a script that it starts is no
     /// longer there to read.
     fn waits(&self, home: &Path) -> bool {
-        let line = Ran::with_variables(&self.command, &home.to_string_lossy());
+        let line = HOME.replace_all(&self.command, NoExpand(&home.to_string_lossy()));
         let folder = match MOVED.captures(&line) {
             Some(moved) => at(home, &self.folder, &moved[1]),
             None => self.folder.clone(),

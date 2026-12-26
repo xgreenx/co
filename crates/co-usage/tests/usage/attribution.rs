@@ -145,6 +145,8 @@ fn company() -> Document {
         Line::assistant("s14", 65536, vec![Tool::inbox("b5")], "13:01"),
         Line::result("b5", &message("M-0009", "Are you free?"), "13:02"),
     ]);
+    company.verdict("local_r", "T-0002", "12:00");
+    company.verdict("local_s", "T-0002", "12:51");
     company.answer(&co())
 }
 
@@ -182,7 +184,7 @@ fn a_pr_number_names_its_task_and_verdicts_count_as_reviews() {
     );
 }
 
-/// Break: look for a verdict in a heredoc's body or a quoted argument, and telling of one makes the turn a review.
+/// Break: look for a verdict in the words of a command, and telling of one makes the turn a review.
 #[test]
 fn a_verdict_that_a_message_quotes_makes_no_review() {
     let company = Company::new();
@@ -195,7 +197,8 @@ fn a_verdict_that_a_message_quotes_makes_no_review() {
     assert_eq!(Inputs::of(&company.answer(&co()), "T-0002").kinds, [("work", 1)]);
 }
 
-/// Break: count a listed member's review by the name of its role, and an architect's verdict is work.
+/// Breaks: count a listed member's review by the name of its role, and an architect's verdict is work; or by any member's
+/// verdict at that time.
 #[test]
 fn a_turn_with_a_verdict_is_a_review_on_its_task_whoever_gave_it() {
     let company = Company::new();
@@ -225,6 +228,9 @@ fn a_turn_with_a_verdict_is_a_review_on_its_task_whoever_gave_it() {
             "",
         ),
     ]);
+    company.verdict("local_m", "T-0002", "12:10");
+    company.verdict("local_m", "T-0002", "12:20");
+    company.verdict("local_d", "T-0001", "12:00");
     let spent = company.answer(&co());
     assert_eq!(Inputs::of(&spent, "T-0001").kinds, [("work", 3)]);
     assert_eq!(Inputs::of(&spent, "T-0002").kinds, [("review", 4)]);

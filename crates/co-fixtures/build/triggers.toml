@@ -50,10 +50,7 @@ say = { live = true, line = "That output was too long. Read the part you need fr
 
 [[rule]]
 name = "hidden-exit"
-when = [{ hidden_exit = [
-    "co", "co-current", "cargo", "git push", "git merge", "git rebase", "git worktree",
-    "pnpm", "npm", "npx", "python3 unittest", "python3 pytest",
-] }]
+when = [{ call = { find = '(?:^|[\s;&|(/])(?:co|co-current|cargo|pnpm|npm|npx|git\s+(?:-C\s+\S+\s+)?(?:push|merge|rebase|worktree)|python3\s+-m\s+(?:unittest|pytest))\s(?:[^|&;\n]|>&\d)*(?:\|\s*(?:[^|&;\n]|>&\d)+)+&&', unless = ['(?i)pipefail|pipestatus', '''\|\s*(?:e?grep|rg)\s(?:[^|&;\n"']|>&\d|"[^"]*"|'[^']*')*&&'''] } }]
 say = { live = true, line = "The pipe hid that command's exit code. Read that it passed before you go on." }
 
 [[rule]]

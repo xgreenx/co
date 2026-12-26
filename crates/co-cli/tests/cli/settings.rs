@@ -778,7 +778,7 @@ fn every_wrong_line_is_told_at_once() -> Outcome {
 /// every role's rules for a line that names one.
 #[test]
 fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
-    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ command = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
+    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ call = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
     let told = |fires: &str| -> Result<Vec<String>, Box<dyn Error>> {
         Checkout::open()?
             .turned("build/triggers.toml", "rule = []\n", rules)?

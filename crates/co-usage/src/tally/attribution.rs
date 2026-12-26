@@ -14,6 +14,7 @@ use crate::job::{JobSpend, Jobs};
 use crate::ledger::{Charge, Ledger, Member, Tasks, Use};
 use crate::live::Launcher;
 use crate::log::{Cursor, Kind};
+use crate::reviews::Reviews;
 use crate::spend::Counted;
 use crate::stamp::UtcDay;
 use crate::transcript::AgentRead;
@@ -82,6 +83,7 @@ impl Tally {
             inner,
             harness: &self.places.harness,
             tasks: Tasks::of(ask),
+            reviews: self.verdicts.given().into(),
             history: Counted::read(&self.places.history),
             records,
             states,
@@ -159,6 +161,8 @@ struct Answering<'a> {
     /// The harness launchers' folder.
     harness: &'a Path,
     tasks: Tasks,
+    /// The verdicts the members gave.
+    reviews: Reviews,
     /// What members in a vendor's CLI spent before their launcher recorded it, by member.
     history: BTreeMap<String, Vec<Counted>>,
     /// Claude Code's session records.
@@ -323,7 +327,7 @@ impl<'a> Walk<'a> {
             tasks: &self.current,
             member: self.member,
             kind,
-            verdicts: turn.verdicts(),
+            verdicts: &self.answering.reviews.within(self.member, turn.at, turn.end),
             tokens: &turn.tokens(),
             day: turn.at.map(UtcDay::utc_day),
             agent: false,
@@ -358,7 +362,7 @@ impl<'a> Walk<'a> {
                 tasks: &owners,
                 member: self.member,
                 kind,
-                verdicts: &agent.turn.verdicts,
+                verdicts: &answering.reviews.within(self.member, agent.start, agent.end),
                 tokens: &agent.turn.total(),
                 day: at.map(UtcDay::utc_day),
                 agent: true,
