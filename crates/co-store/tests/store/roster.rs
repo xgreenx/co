@@ -1396,7 +1396,7 @@ fn a_request_merges_through_a_hold_only_for_excepted_rows() {
 fn a_request_of_two_tasks_waits_for_a_held_row_of_either() {
     let mine = |id: &str, row: &str| {
         let named = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };

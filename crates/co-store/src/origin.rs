@@ -1,5 +1,6 @@
 //! The address the task store and the main branch travel by: the company's repository, as its settings name it. The
-//! checkout's `origin` has to name the same repository, so a push goes nowhere a changed `origin` points.
+//! checkout's `origin` has to name the same repository, so a push goes nowhere a changed `origin` points. Where the settings
+//! name none, nothing travels.
 
 use std::ffi::OsStr;
 
@@ -8,7 +9,10 @@ use co_core::{
     Env,
     Refuses,
     Repo,
-    company::REPOSITORY,
+    company::{
+        REPOSITORY,
+        remote,
+    },
 };
 use thiserror::Error;
 
@@ -63,21 +67,24 @@ pub enum OriginError {
 }
 
 impl Origin {
-    /// The company's repository on GitHub, as its settings name it; in a build with the `named-origin` feature, reached
+    /// The company's repository on GitHub, as its settings name it, none where they name none; in a build with the `named-origin` feature, reached
     /// at the place `env`'s [`NAMED`] holds where it is set.
-    pub fn company(env: &Env) -> Origin {
+    pub fn company(env: &Env) -> Option<Origin> {
+        if !remote() {
+            return None;
+        }
         let company = Origin::at(format!("https://github.com/{REPOSITORY}.git"));
         let named = env
             .0
             .get(OsStr::new(NAMED))
             .filter(|_| cfg!(feature = "named-origin"));
-        match named {
+        Some(match named {
             Some(way) => Origin {
                 way: way.to_string_lossy().into_owned(),
                 ..company
             },
             None => company,
-        }
+        })
     }
 
     /// The repository at `address`, reached there.
@@ -107,7 +114,10 @@ impl Origin {
         match Origin::repository(named) == Origin::repository(&self.address) {
             true => Ok(&self.way),
             false => Err(OriginError::Elsewhere {
-                named: named.to_owned(),
+                named: match named.trim() {
+                    "" => "missing".to_owned(),
+                    named => named.to_owned(),
+                },
                 address: self.address.clone(),
             }),
         }

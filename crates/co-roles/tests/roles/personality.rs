@@ -13,6 +13,7 @@ use std::{
     },
     fs,
     os::unix::fs::PermissionsExt,
+    path::Path,
 };
 
 use co_core::Sha;
@@ -26,6 +27,7 @@ use co_roles::roles::{
     Pins,
     Roles,
     TaskPin,
+    Version,
 };
 use co_store::{
     called::called,
@@ -183,6 +185,33 @@ fn an_open_task_keeps_its_pin_after_a_bump_until_it_is_released() -> Outcome {
     company.checkout().release("T-0001")?;
     company.hook();
     assert_eq!(company.exports()?, [KEEP.to_owned(), new_personality]);
+    Ok(())
+}
+
+/// Break: start git in the cache without the switches of the store's, and its folder names a program that each fetch runs.
+#[test]
+fn a_hook_in_the_cache_runs_at_no_fetch() -> Outcome {
+    let mut company = Pinned::open()?;
+    company.hook();
+    let cache = company.root.join(".git/personality.git");
+    let ran = company.tmp().join("ran");
+    let hook = cache.join("hooks/pre-auto-gc");
+    fs::create_dir_all(cache.join("hooks"))?;
+    fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display()))?;
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+    // Each fetch leaves a pack, and git tidies up from the first one on, before it ends.
+    let mut config = fs::read_to_string(cache.join("config"))?;
+    config += "[fetch]\n\tunpackLimit = 1\n[gc]\n\tautoPackLimit = 1\n\tautoDetach = false\n\
+               [maintenance]\n\tautoDetach = false\n";
+    fs::write(cache.join("config"), config)?;
+
+    for core in ["# Core, revised\n", "# Core, revised again\n"] {
+        let pin = company.bump(core)?;
+        company.hook();
+        assert!(company.exports()?.contains(&pin), "{pin} is fetched");
+    }
+
+    assert!(!ran.exists());
     Ok(())
 }
 
@@ -511,8 +540,8 @@ fn section_stops_at_the_next_heading_of_its_level_or_a_rule() -> Outcome {
     let catalog = company.catalog()?;
     let personality = company.personality(&catalog);
     personality.sync()?;
-    let [one_page, combine] =
-        [&catalog.pin.start[0], &catalog.pin.start[1]].map(|s| personality.section(s));
+    let [one_page, combine] = [&catalog.texts.start[0], &catalog.texts.start[1]]
+        .map(|s| personality.section(s));
     assert_eq!(
         one_page?,
         "## The kitchen, on one page\n\nCount the plates before you cook.\n"
@@ -549,7 +578,7 @@ fn committed_reads_every_pin_in_one_batch_and_fails_only_the_pin_without_its_fil
             .into();
         let want = Committed {
             prompts,
-            personality: company.commit.parse()?,
+            personality: Version::pinned(commit_id(&company.commit)),
         };
         assert_eq!(read.as_ref().map_err(ToString::to_string)?, &want);
     }
@@ -629,7 +658,7 @@ fn check_names_each_drift_once_however_many_pins_share_a_personality() -> Outcom
 fn a_pattern_it_cannot_read_is_refused() -> Outcome {
     let company = Pinned::open()?;
     let mut catalog = company.catalog()?;
-    catalog.pin.paths.push("roles/*.{md".to_owned());
+    catalog.texts.paths.push("roles/*.{md".to_owned());
     let refused = company
         .personality(&catalog)
         .sync()
@@ -640,5 +669,156 @@ fn a_pattern_it_cannot_read_is_refused() -> Outcome {
             .is_err_and(|why| why.contains("roles/*.{md")),
         "{refused:?}"
     );
+    Ok(())
+}
+
+/// Breaks: name the texts by the commit that holds them, and no prompt can stand in one commit with its texts; or leave the
+/// path, the mode or the bytes of a file out of the name.
+#[test]
+fn the_company_s_own_texts_and_their_prompts_land_in_one_commit() -> Outcome {
+    let company = Pinned::unpinned()?;
+    company.commit_company("cards")?;
+    company.hook();
+    let (name, core) = company.exported("agents/CORE.md")?;
+    assert_eq!(core, CORE);
+    let prompt = company.root.join(".claude/agents/developer.md");
+    assert!(fs::read_to_string(&prompt)?.contains(&name[..7]));
+    assert_eq!(company.hook(), "", "nothing new, nothing wrong");
+
+    company.root.join("docs/other.md").write("another file\n")?;
+    company.root.commit_paths(&["docs"], "a file beside them");
+    assert_eq!(company.hook(), "", "the name holds");
+
+    let agents = company.root.join("agents");
+    let mut names = BTreeSet::from([name]);
+    let texts: [&dyn Fn() -> Outcome; 3] = [
+        &|| agents.join("CORE.md").write("# Core, revised\n"),
+        &|| {
+            Ok(fs::rename(
+                agents.join("reviewer.md"),
+                agents.join("another.md"),
+            )?)
+        },
+        &|| {
+            let script = fs::Permissions::from_mode(0o755);
+            Ok(fs::set_permissions(agents.join("another.md"), script)?)
+        },
+    ];
+    for (at, change) in texts.iter().enumerate() {
+        change()?;
+        company.root.run(&["add", "-A", "agents"]);
+        company.root.run(&["commit", "-q", "-m", "texts"]);
+        let personality = company.personality(&company.catalog()?);
+        assert!(names.insert(personality.version.name.to_string()), "{at}");
+    }
+    Ok(())
+}
+
+/// Breaks: read a task's texts at the checkout's commit in place of the task's own; take an export for whole by its folder
+/// alone; or look for a pinned cache.
+#[test]
+fn a_task_keeps_the_company_s_texts_of_its_own_commit() -> Outcome {
+    let company = Pinned::unpinned()?;
+    let old = company.commit_company("cards one")?;
+    company.checkout().keep(&commit_id(&old), "T-0001")?;
+    let first = company.personality(&company.catalog()?).version;
+    company
+        .root
+        .join("agents/CORE.md")
+        .write("# Core, revised\n")?;
+    company.root.commit_paths(&["agents"], "texts");
+    company.commit_company("cards two")?;
+    company.hook();
+    let now = company.personality(&company.catalog()?).version;
+
+    let folder = company.root.join(EXPORT);
+    let core = |name: &Sha| {
+        fs::read_to_string(folder.join(name.as_str()).join("agents/CORE.md"))
+    };
+    assert_eq!(core(&first.name)?, CORE);
+    assert_eq!(core(&now.name)?, "# Core, revised\n");
+    let prompts = folder.join(format!("{old}{PROMPTS}/developer.md"));
+    assert!(fs::read_to_string(prompts)?.contains(&format!("{EXPORT}/{}/", first.name)));
+    assert_eq!(company.hook(), "", "nothing new, nothing wrong");
+    let verified = company.verify()?;
+    assert_eq!((verified.changed, verified.problems), (vec![], vec![]));
+
+    fs::remove_dir_all(folder.join(first.name.as_str()))?;
+    company.hook();
+    assert_eq!(
+        core(&first.name)?,
+        CORE,
+        "laid again from the task's commit"
+    );
+    assert!(!company.root.join(".git/personality.git").exists());
+    company.checkout().release("T-0001")?;
+    company.hook();
+    assert_eq!(company.exports()?, [KEEP.to_owned(), now.name.to_string()]);
+    Ok(())
+}
+
+/// The name of the company's own texts is no commit. Break: hand it to git.
+#[test]
+fn an_export_named_by_its_texts_reads_what_it_lacks_at_the_commit_of_its_stamp() -> Outcome
+{
+    let company = Pinned::unpinned()?;
+    company.commit_company("cards")?;
+    company.hook();
+    let (name, _) = company.exported("agents/CORE.md")?;
+    let here = company.personality(&company.catalog()?);
+    let named = here.of_commit(commit_id(&name))?;
+    assert_eq!(named.version.name, commit_id(&name));
+    assert!(
+        !company
+            .root
+            .join(EXPORT)
+            .join(&name)
+            .join("docs/org.md")
+            .exists()
+    );
+    assert!(named.read("docs/org.md")?.contains("**Developer**"));
+    let at = here.of_commit(commit_id(&company.root.head()))?;
+    assert_eq!(at.version.name, commit_id(&name));
+    Ok(())
+}
+
+/// Break: take them, and each prompt that is made changes the name that stands in it.
+#[test]
+fn texts_that_take_in_the_prompts_or_name_half_a_pin_are_refused() -> Outcome {
+    let paths = r#"paths = ["*.md", "agents", "roles"]"#;
+    for wrong in [".claude", ".claude/agents", ".claude/agents/*.md"] {
+        let company = Pinned::unpinned()?;
+        company.edit_roles(paths, &format!(r#"paths = ["agents", "{wrong}"]"#))?;
+        let refused = company.catalog().err().map(|e| e.to_string());
+        let refused = refused.unwrap_or_default();
+        assert!(refused.contains(".claude/agents/developer.md"), "{refused}");
+    }
+    for half in [r#"repo = "ada/personality""#, "commit = "] {
+        let company = Pinned::open()?;
+        let roles = company.root.join("build/roles.toml");
+        let text = fs::read_to_string(&roles)?;
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.starts_with(half))
+            .collect();
+        fs::write(&roles, kept.join("\n"))?;
+        let refused = company.catalog().err().map(|e| e.to_string());
+        let refused = refused.unwrap_or_default();
+        assert!(refused.contains("both `repo` and `commit`"), "{refused}");
+    }
+    Ok(())
+}
+
+/// Break: fetch whenever an export is laid.
+#[test]
+fn a_pinned_commit_that_is_there_is_not_fetched_again() -> Outcome {
+    let company = Pinned::open()?;
+    let personality = company.personality(&company.catalog()?);
+    personality.sync()?;
+    fs::remove_dir_all(&company.remote)?;
+    personality.remove()?;
+    assert!(company.personality(&company.catalog()?).sync()?);
+    let core = Path::new("agents/CORE.md");
+    assert_eq!(fs::read_to_string(personality.export.join(core))?, CORE);
     Ok(())
 }

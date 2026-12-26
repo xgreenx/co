@@ -36,6 +36,7 @@ mod git;
 mod hosted;
 mod machine;
 mod macos;
+mod nextest;
 mod seen;
 mod sends;
 
@@ -45,10 +46,13 @@ pub use door::{
 };
 use git::Change;
 pub(crate) use git::Git;
+use hosted::RunBranch;
 pub use hosted::{
     Branches,
+    Host,
     Hosted,
     Tests,
+    Whole,
 };
 pub use machine::{
     Machine,
@@ -56,6 +60,7 @@ pub use machine::{
     Reach,
 };
 use macos::MacCode;
+use nextest::Nextest;
 pub use seen::Look;
 use seen::{
     GitHub,
@@ -105,6 +110,9 @@ pub struct Leaves {
     /// The tests of each repository that GitHub's macOS machines run.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
+    /// The repositories every test of which GitHub's Linux machines run at once.
+    #[serde(default)]
+    whole: BTreeMap<Repo, Whole>,
 }
 
 impl Leaves {
@@ -116,6 +124,25 @@ impl Leaves {
     /// The tests of `repo` that GitHub's macOS machines run.
     pub fn hosted(&self, repo: &Repo) -> Option<&Hosted> {
         self.hosted.get(repo)
+    }
+
+    /// How GitHub's Linux machines run every test of `repo`.
+    pub fn whole(&self, repo: &Repo) -> Option<&Whole> {
+        self.whole.get(repo)
+    }
+
+    /// Where the runs on GitHub's machines go, by repository.
+    fn branches(&self) -> impl Iterator<Item = (&Repo, &RunBranch)> {
+        let mac = self.hosted.iter().map(|(repo, mac)| (repo, &mac.branch));
+        mac.chain(self.whole.iter().map(|(repo, whole)| (repo, &whole.branch)))
+    }
+
+    /// Where `job` goes, if to one of GitHub's machines.
+    fn branch(&self, job: &Job) -> Option<&RunBranch> {
+        Some(match job.hosted? {
+            Host::Mac => &self.hosted(&job.repo)?.branch,
+            Host::Linux => &self.whole(&job.repo)?.branch,
+        })
     }
 
     /// Whether nobody outside may see `branch` yet.
@@ -188,8 +215,8 @@ pub struct Job {
     pub shown: Option<Sha>,
     /// The words of the command.
     pub command: Vec<String>,
-    /// Whether GitHub's macOS machines run it, once the commit is pushed to a branch of its own.
-    pub hosted: bool,
+    /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
+    pub hosted: Option<Host>,
 }
 
 impl Job {
@@ -273,7 +300,11 @@ impl Away<'_> {
             address: self.github,
             runner: self.runner,
         };
-        let hosted = match self.leaves.hosted(repo) {
+        let hosted = match self
+            .leaves
+            .hosted(repo)
+            .filter(|_| what.github != Some(Host::Linux))
+        {
             Some(hosted) => hosted.picked(&git, tree, &what.command)?,
             None => None,
         };
@@ -291,24 +322,35 @@ impl Away<'_> {
                 shown,
             })
         };
+        let public = |files: Files<'_>| {
+            let (goes, shows) = self.leaving(repo, &files)?;
+            if !shows && !what.public {
+                return Err(Stays::here(
+                    "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
+                ));
+            }
+            Hosted::acts_as_main(&git, &files.shown.main, &goes)?;
+            Ok(goes)
+        };
+        let at_github = |(host, commit)| Job {
+            repo: repo.clone(),
+            commit,
+            shown: None,
+            command: command.clone(),
+            hosted: Some(host),
+        };
+        if what.github == Some(Host::Linux) {
+            let goes = files().and_then(public)?;
+            // A commit of its own: a request's checks stand on the one that GitHub shows.
+            let commit = git.commit(&goes, &git.tree_of(&goes)?)?;
+            return Ok(at_github((Host::Linux, commit)));
+        }
         if let Some(tests) = hosted {
-            let pushed = || {
-                let files = files()?;
-                let (goes, shows) = self.leaving(repo, &files)?;
-                if !shows && !what.public {
-                    return Err(Stays::here(
-                        "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
-                    ));
-                }
-                Hosted::commit(&git, &files.shown.main, &goes, &tests)
-            };
-            return Ok(Job {
-                repo: repo.clone(),
-                commit: pushed().map_err(|why| Hosted::held(&why))?,
-                shown: None,
-                command,
-                hosted: true,
-            });
+            let commit = files()
+                .and_then(public)
+                .and_then(|goes| Hosted::commit(&git, &goes, &tests))
+                .map_err(|why| Hosted::held(&why))?;
+            return Ok(at_github((Host::Mac, commit)));
         }
         let files = files()?;
         let (goes, shows) = self.leaving(repo, &files)?;
@@ -325,7 +367,13 @@ impl Away<'_> {
         Away::for_mac(&git, &goes, &what.command)?;
         let (commit, command) = match &what.in_turn {
             Some(turn) => (git.commit(&goes, &turn.tree)?, turn.command(command)),
-            None => (goes, command),
+            None => {
+                // What `command` has before the member's own words leads to their folder.
+                let mut command = command;
+                let own = command.split_off(command.len() - what.command.len());
+                command.extend(Nextest::instead(&git, &goes, &what.folder, own)?);
+                (goes, command)
+            }
         };
         Ok(Job {
             repo: repo.clone(),
@@ -333,7 +381,7 @@ impl Away<'_> {
             // GitHub does not show the files that a run in turn lays.
             shown: (shows && what.in_turn.is_none()).then_some(files.shown.main),
             command,
-            hosted: false,
+            hosted: None,
         })
     }
 

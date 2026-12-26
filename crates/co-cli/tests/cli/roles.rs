@@ -149,9 +149,9 @@ impl World {
         let catalog = Catalog::load(&Build::at(root.join("build")))?;
         let personality = Personality::new(
             &root,
-            catalog.pin.clone(),
+            catalog.texts.clone(),
             Some(remote.display().to_string()),
-        );
+        )?;
         personality.sync()?;
         Compose {
             root: &root,

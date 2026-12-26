@@ -31,7 +31,7 @@ use super::{
     },
     hosted::{
         Branch,
-        Hosted,
+        Host,
     },
 };
 use crate::entry::What;
@@ -75,6 +75,7 @@ impl Sends<'_> {
         let machine = self.machine.as_ref().map_err(Stays::clone);
         // GitHub's machines answer also while the other one is silent.
         if let Err(why) = &machine
+            && what.github != Some(Host::Linux)
             && !self.hosts(what)?
         {
             return Err(why.clone());
@@ -96,15 +97,14 @@ impl Sends<'_> {
         self.away().hosts(what)
     }
 
-    /// Has GitHub's machines run `job` for run `id`, by a branch that ends with it.
+    /// Has GitHub's machines run `job` for run `id`, by the branch `name`, which ends with it.
     fn hosted(
         &self,
         (id, what): (u64, &What),
-        hosted: &Hosted,
+        name: String,
         job: &Job,
         log: &mut impl Write,
     ) -> Result<i32, Stays> {
-        let name = hosted.branch(&job.commit);
         let address = format!("{}/{}", self.github, job.repo);
         let branch = Branch::of(
             what,
@@ -137,8 +137,8 @@ impl Sends<'_> {
         log: &mut impl Write,
     ) -> Result<i32, Stays> {
         let (machine, job) = self.job(what, since, None)?;
-        if let Some(hosted) = self.leaves.hosted(&job.repo).filter(|_| job.hosted) {
-            return self.hosted((id, what), hosted, &job, log);
+        if let Some(branch) = self.leaves.branch(&job) {
+            return self.hosted((id, what), branch.of(&job.commit), &job, log);
         }
         let machine = machine?;
         let runner = &*self.runner;

@@ -103,8 +103,8 @@ pub enum NotOurs {
 
 /// The way to the one who applies a command's writes.
 pub trait Way: Send + Sync {
-    /// Hands `handed` over; none where nobody takes writes there.
-    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError>;
+    /// Hands `handed` over. An error where nobody takes it: then nothing is written.
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError>;
 }
 
 /// What a thread that decides a write read so far.
@@ -372,7 +372,7 @@ impl Store {
         &self,
         way: &dyn Way,
         decide: &mut impl FnMut(&mut Write<'_>) -> Result<T, E>,
-    ) -> Result<Option<T>, E> {
+    ) -> Result<T, E> {
         let _writing = Writing::enter(self)?;
         self.start()?;
         let since = Instant::now();
@@ -394,19 +394,18 @@ impl Store {
             };
             let Some(handed) = handed else {
                 if Turn::at(&path).map_err(unread)? == before || since.elapsed() >= ANEW {
-                    return decided.map(Some);
+                    return decided;
                 }
                 before = Turn::after_the_write(&path).map_err(unread)?;
                 continue;
             };
             let decided = decided?;
             match way.hand(&handed)? {
-                None => return Ok(None),
-                Some(Hand::Kept) => return Ok(Some(decided)),
-                Some(Hand::Moved(path)) if since.elapsed() >= ANEW => {
+                Hand::Kept => return Ok(decided),
+                Hand::Moved(path) if since.elapsed() >= ANEW => {
                     return Err(StoreError::Moving { path }.into());
                 }
-                Some(Hand::Moved(_)) => {}
+                Hand::Moved(_) => {}
             }
         }
     }
@@ -422,8 +421,9 @@ impl Store {
     }
 
     /// Applies each of `all`, as [`Store::take`] does, one after another in one commit; what became of each, in their
-    /// order. `allowed` is asked of each by its place, with those before it applied. Where the commit fails, each is
-    /// applied by itself, so none falls for another's fault.
+    /// order. `allowed` is asked of each by its place, with those before it applied to the files. The journal hears of all of them
+    /// at the end, so whoever goes by it judges each as before the first: nobody has an answer from one of them yet. Where
+    /// the commit fails, each is applied by itself, so none falls for another's fault.
     pub fn take_all<E: From<StoreError> + From<NotOurs>>(
         &self,
         all: &[Handed],

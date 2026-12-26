@@ -111,6 +111,19 @@ impl RunQueue for Queue {
             .extend(runs.iter().map(|run| run.0.id));
         Ok(runs)
     }
+
+    fn begins(&self, since: At) -> Result<u64, Refusal> {
+        let wanted =
+            |(entry, state): &&(Entry, State)| state.open() || entry.added >= since;
+        let next = self.runs.iter().map(|(entry, _)| entry.id + 1).max();
+        let begins = self
+            .runs
+            .iter()
+            .filter(wanted)
+            .map(|(entry, _)| entry.id)
+            .min();
+        Ok(begins.or(next).unwrap_or_default())
+    }
 }
 
 /// The run `id` of dev-1 for `task`, which `state` tells of, asked for an hour ago; it had its turn, and an end by
@@ -144,6 +157,7 @@ fn run(
         public: false,
         part: None,
         in_turn: None,
+        github: None,
     };
     let entry = Entry {
         v: 1,
@@ -443,4 +457,38 @@ fn a_run_that_ended_is_read_once() {
     let tests = page.tests(Vec::new(), runs);
     assert_eq!(tests.answer(), tests.answer());
     assert_eq!(*tests.queue.read.lock().expect("the numbers"), [1, 2, 2]);
+}
+
+/// The first answer after a start reads no run that ended and was added before the answer's hours. Break: begin at the
+/// queue's first run.
+#[test]
+fn the_first_answer_reads_no_run_that_is_over_for_long() {
+    let page = Page::open();
+    let long_ago = |id| {
+        let (mut entry, state) = run(
+            id,
+            "T-0001",
+            State::Ended(End::Passed),
+            Some(ago(299)),
+            Some(ago(298)),
+        );
+        entry.added = ago(300);
+        (entry, state)
+    };
+    let runs = vec![
+        long_ago(1),
+        long_ago(2),
+        run(
+            3,
+            "T-0001",
+            State::Ended(End::Passed),
+            Some(ago(3)),
+            Some(ago(2)),
+        ),
+        run(4, "T-0001", State::Waiting, None, None),
+    ];
+    let tests = page.tests(Vec::new(), runs);
+    let told: Vec<u64> = tests.here().iter().map(|run| run.id).collect();
+    assert_eq!(told, [3, 4]);
+    assert_eq!(*tests.queue.read.lock().expect("the numbers"), [3, 4]);
 }

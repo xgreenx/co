@@ -1345,7 +1345,7 @@ fn a_merged_pr_drops() {
         .expect("the moves");
     assert_eq!(next.moves, []);
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     desk.write("developer", settled);
@@ -2468,7 +2468,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     desk.write(
         "manager",
         PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         },
     );

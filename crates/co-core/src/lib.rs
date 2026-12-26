@@ -90,6 +90,8 @@ pub use event::{
     Assigned,
     Blocker,
     Body,
+    ChangeOpened,
+    ChangeShown,
     Chatted,
     Created,
     Decision,
@@ -156,6 +158,7 @@ pub use event::{
     Routed,
     RowCancelled,
     RowMoved,
+    RowsDesigned,
     RunGranted,
     RunOver,
     Scope,
@@ -270,6 +273,7 @@ pub use role::{
     WATCHER,
 };
 pub use row_id::{
+    ChangeId,
     ChatTaskId,
     DecisionId,
     NoteId,
@@ -301,6 +305,8 @@ pub use staff::{
     StaffRow,
 };
 pub use subject::{
+    ChangeName,
+    NamesChange,
     PullRequestRef,
     PushRef,
     ReleaseRef,

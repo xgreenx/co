@@ -8,11 +8,14 @@ use clap::{
     Subcommand,
 };
 use co_core::{
+    PullRequestRef,
     Refusal,
     TaskId,
 };
+use co_github::GitHub;
 use co_review::{
     company::Company,
+    design::rows::Designed,
     plan::Planned,
     plan_row::RowWrite,
     split::SplitAnswer,
@@ -40,6 +43,59 @@ pub enum PlanPart {
     Row(PlanRowArgs),
     /// the steps in which a row is built, printed, written or marked done (its owner, the task's manager or team lead)
     Steps(PlanStepsArgs),
+    /// the rows of a row's merged design, from the `rows.md` beside it, into the plan: they take the row's place, and what
+    /// waited for it waits for them; the checks of the whole file hold (its manager or team lead)
+    Split(PlanSplitArgs),
+}
+
+/// `co plan split <task>/<row>`.
+#[derive(Debug, Args)]
+pub struct PlanSplitArgs {
+    /// the row that was designed, such as T-0001/Menu
+    pub row: Subtask,
+    /// a later merged request of the task that changed the `rows.md` of the same design: its new rows alone are written
+    #[arg(long, value_name = "link")]
+    pub request: Option<PullRequestRef>,
+}
+
+/// What became of a row whose design was split into rows.
+struct SplitTold<'a> {
+    of: &'a Subtask,
+    designed: &'a Designed,
+}
+
+impl fmt::Display for SplitTold<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Designed { rows, waiting, .. } = self.designed;
+        writeln!(f, "{} is now: {}", self.of, rows.join(", "))?;
+        if !waiting.is_empty() {
+            writeln!(
+                f,
+                "These rows of other plans wait for it still, and the lead of each hears so, with the new rows:"
+            )?;
+        }
+        waiting
+            .iter()
+            .try_for_each(|(task, row)| writeln!(f, "- {task}/{}", row.id()))
+    }
+}
+
+impl PlanSplitArgs {
+    /// Writes the rows through `co`, read at `github`: what was written, and what to say of it.
+    pub fn write(
+        self,
+        co: &mut Company<'_>,
+        github: &impl GitHub,
+    ) -> Result<(TaskId, Planned, String), Refusal> {
+        let design = co.merged_design(github, &self.row, self.request.as_ref())?;
+        let designed = co.takes_design(&self.row, &design)?;
+        let told = SplitTold {
+            of: &self.row,
+            designed: &designed,
+        }
+        .to_string();
+        Ok((self.row.task, designed.planned, told))
+    }
 }
 
 /// `co plan steps <task>/<row>`.

@@ -7,6 +7,7 @@ use std::{
 
 use co_core::{
     Body,
+    ChangeName,
     Finished,
     Found,
     LookEnded,
@@ -15,7 +16,6 @@ use co_core::{
     LookTaken,
     LookWaits,
     PartEnd,
-    PullRequestRef,
     TakeSaid,
     Taken,
 };
@@ -91,8 +91,8 @@ impl Case {
     }
 }
 
-fn about(prs: &[&str]) -> BTreeSet<PullRequestRef> {
-    prs.iter().map(|pr| pull(pr)).collect()
+fn about(prs: &[&str]) -> BTreeSet<ChangeName> {
+    prs.iter().map(|pr| pull(pr).into()).collect()
 }
 
 /// Breaks: leave the look with whoever said that it waits; forget who built the row; or take the watcher for the member that

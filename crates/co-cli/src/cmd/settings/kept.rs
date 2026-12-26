@@ -13,11 +13,11 @@ use co_core::{
     Build,
     Env,
     Home,
-    ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
     Sha,
     Whole as _,
+    company::main_ref,
     daemon::{
         Daemon,
         Unanswered,
@@ -120,7 +120,7 @@ impl KeptChecks {
             staff: &staff,
         };
         let main = check
-            .git(&["rev-parse", ORIGIN_MAIN], None)
+            .git(&["rev-parse", main_ref()], None)
             .map_err(Refusal::new)?;
         let slot = self.slot(main, &staff, (pr.clone(), sha.clone()));
         let mut kept = slot.lock().whole();

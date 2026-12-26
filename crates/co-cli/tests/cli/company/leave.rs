@@ -83,11 +83,11 @@ fn a_row_is_given_back_with_one_sentence() {
         next.err
     );
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     let its_row = PrRow {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "A".to_owned(),
         beside: Vec::new(),
     };

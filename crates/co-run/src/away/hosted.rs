@@ -1,8 +1,10 @@
-//! A run that GitHub's macOS machines test: macOS starts no sandbox inside another, so a test that starts one of its own
-//! fails in a locked session. Its files go to a branch of the run's own, which ends with the run.
+//! A run that GitHub's machines test. Its files go to a branch of the run's own, which ends with the run. On macOS those are
+//! the tests that start a sandbox: macOS starts none inside another, so they fail in a locked session. On Linux it is a run
+//! of every test, which several machines share.
 
 use std::{
     collections::BTreeSet,
+    fmt,
     io::Write,
     path::Path,
     process,
@@ -17,7 +19,10 @@ use co_core::{
     CommandRunner,
     Sha,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use signal_hook::{
     consts::SIGTERM,
     iterator::{
@@ -55,10 +60,56 @@ const WORKFLOWS: &str = ".github/";
 pub struct Hosted {
     /// The words by which a file shows that its tests start a sandbox. Only its tests for macOS alone count.
     starts: BTreeSet<String>,
-    /// How the branch of a run begins: the start of its commit ends it.
-    branch: String,
+    /// Where its runs go.
+    pub(crate) branch: RunBranch,
     /// The jobs whose log lists each test, in the order in which one stands in for another.
     pub jobs: Vec<String>,
+}
+
+/// `[leaves.whole."<owner>/<repository>"]` of `lanes.toml`: how GitHub's Linux machines run every test of a repository.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Whole {
+    /// Where its runs go.
+    pub(crate) branch: RunBranch,
+    /// The job whose log lists each test: one of that name, or `<name>, 1 of 3` and so on, which share them.
+    pub tests: String,
+}
+
+/// How the branch of a run begins: the start of its commit ends it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct RunBranch(String);
+
+impl RunBranch {
+    /// The branch of a run that pushes `commit`. Everybody reads the name, so no number of ours stands in it.
+    pub(crate) fn of(&self, commit: &Sha) -> String {
+        format!("{}{}", self.begins(), &commit.as_str()[..DIGITS])
+    }
+
+    /// How the name of each such branch begins.
+    fn begins(&self) -> String {
+        format!("refs/heads/{}run-", self.0)
+    }
+}
+
+/// Which of GitHub's machines run a job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Host {
+    /// Those of macOS, for a test that starts a sandbox.
+    Mac,
+    /// Those of Linux, for every test there is.
+    Linux,
+}
+
+impl fmt::Display for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Host::Mac => "GitHub's Mac",
+            Host::Linux => "GitHub's Linux machines",
+        })
+    }
 }
 
 /// What GitHub says of a commit that was pushed for a run.
@@ -104,14 +155,9 @@ impl Hosted {
         self.starts.iter().any(|word| text.contains(word))
     }
 
-    /// The commit of the run's files `on`, with the list of `tests` beside them. Refused where what they have GitHub's
-    /// machines do is not what `main` has: a change of that has reviews of its own, and an older copy may lack a mend.
-    pub(crate) fn commit(
-        git: &Git<'_>,
-        main: &Sha,
-        on: &Sha,
-        tests: &NamedTests,
-    ) -> Result<Sha, Stays> {
+    /// Refuses the run's files `on` where what they have GitHub's machines do is not what `main` has: a change of that has
+    /// reviews of its own, and an older copy may lack a mend.
+    pub(crate) fn acts_as_main(git: &Git<'_>, main: &Sha, on: &Sha) -> Result<(), Stays> {
         let changed = git.changed(main, on)?;
         if let Some(change) = changed
             .iter()
@@ -123,21 +169,20 @@ impl Hosted {
                 change.path
             )));
         }
+        Ok(())
+    }
+
+    /// The commit of the run's files `on`, with the list of `tests` beside them.
+    pub(crate) fn commit(
+        git: &Git<'_>,
+        on: &Sha,
+        tests: &NamedTests,
+    ) -> Result<Sha, Stays> {
         let suites = tests.suites.iter().map(|suite| format!("suite {suite}\n"));
         let names = tests.names.iter().map(|name| format!("name {name}\n"));
         let list: String = suites.chain(names).collect();
         let tree = git.with(&git.tree_of(on)?, &[(LIST.to_owned(), list)].into())?;
         git.commit(on, &tree)
-    }
-
-    /// The branch of a run that pushes `commit`. Everybody reads the name, so no number of ours stands in it.
-    pub(crate) fn branch(&self, commit: &Sha) -> String {
-        format!("{}{}", self.begins(), &commit.as_str()[..DIGITS])
-    }
-
-    /// How the name of each such branch begins.
-    fn begins(&self) -> String {
-        format!("refs/heads/{}run-", self.branch)
     }
 
     /// Why a run of `why` waits for GitHub alone.
@@ -208,7 +253,7 @@ impl Branch {
     }
 }
 
-/// The branches that runs pushed for GitHub's macOS machines, as somebody beside those runs sees them.
+/// The branches that runs pushed for GitHub's machines, as somebody beside those runs sees them.
 pub struct Branches<'a> {
     /// The settings.
     pub leaves: &'a Leaves,
@@ -227,17 +272,17 @@ impl Branches<'_> {
             clone: self.clone,
             runner: self.runner,
         };
-        for (repo, hosted) in &self.leaves.hosted {
+        for (repo, branch) in self.leaves.branches() {
             let address = format!("{}/{repo}", self.github);
             let told =
-                git.read(&["ls-remote", &address, &format!("{}*", hosted.begins())])?;
+                git.read(&["ls-remote", &address, &format!("{}*", branch.begins())])?;
             for line in told.lines() {
                 let Some((commit, name)) = line.split_once('\t') else {
                     continue;
                 };
                 // Somebody's own branch may begin alike.
                 let Some(commit) =
-                    Some(Git::id(commit)?).filter(|commit| hosted.branch(commit) == name)
+                    Some(Git::id(commit)?).filter(|commit| branch.of(commit) == name)
                 else {
                     continue;
                 };

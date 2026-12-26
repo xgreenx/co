@@ -120,7 +120,7 @@ pub(crate) struct Count {
 /// An object's id.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Oid {
-    oid: Sha,
+    pub(crate) oid: Sha,
 }
 
 /// A GraphQL answer's data, null where gh failed whole, and why any part of it is null.

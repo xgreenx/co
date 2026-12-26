@@ -23,6 +23,7 @@ use crate::{
     landing::Landing,
 };
 use co_core::{
+    Env,
     System,
     daemon::ask,
 };
@@ -34,11 +35,14 @@ use co_messages::{
     queue::Item,
 };
 use co_store::store::{
+    REPAIR,
     ReadStore,
     Store,
+    Way,
 };
 use std::{
     cell::OnceCell,
+    ffi::OsStr,
     marker::PhantomData,
     path::PathBuf,
     sync::Arc,
@@ -199,6 +203,51 @@ impl Context<'_> {
     }
 }
 
+/// Who lands what a command writes to the company's store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lands {
+    /// The daemon, to which the command hands it.
+    ByDaemon,
+    /// The command itself, under the store's lock.
+    Here,
+}
+
+impl Lands {
+    /// The daemon, but for the first write of a `new` store, which comes before its daemon, and for a repair, whose reason
+    /// [`REPAIR`] holds in `env`. A repair is refused to whoever is no `lead` and at no terminal.
+    pub fn of(
+        new: bool,
+        env: &Env,
+        lead: impl FnOnce() -> Result<bool, Refusal>,
+    ) -> Result<Lands, Refusal> {
+        let why = env.0.get(OsStr::new(REPAIR));
+        if why.is_none_or(|why| why.is_empty()) {
+            return Ok(match new {
+                true => Lands::Here,
+                false => Lands::ByDaemon,
+            });
+        }
+        match lead()? {
+            true => Ok(Lands::Here),
+            false => Err(Refusal::new(format!(
+                "{REPAIR}: a team lead or the manager repairs the task store"
+            ))),
+        }
+    }
+
+    /// `store` with its writes landed so: the way to the `daemon` is asked for only where they go there.
+    pub fn on<W: Way + 'static>(
+        self,
+        store: Store,
+        daemon: impl FnOnce() -> Result<W, Refusal>,
+    ) -> Result<Store, Refusal> {
+        Ok(match self {
+            Lands::ByDaemon => store.handing(daemon()?),
+            Lands::Here => store,
+        })
+    }
+}
+
 /// The company's store, opened on first use in each of its two modes, which stay apart: a read run inside a
 /// writing command, or after one, still gets the store open to read.
 #[derive(Default)]
@@ -236,8 +285,8 @@ impl Company<'_> {
         Ok(self.stores.reader.get_or_init(|| store))
     }
 
-    /// The company's store, writable, its folder made when it is missing, starting `co publish` after each write
-    /// that leaves commits unpublished.
+    /// The company's store, writable, its folder made when it is missing. The daemon applies each write; a new store's
+    /// first one, which comes before its daemon, and those of a repair land here, and start `co publish`.
     fn writer(&self) -> Result<&Arc<Store>, Refusal> {
         if let Some(store) = self.stores.writer.get() {
             return Ok(store);
@@ -257,13 +306,13 @@ impl Company<'_> {
             ),
         };
         store.start()?;
-        // The company's daemon applies its commands' writes; it starts again by itself, so nobody waits for it here.
-        let store = match own.then(|| self.socket()).transpose()? {
-            Some(socket) => {
-                store.handing(ToDaemon(socket.clone().restarting_within(Duration::ZERO)))
+        let lands = match own {
+            true => {
+                Lands::of(store.is_new()?, self.env(), || self.is_lead_or_terminal())?
             }
-            None => store,
+            false => Lands::Here,
         };
+        let store = lands.on(store, || Ok(ToDaemon(self.socket()?.clone())))?;
         // The publisher's log is named by the store's folder, which has to stand.
         let store = match own.then(|| self.publish(store.root())).flatten() {
             Some(publish) => store.publishing(publish),

@@ -336,7 +336,8 @@ impl Names {
         };
         let NamesFile { outside, instead } = NamesFile::of(build)?;
         let git = Git::new(env);
-        let mut signers = vec![BOT_LOGIN.to_string()];
+        let mut signers: Vec<String> =
+            BOT_LOGIN.get().map(str::to_owned).into_iter().collect();
         let [name, owner] = git.user()?;
         signers.extend(name);
         Ok(Names {
