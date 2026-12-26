@@ -172,10 +172,17 @@ impl Desk {
     }
 }
 
-/// What `shown` says under `name`.
-fn fact<'s>(shown: &'s Shown, name: &str) -> Option<&'s str> {
-    let part = shown.facts.iter().find(|part| part.name == name)?;
-    Some(part.text.as_str())
+/// A fact of what is shown, by its name.
+trait Fact {
+    /// What it says under `name`.
+    fn fact<'s>(&'s self, name: &str) -> Option<&'s str>;
+}
+
+impl Fact for Shown {
+    fn fact<'s>(&'s self, name: &str) -> Option<&'s str> {
+        let part = self.facts.iter().find(|part| part.name == name)?;
+        Some(part.text.as_str())
+    }
 }
 
 /// Breaks, each in turn: leave out who approved the head, and nobody reads that no reviewer did; stop at a missing review,
@@ -185,9 +192,9 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     let desk = Desk::open()?;
     let act = merge(MergeMethod::Squash, false)?;
     let shown = desk.ready(&github(), &act)?;
-    assert_eq!(fact(&shown, "Goes into"), Some("main"));
-    assert_eq!(fact(&shown, "Files"), Some("1"));
-    assert_eq!(fact(&shown, "Approved by"), None);
+    assert_eq!(shown.fact("Goes into"), Some("main"));
+    assert_eq!(shown.fact("Files"), Some("1"));
+    assert_eq!(shown.fact("Approved by"), None);
     assert_eq!(shown.notes, ["No approval counts for this version yet."]);
 
     let needs = ["team-lead", "security-auditor"];
@@ -200,7 +207,7 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
     let running = with(|ci, _, _| ci.state = Some(RollupState::Pending))?;
     let shown = desk.ready(&running, &act)?;
-    assert!(fact(&shown, "Approved by").is_some(), "{shown:?}");
+    assert!(shown.fact("Approved by").is_some(), "{shown:?}");
     assert_eq!(shown.notes, ["checks still running"]);
     Ok(())
 }
@@ -234,7 +241,7 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
             return Err(format!("{look:?}").into());
         };
         assert_eq!(shown.notes, notes);
-        assert_eq!(fact(&shown, "Approved by"), by);
+        assert_eq!(shown.fact("Approved by"), by);
     }
     Ok(())
 }
@@ -275,10 +282,10 @@ fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
         }
     };
     let main = into("main")?;
-    assert_eq!(fact(&main, "What it does"), Some("The site gets it."));
+    assert_eq!(main.fact("What it does"), Some("The site gets it."));
     let other = into("release")?;
     assert_eq!(
-        (fact(&other, "Goes into"), fact(&other, "What it does")),
+        (other.fact("Goes into"), other.fact("What it does")),
         (
             Some("release"),
             Some("We have no description of what this does. Ask before you press.")
@@ -298,7 +305,7 @@ fn a_merge_that_goes_into_another_branch_by_now_is_stopped() -> Outcome {
         "{why}"
     );
     let shown = desk.ready(&moved, &approval()?)?;
-    assert_eq!(fact(&shown, "Goes into"), Some("release"));
+    assert_eq!(shown.fact("Goes into"), Some("release"));
     Ok(())
 }
 
@@ -561,16 +568,13 @@ fn an_approval_that_merges_says_so() -> Outcome {
 fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let desk = Desk::open()?;
     let act = merge(MergeMethod::Squash, false)?;
-    assert_eq!(
-        fact(&desk.ready(&github(), &act)?, "It needs you for"),
-        None
-    );
+    assert_eq!(desk.ready(&github(), &act)?.fact("It needs you for"), None);
 
     let mut guarded = github();
     let workflow = ".github/workflows/ci.yml".to_owned();
     guarded.files.insert(URL.to_owned(), vec![workflow.clone()]);
     let shown = desk.ready(&guarded, &act)?;
-    let why = fact(&shown, "It needs you for").unwrap_or_default();
+    let why = shown.fact("It needs you for").unwrap_or_default();
     assert!(
         why.starts_with(&format!("It changes {workflow}")),
         "{shown:?}"
@@ -584,7 +588,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     };
     desk.write_to(&another, "manager", linked)?;
     let mut joint = joining(&[part])?;
-    assert_eq!(fact(&desk.ready(&joint, &act)?, "It needs you for"), None);
+    assert_eq!(desk.ready(&joint, &act)?.fact("It needs you for"), None);
     let asks = MergesWithoutOwner {
         on: false,
         decision: None,
@@ -594,7 +598,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let waits =
         format!("{part}, which it joins: {another} asks you about every pull request.");
     assert_eq!(
-        fact(&desk.ready(&joint, &act)?, "It needs you for"),
+        desk.ready(&joint, &act)?.fact("It needs you for"),
         Some(waits.as_str())
     );
 
@@ -603,7 +607,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let checks =
         "That decides which checks run or who has to review, and only you may allow it.";
     assert_eq!(
-        fact(&shown, "It needs you for"),
+        shown.fact("It needs you for"),
         Some(format!("It changes {workflow}. {checks} {waits}").as_str())
     );
     Ok(())
@@ -660,7 +664,7 @@ fn a_merge_names_those_whose_approve_counts() -> Outcome {
     let act = merge(MergeMethod::Squash, false)?;
     let by = |desk: &Desk| -> Outcome<Option<String>> {
         let shown = desk.ready(&github(), &act)?;
-        Ok(fact(&shown, "Approved by").map(str::to_owned))
+        Ok(shown.fact("Approved by").map(str::to_owned))
     };
     let approves = |desk: &Desk, key: &str, role: &str| {
         desk.write_as(key, approve(URL, role, &["developer"]))

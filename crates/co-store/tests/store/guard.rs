@@ -43,13 +43,19 @@ fn member_git(cwd: &Path, args: &[&str], repair: Option<&str>) -> Output {
     git.output().expect("git runs")
 }
 
-/// One write of co's, which lays the hook.
-fn written(store: &Store) {
-    store
-        .log("reminders", "reminder", |_| {
+/// A store that co writes to.
+trait WrittenOnce {
+    /// One write of co's, which lays the hook.
+    fn write_once(&self);
+}
+
+impl WrittenOnce for Store {
+    fn write_once(&self) {
+        self.log("reminders", "reminder", |_| {
             Ok::<_, StoreError>(vec!["{}".to_owned()])
         })
         .expect("co's write");
+    }
 }
 
 /// Breaks: refuse nothing in the hook, and the trial's commit lands; let it run for co's own git too, and co's next
@@ -58,7 +64,7 @@ fn written(store: &Store) {
 fn a_commit_beside_co_is_refused_and_co_writes_on() {
     let fixture = GitStore::open();
     let store = fixture.store();
-    written(&store);
+    store.write_once();
     let before = fixture.head();
     let refused = member_git(
         fixture.root(),
@@ -70,7 +76,7 @@ fn a_commit_beside_co_is_refused_and_co_writes_on() {
     assert!(said.contains("co task copy <folder>"), "{said}");
     assert!(said.contains("CO_STORE_REPAIR=<why>"), "{said}");
     assert_eq!(fixture.head(), before);
-    written(&store);
+    store.write_once();
     assert_ne!(fixture.head(), before, "co's own commit passes");
 }
 
@@ -78,7 +84,7 @@ fn a_commit_beside_co_is_refused_and_co_writes_on() {
 #[test]
 fn a_branch_moved_by_update_ref_is_refused() {
     let fixture = GitStore::open();
-    written(&fixture.store());
+    fixture.store().write_once();
     let head = fixture.head();
     let moved = member_git(
         fixture.root(),
@@ -99,7 +105,7 @@ fn a_branch_moved_by_update_ref_is_refused() {
 #[test]
 fn the_managers_repair_passes() {
     let fixture = GitStore::open();
-    written(&fixture.store());
+    fixture.store().write_once();
     let repair = Some("putting back the records of 04:09");
     let moved = member_git(
         fixture.root(),
@@ -121,7 +127,7 @@ fn someone_elses_hook_stays() {
     let hook = fixture.root().join(".git/hooks/reference-transaction");
     fs::create_dir_all(hook.parent().expect("the hooks")).expect("the hooks' folder");
     fs::write(&hook, "#!/bin/sh\nexit 0\n").expect("someone's hook");
-    written(&fixture.store());
+    fixture.store().write_once();
     assert_eq!(
         fs::read_to_string(&hook).expect("the hook"),
         "#!/bin/sh\nexit 0\n"
@@ -133,7 +139,7 @@ fn someone_elses_hook_stays() {
 fn the_hook_goes_where_the_repositorys_settings_send_git() {
     let fixture = GitStore::open();
     fixture.git(&["config", "core.hooksPath", ".git/elsewhere"]);
-    written(&fixture.store());
+    fixture.store().write_once();
     let refused = member_git(
         fixture.root(),
         &["commit", "-q", "--allow-empty", "-m", "trial"],
@@ -159,8 +165,8 @@ fn a_hooks_path_in_a_work_tree_gets_no_hook() {
     let main = clones.clone("main");
     git(&main, &["config", "core.hooksPath", "own-hooks"]);
     let store = clones.store(&main, Writers::Any);
-    written(&store);
-    written(&store);
+    store.write_once();
+    store.write_once();
     let tasks = main.join(".tasks");
     assert!(
         !tasks.join("own-hooks").exists(),
@@ -184,7 +190,7 @@ fn a_hooks_path_outside_the_repository_gets_no_hook() {
         &main,
         &["config", "core.hooksPath", &shared.display().to_string()],
     );
-    written(&clones.store(&main, Writers::Any));
+    clones.store(&main, Writers::Any).write_once();
     assert!(!shared.join("reference-transaction").exists());
 }
 
@@ -194,7 +200,7 @@ fn co_writes_in_no_copy_whose_git_file_names_the_store() {
     let clones = Clones::open();
     let main = clones.clone("main");
     let store = clones.store(&main, Writers::Any);
-    written(&store);
+    store.write_once();
     let head = git(&main, &["rev-parse", "refs/heads/tasks"]);
     let copy = clones.dir().join("copy");
     let copied = Command::new("cp")
@@ -224,7 +230,7 @@ fn co_writes_in_no_copy_whose_git_file_names_the_store() {
 fn packing_the_refs_passes() {
     let fixture = GitStore::open();
     let store = fixture.store();
-    written(&store);
+    store.write_once();
 
     let packed = member_git(fixture.root(), &["pack-refs", "--all"], None);
     let cleaned = member_git(fixture.root(), &["gc", "-q"], None);
@@ -257,7 +263,7 @@ fn packing_the_refs_passes() {
 fn deleting_the_packed_branch_is_refused() {
     let fixture = GitStore::open();
     let store = fixture.store();
-    written(&store);
+    store.write_once();
     let packed = member_git(fixture.root(), &["pack-refs", "--all"], None);
     assert!(
         packed.status.success(),

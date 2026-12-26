@@ -47,11 +47,9 @@ use crate::{
     },
     members::Staff,
     messages::{
-        HELD,
+        HoldWords as _,
         LIFTED,
         WatcherNotice,
-        held_but,
-        let_go,
         lets_go,
         record::Wake,
         room::Room,
@@ -124,7 +122,7 @@ impl HoldNotices {
         let text = roster
             .hold
             .as_ref()
-            .map_or_else(|| LIFTED.clone(), |hold| word(&hold.except));
+            .map_or_else(|| LIFTED.clone(), |hold| hold.except.held());
         let held = roster.hold.is_some();
         let unread = |e: &dyn fmt::Display| {
             Refusal::new(format!("the daemon cannot read its log: {e}"))
@@ -188,7 +186,7 @@ impl HoldNotices {
                     self.changed(&reach.directory, &hear, before, hold)?;
                 // Rows that go on beside the others are told by their names alone.
                 let text = match before.within(&hold.except) {
-                    true => let_go(&rows),
+                    true => rows.let_go(),
                     false => text,
                 };
                 post(changed.into_iter().collect(), CHANGED, text)?
@@ -253,16 +251,8 @@ impl Heard for Roster {
                     .take_while(holds)
                     .last()
             }
-            None => lists.find(|list| word(list) == last),
+            None => lists.find(|list| list.held() == last),
         }
-    }
-}
-
-/// The watcher's word of a hold that lets `except` go on.
-fn word(except: &Except) -> String {
-    match except.is_empty() {
-        true => HELD.clone(),
-        false => held_but(except),
     }
 }
 

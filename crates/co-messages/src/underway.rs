@@ -91,14 +91,21 @@ impl Step {
     /// How long it took; none for one that did not pass.
     fn took(&self) -> Option<Duration> {
         let passed = self.stands == StepStands::Ended(Conclusion::Success);
-        passed.then_some(between(self.started?, self.ended?))
+        passed.then_some(self.started?.until(self.ended?))
     }
 }
 
-/// How long it is from `from` to `to`; nothing where `to` is earlier.
-fn between(from: At, to: At) -> Duration {
-    let (from, to) = (Timestamp::from(from), Timestamp::from(to));
-    to.duration_since(from).try_into().unwrap_or_default()
+/// A moment that another follows.
+trait Before {
+    /// How long it is until `to`; nothing where `to` is earlier.
+    fn until(self, to: At) -> Duration;
+}
+
+impl Before for At {
+    fn until(self, to: At) -> Duration {
+        let (from, to) = (Timestamp::from(self), Timestamp::from(to));
+        to.duration_since(from).try_into().unwrap_or_default()
+    }
 }
 
 /// The time in which at least one of some steps went on: neither a queue nor a wait for a person is in it.
@@ -127,7 +134,7 @@ impl Worked {
                 break;
             };
             let new = reached.map_or(from, |reached| reached.max(from));
-            worked.took += between(new, to);
+            worked.took += new.until(to);
             reached = Some(reached.map_or(to, |reached| reached.max(to)));
         }
         worked

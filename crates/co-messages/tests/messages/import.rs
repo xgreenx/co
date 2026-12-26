@@ -75,8 +75,16 @@ fn sent(n: u32, sender: &str, to: &str, text: &str) -> Record {
     })
 }
 
-fn line(record: &Record) -> String {
-    record.line().expect("a line") + "\n"
+/// A record as a file holds it.
+trait InFile {
+    /// Its line with the end of it.
+    fn file_line(&self) -> String;
+}
+
+impl InFile for Record {
+    fn file_line(&self) -> String {
+        self.line().expect("a line") + "\n"
+    }
 }
 
 /// A daemon folder whose mailroom started from a history of two messages from the lead and the developer's read of
@@ -96,7 +104,7 @@ impl Daemon {
         });
         let log = [sent(1, LEAD, DEV, "one"), sent(2, LEAD, DEV, "two"), read]
             .iter()
-            .map(line)
+            .map(InFile::file_line)
             .collect::<String>();
         let folder = home.path().join("daemon");
         let history = History {
@@ -284,7 +292,7 @@ fn a_kind_only_a_start_or_an_earlier_co_wrote_is_not_appended() {
             history: String::new(),
         }),
         Record::Imported(Imported {
-            line: line(&sent(4, LEAD, DEV, "Python's")),
+            line: sent(4, LEAD, DEV, "Python's").file_line(),
             file: "events.jsonl".into(),
             offset: 0,
         }),
@@ -353,7 +361,7 @@ fn the_daemon_numbers_from_its_floor_and_refuses_an_id_below_it() {
     ));
     assert_eq!(room.read(Mailroom::next_id), next);
     drop(room);
-    daemon.import(&line(&sent(9, LEAD, DEV, "Python's")));
+    daemon.import(&sent(9, LEAD, DEV, "Python's").file_line());
     assert_eq!(daemon.room().read(Mailroom::next_id), next);
 }
 
@@ -375,7 +383,9 @@ fn the_daemon_numbers_past_a_history_id_in_its_range() {
         let home = tempfile::tempdir().expect("a home");
         let history = History {
             tasks: "9a8b7c".into(),
-            log: line(&sent(held, LEAD, DEV, "past the floor")).into_bytes(),
+            log: sent(held, LEAD, DEV, "past the floor")
+                .file_line()
+                .into_bytes(),
         };
         let room = Room::of(
             Mailroom::start(&home.path().join("daemon"), &history, at())

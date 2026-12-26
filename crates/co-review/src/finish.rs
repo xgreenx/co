@@ -50,7 +50,7 @@ use crate::{
     company::{
         Company,
         CompanyError,
-        not_one,
+        NotOne as _,
     },
     hindsight::{
         Met,
@@ -886,7 +886,7 @@ impl Company<'_> {
     ) -> Result<Row, Refusal> {
         <[Row; 1]>::try_from(plan.named(words))
             .map(|[row]| row)
-            .map_err(|found| not_one(task_id, words, &found))
+            .map_err(|found| task_id.not_one(words, &found))
     }
 
     /// The member who owns `row` of `task`, none where its owner cell names no member; refused where this

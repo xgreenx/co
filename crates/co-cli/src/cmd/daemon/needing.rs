@@ -15,7 +15,7 @@ use co_messages::{
     msg::question::Questioning,
     question::Asking,
 };
-use co_page::hidden_tasks;
+use co_page::HiddenTasks as _;
 use co_watch::{
     stillneeded::Owner,
     unnamed::StoreScreens,
@@ -31,7 +31,7 @@ pub struct Needing {
 
 impl Owner for Needing {
     fn hidden(&self) -> Result<BTreeSet<String>, Refusal> {
-        hidden_tasks(&self.staff, &*self.screens, &self.build)
+        self.staff.hidden_tasks(&*self.screens, &self.build)
     }
 
     fn ask(&self, question: Asking) -> Result<QuestionId, Refusal> {

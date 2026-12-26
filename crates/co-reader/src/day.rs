@@ -34,7 +34,7 @@ use serde::de::IgnoredAny;
 
 use crate::{
     keys::Key,
-    session::bare,
+    session::Bare as _,
 };
 
 /// What the session is asked, after the day's text.
@@ -290,7 +290,7 @@ impl DayReader {
             "json",
         ]);
         let command = Command::new(argv, DEADLINE)
-            .env(bare(&self.env).signed_in())
+            .env(self.env.bare().signed_in())
             .cwd(&self.folder)
             .input(format!("{}\n---\n\n{TASK}", day.text));
         let began = Instant::now();

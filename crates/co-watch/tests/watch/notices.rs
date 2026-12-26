@@ -1254,7 +1254,7 @@ fn merged() -> FakeGitHub {
             vec![review("bo", 7, ReviewState::ChangesRequested)],
         )]
         .into(),
-        activities: activity(None),
+        activities: None.activity(),
         files: (9..16)
             .map(|number| (pr(number), vec!["src/lib.rs".to_owned()]))
             .collect(),
@@ -1276,14 +1276,21 @@ fn open_at(head: &str) -> FakeGitHub {
     github
 }
 
-/// PR 9's activity, the App's PR, with the company's last push at `pushed`.
-fn activity(pushed: Option<At>) -> BTreeMap<String, Activity> {
-    let activity = Activity {
-        pushed,
-        notes: Vec::new(),
-        opener: app(),
-    };
-    [(URL.to_owned(), activity)].into()
+/// The activity of the request of the tests.
+trait ActivityOf {
+    /// PR 9's activity, the App's PR, with the company's last push at this moment.
+    fn activity(self) -> BTreeMap<String, Activity>;
+}
+
+impl ActivityOf for Option<At> {
+    fn activity(self) -> BTreeMap<String, Activity> {
+        let activity = Activity {
+            pushed: self,
+            notes: Vec::new(),
+            opener: app(),
+        };
+        [(URL.to_owned(), activity)].into()
+    }
 }
 
 /// A PR settled as `state`, by the owner, from [`HEAD`]; merged as [`MERGE`].
@@ -1521,9 +1528,32 @@ fn a_merge_is_told_to_the_member_who_linked_the_pr() {
     );
 }
 
-/// PR 12 of `task` linked by its architect.
-fn twelve_linked(folder: &TaskFolder, task: &Task) {
-    folder.link_as("local_architect", &task.id, &pr(12));
+/// What happened in a task before.
+trait Told {
+    /// PR 12 of `task` linked by its architect.
+    fn twelve_linked(&self, task: &Task);
+
+    /// `decision` of `member` on PR 9 at [`HEAD`], which needs a developer and the team lead.
+    fn decided(&self, task: &str, by: (&str, &str), decision: Decision);
+}
+
+impl Told for TaskFolder {
+    fn twelve_linked(&self, task: &Task) {
+        self.link_as("local_architect", &task.id, &pr(12));
+    }
+
+    fn decided(&self, task: &str, (member, role): (&str, &str), decision: Decision) {
+        let required = ["developer", "team-lead"]
+            .map(|role| vec![role.to_owned()])
+            .to_vec();
+        let verdict = Verdict {
+            required: required.into(),
+            sha: Some(commit_id(HEAD)),
+            ..verdict_of(role, decision)
+        };
+        self.append(task, &session(member), verdict.into(), None)
+            .expect("a verdict");
+    }
 }
 
 /// An open PR of the task's repo onto `base`.
@@ -1544,7 +1574,8 @@ fn a_merge_wakes_the_member_whose_pr_was_stacked_on_it() {
         ..onto("main")
     };
     for stacked in [onto(BRANCH), moved] {
-        let watched = Watched::with(heads([(pr(12), stacked)]), false, twelve_linked);
+        let watched =
+            Watched::with(heads([(pr(12), stacked)]), false, TaskFolder::twelve_linked);
 
         watched.event(Kind::PullRequest, Some(9));
 
@@ -1587,7 +1618,7 @@ fn each_review_since_the_companys_last_answer_is_told_once() {
         ];
         let watched = Watched::of(FakeGitHub {
             posted: [(URL.to_owned(), reviews)].into(),
-            activities: activity(pushed),
+            activities: pushed.activity(),
             ..merged()
         });
         watched.event(Kind::PullRequestReview, Some(9));
@@ -1617,7 +1648,7 @@ fn each_review_since_the_companys_last_answer_is_told_once() {
 #[test]
 fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
     let waited = |folder: &TaskFolder, task: &Task| {
-        twelve_linked(folder, task);
+        folder.twelve_linked(task);
         folder.link_as("local_peer", &task.id, &pr(13));
     };
     let github = FakeGitHub {
@@ -1649,7 +1680,7 @@ fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
 #[test]
 fn a_merge_told_and_recorded_is_told_at_no_later_event() {
     let two = |folder: &TaskFolder, task: &Task| {
-        twelve_linked(folder, task);
+        folder.twelve_linked(task);
         folder.link_as("local_architect", &task.id, &pr(13));
     };
     let both = heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))]);
@@ -1718,7 +1749,7 @@ fn a_merge_wakes_nobody_whose_pr_did_not_wait_on_it() {
             settled: [(URL.to_owned(), nine)].into(),
             ..heads([(pr(12), twelve)])
         };
-        let watched = Watched::with(github, false, twelve_linked);
+        let watched = Watched::with(github, false, TaskFolder::twelve_linked);
 
         watched.event(Kind::PullRequest, Some(9));
         watched.event(Kind::PullRequestReview, Some(9));
@@ -1731,7 +1762,11 @@ fn a_merge_wakes_nobody_whose_pr_did_not_wait_on_it() {
 /// Break: take the failed read for no PR waiting, and the architect never hears that PR 12 can go on.
 #[test]
 fn a_merge_whose_waiting_prs_were_not_read_frees_them_at_the_next_event() {
-    let watched = Watched::with(heads([(pr(12), onto(BRANCH))]), false, twelve_linked);
+    let watched = Watched::with(
+        heads([(pr(12), onto(BRANCH))]),
+        false,
+        TaskFolder::twelve_linked,
+    );
     watched.fail_next(Batch::Heads);
     watched.event(Kind::PullRequest, Some(9));
 
@@ -1915,7 +1950,7 @@ fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
         watched.event(Kind::PullRequestReview, Some(9));
 
         if draft {
-            assert_eq!(watched.next(), is_draft(&watched));
+            assert_eq!(watched.next(), watched.draft_passed());
         }
         assert_eq!(watched.next(), watched.reviewed());
     }
@@ -2678,17 +2713,24 @@ fn opened_at(at: &str) -> IssueText {
     }
 }
 
-/// Whether `heard` tells a team lead to staff the watched issue `number`.
-fn staffs(heard: &Heard, number: u64) -> bool {
-    let (to, text, wake) = heard;
-    let first = format!(
-        "A bug-report issue was opened in {REPO}: https://github.com/{REPO}/issues/"
-    );
-    let handled = text.ends_with(&issue_watch().brief);
-    to == "team-lead"
-        && handled
-        && *wake == Wake::Now
-        && text.lines().next() == Some(&format!("{first}{number}"))
+/// Whether a notice calls for a member.
+trait CallsForStaff {
+    /// Whether it tells a team lead to staff the watched issue `number`.
+    fn staffs(&self, number: u64) -> bool;
+}
+
+impl CallsForStaff for Heard {
+    fn staffs(&self, number: u64) -> bool {
+        let (to, text, wake) = self;
+        let first = format!(
+            "A bug-report issue was opened in {REPO}: https://github.com/{REPO}/issues/"
+        );
+        let handled = text.ends_with(&issue_watch().brief);
+        to == "team-lead"
+            && handled
+            && *wake == Wake::Now
+            && text.lines().next() == Some(&format!("{first}{number}"))
+    }
 }
 
 /// Break: drop the start's read, and neither issue is told; key what was told in memory, and the next start tells both
@@ -2696,11 +2738,11 @@ fn staffs(heard: &Heard, number: u64) -> bool {
 #[test]
 fn issues_opened_while_no_daemon_ran_are_told_at_the_next_start_once_oldest_first() {
     let watched = Watched::of(reported([70, 60]));
-    assert!(staffs(&watched.next(), 60));
-    assert!(staffs(&watched.next(), 70));
+    assert!(watched.next().staffs(60));
+    assert!(watched.next().staffs(70));
 
     let again = watched.under(reported([70, 60, 6]));
-    assert!(staffs(&again.next(), 6));
+    assert!(again.next().staffs(6));
     again.event(Kind::PullRequestReview, Some(9));
     assert_eq!(again.next(), watched.reviewed());
 }
@@ -2712,7 +2754,7 @@ fn past_six_issues_an_hour_one_line_says_how_many_more_are_open_and_they_wait_fo
  {
     let watched = Watched::of(reported([9, 8, 7, 6, 5, 4, 3, 2, 1]));
     for number in 1..=AN_HOUR as u64 {
-        assert!(staffs(&watched.next(), number), "{number}");
+        assert!(watched.next().staffs(number), "{number}");
     }
     let (to, text, _) = watched.next();
     assert_eq!(to, "team-lead");
@@ -2728,7 +2770,7 @@ fn past_six_issues_an_hour_one_line_says_how_many_more_are_open_and_they_wait_fo
     watched.ground.clock.pass(SignedDuration::from_hours(1));
     watched.event(Kind::CheckSuite, Some(9));
     for number in 7..=9 {
-        assert!(staffs(&watched.next(), number), "{number}");
+        assert!(watched.next().staffs(number), "{number}");
     }
 }
 
@@ -2743,7 +2785,7 @@ fn an_issues_event_tells_it_once_and_a_refused_message_goes_out_at_the_next_even
     watched.refusing.store(1, Ordering::SeqCst);
     watched.event(Kind::Issues, Some(60));
     watched.event(Kind::PullRequestReview, Some(9));
-    assert!(staffs(&watched.next(), 60));
+    assert!(watched.next().staffs(60));
     watched.event(Kind::Issues, Some(60));
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
@@ -2812,7 +2854,7 @@ fn a_new_issue_waits_for_its_first_comment() {
     watched.ground.github.say(&url, comment(&OWNER_LOGIN, 1));
     watched.event(Kind::IssueComment, Some(60));
 
-    assert!(staffs(&watched.next(), 60));
+    assert!(watched.next().staffs(60));
 }
 
 /// Break: take the start's finds without asking the tasks, and PR 9, which its task links, is told as well.
@@ -2960,7 +3002,7 @@ fn the_newest_review_is_told_once_with_no_word_of_its_text() {
             ],
         )]
         .into(),
-        activities: activity(Some(AT.parse().expect("a moment"))),
+        activities: (Some(AT.parse().expect("a moment"))).activity(),
         ..merged()
     };
     let watched = Watched::of(github);
@@ -3487,7 +3529,7 @@ fn a_comment_the_company_answered_is_not_told_again_after_a_restart() {
         },
         FakeGitHub {
             conversations: conversation(vec![comment("bo", 1)]),
-            activities: activity(Some(pushed)),
+            activities: Some(pushed).activity(),
             ..merged()
         },
     ];
@@ -3668,36 +3710,29 @@ fn passed_ci(draft: bool) -> FakeGitHub {
     }
 }
 
-/// `decision` of `member` on PR 9 at [`HEAD`], which needs a developer and the team lead.
-fn decided(
-    folder: &TaskFolder,
-    task: &str,
-    (member, role): (&str, &str),
-    decision: Decision,
-) {
-    let required = ["developer", "team-lead"]
-        .map(|role| vec![role.to_owned()])
-        .to_vec();
-    let verdict = Verdict {
-        required: required.into(),
-        sha: Some(commit_id(HEAD)),
-        ..verdict_of(role, decision)
-    };
-    folder
-        .append(task, &session(member), verdict.into(), None)
-        .expect("a verdict");
-}
-
 const PEER: (&str, &str) = ("local_peer", "developer");
 const LEAD: (&str, &str) = ("local_team-lead", "team-lead");
 
-/// The notice that CI passed on the draft PR 9 at [`HEAD`].
-fn is_draft(watched: &Watched) -> Heard {
-    let text = format!(
-        "{}: {URL}: CI passed at 0123456. It is a draft: `gh pr ready {URL}` when it is done.",
-        watched.task
-    );
-    ("local_developer".to_owned(), text, Wake::Ride)
+impl Watched {
+    /// The notice that CI passed on the draft PR 9 at [`HEAD`].
+    fn draft_passed(&self) -> Heard {
+        let text = format!(
+            "{}: {URL}: CI passed at 0123456. It is a draft: `gh pr ready {URL}` when it is done.",
+            self.task
+        );
+        ("local_developer".to_owned(), text, Wake::Ride)
+    }
+
+    /// The notice that every review of PR 9 is in at [`HEAD`].
+    fn completed(&self) -> Heard {
+        let text = format!(
+            "{}: {URL} at 0123456: Every review is in. Left: `{} msg send dry-team-lead --merge {URL} --sha {} --body-file -`.",
+            self.task,
+            self.ground.home.co().display(),
+            commit_id(HEAD)
+        );
+        ("local_developer".to_owned(), text, Wake::Now)
+    }
 }
 
 /// Breaks: tell the author what others do next, a review; take a draft for a request whose reviews are in; count a
@@ -3718,7 +3753,7 @@ fn passed_ci_is_told_to_an_author_with_something_to_do() {
     for (draft, verdicts, told) in cases {
         let watched = Watched::with(passed_ci(draft), false, |folder, task| {
             for (by, decision) in verdicts {
-                decided(folder, &task.id, by, decision);
+                folder.decided(&task.id, by, decision);
             }
         });
 
@@ -3726,8 +3761,8 @@ fn passed_ci_is_told_to_an_author_with_something_to_do() {
         watched.event(Kind::PullRequestReview, Some(9));
 
         match told {
-            Some(true) => assert_eq!(watched.next(), is_draft(&watched)),
-            Some(false) => assert_eq!(watched.next(), complete(&watched)),
+            Some(true) => assert_eq!(watched.next(), watched.draft_passed()),
+            Some(false) => assert_eq!(watched.next(), watched.completed()),
             None => {}
         }
         assert_eq!(watched.next(), watched.reviewed());
@@ -3759,7 +3794,7 @@ fn passed_ci_of_a_head_without_a_workflow_is_told_with_no_further_event() {
         };
         let watched = Watched::with(github, false, |folder, task| {
             for by in [PEER, LEAD] {
-                decided(folder, &task.id, by, Decision::Approve);
+                folder.decided(&task.id, by, Decision::Approve);
             }
         });
         watched.event(Kind::CheckSuite, Some(9));
@@ -3777,7 +3812,7 @@ fn passed_ci_of_a_head_without_a_workflow_is_told_with_no_further_event() {
             watched.ground.clock.pass(SignedDuration::from_secs(1));
             watched.next()
         };
-        assert_eq!(told, complete(&watched));
+        assert_eq!(told, watched.completed());
     }
 }
 
@@ -3790,29 +3825,20 @@ fn turning(first: Ci, then: Ci) -> FakeGitHub {
     }
 }
 
-/// The notice that every review of PR 9 is in at [`HEAD`].
-fn complete(watched: &Watched) -> Heard {
-    let text = format!(
-        "{}: {URL} at 0123456: Every review is in. Left: `{} msg send dry-team-lead --merge {URL} --sha {} --body-file -`.",
-        watched.task,
-        watched.ground.home.co().display(),
-        commit_id(HEAD)
-    );
-    ("local_developer".to_owned(), text, Wake::Now)
-}
-
 /// Breaks: say nothing at an approve, and the author waits though the checks passed before; let the last approve ride;
 /// tell each approve anew; or judge the merge of a request that still lacks a review.
 #[test]
 fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in() {
     let watched = Watched::with(passed_ci(false), false, |folder, task| {
-        decided(folder, &task.id, PEER, Decision::Approve);
+        folder.decided(&task.id, PEER, Decision::Approve);
     });
     watched.event(Kind::CheckSuite, Some(9));
     watched.approve();
-    decided(&watched.folder, &watched.task, LEAD, Decision::Approve);
+    watched
+        .folder
+        .decided(&watched.task, LEAD, Decision::Approve);
     watched.approve();
-    assert_eq!(watched.next(), complete(&watched));
+    assert_eq!(watched.next(), watched.completed());
     assert_eq!(watched.complete.try_iter().collect::<Vec<_>>(), [pull(URL)]);
 
     watched.approve();
@@ -3828,7 +3854,7 @@ fn the_last_review_before_ci_ends_waits_for_it_and_gives_one_line() {
     let github = turning(ci(RollupState::Pending, &[]), ci(RollupState::Success, &[]));
     let watched = Watched::with(github, false, |folder, task| {
         for by in [PEER, LEAD] {
-            decided(folder, &task.id, by, Decision::Approve);
+            folder.decided(&task.id, by, Decision::Approve);
         }
     });
     watched.approve();
@@ -3840,7 +3866,7 @@ fn the_last_review_before_ci_ends_waits_for_it_and_gives_one_line() {
         "the approve was read, and told nobody"
     );
     watched.event(Kind::CheckSuite, Some(9));
-    assert_eq!(watched.next(), complete(&watched));
+    assert_eq!(watched.next(), watched.completed());
 
     watched.approve();
     watched.event(Kind::PullRequestReview, Some(9));
@@ -3866,11 +3892,11 @@ fn the_last_review_is_told_while_a_check_that_no_rule_requires_runs_and_once_it_
         };
         let watched = Watched::with(github, false, |folder, task| {
             for by in [PEER, LEAD] {
-                decided(folder, &task.id, by, Decision::Approve);
+                folder.decided(&task.id, by, Decision::Approve);
             }
         });
         watched.approve();
-        assert_eq!(watched.next(), complete(&watched));
+        assert_eq!(watched.next(), watched.completed());
     }
 }
 
@@ -3894,13 +3920,13 @@ fn the_last_review_is_told_at_a_head_that_runs_no_check_and_at_no_red_or_unteste
         };
         let watched = Watched::with(github, false, |folder, task| {
             for by in [PEER, LEAD] {
-                decided(folder, &task.id, by, Decision::Approve);
+                folder.decided(&task.id, by, Decision::Approve);
             }
         });
         watched.approve();
         watched.event(Kind::PullRequestReview, Some(9));
         if told {
-            assert_eq!(watched.next(), complete(&watched));
+            assert_eq!(watched.next(), watched.completed());
         }
         assert_eq!(watched.next(), watched.reviewed());
     }
@@ -3919,11 +3945,11 @@ fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
         };
         let watched = Watched::with(turning(draft, passed), true, |folder, task| {
             for by in [PEER, LEAD] {
-                decided(folder, &task.id, by, Decision::Approve);
+                folder.decided(&task.id, by, Decision::Approve);
             }
         });
         watched.event(Kind::CheckSuite, Some(9));
-        assert_eq!(watched.next(), is_draft(&watched));
+        assert_eq!(watched.next(), watched.draft_passed());
 
         assert_eq!(
             watched.ask(&changed(9, PrChange::Ready, HEAD)),
@@ -3932,11 +3958,11 @@ fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
         (0..4).for_each(|_| watched.release());
         if runs_again {
             watched.event(Kind::CheckSuite, Some(9));
-            assert_eq!(watched.next(), complete(&watched));
+            assert_eq!(watched.next(), watched.completed());
         }
         watched.a_minute_on(3);
         if !runs_again {
-            assert_eq!(watched.next(), complete(&watched));
+            assert_eq!(watched.next(), watched.completed());
         }
         watched.event(Kind::PullRequestReview, Some(9));
         assert_eq!(
@@ -3951,15 +3977,15 @@ fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
 #[test]
 fn what_is_left_is_told_at_the_next_event_after_a_read_of_it_failed() {
     let watched = Watched::with(passed_ci(false), false, |folder, task| {
-        decided(folder, &task.id, PEER, Decision::Approve);
+        folder.decided(&task.id, PEER, Decision::Approve);
         // Read for the merge line alone: an author is no reviewer that the head left behind.
         folder.approve(&task.id, "local_developer", BEFORE);
-        decided(folder, &task.id, LEAD, Decision::Approve);
+        folder.decided(&task.id, LEAD, Decision::Approve);
     });
     watched.fail_next(Batch::Tips);
     watched.event(Kind::CheckSuite, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
-    assert_eq!(watched.next(), complete(&watched));
+    assert_eq!(watched.next(), watched.completed());
     assert_eq!(watched.next(), watched.reviewed());
 }
 
@@ -3968,11 +3994,11 @@ fn what_is_left_is_told_at_the_next_event_after_a_read_of_it_failed() {
 fn the_next_daemon_tells_nothing_again() {
     let watched = Watched::with(passed_ci(false), false, |folder, task| {
         for by in [PEER, LEAD] {
-            decided(folder, &task.id, by, Decision::Approve);
+            folder.decided(&task.id, by, Decision::Approve);
         }
     });
     watched.event(Kind::CheckSuite, Some(9));
-    assert_eq!(watched.next(), complete(&watched));
+    assert_eq!(watched.next(), watched.completed());
 
     let again = watched.again();
     again.event(Kind::CheckSuite, Some(9));
@@ -4771,34 +4797,46 @@ impl OwnersList for Room {
     }
 }
 
-/// The room in `folder` after `event`, then PR 9's review, reached a worker that reads `github`, with `items` on the
-/// owner's list.
-fn after(
-    folder: &TempDir,
-    items: &[Record],
-    event: Option<(Kind, u64)>,
-    github: FakeGitHub,
-) -> Arc<Room> {
-    let room = folder.room(items);
-    let settles = Arc::new(RoomNotices {
-        room: Arc::clone(&room),
-        clock: Arc::new(Stopped),
-    });
-    let watched = Watched::settling(github, false, |_, _| {}, settles);
-    if let Some((kind, number)) = event {
-        // An approval has a run go on, and only a run's own events may.
-        let going = kind == Kind::WorkflowRun;
-        assert_eq!(
-            watched.ask(&event_as(kind, Some(number), going)),
-            Reply::Answer(())
-        );
+/// The room once an event was heard.
+trait RoomAfter {
+    /// The room in this folder after `event`, then PR 9's review, reached a worker that reads `github`, with `items` on the
+    /// owner's list.
+    fn room_after(
+        &self,
+        items: &[Record],
+        event: Option<(Kind, u64)>,
+        github: FakeGitHub,
+    ) -> Arc<Room>;
+}
+
+impl RoomAfter for TempDir {
+    fn room_after(
+        &self,
+        items: &[Record],
+        event: Option<(Kind, u64)>,
+        github: FakeGitHub,
+    ) -> Arc<Room> {
+        let room = self.room(items);
+        let settles = Arc::new(RoomNotices {
+            room: Arc::clone(&room),
+            clock: Arc::new(Stopped),
+        });
+        let watched = Watched::settling(github, false, |_, _| {}, settles);
+        if let Some((kind, number)) = event {
+            // An approval has a run go on, and only a run's own events may.
+            let going = kind == Kind::WorkflowRun;
+            assert_eq!(
+                watched.ask(&event_as(kind, Some(number), going)),
+                Reply::Answer(())
+            );
+        }
+        // One worker takes news in order, and no start tells a review: PR 9's told means the start's reads and the event
+        // before are done.
+        watched.event(Kind::PullRequestReview, Some(9));
+        let reviewed = watched.reviewed();
+        while watched.next() != reviewed {}
+        room
     }
-    // One worker takes news in order, and no start tells a review: PR 9's told means the start's reads and the event
-    // before are done.
-    watched.event(Kind::PullRequestReview, Some(9));
-    let reviewed = watched.reviewed();
-    while watched.next() != reviewed {}
-    room
 }
 
 /// [`twelve_settled`]'s GitHub, PR 12 with `reviews`.
@@ -4896,7 +4934,7 @@ fn an_approved_run_leaves_the_list_at_the_next_webhook_or_start_and_its_end_wake
     ] {
         let folder = tempfile::tempdir().expect("a folder");
         let event = event.then_some((Kind::WorkflowRun, 9));
-        let room = after(&folder, &[release_item()], event, releasing(first, then));
+        let room = folder.room_after(&[release_item()], event, releasing(first, then));
         assert_eq!(room.listed().is_empty(), !told.is_empty());
         assert_eq!(room.told("local_manager"), told);
     }
@@ -4917,8 +4955,7 @@ fn a_merge_or_a_close_takes_its_items_off_and_tells_each_manager_once_what_ended
         (PrState::Closed, "was closed unmerged".to_owned()),
     ] {
         let folder = tempfile::tempdir().expect("a folder");
-        let room = after(
-            &folder,
+        let room = folder.room_after(
             &items,
             Some((Kind::PullRequest, 12)),
             twelve_settled(state),
@@ -4952,8 +4989,7 @@ fn only_the_owners_approval_since_the_item_was_added_takes_it_off() {
         (dismissed, vec![1]),
     ] {
         let folder = tempfile::tempdir().expect("a folder");
-        let room = after(
-            &folder,
+        let room = folder.room_after(
             &[item(1, "local_manager", &pr(12))],
             Some((Kind::PullRequestReview, 12)),
             twelve_reviewed(PrState::Open, vec![posted.clone()]),
@@ -4980,12 +5016,11 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
         twelve_reviewed(PrState::Open, approval),
     ] {
         let folder = tempfile::tempdir().expect("a folder");
-        let room = after(&folder, &items, None, github.answering_at_start());
+        let room = folder.room_after(&items, None, github.answering_at_start());
         assert_eq!(room.listed(), Vec::<u32>::new());
     }
     let folder = tempfile::tempdir().expect("a folder");
-    let room = after(
-        &folder,
+    let room = folder.room_after(
         &items,
         None,
         twelve_settled(PrState::Merged).silent_at_start(),
@@ -4997,8 +5032,7 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
     );
 
     let folder = tempfile::tempdir().expect("a folder");
-    let room = after(
-        &folder,
+    let room = folder.room_after(
         &items,
         None,
         twelve_settled(PrState::Open).answering_at_start(),

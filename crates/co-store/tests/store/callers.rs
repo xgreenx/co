@@ -100,25 +100,37 @@ fn running(running: i32) -> Arc<Launchd> {
     })
 }
 
-/// `ruby-1`'s launcher folder holding `record`, a Claude Code records folder with no record, and `launchd`.
-fn callers(
-    record: &LauncherRecord,
-    launchd: Arc<dyn CommandRunner + Send + Sync>,
-) -> (TempDir, Callers) {
-    let dir = TempDir::new().expect("a temp dir");
-    let member = dir.path().join("co-harness").join("ruby-1");
-    fs::create_dir_all(&member).expect("the launcher folder is made");
-    let body = serde_json::to_vec(record).expect("the record serializes");
-    fs::write(member.join(LauncherRecord::FILE), body).expect("the record is written");
-    fs::create_dir_all(dir.path().join("sessions")).expect("the records folder is made");
-    let callers = Callers {
-        records: SessionRecords(dir.path().join("sessions")),
-        launchers: LauncherRoots {
-            folder: dir.path().join("co-harness"),
-            launchd,
-        },
-    };
-    (dir, callers)
+/// A record that a launcher left.
+trait Launched {
+    /// `ruby-1`'s launcher folder holding it, a Claude Code records folder with no record, and `launchd`.
+    fn callers(
+        &self,
+        launchd: Arc<dyn CommandRunner + Send + Sync>,
+    ) -> (TempDir, Callers);
+}
+
+impl Launched for LauncherRecord {
+    fn callers(
+        &self,
+        launchd: Arc<dyn CommandRunner + Send + Sync>,
+    ) -> (TempDir, Callers) {
+        let dir = TempDir::new().expect("a temp dir");
+        let member = dir.path().join("co-harness").join("ruby-1");
+        fs::create_dir_all(&member).expect("the launcher folder is made");
+        let body = serde_json::to_vec(self).expect("the record serializes");
+        fs::write(member.join(LauncherRecord::FILE), body)
+            .expect("the record is written");
+        fs::create_dir_all(dir.path().join("sessions"))
+            .expect("the records folder is made");
+        let callers = Callers {
+            records: SessionRecords(dir.path().join("sessions")),
+            launchers: LauncherRoots {
+                folder: dir.path().join("co-harness"),
+                launchd,
+            },
+        };
+        (dir, callers)
+    }
 }
 
 /// A record that names the launcher as started at `since`.
@@ -134,7 +146,7 @@ fn recorded(since: i64) -> LauncherRecord {
 #[test]
 fn a_process_under_a_recorded_launcher_is_its_members() {
     let launchd = running(LAUNCHER);
-    let (_dir, callers) = callers(&recorded(STARTED), launchd.clone());
+    let (_dir, callers) = recorded(STARTED).callers(launchd.clone());
     assert_eq!(
         callers.session(&chain()),
         Some(("local_ruby-1".to_owned(), None))
@@ -152,7 +164,7 @@ fn a_process_under_a_recorded_launcher_is_its_members() {
 #[test]
 fn a_launcher_pid_with_another_start_time_names_no_member() {
     let launchd = running(LAUNCHER);
-    let (_dir, callers) = callers(&recorded(STARTED - 90_000), launchd.clone());
+    let (_dir, callers) = recorded(STARTED - 90_000).callers(launchd.clone());
     assert_eq!(callers.session(&chain()), None);
     assert!(
         launchd
@@ -168,7 +180,7 @@ fn a_launcher_pid_with_another_start_time_names_no_member() {
 /// no member. Break: drop the launchd check, and a record written by hand names ruby-1.
 #[test]
 fn a_recorded_ancestor_launchd_does_not_run_names_no_member() {
-    let (_dir, callers) = callers(&recorded(STARTED), running(LAUNCHER + 1));
+    let (_dir, callers) = recorded(STARTED).callers(running(LAUNCHER + 1));
     assert_eq!(callers.session(&chain()), None);
 }
 
@@ -176,14 +188,14 @@ fn a_recorded_ancestor_launchd_does_not_run_names_no_member() {
 /// record alone names ruby-1.
 #[test]
 fn a_launchd_that_does_not_answer_names_no_member() {
-    let (_dir, callers) = callers(&recorded(STARTED), Arc::new(Unanswering));
+    let (_dir, callers) = recorded(STARTED).callers(Arc::new(Unanswering));
     assert_eq!(callers.session(&chain()), None);
 }
 
 /// A process with no launcher folder above it names no member, and a launcher folder with no record names none.
 #[test]
 fn a_process_under_no_recorded_launcher_names_no_member() {
-    let (dir, callers) = callers(&LauncherRecord::default(), running(LAUNCHER));
+    let (dir, callers) = LauncherRecord::default().callers(running(LAUNCHER));
     assert_eq!(callers.session(&chain()), None);
     fs::remove_file(
         dir.path()

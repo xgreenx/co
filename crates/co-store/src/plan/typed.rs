@@ -198,22 +198,26 @@ impl fmt::Display for Untyped {
     }
 }
 
-/// The take a row's owner cell holds: who took it, and the cell before.
-fn take(row: &Row) -> Option<(&str, &str)> {
-    match row.cell()? {
-        OwnerCell::Took { by, was } => Some((by, was)),
-        OwnerCell::Free(_) | OwnerCell::Wish(_) | OwnerCell::Only(_) => None,
+impl Row {
+    /// The take its owner cell holds: who took it, and the cell before.
+    fn take(&self) -> Option<(&str, &str)> {
+        match self.cell()? {
+            OwnerCell::Took { by, was } => Some((by, was)),
+            OwnerCell::Free(_) | OwnerCell::Wish(_) | OwnerCell::Only(_) => None,
+        }
     }
 }
 
-/// Whether `table` has the column that holds what its rows wait for.
-fn waits(table: Option<&Table>) -> bool {
-    has(table, NEEDS)
-}
+impl Table {
+    /// Whether it has the column that holds what its rows wait for.
+    fn waits(&self) -> bool {
+        self.has(NEEDS)
+    }
 
-/// Whether `table` has a column of that heading.
-fn has(table: Option<&Table>, heading: &str) -> bool {
-    table.is_some_and(|table| table.header.iter().any(|name| name == heading))
+    /// Whether it has a column of that heading.
+    fn has(&self, heading: &str) -> bool {
+        self.header.iter().any(|name| name == heading)
+    }
 }
 
 impl Plan {
@@ -246,12 +250,15 @@ impl Plan {
             let table = self.table_of(row);
             // A finished row may go to a table of finished rows, which needs no order.
             let open = RowState::ended(row).is_none();
-            let had =
-                |heading: &str| old.is_some_and(|old| has(before.table_of(old), heading));
+            let had = |heading: &str| {
+                old.and_then(|old| before.table_of(old))
+                    .is_some_and(|table| table.has(heading))
+            };
+            let has = |heading: &str| table.is_some_and(|table| table.has(heading));
             let lost = [NEEDS, POINTS, WHAT]
                 .into_iter()
-                .filter(|heading| had(heading) && !has(table, heading));
-            let stateless = (!has(table, STATE)).then_some(Untyped::Stateless);
+                .filter(|heading| had(heading) && !has(heading));
+            let stateless = (!has(STATE)).then_some(Untyped::Stateless);
             for why in lost.map(Untyped::Lost).chain(stateless).filter(|_| open) {
                 let named = (table.map(ToString::to_string).unwrap_or_default(), why);
                 if !tables.contains(&named) {
@@ -280,15 +287,15 @@ impl Plan {
             let ended = old.filter(|old| RowState::ended(old).is_some());
             let taken = match ended {
                 Some(old) => {
-                    take(row).is_some()
-                        && (take(row) != take(old) || lines.contains(old.line.as_str()))
+                    row.take().is_some()
+                        && (row.take() != old.take() || lines.contains(old.line.as_str()))
                 }
-                None => take(row) != old.and_then(take),
+                None => row.take() != old.and_then(Row::take),
             };
             if taken {
                 let cell = match old.filter(|_| ended.is_none()) {
                     Some(old) => old.owner.as_str(),
-                    None => take(row).map_or("", |(_, was)| was),
+                    None => row.take().map_or("", |(_, was)| was),
                 };
                 why.push(Untyped::Took);
                 line = mend(line, "owner", cell);
@@ -300,7 +307,7 @@ impl Plan {
                 }
                 // A table without `after` has no place for a wait, so its states stay as its lead writes them.
                 if let Some(state) = row.state.as_deref().map(str::trim)
-                    && waits(table)
+                    && table.is_some_and(Table::waits)
                     && !state.eq_ignore_ascii_case(OPEN)
                     && !HELD.is_match(state)
                     && old.and_then(|old| old.state.as_deref()).map(str::trim)
@@ -322,7 +329,7 @@ impl Plan {
                 let state =
                     |row: &Row| row.state.as_deref().map(str::trim).map(str::to_owned);
                 if let Some(hold) = row.on_hold().filter(|state| HELD.is_match(state))
-                    && waits(table)
+                    && table.is_some_and(Table::waits)
                     && row.held_for().is_empty()
                     && old.and_then(state) != state(row)
                 {
@@ -342,7 +349,9 @@ impl Plan {
                 let old = old.filter(|_| ended.is_none());
                 let points = match self.cell(row, POINTS).filter(|cell| !cell.is_empty())
                 {
-                    None if !waits(table) || old.is_some_and(|old| old.says_as(row)) => {
+                    None if !table.is_some_and(Table::waits)
+                        || old.is_some_and(|old| old.says_as(row)) =>
+                    {
                         None
                     }
                     None => Some(Untyped::Unpointed),
@@ -358,7 +367,7 @@ impl Plan {
                     why.push(points);
                     line = None;
                 }
-                if old.is_none() && has(table, WHAT) && row.plain.is_none() {
+                if old.is_none() && has(WHAT) && row.plain.is_none() {
                     why.push(Untyped::Unplain);
                     line = None;
                 }
@@ -422,7 +431,7 @@ impl Plan {
         }
         for old in &was {
             let gone = !olds.iter().flatten().any(|kept| ptr::eq(*kept, old));
-            if gone && take(old).is_some() && RowState::ended(old).is_none() {
+            if gone && old.take().is_some() && RowState::ended(old).is_none() {
                 found.push(Typed {
                     id: old.id().to_owned(),
                     why: vec![Untyped::Left],
@@ -447,7 +456,7 @@ impl Plan {
         let olds = Plan::olds(&was, &rows);
         let new = rows.iter().zip(olds).filter(|(row, old)| {
             row.unfinished()
-                && waits(self.table_of(row))
+                && self.table_of(row).is_some_and(Table::waits)
                 && old.is_none_or(|old| RowState::ended(old).is_some())
         });
         new.map(|(row, _)| row.clone()).collect()
@@ -490,7 +499,7 @@ impl Plan {
     /// Its open rows in a table without the column `after`: they wait for nothing that `co` reads.
     pub fn unordered(&self) -> Vec<Row> {
         let mut rows = self.unfinished();
-        rows.retain(|row| !waits(self.table_of(row)));
+        rows.retain(|row| !self.table_of(row).is_some_and(Table::waits));
         rows
     }
 

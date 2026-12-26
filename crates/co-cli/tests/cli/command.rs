@@ -84,7 +84,7 @@ use co_messages::{
         ShowRoute,
     },
     messages::{
-        held_but,
+        HoldWords as _,
         record::{
             MergeLine,
             Wake,
@@ -640,7 +640,7 @@ fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
                 .expect("the staff");
         }
         let said = format!("{told} from {sender:?} for {row}, {stands:?}");
-        let mut word = message(id, &held_but(&only(told)));
+        let mut word = message(id, &only(told).held_but());
         word.envelope.sender = sender;
         let word = Received {
             at,
@@ -787,7 +787,7 @@ fn a_message_stops_a_step_that_it_may_be_about() {
         .expect("a pull request");
     let about = About::requests([&pr]).rows([&"Oven. bake".to_owned()]);
     let stops = |text: &str| about.stopped_by(&message(id, text));
-    let hold = held_but(&Except::from(BTreeSet::from(["T-0001/Door".to_owned()])));
+    let hold = Except::from(BTreeSet::from(["T-0001/Door".to_owned()])).held_but();
     for text in [
         "https://github.com/acme/oven/pull/12 has a finding, and https://github.com/acme/oven/pull/13 none",
         "https://github.com/acme/oven/pull/13 goes in before #12",
