@@ -1006,7 +1006,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg read M-0001",
                 "msg wait",
                 "msg ring",
-                "wait list --follow",
                 "wait show 1",
                 "word show W-0001",
                 "callers of",
@@ -1248,7 +1247,6 @@ fn a_command_that_waits_is_not_timed() {
         "webhook",
         "msg wait",
         "msg ring",
-        "wait list --follow",
         "slack --door slack.sock",
     ] {
         assert!(waits(line), "{line}");

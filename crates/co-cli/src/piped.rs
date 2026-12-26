@@ -1,6 +1,6 @@
 //! A command's output, whose reader may leave before all is written.
 
-use std::io::{self, ErrorKind, Stdout, Write};
+use std::io::{self, ErrorKind, Write};
 
 /// Where a command prints.
 pub trait Output: Write {
@@ -11,8 +11,6 @@ pub trait Output: Write {
 }
 
 impl Output for Vec<u8> {}
-
-impl Output for Stdout {}
 
 /// An output that takes what comes after its reader left, as `head` does once it has what it wants, so that the command
 /// still does all of its work.

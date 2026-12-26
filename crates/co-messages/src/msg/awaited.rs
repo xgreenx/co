@@ -1,10 +1,9 @@
-//! `wait.add`, `wait.edit`, `wait.done`, `wait.list`, `wait.blockers` and `wait.follow`: the daemon's answers on the
+//! `wait.add`, `wait.edit`, `wait.done`, `wait.list` and `wait.blockers`: the daemon's answers on the
 //! owner's list. Who manages is the daemon's to know, from the caller's process and the staff, never the ask's to say.
 
 use std::fmt;
 use std::iter;
 use std::sync::Arc;
-use std::time::Instant;
 
 use co_core::details::{Belongs, Details, Draft, DraftError, Hold};
 use co_core::{At, DecisionId, MANAGER, MemberName, OneLine as _, PullRequestRef, Refusal, TooLong};
@@ -12,8 +11,7 @@ use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
 use crate::awaited::{
-    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute,
-    NotListed, OwnersBlocker,
+    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Item, Link, ListRoute, NotListed, OwnersBlocker,
 };
 use crate::button::Act;
 use crate::messages::TakenOff;
@@ -323,54 +321,11 @@ pub trait Blockers: Send + Sync {
     fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal>;
 }
 
-/// The `wait.blockers` and `wait.follow` answers: the owner's list with the blockers beside its items.
-#[derive(Clone)]
-pub struct Following {
-    /// The mailroom that holds the items, and who manages.
-    pub sending: Sending,
-    /// The blockers.
-    pub blockers: Arc<dyn Blockers>,
-}
+/// The `wait.blockers` answer.
+pub struct OpenBlockers(pub Arc<dyn Blockers>);
 
-impl Answer<BlockersRoute> for Following {
+impl Answer<BlockersRoute> for OpenBlockers {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<OwnersBlocker>, Refusal> {
-        self.blockers.to_owner(asking)
-    }
-}
-
-impl Answer<FollowRoute> for Following {
-    /// The list at once when the caller holds none or another, else once its items change or the poll ends. Whether the
-    /// caller manages is read before the wait and after it, so a follower that stops managing learns of it by its next
-    /// poll and gets no list.
-    fn answer(&self, asking: &Asking, follow: Follow) -> Result<Followed, Refusal> {
-        if !self.sending.manages(asking)? {
-            return Ok(Followed::NotManager);
-        }
-        let Follow { known, blockers, poll } = follow;
-        let moved = |now: &[OwnersBlocker]| {
-            let held = blockers.as_ref();
-            held.is_some_and(|held| !now.iter().map(|blocker| &blocker.blocker).eq(held))
-        };
-        let room = &self.sending.room;
-        if !moved(&self.blockers.to_owner(asking)?) {
-            room.wait(Instant::now() + poll.min(FollowRoute::POLL), |mailroom| {
-                (known != Some(mailroom.list_changes())).then_some(())
-            });
-        }
-        if !self.sending.manages(asking)? {
-            return Ok(Followed::NotManager);
-        }
-        let blockers = self.blockers.to_owner(asking)?;
-        Ok(room.read(|mailroom| {
-            let changes = mailroom.list_changes();
-            match known != Some(changes) || moved(&blockers) {
-                true => Followed::List {
-                    changes,
-                    items: mailroom.items().collect(),
-                    blockers,
-                },
-                false => Followed::Unchanged,
-            }
-        }))
+        self.0.to_owner(asking)
     }
 }
