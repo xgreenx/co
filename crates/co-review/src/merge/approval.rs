@@ -243,6 +243,7 @@ impl Company<'_, Store> {
             pr,
             sha,
             callers: &NoCallers,
+            linted: None,
         };
         if let Some(why) = self.unjudged(github, asked)? {
             return Err(no(why));

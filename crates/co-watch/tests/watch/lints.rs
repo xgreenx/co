@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Done,
     PrState,
     Repo,
@@ -40,6 +41,8 @@ use co_github::{
 };
 use co_lints::{
     Answers,
+    LintRules,
+    Linted,
     Reader,
     Sides,
 };
@@ -55,7 +58,6 @@ use co_watch::{
     },
     lints::{
         LintAsk,
-        Linted,
         Linter,
         Lints,
         LintsTold,
@@ -159,16 +161,23 @@ impl Case {
                 },
             })),
             reader: Reader(Arc::new(Here)),
+            build: Build::compiled(),
         }
     }
 
-    fn says(&self, head: &Sha) -> Option<Linted> {
+    fn says(&self, head: &Sha) -> Linted {
         let ask = LintAsk {
             repo: REPO.parse().expect("a repository"),
             base: self.base.clone(),
             head: head.clone(),
         };
         self.linter().serve(ask).expect("the lint reads it")
+    }
+
+    /// What it refuses by the settings.
+    fn refused(&self, linted: &Linted) -> Option<String> {
+        let rules = LintRules::of(&Build::compiled()).expect("the settings");
+        linted.refused(&rules)
     }
 
     /// One pass, where GitHub tells the request at `head` and where it left its base; the duty starts anew for it.
@@ -196,30 +205,30 @@ fn a_change_is_read_wherever_its_rust_lies() {
     let case = Case::new();
     let text = "pub fn old(row: &Row) {}\npub fn next(row: &Row) {}\n";
     let head = case.push("onchain/program/src/lib.rs", text);
-    let linted = case.says(&head).expect("it says something");
-    assert!(linted.refused);
+    let refused = case.refused(&case.says(&head)).expect("it is refused");
     assert!(
-        linted
-            .says
-            .starts_with("- onchain/program/src/lib.rs:2: fn next belongs on Row: "),
-        "{}",
-        linted.says
+        refused.starts_with("- onchain/program/src/lib.rs:2: fn next belongs on Row: "),
+        "{refused}"
     );
-    assert_eq!(linted.says.lines().count(), 1, "{}", linted.says);
+    assert_eq!(refused.lines().count(), 1, "{refused}");
 }
 
 /// Breaks: read every file as Rust; or refuse for a file that does not read.
 #[test]
 fn a_change_without_rust_says_nothing_and_a_file_that_does_not_read_refuses_nothing() {
     let case = Case::new();
-    assert_eq!(case.says(&case.push("README.md", "fn (\n")), None);
-    let linted = case
-        .says(&case.push("onchain/new.rs", "fn (\n"))
-        .expect("it is told");
+    let linted = case.says(&case.push("README.md", "fn (\n"));
     assert!(
-        !linted.refused && linted.says.contains("onchain/new.rs does not read"),
-        "{}",
-        linted.says
+        linted.finds.is_empty() && linted.unread.is_empty(),
+        "{linted:?}"
+    );
+    let linted = case.says(&case.push("onchain/new.rs", "fn (\n"));
+    assert_eq!(case.refused(&linted), None);
+    assert!(
+        linted
+            .unread()
+            .is_some_and(|unread| unread.contains("onchain/new.rs does not read")),
+        "{linted:?}"
     );
 }
 
@@ -230,7 +239,7 @@ fn a_file_that_is_renamed_adds_nothing() {
     fs::remove_file(case.origin().join("onchain/program/src/lib.rs"))
         .expect("it was there");
     let head = case.push("onchain/program/src/rows.rs", "pub fn old(row: &Row) {}\n");
-    assert_eq!(case.says(&head), None);
+    assert_eq!(case.says(&head).finds, []);
 }
 
 /// Breaks: tell of a head at each pass; or tell somebody else than the author.

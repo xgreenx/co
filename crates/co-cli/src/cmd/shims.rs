@@ -1,6 +1,7 @@
 //! `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 
 use std::{
+    cell::OnceCell,
     env,
     fs,
     io::{
@@ -68,6 +69,7 @@ use co_github::{
     PullRequest,
     crowd::Few,
 };
+use co_lints::Linted;
 use co_messages::queue::QueueCheck;
 use co_watch::{
     crowded::{
@@ -258,6 +260,7 @@ impl GhAppArgs {
                     company,
                     env,
                     build,
+                    linted: OnceCell::new(),
                 }
                 .run();
             }
@@ -345,6 +348,8 @@ struct RealGh<'a> {
     env: &'a Env,
     /// The company's `build/`.
     build: &'a Build,
+    /// What the lints say of the request that the call opens, once they were asked.
+    linted: OnceCell<Option<Linted>>,
 }
 
 impl RealGh<'_> {
@@ -507,8 +512,8 @@ impl RealGh<'_> {
         })
     }
 
-    /// Why a member's call that opens a pull request with `text` does not run: it adds a free function that belongs on a
-    /// type, or its repository has as many ready or finished as it may have, and it goes into the nearest one. It runs
+    /// Why a member's call that opens a pull request with `text` does not run: it has a place that a lint
+    /// refuses, or its repository has as many ready or finished as it may have, and it goes into the nearest one. It runs
     /// where that does not read, which standard error says.
     fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
         self.crowded(opening, text).unwrap_or_else(|why| {
@@ -545,8 +550,14 @@ impl RealGh<'_> {
                     named.as_deref(),
                     &cwd,
                 )?;
-                if let Some(why) = self.added(&own) {
-                    return Ok(Some(format!("{} stays a draft: {why}", own.reference)));
+                let rules = self.company.lint_rules()?;
+                if let Some(refused) =
+                    self.linted(&own).and_then(|linted| linted.refused(&rules))
+                {
+                    return Ok(Some(format!(
+                        "{} stays a draft until each of these is mended:\n{refused}",
+                        own.reference
+                    )));
                 }
                 let tip = Tip {
                     branch: own.head_branch,
@@ -631,26 +642,17 @@ impl RealGh<'_> {
             .collect())
     }
 
-    /// The free functions of `pr` that belong on a type; none where the daemon does not tell, which standard error says.
-    fn added(&self, pr: &PullRequest) -> Option<String> {
-        match self.company.linted(pr) {
-            Ok(linted) => {
-                let refused = linted.filter(|linted| linted.refused)?;
-                Some(format!(
-                    "it adds free functions that belong on a type.\n{}",
-                    refused.says
-                ))
-            }
-            Err(why) => {
+    /// What the lints say of `pr`; none where they don't read it, or the daemon does not tell, which standard error says.
+    fn linted(&self, pr: &PullRequest) -> Option<&Linted> {
+        let linted = self.linted.get_or_init(|| {
+            self.company.linted(pr).unwrap_or_else(|why| {
                 // Standard error may be closed; gh still runs.
-                writeln!(
-                    io::stderr(),
-                    "gh-app: the free functions it adds were not looked at: {why}"
-                )
-                .ok();
+                writeln!(io::stderr(), "gh-app: the lints did not look at it: {why}")
+                    .ok();
                 None
-            }
-        }
+            })
+        });
+        linted.as_ref()
     }
 
     /// The same for `opening`, of a member's call.
@@ -675,7 +677,11 @@ impl RealGh<'_> {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;
                 let pr = self.opened(&github, opening, named.as_deref(), &cwd)?;
-                let why = co.stays_draft(&github, &pr)?;
+                let linted = match self.company.lint_rules()?.ask() {
+                    true => self.linted(&pr),
+                    false => None,
+                };
+                let why = co.stays_draft(&github, &pr, linted)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
             }
         }

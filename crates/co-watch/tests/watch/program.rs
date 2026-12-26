@@ -3,10 +3,15 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
+    Refusal,
+    Repo,
     Sha,
     company::PROGRAM_REPOSITORY,
 };
@@ -28,20 +33,24 @@ use co_github::{
 use co_watch::program::{
     Built,
     Program,
+    Served,
+    Serving,
 };
 use tempfile::TempDir;
 
 /// A program of which a GitHub in memory tells what it holds.
 pub(crate) struct Holding {
     github: Arc<FakeGitHub>,
+    repo: Repo,
     commit: String,
 }
 
 impl Holding {
-    /// The one built at `commit`.
-    pub(crate) fn of(github: &Arc<FakeGitHub>, commit: &str) -> Holding {
+    /// The one built at `commit` of `repo`.
+    pub(crate) fn of(github: &Arc<FakeGitHub>, repo: &Repo, commit: &str) -> Holding {
         Holding {
             github: Arc::clone(github),
+            repo: repo.clone(),
             commit: commit.to_owned(),
         }
     }
@@ -49,12 +58,35 @@ impl Holding {
 
 impl Program for Holding {
     fn holds(&self, commit: &Sha) -> Result<bool, GitHubError> {
-        let repo = PROGRAM_REPOSITORY.parse().expect("a repository");
-        self.github.contains(&repo, commit, &self.commit)
+        self.github.contains(&self.repo, commit, &self.commit)
     }
 
     fn brought(&self, _: &str) -> Result<Vec<Brought>, GitHubError> {
         Ok(Vec::new())
+    }
+}
+
+/// What serves, as a test last put it.
+#[derive(Default)]
+pub(crate) struct Programs(Mutex<Served>);
+
+impl Programs {
+    /// The one of `repo` is now the one built at `commit`, of which `github` tells.
+    pub(crate) fn puts(&self, github: &Arc<FakeGitHub>, repo: &Repo, commit: &str) {
+        let program = Arc::new(Holding::of(github, repo, commit));
+        let mut served = self.0.lock().unwrap();
+        served.programs.insert(repo.clone(), program);
+    }
+
+    /// Nobody can tell what else serves.
+    pub(crate) fn unread(&self) {
+        self.0.lock().unwrap().unread = Some(Refusal::new("no settings"));
+    }
+}
+
+impl Serving for Programs {
+    fn now(&self) -> Served {
+        self.0.lock().unwrap().clone()
     }
 }
 

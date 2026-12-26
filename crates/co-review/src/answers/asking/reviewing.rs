@@ -194,6 +194,7 @@ impl Company<'_, Store> {
             pr: &pr.reference,
             sha: &pr.head_sha,
             callers,
+            linted: None,
         };
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
@@ -320,6 +321,7 @@ impl Company<'_, Store> {
             pr,
             sha,
             callers: &NoCallers,
+            linted: None,
         };
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, questions, asked.on_behalf)? else {

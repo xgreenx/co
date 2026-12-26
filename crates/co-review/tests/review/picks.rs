@@ -141,6 +141,7 @@ impl Case {
             pr: &pull(url),
             sha: &self.head,
             callers: &NoCallers,
+            linted: None,
         };
         let said = self
             .desk

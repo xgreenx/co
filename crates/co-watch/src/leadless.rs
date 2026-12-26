@@ -93,9 +93,8 @@ impl Leadless {
         // A session the task names and the staff never hired, such as the first one of a new company, still leads it.
         let left: BTreeSet<String> = roster
             .former()
-            .map(|(session, _)| session)
-            .filter(|session| task.members.contains_key(*session))
-            .map(str::to_owned)
+            .filter(|left| task.members.contains_key(left.session))
+            .map(|left| left.session.to_owned())
             .collect();
         if task.lead(&left).is_none() {
             lacks.insert(Lack::Lead);

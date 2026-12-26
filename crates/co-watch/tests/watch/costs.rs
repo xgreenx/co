@@ -186,6 +186,7 @@ use crate::{
         Judge,
     },
     duties::Desk,
+    program::Programs,
 };
 
 const NOW: &str = "2026-12-17T10:05:00Z";
@@ -468,7 +469,7 @@ impl Company {
             self.staff(),
             self.desk.duties.sends.clone(),
             Arc::clone(&self.github),
-            None,
+            Arc::new(Programs::default()),
             NoLooks,
         )
     }
