@@ -294,8 +294,8 @@ pub struct Crowd<G> {
     pub secrets: Arc<dyn Secrets>,
     /// The time.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// The queue, whose runs of a draft keep its place.
-    pub runs: Runs,
+    /// The queue, whose runs of a draft keep its place; none where it does not open.
+    pub runs: Option<Runs>,
 }
 
 /// Why a change gets no request of its own.
@@ -911,14 +911,15 @@ impl<G: GitHub> Crowd<G> {
     /// When the last run at `head` of `repo` that was added at `since` or later ended, `now` for one that waits or goes on;
     /// none where there is none.
     fn last_run(&self, repo: &Repo, head: &Sha, since: At, now: Timestamp) -> Option<At> {
-        let added = self.runs.added_since(since).inspect_err(|error| {
+        let runs = self.runs.as_ref()?;
+        let added = runs.added_since(since).inspect_err(|error| {
             tracing::warn!(%error, "crowded: which runs keep a place did not read");
         });
         let own = added.ok()?.into_iter().filter(|run| {
             run.what.repo.as_ref() == Some(repo) && run.what.commit.as_ref() == Some(head)
         });
         own.filter_map(|run| {
-            let goes = || self.runs.one(run.id).is_ok_and(|seen| seen.state.open());
+            let goes = || runs.one(run.id).is_ok_and(|seen| seen.state.open());
             run.ended.or_else(|| goes().then(|| now.into()))
         })
         .max()

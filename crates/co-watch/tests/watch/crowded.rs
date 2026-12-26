@@ -191,7 +191,7 @@ impl Judge {
             ),
             secrets: Arc::new(Planted),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
-            runs: Runs::at(desk.tasks.root().join("queue")).expect("a queue"),
+            runs: Some(Runs::at(desk.tasks.root().join("queue")).expect("a queue")),
         }))
     }
 
@@ -929,6 +929,47 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_pushed_to() {
     assert_eq!(crowding.who_hears("10:27"), ["late has one"]);
 }
 
+/// Break: count the pushes to a branch that has no draft, and somebody who opens none keeps the place.
+#[test]
+fn a_place_without_a_draft_ends_though_its_branch_is_pushed_to() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "late", &["c.rs"]),
+    ]);
+    crowding.has(vec![open(5, "a.rs")]);
+    crowding.told();
+    crowding.desk.at("2026-12-17T10:12:00Z");
+    crowding.pushes("oven");
+    assert_eq!(crowding.who_hears("10:20"), ["late has one"]);
+}
+
+/// Break: leave those that were to go into a request whose place ran out to wait for its author.
+#[test]
+fn a_group_ends_with_the_place_of_its_opener() {
+    let mut crowding = Crowding::full(vec![
+        waits(None, "change-9"),
+        changes("peer", "late", &["d.rs"]),
+    ]);
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft.clone()]);
+    crowding.told();
+    assert_eq!(crowding.groups()[1], into("late", Some("change-9")));
+    crowding.has(vec![open(5, "a.rs"), draft]);
+    assert_eq!(crowding.who_hears("10:05"), ["change-9 has one"]);
+    crowding.desk.at("2026-12-17T10:20:00Z");
+    let told = crowding.told();
+    assert!(told.iter().all(|(to, _)| to == "local_peer"), "{told:?}");
+    for said in ["waits by itself again", "is free for your branch `late`"] {
+        assert!(
+            told.iter().any(|(_, text)| text.contains(said)),
+            "{said}: {told:?}"
+        );
+    }
+}
+
 /// Break: let a place run out while its draft is tested; or keep it for a run of another commit.
 #[test]
 fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
@@ -954,7 +995,7 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
     };
     let add = |crowding: &Crowding, commit: &str, at: &str| {
         let at = format!("2026-12-17T{at}:00+00:00").parse().expect("a time");
-        let runs = &crowding.judge.0.runs;
+        let runs = crowding.judge.0.runs.as_ref().expect("the queue");
         runs.add(tested(commit), at).expect("a run")
     };
     let goes = add(&crowding, "a", "10:05");
