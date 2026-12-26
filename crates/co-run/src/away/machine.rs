@@ -238,7 +238,7 @@ impl Machine {
                     .ok()
                     .and_then(|()| heard.place(waits))
                     .ok_or_else(Machine::closed)?;
-                let base = BASE.captures(&first).ok_or_else(Machine::closed)?;
+                let base = BASE.captures(&first).ok_or_else(|| Machine::untaken(&first))?;
                 let base = base.get(1).and_then(|base| base.as_str().parse().ok());
                 files(base.as_ref())?
             }
@@ -260,6 +260,14 @@ impl Machine {
 
     fn closed() -> Stays {
         Stays::Shut("the other machine is closed or silent".to_owned())
+    }
+
+    /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
+    fn untaken(line: &str) -> Stays {
+        match line.strip_prefix("refused: ") {
+            Some(why) => Stays::Here(format!("the other machine refuses the job: {}", why.shown())),
+            None => Machine::closed(),
+        }
     }
 
     fn lost() -> Stays {
@@ -481,8 +489,8 @@ impl<W: Write> Heard<'_, W> {
 
     /// The exit code of the job. None where its files went as a difference that the machine did not take.
     fn end(mut self, call: &mut Call, waits: &Path) -> Result<Option<i32>, Stays> {
-        let started = self.place(waits).ok_or_else(Machine::closed)?;
-        let started = STARTED.captures(&started).ok_or_else(Machine::closed)?;
+        let first = self.place(waits).ok_or_else(Machine::closed)?;
+        let started = STARTED.captures(&first).ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
         self.log
             .say(&format!("away: on the other machine, commit {}", self.job.commit));

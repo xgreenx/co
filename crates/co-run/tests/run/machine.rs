@@ -199,6 +199,21 @@ fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
     Ok(())
 }
 
+/// The answers are those of `server/host/job.py`, to a red run and to an order that it does not take. Breaks: read the end
+/// from another line; call a machine that refuses closed.
+#[test]
+fn the_server_s_own_words_are_read() -> Outcome {
+    let bench = Bench::cargo()?;
+    let red = "started 71011 4162e06460dee061873f94ced2ce9904\ntest result: FAILED. 3 passed; 1 failed\n\nended \
+               4162e06460dee061873f94ced2ce9904 101 0";
+    assert_eq!(bench.says(&[red], 101)?.0, Ok(101));
+    assert_eq!(
+        bench.says(&["refused: no such way of sending"], 1)?.0,
+        here("the other machine refuses the job: no such way of sending")
+    );
+    Ok(())
+}
+
 /// Break: give each line before the job's start the time of the first one.
 #[test]
 fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
