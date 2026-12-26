@@ -1,4 +1,5 @@
-//! A round's table: each arm's hits, false alarms, time and cost, judged against today's by the plan's bar.
+//! A research's table after a round: each arm's hits, false alarms, time and cost over all its rounds, judged against
+//! today's on the same cases by the plan's bar.
 
 use std::{
     collections::BTreeSet,
@@ -16,14 +17,16 @@ use crate::{
 /// Fewer runs than this, or one case, and an arm has no result yet.
 const RUNS: usize = 3;
 
-/// One run of a round, once its judge spoke.
+/// One run of a round, with its judge's word where it has one.
 #[derive(Clone, Copy, Debug)]
 pub struct MarkedRun<'r> {
     /// The arm it asked.
     pub arm: &'r Name,
     /// The case it answered.
     pub case: &'r Name,
-    /// The judge's word; none for a run without an answer.
+    /// Whether it gave an answer for a judge.
+    pub answered: bool,
+    /// The judge's word; none for a run without an answer, or an answer no judge scored yet.
     pub judged: Option<&'r AnswerMark>,
     /// How long it ran.
     pub seconds: u64,
@@ -44,6 +47,8 @@ pub struct ArmScore {
     pub false_alarms: usize,
     /// The cases it ran on.
     pub cases: usize,
+    /// Its answers that no judge scored yet.
+    pub unscored: usize,
     /// The time of all its runs.
     pub seconds: u64,
     /// What its runs and their judges cost.
@@ -55,7 +60,7 @@ pub struct ArmScore {
 pub enum ArmStands {
     /// It is today's.
     Today,
-    /// It, or today's, has fewer than three runs or one case.
+    /// It, or today's on its cases, has fewer than three runs, one case, or an answer no judge scored yet.
     NoResultYet,
     /// It clears the bar.
     Better,
@@ -76,11 +81,13 @@ pub struct ArmLine {
     pub kept: Option<ArmScore>,
 }
 
-/// A round's table.
+/// A research's table after a round.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoundTable {
-    /// Each arm, in the plan's order.
+    /// Each arm, in the plan's order, over all rounds.
     pub lines: Vec<ArmLine>,
+    /// What the last round's runs cost, in cents.
+    pub cents: u64,
 }
 
 impl ArmScore {
@@ -92,7 +99,10 @@ impl ArmScore {
             cases.insert(run.case);
             score.seconds += run.seconds;
             score.cents += u64::from(run.cents);
-            let Some(judged) = run.judged else { continue };
+            let Some(judged) = run.judged else {
+                score.unscored += usize::from(run.answered);
+                continue;
+            };
             match judged.mark {
                 KeyMark::Hit => score.hits += 1,
                 KeyMark::Half => score.halves += 1,
@@ -106,9 +116,9 @@ impl ArmScore {
         (score.runs > 0).then_some(score)
     }
 
-    /// Whether it has three runs or more on two cases or more.
+    /// Whether it has three runs or more on two cases or more, each answer scored.
     fn tells(&self) -> bool {
-        self.runs >= RUNS && self.cases > 1
+        self.runs >= RUNS && self.cases > 1 && self.unscored == 0
     }
 
     /// `part` of its runs, in percent.
@@ -118,29 +128,39 @@ impl ArmScore {
 }
 
 impl RoundTable {
-    /// The table of `scored`, the runs of one round of `plan`.
-    pub fn of(plan: &Plan, scored: &[MarkedRun<'_>]) -> RoundTable {
+    /// The table of `plan` over the runs of all its rounds, `earlier` and `last`; the cost is the last round's.
+    pub fn of(
+        plan: &Plan,
+        earlier: &[MarkedRun<'_>],
+        last: &[MarkedRun<'_>],
+    ) -> RoundTable {
         let kept: BTreeSet<&Name> = plan
             .cases
             .iter()
             .filter(|case| case.decides)
             .map(|case| &case.name)
             .collect();
+        let runs = || earlier.iter().chain(last);
         let score = |arm: &Name, decides: bool| {
             ArmScore::of(
-                scored
-                    .iter()
-                    .filter(|run| run.arm == arm && kept.contains(run.case) == decides),
+                runs().filter(|run| run.arm == arm && kept.contains(run.case) == decides),
             )
         };
-        let today = plan
-            .arms
-            .iter()
-            .find(|arm| arm.asks == Asks::Today)
-            .and_then(|arm| score(&arm.name, false));
+        let today = plan.arms.iter().find(|arm| arm.asks == Asks::Today);
         let lines = plan.arms.iter().map(|arm| {
             let own = score(&arm.name, false).unwrap_or_default();
-            let standing = match (&arm.asks, &today) {
+            // Today's is read on the cases the arm ran, in whichever round, so an arm added later is held against it too.
+            let cases: BTreeSet<&Name> = runs()
+                .filter(|run| run.arm == &arm.name && !kept.contains(run.case))
+                .map(|run| run.case)
+                .collect();
+            let beside = today.and_then(|today| {
+                ArmScore::of(
+                    runs()
+                        .filter(|run| run.arm == &today.name && cases.contains(run.case)),
+                )
+            });
+            let standing = match (&arm.asks, &beside) {
                 (Asks::Today, _) => ArmStands::Today,
                 (_, Some(today)) if own.tells() && today.tells() => {
                     let hits = own.share(own.hits)
@@ -165,15 +185,16 @@ impl RoundTable {
         });
         RoundTable {
             lines: lines.collect(),
+            cents: last.iter().map(|run| u64::from(run.cents)).sum(),
         }
     }
 
-    /// What the round cost, in cents.
-    pub fn cents(&self) -> u64 {
-        let kept = |line: &ArmLine| line.kept.as_ref().map_or(0, |kept| kept.cents);
+    /// The answers of all its arms that no judge scored yet.
+    pub fn unscored(&self) -> usize {
+        let kept = |line: &ArmLine| line.kept.as_ref().map_or(0, |kept| kept.unscored);
         self.lines
             .iter()
-            .map(|line| line.score.cents + kept(line))
+            .map(|line| line.score.unscored + kept(line))
             .sum()
     }
 }
@@ -232,13 +253,20 @@ impl fmt::Display for RoundTable {
                 }
             }
         }
-        let cents = self.cents();
         writeln!(
             f,
             "\nThe round cost {}.{:02} USD.",
-            cents / 100,
-            cents % 100
+            self.cents / 100,
+            self.cents % 100
         )?;
+        match self.unscored() {
+            0 => {}
+            unscored => writeln!(
+                f,
+                "\nAnswers that no judge scored yet: {unscored}. No arm with one, or held against today's with one, is \
+                 called better or not."
+            )?,
+        }
         for line in self
             .lines
             .iter()

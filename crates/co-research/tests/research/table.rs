@@ -23,6 +23,7 @@ use co_research::{
     Name,
     Plan,
     Research,
+    RoundFolder,
     RoundTable,
     Run,
 };
@@ -96,9 +97,10 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
     let half = judged(KeyMark::Half, 0);
     let none = judged(KeyMark::None, 0);
     let alarm = judged(KeyMark::None, 2);
-    let run = |arm, case, judged| MarkedRun {
+    let run = |arm, case, judged: Option<_>| MarkedRun {
         arm,
         case,
+        answered: judged.is_some(),
         judged,
         seconds: 60,
         cents: 10,
@@ -121,7 +123,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
         run(&few, &guard, Some(&hit)),
     ];
 
-    let table = RoundTable::of(&plan, &scored);
+    let table = RoundTable::of(&plan, &[], &scored);
 
     let standings: Vec<ArmStands> =
         table.lines.iter().map(|line| line.standing).collect();
@@ -142,6 +144,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
             halves: 0,
             false_alarms: 1,
             cases: 2,
+            unscored: 0,
             seconds: 240,
             cents: 40,
         }
@@ -149,7 +152,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
     assert_eq!(table.lines[2].score.halves, 3);
     assert_eq!(table.lines[1].kept.as_ref().map(|kept| kept.hits), Some(1));
     assert_eq!(table.lines[0].kept, None);
-    assert_eq!(table.cents(), 150);
+    assert_eq!(table.cents, 150);
     let shown = table.to_string();
     for part in [
         "| two-steps | 4 | 2 | 2 | 0 | 1 | 4 | 0.40 | better than today's |",
@@ -209,7 +212,8 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
         .collect();
     assert_eq!(numbers, [3]);
 
-    let table = round.table(&plan, &drawn)?;
+    round.tell(&drawn)?;
+    let table = research.table(&plan, &round)?;
 
     assert_eq!(
         table.lines[0].score,
@@ -219,6 +223,7 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
             halves: 0,
             false_alarms: 0,
             cases: 2,
+            unscored: 1,
             seconds: 270,
             cents: 75,
         }
@@ -226,5 +231,102 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
     assert_eq!(round.judged(7)?, Some(judged(KeyMark::Hit, 0)));
     assert_eq!(round.judged(3)?, None);
     assert!(!table.to_string().contains("cleared the bar"));
+    assert!(
+        table
+            .to_string()
+            .contains("Answers that no judge scored yet: 1.")
+    );
+    Ok(())
+}
+
+/// An answered run of `arm` on each of `cases`, numbered from `first`.
+fn runs(first: usize, arm: &str, cases: &[&str]) -> Vec<Run> {
+    cases
+        .iter()
+        .enumerate()
+        .map(|(n, case)| Run {
+            number: first + n,
+            arm: name(arm),
+            case: name(case),
+            run: n + 1,
+            seconds: 60,
+            cents: 10,
+            ended: Ended::Answered,
+        })
+        .collect()
+}
+
+/// A round of `research` whose runs are `drawn`, each answer judged `mark` where there is one.
+fn round_of(
+    research: &Research,
+    drawn: &Drawn,
+    mark: Option<KeyMark>,
+) -> Result<RoundFolder, Box<dyn Error>> {
+    let round = research.next_round()?;
+    for run in &drawn.runs {
+        fs::write(round.answer(run.number), "Store each policy once.")?;
+        if let Some(mark) = mark {
+            round.keep(run.number, &judged(mark, 0))?;
+        }
+    }
+    round.tell(drawn)?;
+    Ok(round)
+}
+
+/// An answer that no judge scored, an arm's or today's, gives no arm a standing, and the table counts those answers.
+/// Breaks: stand an arm better while today's answers have no score; count an unscored answer as a run with no hit.
+#[test]
+fn no_arm_stands_while_an_answer_has_no_score() -> Outcome {
+    let root = tempfile::tempdir()?;
+    let research = Research::at(root.path(), &name("guard"));
+    research.create()?;
+    let plan = plan(&["today", "two-steps"])?;
+    let cases = ["wallet", "guard", "wallet", "guard"];
+    let mut drawn = Drawn {
+        runs: runs(1, "two-steps", &cases),
+    };
+    let round = round_of(&research, &drawn, Some(KeyMark::Hit))?;
+    drawn.runs.extend(runs(11, "today", &cases));
+    for run in &drawn.runs[4..] {
+        fs::write(round.answer(run.number), "Leave it.")?;
+    }
+    round.tell(&drawn)?;
+
+    let table = research.table(&plan, &round)?;
+
+    assert_eq!(table.lines[1].standing, ArmStands::NoResultYet);
+    assert_eq!(table.lines[0].score.unscored, 4);
+    assert_eq!(table.lines[0].score.runs, 4);
+    assert!(
+        table
+            .to_string()
+            .contains("Answers that no judge scored yet: 4."),
+        "{table}"
+    );
+    Ok(())
+}
+
+/// An arm added in a later round is held against today's runs of the rounds before on the same cases, and the cost
+/// told is the last round's. Breaks: read the last round alone; add the earlier rounds' cost to the last one's.
+#[test]
+fn an_arm_added_later_is_held_against_today_s_earlier_runs() -> Outcome {
+    let root = tempfile::tempdir()?;
+    let research = Research::at(root.path(), &name("guard"));
+    research.create()?;
+    let cases = ["wallet", "guard", "wallet", "guard"];
+    let first = Drawn {
+        runs: runs(1, "today", &cases),
+    };
+    round_of(&research, &first, Some(KeyMark::None))?;
+    let second = Drawn {
+        runs: runs(11, "two-steps", &cases),
+    };
+    let last = round_of(&research, &second, Some(KeyMark::Hit))?;
+
+    let table = research.table(&plan(&["today", "two-steps"])?, &last)?;
+
+    assert_eq!(table.lines[0].score.runs, 4);
+    assert_eq!(table.lines[1].standing, ArmStands::Better);
+    assert_eq!(table.cents, 40);
     Ok(())
 }

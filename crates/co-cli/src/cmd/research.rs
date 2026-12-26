@@ -237,33 +237,25 @@ impl Command for ResearchCommand {
                     ))?;
                     spent.extend(judged.spent);
                 }
-                let table = match ready {
-                    Some(ready) => {
-                        let mut ran =
-                            ready.run(&research, &start(WITHIN, shares.step))?;
-                        let judges = start(ROUND, shares.judge);
-                        let judged = ran.folder.judge(&plan, &mut ran.drawn, &judges)?;
-                        let took = began.elapsed();
-                        let (ran, judged) = (&ran, &judged);
-                        ctx.out.print(Told { ran, judged, took })?;
-                        spent.extend(ran.spent.iter().chain(&judged.spent).cloned());
-                        Some(ran.folder.table(&plan, &ran.drawn)?)
-                    }
-                    None => match left.last() {
-                        Some(Left { folder, drawn, .. }) => {
-                            Some(folder.table(&plan, drawn)?)
-                        }
-                        None => None,
-                    },
-                };
+                let mut round = left.pop().map(|left| left.folder);
+                if let Some(ready) = ready {
+                    let mut ran = ready.run(&research, &start(WITHIN, shares.step))?;
+                    let judges = start(ROUND, shares.judge);
+                    let judged = ran.folder.judge(&plan, &mut ran.drawn, &judges)?;
+                    let took = began.elapsed();
+                    let (ran, judged) = (&ran, &judged);
+                    ctx.out.print(Told { ran, judged, took })?;
+                    spent.extend(ran.spent.iter().chain(&judged.spent).cloned());
+                    round = Some(ran.folder.clone());
+                }
                 for spent in spent {
                     if let Err(error) = ctx.company.add_job(&spent.job(ctx.company.now()))
                     {
                         tracing::warn!(%error, "co research: `co usage` does not count a step");
                     }
                 }
-                if let Some(table) = table {
-                    ctx.out.print(table)?;
+                if let Some(folder) = round {
+                    ctx.out.print(research.table(&plan, &folder)?)?;
                 }
             }
             ResearchCommand::Show { name } => {
