@@ -239,7 +239,7 @@ fn a_row_s_time_rests_while_its_member_reviews_for_another() -> Outcome {
     };
     let clock = own.clock("Oven", &(at("10:00")?..at("15:00")?), &beside);
 
-    assert_eq!(minutes(&clock), [260, 0, 0, 40]);
+    assert_eq!(clock.minutes(), [260, 0, 0, 40]);
     assert_eq!(clock.used().as_mins(), 260);
     Ok(())
 }
