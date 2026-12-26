@@ -375,7 +375,8 @@ impl Called {
     fn all(index: &Index, roster: &Roster) -> Vec<Called> {
         let mut all = Vec::new();
         for task in index.shared() {
-            for (pr, _) in task.unsettled_links() {
+            let links = task.unsettled_links();
+            for pr in links.filter_map(|(name, _)| name.pull_request()) {
                 let Some(since) = task.design_called(pr) else {
                     continue;
                 };

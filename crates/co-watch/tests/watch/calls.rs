@@ -397,7 +397,7 @@ impl Seats {
     pub(crate) fn calls_designers(&self) {
         for role in ["architect", "developer"] {
             let seat = PrTagged {
-                url: pull(URL),
+                url: pull(URL).into(),
                 importance: format!("design:{role}"),
                 groups: vec![vec![role.to_owned()]],
                 holds: ScopePlaces::default(),
