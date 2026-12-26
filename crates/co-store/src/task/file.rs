@@ -29,7 +29,8 @@ pub enum TaskFile {
     Meetings,
     /// What members in a vendor's CLI spent on it before their launchers recorded it, counted from the CLI's own store.
     ApiHistory,
-    /// What its pull requests' authors were asked and answered, and how a reviewer judged each answer.
+    /// What its pull requests' authors were asked and answered, and how a reviewer judged each answer, for all of them in
+    /// one file; a pull request with a file of its own under `answers/` is read from that one.
     Answers,
     /// In which steps each row of the plan is built, and which are done.
     Steps,

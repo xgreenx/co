@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 
 use super::pick::{Past, Picked};
 use super::{AskedAt, HeadTexts};
-use crate::answers::{AnswerLog, AnswerRow, Own, OwnAnswered, RowBody};
+use crate::answers::{AddAnswers, AnswerLog, AnswerRow, Own, OwnAnswered, RowBody};
 use crate::company::{Company, CompanyError};
 use crate::outside::QuestionName;
 use crate::scope::InScope;
@@ -219,8 +219,7 @@ impl Company<'_, Store> {
         }
         // The answers it gave stand for the verdict given anew, which then needs only the open ones.
         if !rows.is_empty() {
-            self.store
-                .write(|write| Ok::<_, CompanyError>(write.add_task_rows(at.task_id, &rows, "review-answered")?))?;
+            self.store.write(|write| write.add_answers(at.task_id, &rows, "review-answered"))?;
         }
         let refused = format!(
             "{said}no verdict is recorded: {} question(s) of your role have no answer. \"cannot\" with its reason is \
@@ -276,7 +275,7 @@ impl Company<'_, Store> {
             return Ok(Vec::new());
         };
         self.store.write(|write| {
-            let rows = AnswerLog::rows(&*write, at.task_id)?;
+            let rows = AnswerLog::rows(&*write, at.task_id, asker.task.prs.keys().chain([at.pr]))?;
             let past = Past {
                 rows: &rows,
                 task: &asker.task,
@@ -291,7 +290,7 @@ impl Company<'_, Store> {
                     role: asker.role.clone(),
                     questions: names.collect(),
                 };
-                write.add_task_rows(at.task_id, &[self.row(at, asked)], "review-asked")?;
+                write.add_answers(at.task_id, &[self.row(at, asked)], "review-asked")?;
             }
             Ok(pick.questions)
         })
