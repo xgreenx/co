@@ -435,3 +435,18 @@ fn a_project_that_does_not_read_leaves_the_others() {
         "{text}"
     );
 }
+
+/// Break: start solc with the environment of its caller.
+#[test]
+fn solc_gets_nothing_of_its_caller_s_environment() {
+    let clone = Clone::new();
+    clone.read(&clone.commit(&[])).expect("an index");
+    let had = clone.home.path().join(KEPT).join("had.txt");
+    let had = fs::read_to_string(had).expect("its environment");
+    // What a shell sets by itself.
+    let own = ["PWD=", "OLDPWD=", "SHLVL=", "_=", "PATH="];
+    let given = had
+        .lines()
+        .filter(|line| !own.iter().any(|one| line.starts_with(one)));
+    assert_eq!(given.collect::<Vec<_>>(), [""; 0]);
+}

@@ -243,7 +243,8 @@ impl Solc {
         let own = self.0.parent().unwrap_or(Path::new("/var/empty"));
         let command = Command::new(words, DEADLINE)
             .cwd(sources.folder.unwrap_or(own))
-            .env(Env::current().real())
+            // It reads what others wrote, so it gets nothing of its caller's.
+            .env(Env::default())
             .input(asked);
         let done = runner.run(&command)?.checked()?;
         Solc::read(&done.stdout)
