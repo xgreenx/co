@@ -7,6 +7,7 @@ use std::iter;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::thread;
 use std::time::Duration;
 
 use clap::Subcommand;
@@ -241,6 +242,9 @@ const CHANGED: Duration = Duration::from_secs(10);
 /// How long the daemon may take to judge a pull request: it may have to ask GitHub first.
 const JUDGED: Duration = Duration::from_secs(30);
 
+/// How long a read waits before it asks again for one of the member's places.
+const PLACE: Duration = Duration::from_millis(500);
+
 /// What becomes of a call before gh starts here.
 enum ByDaemon {
     /// The daemon's gh ran.
@@ -330,6 +334,9 @@ impl RealGh<'_> {
         }
         match self.by_daemon(&shim) {
             ByDaemon::Shown(shown) => {
+                if let Some(told) = shown.told {
+                    writeln!(io::stderr(), "gh-app: {told}").ok();
+                }
                 // Who reads this output may have closed it, as `head` does; the exit code is gh's all the same.
                 io::stdout().write_all(shown.out.as_bytes()).ok();
                 io::stderr().write_all(shown.err.as_bytes()).ok();
@@ -361,15 +368,20 @@ impl RealGh<'_> {
                 return ByDaemon::Own;
             }
         };
-        let daemon = self.company.socket().map_err(|why| why.to_string());
-        let answered = daemon.and_then(|daemon| ask::<ReadRoute>(daemon, &read, ANSWER).map_err(|why| why.to_string()));
-        match answered {
-            Ok(Answered::Shown(shown)) => ByDaemon::Shown(shown),
-            Ok(Answered::Spent(why)) => ByDaemon::Not(why),
-            Err(why) if shim.env.login_closed() => ByDaemon::Not(why),
-            Err(why) => {
-                tracing::debug!(%why, "gh-app: gh reads in this process");
-                ByDaemon::Own
+        loop {
+            let daemon = self.company.socket().map_err(|why| why.to_string());
+            let answered =
+                daemon.and_then(|daemon| ask::<ReadRoute>(daemon, &read, ANSWER).map_err(|why| why.to_string()));
+            match answered {
+                Ok(Answered::Shown(shown)) => return ByDaemon::Shown(shown),
+                Ok(Answered::Spent(why)) => return ByDaemon::Not(why),
+                // It waits here, as each wait in the daemon would hold a connection that others need.
+                Ok(Answered::Full) => thread::sleep(PLACE),
+                Err(why) if shim.env.login_closed() => return ByDaemon::Not(why),
+                Err(why) => {
+                    tracing::debug!(%why, "gh-app: gh reads in this process");
+                    return ByDaemon::Own;
+                }
             }
         }
     }

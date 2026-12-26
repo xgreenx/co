@@ -560,7 +560,7 @@ impl Daemon {
         let slack = chat
             .map(|tasks| self.slack_door(common.slack_sources(), common.released(), tasks))
             .transpose()?;
-        let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock))?;
+        let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock));
         let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -772,7 +772,7 @@ impl Daemon {
         let Some((rows, config)) = self.parts.issues.clone() else {
             return Ok(None);
         };
-        let sends = Arc::new(self.sends(room, staff, clock.clone())?);
+        let sends = Arc::new(self.sends(room, staff, clock.clone()));
         let reader = ReportReader {
             runner: Arc::new(System::default()),
             program: self.home.claude(),
@@ -801,7 +801,7 @@ impl Daemon {
             home: self.home.clone(),
             file: self.home.state_dir(&self.id).join(dockerkeep::FILE),
             store: Arc::clone(self.store.reading()),
-            sends: self.sends(room, staff, clock.clone())?,
+            sends: self.sends(room, staff, clock.clone()),
             secrets: Arc::new(self.settings.clone()),
             clock,
         };
@@ -811,18 +811,13 @@ impl Daemon {
     }
 
     /// The watcher's own messages to an address, logged in `room` and resolved by `staff`, the copy every route reads.
-    fn sends(
-        &self,
-        room: &Arc<Room>,
-        staff: &Arc<KeptStaff>,
-        clock: Arc<SystemClock>,
-    ) -> Result<WatcherSends, Refusal> {
-        Ok(WatcherSends {
+    fn sends(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>, clock: Arc<SystemClock>) -> WatcherSends {
+        WatcherSends {
             room: Arc::clone(room),
             staff: Arc::<KeptStaff>::clone(staff),
             clock,
             settings: self.settings.clone(),
-        })
+        }
     }
 
     /// The standing members with their state, their unread messages counted in `room`.
@@ -940,10 +935,11 @@ impl Daemon {
     }
 
     /// What reads on the owner's login for the members that `identify` names; over a copy of the store it reads nothing.
-    pub fn owners_reads(&self, identify: Arc<dyn Identify>) -> OwnersReads<System, SystemClock> {
+    pub fn owners_reads(&self, identify: Arc<dyn Identify>, lead: WatcherSends) -> OwnersReads<System, SystemClock> {
         let gh = Env::current().real_tool("gh", &self.main);
         let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
         OwnersReads {
+            lead: Arc::new(lead),
             gh: (self.serves == Serves::Company).then_some(gh),
             build: self.build.clone(),
             installed: Installed { identify },

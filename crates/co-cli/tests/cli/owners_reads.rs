@@ -2,11 +2,11 @@
 
 use std::fs;
 use std::process::{self, Command as Program, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use co_cli::cmd::daemon::installed::Installed;
-use co_cli::cmd::daemon::reads::OwnersReads;
-use co_command::reads::{Answered, OwnersGh, READS, ReadRoute, Shown};
+use co_cli::cmd::daemon::reads::{OwnersReads, TellsLead};
+use co_command::reads::{Answered, OwnersGh, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
 use co_messages::answer::{Asking, Identify};
@@ -41,18 +41,32 @@ impl CommandRunner for Echo {
     }
 }
 
+/// A team lead, and what it heard.
+#[derive(Default)]
+struct Lead(Mutex<Vec<String>>);
+
+impl TellsLead for Lead {
+    fn hears(&self, text: &str) -> Result<(), Refusal> {
+        self.0.lock().expect("the messages").push(text.to_owned());
+        Ok(())
+    }
+}
+
 /// The daemon's handler, in a company with an App.
 struct Desk {
     reads: OwnersReads<Echo, SystemClock>,
     build: TempDir,
+    lead: Arc<Lead>,
 }
 
 impl Desk {
     fn new() -> Desk {
         let build = tempfile::tempdir().expect("a build folder");
         fs::write(build.path().join("app.toml"), APP).expect("the App's settings");
+        let lead = Arc::<Lead>::default();
         Desk {
             reads: OwnersReads {
+                lead: lead.clone(),
                 gh: Some(OwnersGh::of(Echo, SystemClock, "gh".into(), "/home/ada".into())),
                 build: Build::at(build.path()),
                 installed: Installed {
@@ -60,6 +74,7 @@ impl Desk {
                 },
             },
             build,
+            lead,
         }
     }
 
@@ -87,6 +102,7 @@ fn the_installed_co_alone_gets_a_read() {
         out: "gh pr view --repo=ada/company -- 9".to_owned(),
         err: String::new(),
         code: 0,
+        told: None,
     });
     assert_eq!(desk.ask(process::id(), &VIEW), Ok(shown));
     let merge = desk.ask(process::id(), &["pr", "merge", "9", "-R", "ada/company"]);
@@ -122,16 +138,34 @@ fn a_daemon_that_reads_nothing_leaves_it_to_the_caller() {
     assert!(desk.ask(process::id(), &VIEW).is_err());
 }
 
-/// Break: count each process without a session by itself, or tell its own gh to go on once they are used up.
+/// Break: count each process without a session by itself, take co's own limits for the company's, or have its own gh go on
+/// where the settings stop a read.
 #[test]
-fn callers_without_a_session_share_their_reads() {
+fn the_settings_say_how_many_reads_there_are_and_whether_more_are_refused() {
     let desk = Desk::new();
-    for _ in 0..READS {
-        assert!(matches!(desk.ask(process::id(), &VIEW), Ok(Answered::Shown(_))));
-    }
+    let settings = |stops: bool| {
+        let text = format!("[reads]\nan_hour = 2\nstops = {stops}\n");
+        fs::write(desk.build.path().join("budget.toml"), text).expect("the settings");
+    };
+    let told = || match desk.ask(process::id(), &VIEW) {
+        Ok(Answered::Shown(shown)) => shown.told,
+        other => panic!("{other:?}"),
+    };
+    settings(false);
+    assert_eq!((told(), told()), (None, None));
+    let past = told().expect("a word to the member");
+    assert!(past.contains("past the 2 reads an hour"), "{past}");
+    assert!(told().is_some());
+    let heard = desk.lead.0.lock().expect("the messages").clone();
+    assert!(
+        matches!(heard.as_slice(), [one] if one.contains("the callers without a session") && one.ends_with(&past)),
+        "{heard:?}"
+    );
+
+    settings(true);
     let spent = desk.ask(process::id(), &VIEW).expect("an answer");
     assert!(
-        matches!(&spent, Answered::Spent(why) if why.contains("used up")),
+        matches!(&spent, Answered::Spent(why) if why.contains("past the 2 reads an hour")),
         "{spent:?}"
     );
 }
