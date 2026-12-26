@@ -15,6 +15,7 @@ mod closed;
 mod command;
 mod company;
 mod context;
+mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
 mod daemon;

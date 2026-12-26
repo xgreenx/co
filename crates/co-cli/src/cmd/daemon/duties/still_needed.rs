@@ -9,7 +9,7 @@ use crate::cmd::daemon::needing::Needing;
 
 impl Starting<'_> {
     /// Starts [`StillNeeded`].
-    pub fn still_needed(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn still_needed(&mut self) -> Result<(), Refusal> {
         let common = self.common;
         let Common {
             daemon, staff, screens, ..

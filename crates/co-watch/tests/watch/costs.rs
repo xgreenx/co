@@ -1,13 +1,15 @@
 //! What a duty's turn asks of GitHub and of the system, over 10 and over 300 tasks that hold a request each.
 //!
-//! [`LINES`] holds what each may ask for.
+//! [`Line::of`] gives what each may ask for.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::sync::Arc;
 
-use co_core::{Body, Build, Config, Decision, PrRow, PrSettled, PrState, Subject, TakeSaid, Taken, Verdict};
-use co_fixtures::cost::{Cost, FEW, Grows, Line, MANY, What};
+use co_core::{
+    Body, Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, Subject, TakeSaid, Taken, Verdict,
+};
+use co_fixtures::cost::{Cost, FEW, Line, MANY};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, step, verdict_of};
@@ -15,10 +17,15 @@ use co_github::{Activity, GitHub as _, Head, Known, MergeState, MergeStatus, Rol
 use co_messages::members::KeptStaff;
 use co_store::task::{KeptFiles, NoCarry, Step, Tasks as _};
 use co_watch::approved::Approved;
+use co_watch::authorless::Authorless;
 use co_watch::duty::{Duty, Passed};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
 use co_watch::lastmerge::LastMerge;
+use co_watch::leadlast::{LeadLast, Looked};
+use co_watch::leadless::Leadless;
+use co_watch::leftrows::LeftRows;
+use co_watch::reminders::DueReminders;
 use co_watch::standings::{MovedRepos, Outside, Told};
 
 use crate::duties::Desk;
@@ -189,6 +196,41 @@ impl Company {
         })
     }
 
+    fn lead_last(&self) -> LeadLast<FakeGitHub> {
+        LeadLast {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            carry: self.desk.carry(&self.github),
+            github: Arc::clone(&self.github),
+            routing: self.desk.tasks.routing().clone(),
+            looked: Looked::default(),
+        }
+    }
+
+    fn authorless(&self) -> Authorless<FakeGitHub> {
+        Authorless {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            limits: StaffLimits::default(),
+            github: Arc::clone(&self.github),
+            known: Known::new(self.desk.tasks.root().join("known")),
+        }
+    }
+
+    fn left_rows(&self) -> LeftRows {
+        LeftRows {
+            staff: self.staff(),
+            store: Arc::clone(self.desk.store.reading()),
+            tried: Vec::new(),
+        }
+    }
+
+    fn reminders(&self) -> DueReminders {
+        DueReminders {
+            store: Arc::clone(self.desk.store.reading()),
+        }
+    }
+
     /// What each of two turns of `duty` in a row asks for.
     fn turns<D: Duty>(&self, mut duty: D) -> [Cost; 2] {
         [(), ()].map(|()| {
@@ -199,95 +241,6 @@ impl Company {
     }
 }
 
-const LOG: Grows = Grows {
-    what: What::Files,
-    each: 1,
-    why: "a start reads each task's log once",
-};
-const STAMP: Grows = Grows {
-    what: What::Looks,
-    each: 1,
-    why: "a look at the store asks for the time of each task's log",
-};
-
-const LINES: &[Line] = &[
-    Line {
-        of: OPEN_REQUESTS,
-        first: &[
-            LOG,
-            STAMP,
-            Grows {
-                what: What::Asked,
-                each: 3,
-                why: "the checks, the merge state and the activity of each open request, each kind in one call",
-            },
-        ],
-        again: &[
-            STAMP,
-            Grows {
-                what: What::Calls,
-                each: 0,
-                why: "one call for the checks, one for the merge state at the event's commit",
-            },
-            Grows {
-                what: What::Asked,
-                each: 1,
-                why: "breach: the checks of every open request are asked for again, not only of the event's",
-            },
-        ],
-    },
-    Line {
-        of: Approved::<FakeGitHub>::NAME,
-        first: &[
-            LOG,
-            STAMP,
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
-                what: What::Asked,
-                each: 3,
-                why: "the head, its parents and the base of each approved request",
-            },
-        ],
-        again: &[
-            Grows {
-                what: What::Calls,
-                each: 0,
-                why: "one call for the heads and one for the bases, which can move",
-            },
-            Grows {
-                what: What::Asked,
-                each: 2,
-                why: "the head and the base of each approved request",
-            },
-        ],
-    },
-    Line {
-        of: LastMerge::<FakeGitHub>::NAME,
-        first: &[
-            STAMP,
-            Grows {
-                what: What::Files,
-                each: 2,
-                why: "a start reads each task's log and plan once",
-            },
-        ],
-        again: &[Grows {
-            what: What::Files,
-            each: 1,
-            why: "breach: each plan is read again though none changed",
-        }],
-    },
-];
-
-/// The line of `name`.
-fn line(name: &str) -> &'static Line {
-    LINES.iter().find(|line| line.of == name).expect("a line")
-}
-
 /// Break: ask for each request's head by a call of its own.
 #[test]
 fn the_approved_duty_asks_for_all_requests_at_once() {
@@ -296,7 +249,7 @@ fn the_approved_duty_asks_for_all_requests_at_once() {
         company.approves();
         company.turns(company.approved())
     });
-    line(Approved::<FakeGitHub>::NAME).holds(&few, &many);
+    Line::of(Approved::<FakeGitHub>::NAME).holds(&few, &many);
 }
 
 /// Break: ask GitHub again for a merge that was told.
@@ -306,7 +259,7 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
         let company = Company::of(size, PrState::Merged);
         company.turns(company.last_merge())
     });
-    line(LastMerge::<FakeGitHub>::NAME).holds(&few, &many);
+    Line::of(LastMerge::<FakeGitHub>::NAME).holds(&few, &many);
 }
 
 /// A look at every open request, then one after the end of a check at the head of one.
@@ -334,5 +287,53 @@ fn an_event_asks_only_about_the_request_at_its_commit() {
         let again = company.look(&first.0, &moved);
         [first.1, again.1]
     });
-    line(OPEN_REQUESTS).holds(&few, &many);
+    Line::of(OPEN_REQUESTS).holds(&few, &many);
+}
+
+#[test]
+fn the_lead_last_duty_asks_for_all_requests_at_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, PrState::Open);
+        company.approves();
+        company.turns(company.lead_last())
+    });
+    Line::of(LeadLast::<FakeGitHub>::NAME).holds(&few, &many);
+}
+
+#[test]
+fn the_authorless_duty_asks_for_all_requests_at_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, PrState::Open);
+        company.approves();
+        company.desk.fire("dry-peer");
+        company.turns(company.authorless())
+    });
+    Line::of(Authorless::<FakeGitHub>::NAME).holds(&few, &many);
+}
+
+#[test]
+fn the_leadless_duty_reads_an_unchanged_store_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, PrState::Open);
+        company.turns(company.desk.leadless())
+    });
+    Line::of(Leadless::NAME).holds(&few, &many);
+}
+
+#[test]
+fn the_left_rows_duty_reads_an_unchanged_store_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, PrState::Open);
+        company.turns(company.left_rows())
+    });
+    Line::of(LeftRows::NAME).holds(&few, &many);
+}
+
+#[test]
+fn the_reminders_duty_reads_an_unchanged_store_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, PrState::Open);
+        company.turns(company.reminders())
+    });
+    Line::of(DueReminders::NAME).holds(&few, &many);
 }

@@ -11,7 +11,7 @@ use crate::cmd::daemon::staffed::StoreStaffed;
 
 impl Starting<'_> {
     /// Starts [`ReadDays`], where the settings name a model.
-    pub fn days(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn days(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, room, staff, ..
         } = self.common;

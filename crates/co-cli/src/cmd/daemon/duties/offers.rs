@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Offers`].
-    pub fn offers(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn offers(&mut self) -> Result<(), Refusal> {
         let common = self.common;
         let Common {
             daemon,

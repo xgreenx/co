@@ -9,7 +9,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Crowded`].
-    pub fn crowded(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn crowded(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         self.start(Crowded {
             build: Build::at(daemon.main.join(BUILD)),

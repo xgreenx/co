@@ -10,7 +10,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`RunsOver`] and [`RunEnds`].
-    pub fn run_ends(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn run_ends(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, room, staff, ..
         } = self.common;

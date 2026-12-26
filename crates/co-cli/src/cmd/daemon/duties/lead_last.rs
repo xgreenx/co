@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`LeadLast`].
-    pub fn lead_last(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn lead_last(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         let leads = LeadLast {
             staff: Arc::clone(staff),

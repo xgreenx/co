@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Releases`].
-    pub fn releases(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn releases(&mut self) -> Result<(), Refusal> {
         let Common { daemon, room, .. } = self.common;
         self.start(Releases {
             store: daemon.store.clone(),

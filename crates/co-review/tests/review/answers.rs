@@ -5,7 +5,7 @@ use std::path::Path;
 
 use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
-use co_fixtures::cost::{Cost, FEW, Grows, Line, MANY, What};
+use co_fixtures::cost::{Cost, FEW, Line, MANY};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
 use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
@@ -1317,26 +1317,6 @@ fn the_halves_of_a_lot_count_the_requests_a_review_asked_for_changes_in_a_day() 
 /// Break: read each file twice, or read a file again once the head's questions stand in the record.
 #[test]
 fn a_link_reads_the_files_of_the_head_once() -> Outcome {
-    let line = Line {
-        of: "pr link",
-        first: &[
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the text of each changed file is read by a call of its own",
-            },
-            Grows {
-                what: What::Asked,
-                each: 1,
-                why: "the text of each changed file",
-            },
-        ],
-        again: &[Grows {
-            what: What::Files,
-            each: 0,
-            why: "the task's log and the record of the answers",
-        }],
-    };
     let turns = |files: usize| -> Outcome<[Cost; 2]> {
         let mut case = Case::open("told")?;
         case.push_files(HEAD, files);
@@ -1347,6 +1327,6 @@ fn a_link_reads_the_files_of_the_head_once() -> Outcome {
         again?;
         Ok([cost, next])
     };
-    line.holds(&turns(FEW)?, &turns(MANY)?);
+    Line::of("pr link").holds(&turns(FEW)?, &turns(MANY)?);
     Ok(())
 }

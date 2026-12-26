@@ -6,7 +6,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`NoteSources`].
-    pub fn note_sources(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn note_sources(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         self.start(NoteSources {
             store: daemon.store.clone(),

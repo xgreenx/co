@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Authorless`].
-    pub fn authorless(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn authorless(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         let authorless = Authorless {
             staff: Arc::clone(staff),

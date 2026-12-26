@@ -6,7 +6,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`DrillWatch`].
-    pub fn drill(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn drill(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         self.start(DrillWatch::of(&daemon.home))
     }
