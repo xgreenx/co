@@ -86,14 +86,16 @@ impl Way<'_> {
             return Ok(End::Numbered(opened));
         }
         let mut known = self.known().at(Stage::Checks)?;
+        self.leaves(&stands, &mut known).at(Stage::Checks)?;
+        let mut done = args.done.as_deref();
         if args.again {
             self.tries_again(&mut known).at(Stage::Checks)?;
+        } else {
+            self.goes_past_left(&mut known, &mut done).at(Stage::Answer)?;
         }
-        let mut done = args.done.as_deref();
-        self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Answer)?;
         let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
         if let Some(next) = &next {
-            self.goes_past_notes(&stands.named, next, &mut known, &mut done)
+            self.goes_past_notes(&stands.named, next, &mut known, args.again, &mut done)
                 .at(Stage::Answer)?;
         }
         if done.is_some() {
@@ -191,13 +193,17 @@ impl Way<'_> {
         Ok(self.pinned(&stands.head)?.map(To::Version))
     }
 
-    /// Refused while a version that was left has no answer; `done` is one.
-    fn goes_past_left(&self, stands: &Stands, known: &mut Known, done: &mut Option<&str>) -> Result<(), Refusal> {
+    /// Leaves the version that the company went back from, and forgets those that the serving one holds.
+    fn leaves(&self, stands: &Stands, known: &mut Known) -> Result<(), Refusal> {
         if self.went_back(&stands.named)? {
             let left = Next::of(&To::Back, &self.main(), (&stands.head, &stands.named))?;
             known.leave(&left.commit.rev, "the company went back from it".to_owned());
         }
-        self.drop_older(&stands.named, known)?;
+        self.drop_older(&stands.named, known)
+    }
+
+    /// Refused while a version that was left has no answer; `done` is one.
+    fn goes_past_left(&self, known: &mut Known, done: &mut Option<&str>) -> Result<(), Refusal> {
         let open = known.left.iter_mut().filter(|(_, left)| left.done.is_none());
         let open: Vec<_> = open.collect();
         if open.is_empty() {
@@ -251,6 +257,7 @@ impl Way<'_> {
         named: &Commit,
         next: &Out,
         known: &mut Known,
+        again: bool,
         done: &mut Option<&str>,
     ) -> Result<(), Refusal> {
         let mut open = self.notes(named, &next.commit)?;
@@ -260,8 +267,10 @@ impl Way<'_> {
         }
         let Some(what) = done.take() else {
             let open: Vec<String> = open.iter().map(Note::to_string).collect();
+            // An answer without `--again` would pass over the version that this call tries anew.
+            let words = if again { "--again --done" } else { "--done" };
             return Err(Refusal::new(format!(
-                "{} asks something of the company:\n{}\n`co version next --done \"<what you did>\"` goes on",
+                "{} asks something of the company:\n{}\n`co version next {words} \"<what you did>\"` goes on",
                 next.version,
                 open.join("\n")
             )));

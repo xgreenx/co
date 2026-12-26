@@ -4417,6 +4417,33 @@ fn next_tries_a_version_again_once_its_cause_is_mended() {
     assert_eq!(versions.tried.lock().whole().len(), 2);
 }
 
+/// What the company went back for is mended elsewhere. Each case with and without a call before that names the way back.
+/// Breaks: leave the version anew in the call that tries it; ask for `--again` before the way back is known.
+#[test]
+fn next_tries_a_version_again_that_the_company_went_back_from() {
+    for asked_before in [true, false] {
+        let mut versions = Versions::open("");
+        versions.approved = true;
+        for to in ["0.3.0", "0.3.0", "back", "back"] {
+            versions.go(to).expect("a step");
+        }
+        if asked_before {
+            let waits = versions.go("next").expect_err("no answer yet").to_string();
+            assert!(waits.contains("`co version next --again`"), "{waits}");
+        }
+        versions.again = true;
+        let opened = versions.go("next").expect("a request");
+        versions.again = false;
+        let live = versions.go("next").expect("live");
+
+        assert!(opened.contains(&Origin::link(3).to_string()), "{opened}");
+        assert!(
+            live.starts_with("next: `co version 0.3.0`\n") && live.contains("live: "),
+            "{live}"
+        );
+    }
+}
+
 /// The way back from a version that laid another text undoes that text too, and says so: the check before a merge lets a
 /// text pass by that word alone. Break: name none.
 #[test]
@@ -4571,6 +4598,32 @@ fn next_waits_until_the_company_did_what_a_note_says() {
     assert_eq!(tried, 0);
     assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
     assert!(live.contains("live: "), "{live}");
+}
+
+/// A version that came by its number has notes that nobody answered. Break: name `--done` alone, which passes the version
+/// over.
+#[test]
+fn a_note_of_a_version_tried_again_is_answered_beside_again() {
+    let mut versions = Versions::open("");
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(
+        program.join("changes").join("a-key.do.md"),
+        "- **Name a key** in `x.toml`.\n",
+    )
+    .expect("a note");
+    versions.commits[1] = program.commit_all("a release");
+    program.run(&["tag", "0.5.0"]);
+    versions.approved = true;
+    for to in ["0.5.0", "0.5.0", "back", "back"] {
+        versions.go(to).expect("a step");
+    }
+
+    versions.again = true;
+    let waits = versions.go("next").expect_err("no answer yet").to_string();
+    let opened = versions.done("named it").expect("a request");
+
+    assert!(waits.contains("`co version next --again --done "), "{waits}");
+    assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
 }
 
 /// Break: merge on the trial's word alone.
