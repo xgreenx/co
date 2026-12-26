@@ -675,6 +675,14 @@ fn the_checks_leave_the_record_of_an_older_version_as_it_was() {
     assert_ne!(own.told, ChecksTold::default());
 }
 
+/// Break: read the record of a duty by the type it has now, and one that kept nothing in the version before never runs again.
+#[test]
+fn a_duty_that_kept_nothing_before_begins_with_an_empty_memory() {
+    let desk = Desk::new();
+    desk.saved("alerts", r#"{"told":null,"posted":[]}"#);
+    assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
+}
+
 /// A turn that panics is a failed turn: the record stands, and the next turn runs.
 /// Break: no catch around the turn, and the panic ends the duty's thread.
 #[test]

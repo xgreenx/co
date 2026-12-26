@@ -25,6 +25,7 @@ use co_store::task::{
 };
 use jiff::Timestamp;
 
+use crate::callersindex::UnderReview;
 use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
@@ -302,15 +303,25 @@ impl Told {
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
     }
 
-    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own; none while one
-    /// of them is not read yet.
-    pub(crate) fn heads(&self, repo: &Repo) -> Option<BTreeSet<Sha>> {
+    /// Each repository of which it knows a request.
+    pub(crate) fn repositories(&self) -> BTreeSet<Repo> {
+        self.requests.keys().map(|pr| pr.repo.clone()).collect()
+    }
+
+    /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while one of them is
+    /// not read yet.
+    pub(crate) fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
         self.at?;
         let open = |one: &Standing| one.told().is_none_or(|(state, _)| state.state == PrState::Open);
         let requests = self.requests.iter().filter(|(pr, one)| pr.repo == *repo && open(one));
-        let read: Option<Vec<_>> = requests.map(|(_, one)| one.ci.as_ref()).collect();
-        let own = read?.into_iter().filter(|ci| !ci.draft && !ci.cross);
-        Some(own.map(|ci| ci.head.clone()).collect())
+        let read: Option<Vec<_>> = requests.map(|(pr, one)| Some((pr, one.ci.as_ref()?))).collect();
+        let own = read?.into_iter().filter(|(_, ci)| !ci.draft && !ci.cross);
+        let told = own.map(|(pr, ci)| UnderReview {
+            pr: pr.clone(),
+            head: ci.head.clone(),
+            base: ci.base.clone(),
+        });
+        Some(told.collect())
     }
 
     /// Whether an open task links `pr`, so that [`Told::carried`] tells of its verdicts.
