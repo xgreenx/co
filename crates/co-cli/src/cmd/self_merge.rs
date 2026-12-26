@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::process::ExitCode;
-use std::slice;
+use std::time::Duration;
 
 use clap::Subcommand;
 use co_core::company::REPOSITORY;
@@ -12,8 +12,8 @@ use co_github::{Lent, MainRow};
 use co_messages::messages::record::MergeLine;
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::queue::{
-    LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute,
-    StandingLinesRoute, Stop,
+    LastMergeLinesRoute, MergeLook, MergeLookRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch,
+    SelfMergeSwitchRoute, SelfMergesRoute, StandingLinesRoute, Stop,
 };
 use co_review::by_itself::{Found, Hand, Judging, MergeLines};
 use co_review::company::{Company, CompanyError};
@@ -23,6 +23,9 @@ use crate::cmd::msg::{ANSWER, Print};
 use crate::cmd::settings::head::HeadCheck;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
+
+/// How long a first judgement of a request may take.
+const JUDGED: Duration = Duration::from_secs(60);
 
 /// Which merge lines merge by themselves.
 #[derive(Clone, Debug, Subcommand)]
@@ -59,7 +62,8 @@ impl Command for SelfMergeCommand {
 
     fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        if place.copy_folder().is_some() {
+        let of_company = !matches!(self, SelfMergeCommand::Try { .. });
+        if of_company && place.copy_folder().is_some() {
             return Err(Refusal::new(
                 "merge lines and their switch are in the company's own messages, never beside a CO_STORE folder.",
             ));
@@ -85,10 +89,9 @@ impl SelfMergeCommand {
     /// Runs `co self-merge try`.
     fn tries(url: PullRequestRef, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let judged = Judged::of(place, slice::from_ref(&url))?.found.pop();
-        let found = judged.ok_or_else(|| Refusal::new(format!("{url} was not judged")))??;
+        let look = ask::<MergeLookRoute>(place.daemon()?, &url, JUDGED)?;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
-        ctx.out.print(Tried { url, found })?;
+        ctx.out.print(Looked(look))?;
         ctx.out.print(Stands(stands))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -258,12 +261,28 @@ impl fmt::Display for Listed {
 }
 
 /// What `co self-merge try` prints.
-struct Tried {
-    url: PullRequestRef,
-    found: Found,
+struct Looked(MergeLook);
+
+impl fmt::Display for Looked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Looked(MergeLook { text, at, old }) = self;
+        let since = match old {
+            true => {
+                "; something changed since, or that was long ago: it is judged anew now, so ask again in some seconds"
+            }
+            false => "",
+        };
+        writeln!(f, "{}\njudged at {at}{since}", text.trim_end())
+    }
 }
 
-impl fmt::Display for Tried {
+/// What was found of a request, in words.
+pub(crate) struct Tried<'f> {
+    pub(crate) url: &'f PullRequestRef,
+    pub(crate) found: &'f Found,
+}
+
+impl fmt::Display for Tried<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Tried { url, found } = self;
         let line = |f: &mut fmt::Formatter<'_>| match &found.line {

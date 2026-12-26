@@ -6,6 +6,8 @@ use co_core::{Build, ConfigError, Repo};
 use jiff::SignedDuration;
 use serde::Deserialize;
 
+use crate::{Ended, Gate, GitHub, GitHubError};
+
 /// The workflow runs and the main branches that are watched.
 const RUNS: &str = "runs.toml";
 
@@ -53,6 +55,26 @@ impl MainRows {
 }
 
 impl MainRow {
+    /// The link of the red run that stops the merges onto the branch, but for its mend; none where it stops none.
+    pub fn stopped_by(&self, github: &impl GitHub) -> Result<Option<String>, GitHubError> {
+        if !self.stops_merges {
+            return Ok(None);
+        }
+        for (workflow, gate) in &self.workflows {
+            let runs = github.runs(&self.repo, workflow, "push", Some(&self.branch))?;
+            let jobs = |run| github.job_attempts(&self.repo, run);
+            let red = |ended| match ended {
+                Ended::Passed => Some(false),
+                Ended::Broken(_) | Ended::Red { .. } => Some(true),
+                Ended::NoMachine | Ended::Silent => None,
+            };
+            if let Some((run, true)) = Gate(gate).newest(runs, jobs, red)? {
+                return Ok(Some(run.url));
+            }
+        }
+        Ok(None)
+    }
+
     /// Where a row names no number, and for a repository without a row.
     pub const fn most_ready() -> usize {
         5

@@ -238,6 +238,27 @@ impl Route for SelfMergeSwitchRoute {
     type Answer = SelfMerge;
 }
 
+/// `self_merge.look`: what would keep a pull request from merging by itself.
+pub struct MergeLookRoute;
+
+impl Route for MergeLookRoute {
+    const NAME: &'static str = "self_merge.look";
+    type Ask = PullRequestRef;
+    type Answer = MergeLook;
+    const WRITES: bool = false;
+}
+
+/// How a pull request was judged last. No merge goes by it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeLook {
+    /// What keeps it from merging by itself, in words.
+    pub text: String,
+    /// When it was judged.
+    pub at: At,
+    /// Whether something of it changed since, or that was long ago: it is judged anew by now.
+    pub old: bool,
+}
+
 /// `self_merge.standing`: whether they do.
 pub struct SelfMergeRoute;
 

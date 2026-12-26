@@ -259,6 +259,8 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         },
         since: AT.parse().expect("a moment"),
         told: None,
+        mends: None,
+        room: false,
     }
 }
 

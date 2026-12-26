@@ -289,6 +289,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "pr state $PR", &["pr.state", "calls.read"]),
     asks("developer", "prs --json", &["prs.read"]).given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks(
+        "developer",
+        "self-merge try $PR",
+        &["self_merge.look", "self_merge.standing"],
+    ),
     asks("developer", "word show W-0001", &["word.show"]),
     asks("developer", "answer Q-0001 yes", &["question.answer"]),
     asks("developer", "docker extend $TASK", &["docker.extend"]),
@@ -313,8 +318,8 @@ pub(super) const ASKS: &[Asks] = &[
 
 /// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
-/// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and
-/// `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it.
+/// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
+/// others of `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
@@ -377,7 +382,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge list",
     "self-merge off",
     "self-merge on",
-    "self-merge try",
     "settings check",
     "settings lay",
     "settings web",

@@ -1,0 +1,259 @@
+//! What keeps a request from merging by itself, as a member hears it: from the last judgement, and which events, verdicts
+//! and lines make that old.
+
+use std::cell::Cell;
+use std::sync::mpsc::{self, Receiver, RecvError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use co_core::{Decision, PullRequestRef, Refusal, Whole as _};
+use co_fixtures::clock::Hands;
+use co_fixtures::pr;
+use co_fixtures::tasks::{TaskFolder, URL, pull, session, verdict_of};
+use co_messages::answer::{Answer as _, Asking};
+use co_messages::members::KeptStaff;
+use co_messages::queue::MergeLook;
+use co_watch::event::{GitHubEvent, PrChange};
+use co_watch::hook::Kind;
+use co_watch::mergelooks::{HearsComplete as _, LooksAtMerges, MergeLooks};
+use co_watch::prs::Hears as _;
+use jiff::SignedDuration;
+
+use crate::moves::room;
+
+const NOW: &str = "2026-12-20T10:00:00Z";
+const OTHER: &str = pr!(10);
+
+thread_local! {
+    /// Goes when the thread of the last look on it ends.
+    static LOOKS: Cell<Option<Sender<()>>> = const { Cell::new(None) };
+}
+
+/// A look that began.
+struct Look {
+    pr: PullRequestRef,
+    /// Closes once the look's thread ended.
+    ended: Receiver<()>,
+}
+
+impl Look {
+    /// Waits until a look beside has ended and its words are kept.
+    fn ends(&self) {
+        assert_eq!(self.ended.recv(), Err(RecvError));
+    }
+}
+
+/// GitHub's judge, who tells of each look that began and gives what the test sends for it.
+struct Judge {
+    began: Mutex<Sender<Look>>,
+    says: Mutex<Receiver<Result<String, Refusal>>>,
+}
+
+impl LooksAtMerges for Judge {
+    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
+        let (looks, ended) = mpsc::channel();
+        LOOKS.set(Some(looks));
+        let look = Look { pr: pr.clone(), ended };
+        self.began.lock().whole().send(look).expect("the test listens");
+        self.says.lock().whole().recv().expect("the test answers")
+    }
+}
+
+struct Desk {
+    tasks: TaskFolder,
+    clock: Hands,
+    looks: MergeLooks<Judge>,
+    began: Receiver<Look>,
+    says: Sender<Result<String, Refusal>>,
+}
+
+impl Desk {
+    fn open() -> Desk {
+        let tasks = TaskFolder::open();
+        tasks.staffed();
+        let clock = Hands::at(NOW.parse().expect("a moment"));
+        let (began, heard) = mpsc::channel();
+        let (says, said) = mpsc::channel();
+        let judge = Judge {
+            began: Mutex::new(began),
+            says: Mutex::new(said),
+        };
+        let room = room(&tasks.suite().root().join("messages"));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
+        let looks = MergeLooks::of(judge, room, staff, Arc::new(clock.clone()));
+        Desk {
+            tasks,
+            clock,
+            looks,
+            began: heard,
+            says,
+        }
+    }
+
+    fn says(&self, text: &str) {
+        self.says.send(Ok(text.to_owned())).expect("the judge listens");
+    }
+
+    fn ask(&self) -> Result<MergeLook, Refusal> {
+        ask(&self.looks)
+    }
+
+    /// The words it is answered with, and whether they are old.
+    fn told(&self) -> (String, bool) {
+        let look = self.ask().expect("a judgement");
+        (look.text, look.old)
+    }
+
+    /// A first judgement, `first`, that nothing has changed since.
+    fn judged() -> Desk {
+        let desk = Desk::open();
+        desk.says("first");
+        assert_eq!(desk.told(), ("first".to_owned(), false));
+        assert_eq!(desk.looked(), 1);
+        desk
+    }
+
+    /// How many looks began since the last count.
+    fn looked(&self) -> usize {
+        self.began.try_iter().count()
+    }
+
+    /// Holds that the kept words are told as old, and `second` once the look beside has ended.
+    fn is_judged_anew(&self) {
+        assert_eq!(self.told(), ("first".to_owned(), true));
+        let look = self.began.recv().expect("a look beside");
+        assert_eq!(look.pr, pull(URL));
+        assert_eq!(self.told(), ("first".to_owned(), true), "nobody waits for it");
+        self.says("second");
+        look.ends();
+        assert_eq!(self.told(), ("second".to_owned(), false));
+        assert_eq!(self.looked(), 0, "one look for all who asked");
+    }
+}
+
+fn ask(looks: &MergeLooks<Judge>) -> Result<MergeLook, Refusal> {
+    let asking = Asking {
+        name: "dry-developer".parse().expect("a name"),
+        member: "local_developer".parse().expect("a session"),
+        session: "local_developer".parse().expect("a session"),
+    };
+    looks.answer(&asking, pull(URL))
+}
+
+fn event(kind: Kind, number: Option<u64>, change: Option<PrChange>) -> GitHubEvent {
+    GitHubEvent {
+        delivery: None,
+        kind,
+        repo: pull(URL).repo,
+        number,
+        head: None,
+        outside: None,
+        going: false,
+        change,
+        branch: None,
+        workflow: None,
+        base: None,
+    }
+}
+
+/// Break: ask GitHub at each call; or let an event of another request make the words old.
+#[test]
+fn a_second_ask_is_answered_from_the_first_judgement() {
+    let desk = Desk::judged();
+    let other = pull(OTHER).number;
+    desk.looks
+        .hear(&event(Kind::PullRequest, Some(other), Some(PrChange::Pushed)));
+    let going = GitHubEvent {
+        going: true,
+        ..event(Kind::CheckRun, Some(pull(URL).number), None)
+    };
+    desk.looks.hear(&going);
+    for _ in 0..10 {
+        assert_eq!(desk.told(), ("first".to_owned(), false));
+    }
+    assert_eq!(desk.looked(), 0);
+}
+
+/// Breaks: tell words as new after an event of the request, or of the checks on a branch that it may go into; or start a
+/// look for each who asks.
+#[test]
+fn an_event_makes_the_words_old_and_one_look_brings_new_ones() {
+    let pushed = event(Kind::PullRequest, Some(pull(URL).number), Some(PrChange::Pushed));
+    for event in [pushed, event(Kind::WorkflowRun, None, None)] {
+        let desk = Desk::judged();
+        desk.looks.hear(&event);
+        desk.is_judged_anew();
+    }
+}
+
+/// No event of GitHub's tells of a verdict. Break: go by the events alone.
+#[test]
+fn a_verdict_makes_the_words_old() {
+    let desk = Desk::judged();
+    let verdict = verdict_of("developer", Decision::Approve);
+    desk.tasks
+        .append("T-0001", &session("local_developer"), verdict.into(), None)
+        .expect("a verdict");
+    desk.is_judged_anew();
+}
+
+/// Break: let words stand for ever where an event was lost.
+#[test]
+fn words_are_old_after_ten_minutes() {
+    let desk = Desk::judged();
+    desk.clock.pass(SignedDuration::from_mins(9));
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+    desk.clock.pass(SignedDuration::from_mins(1));
+    desk.is_judged_anew();
+}
+
+/// Break: judge once for each who asks before the first words.
+#[test]
+fn all_who_ask_first_wait_for_one_judgement() {
+    let desk = Desk::open();
+    let asks = [(); 5].map(|()| {
+        let looks = desk.looks.clone();
+        thread::spawn(move || ask(&looks))
+    });
+    desk.began.recv().expect("a look");
+    desk.says("first");
+    for one in asks {
+        assert_eq!(one.join().expect("it ends").expect("a judgement").text, "first");
+    }
+    assert_eq!(desk.looked(), 0);
+}
+
+/// Breaks: keep a failure for whoever asks later; or take what the duty found for no judgement.
+#[test]
+fn a_look_that_failed_is_made_again_and_the_duty_s_words_are_kept() {
+    let desk = Desk::open();
+    let away = Refusal::new("GitHub is away");
+    desk.says.send(Err(away.clone())).expect("the judge listens");
+    assert_eq!(desk.ask().map(|look| look.text), Err(away));
+    let found = desk.looks.keeps(&pull(URL), || Ok((7, "first".to_owned())));
+    assert_eq!(found, Ok(7));
+    assert_eq!(desk.looked(), 1);
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+    assert_eq!(desk.looked(), 0);
+}
+
+/// Breaks: wait for the first who asks; or judge a reviewed request again at each event that changes nothing of it.
+#[test]
+fn a_request_is_judged_before_anybody_asks_once_it_is_ready_or_reviewed() {
+    let is_ready = event(Kind::PullRequest, Some(pull(URL).number), Some(PrChange::Ready));
+    for ready in [true, false] {
+        let desk = Desk::open();
+        if ready {
+            desk.looks.hear(&is_ready);
+        } else {
+            desk.looks.complete(&pull(URL));
+        }
+        let look = desk.began.recv().expect("a look");
+        assert_eq!(look.pr, pull(URL));
+        desk.says("first");
+        look.ends();
+        assert_eq!(desk.told(), ("first".to_owned(), false));
+        desk.looks.complete(&pull(URL));
+        assert_eq!(desk.looked(), 0);
+    }
+}

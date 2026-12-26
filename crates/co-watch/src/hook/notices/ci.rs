@@ -65,6 +65,7 @@ impl<G: GitHub> Teller<G> {
         let Some(to) = self.merger(pr, linked, &ci.head)? else {
             return Ok(());
         };
+        self.complete.complete(pr);
         let left = format!(
             "Every review is in. Left: `{} msg send {to} --merge {pr} --sha {} --body-file -`.",
             self.co.display(),
