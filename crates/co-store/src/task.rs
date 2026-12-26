@@ -39,6 +39,7 @@ use co_core::{
     Minute,
     NoteId,
     Orbit,
+    PrLook,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -409,6 +410,8 @@ pub struct Task {
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The merged PR that each linked PR mends.
     pub mends: IndexMap<PullRequestRef, PullRequestRef>,
+    /// How to see each linked PR live, where its author said it.
+    pub looks: IndexMap<PullRequestRef, PrLook>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -631,6 +634,11 @@ impl Task {
                     self.outside
                         .insert(linked.url.clone(), linked.author.clone());
                 }
+            }
+            Body::PrLook(look) => {
+                // The last one said stands last.
+                self.looks.shift_remove(&look.url);
+                self.looks.insert(look.url.clone(), (**look).clone());
             }
             Body::PrOutside(outside) => {
                 self.outside
@@ -1025,6 +1033,18 @@ impl Task {
         }
         merged.retain(|row, _| !open.contains(row));
         merged
+    }
+
+    /// How to see `row` live: what the author of the last of its PRs that has such words said there; none of a PR that
+    /// closed unmerged.
+    pub fn look_of(&self, row: &str) -> Option<&PrLook> {
+        let closed = |pr: &PullRequestRef| {
+            let settled = self.settled.get(pr);
+            settled.is_some_and(|settled| settled.body.state == PrState::Closed)
+        };
+        let of_row = |pr: &PullRequestRef| self.rows_of(pr).iter().any(|one| one == row);
+        let mut looks = self.looks.values().rev();
+        looks.find(|look| of_row(&look.url) && !closed(&look.url))
     }
 
     /// Whether `pr` repairs a merged request for `row` that another member linked: that one's work on the row is over.

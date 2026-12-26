@@ -457,6 +457,31 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     );
 }
 
+/// Breaks: drop the words of the first link, or of a later one; or take how to look without what that has to show.
+#[test]
+fn a_link_takes_how_to_see_it_live() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = |words: &[&str]| {
+        let mut call = vec!["pr", "link", &case.task, NEW];
+        call.extend(words);
+        let ran = case.co("developer", &call, &checkout.path());
+        let task = case.task();
+        let look = task.looks.get(&pull(NEW));
+        let look = look.map(|look| (look.how.clone(), look.shows.clone()));
+        (ran.code, look)
+    };
+    let said = |how: &str, shows: &str| Some((how.to_owned(), shows.to_owned()));
+
+    assert_eq!(link(&["--look", "co costs"]), (Some(2), None));
+    let first = link(&["--look", "co costs", "--shows", "a line of readers"]);
+    assert_eq!(first, (Some(0), said("co costs", "a line of readers")));
+    let later = link(&["--look", "the page of costs", "--shows", "it has a line"]);
+    assert_eq!(later, (Some(0), said("the page of costs", "it has a line")));
+}
+
 /// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
 #[test]
 fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author() {
