@@ -1,17 +1,14 @@
 //! The trial of a program on a store of its own: this build passes it, and a build that does one thing wrong fails at the
 //! step that does it.
-//!
-//! macOS only: the daemon names its callers by `LOCAL_PEERTOKEN` and answers no one it cannot name.
 
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::Command as Process;
 
-use co_cli::cmd::update::trial::{Trial, Tries as _};
+use co_cli::cmd::update::trial::{GITHUB, Trial, Tries as _};
 use co_core::Home;
 use co_fixtures::Program as _;
-use co_fixtures::github::Repo as _;
 use co_fixtures::renamed::Renamed;
 use co_sys::FileLock;
 use tempfile::TempDir;
@@ -27,14 +24,7 @@ struct Tried {
 impl Tried {
     /// One whose program is this build.
     fn open() -> Tried {
-        let company = Renamed::open().expect("a company");
-        // A program finds the main checkout by the repository that its tables lie in, and a task's pin on origin's main there.
-        let folder = company.at(".");
-        folder.init("main");
-        folder.commit_all("the company");
-        folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        let program = company.at("bin/co");
-        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        let company = Renamed::serving(env!("CARGO_BIN_EXE_co").as_ref()).expect("a company");
         Tried {
             company,
             home: short_home(),
@@ -63,7 +53,15 @@ impl Tried {
 
     /// Tries it: why it failed.
     fn run(&self) -> Result<(), String> {
-        let trial = Trial(Home::at(self.home.path()));
+        self.run_with(GITHUB)
+    }
+
+    /// Tries it while `github` answers for GitHub: why it failed.
+    fn run_with(&self, github: &str) -> Result<(), String> {
+        let trial = Trial {
+            home: Home::at(self.home.path()),
+            github: github.to_owned(),
+        };
         trial.run(&self.company.at("bin/co")).map_err(|e| e.to_string())
     }
 
@@ -176,4 +174,15 @@ fn a_verdict_that_leaves_no_line_fails_the_trial() {
 #[test]
 fn a_ringer_that_ends_fails_the_trial() {
     fails("msg ring", "exit 0", "ringer: `co msg ring` ended before it said");
+}
+
+/// Break: try the program with this version's own answers whatever is named.
+#[test]
+fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words() {
+    let other = GITHUB.replace("\"api repos/trial/trial/compare/\"*)", "\"api another/form/\"*)");
+    assert_ne!(other, GITHUB);
+
+    let why = Tried::open().run_with(&other).expect_err("no answer to the compare");
+
+    assert!(why.contains("no answer to: api repos/trial/trial/compare/"), "{why}");
 }

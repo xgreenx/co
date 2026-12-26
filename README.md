@@ -57,7 +57,7 @@ xattr -d com.apple.quarantine co-aarch64-apple-darwin
 
 You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. Git needs your `user.name` and `user.email`: `co` commits too.
 
-`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in; but the daemon can't tell there who calls it, so it refuses each command that asks it, the sign-in too.
+`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in. The daemon answers commands from Linux 6.5 on; an older kernel can't tell it who calls, so it refuses each command that asks it, the sign-in too.
 
 ```sh
 git clone https://github.com/xgreenx/co && cd co

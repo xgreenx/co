@@ -60,7 +60,7 @@ pub const MESSAGES: &str = "messages";
 pub const CURRENT: &str = "events.jsonl";
 /// The branch the store's work tree holds.
 pub const BRANCH: &str = "tasks";
-/// A write adds the whole current message log to git, so a log past this many bytes becomes an older one.
+/// A write adds the whole current log to git, so a message log or a task's past this many bytes becomes an older one.
 pub const ROTATE_AT: usize = 256 * 1024;
 /// The target of the debug event that tells how long a write held the store lock, in `held_us`.
 pub const HELD: &str = "co_store::lock";

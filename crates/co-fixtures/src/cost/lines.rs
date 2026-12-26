@@ -390,9 +390,14 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks for the runs of a workflow, which the tests' company has none of",
     ),
     (
+        "follow-main",
+        "it asks git in the main checkout, and GitHub once for all new commits",
+    ),
+    (
         "left-free",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),
+    ("lock-gaps", "it goes through the places that a machine closes"),
     ("locked sessions", "it reads the sessions' own records"),
     (
         "note-sources",

@@ -52,7 +52,7 @@ use co_review::holds::{Holds, TellsStages};
 use co_review::last_row::{AfterEnded, LastRow};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned};
-use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
+use co_review::pr_row::{Mended, OpenRow, RowLine, RowOfPr};
 use co_review::split::Needs;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
@@ -616,6 +616,29 @@ impl Post<'_, '_> {
         named
             .into_iter()
             .try_for_each(|row| self.row_of(co, task, pr, Some(row)))
+    }
+
+    /// Records that `pr` repairs `mended`, says for which rows it is so, and tells the author of the merged one. The link
+    /// has landed, so a message that fails is only said.
+    fn mends(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        mended: &Mended,
+    ) -> Result<(), Refusal> {
+        let new = co.mends(task, pr, mended)?;
+        let (merged, rows) = (&mended.pr, mended.rows.join(", "));
+        self.out
+            .print(format_args!("{pr} mends {merged}, and is for {rows} as that was.\n"))?;
+        if new && mended.author != co.session.id {
+            let text = format!("{pr} mends your {merged}, for {rows} of {task}.");
+            Post::landed(
+                self.tell(&mended.author, text, Kind::Notice),
+                format!("the notice to {}", mended.author),
+            );
+        }
+        Ok(())
     }
 
     /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.

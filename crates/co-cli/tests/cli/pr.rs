@@ -12,7 +12,7 @@ use clap::Parser;
 use co_cli::cmd::company::MergeArgs;
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
-use co_core::{Assigned, Body, Build, PrLinked, PrRow};
+use co_core::{Assigned, Body, Build, PrLinked, PrRow, PrSettled, PrState};
 use co_fixtures::github::Repo;
 use co_fixtures::store::{git, repository};
 use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
@@ -310,6 +310,47 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
         case.sent.lock().expect("the messages").is_empty(),
         "a first link replaces nobody"
     );
+}
+
+/// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
+#[test]
+fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author() {
+    let case = Case::new();
+    let peer = session("local_peer");
+    let row = PrRow {
+        url: pull(FIRST),
+        row: "Lights".to_owned(),
+        beside: Vec::new(),
+    };
+    let settled = PrSettled {
+        url: pull(FIRST),
+        state: PrState::Merged,
+    };
+    let link = PrLinked {
+        url: pull(FIRST),
+        author: String::new(),
+    };
+    for body in [Body::from(link), row.into(), settled.into()] {
+        case.folder
+            .append(&case.task, &peer, body, None)
+            .expect("the merged one");
+    }
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+
+    let words = ["pr", "link", &case.task, NEW, "--mends", FIRST];
+    let ran = case.co("developer", &words, &checkout.path());
+
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
+    assert!(ran.out.contains(&mends), "{}", ran.out);
+    assert_eq!(case.task().rows_of(&pull(NEW)), ["Lights"]);
+    let told = [format!("{NEW} mends your {FIRST}, for Lights of {}.", case.task)];
+    assert_eq!(case.inbox("peer"), told);
+    let again = case.co("developer", &words, &checkout.path());
+    assert_eq!(again.code, Some(0), "{}", again.err);
+    assert_eq!(case.inbox("peer"), told, "once");
 }
 
 /// Each link prints it, the second of the same PR too. Break: leave the question to the push.
@@ -1218,20 +1259,26 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
 }
 
 /// The stand-in for `gh` asks the daemon before it opens one. Breaks: ask about a draft not at all; leave out the text; or
-/// read the changed files from another folder than the call's.
+/// read the changed files or the branch from another folder than the call's.
 #[test]
 fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
+    let at = |name: &str| joining.checkout.path().run(&["rev-parse", name]).trim().to_owned();
+    let branch = joining.checkout.path().run(&["branch", "--show-current"]);
+    let stands = (branch.trim().to_owned(), at("HEAD"));
     let home = short_home();
     let stand_in = StandIn {
         home: home.path(),
         tasks: joining.case.folder.root(),
     };
-    stand_in.serve(|asked: Request<CrowdAsk>| {
+    stand_in.serve(move |asked: Request<CrowdAsk>| {
         assert_eq!(asked.route, CrowdRoute::NAME);
-        let CrowdAsk { own, files, text, .. } = asked.ask;
+        let CrowdAsk {
+            own, files, text, tip, ..
+        } = asked.ask;
         assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
+        assert_eq!(tip.map(|tip| (tip.branch, tip.head.to_string())), Some(stands.clone()));
         Answer::of(&(!text.contains("Alone:")).then_some("There are five."))
     });
     let case = Case { home, ..joining.case };

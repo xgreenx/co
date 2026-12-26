@@ -300,12 +300,16 @@ pub struct Task {
     pub learned: BTreeMap<String, BTreeSet<NoteId>>,
     /// Each linked PR, with the member that linked it.
     pub prs: IndexMap<PullRequestRef, String>,
+    /// The members that wrote a part of a linked PR and let another go on with it.
+    pub wrote: BTreeMap<PullRequestRef, BTreeSet<String>>,
     /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
     pub outside: IndexMap<PullRequestRef, String>,
     /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// The merged PR that each linked PR mends.
+    pub mends: IndexMap<PullRequestRef, PullRequestRef>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -461,6 +465,10 @@ impl Task {
             Body::Left(left) => {
                 let row = Row::id_of(&left.row).to_owned();
                 self.row_takes.shift_remove(&row);
+                let member = self.member_id(&session).to_owned();
+                for pr in left.handed_on.keys() {
+                    self.wrote.entry(pr.clone()).or_default().insert(member.clone());
+                }
                 self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
@@ -521,6 +529,9 @@ impl Task {
                         rows.retain(|row| *row != left.row);
                     }
                 }
+            }
+            Body::PrMends(mend) => {
+                self.mends.insert(mend.url.clone(), mend.mends.clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
@@ -768,7 +779,8 @@ impl Task {
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with
-    /// those and when the merge was recorded; `coming` is a merge that no line records yet.
+    /// those and when the merge was recorded; `coming` is a merge that no line records yet. An open repair keeps a row from
+    /// them only where the member that linked the merged request linked it too.
     pub fn merged_rows(&self, coming: Option<(&PullRequestRef, At)>) -> BTreeMap<&str, Vec<(&PullRequestRef, At)>> {
         let mut merged: BTreeMap<&str, Vec<(&PullRequestRef, At)>> = BTreeMap::new();
         let mut open = BTreeSet::new();
@@ -785,6 +797,7 @@ impl Task {
                     merged.entry(row).or_default().push((pr, at));
                 }
                 Some(_) => {}
+                None if self.mended_by_another(pr, row) => {}
                 None => {
                     open.insert(row);
                 }
@@ -794,10 +807,36 @@ impl Task {
         merged
     }
 
+    /// Whether `pr` repairs a merged request for `row` that another member linked: that one's work on the row is over.
+    fn mended_by_another(&self, pr: &PullRequestRef, row: &str) -> bool {
+        self.mends.get(pr).is_some_and(|merged| {
+            self.prs.get(merged) != self.prs.get(pr) && self.rows_of(merged).iter().any(|one| one == row)
+        })
+    }
+
     /// Each PR of it that neither merged nor closed, and the member who linked it.
     pub fn unsettled_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
         let links = self.prs.iter().filter(|(pr, _)| !self.settled.contains_key(*pr));
         links.map(|(pr, by)| (pr, by.as_str()))
+    }
+
+    /// Whether the member `name` gave `row` back as the last who let it go.
+    pub fn gave_back(&self, row: &str, name: &str) -> bool {
+        let left = self.row_lefts.get(row);
+        left.is_some_and(|left| left.back.is_some() && left.name == name)
+    }
+
+    /// The open requests that go with `row` to whoever takes it: those that the last member to give it back handed on
+    /// with it and still holds.
+    pub fn goes_with(&self, row: &str) -> Vec<PullRequestRef> {
+        let Some(left) = self.row_lefts.get(row) else {
+            return Vec::new();
+        };
+        let open = self
+            .unsettled_links()
+            .filter(|(_, by)| self.names.get(*by) == Some(&left.name))
+            .filter(|(pr, _)| left.handed_on.contains_key(*pr));
+        open.map(|(pr, _)| pr.clone()).collect()
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
@@ -1000,6 +1039,11 @@ impl Task {
             return None;
         }
         self.prs.get(pr).map(String::as_str)
+    }
+
+    /// Whether `member` wrote a part of a PR: its author, or one that let another go on with it.
+    pub fn has_written(&self, pr: &PullRequestRef, member: &str) -> bool {
+        self.self_reviewer(pr) == Some(member) || self.wrote.get(pr).is_some_and(|wrote| wrote.contains(member))
     }
 
     /// Every verdict, in the order given.

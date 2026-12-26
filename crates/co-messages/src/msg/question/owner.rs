@@ -20,6 +20,7 @@ use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::questions::{Asked, Decided, How, Open, PutToOwner, Question, Undecided};
 use crate::messages::record::{Awaited, Record, Sent, Wake};
+use crate::msg::awaited::StandsStill as _;
 use crate::question::{About, Answered, Asking, Placed, Whom};
 use crate::word::{Said, Word, Words};
 

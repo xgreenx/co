@@ -176,6 +176,7 @@ fn complete(line: MergeLine) -> Complete {
         approved: vec!["developer dry-peer".to_owned()],
         judged: None,
         wait: SignedDuration::ZERO,
+        checked: None,
         line,
     }
 }

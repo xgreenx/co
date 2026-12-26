@@ -261,6 +261,17 @@ impl<'s> Write<'s> {
             for (path, data) in &self.added {
                 if Store::owned(path) {
                     let base = self.before(path)?;
+                    if let Some(part) = store.closes(path, base.as_deref().unwrap_or_default())? {
+                        // The part comes first: a reader, or a writer cut here, still finds each line.
+                        let held = base.clone().unwrap_or_default();
+                        before.push((part.clone(), store.disk(&part)?));
+                        after.push((part.clone(), held.clone()));
+                        store.replace(&part, &held)?;
+                        before.push((path.clone(), base));
+                        after.push((path.clone(), data.clone()));
+                        store.replace(path, data)?;
+                        continue;
+                    }
                     after.push((
                         path.clone(),
                         [base.clone().unwrap_or_default().as_slice(), data].concat(),
