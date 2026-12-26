@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, PullRequestRef, Refusal,
-    Replace as _, Sha, ShortSha as _, System, SystemClock,
+    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, Refusal, Replace as _, Sha,
+    ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
@@ -26,7 +26,6 @@ use co_store::store::Store;
 use co_sys::FileLock;
 use co_watch::train::{End, Opened};
 use jiff::{SignedDuration, Timestamp};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::beside::ACTS;

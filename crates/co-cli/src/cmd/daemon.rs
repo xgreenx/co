@@ -1131,7 +1131,7 @@ impl Daemon {
                 running.start(&duties, unmerged).map_err(started)?;
             }
         }
-        if let Some(train) = self.train(room, duties.sends.clone(), train_heard.clone())? {
+        if let Some(train) = self.train(room, duties.sends.clone(), train_heard)? {
             running.start(&duties, train).map_err(started)?;
         }
         if self.serves == Serves::Company {
