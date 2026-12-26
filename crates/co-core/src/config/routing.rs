@@ -117,11 +117,11 @@ impl Routing {
     }
 }
 
-/// The members that a rule is on for: a list of names or `all`.
+/// The members that a rule is on for: a list of names and roles, or `all`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum ForWhom {
-    /// These alone.
+    /// Those with one of these names or roles alone.
     Members(Vec<String>),
     /// Every member.
     Every(Every),
@@ -142,10 +142,10 @@ impl Default for ForWhom {
 }
 
 impl ForWhom {
-    /// Whether it is on for the member called `name`.
-    pub fn serves(&self, name: &str) -> bool {
+    /// Whether it is on for the member called `name`, whose role is `role`.
+    pub fn serves(&self, name: &str, role: &str) -> bool {
         match self {
-            ForWhom::Members(names) => names.iter().any(|one| one == name),
+            ForWhom::Members(names) => names.iter().any(|one| one == name || one == role),
             ForWhom::Every(Every::All) => true,
         }
     }

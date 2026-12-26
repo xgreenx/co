@@ -37,7 +37,10 @@ impl Freshness {
         let company = self.looks.company();
         let roster = self.store.reading().roster()?;
         let served = &company.config.routing.fresh_start;
-        let Some(member) = roster.by_session(session).filter(|member| served.serves(&member.name)) else {
+        let Some(member) = roster
+            .by_session(session)
+            .filter(|member| served.serves(&member.name, &member.role))
+        else {
             return Ok(None);
         };
         let FreshAsk { conversation, clears } = asked;

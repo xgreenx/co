@@ -555,10 +555,12 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
         None,
         "the same one"
     );
+    let named = |entry: &str| ForWhom::Members(vec![entry.to_owned()]);
+    assert_eq!(start(clear, &named("dev-3"))?, None, "not named");
     assert_eq!(
-        start(clear, &ForWhom::Members(vec!["dev-3".to_owned()]))?,
-        None,
-        "not named"
+        start(clear, &named("developer"))?,
+        Some(began("c-2", true)),
+        "its role is"
     );
     Ok(())
 }
