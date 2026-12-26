@@ -388,6 +388,11 @@ impl Exited {
         }
     }
 
+    /// Waits for the child's exit, however long it takes.
+    pub fn wait(self) -> io::Result<()> {
+        self.0.recv().map_err(io::Error::other)?
+    }
+
     /// The exit, when it comes within `time`.
     fn exit_within(&self, time: Duration) -> Option<io::Result<()>> {
         self.0.recv_timeout(time).ok()

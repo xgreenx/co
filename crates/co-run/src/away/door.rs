@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use co_core::Whole as _;
+use co_core::{Exited, Whole as _};
 
 /// What a caller says first: that it hands in a job.
 pub const JOB: &[u8; 4] = b"job\n";
@@ -125,12 +125,14 @@ pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<()> {
     });
     let mut says = Pieces(caller);
     let told = io::copy(&mut output, &mut says);
-    let mut child = child.lock().whole();
     if told.is_err() {
-        // Nobody reads on, so the call stands before its full pipe; and the wait below keeps the lock from the thread above.
-        child.kill()?;
+        // Nobody reads on, so the call stands before its full pipe.
+        child.lock().whole().kill()?;
     }
-    let status = child.wait()?;
+    // The wait goes without the lock, which the thread above needs to end the call.
+    let exited = Exited::watch(&child.lock().whole());
+    exited.wait()?;
+    let status = child.lock().whole().wait()?;
     told?;
     says.end(status.code().unwrap_or(-1))?;
     caller.shutdown(Shutdown::Write)
