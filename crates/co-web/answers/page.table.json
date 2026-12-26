@@ -34,7 +34,8 @@
           "free_for": null,
           "after": [],
           "stage": "in_review",
-          "next": "approves by architect",
+          "next": "waits for the approval of architect",
+          "waits": null,
           "steps": {
             "done": 3,
             "all": 5
@@ -72,7 +73,8 @@
           "free_for": null,
           "after": [],
           "stage": "working",
-          "next": "dev-2 opens a request",
+          "next": "is being written",
+          "waits": null,
           "steps": null,
           "moved": "2026-05-04T09:10:00+00:00",
           "requests": [],
@@ -99,7 +101,8 @@
           "free_for": null,
           "after": [],
           "stage": "working",
-          "next": "dev-1 makes the draft ready",
+          "next": "is a draft that its member finishes",
+          "waits": null,
           "steps": null,
           "moved": "2026-05-04T08:55:00+00:00",
           "requests": [
@@ -127,7 +130,8 @@
           "free_for": "developer",
           "after": [],
           "stage": "not_started",
-          "next": "free (developer)",
+          "next": "any free developer may begin it",
+          "waits": null,
           "steps": null,
           "moved": null,
           "requests": [],
@@ -186,7 +190,8 @@
           "free_for": null,
           "after": [],
           "stage": "ready_to_merge",
-          "next": "it is merged",
+          "next": "is approved, is merged next",
+          "waits": null,
           "steps": null,
           "moved": "2026-05-03T16:00:00+00:00",
           "requests": [
@@ -220,7 +225,8 @@
           "free_for": null,
           "after": [],
           "stage": "stopped",
-          "next": "the owner lifts the stop; it stood at: working",
+          "next": "goes on once the owner lifts the stop; it stood at: working: is being written",
+          "waits": null,
           "steps": null,
           "moved": null,
           "requests": [],
@@ -243,7 +249,15 @@
             "Routes"
           ],
           "stage": "waiting",
-          "next": "Routes is done",
+          "next": "waits for",
+          "waits": [
+            {
+              "kind": "piece",
+              "key": "T-0002/Routes",
+              "name": "Routes",
+              "never": false
+            }
+          ],
           "steps": null,
           "moved": null,
           "requests": [],
@@ -267,6 +281,7 @@
           "after": [],
           "stage": null,
           "next": null,
+          "waits": null,
           "steps": null,
           "moved": null,
           "requests": [],

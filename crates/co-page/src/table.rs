@@ -5,16 +5,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, Refusal, Repo, TaskId, WordId};
+use co_core::{At, MemberName, QuestionId, Refusal, Repo, TaskId, WordId};
 use co_ledger::Projects;
 use co_ledger::decisions::RowName;
 use co_ledger::stages::{self, Stages, StagesRoute, Standing, StepsDone};
 use co_messages::word::Said;
 use co_shown::Line;
 use co_store::order::{Base, Orders, Subtask};
-use co_store::raised::TellsQuestions as _;
+use co_store::raised::{self, RaisedId, TaskQuestions, TellsQuestions as _};
 use co_store::task::{Step, Task};
-use co_store::{Points, Row, Stage};
+use co_store::{Need, Points, Row, Stage, What};
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
@@ -139,8 +139,10 @@ pub struct TableRow {
     pub after: Vec<Line>,
     /// How far it is; none where GitHub did not tell of a request of it.
     pub stage: Option<Stage>,
-    /// What comes next, and who does it.
+    /// What comes next, and who does it. Where `waits` is some, a sentence that this list ends.
     pub next: Option<Line>,
+    /// What it waits for, less what the page never shows; none where it waits for nothing that its plan names.
+    pub waits: Option<Vec<Awaited>>,
     /// How many of its steps are done; none for a row without steps.
     pub steps: Option<StepsDone>,
     /// When something of it last changed.
@@ -152,6 +154,52 @@ pub struct TableRow {
     /// What was said at it.
     #[serde(flatten)]
     pub said: SaidAt,
+}
+
+/// One thing that a row waits for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Awaited {
+    /// What it is.
+    #[serde(flatten)]
+    pub what: Awaits,
+    /// Whether it never comes as things stand, so that the plan has to change.
+    pub never: bool,
+}
+
+/// What a row waits for. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Awaits {
+    /// Another row.
+    Piece {
+        /// Its key.
+        key: Subtask,
+        /// What it is in plain words, else its label; none for one that no open plan has.
+        name: Option<Line>,
+    },
+    /// The merge of a request.
+    Request(PrLink),
+    /// The answer to a question.
+    Question {
+        /// The question.
+        id: QuestionId,
+        /// Its line.
+        what: Option<Line>,
+        /// Who answers it: a role, or the owner.
+        to: Option<Line>,
+    },
+    /// A release.
+    Release {
+        /// Its repository.
+        repo: Line,
+        /// Its tag; none for a draft, which has none yet.
+        tag: Option<Line>,
+    },
+    /// The end of a test run.
+    Run {
+        /// Its number.
+        id: u64,
+    },
 }
 
 /// How much was said at a row, by what the page may show.
@@ -254,8 +302,19 @@ where
         let upto = self.seen.upto()?;
         let open = tasks.iter().filter(|task| task.open());
         let epics = open
-            .filter_map(|task| Open::of(task, &reader, &lineup, stages.as_ref()))
-            .map(|open| Ok(open.epic(&self.said(&open, &places, &words, &upto)?)))
+            .filter_map(|task| {
+                Open::of(
+                    task,
+                    Told {
+                        reader: &reader,
+                        lineup: &lineup,
+                        stages: stages.as_ref(),
+                        questions: &questions,
+                        places: &places,
+                    },
+                )
+            })
+            .map(|open| Ok(open.epic(&self.said(&open, &words, &upto)?)))
             .collect::<Result<Vec<Epic>, Refusal>>()?;
         let untold = untold.or_else(|| stages.as_ref()?.failed.clone());
         let sum: Sum = epics.iter().flat_map(|epic| &epic.rows).collect();
@@ -276,17 +335,11 @@ where
 
 impl<S, A> WorkTable<S, A> {
     /// What `words`, those of all tasks, and their answers say at each row of `open`, read up to `upto`.
-    fn said(
-        &self,
-        open: &Open<'_>,
-        places: &Places,
-        words: &[Said],
-        upto: &Upto,
-    ) -> Result<BTreeMap<RowName, SaidAt>, Refusal> {
+    fn said(&self, open: &Open<'_>, words: &[Said], upto: &Upto) -> Result<BTreeMap<RowName, SaidAt>, Refusal> {
         let judge = Judge {
-            reader: open.reader,
+            reader: open.told.reader,
             staff: &[],
-            places,
+            places: open.told.places,
             repos: &open.repos,
             task: Some(&open.id),
         };
@@ -307,42 +360,48 @@ impl<S, A> WorkTable<S, A> {
     }
 }
 
+/// What the rows of the open tasks are read from.
+#[derive(Clone, Copy)]
+struct Told<'t> {
+    reader: &'t Reader,
+    lineup: &'t Lineup,
+    /// None where nobody tells them.
+    stages: Option<&'t Stages>,
+    questions: &'t TaskQuestions,
+    places: &'t Places,
+}
+
 /// An open task that the page shows, with what its rows are read from.
 struct Open<'t> {
     task: &'t Task,
     id: TaskId,
     /// The repositories a bare `#7` in its texts may mean.
     repos: Vec<Repo>,
-    reader: &'t Reader,
-    lineup: &'t Lineup,
-    /// None where nobody tells them.
-    stages: Option<&'t Stages>,
+    told: Told<'t>,
 }
 
 impl<'t> Open<'t> {
     /// That of `task`; none where the page never shows it.
-    fn of(task: &'t Task, reader: &'t Reader, lineup: &'t Lineup, stages: Option<&'t Stages>) -> Option<Open<'t>> {
+    fn of(task: &'t Task, told: Told<'t>) -> Option<Open<'t>> {
         let repos = task.repos();
-        let names = reader.screen.names([task.id.as_str(), &task.title], &repos);
+        let names = told.reader.screen.names([task.id.as_str(), &task.title], &repos);
         Some(Open {
             id: task.id.parse().ok().filter(|_| !names)?,
             task,
             repos,
-            reader,
-            lineup,
-            stages,
+            told,
         })
     }
 
     /// `text` as the page shows it.
     fn line(&self, text: &str) -> Option<Line> {
-        self.reader.line(text, &self.repos)
+        self.told.reader.line(text, &self.repos)
     }
 
     /// The task with its unfinished rows, in their order, and what was `said` at each.
     fn epic(&self, said: &BTreeMap<RowName, SaidAt>) -> Epic {
         let mut rows: Vec<TableRow> = Vec::new();
-        let plan = self.lineup.now.rows(&self.task.id);
+        let plan = self.told.lineup.now.rows(&self.task.id);
         for row in plan.iter().filter(|row| row.unfinished()) {
             // The orders name the first of two rows of one word alone.
             if rows.iter().all(|other| other.key.row != row.id()) {
@@ -353,13 +412,13 @@ impl<'t> Open<'t> {
         let dropped = plan.iter().filter(|row| row.closed() && !row.done());
         let mut cancelled: Vec<CancelledRow> = dropped.filter_map(|row| self.cancelled(row)).collect();
         cancelled.sort_by_key(|row| Reverse(row.word));
-        let spot = self.lineup.task(&self.id);
+        let spot = self.told.lineup.task(&self.id);
         Epic {
             id: self.id.clone(),
             title: self.line(&self.task.title),
             place: spot.map(|spot| spot.place),
             new: spot.is_some_and(|spot| spot.new),
-            base: self.lineup.base(&self.id),
+            base: self.told.lineup.base(&self.id),
             step: self.task.step(),
             paused: self.task.paused.map(|pause| pause.since),
             sum: rows.iter().collect(),
@@ -371,10 +430,15 @@ impl<'t> Open<'t> {
     /// A dropped row that the owner cancelled; none for one that somebody else dropped, and where the page never shows it.
     fn cancelled(&self, row: &Row) -> Option<CancelledRow> {
         let by = self.task.cancelled.get(row.id())?;
-        if self.reader.screen.names([self.id.as_str(), &row.line], &self.repos) {
+        if self
+            .told
+            .reader
+            .screen
+            .names([self.id.as_str(), &row.line], &self.repos)
+        {
             return None;
         }
-        let label = self.reader.label(row, &self.repos);
+        let label = self.told.reader.label(row, &self.repos);
         Some(CancelledRow {
             key: self.key(row),
             id: self.line(row.id())?,
@@ -396,26 +460,34 @@ impl<'t> Open<'t> {
 
     /// One row; none where the page never shows it.
     fn row(&self, row: &Row, said: &BTreeMap<RowName, SaidAt>) -> Option<TableRow> {
-        if self.reader.screen.names([self.id.as_str(), &row.line], &self.repos) {
+        if self
+            .told
+            .reader
+            .screen
+            .names([self.id.as_str(), &row.line], &self.repos)
+        {
             return None;
         }
         let key = self.key(row);
-        let spot = self.lineup.row(&key);
-        let label = self.reader.label(row, &self.repos);
-        let standing = self.stages.and_then(|stages| stages.rows.get(&key));
+        let spot = self.told.lineup.row(&key);
+        let label = self.told.reader.label(row, &self.repos);
+        let standing = self.told.stages.and_then(|stages| stages.rows.get(&key));
         Some(TableRow {
             id: self.line(row.id())?,
             label: label.and_then(|label| self.line(&label.name)),
             place: spot.map(|spot| spot.place),
             new: spot.is_some_and(|spot| spot.new),
-            global: self.lineup.global(&key),
-            set: self.lineup.orders.set.holds(&key),
+            global: self.told.lineup.global(&key),
+            set: self.told.lineup.orders.set.holds(&key),
             points: row.points,
-            owners: self.reader.owners(row),
+            owners: self.told.reader.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role)),
             after: row.needs.iter().filter_map(|need| self.line(&need.text)).collect(),
             stage: standing.map(|standing| standing.stage),
-            next: standing.and_then(|standing| self.line(&standing.next)),
+            next: standing.and_then(|standing| self.line(standing.unnamed.as_ref().unwrap_or(&standing.next))),
+            waits: standing
+                .and_then(|standing| standing.unnamed.as_ref())
+                .map(|_| self.awaited(row)),
             steps: standing.and_then(|standing| standing.steps),
             moved: standing.and_then(|standing| standing.moved),
             requests: standing.map_or_else(Vec::new, |standing| self.requests(standing)),
@@ -430,10 +502,84 @@ impl<'t> Open<'t> {
         })
     }
 
+    /// What `row` waits for, less what the page never shows.
+    fn awaited(&self, row: &Row) -> Vec<Awaited> {
+        let needed = self.told.lineup.now.awaited(&self.id, row);
+        let shown = needed.iter().filter_map(|one| {
+            Some(Awaited {
+                what: self.awaits(&one.need)?,
+                never: one.stands.never(),
+            })
+        });
+        shown.collect()
+    }
+
+    /// `need` as the page shows it; none where it never does.
+    fn awaits(&self, need: &Need) -> Option<Awaits> {
+        let Told {
+            reader,
+            lineup,
+            questions,
+            places,
+            ..
+        } = self.told;
+        let hides = |text: &str| reader.screen.names([text], &self.repos);
+        Some(match &need.what {
+            What::Row { task, id } => {
+                let task = task.as_ref().unwrap_or(&self.id);
+                let repos = places.of_task(task.as_str()).unwrap_or_default();
+                let row = lineup.now.rows(task.as_str()).iter().find(|row| row.id() == id);
+                let line = row.map_or(id.as_str(), |row| &row.line);
+                if reader.screen.names([task.as_str(), line], repos) {
+                    return None;
+                }
+                let plain = |row: &Row| reader.line(&row.plain.as_ref()?.what, repos);
+                let label = |row: &Row| reader.line(&reader.label(row, repos)?.name, repos);
+                Awaits::Piece {
+                    key: Subtask {
+                        task: task.clone(),
+                        row: id.clone(),
+                    },
+                    name: row.and_then(|row| plain(row).or_else(|| label(row))),
+                }
+            }
+            What::Request(pr) if hides(&pr.to_string()) => return None,
+            What::Request(pr) => Awaits::Request(pr.clone().into()),
+            What::Question { id, .. } => {
+                let raised = questions
+                    .all()
+                    .find(|raised| matches!(&raised.id, RaisedId::Question(one) if one == id));
+                let what = raised.and_then(|raised| match &raised.stands {
+                    raised::Stands::Open { what, beside, .. } => {
+                        let hidden = reader.screen.names(beside.iter().map(String::as_str), &self.repos);
+                        self.line(what).filter(|_| !hidden)
+                    }
+                    raised::Stands::Ended(_) => None,
+                });
+                Awaits::Question {
+                    id: *id,
+                    to: raised
+                        .filter(|_| what.is_some())
+                        .and_then(|raised| self.line(&raised.to)),
+                    what,
+                }
+            }
+            What::Release(release) => Awaits::Release {
+                repo: self.line(&release.repo.to_string())?,
+                tag: Some(self.line(&release.tag)?),
+            },
+            What::Draft(repo) => Awaits::Release {
+                repo: self.line(&repo.to_string())?,
+                tag: None,
+            },
+            What::Run(id) => Awaits::Run { id: *id },
+        })
+    }
+
     /// The requests of the row that stands as `standing`, less those the page never names.
     fn requests(&self, standing: &Standing) -> Vec<Requested> {
         let requests = standing.requests.iter();
-        let shown = requests.filter(|pr| !self.reader.screen.names([pr.to_string().as_str()], &[]));
+        let shown = requests.filter(|pr| !self.told.reader.screen.names([pr.to_string().as_str()], &[]));
         let requested = shown.map(|pr| Requested {
             link: pr.clone().into(),
             state: match standing.drafts.contains(pr) {

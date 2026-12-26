@@ -3,18 +3,18 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves;
-use co_core::{PrState, Refusal, RowCancelled};
+use co_core::{PrState, PullRequestRef, Refusal, RowCancelled};
 use co_fixtures::orders::Orders as _;
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
 use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
-use co_page::table::{Plain, RequestState, Sum, Table, WorkTable};
+use co_page::table::{Awaited, Awaits, Plain, RequestState, Sum, Table, TableRow, WorkTable};
 use co_shown::Line;
 use co_store::{Points, Stage};
 
 use crate::day::{HIDDEN, at, created, settled};
 use crate::mail::Desk;
-use crate::talk::task;
+use crate::talk::{question, task};
 
 /// Before anything was said.
 const BEGAN: &str = "2026-01-01T00:00:00Z";
@@ -58,6 +58,7 @@ fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing {
         steps: Some(StepsDone { done: 1, all: 3 }),
         time: None,
         next: next.to_owned(),
+        unnamed: None,
         merged: 0,
         requests: requests.collect(),
         drafts: Vec::new(),
@@ -160,6 +161,89 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
         gives: Some(text("Shorter queues.")),
     };
     assert_eq!(till.plain, Some(plain));
+}
+
+/// What a row waits for stands behind the words as things of a kind, each by its plain words, and what names something
+/// listed is left out. Breaks, in `Open::awaits()`: name a row as the plan does; show the hidden row, request or question;
+/// call a row that no plan has one that comes. Or keep the names in the words, in `Open::row()`.
+#[test]
+fn a_waiting_row_lists_what_it_waits_for() {
+    let desk = Desk::open(BEGAN);
+    let page = &desk.said.page;
+    page.log("T-0002", 0, "local_manager", created());
+    let after = format!("Till, Shelf, Lamp, T-0002 Oven, Gone, Q-0001, {PR}7, {HIDDEN}, release:acme/shop@v2, run 128");
+    let rows = [
+        format!("Menu | free (developer) | {after} | | | | | open"),
+        "Till | dev-1 | any | 5 | You pay by card. | | | open".to_owned(),
+        "Shelf **Where it stands** | dev-1 | any | 5 | | | | open".to_owned(),
+        "Lamp of T-0008 | dev-1 | any | 8 | A lamp. | | | open".to_owned(),
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows.each_ref().map(String::as_str)));
+    page.write(
+        "T-0002",
+        "plan.md",
+        &plan(&["Oven | dev-1 | any | 1 | It bakes. | | | open"]),
+    );
+    desk.said.asks(question());
+    let waiting = Standing {
+        unnamed: Some("waits for".to_owned()),
+        ..standing(Stage::Waiting, "waits for `Till`", &[])
+    };
+    let stages = Stages {
+        rows: [
+            ("T-0001/Menu".parse().expect("a key"), waiting),
+            (
+                "T-0001/Till".parse().expect("a key"),
+                standing(Stage::Working, "is being written", &[]),
+            ),
+        ]
+        .into(),
+        failed: None,
+        at: at(90),
+    };
+
+    let table = desk.table(Ok(stages));
+
+    let rows = || table.epics.iter().flat_map(|epic| &epic.rows);
+    let row = |key: &str| rows().find(|row| row.key.to_string() == key).expect("the row");
+    assert_eq!(
+        (&row("T-0001/Till").next, &row("T-0001/Till").waits),
+        (&Some(text("is being written")), &None)
+    );
+    let menu = row("T-0001/Menu");
+    assert_eq!(menu.next, Some(text("waits for")));
+    let piece = |key: &str, name: Option<&str>| Awaits::Piece {
+        key: key.parse().expect("a key"),
+        name: name.map(text),
+    };
+    let request = format!("{PR}7").parse::<PullRequestRef>().expect("a request");
+    let waits = [
+        (piece("T-0001/Till", Some("You pay by card.")), false),
+        (piece("T-0001/Shelf", Some("Where it stands")), false),
+        (piece("T-0002/Oven", Some("It bakes.")), false),
+        (piece("T-0001/Gone", None), true),
+        (
+            Awaits::Question {
+                id: "Q-0001".parse().expect("a question"),
+                what: Some(text("Which colour?")),
+                to: Some(text("owner")),
+            },
+            false,
+        ),
+        (Awaits::Request(request.into()), true),
+        (
+            Awaits::Release {
+                repo: text("acme/shop"),
+                tag: Some(text("v2")),
+            },
+            false,
+        ),
+        (Awaits::Run { id: 128 }, false),
+    ];
+    let waits = waits.map(|(what, never)| Awaited { what, never });
+    assert_eq!(menu.waits.as_deref(), Some(&waits[..]));
+    let wire = serde_json::to_string(menu).expect("it is written");
+    assert_eq!(serde_json::from_str::<TableRow>(&wire).expect("it is read"), *menu);
 }
 
 /// Break: refuse the table where the stages are refused.
