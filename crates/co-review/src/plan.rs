@@ -19,7 +19,6 @@ use co_core::{
     StaffLimits,
     TEAM_LEAD,
     TaskId,
-    Work,
 };
 use co_store::{
     Plan,
@@ -143,7 +142,7 @@ impl Freed {
             .filter(|member| {
                 member.role == free_for && limits.off(&member.name).is_none()
             })
-            .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
+            .filter_map(|member| limits.over(&member.name, row.as_work(&works)))
             .collect();
         Some(Freed {
             row,

@@ -766,7 +766,13 @@ impl Asked for LimitsLine {
                         .map(|over| over.to_string()),
                     Piece::Row(repos) => checkout
                         .limits
-                        .over(member, Work::Row(repos))
+                        .over(
+                            member,
+                            Work::Row {
+                                repos,
+                                review: false,
+                            },
+                        )
                         .map(|over| over.to_string()),
                     Piece::Any => {
                         checkout.limits.off(member).map(|limit| limit.to_string())

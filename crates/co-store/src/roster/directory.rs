@@ -14,6 +14,7 @@ use co_core::{
     CompanySession,
     MANAGER,
     MemberName,
+    PullRequestRef,
     Refusal,
     Refuses,
     RoleNames,
@@ -65,6 +66,8 @@ pub struct Directory {
     pub former: BTreeMap<String, String>,
     /// What the company calls its roles.
     pub called: RoleNames,
+    /// The member who goes on with each pull request that an open task links.
+    pub authors: BTreeMap<PullRequestRef, String>,
 }
 
 /// The store could not say who the members are.
@@ -95,6 +98,12 @@ impl Directory {
             ..Directory::default()
         };
         for task in tasks {
+            if task.open() {
+                let own = |pr: &PullRequestRef| {
+                    Some((pr.clone(), task.self_reviewer(pr)?.to_owned()))
+                };
+                directory.authors.extend(task.prs.keys().filter_map(own));
+            }
             directory.aliases.extend(
                 task.aliases
                     .iter()
@@ -140,6 +149,12 @@ impl Directory {
                 .insert(member.session.clone(), member.role.clone());
         }
         directory
+    }
+
+    /// The first pull request that `text` links and `member` wrote.
+    pub fn wrote(&self, member: &str, text: &str) -> Option<PullRequestRef> {
+        PullRequestRef::linked(text)
+            .find(|pr| self.authors.get(pr).is_some_and(|author| author == member))
     }
 
     /// The Claude conversations of every session that is or was a member, as `records` and the tasks name them.

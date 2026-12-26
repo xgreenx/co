@@ -29,6 +29,7 @@ use co_core::{
     Beginning as _,
     Cell as _,
     PullRequestRef,
+    Work,
     pattern,
 };
 use indexmap::IndexMap;
@@ -292,11 +293,14 @@ impl Row {
         state.filter(|_| !self.is_waiting())
     }
 
-    /// The request whose review is the row's whole work: the first that its label links, where its files cell ends with
-    /// `none, a review`.
+    /// Whether a review is the row's whole work: its files cell ends with `none, a review`.
+    pub fn is_review(&self) -> bool {
+        READS_ALONE.is_match(&self.files)
+    }
+
+    /// The request whose review is the row's whole work: the first that its label links.
     pub fn review_of(&self) -> Option<PullRequestRef> {
-        let reads = READS_ALONE.is_match(&self.files);
-        reads
+        self.is_review()
             .then(|| PullRequestRef::linked(&self.label).next())
             .flatten()
     }
@@ -322,6 +326,14 @@ impl Row {
                 .filter(|repo| self.names_repo(repo))
                 .cloned()
                 .collect(),
+        }
+    }
+
+    /// The row as what a member's limits are asked about, `repos` being those it works in.
+    pub fn as_work<'a>(&self, repos: &'a [String]) -> Work<'a> {
+        Work::Row {
+            repos,
+            review: self.is_review(),
         }
     }
 

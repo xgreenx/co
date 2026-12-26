@@ -42,7 +42,7 @@ pub struct Limit {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Never {
-    /// The review of a pull request.
+    /// The review of a pull request, a plan row that is one included.
     Reviews,
     /// Any work on these repositories.
     Repos(Vec<Repo>),
@@ -57,16 +57,21 @@ pub enum Work<'a> {
     Message(&'a str),
     /// A review seat on a pull request.
     Seat(&'a PullRequestRef),
-    /// A plan row that works in these repositories, as its task names them.
-    Row(&'a [String]),
+    /// A plan row.
+    Row {
+        /// The repositories it works in, as its task names them.
+        repos: &'a [String],
+        /// Whether its whole work is a review.
+        review: bool,
+    },
 }
 
-/// A member its limit kept from a piece of work, and the limit in words.
+/// A member kept from a piece of work, and by what.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassedOver {
     /// The member.
     pub name: MemberName,
-    /// What it never takes and why, as [`Limit`] prints it.
+    /// What it never takes and why, as [`Limit`] prints it, or what else speaks against it.
     pub limit: String,
 }
 
@@ -102,16 +107,18 @@ impl Never {
             (Never::Reviews, Work::Message(text)) => {
                 PullRequestRef::linked(text).next().is_some()
             }
-            (Never::Reviews, Work::Row(_)) => false,
+            (Never::Reviews, Work::Row { review, .. }) => review,
             (Never::Repos(repos), Work::Message(text)) => {
                 repos.iter().any(|repo| repo.named_in(text))
             }
             (Never::Repos(repos), Work::Seat(pr)) => repos.contains(&pr.repo),
-            (Never::Repos(repos), Work::Row(works)) => repos.iter().any(|repo| {
-                works
-                    .iter()
-                    .any(|work| work.eq_ignore_ascii_case(repo.as_str()))
-            }),
+            (Never::Repos(repos), Work::Row { repos: works, .. }) => {
+                repos.iter().any(|repo| {
+                    works
+                        .iter()
+                        .any(|work| work.eq_ignore_ascii_case(repo.as_str()))
+                })
+            }
         }
     }
 }

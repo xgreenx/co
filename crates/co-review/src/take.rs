@@ -8,7 +8,6 @@ use co_core::{
     REVIEWER,
     Refusal,
     StaffLimits,
-    Work,
     company::OWNER,
 };
 use co_store::{
@@ -197,7 +196,7 @@ impl Takes for Task {
             )));
         }
         let reach = row.repos_in(&self.repos);
-        if let Some(over) = limits.over(&member.name, Work::Row(&reach)) {
+        if let Some(over) = limits.over(&member.name, row.as_work(&reach)) {
             return Some(Refusal::new(format!(
                 "row {} of {} is not for {over}.",
                 row.id(),
