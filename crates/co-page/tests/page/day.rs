@@ -330,6 +330,8 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     page.log("T-0001", 10, "local_manager", moved.into());
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 2, "local_manager", step(Step::Execution, ""));
+    // T-0002 does not link it: a row's change went into it, and T-0001 tells of the merge.
+    page.log("T-0002", 8, "local_dev", settled(OPEN, PrState::Merged));
 
     let day = page.ask(since(1));
 

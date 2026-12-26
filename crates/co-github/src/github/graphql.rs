@@ -18,6 +18,7 @@ mod activity;
 mod annotated;
 mod author;
 mod checks;
+mod ends;
 mod files;
 mod head;
 mod look;
@@ -45,6 +46,7 @@ pub(crate) use author::{
     Named,
 };
 pub(crate) use checks::ChecksRaw;
+pub(crate) use ends::EndsRaw;
 pub(crate) use files::FilesAt;
 pub(crate) use head::HeadRaw;
 pub(crate) use look::LookRaw;

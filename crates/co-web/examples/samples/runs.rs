@@ -1,4 +1,4 @@
-//! `page.runs`: on GitHub the tests of one request run, a second one is through but for a check that waits for a
+//! The topic `runs`: on GitHub the tests of one request run, a second one is through but for a check that waits for a
 //! machine, and a third failed; in this machine's queue one run goes, two wait, and the last ones ended in each way.
 
 use std::sync::Arc;
@@ -138,6 +138,7 @@ impl Queue {
                 alone: false,
                 mac: None,
                 server: None,
+                public: false,
                 part: None,
             },
             added: at(added)?,

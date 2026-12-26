@@ -52,6 +52,10 @@ use co_store::{
     roster::Roster,
     task::Task,
 };
+use co_watch::alsochanged::{
+    AlsoChangedRoute,
+    NamedFiles,
+};
 
 use super::Post;
 use crate::{
@@ -207,6 +211,16 @@ impl Command for TakeArgs {
             ))?;
             for row in &took.joined {
                 out.print(format_args!("{}\n", called::row(&row.line)))?;
+            }
+        }
+        let begun = NamedFiles::of(task, [row].into_iter().chain(&took.joined), taker);
+        if !begun.files.is_empty() {
+            match ask::<AlsoChangedRoute>(place.daemon()?, &begun, ANSWER) {
+                Ok(also) => out.print(also)?,
+                // The rows are taken, whoever changes their files.
+                Err(why) => out.print(format_args!(
+                    "Who else changes functions of these files is not known: {why}\n"
+                ))?,
             }
         }
         // They come as a message.
@@ -371,10 +385,7 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        let requests = task.unsettled_links().map(|(request, _)| request);
-        for request in requests.filter(|request| {
-            task.rows_of(request).iter().any(|row| row == self.row.id())
-        }) {
+        for request in task.open_requests_of(self.row.id()) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {

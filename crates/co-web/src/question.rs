@@ -37,14 +37,10 @@ use co_page::{
     look::LookRoute,
     mail::MailRoute,
     members::MembersRoute,
-    merges::{
-        MergeTitlesRoute,
-        MergesRoute,
-    },
+    merges::MergeTitlesRoute,
     notes::NotesRoute,
     roles::RolesRoute,
     rows::RowsRoute,
-    runs::RunsRoute,
     steps::StepsRoute,
     stream::{
         Held,
@@ -148,7 +144,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 26] = [
+pub(crate) const QUESTIONS: [Question; 24] = [
     Question::whole::<TasksRoute>(
         Holds::Nothing,
         include_str!("../answers/page.tasks.json"),
@@ -166,17 +162,9 @@ pub(crate) const QUESTIONS: [Question; 26] = [
         Holds::Nothing,
         include_str!("../answers/page.members.json"),
     ),
-    Question::whole::<MergesRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.merges.json"),
-    ),
     Question::whole::<MergeTitlesRoute>(
         Holds::Nothing,
         include_str!("../answers/page.merge_titles.json"),
-    ),
-    Question::whole::<RunsRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.runs.json"),
     ),
     Question::of::<DayRoute>(Holds::Nothing, include_str!("../answers/page.day.json")),
     // Ids, names, kinds and moments: a field with a mark, a pass or a message's words would make this `Holds::Secret`.
@@ -260,7 +248,7 @@ pub(crate) const QUESTIONS: [Question; 26] = [
     },
 ];
 
-/// The other form of a `page.stream` answer, for a page that asks `by_topic`, by the name of its sample.
+/// The same sample under the name by which a page keeps it that knew the answer in two forms.
 pub(crate) const STREAM_BY_TOPIC: (&str, &str) = (
     "page.stream.by_topic",
     include_str!("../answers/page.stream.by_topic.json"),
@@ -432,11 +420,13 @@ impl Fields {
 
     /// What a page asks of the stream: `topics`, and the state it holds, which is `of` some. A page that knows no topics
     /// names none, and means the table in both. One that asks `anew` hears at once.
-    /// One that asks `by_topic` holds each topic by itself.
+    /// The word `by_topic` says nothing more: a page of before says with it that it holds each topic by itself, as all do.
     fn stream(mut self) -> Result<Stream, NoAnswer> {
         let topics = self.topics("topics")?;
         let anew = self.0.contains_key("anew") && self.take("anew")?;
-        let by_topic = self.0.contains_key("by_topic") && self.take("by_topic")?;
+        if self.0.contains_key("by_topic") {
+            self.take::<bool>("by_topic")?;
+        }
         let known = match self.0.is_empty() {
             true => None,
             false => Some(Held {
@@ -454,7 +444,6 @@ impl Fields {
                 StreamRoute::POLL
             },
             anew,
-            by_topic,
         })
     }
 

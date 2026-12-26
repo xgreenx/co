@@ -1,4 +1,4 @@
-//! `page.stream`: the first answer in both its forms, for what the samples of its topics' routes tell.
+//! `page.stream`: the first answer, for what the samples of its topics' routes tell.
 
 use std::{
     sync::Arc,
@@ -19,7 +19,7 @@ use co_page::{
     merges::MergesRoute,
     runs::RunsRoute,
     stream::{
-        Answer,
+        Changes,
         OpenWork,
         Stream,
         Streams,
@@ -53,7 +53,7 @@ pub(crate) fn sample(
     open: Standing,
     waits: OnOwner,
     disk: DiskStands,
-) -> Outcome<[Answer; 2]> {
+) -> Outcome<Changes> {
     let company = Company::of(&MEMBERS)?;
     let work = OpenWork {
         table: Arc::new(Told::<TableRoute>(table::sample()?)),
@@ -73,7 +73,7 @@ pub(crate) fn sample(
         company.room(Vec::new())?,
         Arc::new(Hand::at("2026-05-04T08:00:00+00:00")?),
     );
-    let first = |by_topic| Stream {
+    Ok(route.serve(Stream {
         known: None,
         topics: [
             Topic::Table,
@@ -87,7 +87,5 @@ pub(crate) fn sample(
         .into(),
         poll: Duration::ZERO,
         anew: false,
-        by_topic,
-    };
-    Ok([route.serve(first(false))?, route.serve(first(true))?])
+    })?)
 }

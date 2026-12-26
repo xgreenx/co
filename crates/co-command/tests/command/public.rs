@@ -295,6 +295,89 @@ fn a_json_body_is_searched_as_github_reads_it() {
     }
 }
 
+/// A read by GraphQL shows its words to nobody, whatever its variables name. Breaks: search each GraphQL call; or look for
+/// the word that writes in the arguments alone, in a body before its escapes are read, or not in a file.
+#[test]
+fn a_graphql_call_is_searched_only_where_it_may_write() {
+    let folder = Folder::new("ada/co");
+    folder.write("read", "query($o: String!) { user(login: $o) { id } }");
+    folder.write("write", "mutation { hidden }");
+    let input = ["api", "graphql", "--input", "-"];
+    let read = "query=query($o: String!) { user(login: $o) { id } }";
+    let reads: [(&[&str], &str); 5] = [
+        (&["api", "graphql", "-f", read, "-F", "o=hidden"], ""),
+        (
+            &["api", "graphql", "-F", "query=@read", "-f", "o=hidden"],
+            "",
+        ),
+        (
+            &[
+                "api",
+                "graphql",
+                "-f",
+                "query={ user(login: \"hidden\") { id } }",
+            ],
+            "",
+        ),
+        (
+            &[
+                "api",
+                "https://api.github.com/graphql",
+                "-f",
+                read,
+                "-fo=hidden",
+            ],
+            "",
+        ),
+        (
+            &input,
+            r#"{"query": "query { viewer { id } }", "variables": {"o": "hidden"}}"#,
+        ),
+    ];
+    for (args, body) in reads {
+        let goes = folder.run(args, body);
+        assert_eq!(goes.ok().as_deref(), Some(body), "{args:?}");
+    }
+    let writes: [(&[&str], &str); 5] = [
+        (
+            &[
+                "api",
+                "graphql",
+                "-f",
+                "query=mutation($o: ID!) { x }",
+                "-F",
+                "o=hidden",
+            ],
+            "",
+        ),
+        (
+            &[
+                "api",
+                "graphql",
+                "-f",
+                "query=#\n{ a }\nmutation B { hidden }",
+            ],
+            "",
+        ),
+        (&["api", "graphql", "-F", "query=@write"], ""),
+        (
+            &input,
+            r#"{"query": "mutation { x }", "variables": {"o": "hidden"}}"#,
+        ),
+        (
+            &input,
+            r#"{"query": "\u006dutation { x }", "variables": {"o": "hidden"}}"#,
+        ),
+    ];
+    for (args, body) in writes {
+        let refused = folder.run(args, body);
+        assert!(
+            matches!(refused, Err(ShimError::Public { .. })),
+            "{args:?} {body}: {refused:?}"
+        );
+    }
+}
+
 /// Break: leave the folder's repository unread for a merge, or for a call that names none.
 #[test]
 fn a_call_that_names_no_repository_is_the_folders() {

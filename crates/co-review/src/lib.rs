@@ -36,6 +36,7 @@ pub mod handed;
 pub mod hindsight;
 pub mod holds;
 pub mod joined;
+pub mod last_look;
 pub mod last_row;
 mod layout;
 pub mod learned;

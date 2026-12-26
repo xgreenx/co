@@ -66,7 +66,7 @@ pub enum Work<'a> {
 pub struct PassedOver {
     /// The member.
     pub name: MemberName,
-    /// What it never takes and why, as [`Limit`] prints it.
+    /// What it never takes and why, as [`Limit`] prints it, or that it wrote the change.
     pub limit: String,
 }
 

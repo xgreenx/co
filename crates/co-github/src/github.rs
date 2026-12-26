@@ -19,6 +19,7 @@ pub mod error;
 pub mod gate;
 pub mod gh;
 mod graphql;
+mod held;
 mod listed;
 pub mod login;
 pub mod login_file;
@@ -146,7 +147,7 @@ pub trait GitHub: Sync {
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>>;
     /// Every path the PR changes at its head, with the old path of each rename.
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>>;
-    /// The PR's own file list, at most 3000; a list at that cap is an error.
+    /// Each file the PR changes. Where no copy tells them, GitHub's list, at most 3000; one at that cap is an error.
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>>;
     /// The PR's own file list; none where GitHub may have cut it short.
     fn whole_files(&self, pr: &PullRequestRef) -> Result<Option<Vec<FileDiff>>> {
@@ -157,7 +158,8 @@ pub trait GitHub: Sync {
     }
     /// A commit's parents, first parent first.
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>>;
-    /// GitHub's compare of `base...head`; a file list at GitHub's cap is an error.
+    /// The compare of `base...head`: of two commits from a copy, where there is one. Else GitHub's; a file list at its cap
+    /// is an error.
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare>;
     /// The same with every file and every patch, where a copy of the repository can be asked; else GitHub's own.
     fn whole_compare(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Compare> {
@@ -169,7 +171,7 @@ pub trait GitHub: Sync {
     fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64>;
     /// The newest commit `base` and `head` share, as GitHub's compare names it.
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
-    /// The PR's commits, oldest first; GitHub lists at most 250.
+    /// The PR's commits, oldest first; without a copy at most the 250 that GitHub lists.
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>>;
     /// The other merged PRs of its repository that the PR's last 100 commits belong to.
     fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>>;

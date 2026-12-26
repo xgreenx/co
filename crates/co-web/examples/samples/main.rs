@@ -137,10 +137,7 @@ use co_page::{
         Crews,
         MembersRoute,
     },
-    merges::{
-        MergeTitlesRoute,
-        MergesRoute,
-    },
+    merges::MergeTitlesRoute,
     notes::{
         Learned,
         LiveNotes,
@@ -224,7 +221,7 @@ fn main() -> Outcome<ExitCode> {
     let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
     let (disk, waits) = (disk::sample()?, waits::sample()?);
-    let [together, by_topic] = stream::sample(
+    let changes = stream::sample(
         company.crew(&room)?,
         company.standing(&room)?,
         waits.clone(),
@@ -235,9 +232,7 @@ fn main() -> Outcome<ExitCode> {
         (MembersRoute::NAME, json(&company.crew(&room)?)?),
         (TasksRoute::NAME, json(&company.standing(&room)?)?),
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
-        (MergesRoute::NAME, json(&merges::sample()?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
-        (RunsRoute::NAME, json(&runs::sample()?)?),
         (GripesRoute::NAME, json(&gripes::sample()?)?),
         (NotesRoute::NAME, json(&company.learned()?)?),
         (DayRoute::NAME, json(&day::sample()?)?),
@@ -257,8 +252,8 @@ fn main() -> Outcome<ExitCode> {
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
         (TableRoute::NAME, json(&table::sample()?)?),
-        (StreamRoute::NAME, json(&together)?),
-        ("page.stream.by_topic", json(&by_topic)?),
+        (StreamRoute::NAME, json(&changes)?),
+        ("page.stream.by_topic", json(&changes)?),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();

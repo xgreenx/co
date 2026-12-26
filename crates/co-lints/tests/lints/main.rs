@@ -1,8 +1,9 @@
-//! co-lints' suite: small files, and the functions it names in them.
+//! co-lints' suite: small files, and the functions it names in them; and the rules between this workspace's crates.
 
 mod apart;
 mod change;
 mod growth;
+mod layers;
 mod rules;
 mod standing;
 mod tree;

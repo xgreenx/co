@@ -40,3 +40,5 @@ reasons = ["macos"]
 # A whole run of a command that `covers` names stays out of the queue until GitHub answered it.
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }
+# A run that is added beside each one that begins with the words of `with`, on the same files.
+# beside = [{ with = "cargo clippy", run = "cargo test --test layers" }]

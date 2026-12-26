@@ -185,7 +185,7 @@ fn merges_and_decisions_stand_newest_first_each_with_its_time() {
     assert_eq!(page.past("T-0002").told(), [pull(2)]);
 }
 
-/// Break: count every line that a request settled, or one that was closed.
+/// Break: count every line that a request settled, one that was closed, or one of another task that a row's change joined.
 #[test]
 fn a_request_is_told_once_and_only_while_it_is_merged() {
     let page = Page::open();
@@ -195,6 +195,7 @@ fn a_request_is_told_once_and_only_while_it_is_merged() {
     page.log("T-0001", 3, DEV, settled(&pull(2), PrState::Open));
     page.log("T-0001", 4, DEV, linked(&pull(3)));
     page.log("T-0001", 4, DEV, settled(&pull(3), PrState::Closed));
+    page.log("T-0001", 4, DEV, settled(&pull(4), PrState::Merged));
     let past = page.past("T-0001");
     assert_eq!(past.told(), [pull(1)]);
     let at = past.entries[0].at.expect("a moment");

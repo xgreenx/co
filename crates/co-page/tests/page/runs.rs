@@ -1,4 +1,5 @@
-//! `page.runs`: which requests and runs it shows, what it says of a hidden one, and how often it reads a run.
+//! The topic `runs` of `page.stream`: which requests and runs it shows, what it says of a hidden one, and how often it
+//! reads a run.
 
 use std::sync::{
     Arc,
@@ -140,6 +141,7 @@ fn run(
         alone: false,
         mac: None,
         server: None,
+        public: false,
         part: None,
     };
     let entry = Entry {

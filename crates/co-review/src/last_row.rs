@@ -191,14 +191,17 @@ impl OpenTask<'_> {
         let merged = self.task.merged_rows(None);
         let in_main =
             |row: &Row| self.task.take_of(row).is_some() && merged.contains_key(row.id());
+        // Of another task's requests, those that a change of its rows went into.
+        let joined = self.task.joined_open().map(|pr| self.task.rows_of(pr));
+        let requested: BTreeSet<&str> = linked
+            .iter()
+            .copied()
+            .chain(joined)
+            .flatten()
+            .map(String::as_str)
+            .collect();
         // A row the plan gives it and nobody took reads ready beside its own request.
-        let asked = |row: &Row| {
-            linked
-                .iter()
-                .copied()
-                .flatten()
-                .any(|named| named == row.id())
-        };
+        let asked = |row: &Row| requested.contains(row.id());
         let by_log = |row: &Row, state: &RowState<'_>| {
             matches!(state, RowState::Taken(_) | RowState::Ready(_))
                 && !in_main(row)
@@ -334,7 +337,10 @@ impl<'r> Board<'r> {
                 .filter(|row| row.unfinished())
                 .cloned();
             let rows: Vec<Row> = rows.collect();
-            let owners = rows.iter().map(sole).collect();
+            // One that somebody looks at live counts among nobody's rows.
+            let built =
+                |row: &Row| sole(row).filter(|_| task.open_look(row.id()).is_none());
+            let owners = rows.iter().map(built).collect();
             OpenTask { task, rows, owners }
         };
         let tasks: Vec<OpenTask<'_>> = open.map(read).collect();

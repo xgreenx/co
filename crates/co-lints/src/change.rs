@@ -15,7 +15,6 @@ use crate::{
     },
     standing::MEND,
 };
-use std::fmt;
 
 /// A file that a change touches, as it was before and is after.
 #[derive(Clone, Copy, Debug)]
@@ -107,23 +106,10 @@ impl Added {
             read: Lint::by_text().collect(),
             finds: free.chain(self.found).collect(),
             unread: unread
-                .map(|(path, why)| format!("{path} does not read, {why}"))
+                .map(|(path, why)| {
+                    format!("{path} does not read, so nothing is said of it: {why}")
+                })
                 .collect(),
         }
-    }
-}
-
-impl fmt::Display for Added {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (path, free) in &self.new {
-            writeln!(
-                f,
-                "- {path}:{}: fn {} belongs on {}: {MEND}",
-                free.line, free.name, free.on
-            )?;
-        }
-        self.unread.iter().try_for_each(|(path, why)| {
-            writeln!(f, "- {path} does not read, so nothing is said of it: {why}")
-        })
     }
 }

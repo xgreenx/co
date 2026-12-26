@@ -27,6 +27,8 @@ tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true
 
 [dev-dependencies]
+# cargo_metadata: the manifests of the workspace's crates, for the rules between them.
+cargo_metadata.workspace = true
 tempfile.workspace = true
 
 [lints]

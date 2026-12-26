@@ -17,8 +17,11 @@ use std::{
 use co_core::{
     Build,
     CompanySession,
+    Found,
+    LookOpened,
     Presence,
     Refusal,
+    TaskId,
 };
 use co_messages::messages::record::Wake;
 use co_review::{
@@ -50,6 +53,7 @@ use co_store::{
 };
 use co_watch::{
     duty::Tell,
+    lastmerge::Looks,
     resolved::{
         Offer,
         Offering,
@@ -250,6 +254,31 @@ impl Offering for LiveOffers {
 
     fn asks_steps(&self) -> bool {
         self.looks.settings().config.routing.asks_steps
+    }
+}
+
+impl Looks for LiveOffers {
+    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        Ok(self.looks.company(&set).open_look(task, opened)?)
+    }
+
+    fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        company.settle_look(task, row, Found::Works(seen))?;
+        Ok(())
+    }
+
+    fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
+        let roster = self.store.reading().roster()?;
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
+        let busy = company.members_now(&roster)?.busy;
+        let fresh = company.awaiting_fresh(&roster, None)?.into_keys();
+        let idle = Idle::of(busy, fresh, &self.machine);
+        let members = roster.members().iter().filter(|one| idle.hears(one));
+        Ok(members.cloned().collect())
     }
 }
 
