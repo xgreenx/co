@@ -53,7 +53,11 @@ const WORKFLOWS: &str = ".github/";
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hosted {
-    /// The files that hold such tests, below the clone. Only their tests for macOS alone count.
+    /// The words by which a file shows that its tests start a sandbox. Only its tests for macOS alone count.
+    #[serde(default)]
+    starts: BTreeSet<String>,
+    /// The files that hold such tests with none of these words, below the clone.
+    #[serde(default)]
     files: BTreeSet<String>,
     /// How the branch of a run begins: the start of its commit ends it.
     branch: String,
@@ -86,19 +90,23 @@ impl Hosted {
         else {
             return Ok(None);
         };
+        let code = MacCode::of(git, tree)?;
         let all = git.files(tree)?;
-        let own: Vec<(&String, &String)> = self
-            .files
-            .iter()
+        let own: Vec<(&String, &String)> = code
+            .files()
             .filter_map(|file| all.get_key_value(file))
             .collect();
         let texts = git.held(own.iter().map(|(_, id)| id.as_str()))?;
-        let code = MacCode::of(git, tree)?;
         let picks = own.iter().zip(texts).any(|((file, _), text)| {
             let text = String::from_utf8_lossy(&text);
-            code.runs_in(file, &text, &tests)
+            self.holds(file, &text) && code.runs_in(file, &text, &tests)
         });
         Ok(picks.then_some(tests))
+    }
+
+    /// Whether tests of `file`, which holds `text`, start a sandbox.
+    fn holds(&self, file: &str, text: &str) -> bool {
+        self.files.contains(file) || self.starts.iter().any(|word| text.contains(word))
     }
 
     /// The commit of the run's files `on`, with the list of `tests` beside them. Refused where what they have GitHub's

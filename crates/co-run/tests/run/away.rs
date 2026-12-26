@@ -1240,10 +1240,11 @@ fn a_browser_run_asks_for_no_more_workers_than_a_place_has_threads() -> Outcome 
     Ok(())
 }
 
-/// The settings by which GitHub's macOS machines run the tests of two files.
+/// The settings by which GitHub's macOS machines run the tests of a file that shows a word, and of one that is named.
 const HOSTED: &str = r#"
 [leaves.hosted."acme/tool"]
-files = ["tests/command/sandbox.rs", "tests/cli.rs"]
+starts = ["sandbox-exec", "BOX"]
+files = ["tests/cli.rs"]
 branch = "macos/"
 jobs = ["Tests on macOS"]
 "#;
@@ -1251,7 +1252,7 @@ jobs = ["Tests on macOS"]
 /// A bench with tests that start a sandbox: a module for macOS alone, and one test beside others.
 pub(crate) fn sandboxes() -> Outcome<Bench> {
     let bench = Bench::with(&format!("{SETTINGS}{HOSTED}"))?;
-    let starts = "#[test]\nfn a_door_stays_shut() {}\n";
+    let starts = "#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
     bench.commit(&[
         ("tests/command/main.rs", &format!("{MAC}mod sandbox;\n")),
         ("tests/command/sandbox.rs", starts),
@@ -1265,14 +1266,22 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
             "tests/power.rs",
             &format!("{MAC}#[test]\nfn a_lid_closes() {{}}\n"),
         ),
+        (
+            "tests/trial.rs",
+            &format!(
+                "#[test]\nfn reads_the_word() {{ BOX; }}\n\n{MAC}#[test]\nfn a_trial_is_shut_in() {{\n    BOX;\n}}\n"
+            ),
+        ),
     ])?;
     bench.push("main")?;
     Ok(bench)
 }
 
-/// Breaks: leave the settings' files out of the choice; count a test that every system runs; count a whole suite.
+/// A test that starts a sandbox is known by a word of its file, one new to the settings too, or by the file's name.
+/// Breaks: leave the words out of the choice; leave the files out; count a test that every system runs; count a whole
+/// suite.
 #[test]
-fn a_test_that_starts_a_sandbox_goes_to_github_s_mac_by_its_file() -> Outcome {
+fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
     let bench = sandboxes()?;
     let hosted =
         |words: &[&str]| -> Outcome<bool> { Ok(bench.job(&bench.run(words)?)?.hosted) };
@@ -1281,12 +1290,14 @@ fn a_test_that_starts_a_sandbox_goes_to_github_s_mac_by_its_file() -> Outcome {
         &["cargo", "test", "--test", "command", "a_door_stays_shut"],
         &["cargo", "test", "--workspace", "sandbox::a_door"],
         &["cargo", "test", "--test", "cli", "boxed"],
+        &["cargo", "test", "--test", "trial", "shut_in"],
     ] {
         assert!(hosted(words)?, "{words:?}");
     }
     for words in [
         &["cargo", "test", "--test", "command"][..],
         &["cargo", "test", "--test", "cli", "lists"],
+        &["cargo", "test", "--test", "trial", "reads"],
         &["cargo", "test", "--test", "other", "sandbox"],
         &["cargo", "clippy"],
     ] {
