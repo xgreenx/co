@@ -52,10 +52,16 @@ use co_messages::{
 use co_store::{
     Row,
     order::Subtask,
-    roster::Member,
+    roster::{
+        Hold,
+        Member,
+    },
     stamp::UtcDay as _,
     steps::RowSteps,
-    store::ReadStore,
+    store::{
+        ReadStore,
+        StoreError,
+    },
     task::{
         LastLook,
         LookWait,
@@ -596,32 +602,9 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         let mut round = Round::default();
         let mut rows = Vec::new();
         for task in tasks.iter() {
-            let looked: BTreeSet<&str> = task.looked_rows().collect();
-            let merged = match task.open() {
-                true => task.merged_rows(None),
-                false => BTreeMap::new(),
-            };
-            if merged.is_empty() && looked.is_empty() {
-                continue;
-            }
-            match self.store.plan(&task.id) {
-                Ok(plan) => {
-                    let open = plan.every().iter().filter_map(|row| {
-                        let requests: BTreeSet<PullRequestRef> = if row.closed() {
-                            task.open_look(row.id())?.requests.clone()
-                        } else {
-                            let row = Some(row).filter(|row| row.unfinished())?;
-                            let requests = merged.get(row.id())?.iter();
-                            requests.map(|(pr, _)| (*pr).clone()).collect()
-                        };
-                        let held = hold
-                            .as_ref()
-                            .is_some_and(|hold| hold.holds(&task.id, row.id()));
-                        let whose = row.taker().is_some() && task.take_of(row).is_some();
-                        (whose && !held && (row.closed() || row.on_hold().is_none()))
-                            .then(|| (task, row.clone(), requests))
-                    });
-                    rows.extend(open);
+            match self.rows(task, hold.as_ref()) {
+                Ok(own) => {
+                    rows.extend(own.into_iter().map(|(row, prs)| (task, row, prs)))
                 }
                 Err(error) => {
                     tracing::warn!(task = %task.id, %error, "co_watch::lastmerge: a plan did not read");
@@ -743,6 +726,37 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
     /// This duty, which leaves in `ripe` the looks that found nobody at rest.
     pub fn leaving(self, ripe: Arc<RipeLooks>) -> LastMerge<G, L> {
         LastMerge { ripe, ..self }
+    }
+
+    /// The rows of `task` whose requests are all merged, each with those: the open ones that somebody took, and the done ones
+    /// whose look is open. None that the owner's `hold` or a person holds.
+    fn rows(
+        &self,
+        task: &Task,
+        hold: Option<&Hold>,
+    ) -> Result<Vec<(Row, BTreeSet<PullRequestRef>)>, StoreError> {
+        let merged = match task.open() {
+            true => task.merged_rows(None),
+            false => BTreeMap::new(),
+        };
+        if merged.is_empty() && task.looked_rows().next().is_none() {
+            return Ok(Vec::new());
+        }
+        let requests = |row: &Row| -> Option<BTreeSet<PullRequestRef>> {
+            if row.closed() {
+                return Some(task.open_look(row.id())?.requests.clone());
+            }
+            let merged = merged.get(row.id())?.iter().map(|(pr, _)| (*pr).clone());
+            (row.unfinished() && row.on_hold().is_none()).then(|| merged.collect())
+        };
+        let plan = self.store.plan(&task.id)?;
+        let whose = plan.every().iter().filter(|row| {
+            let held = hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+            !held && row.taker().is_some() && task.take_of(row).is_some()
+        });
+        Ok(whose
+            .filter_map(|row| Some((row.clone(), requests(row)?)))
+            .collect())
     }
 
     /// The rows that a member set a later look at, for a day still to come.
