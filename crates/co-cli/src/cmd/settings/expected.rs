@@ -270,7 +270,6 @@ trait Asked {
 }
 
 impl Expected {
-    /// Every line that `checkout` answers otherwise.
     /// Each member a `[[limits]]` line names, once.
     pub(crate) fn members(&self) -> BTreeSet<&str> {
         let lines = self.limits.0.iter();
@@ -279,6 +278,7 @@ impl Expected {
             .collect()
     }
 
+    /// Every line that `checkout` answers otherwise.
     pub(crate) fn unmet(&self, checkout: &Checkout) -> Vec<Unmet> {
         let mut unmet = Vec::new();
         self.text.ask(checkout, &mut unmet);

@@ -25,6 +25,7 @@ use co_fixtures::store::GitStore;
 use co_review::merge::{Files, HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
+use co_store::store::Store;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows as _};
 use tempfile::TempDir;
@@ -1790,8 +1791,9 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     Ok(())
 }
 
-/// A member that `limits.toml` or a `[[limits]]` line names is one of the staff; one who left is no fault, and without a
-/// staff nothing is asked. Break: ask no member, or take one who left for unknown.
+/// A member that `limits.toml` or a `[[limits]]` line names and the staff lacks is told, never a fault; one who left is
+/// told in `limits.toml` alone, and without a staff nothing is asked. Breaks: refuse such a name, tell none, or take one who
+/// left for unknown.
 #[test]
 fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1812,24 +1814,28 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
         Found::at(root, &home, &env, &staff)
     };
     let members = |found: &Found| -> Vec<String> {
-        let faults = found
-            .wrong()
-            .iter()
-            .filter(|fault| fault.contains("member of the staff"));
+        let faults = found.wrong().iter().filter(|fault| fault.contains("staff"));
         faults.cloned().collect()
     };
 
-    assert_eq!(members(&found(&["dev-1", "dev-9"], &[])?), Vec::<String>::new());
-    let unknown = members(&found(&[], &[])?);
+    let known = found(&["dev-1", "dev-9"], &[])?;
+    assert_eq!(members(&known), Vec::<String>::new());
+    assert!(!known.to_string().contains("of the staff"), "{known}");
+    let unknown = found(&[], &[])?;
     assert_eq!(
-        unknown,
-        [
-            "build/limits.toml: dev-9 is no member of the staff",
-            "build/expected.toml: [[limits]] names dev-1, no member of the staff",
-        ]
+        members(&unknown),
+        Vec::<String>::new(),
+        "a name the staff lacks refuses nothing"
     );
+    for told in [
+        "build/limits.toml: dev-9 is no member of the staff",
+        "build/expected.toml: [[limits]] names dev-1, no member of the staff",
+    ] {
+        assert!(unknown.to_string().contains(told), "{unknown}");
+    }
     let left = found(&[], &["dev-1", "dev-9"])?;
     assert_eq!(members(&left), Vec::<String>::new());
+    assert!(!left.to_string().contains("no member of the staff"), "{left}");
     assert!(
         left.to_string().contains("build/limits.toml: dev-9 has left the staff"),
         "{left}"
@@ -1840,5 +1846,23 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
         unread.to_string().contains("are not asked: no company's staff is here"),
         "{unread}"
     );
+    Ok(())
+}
+
+/// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
+/// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
+#[test]
+fn a_store_without_a_staff_asks_no_member() -> Outcome {
+    let tasks = tempfile::tempdir()?;
+    let store = Store::folder(tasks.path());
+    assert_eq!(StaffRoll::of(&store), StaffRoll::Unread);
+    let staff = tasks.path().join(FOLDER);
+    fs::create_dir(&staff)?;
+    let hire = hired("2026-12-17T09:00:00+00:00", "local_dev-1", "dev-1", "developer");
+    fs::write(staff.join("events.jsonl"), hire + "\n")?;
+    let StaffRoll::Known { now, .. } = StaffRoll::of(&Store::folder(tasks.path())) else {
+        return Err("a staff of one".into());
+    };
+    assert_eq!(now.into_iter().collect::<Vec<_>>(), ["dev-1"]);
     Ok(())
 }

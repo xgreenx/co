@@ -161,8 +161,8 @@ impl Found {
         Ok(())
     }
 
-    /// Each member that `limits.toml` or a `[[limits]]` line names is one of `staff`. One who left is no fault: in
-    /// `limits.toml` it is told, and a line may name it for a case of the past.
+    /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
+    /// who left; a line may name one who left for a case of the past. None of it is wrong.
     fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
         let StaffRoll::Known { now, left } = staff else {
             self.told.push(format!(
@@ -170,22 +170,14 @@ impl Found {
             ));
             return;
         };
-        let known = |name: &str| now.contains(name) || left.contains(name);
-        // A `limits.toml` that does not read is told where the tables are.
         let limits = build.limits().map(|limits| limits.limits).unwrap_or_default();
-        for name in limits.iter().map(|limit| limit.member.as_str()) {
-            match (now.contains(name), left.contains(name)) {
-                (true, _) => {}
-                (false, true) => self.told.push(format!("build/limits.toml: {name} has left the staff")),
-                (false, false) => self
-                    .wrong
-                    .push(format!("build/limits.toml: {name} is no member of the staff")),
-            }
-        }
-        let named = expected.map(Expected::members).unwrap_or_default();
-        let unknown = named.into_iter().filter(|name| !known(name));
-        self.wrong
-            .extend(unknown.map(|name| format!("build/{FILE}: [[limits]] names {name}, no member of the staff")));
+        let gone = limits
+            .iter()
+            .map(|limit| limit.member.as_str())
+            .filter(|name| !now.contains(*name) && left.contains(*name));
+        self.told
+            .extend(gone.map(|name| format!("build/limits.toml: {name} has left the staff")));
+        self.told.extend(staff.strangers(build, expected));
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.

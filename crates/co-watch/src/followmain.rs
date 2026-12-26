@@ -2,6 +2,7 @@
 //! only once it lies there. This duty has it moved at each push to main, and asks a team lead once where something holds
 //! it back that a person has to end.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::process::Child;
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -41,6 +42,9 @@ pub enum Followed {
 pub trait Follows: Send + 'static {
     /// Moves it to main where nothing holds it back.
     fn follow(&self) -> Result<Followed, Refusal>;
+
+    /// What its settings name that the company's staff lacks, a line each.
+    fn strangers(&self) -> Vec<String>;
 }
 
 /// Who knows how a commit came to main.
@@ -101,6 +105,9 @@ impl Hears for MainNews {
 pub struct FollowTold {
     /// What a lead was told holds the checkout back; none once it stands at main.
     held: Option<String>,
+    /// What the settings at main name that the staff lacks, as a lead was told of it.
+    #[serde(default)]
+    strangers: BTreeSet<String>,
 }
 
 /// The duty.
@@ -126,6 +133,25 @@ impl<F: Follows> FollowMain<F> {
     }
 }
 
+impl<F: Follows> FollowMain<F> {
+    /// What a lead hears of the names that the settings at main hold and the staff lacks: each once.
+    fn strangers(&self, told: &mut FollowTold) -> Vec<Tell> {
+        told.held = None;
+        let strangers: BTreeSet<String> = self.follows.strangers().into_iter().collect();
+        let new: Vec<&str> = strangers.difference(&told.strangers).map(String::as_str).collect();
+        let tells = (!new.is_empty()).then(|| {
+            let text = format!(
+                "**The settings on main name somebody the staff lacks.** `co settings check` tells it and refuses \
+                 nothing:\n- {}\nHire the member, or take the name out of the settings.",
+                new.join("\n- ")
+            );
+            Tell::ask(TEAM_LEAD, text, Wake::Now)
+        });
+        told.strangers = strangers;
+        tells.into_iter().collect()
+    }
+}
+
 impl<F: Follows> Duty for FollowMain<F> {
     const NAME: &'static str = "follow-main";
     const EVERY: Duration = EVERY;
@@ -146,7 +172,7 @@ impl<F: Follows> Duty for FollowMain<F> {
         let followed = self.follows.follow()?;
         self.behind = followed != Followed::AtMain;
         let held = match followed {
-            Followed::AtMain => None,
+            Followed::AtMain => return Ok(self.strangers(told)),
             Followed::Waits(why) => {
                 tracing::info!(%why, "the main checkout waits behind main");
                 return Ok(Vec::new());
