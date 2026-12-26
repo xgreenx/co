@@ -58,8 +58,22 @@ pub struct Reaches {
     pub behind: u32,
     /// The changed names.
     pub changed: Vec<Changed>,
-    /// What is missing from the index, a sentence each.
+    /// What is missing from the index for this change, a sentence each.
     pub gaps: Vec<String>,
+}
+
+impl Reaches {
+    /// Why a way up may be missing here, a sentence each: the gaps, and each changed name whose callers are not known.
+    pub fn lacks(&self) -> Vec<String> {
+        let off = self.changed.iter().filter(|one| one.off && one.ways.is_empty());
+        let off = off.map(|one| {
+            format!(
+                "`{}` was not compiled where the index was made, so its callers are not known.",
+                one.name
+            )
+        });
+        self.gaps.iter().cloned().chain(off).collect()
+    }
 }
 
 /// A changed name that reaches more entry points than this has no trace of its own: it tells nothing of any one.
