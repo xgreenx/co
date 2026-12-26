@@ -30,11 +30,13 @@ pub struct OwnersReads<R, C> {
 }
 
 /// Who asks for a read.
-struct Asker {
+struct Asker<'a, R, C> {
     /// For the log.
     name: String,
     /// Whose reads it counts among.
     member: String,
+    /// What runs and counts them.
+    gh: &'a Arc<OwnersGh<R, C>>,
 }
 
 /// Counts the calls that one read makes on the owner's login among its member's.
@@ -57,23 +59,22 @@ where
     /// What gh prints for `read`. A refusal leaves the caller to its own gh, as long as the login is open to that;
     /// [`Answered::Spent`] does not.
     fn gh(&self, caller: &Caller, read: &reads::Read) -> Result<Answered, Refusal> {
-        let (asker, gh) = self.asker(caller)?;
+        let Asker { name, member, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
-        let answered = gh.read(&asker.member, read, |account| accounts.contains_key(account));
+        let answered = gh.read(&member, read, |account| accounts.contains_key(account));
         let whose = match read.whose() {
             Of::Repo(repo) => repo.to_string(),
             Of::Account(account) => account.clone(),
             Of::Nobody => String::new(),
         };
-        let asker = asker.name;
         let words = read.args().join(" ");
         match answered {
             Ok(shown) => {
-                tracing::info!(%asker, %whose, %words, code = shown.code, "co daemon: a read on the owner's login");
+                tracing::info!(asker = %name, %whose, %words, code = shown.code, "co daemon: a read on the owner's login");
                 Ok(Answered::Shown(shown))
             }
             Err(error) => {
-                tracing::warn!(%asker, %whose, %words, %error, "co daemon: a read on the owner's login is refused");
+                tracing::warn!(asker = %name, %whose, %words, %error, "co daemon: a read on the owner's login is refused");
                 Self::refused(error).map(Answered::Spent)
             }
         }
@@ -82,23 +83,23 @@ where
     /// What GitHub answers to `read`, asked anew each time. A refusal leaves the caller to its own client, as long as
     /// the login is open to that; [`Told::Spent`] does not.
     fn github(&self, caller: &Caller, read: &Read) -> Result<Told, Refusal> {
-        let (asker, gh) = self.asker(caller)?;
+        let Asker { name, member, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
         let repos = read.repos();
-        let allowed = gh.allow(&asker.member, &repos, |account| accounts.contains_key(account));
+        let allowed = gh.allow(&member, &repos, |account| accounts.contains_key(account));
         let running = match allowed {
             Ok(running) => running,
             Err(error) => {
-                tracing::warn!(asker = %asker.name, ?read, %error, "co daemon: a read of co's own is refused");
+                tracing::warn!(asker = %name, ?read, %error, "co daemon: a read of co's own is refused");
                 return Self::refused(error).map(Told::Spent);
             }
         };
         let told = read.of(&self.github.metered(Calls {
             gh: Arc::clone(gh),
-            member: asker.member.clone(),
+            member: member.clone(),
         }));
         drop(running);
-        tracing::info!(asker = %asker.name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
+        tracing::info!(asker = %name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
         match &told {
             Told::Read(answer) if answer.get().len() > LONGEST => Err(Refusal::new(format!(
                 "the answer is longer than the {LONGEST} bytes the daemon gives"
@@ -107,15 +108,15 @@ where
         }
     }
 
-    /// Who `caller` is, and what counts its reads.
-    fn asker(&self, caller: &Caller) -> Result<(Asker, &Arc<OwnersGh<R, C>>), Refusal> {
+    /// Who `caller` is, and what runs its reads.
+    fn asker(&self, caller: &Caller) -> Result<Asker<'_, R, C>, Refusal> {
         let name = self.installed.asker(caller)?;
         let Some(gh) = &self.gh else {
             return Err(Refusal::new("this daemon reads nothing on the owner's login"));
         };
         let member = self.installed.identify.asking(caller);
         let member = member.map_or_else(|_| NO_SESSION.to_owned(), |asking| asking.name.to_string());
-        Ok((Asker { name, member }, gh))
+        Ok(Asker { name, member, gh })
     }
 
     /// Why the member has no read left, where that is what `error` says; any other refuses this read alone.
