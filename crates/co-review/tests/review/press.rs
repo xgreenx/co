@@ -1,16 +1,21 @@
 //! What the owner reads before he presses a merge or an approval, and what leaves it without a button.
 
-use std::fs;
+use std::sync::atomic::Ordering;
+use std::{fs, slice};
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, commit_id, pull, verdict_of};
-use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
+use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, verdict_of};
+use co_github::{
+    FileDiff, GitHub as _, GitHubError, Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState,
+};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
+use co_review::state::Kept;
 use co_store::roster::Change;
+use co_store::task::{ChangedPaths, NoCarry};
 
 use crate::fixture::{Desk, Outcome, Told, approve};
 use crate::merge::{MainMerge, OLD, github, joining, review, with};
@@ -39,12 +44,42 @@ fn approval() -> Outcome<Act> {
     })
 }
 
+/// The files of the one pull request, as kept.
+struct Listed(Option<Vec<FileDiff>>);
+
+impl ChangedPaths for Listed {
+    fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        let paths = |files: &Vec<FileDiff>| files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        Ok(self.0.as_ref().map(paths))
+    }
+}
+
 impl Desk {
-    /// `act` as the owner reads it before a press.
+    /// `act` as the owner reads it before a press; the same by what was kept of `github`'s answers, which is then not
+    /// asked for the pull request's state or files.
     fn before(&self, github: &FakeGitHub, act: &Act) -> Outcome<Look> {
         let mut co = self.co("manager");
         let buttons = Buttons::of(co.build)?;
         let look = co.before_press(github, &buttons, act)?;
+        let pr = slice::from_ref(act.pr().ok_or("an act of no pull request")?);
+        let (checks, states, spoken) = (github.checks(pr)?, github.merge_states(pr)?, github.activity(pr)?);
+        let files = github.whole_files(&pr[0])?;
+        let asked = || {
+            let read = [Batch::MergeStates, Batch::Activity].map(|batch| github.batched(batch).len());
+            let counts = [&github.checks_asked, &github.looks_asked, &github.file_reads];
+            (read, counts.map(|count| count.load(Ordering::SeqCst)))
+        };
+        let before = asked();
+        let kept = Kept {
+            ci: &checks[&pr[0]],
+            merge: &states[&pr[0]],
+            activity: &spoken[&pr[0]],
+            files: &Listed(files.clone()),
+            carry: NoCarry,
+            at: AT.parse()?,
+        };
+        assert_eq!(co.kept_press(github, &buttons, act, (kept, files))?, look);
+        assert_eq!(asked(), before, "it is kept");
         look.ok_or_else(|| "an act of no pull request".into())
     }
 

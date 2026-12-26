@@ -1,4 +1,4 @@
-//! What GitHub last told of the open tasks' requests: how the checks stand at each head, the merge state and whose merge
+//! What GitHub last told of the open tasks' requests and of those the owner's list is about: how the checks stand at each head, the merge state and whose merge
 //! it is, and which earlier verdicts count. One thread of the daemon reads it, after an event of GitHub and after a
 //! change of the store, so a command answers from memory and waits for no network. It tells and decides nothing: the
 //! gate of a merge reads GitHub itself.
@@ -13,8 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
-use co_github::{Activity, ByPr, Ci, GitHub, GitHubError, KeptCarry, MergeStatus, Step, Tips};
+use co_github::{Activity, ByPr, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Step, Tips};
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
+use co_messages::msg::requests::Stood;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{
     Ahead as _, Carries, ChangedPaths, FilesAt, Judge, KeptFiles, Listing, MergeState, Merger, NoReviews, Said, Task,
@@ -112,6 +114,8 @@ pub struct Standing {
     state: Option<Kept<MergeState>>,
     activity: Option<Kept<Arc<Activity>>>,
     listed: Option<Arc<FilesAt>>,
+    /// Since when it stands as it does.
+    since: Option<Timestamp>,
     /// The head at which GitHub last did not list its files, and when.
     refused: Option<(Sha, Timestamp)>,
 }
@@ -167,6 +171,34 @@ impl Standing {
         listed.paths().filter(|_| listed.head() == Some(&ci.head))
     }
 
+    /// Since when it stands as it does, and when the older part of it was read; none where a part is untold.
+    pub fn stood(&self) -> Option<Stood> {
+        self.told()?;
+        self.ci.as_ref()?;
+        Some(Stood {
+            since: self.since?,
+            read: self.read()?,
+        })
+    }
+
+    /// The files it changes at its head; none where they are not read, and none within where GitHub may not have told all.
+    pub fn whole_files(&self) -> Option<Option<&[FileDiff]>> {
+        let (ci, listed) = (self.ci.as_ref()?, self.listed.as_ref()?);
+        (listed.head() == Some(&ci.head)).then(|| listed.files())
+    }
+
+    /// Whether its files are to be listed soon, as seen at `now`.
+    pub fn lists_soon(&self, now: Timestamp) -> bool {
+        self.whole_files().is_none() && self.listable(now).is_some()
+    }
+
+    /// Whether GitHub told the same of it as `last`, but for when.
+    fn same_as(&self, last: &Standing) -> bool {
+        let state = |one: &Standing| one.state.as_ref().map(|kept| kept.told.clone());
+        let activity = |one: &Standing| one.activity.as_ref().map(|kept| Arc::clone(&kept.told));
+        self.ci == last.ci && state(self) == state(last) && activity(self) == activity(last)
+    }
+
     /// The head its files are to be listed at; none for a draft, or where GitHub refused them there within [`PERIOD`]
     /// before `now`.
     fn listable(&self, now: Timestamp) -> Option<&Sha> {
@@ -208,6 +240,8 @@ pub struct Outside<'r> {
     pub files: &'r KeptFiles,
     /// The checks at each request's head.
     pub checks: &'r dyn Fn(&[PullRequestRef]) -> ReadChecks,
+    /// The requests to read beside those of the open tasks.
+    pub named: BTreeSet<PullRequestRef>,
     /// The moment.
     pub now: Timestamp,
 }
@@ -218,7 +252,7 @@ impl Told {
         self.at
     }
 
-    /// How `pr` stands; none for one no open task links, or not yet.
+    /// How `pr` stands; none for one that neither an open task links nor a button or an open press is about, or not yet.
     pub fn of(&self, pr: &PullRequestRef) -> Option<&Standing> {
         self.requests.get(pr)
     }
@@ -228,6 +262,11 @@ impl Told {
         let standing = self.of(pr)?;
         let since = self.at?.min(standing.read()?);
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
+    }
+
+    /// Whether an open task links `pr`, so that [`Told::carried`] tells of its verdicts.
+    pub fn links(&self, pr: &PullRequestRef) -> bool {
+        self.tasks.iter().any(|task| task.open() && task.prs.contains_key(pr))
     }
 
     /// Which earlier verdicts count.
@@ -284,7 +323,8 @@ impl Told {
         };
         let listing = outside.store.tasks()?;
         let open = listing.iter().filter(|task| task.open());
-        let refs: BTreeSet<PullRequestRef> = open.flat_map(Task::unsettled).cloned().collect();
+        let mut refs: BTreeSet<PullRequestRef> = open.flat_map(Task::unsettled).cloned().collect();
+        refs.extend(outside.named.iter().cloned());
         let mut checks = look.checks(&refs);
         let (folds, carried) = look.folds(&listing, &refs, &checks, carry);
         let at_merge = || folds.values().flat_map(|fold| &fold.at_merge);
@@ -293,14 +333,19 @@ impl Told {
         let mut activities = look.activities(&refs);
         let (whole, paused) = (look.whole, look.paused);
         let standing = |pr: PullRequestRef| {
-            let standing = Standing {
+            let before = last.of(&pr);
+            let mut standing = Standing {
                 ci: checks.remove(&pr),
                 merge: merges.remove(&pr),
                 state: states.remove(&pr),
                 activity: activities.remove(&pr),
-                listed: last.of(&pr).and_then(|standing| standing.listed.clone()),
-                refused: last.of(&pr).and_then(|standing| standing.refused.clone()),
+                listed: before.and_then(|standing| standing.listed.clone()),
+                refused: before.and_then(|standing| standing.refused.clone()),
+                since: Some(now),
             };
+            if let Some(same) = before.filter(|before| standing.same_as(before)) {
+                standing.since = same.since;
+            }
             (pr, standing)
         };
         Ok(Told {
@@ -469,7 +514,7 @@ impl Look<'_> {
         checks: &ByPr<Ci>,
         at_merge: impl Iterator<Item = &'m AtMerge>,
     ) -> ByPr<Kept<MergeState>> {
-        let (outside, last, repos) = (self.outside, self.last, &self.moved.any);
+        let (outside, last, moved) = (self.outside, self.last, self.moved);
         let pushed = |pr: &PullRequestRef| {
             let before = last.of(pr).and_then(|standing| standing.ci.as_ref());
             before.map(|ci| &ci.head) != checks.get(pr).map(|ci| &ci.head)
@@ -484,7 +529,8 @@ impl Look<'_> {
             |standing| standing.state.as_ref(),
             |pr, state| {
                 let worked_out = state.working() && !state.within(SOON, outside.now);
-                worked_out || repos.contains(&pr.repo) || reviewed.contains(pr) || pushed(pr)
+                let named = moved.any.contains(&pr.repo) || moved.spoken.contains(pr);
+                worked_out || named || reviewed.contains(pr) || pushed(pr)
             },
             |due| outside.github.merge_states(due),
         )
@@ -759,6 +805,8 @@ pub struct OpenRequests {
     moved: Mutex<MovedRepos>,
     /// How many events came.
     heard: AtomicU64,
+    /// How many times somebody had a request read anew.
+    asked: AtomicU64,
     /// How many looks ended.
     looked: AtomicU64,
 }
@@ -785,6 +833,7 @@ impl OpenRequests {
             told: Mutex::default(),
             moved: Mutex::default(),
             heard: AtomicU64::default(),
+            asked: AtomicU64::default(),
             looked: AtomicU64::default(),
         }
     }
@@ -805,8 +854,15 @@ impl OpenRequests {
         self.looked.load(Ordering::SeqCst)
     }
 
-    /// Looks at GitHub by `looks` from now on, on a thread of its own.
-    pub fn follow(self: Arc<Self>, looks: RequestSources) -> io::Result<()> {
+    /// Has GitHub asked for `pr` once more soon.
+    pub fn ask(&self, pr: &PullRequestRef) {
+        self.moved.lock().whole().spoken.insert(pr.clone());
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
+    }
+
+    /// Looks at GitHub by `looks` from now on, on a thread of its own, and runs `looked` after each.
+    pub fn follow(self: Arc<Self>, looks: RequestSources, looked: impl Fn() + Send + 'static) -> io::Result<()> {
         let files = KeptFiles::default();
         thread::Builder::new().name("co standings".to_owned()).spawn(move || {
             loop {
@@ -817,9 +873,10 @@ impl OpenRequests {
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::standings: the look failed"),
                     Err(_) => tracing::error!("co_watch::standings: the look panicked"),
                 }
+                looked();
                 self.room.wait(began + REST, |_| None::<()>);
-                self.room.wait(Instant::now() + self.told().rest(), |_| {
-                    (self.changes() != seen).then_some(())
+                self.room.wait(Instant::now() + self.told().rest(), |mailroom| {
+                    (self.changes_in(mailroom) != seen).then_some(())
                 });
             }
         })?;
@@ -840,6 +897,7 @@ impl OpenRequests {
             github: &*looks.github,
             files,
             checks: &*looks.checks,
+            named: self.room.read(Self::named),
             now: looks.store.now(),
         };
         let told = looks.carry.lend(|carry| Told::read(&outside, carry, &last, &moved));
@@ -857,7 +915,7 @@ impl OpenRequests {
 
     /// Lists the files of each request that `files` does not hold, one after the other, until something came after
     /// `seen`: the next look goes first, and the rest are listed after it.
-    pub fn list(&self, looks: &RequestSources, files: &KeptFiles, seen: [u64; 2]) {
+    pub fn list(&self, looks: &RequestSources, files: &KeptFiles, seen: [u64; 4]) {
         let mut told = Told::clone(&self.told());
         let mut read = false;
         for (pr, standing) in &mut told.requests {
@@ -867,10 +925,14 @@ impl OpenRequests {
             };
             match files.list(&*looks.github, pr, Some(&head), now) {
                 Ok(listed) if standing.listed.as_ref().is_some_and(|last| Arc::ptr_eq(last, &listed)) => continue,
-                Ok(listed) => standing.listed = Some(listed),
+                Ok(listed) => {
+                    standing.listed = Some(listed);
+                    standing.since = Some(now);
+                }
                 Err(error) => {
                     tracing::warn!(%error, %pr, "co_watch::standings::OpenRequests::list: GitHub did not list its files");
                     standing.refused = Some((head, now));
+                    standing.since = Some(now);
                 }
             }
             read = true;
@@ -890,9 +952,28 @@ impl OpenRequests {
         self.room.wake();
     }
 
-    /// How many events and changes of the store came so far.
-    pub fn changes(&self) -> [u64; 2] {
-        [self.heard.load(Ordering::SeqCst), self.room.moves(Part::Store)]
+    /// How many events, asks, and changes of the store and of the owner's list came so far.
+    pub fn changes(&self) -> [u64; 4] {
+        self.room.read(|mailroom| self.changes_in(mailroom))
+    }
+
+    /// The same with the room's `mailroom` at hand.
+    fn changes_in(&self, mailroom: &Mailroom) -> [u64; 4] {
+        [
+            self.heard.load(Ordering::SeqCst),
+            self.asked.load(Ordering::SeqCst),
+            self.room.moves(Part::Store),
+            mailroom.list_changes(),
+        ]
+    }
+
+    /// The requests that a button of the owner's list or an open press in `mailroom` is about.
+    fn named(mailroom: &Mailroom) -> BTreeSet<PullRequestRef> {
+        let buttons = mailroom
+            .awaited_items()
+            .filter_map(|item| item.button.as_ref()?.pr().cloned());
+        let presses = mailroom.open_presses().filter_map(|press| press.act()?.pr().cloned());
+        buttons.chain(presses).collect()
     }
 }
 
