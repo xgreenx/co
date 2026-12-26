@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Command, CommandRunner as _, Home, Sha, System, TEAM_LEAD};
+use co_core::{Command, CommandRunner as _, Home, Sha, System, TEAM_LEAD, Whole as _};
 use co_fixtures::tasks::{linked, session};
 use co_github::{Brought, GitHubError};
 use co_messages::members::KeptStaff;
@@ -29,7 +29,7 @@ const HOUR: Duration = Duration::from_secs(3600);
 static METER: Mutex<()> = Mutex::new(());
 
 fn meter() -> MutexGuard<'static, ()> {
-    METER.lock().unwrap_or_else(PoisonError::into_inner)
+    METER.lock().whole()
 }
 
 /// A program that brought request 7, which changed the duty `offers`, and request 8, which changed a test alone.
