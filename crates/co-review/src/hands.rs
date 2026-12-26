@@ -44,7 +44,6 @@ use thiserror::Error;
 
 use crate::{
     answers::{
-        AnswerLog,
         AnswerRow,
         OWN_FILES,
     },
@@ -356,9 +355,8 @@ impl Giver<'_> {
             return Err(NotHanded::unknown(path));
         }
         if let Err(another) = self.is(path, row.session()) {
-            let standing = AnswerLog::shared(self.store, task)
-                .map_err(|error| NotHanded::unread(path, error))?;
-            return match standing.contains(&row) {
+            let stands = row.is_shared(self.store, task);
+            return match stands.map_err(|error| NotHanded::unread(path, error))? {
                 true => Ok(()),
                 false => Err(another),
             };

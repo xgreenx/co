@@ -142,6 +142,15 @@ impl AnswerRow {
         self.body != RowBody::Unknown
     }
 
+    /// Whether `answers.jsonl` of the task `task_id` holds it.
+    pub(crate) fn is_shared(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<bool, LogError> {
+        Ok(AnswerLog::shared(tasks, task_id)?.contains(self))
+    }
+
     /// The role that a reviewer is asked or answers in; none in an author's line.
     pub(crate) fn role(&self) -> Option<&RoleKey> {
         match &self.body {
@@ -568,7 +577,7 @@ impl AnswerLog {
     }
 
     /// The lines of `answers.jsonl`, which an older co wrote for every pull request of the task.
-    pub(crate) fn shared(
+    fn shared(
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
     ) -> Result<Vec<AnswerRow>, LogError> {
