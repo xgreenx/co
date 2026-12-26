@@ -5,7 +5,10 @@ use std::{
     ops::Range,
 };
 
-use co_core::Event;
+use co_core::{
+    ChangeName,
+    Event,
+};
 use co_store::task::{
     Beside,
     Clock,
@@ -157,7 +160,7 @@ fn a_row_whose_change_joined_another_task_s_request_rests_until_the_merge() -> O
         line("10:10", "pr-joined", "ada", &joins(URL)),
         merges("11:07"),
     ])?;
-    assert_eq!(task.rows_of(&pull(URL)), ["Oven"]);
+    assert_eq!(task.rows_of(&URL.parse::<ChangeName>()?), ["Oven"]);
     assert!(task.prs.is_empty() && task.joined_open().next().is_none());
     let clock = task.clock("Oven", &(at("10:00")?..at("11:17")?), &Beside::default());
     assert_eq!(clock.minutes(), [20, 0, 0, 57]);
@@ -190,22 +193,28 @@ fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
     Ok(())
 }
 
-/// Break: count a repair that merged after the row's end.
+/// Breaks: count a repair that merged after the row's end, or the merge of the row's design as that of its work.
 #[test]
-fn a_repair_leaves_the_time_of_the_row_that_ended() -> Outcome {
-    let mut lines = rounds();
-    let repair = [links("15:00").to_vec(), vec![merges("15:07")]].concat();
-    lines.extend(
-        repair
-            .iter()
-            .map(|line| line.replace("/pull/12", "/pull/13")),
+fn a_repair_and_a_design_leave_the_time_of_the_row_that_ended() -> Outcome {
+    let seat = format!(
+        r#""url":"{URL}","importance":"design:architect","groups":[["architect"]]"#
     );
-    let task = task(lines)?;
+    let seat = line("10:06", "tagged", "lead", &seat);
+    let repair = [links("15:00").to_vec(), vec![merges("15:07")]].concat();
+    let design = [links("10:05").to_vec(), vec![seat, merges("11:20")]].concat();
+    for (says, other) in [("a repair", repair), ("a design", design)] {
+        let other = other
+            .iter()
+            .map(|line| line.replace("/pull/12", "/pull/13"));
+        let mut lines = rounds();
+        lines.extend(other);
+        let task = task(lines)?;
 
-    let ended = task.ended_in(&(at("11:00")?..at("12:00")?));
+        let ended = task.ended_in(&(at("11:00")?..at("12:00")?));
 
-    let merged: Vec<Timestamp> = ended.iter().map(|ended| ended.merged).collect();
-    assert_eq!(merged, [at("11:07")?]);
+        let merged: Vec<Timestamp> = ended.iter().map(|ended| ended.merged).collect();
+        assert_eq!(merged, [at("11:07")?], "{says}");
+    }
     Ok(())
 }
 

@@ -16,7 +16,6 @@ use co_core::{
     LookTaken,
     LookWaits,
     PartEnd,
-    PullRequestRef,
     TakeSaid,
     Taken,
 };

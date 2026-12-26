@@ -594,8 +594,10 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
 fn a_settled_pr_open_again_counts_again() -> Outcome {
     let desk = Desk::open()?;
     desk.link(&desk.task, OTHER)?;
-    for (state, settled) in [(PrState::Closed, vec![pull(URL).into()]), (PrState::Open, vec![])]
-    {
+    for (state, settled) in [
+        (PrState::Closed, vec![pull(URL).into()]),
+        (PrState::Open, vec![]),
+    ] {
         let task = desk
             .co("manager")
             .advance(&desk.task, &states(&[(URL, state), (OTHER, PrState::Open)]))?;

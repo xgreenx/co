@@ -5,6 +5,8 @@ use std::fs;
 use co_core::{
     PrLinked,
     PrRow,
+    PrTagged,
+    ScopePlaces,
 };
 use co_fixtures::{
     pr,
@@ -47,7 +49,7 @@ fn busy(rows: &str, linked: bool) -> Outcome<bool> {
 }
 
 /// Two requests for row T leave row U to work on. Break: count the requests and not the rows they name, and dev-row
-/// hears of a further row beside U.
+/// hears of a further row beside U; or take a row off for its design, in which none of its work is.
 #[test]
 fn a_request_takes_off_the_row_it_names() -> Outcome {
     let desk = Desk::open()?;
@@ -86,6 +88,14 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
         },
     )?;
     assert!(!busy()?, "each has its request");
+    let seat = PrTagged {
+        url: pull(pr!(22)).into(),
+        importance: "design:developer".to_owned(),
+        groups: vec![vec!["developer".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    desk.write_as("dev-row", seat)?;
+    assert!(busy()?, "U has a design alone");
     Ok(())
 }
 

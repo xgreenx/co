@@ -17,7 +17,6 @@ use co_core::{
     PrRowLeft,
     PrSettled,
     PrState,
-    PullRequestRef,
     PushRef,
     QuestionId,
     Subject,
@@ -760,7 +759,10 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     let (task, _) = give(Some("dev-12"))??;
     assert_eq!(
         kept(&task)?,
-        (why, BTreeMap::from([(url.clone(), "dev-12".to_owned())]))
+        (
+            why,
+            BTreeMap::from([(url.clone().into(), "dev-12".to_owned())])
+        )
     );
     assert!(task.self_reviewed(&url), "its author read it");
 

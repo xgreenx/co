@@ -13,6 +13,7 @@ use std::{
 
 use co_core::{
     Body,
+    ChangeName,
     Event,
     LastRows,
     StaffLimits,
@@ -176,8 +177,7 @@ impl OpenTask<'_> {
             .task
             .unsettled_links()
             .filter(|(_, by)| *by == member.session);
-        let linked: Vec<&[String]> =
-            linked.map(|(pr, _)| self.task.rows_of(pr)).collect();
+        let linked: Vec<&ChangeName> = linked.map(|(pr, _)| pr).collect();
         let states: Vec<RowState<'_>> = rows
             .iter()
             .map(|row| board.waits.state(&self.task.id, row))
@@ -192,12 +192,12 @@ impl OpenTask<'_> {
         let in_main =
             |row: &Row| self.task.take_of(row).is_some() && merged.contains_key(row.id());
         // Of another task's requests, those that a change of its rows went into.
-        let joined = self.task.joined_open().map(|pr| self.task.rows_of(pr));
+        let joined = self.task.joined_open();
         let requested: BTreeSet<&str> = linked
             .iter()
             .copied()
             .chain(joined)
-            .flatten()
+            .flat_map(|pr| self.task.work_in(pr))
             .map(String::as_str)
             .collect();
         // A row the plan gives it and nobody took reads ready beside its own request.
@@ -215,7 +215,10 @@ impl OpenTask<'_> {
             ready: ready.map(|(row, _)| *row).collect(),
             rows,
             prs: linked.len(),
-            rowless: linked.iter().filter(|named| named.is_empty()).count(),
+            rowless: linked
+                .iter()
+                .filter(|pr| self.task.rows_of(**pr).is_empty())
+                .count(),
             waiting,
         }
     }

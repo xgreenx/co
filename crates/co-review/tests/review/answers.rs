@@ -12,6 +12,8 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
+    ScopePlaces,
     Sha,
     ShapeAsked,
     Subject,
@@ -1197,6 +1199,40 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     };
     case.desk.write_as("local_developer", closed)?;
     assert_eq!(how("Lock")?, None);
+    Ok(())
+}
+
+/// Break: keep a design a draft until somebody says how to see its row live.
+#[test]
+fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
+    let case = Case::open("told")?;
+    std::fs::write(
+        case.desk.path("plan.md"),
+        "| task | owner | state |\n|---|---|---|\n\
+         | Lock: one key | dry-developer (took; was free (developer)) | open |\n",
+    )?;
+    case.link("developer", Some(&ANSWERS))?;
+    let of_row = PrRow {
+        url: pull(URL).into(),
+        row: "Lock".to_owned(),
+        beside: Vec::new(),
+    };
+    case.desk.write_as("local_developer", of_row)?;
+    let pr = case.github.prs.get(URL).ok_or("the request")?;
+    let stays = || {
+        case.desk
+            .co("developer")
+            .stays_draft(&case.github, pr, case.linted.as_ref())
+    };
+    assert!(stays()?.is_some(), "its work is there");
+    let seat = PrTagged {
+        url: pull(URL).into(),
+        importance: "design:architect".to_owned(),
+        groups: vec![vec!["architect".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    case.desk.write_as("local_developer", seat)?;
+    assert_eq!(stays()?, None);
     Ok(())
 }
 

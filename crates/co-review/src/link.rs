@@ -5,6 +5,7 @@ use co_core::{
     Account,
     CompanyRoles,
     DEVELOPER,
+    Designs,
     GateName,
     Group,
     MANAGER,
@@ -144,7 +145,9 @@ impl Company<'_> {
                 });
             }
             link.from.links(&link.pr)?;
+            self.designs_alone(&task, link)?;
             self.unstacked(link)?;
+            let writes_design = link.pr.draft && !task.design_seats(pr).is_empty();
             let outside = link.pr.outside();
             if !outside {
                 let tags: Vec<Group> = task
@@ -156,7 +159,8 @@ impl Company<'_> {
                 let groups =
                     self.config
                         .required(&pr.repo, &link.files, GateName::Merge, &tags);
-                if linking != Linking::New {
+                // Whoever writes a design is one of the roles that it calls.
+                if linking != Linking::New && !writes_design {
                     self.seatless(&task, pr, &groups)?;
                 }
                 self.only_reviewer(write, pr, &groups, &self.session.id)?;
@@ -195,53 +199,62 @@ impl Company<'_> {
         pr: &PullRequestRef,
     ) -> Result<(), CompanyError> {
         let store = self.store;
+        let author = self.session.id.clone();
+        store.write(|write| self.link_for(write, row, pr, author.clone()))
+    }
+
+    /// Links `pr` for `row` inside `write`: by `author`, who is no member, or with an empty one by this session's member.
+    pub(crate) fn link_for(
+        &mut self,
+        write: &mut Write<'_>,
+        row: &Subtask,
+        pr: &PullRequestRef,
+        author: String,
+    ) -> Result<(), CompanyError> {
         let id = row.task.as_str();
-        store.write(|write| {
-            let task = write.load(id)?;
-            match self.unlinked(write, &task, pr)? {
-                Linking::New => {
-                    let plan = write.text(id, TaskFile::Plan)?;
-                    if !Plan::from(plan.as_str())
-                        .unfinished()
-                        .iter()
-                        .any(|open| open.id() == row.row)
-                    {
-                        return Err(Refusal::new(format!(
-                            "{id} has no open row {}.",
-                            row.row
-                        ))
-                        .into());
-                    }
-                    let author = self.session.id.clone();
-                    self.append(
-                        write,
-                        id,
-                        PrLinked {
-                            url: pr.clone().into(),
-                            author,
-                        }
-                        .into(),
-                        None,
-                    )?;
-                }
-                Linking::Again => {}
-                Linking::Corrects(by) => {
+        let task = write.load(id)?;
+        match self.unlinked(write, &task, pr)? {
+            Linking::New => {
+                let plan = write.text(id, TaskFile::Plan)?;
+                if !Plan::from(plan.as_str())
+                    .unfinished()
+                    .iter()
+                    .any(|open| open.id() == row.row)
+                {
                     return Err(Refusal::new(format!(
-                        "{pr} is already linked to {id} by {by}."
+                        "{id} has no open row {}.",
+                        row.row
                     ))
                     .into());
                 }
+                self.append(
+                    write,
+                    id,
+                    PrLinked {
+                        url: pr.clone().into(),
+                        author,
+                    }
+                    .into(),
+                    None,
+                )?;
             }
-            if !task.rows_of(pr).contains(&row.row) {
-                let named = PrRow {
-                    url: pr.clone().into(),
-                    row: row.row.clone(),
-                    beside: Vec::new(),
-                };
-                self.append(write, id, named.into(), None)?;
+            Linking::Again => {}
+            Linking::Corrects(by) => {
+                return Err(Refusal::new(format!(
+                    "{pr} is already linked to {id} by {by}."
+                ))
+                .into());
             }
-            Ok(())
-        })
+        }
+        if !task.rows_of(pr).contains(&row.row) {
+            let named = PrRow {
+                url: pr.clone().into(),
+                row: row.row.clone(),
+                beside: Vec::new(),
+            };
+            self.append(write, id, named.into(), None)?;
+        }
+        Ok(())
     }
 }
 
@@ -303,7 +316,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        if !task.repos.iter().any(|repo| repo == pr.repo.as_str()) {
+        let designs = self.config.routing.designs();
+        let is_theirs = designs.is_some_and(|designs| designs.repository == pr.repo);
+        if !is_theirs && !task.repos.iter().any(|repo| repo == pr.repo.as_str()) {
             return Err(Refusal::new(format!(
                 "{} is not a repo of {task_id} ({}).",
                 pr.repo,
@@ -371,6 +386,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             author: String::new(),
         };
         self.append(write, &task.id, linked.into(), None)
+    }
+
+    /// Refused where `task` does not hold the repository of `link` and its request changes more than designs, which lie
+    /// there for every task.
+    fn designs_alone(&self, task: &Task, link: &Link) -> Result<(), Refusal> {
+        let repo = &link.pr.reference.repo;
+        let designs = self.config.routing.designs();
+        if task.repos.iter().any(|one| one == repo.as_str())
+            || designs.is_some_and(|designs| designs.hold(repo, &link.files))
+        {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "{repo} is not a repo of {}, so it takes a request that changes designs alone.",
+            task.id
+        )))
     }
 
     /// Refused where this session's position is one whose review `groups` ask of `pr`. A developer's is not: each PR
@@ -458,8 +489,9 @@ impl Company<'_> {
         store.write(|write| {
             let task = self.of_open_pr(write, pr)?;
             let called_for = task.called_by_content(pr, importance);
+            let named = Designs::is_seat(importance);
             let lead = self.config.roles.holder(TEAM_LEAD);
-            let mut roles = vec![lead];
+            let mut roles = vec![if named { MANAGER } else { lead }];
             if task.self_reviewer(pr) != Some(task.member_id(&self.session.id)) {
                 let groups = called_for.into_iter().flatten().flatten();
                 roles.extend(groups.map(String::as_str));
@@ -470,6 +502,12 @@ impl Company<'_> {
                 words.join(" ")
             });
             let reason = reason.filter(|why| !why.is_empty());
+            if named && reason.is_none() {
+                return Err(Refusal::new(format!(
+                    "{pr} calls that role for its design: say why it needs none, with `--reason`."
+                ))
+                .into());
+            }
             if called_for.is_some() && reason.is_none() {
                 return Err(Refusal::new(format!(
                     "{pr} carries '{importance}' for what its change holds: say why it needs none, with `--reason`."

@@ -18,6 +18,7 @@ use co_core::{
     Body,
     DEVELOPER,
     Decision,
+    Designs,
     Event,
     Group,
     Groups as _,
@@ -442,6 +443,13 @@ impl Task {
     pub fn tagged_groups(&self, pr: &impl NamesChange) -> Vec<&Group> {
         let tagged = self.tagged.get(pr).into_iter();
         tagged.flat_map(|by| by.values().flatten()).collect()
+    }
+
+    /// The roles that `pr`, the design of a row, calls while it is a draft; none for any other request.
+    pub fn design_seats(&self, pr: &PullRequestRef) -> Vec<&Group> {
+        let tagged = self.tagged.get(pr).into_iter().flatten();
+        let seats = tagged.filter(|(tag, _)| Designs::is_seat(tag));
+        seats.flat_map(|(_, groups)| groups).collect()
     }
 
     /// The review groups a PR requires at a commit: those the latest entry there that names any recorded, and the

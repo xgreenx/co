@@ -340,8 +340,11 @@ pub(crate) struct Requests<'t> {
 }
 
 impl<'t> Requests<'t> {
-    /// Whether `pr` was linked for the row; none where its owner linked it and it names no row.
+    /// Whether `pr` was linked for the row's work; none where its owner linked it and it names no row.
     fn own(&self, pr: &impl NamesChange) -> Option<bool> {
+        if self.task.designs.contains_key(pr) {
+            return Some(false);
+        }
         match self.task.rows_of(pr) {
             [] if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => None,
             rows => Some(rows.iter().any(|row| row == self.row.id())),

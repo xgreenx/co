@@ -123,7 +123,7 @@ impl Sends<'_> {
             let to = format!("{}:{name}", job.commit);
             git.read(&["push", &lease, &address, &to]).map(drop)
         };
-        let ended = self.tests.ended(hosted, (id, job), log, &push);
+        let ended = self.tests.ended((id, job), log, &push);
         branch.ends();
         ended
     }
