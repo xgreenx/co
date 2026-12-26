@@ -9,6 +9,7 @@ use crate::{
     Place,
     Reaches,
     Step,
+    Uncalled,
     Way,
     change::Change,
     graph::{
@@ -63,6 +64,17 @@ impl Index {
         self.over(asked, runner, |graph, behind| {
             Traces::of(&Above::of(graph), asked.head.clone(), self, behind)
         })
+    }
+
+    /// What `asked` adds or leaves behind without a caller outside tests, by this index of its base or of a commit shortly
+    /// before that; `head` is that of its head, where there is one.
+    pub fn uncalled(
+        &self,
+        asked: &Asked<'_>,
+        head: Option<&Index>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Vec<Uncalled>, RunError> {
+        self.over(asked, runner, |graph, _| graph.uncalled(head))
     }
 
     /// What `tell` tells of the code at the head of `asked`, given how many commits this index is behind its base.

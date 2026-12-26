@@ -6,6 +6,7 @@ use crate::{
     Index,
     Source,
     Traces,
+    Uncalled,
     index::FORM,
 };
 use co_core::{
@@ -207,6 +208,25 @@ impl Shelf {
     ) -> Result<Option<Traces>, ShelfError> {
         let index = self.nearest(asked, runner)?;
         Ok(index.map(|index| index.traces(asked, runner)).transpose()?)
+    }
+
+    /// What `asked` adds or leaves behind without a caller outside tests, by the index of its base or of the nearest commit
+    /// before that has one; none without one. That of its head no longer knows the calls that it took out,
+    /// and settles which item a new line names.
+    pub fn uncalled(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Vec<Uncalled>>, ShelfError> {
+        let index = match self.read(&asked.base)? {
+            None => self.before(asked, runner)?,
+            index => index,
+        };
+        let Some(index) = index else {
+            return Ok(None);
+        };
+        let head = self.read(&asked.head)?;
+        Ok(Some(index.uncalled(asked, head.as_ref(), runner)?))
     }
 
     fn nearest(

@@ -36,6 +36,8 @@ use std::{
     path::Path,
 };
 
+mod uncalled;
+
 /// How the head of a change differs from what an index knows.
 #[derive(Debug, Default)]
 pub(crate) struct Differs<'d> {

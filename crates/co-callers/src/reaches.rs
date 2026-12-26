@@ -197,6 +197,17 @@ pub struct Changed {
     pub open_end: Option<String>,
 }
 
+/// A function or a constant that nothing outside tests names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uncalled {
+    /// Its name below its crate: `company::Company::busy`.
+    pub name: String,
+    /// Where it stands at the change's head.
+    pub at: Place,
+    /// Whether it was there before, and the change took its last caller; else the change adds it.
+    pub left: bool,
+}
+
 /// What names a changed name by itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {

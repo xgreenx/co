@@ -7,6 +7,7 @@ mod doors;
 mod lists;
 mod newcode;
 mod page;
+mod uncalled;
 mod uses;
 
 use co_callers::{
