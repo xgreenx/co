@@ -7,7 +7,10 @@
 use std::{
     collections::BTreeSet,
     fs,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{

@@ -632,7 +632,7 @@ impl ReadStore {
             };
             let mut older = Vec::new();
             for name in names {
-                let file = format!("{folder}/{name}");
+                let file = format!("{folder}/{}", name.display());
                 let read = self.on_disk(&file).read();
                 older.push(read.map_err(|source| self.io(&file, source))?);
             }
