@@ -588,6 +588,11 @@ impl VerdictArgs {
             .verdicts()
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
+        let member = task.member_id(recorded.session);
+        // First, so that nobody who reads that it is recorded and no further misses them.
+        if let Some(pr) = pr {
+            out.print(Others::on(&task, pr, member, &recorded.body.role))?;
+        }
         out.print(Recorded(recorded.body))?;
         out.print(&weighed.said)?;
         let Some(pr) = pr else {
@@ -596,8 +601,6 @@ impl VerdictArgs {
         if let Err(error) = self.early(place, pr, EarlyDoes::Done) {
             tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft stay");
         }
-        let member = task.member_id(recorded.session);
-        out.print(Others::on(&task, pr, member, &recorded.body.role))?;
         let times = task.verdict_times(pr, member, &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
