@@ -325,7 +325,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
 #[test]
 fn a_sender_is_told_that_the_request_is_a_draft() {
     let sent = SentTo {
-        id: id("M-74011"),
+        id: id("M-0009"),
         to: vec![recipient("dev-3", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
@@ -351,7 +351,7 @@ fn a_sender_is_told_that_the_request_is_a_draft() {
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
         ran.out,
-        "sent M-74011 to dev-3: dev-3\n\
+        "sent M-0009 to dev-3: dev-3\n\
          https://github.com/ada/company/pull/9 is a draft, which nobody reviews: make it ready with `gh pr ready`, and \
          `co` calls its reviewers by itself.\n"
     );
