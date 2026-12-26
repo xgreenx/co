@@ -78,13 +78,13 @@ impl Spent {
 thread_local! {
     /// What this thread does between its parts' work.
     static BETWEEN: Between = Between {
-        part: Part::of_thread(),
+        part: Part::of_rest(),
         since: Cell::new(Spent { own: Duration::ZERO, used: Used::default() }),
     };
 }
 
 /// A thread's time outside the work of its parts, from its start on: it counts for the part that the thread's name says,
-/// once the next work begins and when the thread ends.
+/// once the next work begins and when the thread ends. A thread without a name counts it for the first part it works for.
 struct Between {
     part: Part,
     /// What the thread had used when it was last counted.

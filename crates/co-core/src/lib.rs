@@ -85,9 +85,9 @@ pub use orbit::Orbit;
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, CLAUDE_CHILD, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
-    HoldError, LauncherRecord, LauncherRoots, LimitWindow, OthersClone, Own, Owned, Pid, PlanLimit, Presence, Proc,
-    ProcessStart, Program, RunError, SANDBOX, Say, SessionRecord, SessionRecords, Sessions, SessionsError, System,
-    UNSTARTED, Wakes,
+    HoldError, LauncherRecord, LauncherRoots, LimitWindow, Meter, OthersClone, Own, Owned, Pid, PlanLimit, Presence,
+    Proc, ProcessStart, Program, RunError, SANDBOX, Say, SessionRecord, SessionRecords, Sessions, SessionsError,
+    System, UNSTARTED, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};

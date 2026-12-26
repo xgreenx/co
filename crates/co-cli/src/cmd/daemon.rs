@@ -63,7 +63,7 @@ use co_core::{
     At, Build, CLAUDE_CHILD, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal,
     SessionRecords, System, SystemClock, Wakes,
 };
-use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook, TellsCompares, Work};
+use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, Part, SecondLook, TellsCompares, Work};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -537,6 +537,7 @@ impl Daemon {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
         System::tell_ended(Used::ended);
+        System::count_beside(Part::counts_beside);
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;

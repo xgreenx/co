@@ -7,7 +7,7 @@ use std::mem;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use co_core::Whole as _;
+use co_core::{Meter, Whole as _};
 use serde::{Deserialize, Serialize};
 
 use crate::github::Result;
@@ -102,6 +102,20 @@ impl Part {
     /// What `work` answers, its calls on this thread counted for this part.
     pub fn does<T>(self, work: impl FnOnce() -> T) -> T {
         self.works(1, work)
+    }
+
+    /// What counts, for the part that runs here, the work of a thread beside this one.
+    pub fn counts_beside() -> Meter {
+        let part = Part::here();
+        Box::new(move |work| part.goes_on(work))
+    }
+
+    /// The part that the rest of this thread's time counts for: the one that its name says, else the one it works for.
+    pub(crate) fn of_rest() -> Part {
+        match thread::current().name() {
+            Some(_) => Part::of_thread(),
+            None => Part::here(),
+        }
     }
 
     /// [`Part::does`] for what belongs to a turn that is counted already: on a thread beside it, or once it answered.

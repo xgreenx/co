@@ -13,7 +13,7 @@ use co_core::{Command, CommandRunner as _, Home, Sha, System, TEAM_LEAD, Whole a
 use co_fixtures::tasks::{linked, session};
 use co_github::{Beside as _, Brought, GitHubError, Part, Work};
 use co_messages::members::KeptStaff;
-use co_sys::Used;
+use co_sys::{ThisThread, Used};
 use co_watch::costs::{Compared, Cost, Costs, CostsTold, Hour, Hours, Ran, Serving, Table};
 use co_watch::duty::{Duty as _, Running};
 use co_watch::program::Program;
@@ -210,6 +210,30 @@ fn a_part_costs_its_threads_time_and_its_programs() {
         "{kneads:?}"
     );
     assert_eq!(work("route inside"), None);
+    drop(meter);
+}
+
+/// Breaks: leave the threads that read a program's output or wait on it to nobody; count them after the answer came, or
+/// as turns; or count what such a thread does beside that work for no part.
+#[test]
+fn a_part_costs_the_threads_that_read_its_programs() {
+    let meter = meter();
+    System::count_beside(Part::counts_beside);
+    let argv = ["/bin/sh", "-c", "head -c 100000000 /dev/zero"].map(str::to_owned);
+    let command = Command::new(argv, MINUTE);
+    let alone = Part::route("reads").does(|| {
+        let before = ThisThread::used();
+        let done = System::default().run(&command).expect("it runs");
+        assert_eq!(done.stdout.len(), 100_000_000);
+        drop(done);
+        ThisThread::used() - before
+    });
+    let parts = Work::take();
+    let reads = parts.iter().find(|(part, _)| part.to_string() == "route reads");
+    let (_, reads) = reads.expect("the part");
+    assert_eq!(reads.turns, 1, "{reads:?}");
+    assert!(reads.own > alone + Duration::from_millis(5), "{alone:?} of {reads:?}");
+    assert!(parts.keys().all(|part| part.to_string() != "unnamed"), "{parts:?}");
     drop(meter);
 }
 
