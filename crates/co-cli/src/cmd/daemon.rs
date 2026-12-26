@@ -6,6 +6,7 @@ pub mod common;
 mod compares;
 pub mod deciding;
 pub mod duties;
+mod free;
 pub mod fresh;
 mod givesback;
 pub mod hearing;

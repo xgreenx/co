@@ -1834,6 +1834,39 @@ fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dy
     Ok(())
 }
 
+/// `co take` without words through a real daemon, which reads the plan as `co plan` committed it. Breaks: no `rows.free`
+/// handler; answer for the daemon's own session, and nobody is a standing member.
+#[test]
+fn the_daemon_names_the_free_rows_of_the_member_that_asks() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let build = Build::compiled();
+    let config = Config::load(&build)?;
+    let writer = Writer {
+        session: &session("local_boss"),
+        routing: &config.routing,
+        carry: &mut NoCarry,
+    };
+    let store = lab.store.store();
+    let task = store
+        .write(|write| write.create("The oven", &[REPO.into()], writer, &build))?
+        .id;
+    let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
+                | Oven. bake it | free (developer) | docs/flow.md | any | open | 1 |\n";
+    fs::write(lab.store.root().join(&task).join("plan.md"), plan)?;
+    lab.store.git(&["add", "-A"]);
+    lab.store.git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
+    let serving = lab.serving_by_home();
+    let developer = lab.run(&["take"]);
+    let manager = lab.run_as("local_boss", &["take"]);
+    serving.crash();
+    assert_eq!((developer.code, developer.err.as_str()), (Some(0), ""));
+    let free = format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: bake it\n");
+    assert_eq!(developer.out, free);
+    assert_eq!((manager.code, manager.err.as_str()), (Some(0), ""));
+    assert_eq!(manager.out, "No row is free for you now.\n");
+    Ok(())
+}
+
 /// `co prs --json` through a real daemon: it reads the board's PR links on standard input and prints the version-1
 /// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Common::server`; the daemon
 /// refuses the route.

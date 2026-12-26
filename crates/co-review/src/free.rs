@@ -5,15 +5,47 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::StaffLimits;
+use co_core::daemon::Route;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::ReadStore;
 use co_store::task::Task;
 use co_store::{Label, OwnerCell, Plan, Row};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError};
 use crate::last_row::{Board, Open};
 use crate::take::{Taker, Takes as _};
+
+/// `rows.free`: what the caller can take now, from the plans the daemon keeps.
+pub struct FreeRoute;
+
+impl Route for FreeRoute {
+    const NAME: &'static str = "rows.free";
+    type Ask = ();
+    type Answer = Offered;
+    const WRITES: bool = false;
+}
+
+/// What a member can take now, as the lines it reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+    /// Its [`FreeRows`].
+    pub free: String,
+    /// The merged pull requests it can read; empty where there are none.
+    pub unread: String,
+}
+
+impl fmt::Display for Offered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Offered { free, unread } = self;
+        writeln!(f, "{free}")?;
+        match unread.as_str() {
+            "" => Ok(()),
+            unread => writeln!(f, "{unread}"),
+        }
+    }
+}
 
 /// A row of an open task that a member can start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +137,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// `staff` where a take gives a row that names a member who has not begun it to the others of its role too.
     pub(crate) fn sharing<'r>(&self, staff: &'r Roster, now: Timestamp) -> Option<&'r Roster> {
         self.config.routing.frees_named_rows(now).then_some(staff)
+    }
+
+    /// What `member` can take now.
+    pub fn offered(&self, member: &Member) -> Result<Offered, CompanyError> {
+        Ok(Offered {
+            free: self.free_rows(member)?.to_string(),
+            unread: self.unread_merges(member)?.to_string(),
+        })
     }
 
     /// The rows that `co take` gives `member` now, that wait for nothing and may be offered: the free ones before those that name another

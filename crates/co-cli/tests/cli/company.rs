@@ -59,6 +59,7 @@ use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, Revi
 use co_messages::word::AnswerRoomRoute;
 use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::at_work::SENT_BACK;
+use co_review::free::{FreeRoute, Offered};
 use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
@@ -339,6 +340,10 @@ impl Case {
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
+                (FreeRoute::NAME, ..) => Answer::of(&Offered {
+                    free: "No row is free for you now.".to_owned(),
+                    unread: String::new(),
+                }),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
@@ -657,6 +662,7 @@ fn a_command_that_shows_starts_neither_git_nor_gh() {
         "order --all",
         "recall which door stands open",
         "run list",
+        "take",
         "task quiet",
         "task show TASK",
     ] {
