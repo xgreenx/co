@@ -982,20 +982,24 @@ mod held {
         }
     }
 
-    /// Break: read `stops` as `[[watch]]` rows, or keep a name's case.
+    /// Break: read `[[stops]]` as `[[watch]]` rows, keep a name's case, or take a row that names no workflows.
     #[test]
-    fn the_file_names_where_a_stop_ends_a_run() {
+    fn the_file_names_the_workflows_whose_runs_a_stop_ends() {
         let folder = tempfile::tempdir().expect("a temp folder");
         let build = Build::at(folder.path());
         assert_eq!(Watched::stops(&build).expect("no file"), BTreeSet::new());
-        fs::write(
-            build.path().join("runs.toml"),
-            format!("stops = [\"{}\"]\n", SITE.to_uppercase()),
-        )
-        .expect("the file writes");
+        let file = build.path().join("runs.toml");
+        let row = format!(
+            "[[stops]]\nrepo = \"{}\"\nworkflows = [\"ci.yml\", \"macos.yml\"]\n",
+            SITE.to_uppercase()
+        );
+        fs::write(&file, row).expect("the file writes");
         let site: Repo = SITE.parse().expect("a repository");
-        assert_eq!(Watched::stops(&build).expect("the list"), BTreeSet::from([site]));
+        let named = ["ci.yml", "macos.yml"].map(|workflow| (site.clone(), workflow.to_owned()));
+        assert_eq!(Watched::stops(&build).expect("the list"), BTreeSet::from(named));
         assert_eq!(Watched::all(&build).expect("no rows").len(), 0);
+        fs::write(&file, format!("[[stops]]\nrepo = \"{SITE}\"\n")).expect("the file writes");
+        assert!(Watched::stops(&build).is_err(), "a row names its workflows");
     }
 
     /// Break: compare alerts with their digits.

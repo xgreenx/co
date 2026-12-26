@@ -63,6 +63,14 @@ impl fmt::Display for Note {
     }
 }
 
+/// What a call says about what stopped the way.
+struct Answer<'a> {
+    /// What was done about it; taken by the first stop that it answers.
+    done: Option<&'a str>,
+    /// Whether the call tries anew what was left.
+    again: bool,
+}
+
 /// A version that is out.
 struct Out {
     commit: Commit,
@@ -74,20 +82,28 @@ impl Way<'_> {
     pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let stands = self.stands()?;
         if let Some(to) = self.under_way(&stands).at(Stage::Checks)? {
-            if args.done.is_some() {
-                return Err("nothing waits for --done").at(Stage::Checks);
+            if args.done.is_some() || args.again {
+                return Err("nothing waits for --done or --again").at(Stage::Checks);
             }
             return self.to(to, &stands, args, out);
         }
         let mut known = self.known().at(Stage::Checks)?;
-        let mut done = args.done.as_deref();
-        self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Answer)?;
+        self.leaves(&stands, &mut known).at(Stage::Checks)?;
+        let mut answer = Answer {
+            done: args.done.as_deref(),
+            again: args.again,
+        };
+        if args.again {
+            self.tries_again(&mut known).at(Stage::Checks)?;
+        } else {
+            self.goes_past_left(&mut known, &mut answer).at(Stage::Answer)?;
+        }
         let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
         if let Some(next) = &next {
-            self.goes_past_notes(&stands.named, next, &mut known, &mut done)
+            self.goes_past_notes(&stands.named, next, &mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
-        if done.is_some() {
+        if answer.done.is_some() {
             return Err("nothing waits for --done").at(Stage::Checks);
         }
         let Some(next) = next else {
@@ -120,6 +136,7 @@ impl Way<'_> {
             to,
             seen: args.seen.clone(),
             done: None,
+            again: false,
             row: args.row.clone(),
             by_itself: args.by_itself,
         };
@@ -138,6 +155,11 @@ impl Way<'_> {
         if let End::Stopped(why) | End::Missed(why) = &end {
             out.print(format_args!("{why}\n"))?;
         }
+        self.ended(end)
+    }
+
+    /// Writes for the daemon how far a call came.
+    pub(crate) fn ended(&self, end: End) -> Result<(), Refusal> {
         let file = Way::last_call(&self.update.builds);
         let last = LastCall {
             at: Timestamp::now(),
@@ -176,24 +198,38 @@ impl Way<'_> {
         Ok(self.pinned(&stands.head)?.map(To::Version))
     }
 
-    /// Refused while a version that was left has no answer; `done` is one.
-    fn goes_past_left(&self, stands: &Stands, known: &mut Known, done: &mut Option<&str>) -> Result<(), Refusal> {
+    /// Leaves the version that the company went back from, and forgets those that the serving one holds.
+    fn leaves(&self, stands: &Stands, known: &mut Known) -> Result<(), Refusal> {
         if self.went_back(&stands.named)? {
             let left = Next::of(&To::Back, &self.main(), (&stands.head, &stands.named))?;
             known.leave(&left.commit.rev, "the company went back from it".to_owned());
         }
-        self.drop_older(&stands.named, known)?;
+        self.drop_older(&stands.named, known)
+    }
+
+    /// Refused while a version that was left has no answer.
+    fn goes_past_left(&self, known: &mut Known, answer: &mut Answer<'_>) -> Result<(), Refusal> {
         let open = known.left.iter_mut().filter(|(_, left)| left.done.is_none());
         let open: Vec<_> = open.collect();
         if open.is_empty() {
             return Ok(());
         }
-        let Some(what) = done.take() else {
+        let Some(what) = answer.done.take() else {
             let open: Vec<String> = open.iter().map(|(rev, left)| format!("{rev}: {}", left.why)).collect();
             return Err(Refusal::new(format!("{}\n{WAITS}", open.join("\n"))));
         };
         for (_, left) in open {
             left.done = Some(what.to_owned());
+        }
+        self.keep_known(known)
+    }
+
+    /// Forgets that a version was left which waits for an answer, so it is tried again. Refused where none does.
+    fn tries_again(&self, known: &mut Known) -> Result<(), Refusal> {
+        let before = known.left.len();
+        known.left.retain(|_, left| left.done.is_some());
+        if known.left.len() == before {
+            return Err(Refusal::new("nothing waits for --again"));
         }
         self.keep_known(known)
     }
@@ -220,23 +256,25 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
-    /// Refused while a note between `named` and `next` has no answer; `done` is one.
+    /// Refused while a note between `named` and `next` has no answer.
     fn goes_past_notes(
         &self,
         named: &Commit,
         next: &Out,
         known: &mut Known,
-        done: &mut Option<&str>,
+        answer: &mut Answer<'_>,
     ) -> Result<(), Refusal> {
         let mut open = self.notes(named, &next.commit)?;
         open.retain(|note| !known.notes.contains_key(&note.from));
         if open.is_empty() {
             return Ok(());
         }
-        let Some(what) = done.take() else {
+        let Some(what) = answer.done.take() else {
             let open: Vec<String> = open.iter().map(Note::to_string).collect();
+            // An answer without `--again` would pass over the version that this call tries anew.
+            let words = if answer.again { "--again --done" } else { "--done" };
             return Err(Refusal::new(format!(
-                "{} asks something of the company:\n{}\n`co version next --done \"<what you did>\"` goes on",
+                "{} asks something of the company:\n{}\n`co version next {words} \"<what you did>\"` goes on",
                 next.version,
                 open.join("\n")
             )));
@@ -364,7 +402,8 @@ impl Way<'_> {
 }
 
 /// How the way goes on past a version that was left.
-const WAITS: &str = "nothing newer comes before `co version next --done \"<what you did>\"`, which passes it over";
+const WAITS: &str = "nothing newer comes before `co version next --done \"<what you did>\"`, which passes it over, or \
+                     `co version next --again`, which tries it anew";
 
 impl Known {
     /// Leaves `version` for `why`, unless it was left before.

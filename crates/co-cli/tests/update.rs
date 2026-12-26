@@ -3706,6 +3706,8 @@ struct Versions {
     closed: bool,
     /// Whether the daemon calls.
     by_itself: bool,
+    /// Whether a call says `--again`.
+    again: bool,
     /// Whether GitHub tells what became of them.
     told: bool,
     /// Whether the open requests are drafts, as nobody made them ready.
@@ -3809,6 +3811,7 @@ impl Versions {
             draft: "0.4.0",
             closed: false,
             by_itself: false,
+            again: false,
             told: true,
             drafts: false,
         }
@@ -3893,6 +3896,8 @@ impl Versions {
                     }
                 }
                 github.prs.insert(link.to_string(), request);
+            } else {
+                github.states.insert(Origin::link(at + 1).to_string(), PrState::Merged);
             }
         }
         let origin = self.origin.display().to_string();
@@ -3940,6 +3945,7 @@ impl Versions {
             to: to.parse().expect("a version, back or next"),
             seen: seen.map(str::to_owned),
             done: done.map(str::to_owned),
+            again: self.again,
             row: self.row.clone(),
             by_itself: self.by_itself,
         };
@@ -3964,6 +3970,13 @@ impl Versions {
         fs::write(self.origin.join(path), text).expect("a file");
         self.origin.commit_all(path);
         self.origin.run(&["checkout", "-q", "--detach"]);
+    }
+
+    /// What the daemon reads of the last call; none where no call wrote any.
+    fn told(&self) -> Option<End> {
+        let file = self.checkout._folder.path().join("co-update/versions/next.json");
+        let last = fs::read(file).ok()?;
+        Some(serde_json::from_slice::<LastCall>(&last).expect("its end").end)
     }
 
     /// How far a call of the daemon came.
@@ -4237,6 +4250,104 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
     assert!(done.starts_with("nothing newer than "), "{done}");
 }
 
+/// Its trial failed for a cause elsewhere, which is mended. Breaks: pass the version over; take `--again` where nothing waits.
+#[test]
+fn next_tries_a_version_again_once_its_cause_is_mended() {
+    let mut versions = Versions::open("");
+    versions.faulty = true;
+    let failed = versions.go("next").expect_err("the trial fails").to_string();
+    versions.faulty = false;
+    versions.again = true;
+    let opened = versions.go("next").expect("a request");
+    let unasked = versions.go("next").expect_err("nothing waits").to_string();
+
+    assert!(failed.contains("`co version next --again`"), "{failed}");
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+    assert!(unasked.contains("nothing waits for --done or --again"), "{unasked}");
+    assert_eq!(versions.tried.lock().whole().len(), 2);
+}
+
+/// What the company went back for is mended elsewhere. Each case with and without a call before that names the way back.
+/// Breaks: leave the version anew in the call that tries it; ask for `--again` before the way back is known.
+#[test]
+fn next_tries_a_version_again_that_the_company_went_back_from() {
+    for asked_before in [true, false] {
+        let mut versions = Versions::open("");
+        versions.approved = true;
+        for to in ["0.3.0", "0.3.0", "back", "back"] {
+            versions.go(to).expect("a step");
+        }
+        if asked_before {
+            let waits = versions.go("next").expect_err("no answer yet").to_string();
+            assert!(waits.contains("`co version next --again`"), "{waits}");
+        }
+        versions.again = true;
+        let opened = versions.go("next").expect("a request");
+        versions.again = false;
+        let live = versions.go("next").expect("live");
+
+        assert!(opened.contains(&Origin::link(3).to_string()), "{opened}");
+        assert!(
+            live.starts_with("next: `co version 0.3.0`\n") && live.contains("live: "),
+            "{live}"
+        );
+    }
+}
+
+/// The way back from a version that laid another text undoes that text too, and says so: the check before a merge lets a
+/// text pass by that word alone. Break: name none.
+#[test]
+fn a_way_back_names_the_texts_that_it_undoes() {
+    let mut versions = Versions::open("# lays another text\n");
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions.go("0.3.0").expect("live");
+
+    versions.go("back").expect("a request");
+
+    let (branch, body) = versions.requests.lock().whole()[1].clone();
+    let changed = versions.origin.run(&["diff", "--name-only", "main", &branch]);
+    assert_eq!(changed, "build/co/Cargo.toml\nbuild/laid.txt");
+    assert!(body.contains("- `build/laid.txt` goes back too."), "{body}");
+}
+
+/// The settings of a company whose daemon brings the versions.
+const BY_DAEMON: &str = "[next]\nrow = \"T-0001/Menu\"\n";
+
+/// Where the daemon brings the versions it goes on after a call by hand. Break: write nothing of such a call.
+#[test]
+fn the_daemon_goes_on_where_a_call_by_hand_ended() {
+    let mut versions = Versions::open(BY_DAEMON);
+    let opened = versions.go("0.3.0").expect("a request");
+    let offered = versions.told();
+    versions.approved = true;
+    versions.go("0.3.0").expect("live");
+
+    assert!(opened.contains("the daemon links it"), "{opened}");
+    assert!(
+        matches!(&offered, Some(End::Opened(opened)) if opened.pr == Origin::link(1)),
+        "{offered:?}"
+    );
+    assert_eq!(versions.told(), Some(End::Live));
+}
+
+/// Break: hand the daemon a request that the call links itself.
+#[test]
+fn a_request_linked_by_hand_is_not_the_daemon_s() {
+    let mut versions = Versions::open(BY_DAEMON);
+    versions.row = Some("T-0001/Menu".parse().expect("a row"));
+    versions.go("0.3.0").expect("a request");
+    assert_eq!(versions.told(), None);
+}
+
+/// Break: write how far a call came where no daemon reads it.
+#[test]
+fn a_call_by_hand_is_told_to_no_daemon_where_members_bring_the_versions() {
+    let versions = Versions::open("");
+    versions.go("0.3.0").expect("a request");
+    assert_eq!(versions.told(), None);
+}
+
 /// Breaks: write nothing where a trial fails; take a question that had no answer for a stop, or a wait for
 /// somebody's word for such a question.
 #[test]
@@ -4338,6 +4449,32 @@ fn next_waits_until_the_company_did_what_a_note_says() {
     assert_eq!(tried, 0);
     assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
     assert!(live.contains("live: "), "{live}");
+}
+
+/// A version that came by its number has notes that nobody answered. Break: name `--done` alone, which passes the version
+/// over.
+#[test]
+fn a_note_of_a_version_tried_again_is_answered_beside_again() {
+    let mut versions = Versions::open("");
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(
+        program.join("changes").join("a-key.do.md"),
+        "- **Name a key** in `x.toml`.\n",
+    )
+    .expect("a note");
+    versions.commits[1] = program.commit_all("a release");
+    program.run(&["tag", "0.5.0"]);
+    versions.approved = true;
+    for to in ["0.5.0", "0.5.0", "back", "back"] {
+        versions.go(to).expect("a step");
+    }
+
+    versions.again = true;
+    let waits = versions.go("next").expect_err("no answer yet").to_string();
+    let opened = versions.done("named it").expect("a request");
+
+    assert!(waits.contains("`co version next --again --done "), "{waits}");
+    assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
 }
 
 /// Break: merge on the trial's word alone.

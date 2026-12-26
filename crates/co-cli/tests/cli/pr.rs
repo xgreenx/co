@@ -20,7 +20,7 @@ use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
-use co_review::merge::MergeRequest;
+use co_review::merge::{FilesRoute, MergeRequest};
 use co_review::state::{Head, Remembered, StateRoute};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
@@ -648,6 +648,33 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
     let told = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
     assert_eq!(printed(Some(kept)), (told, true));
     assert!(!printed(None).1, "GitHub is asked");
+}
+
+/// What the settings check finds at a request's merge stands in its state; nothing does where the daemon tells none.
+/// Break: leave it out.
+#[test]
+fn a_state_has_what_the_settings_check_finds_at_the_merge() {
+    let printed = |found: Option<&str>| {
+        let case = Case::alone();
+        let kept = Remembered {
+            text: format!("{NEW}: open\n"),
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            head: None,
+        };
+        let (kept, found) = (Some(kept), found.map(str::to_owned));
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(move |asked: Request<IgnoredAny>| match asked.route.as_str() {
+            StateRoute::NAME => Answer::of(&kept),
+            FilesRoute::NAME => Answer::of(&found),
+            _ => Answer::of(&Vec::<Item>::new()),
+        });
+        case.co("developer", &["pr", "state", NEW], case.home.path()).out
+    };
+    let bare = printed(None);
+    assert_eq!(printed(Some("a stale command")), format!("{bare}a stale command\n"));
 }
 
 /// Right after a push the daemon, and GitHub where the daemon keeps nothing, may still tell of the head before: the

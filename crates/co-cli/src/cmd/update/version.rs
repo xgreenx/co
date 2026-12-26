@@ -79,9 +79,13 @@ pub struct VersionArgs {
     /// back. It is kept, and `next` goes on past it.
     #[arg(long, value_name = "WHAT", conflicts_with = "seen")]
     pub done: Option<String>,
+    /// With `next`: try the version again that a failed trial or a way back left, once what stopped it is mended elsewhere.
+    /// `--done` beside it answers a note of that version.
+    #[arg(long, conflicts_with = "seen")]
+    pub again: bool,
     /// With `next`, as the daemon calls it: an open request is left to the daemon, which merges it, and how far this call
     /// came is written down for it.
-    #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "row"])]
+    #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "again", "row"])]
     pub by_itself: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
@@ -358,7 +362,11 @@ impl CliCommand for VersionArgs {
 impl Way<'_> {
     /// Goes as far as it can, saying each step on `out`. Refused while another one is under way.
     pub fn go(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
-        if self.goes(args, out)?.is_some() {
+        if let Some(end) = self.goes(args, out)? {
+            // The daemon goes on from here: it offers a request that nobody linked, and looks for the next version.
+            if args.row.is_none() && self.by_daemon()? {
+                self.ended(end)?;
+            }
             return Ok(());
         }
         let other = fs::read_to_string(self.folder().join(UNDER_WAY)).unwrap_or_default();
@@ -380,6 +388,8 @@ impl Way<'_> {
             self.next(args, out)
         } else if args.done.is_some() {
             Err(Refusal::new("--done is for what stopped `co version next`").into())
+        } else if args.again {
+            Err(Refusal::new("--again is for `co version next`").into())
         } else if args.by_itself {
             Err(Refusal::new("--by-itself is for `co version next`").into())
         } else {
@@ -428,6 +438,12 @@ impl Way<'_> {
     /// Whether main came to `version` by a way back.
     pub(crate) fn went_back(&self, version: &Commit) -> Result<bool, Refusal> {
         Ok(self.proofs().tried(version)?.is_some_and(|tried| tried.back))
+    }
+
+    /// Whether the settings have the daemon bring the versions.
+    fn by_daemon(&self) -> Result<bool, Refusal> {
+        let trials = Trials::of(&Build::at(self.update.checkout.join(BUILT)))?;
+        Ok(trials.next.is_some())
     }
 
     /// Whether `version` passed its look.
@@ -484,6 +500,12 @@ impl Way<'_> {
         let link = &opened.pr;
         out.print(format_args!("{link} names {}\n", next.commit))?;
         if args.by_itself {
+            return Ok(End::Opened(opened));
+        }
+        if args.row.is_none() && self.by_daemon().at(Stage::Request)? {
+            out.print(format_args!(
+                "the daemon links it, opens it to its reviewers and goes on\n"
+            ))?;
             return Ok(End::Opened(opened));
         }
         let offered = Offered {
@@ -644,14 +666,26 @@ impl Way<'_> {
         let program = bin.join(Tree::in_files(&checkout)?.binary());
         fs::rename(&laid, &program).at(Stage::Pin)?;
         fs::copy(checkout.join(SETTINGS), Settings::beside(&program)).at(Stage::Pin)?;
+        there.git(&["add", "--", PIN, LOCKED]).at(Stage::Pin)?;
         let laid = match next.made {
-            Made::Release(_) => self.lays(&program, &checkout).at(Stage::Pin)?,
-            // Its commit undoes them with the pin.
-            Made::Merge(_) => Vec::new(),
+            Made::Release(_) => {
+                let laid = self.lays(&program, &checkout).at(Stage::Pin)?;
+                if !laid.is_empty() {
+                    let add: Vec<&str> = ["add", "--"]
+                        .into_iter()
+                        .chain(laid.iter().map(String::as_str))
+                        .collect();
+                    there.git(&add).at(Stage::Pin)?;
+                }
+                laid
+            }
+            // Its commit undoes them with the pin, and git has them ready for it.
+            Made::Merge(_) => {
+                let undone = there.git(&["diff", "--cached", "--name-only"]).at(Stage::Pin)?;
+                let beside = undone.lines().filter(|path| ![PIN, LOCKED].contains(path));
+                beside.map(str::to_owned).collect()
+            }
         };
-        let files = [PIN, LOCKED].into_iter().chain(laid.iter().map(String::as_str));
-        let add: Vec<&str> = ["add", "--"].into_iter().chain(files).collect();
-        there.git(&add).at(Stage::Pin)?;
         there
             .git(&["commit", "--quiet", "--signoff", "-m", &next.title()])
             .at(Stage::Pin)?;
@@ -986,7 +1020,10 @@ impl Next {
         };
         let laid: String = laid
             .iter()
-            .map(|file| format!("\n- `{file}` is the text that this version lays."))
+            .map(|file| match self.made {
+                Made::Release(_) => format!("\n- `{file}` is the text that this version lays."),
+                Made::Merge(_) => format!("\n- `{file}` goes back too."),
+            })
             .collect();
         let served = took.map_or_else(String::new, |took| {
             let took = took.as_secs();

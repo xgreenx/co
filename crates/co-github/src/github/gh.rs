@@ -39,8 +39,8 @@ use crate::github::rate::Rates;
 use crate::github::reader::{AppLogin, ReadTokens};
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
-    self, Ahead, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled,
-    Repository, Review, Runs, Side, Standing, Written,
+    self, Ahead, Approval, Branch, BranchRule, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue,
+    MergeBase, Pull, Pulled, Repository, Review, Runs, Side, Standing, Written,
 };
 use crate::github::touched::{COMMITS, CommitsAt, Touched, TouchedRaw};
 use crate::github::{GitHub, Result};
@@ -250,6 +250,9 @@ impl Gh {
         }
     }
 }
+
+/// What GitHub answers for the rulesets of a private repository whose plan has none.
+const NO_RULESETS: &str = "Upgrade to GitHub Pro or make this repository public";
 
 impl GitHub for Gh {
     fn pull_request(&self, pr: Option<&str>, repo: Option<&Repo>, cwd: &Path) -> Result<PullRequest> {
@@ -514,6 +517,26 @@ impl GitHub for Gh {
             .of(repo)
             .rest::<Repository>(&format!("repos/{repo}"))?
             .default_branch)
+    }
+
+    fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool> {
+        let api = self.api.of(repo);
+        let named = UrlWord(branch);
+        // A private repository of a plan without rulesets answers 403 with GitHub's offer of a paid plan: it has none.
+        let rules = match api.rest::<Vec<BranchRule>>(&format!("repos/{repo}/rules/branches/{named}")) {
+            Err(error) if error.refused(|status| status == 403) && error.to_string().contains(NO_RULESETS) => {
+                Vec::new()
+            }
+            rules => rules?,
+        };
+        if !rules.is_empty() {
+            return Ok(true);
+        }
+        match api.rest::<Branch>(&format!("repos/{repo}/branches/{named}")) {
+            Ok(branch) => Ok(branch.protected),
+            Err(error) if error.refused(|status| status == 404) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {
