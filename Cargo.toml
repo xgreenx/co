@@ -65,7 +65,6 @@ memmap2 = "0.9.12"
 nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
-proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
