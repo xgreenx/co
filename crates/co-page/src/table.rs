@@ -514,7 +514,8 @@ impl<'t> Open<'t> {
         shown.collect()
     }
 
-    /// `need` as the page shows it; none where it never does.
+    /// `need` of a row that the page shows, as it shows it; none for another row that it never does. A request that it
+    /// never names stands in no row that it shows.
     fn awaits(&self, need: &Need) -> Option<Awaits> {
         let Told {
             reader,
@@ -523,7 +524,6 @@ impl<'t> Open<'t> {
             places,
             ..
         } = self.told;
-        let hides = |text: &str| reader.screen.names([text], &self.repos);
         Some(match &need.what {
             What::Row { task, id } => {
                 let task = task.as_ref().unwrap_or(&self.id);
@@ -543,7 +543,6 @@ impl<'t> Open<'t> {
                     name: row.and_then(|row| plain(row).or_else(|| label(row))),
                 }
             }
-            What::Request(pr) if hides(&pr.to_string()) => return None,
             What::Request(pr) => Awaits::Request(pr.clone().into()),
             What::Question { id, .. } => {
                 let raised = questions

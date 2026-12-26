@@ -164,14 +164,14 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
 }
 
 /// What a row waits for stands behind the words as things of a kind, each by its plain words, and what names something
-/// listed is left out. Breaks, in `Open::awaits()`: name a row as the plan does; show the hidden row, request or question;
+/// listed is left out. Breaks, in `Open::awaits()`: name a row as the plan does; show the hidden row;
 /// call a row that no plan has one that comes. Or keep the names in the words, in `Open::row()`.
 #[test]
 fn a_waiting_row_lists_what_it_waits_for() {
     let desk = Desk::open(BEGAN);
     let page = &desk.said.page;
     page.log("T-0002", 0, "local_manager", created());
-    let after = format!("Till, Shelf, Lamp, T-0002 Oven, Gone, Q-0001, {PR}7, {HIDDEN}, release:acme/shop@v2, run 128");
+    let after = format!("Till, Shelf, Lamp, T-0002 Oven, Gone, Q-0001, {PR}7, release:acme/shop@v2, run 128");
     let rows = [
         format!("Menu | free (developer) | {after} | | | | | open"),
         "Till | dev-1 | any | 5 | You pay by card. | | | open".to_owned(),
