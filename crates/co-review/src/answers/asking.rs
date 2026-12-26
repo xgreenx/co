@@ -151,6 +151,26 @@ struct Changed<'f> {
     unread: Vec<String>,
 }
 
+/// A commit whose code has no index of who calls whom.
+struct Unindexed {
+    base: Sha,
+    /// Why, where the daemon knows it.
+    why: Option<String>,
+}
+
+impl fmt::Display for Unindexed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.why {
+            Some(why) => write!(f, "no call paths: {why}"),
+            None => write!(
+                f,
+                "who calls what you changed is not asked: the code has no index at {} yet. Run this again later.",
+                self.base
+            ),
+        }
+    }
+}
+
 /// The files of a pull request at its head, their list and the text of each read from GitHub once.
 pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
@@ -158,8 +178,8 @@ pub(crate) struct HeadTexts<'a, G> {
     /// What the change does to each file, once it is read; none inside where GitHub cuts the list.
     files: Option<Option<Rc<[FileDiff]>>>,
     read: HashMap<String, Option<String>>,
-    /// The base that has no index, where the change can't be followed for want of one.
-    unindexed: Option<Sha>,
+    /// What has no index, where the change can't be followed for want of one.
+    unindexed: Option<Unindexed>,
     /// What the change reaches, once it is followed.
     followed: Option<Option<Reaches>>,
 }
@@ -295,8 +315,8 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         if self.followed.is_none() {
             let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
                 Some(Answer::Reaches(reaches)) => Some(reaches),
-                Some(Answer::NoIndex { base }) => {
-                    self.unindexed = Some(base);
+                Some(Answer::NoIndex { base, why }) => {
+                    self.unindexed = Some(Unindexed { base, why });
                     None
                 }
                 None => None,
@@ -1183,8 +1203,8 @@ struct AskedOfAuthor<'h> {
     head: &'h AskedHead,
     /// Whether the questions past the limit are printed too.
     all: bool,
-    /// The base without an index, for want of which the change is not followed.
-    unindexed: Option<&'h Sha>,
+    /// What has no index, for want of which the change is not followed.
+    unindexed: Option<&'h Unindexed>,
     /// Who uses its names; none beside answers, whose author was told.
     uses: Option<ToldUses>,
 }
@@ -1192,11 +1212,8 @@ struct AskedOfAuthor<'h> {
 impl fmt::Display for AskedOfAuthor<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.head.unread().fmt(f)?;
-        if let Some(base) = self.unindexed {
-            writeln!(
-                f,
-                "who calls what you changed is not asked: the code has no index at {base} yet. Run this again later."
-            )?;
+        if let Some(unindexed) = self.unindexed {
+            writeln!(f, "{unindexed}")?;
         }
         if let Some(followed) = &self.head.followed {
             followed.fmt(f)?;

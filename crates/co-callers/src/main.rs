@@ -7,10 +7,7 @@
 use co_callers::{
     Build,
     Index,
-    lists::{
-        Compile,
-        FOLDER,
-    },
+    lists::Compile,
 };
 use co_core::{
     Refusal,
@@ -29,8 +26,8 @@ use std::{
 };
 
 fn main() -> ExitCode {
-    if env::var_os(FOLDER).is_some() {
-        return compile();
+    if let Some(ended) = Compile::asked() {
+        return ended;
     }
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [scip, commit, index] => make(scip, commit, index),
@@ -46,24 +43,6 @@ fn main() -> ExitCode {
         Err(refusal) => {
             // Standard error may be closed; the exit code still says that there is no index.
             writeln!(io::stderr(), "co-callers: {refusal}").ok();
-            ExitCode::FAILURE
-        }
-    }
-}
-
-/// Compiles the crate that cargo names, and ends as the compiler does.
-fn compile() -> ExitCode {
-    let ended = Compile::of(env::args_os().skip(1).collect()).and_then(|call| call.run());
-    match ended {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(status) => ExitCode::from(
-            status
-                .code()
-                .and_then(|code| u8::try_from(code).ok())
-                .unwrap_or(1),
-        ),
-        Err(error) => {
-            writeln!(io::stderr(), "co-callers: {error}").ok();
             ExitCode::FAILURE
         }
     }
@@ -91,9 +70,7 @@ fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
         folder: &Path::new(folder).canonicalize().map_err(refused)?,
         program: &env::current_exe().map_err(refused)?,
     };
-    let runner = System::default();
-    let compiled = build.run(&commit, &runner)?;
-    Index::of_compiled(build.clone, commit, &compiled, &runner)?.write_to(index)
+    build.index(&commit, &System::default())?.write_to(index)
 }
 
 /// An index that goes into a file.
