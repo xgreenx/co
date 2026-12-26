@@ -1206,12 +1206,36 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     let noted = "| A. `next_owners` (the wake keeps its order) | dry-developer | `build/co/task.py` | open |";
     case.plan(&OWNED.replace(ROW_A, noted));
     let plan = case.folder.root().join(&case.task).join("plan.md");
-    let changed = format!("{}: your rows of {} changed:\n{noted}\n", case.task, plan.display());
+    let label = "A, task: A. `next_owners` (the wake keeps its order)";
+    let changed = format!("{}: your rows of {} changed:\n{label}\n", case.task, plan.display());
     assert_eq!(post.mail("developer"), [(Kind::Notice, changed)]);
     let own = "| D. replay | dry-team-lead | `build/tests/test_turnwatch_replay.py` | open |";
     let ran = case.plan_as("team-lead", &format!("{}{own}\n", OWNED.replace(ROW_A, noted)));
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert_eq!(post.waiting(), 0, "{}", ran.out);
+}
+
+/// Breaks: tell a row whole, and a column added to the plan sends each member every word of its rows again; tell of
+/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped.
+#[test]
+fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
+    let case = Case::new();
+    let post = case.daemon();
+    let plan = case.folder.root().join(&case.task).join("plan.md");
+    let told = |cell: &str| {
+        let text = format!("{}: your rows of {} changed:\n{cell}\n", case.task, plan.display());
+        [(Kind::Notice, text)]
+    };
+    case.plan(OWNED);
+    post.mail("developer");
+    case.plan(&POINTED.replace("| 5 |", "|  |"));
+    assert_eq!(post.waiting(), 0, "an empty column says nothing");
+    case.plan(POINTED);
+    assert_eq!(post.mail("developer"), told("A, points: 5"));
+    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
+    assert_eq!(post.mail("developer"), told("A, points: (empty)\nA, state: dropped"));
+    case.plan(&POINTED.replace("open", "dropped"));
+    assert_eq!(post.waiting(), 0, "the row was closed before its points came back");
 }
 
 /// Breaks: drop the ask from `co finish`, and nobody hears that its row is done; send the writer's to its inbox, and it
