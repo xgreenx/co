@@ -80,6 +80,8 @@ jobs:
               target/debug/co-lints tell
               # What a job of the build server makes of its own end, with a stand-in for qemu.
               python3 -I server/end_test.py
+              # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
+              python3 -I trial/trial_test.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,36 +118,13 @@ jobs:
           done
           git reset --quiet --hard "$(git commit-tree -p "$base" -p "$own^2" -m Joined "$(git write-tree)")"
 
-      - name: Read what the versions that may serve answer for GitHub
-        # The version that serves tries the next one before it installs it, and answers it for GitHub. Whichever stands from
-        # the newest back to the last that went live may serve then; one that did not go live is a pre-release.
-        # No code of the request has run yet, so none meets the token.
+      - name: Fetch what the versions that may serve try a change by
+        # `trial.toml` says how. The token stands in this step alone. The script is the request's own, as this file is, and
+        # the token reads contents alone.
         if: matrix.id == 'tests'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ask() {
-            for pause in 5 20 0; do
-              if answer=$(gh "$@"); then
-                printf '%s\n' "$answer"
-                return
-              fi
-              sleep "$pause"
-            done
-            echo "::error::GitHub did not answer \"gh $1 $2\" in three tries. That is no fault of this request: run the job again." >&2
-            return 1
-          }
-          mkdir "$RUNNER_TEMP/versions"
-          versions=$(ask release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName,isPrerelease \
-            --jq '.[] | "\(.tagName) \(.isPrerelease)"')
-          while read -r version waits; do
-            # A repository without a release, as a fork, has one empty line.
-            [ -n "$version" ] || break
-            ask api -H 'Accept: application/vnd.github.raw' \
-              "repos/$GITHUB_REPOSITORY/contents/crates/co-cli/src/cmd/update/trial/gh.sh?ref=$version" \
-              > "$RUNNER_TEMP/versions/$version"
-            [ "$waits" = true ] || break
-          done <<< "$versions"
+        uses: ./trial
+        with:
+          do: versions
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
@@ -209,17 +188,11 @@ jobs:
           git config --global user.email ci@users.noreply.github.com
           ${{ matrix.run }}
 
-      - name: Try the program as the version before it will
+      - name: Try the program as the versions that may serve will
         if: matrix.id == 'tests'
-        run: |
-          shopt -s nullglob
-          versions=("$RUNNER_TEMP"/versions/*)
-          if [ "${#versions[@]}" = 0 ]; then
-            echo "No version is published here, so none would try this program."
-          elif ! target/debug/examples/trial "${versions[@]}"; then
-            echo "::error::A version that may serve would refuse this program. Where it asks GitHub in a new way, let it ask the old way when the new one is refused, or first bring a version live whose trial/gh.sh answers the new way."
-            exit 1
-          fi
+        uses: ./trial
+        with:
+          do: try
 
       - name: Leave the workspace's own output out of the cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
