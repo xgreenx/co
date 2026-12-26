@@ -280,7 +280,8 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
 
 /// A pattern that no text may have is looked for in each table of `build/`, a new one too, and told with its line. Breaks,
 /// each in turn: pass over a table that the line does not leave out; ask one that it does; count the line from the start of
-/// `between`; take a pattern that is none; or leave out a table that is not there.
+/// `between`; take a pattern that is none; leave out a table that is not there; or read one that is a link out of the
+/// checkout.
 #[test]
 fn a_line_forbids_a_pattern_in_every_table_but_some() -> Outcome {
     let (expected, but) = ("build/expected.toml", "[\"expected.toml\", \"limits.toml\"]");
@@ -315,6 +316,15 @@ fn a_line_forbids_a_pattern_in_every_table_but_some() -> Outcome {
         let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
         assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
     }
+
+    let checkout = Checkout::open()?;
+    let outside = tempfile::NamedTempFile::new()?;
+    fs::write(outside.path(), "to = \"dev-7\"\n")?;
+    symlink(outside.path(), checkout.0.path().join("build/fruit.toml"))?;
+    let faults = checkout.faults()?;
+    let told = "build/fruit.toml: it lies outside the checkout";
+    assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    assert!(!faults.iter().any(|fault| fault.contains("dev-7")), "{faults:#?}");
     Ok(())
 }
 

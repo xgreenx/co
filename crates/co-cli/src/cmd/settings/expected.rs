@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::{Changed, GateName, Group, Repo, Ruling, Work};
@@ -339,8 +338,9 @@ impl TextLine {
                     return Err(format!("build/ has no {gone}"));
                 }
                 let asked = tables.difference(names).map(|table| {
-                    let text = fs::read_to_string(folder.join(table)).map_err(|e| format!("build/{table}: {e}"))?;
-                    Ok((format!("build/{table}"), text, String::new()))
+                    let file = format!("build/{table}");
+                    let text = checkout.root.read_within(&file).map_err(|e| format!("{file}: {e}"))?;
+                    Ok((file, text, String::new()))
                 });
                 asked.collect()
             }
