@@ -80,6 +80,7 @@ use co_watch::{
     },
     duty::news::BellNews,
     followmain::MainNews,
+    headchecks::HeadChecks,
     hook::GitHubSettlements,
     mergelooks::MergeLooks,
     offers::OfferNews,
@@ -150,6 +151,8 @@ pub struct Common<'d> {
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// How the checks of each request stand.
+    pub checks: Arc<HeadChecks<Gh>>,
     /// What GitHub last told of all that can wait on the owner.
     pub waiting: Arc<Waiting>,
     /// The tokens each task used.
@@ -263,11 +266,13 @@ impl<'d> Common<'d> {
         };
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
+        let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
             store: Arc::clone(daemon.store.reading()),
             pulls: Arc::new(OpenPulls::of(github.clone())),
+            checks: Arc::clone(&checks),
             board: board.clone(),
             standings: Arc::clone(&standings),
             line: Arc::new(PlaceLine::open(
@@ -298,6 +303,7 @@ impl<'d> Common<'d> {
             versions: Arc::new(versions),
             carried: Arc::new(carried),
             standings,
+            checks,
             words: Arc::new(words),
             seen: Arc::new(seen),
             written: Arc::default(),

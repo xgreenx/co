@@ -44,14 +44,17 @@ use co_fixtures::{
 };
 use co_github::{
     Carry,
+    CheckStands,
     Ci,
     GitHub as _,
+    HeadCheck,
     KeptCarry,
     Known,
     MainRow,
     MergeState,
     MergeStatus,
     OpenPull,
+    Outcome,
     RollupState,
     WorkflowRun,
     crowd::Few,
@@ -75,6 +78,7 @@ use co_watch::{
         FirstRoute,
         OpenPulls,
         PutFirst,
+        ThroughRoute,
     },
     duty::{
         Duty as _,
@@ -84,6 +88,7 @@ use co_watch::{
         GitHubEvent,
         PrChange,
     },
+    headchecks::HeadChecks,
     hook::Kind,
     placeline::{
         Finished,
@@ -133,6 +138,15 @@ pub(crate) fn open(n: u64, file: &str) -> OpenPull {
     }
 }
 
+/// `member`, who asks.
+fn asking(member: &str) -> Asking {
+    Asking {
+        name: member.replace("local_", "dry-").parse().expect("a name"),
+        member: member.parse().expect("a member"),
+        session: member.parse().expect("a session"),
+    }
+}
+
 /// What says whether a change gets a request of its own.
 pub(crate) struct Judge(Arc<Crowd<FakeGitHub>>);
 
@@ -152,7 +166,8 @@ impl Judge {
             build: Build::at(build),
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             store: Arc::clone(desk.store.reading()),
-            pulls: Arc::new(OpenPulls::of(github)),
+            pulls: Arc::new(OpenPulls::of(github.clone())),
+            checks: Arc::new(HeadChecks::of(github, Arc::clone(&desk.room))),
             board,
             standings: Arc::new(OpenRequests::of(Arc::clone(&desk.room))),
             line: Arc::new(
@@ -211,12 +226,14 @@ impl Judge {
     }
 
     fn answers(&self, member: &str, ask: CrowdAsk) -> Option<String> {
-        let asking = Asking {
-            name: member.replace("local_", "dry-").parse().expect("a name"),
-            member: member.parse().expect("a member"),
-            session: member.parse().expect("a session"),
-        };
-        Answer::<CrowdRoute>::answer(&self.0, &asking, ask).expect("an answer")
+        Answer::<CrowdRoute>::answer(&self.0, &asking(member), ask).expect("an answer")
+    }
+
+    /// What it says that a join into the request `n` starts anew.
+    pub(crate) fn through(&self, n: u64) -> Option<String> {
+        let pr = open(n, "").pr;
+        let by = asking("local_developer");
+        Answer::<ThroughRoute>::answer(&self.0, &by, pr).expect("an answer")
     }
 
     /// The number of the request that it has a change of `files` join.
@@ -1277,7 +1294,104 @@ fn a_small_unread_request_comes_before_a_large_one_and_that_before_the_least_rea
     assert_eq!(nearest(), Some(5), "one reader each");
     judged(5, "local_peer");
     judged(12, "local_peer");
-    assert_eq!(nearest(), Some(5), "4 is read and shares no file");
+    assert_eq!(nearest(), Some(4), "the others have two");
+}
+
+/// The checks of a head whose one test `stands`.
+fn tests(state: RollupState, stands: CheckStands) -> Ci {
+    let check = HeadCheck {
+        name: "tests".to_owned(),
+        stands,
+    };
+    Ci {
+        checks: vec![check],
+        ..ci_at(HEAD, Some(state), "", "main")
+    }
+}
+
+/// Tests take eight minutes here, as those of request 4 did, which stands alone. Breaks: name the one whose tests are more
+/// than half done, or not the one of the others whose tests are the least done; hold one back whose tests failed, which its
+/// author pushes to; send a change to one that merges within minutes where no other is open; or say nothing of the place.
+#[test]
+fn a_request_whose_tests_are_half_done_takes_no_other_in() {
+    let at = |time: &str| -> Option<At> {
+        Some(format!("2026-12-17T{time}+00:00").parse().expect("a time"))
+    };
+    let since = |time| tests(RollupState::Pending, CheckStands::Runs(at(time)));
+    let ended = |state, outcome| {
+        let stands = CheckStands::Ended {
+            outcome: Some(outcome),
+            started: at("09:00:00"),
+            ended: at("09:08:00"),
+        };
+        tests(state, stands)
+    };
+    let alone = OpenPull {
+        body: "Alone: a version".to_owned(),
+        ..open(4, "a.rs")
+    };
+    let requests = [alone, open(5, "a.rs"), open(12, "elsewhere.rs")];
+    let judge = |fifth: Ci, twelfth: Ci| {
+        let mut crowding = Crowding::new(requests.to_vec());
+        let mut github = Crowding::github(requests.to_vec());
+        let passed = ended(RollupState::Success, Outcome::Passed);
+        for (n, ci) in [(4, passed), (5, fifth), (12, twelfth)] {
+            github.ci.insert(open(n, "").pr.to_string(), ci);
+        }
+        crowding.judge =
+            Judge::over(&crowding.desk, Arc::new(github), CallBoard::default());
+        crowding
+    };
+    let waits = || tests(RollupState::Pending, CheckStands::Waits(at("09:59:00")));
+
+    let half = judge(since("10:00:00"), since("10:04:00"));
+    assert_eq!(half.judge.nearest(&["a.rs"]), Some(12), "five of eight");
+    let through = half.judge.through(5).expect("it merges within minutes");
+    assert!(through.contains("60 % done"), "{through}");
+    assert_eq!(half.judge.through(12), None);
+
+    let less = judge(since("10:02:00"), since("10:04:00"));
+    assert_eq!(less.judge.nearest(&["a.rs"]), Some(12), "one of eight");
+    let begun = judge(waits(), since("10:02:00"));
+    assert_eq!(begun.judge.nearest(&["elsewhere.rs"]), Some(5), "none yet");
+    let ahead = judge(since("10:06:00"), since("10:02:00"));
+    let named = ahead.judge.nearest(&["elsewhere.rs"]);
+    assert_eq!(
+        named,
+        Some(5),
+        "GitHub's clock is ahead: they have only begun"
+    );
+    let red = judge(
+        ended(RollupState::Failure, Outcome::Failed),
+        since("10:00:00"),
+    );
+    assert_eq!(red.judge.nearest(&["a.rs"]), Some(5), "its tests failed");
+
+    let both = judge(since("10:00:00"), since("09:59:00"));
+    let why = both
+        .judge
+        .refused(None, &["a.rs"], "")
+        .expect("both are taken");
+    assert!(why.contains("a place comes free soon"), "{why}");
+    assert!(!why.contains("co pr join"), "{why}");
+}
+
+/// Break: tell the author of a request too many to join one whose tests are nearly done, which `co pr join` then refuses.
+#[test]
+fn the_duty_names_no_request_that_a_join_refuses() {
+    let requests = vec![open(12, "a.rs"), open(9, "a.rs"), open(5, "b.rs")];
+    let mut crowding = Crowding::new(requests.clone());
+    let mut github = Crowding::github(requests);
+    let passed = ci_at(HEAD, Some(RollupState::Success), "", "main");
+    github.ci.insert(URL.to_owned(), passed);
+    crowding.judge = Judge::over(&crowding.desk, Arc::new(github), CallBoard::default());
+    crowding.duty = crowding.judge.duty();
+    assert!(crowding.judge.through(9).is_some(), "a join is refused");
+    let told = crowding.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one author hears: {told:?}")
+    };
+    assert!(text.contains(&format!("co pr join {OLDEST}")), "{text}");
 }
 
 /// Breaks: open one more where none takes another in; or name none of what the refusal has to name.
@@ -1315,14 +1429,14 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
         .refused(None, &["a.rs"], "")
         .expect("two are ready");
     assert!(
-        why.contains("None of them takes yours in: each is read already or says why it stands alone"),
+        why.contains("None of them takes yours in: each says why it stands alone"),
         "{why}"
     );
 }
 
 /// Breaks, one for each line: say of one that conflicts, whose reviewer asks for changes or whose check failed that it waits
 /// for its checks; go by a verdict on an earlier commit; ask for the checks of one that is ready at its author's word; or
-/// send a change into one that somebody read and that shares no file with it.
+/// send a change into one whose checks passed.
 #[test]
 fn each_open_request_says_what_it_needs() {
     let head: Sha = HEAD.parse().expect("a commit");
@@ -1347,7 +1461,7 @@ fn each_open_request_says_what_it_needs() {
     let mut github = Crowding::github(requests);
     for (n, state) in [
         (3, RollupState::Success),
-        (4, RollupState::Success),
+        (4, RollupState::Pending),
         (5, RollupState::Failure),
         (6, RollupState::Success),
         (13, RollupState::Pending),
@@ -1390,9 +1504,7 @@ fn each_open_request_says_what_it_needs() {
         [
             one(
                 3,
-                &format!(
-                    "conflicts with `main`. Offer to take `main` in: {offer} {into} no file of yours."
-                )
+                &format!("conflicts with `main`. Offer to take `main` in: {offer}")
             ),
             one(
                 4,

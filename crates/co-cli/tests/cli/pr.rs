@@ -74,7 +74,10 @@ use co_messages::{
         SentTo,
     },
     messages::record::MergeLine,
-    queue::Item,
+    queue::{
+        Item,
+        OpenRoute,
+    },
 };
 use co_review::{
     merge::{
@@ -107,6 +110,7 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        ThroughRoute,
     },
     lints::{
         LintAsk,
@@ -1492,6 +1496,41 @@ fn a_join_names_no_commit_that_the_base_brought() {
         fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
     let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
     assert!(body.ends_with(&line), "{body}");
+}
+
+/// Breaks: push to a request that merges within minutes; leave out what starts anew; or refuse with `--anew` too.
+#[test]
+fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    joining.case.home = short_home();
+    let stand_in = StandIn {
+        home: joining.case.home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Box<RawValue>>| match asked.route.as_str() {
+        OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+        ThroughRoute::NAME => {
+            assert_eq!(asked.ask.get(), format!("\"{URL}\""));
+            Answer::of(&Some("its reviews (1 given)"))
+        }
+        other => Answer::refused(other),
+    });
+    let before = joining.theirs();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("starts its reviews (1 given) anew")
+            && ran.err.contains("--anew"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.theirs(), before);
+    let ran = joining.joins_with(&["--row", "Bread", "--anew"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_ne!(joining.theirs(), before);
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;

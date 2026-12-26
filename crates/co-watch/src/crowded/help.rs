@@ -24,7 +24,7 @@ use super::Look;
 use crate::standings::Standing;
 
 /// The files that a request changes and the change beside it too.
-pub(super) struct Shared<'f>(pub(super) Vec<&'f str>);
+pub(crate) struct Shared<'f>(pub(crate) Vec<&'f str>);
 
 impl fmt::Display for Shared<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -39,7 +39,7 @@ impl fmt::Display for Shared<'_> {
 }
 
 /// An open request as one reads of it who found no place beside it.
-pub(super) struct Help<'l> {
+pub(crate) struct Help<'l> {
     pr: &'l PullRequestRef,
     /// Who goes on with it, by name.
     author: Option<&'l str>,
@@ -75,7 +75,7 @@ enum Need<'l> {
 impl<'l> Help<'l> {
     /// What `one`, which stands so by what GitHub last told, needs from `member`; `takes` is what it shares with their
     /// change where it takes that in.
-    pub(super) fn of(
+    pub(crate) fn of(
         look: &Look<'l>,
         one: &'l OpenPull,
         standing: Option<&Standing>,

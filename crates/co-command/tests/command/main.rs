@@ -2,6 +2,7 @@
 //! `timeout` is a program of its own, beside this folder: its code takes over its process's signals.
 
 mod aws;
+mod curl;
 mod gh_login;
 mod gh_text;
 mod ghapp;
