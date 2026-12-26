@@ -33,6 +33,7 @@ pub use edits::Step;
 pub use lent::{CarryAnswer, CarryAsk, CarryQuestion, CarryRoute, Lent};
 pub use second_look::SecondLook;
 
+use crate::github::beside::Beside as _;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{Base, Compare, Tips};
 use crate::github::{GitHub, Result};
@@ -145,7 +146,7 @@ impl Known {
         let [one, other] = pairs;
         let (one, other) = thread::scope(|scope| {
             // The same pair twice is one question.
-            let ahead = (one != other).then(|| scope.spawn(|| self.compare(github, repo, other)));
+            let ahead = (one != other).then(|| scope.beside(|| self.compare(github, repo, other)));
             let one = self.compare(github, repo, one);
             let other = ahead.map_or_else(|| self.compare(github, repo, other), ScopedAnswer::joined);
             (one, other)
@@ -779,7 +780,7 @@ impl<'a> Carry<'a> {
         // Nearly every merge took the base in, so its lines are asked for beside that.
         let (github, known) = (self.github, &self.known);
         let (held, alike) = thread::scope(|scope| {
-            let alike = scope.spawn(|| known.alike(github, repo, [(merged, merge), (merged, head)], false));
+            let alike = scope.beside(|| known.alike(github, repo, [(merged, merge), (merged, head)], false));
             (self.in_branch(repo, &base, merged), alike.joined())
         });
         if !held? {

@@ -932,7 +932,8 @@ pub enum Area {
     Word(WordCommand),
     /// The company's application in Slack, and what the team does in its threads.
     Slack(SlackArgs),
-    /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
+    /// `next`, `github` and `webhook`: what waits on the caller, what the daemon asked of GitHub, and GitHub's webhook
+    /// deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
     /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`,

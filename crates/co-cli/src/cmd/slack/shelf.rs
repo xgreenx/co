@@ -9,7 +9,7 @@ use std::{panic, thread};
 
 use co_core::daemon::Serves;
 use co_core::{Clock, Env, Refusal, Repo, Sha, Whole as _};
-use co_github::{GitHub, GitHubError, Mirrors};
+use co_github::{Beside as _, GitHub, GitHubError, Mirrors};
 use co_reader::{Files, Page, Request, Shelf, SlackLevel, SlackRevision, SlackSource};
 use co_slack::{ShelfRoute, SlackSettings};
 use co_watch::versions::Versions;
@@ -105,7 +105,7 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
             *wanted.entry(&source.repository).or_default() |= source.requests;
         }
         let stocks: BTreeMap<&Repo, Stock> = thread::scope(|scope| {
-            let read = |(repo, requests)| (repo, scope.spawn(move || self.stock(repo, requests)));
+            let read = |(repo, requests)| (repo, scope.beside(move || self.stock(repo, requests)));
             let reading: Vec<_> = wanted.iter().map(|(repo, requests)| read((*repo, *requests))).collect();
             let read = reading.into_iter().filter_map(|(repo, reading)| {
                 let stock = reading.join().unwrap_or_else(|panicked| panic::resume_unwind(panicked));
