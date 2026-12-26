@@ -5,8 +5,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::PullRequestRef;
+use serde::{Deserialize, Serialize};
 
-use crate::github::error::GitHubError;
+use crate::github::error::{Cause, GitHubError};
 use crate::github::{ByPr, Result};
 
 /// An answer for each pull request asked about: what GitHub told of it, or why it was not read. GitHub does not show one
@@ -14,7 +15,7 @@ use crate::github::{ByPr, Result};
 ///
 /// It gives what it holds by [`Answers::whole`] or [`Answers::apart`] alone, so that nobody takes one that was not read
 /// for one that is gone.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Answers<T> {
     told: ByPr<T>,
     unread: Unread,
@@ -72,7 +73,9 @@ impl<T> From<ByPr<T>> for Answers<T> {
 }
 
 /// The pull requests that a read of many did not read, such as those of an account whose limit is used up, each with why.
-#[derive(Clone, Debug, Default)]
+/// Another process hears each [`Cause`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "ByPr<Cause>", into = "ByPr<Cause>")]
 pub struct Unread(ByPr<Arc<GitHubError>>);
 
 impl Unread {
@@ -97,9 +100,33 @@ impl Unread {
         self.0.keys()
     }
 
+    /// Takes out those that take the owner's login, which this process does not use.
+    pub(crate) fn take_closed(&mut self) -> Vec<PullRequestRef> {
+        let closed = self.0.extract_if(.., |_, error| error.closed());
+        closed.map(|(pr, _)| pr).collect()
+    }
+
     /// Takes in `other`.
     pub fn extend(&mut self, other: Unread) {
         self.0.extend(other.0);
+    }
+}
+
+impl From<Unread> for ByPr<Cause> {
+    fn from(unread: Unread) -> Self {
+        let causes = unread.0.into_iter();
+        causes.map(|(pr, error)| (pr, Cause::from(&*error))).collect()
+    }
+}
+
+impl From<ByPr<Cause>> for Unread {
+    fn from(causes: ByPr<Cause>) -> Self {
+        let causes = causes.into_iter();
+        Unread(
+            causes
+                .map(|(pr, cause)| (pr, Arc::new(GitHubError::Told(cause))))
+                .collect(),
+        )
     }
 }
 

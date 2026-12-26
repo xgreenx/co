@@ -907,7 +907,8 @@ impl<'a> Page<'a> {
 }
 
 /// A read that runs, until it is dropped.
-struct Running<'a> {
+#[derive(Debug)]
+pub struct Running<'a> {
     members: &'a Mutex<HashMap<String, Spent>>,
     member: &'a str,
 }
@@ -996,8 +997,7 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             Of::Nobody => {}
             Of::Account(account) if installed(account) => {}
             Of::Account(account) => return Err(ReadError::Outside(account.clone())),
-            Of::Repo(repo) if installed(repo.owner()) || self.is_public(repo)? => {}
-            Of::Repo(repo) => return Err(ReadError::Private(repo.clone())),
+            Of::Repo(repo) => self.shows(repo, &installed)?,
         }
         let shown = match read.has("paginate") {
             true => self.pages(member, read, limits, &mut over)?,
@@ -1023,6 +1023,29 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             spent.told = Some(now);
         }
         tells
+    }
+
+    /// Lets a read of `member` that shows `repos` run until the answer is dropped, where [`OwnersGh::read`] would read
+    /// each of them.
+    pub fn allow<'a>(
+        &'a self,
+        member: &'a str,
+        repos: &[&Repo],
+        installed: impl Fn(&str) -> bool,
+    ) -> Result<Running<'a>, ReadError> {
+        let running = self.begin(member)?;
+        for repo in repos {
+            self.shows(repo, &installed)?;
+        }
+        Ok(running)
+    }
+
+    /// An error unless a member may read `repo`: the App is on its account, or everybody may.
+    fn shows(&self, repo: &Repo, installed: &impl Fn(&str) -> bool) -> Result<(), ReadError> {
+        match installed(repo.owner()) || self.is_public(repo)? {
+            true => Ok(()),
+            false => Err(ReadError::Private(repo.clone())),
+        }
     }
 
     /// All pages of `read`, a route, as gh puts them together, each counted before it is asked for.

@@ -33,6 +33,8 @@ pub(crate) struct Api {
     pub(crate) tokens: Option<Box<dyn ReadTokens>>,
     /// Whether the login `gh` holds reads once the App's limit is used up.
     pub(crate) reserve: bool,
+    /// Whether the App reads alone: nothing is asked on the login `gh` holds.
+    pub(crate) app_alone: bool,
     /// What carries the App's reads; without it `gh` does.
     pub(crate) connections: Option<Connections>,
     /// What the heads of the answers said of the limits.
@@ -138,6 +140,9 @@ impl Api {
         args: &[&str],
         ask: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
+        if self.app_alone && account.is_none() {
+            return Err(GitHubError::OwnersLogin);
+        }
         self.pauses.ask(account, Quota::of(args), || {
             let answer = ask();
             self.counts.note(Payer::of(account), args, &answer);

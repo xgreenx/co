@@ -1,19 +1,15 @@
-//! What a repository says about its free functions: which of its types are plain data, and which functions stood before
-//! the rule.
+//! The functions of a repository that stood before the rule, beside those that its files hold.
 
 use crate::free::{Free, NotRust};
 use co_core::Refuses;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// A repository's own list, `free-functions.toml` in its root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Standing {
-    /// Its types that hold plain data, such as an id: a function may take one first.
-    #[serde(default)]
-    pub plain: Vec<String>,
     /// The functions that stood before the rule, by file. One stands once for each time it is named.
     #[serde(default)]
     pub standing: BTreeMap<String, Vec<String>>,
@@ -24,8 +20,6 @@ pub struct Standing {
 pub struct Judged {
     /// The functions that the list doesn't name, each with its file.
     pub new: Vec<(String, Free)>,
-    /// The functions that a comment lets stay free, each with its file.
-    pub stays: Vec<(String, Free)>,
     /// The functions that the list names and no file holds any more, each with its file.
     pub gone: Vec<(String, String)>,
     /// The files that do not read as Rust; nothing is said of their functions.
@@ -43,34 +37,26 @@ pub struct Unread {
 impl Refuses for Unread {}
 
 impl Standing {
-    /// The free functions of `text` that belong on a type, in `file`; none for a type that the repository calls plain.
-    fn found(&self, file: &str, text: &str) -> Result<Vec<Free>, Unread> {
-        let mut free = Free::of(text).map_err(|source| Unread {
-            file: file.to_owned(),
-            source,
-        })?;
-        free.retain(|free| !self.plain.contains(&free.on));
-        Ok(free)
-    }
+    /// The list's file, in the root of its repository.
+    pub const FILE: &str = "free-functions.toml";
 
     /// What `files`, each with its text, say beside the list.
     pub fn judge<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Judged {
         let mut left = self.standing.clone();
         let mut judged = Judged::default();
         for (file, text) in files {
-            let free = match self.found(file, text) {
+            let free = match Free::of(text) {
                 Ok(free) => free,
-                Err(unread) => {
+                Err(source) => {
                     left.remove(file);
-                    judged.unread.push(unread);
+                    judged.unread.push(Unread {
+                        file: file.to_owned(),
+                        source,
+                    });
                     continue;
                 }
             };
             for free in free {
-                if free.stays.is_some() {
-                    judged.stays.push((file.to_owned(), free));
-                    continue;
-                }
                 let names = left.get_mut(file);
                 let at = names
                     .as_ref()
@@ -88,86 +74,87 @@ impl Standing {
         judged
     }
 
-    /// The list with every function that `files` hold now, and the same plain types.
-    pub fn taken_anew<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Standing, Unread> {
-        let mut standing = BTreeMap::new();
-        for (file, text) in files {
-            let free = self.found(file, text)?.into_iter().filter(|free| free.stays.is_none());
-            let names: Vec<String> = free.map(|free| free.name).collect();
-            if !names.is_empty() {
-                standing.insert(file.to_owned(), names);
+    /// The first list of a repository, with every function that `files` hold.
+    pub fn first<'f>(files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Standing, Unread> {
+        let mut first = Standing::default();
+        for (file, free) in first.judge(files).read()?.new {
+            first.standing.entry(file).or_default().push(free.name);
+        }
+        Ok(first)
+    }
+
+    /// The list without the functions that are gone from `files`. It takes none in, also where it names none.
+    pub fn without_gone<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Standing, Unread> {
+        let mut anew = self.clone();
+        for (file, name) in self.judge(files).read()?.gone {
+            if let Some(names) = anew.standing.get_mut(&file)
+                && let Some(at) = names.iter().position(|one| *one == name)
+            {
+                names.remove(at);
             }
         }
-        Ok(Standing {
-            plain: self.plain.clone(),
-            standing,
-        })
+        anew.standing.retain(|_, names| !names.is_empty());
+        Ok(anew)
     }
 }
 
 /// What to do with a function that belongs on a type.
-const MEND: &str =
-    "make it a method, or a trait's where the type is another crate's; or write `// stays free: <why>` above it";
+const MEND: &str = "make it a method, or a trait's where the type is another crate's";
 
 impl Judged {
+    /// The same where every file reads as Rust, else the first that doesn't.
+    fn read(mut self) -> Result<Judged, Unread> {
+        match self.unread.is_empty() {
+            true => Ok(self),
+            false => Err(self.unread.swap_remove(0)),
+        }
+    }
+
     /// Whether the files say what the list says.
     pub fn passes(&self) -> bool {
         self.new.is_empty() && self.gone.is_empty() && self.unread.is_empty()
     }
 
-    /// The same as GitHub shows it: a warning at the line of each thing to mend, but only a line of the log in a file
-    /// that is not among `changed`, where a pull request names those it changes.
-    pub fn on_github<'j>(&'j self, changed: Option<&'j BTreeSet<String>>) -> OnGitHub<'j> {
-        OnGitHub { judged: self, changed }
+    /// The same as GitHub shows it: an error at the line of each thing to mend.
+    pub fn on_github(&self) -> OnGitHub<'_> {
+        OnGitHub(self)
     }
 }
 
 /// What GitHub reads in a job's output.
-pub struct OnGitHub<'j> {
-    judged: &'j Judged,
-    /// The files a pull request changes; none where every file counts.
-    changed: Option<&'j BTreeSet<String>>,
-}
+pub struct OnGitHub<'j>(&'j Judged);
 
 impl OnGitHub<'_> {
-    /// `text` on the one line that a warning has.
+    /// `text` on the one line that an error has.
     fn text(text: &str) -> String {
         text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
     }
 
-    /// `text` in a field of a warning, whose signs of its own GitHub reads otherwise.
+    /// `text` in a field of an error, whose signs of its own GitHub reads otherwise.
     fn field(text: &str) -> String {
         OnGitHub::text(text).replace(':', "%3A").replace(',', "%2C")
     }
 
-    fn show(&self, f: &mut fmt::Formatter<'_>, file: &str, line: usize, says: &str) -> fmt::Result {
-        if self.changed.is_some_and(|changed| !changed.contains(file)) {
-            return writeln!(f, "{file}:{line}: {says}");
-        }
+    fn show(f: &mut fmt::Formatter<'_>, file: &str, line: usize, says: &str) -> fmt::Result {
         let (file, says) = (OnGitHub::field(file), OnGitHub::text(says));
-        writeln!(f, "::warning file={file},line={line}::{says}")
+        writeln!(f, "::error file={file},line={line}::{says}")
     }
 }
 
 impl fmt::Display for OnGitHub<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Judged {
-            new,
-            stays,
-            gone,
-            unread,
-        } = self.judged;
+        let Judged { new, gone, unread } = self.0;
         for Unread { file, source } in unread {
-            self.show(f, file, source.line, &format!("it does not read: {source}"))?;
+            OnGitHub::show(f, file, source.line, &format!("it does not read: {source}"))?;
         }
         for (file, free) in new {
-            self.show(f, file, free.line, &format!("{}: {MEND}", free.says()))?;
+            OnGitHub::show(f, file, free.line, &format!("{free}: {MEND}"))?;
         }
         for (file, name) in gone {
-            let says = format!("fn {name} is free no more: take it out of the list");
-            self.show(f, file, 1, &says)?;
+            let says = format!("fn {name} is free no more: take it out of {}", Standing::FILE);
+            OnGitHub::show(f, file, 1, &says)?;
         }
-        stays.iter().try_for_each(|(file, free)| writeln!(f, "{file}:{free}"))
+        Ok(())
     }
 }
 
@@ -177,13 +164,14 @@ impl fmt::Display for Judged {
             writeln!(f, "{unread}")?;
         }
         for (file, free) in &self.new {
-            writeln!(f, "{file}:{free}: {MEND}")?;
-        }
-        for (file, free) in &self.stays {
-            writeln!(f, "{file}:{free}")?;
+            writeln!(f, "{file}:{}: {free}: {MEND}", free.line)?;
         }
         for (file, name) in &self.gone {
-            writeln!(f, "{file}: fn {name} is free no more: take it out of the list")?;
+            writeln!(
+                f,
+                "{file}: fn {name} is free no more: take it out of {}",
+                Standing::FILE
+            )?;
         }
         Ok(())
     }
