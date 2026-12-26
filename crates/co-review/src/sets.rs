@@ -67,7 +67,7 @@ pub struct QuestionSets {
     /// What a reviewer is asked about each trace from a changed function to an entry point; none for nothing.
     #[serde(default)]
     traces: Option<WaysAsked>,
-    /// What an author is asked about the other side of each bond of its rows; none for nothing.
+    /// What an author and each reviewer is asked about the other side of each bond of its rows; none for nothing.
     #[serde(default)]
     bonds: Option<BondsAsked>,
     /// What is told of the names that the change takes away or alters and that are used outside the code; none for nothing.
@@ -431,6 +431,7 @@ impl Questions {
         self.sets.as_ref().is_some_and(|sets| {
             sets.closing.is_some()
                 || sets.traces.is_some()
+                || sets.bonds.is_some()
                 || sets.set.iter().any(QuestionSet::asks_reviewers)
         })
     }

@@ -364,7 +364,7 @@ impl Case {
     }
 
     /// Someone outside the staff opened the pull request.
-    fn by_outsider(&self) -> Outcome {
+    pub(crate) fn by_outsider(&self) -> Outcome {
         let outside = PrOutside {
             url: pull(URL),
             author: "grace".to_owned(),
@@ -554,7 +554,12 @@ impl Case {
     }
 
     /// The verdict of `review` weighed, and recorded where it judges an answer and nothing refuses it.
-    fn weighed(&self, key: &str, review: &Path, checks: &[String]) -> Outcome<Weighed> {
+    pub(crate) fn weighed(
+        &self,
+        key: &str,
+        review: &Path,
+        checks: &[String],
+    ) -> Outcome<Weighed> {
         let typed = Findings::load(review)?;
         let reads = Reads {
             github: &self.github,
