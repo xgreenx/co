@@ -1193,6 +1193,20 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     Ok(())
 }
 
+/// Whoever links a request from outside the staff reviews it like any other. Break: go by who linked it.
+#[test]
+fn a_reviewer_that_linked_a_request_from_outside_is_asked_its_questions() -> Outcome {
+    let case = Case::by_role()?;
+    let own = case.before("developer").expect_err("the author");
+    assert!(own.to_string().starts_with("you wrote "), "{own}");
+
+    case.by_outsider()?;
+
+    let asked = case.before("developer")?.ok_or("asked nothing")?;
+    assert!(asked.starts_with("Before your verdict."), "{asked}");
+    Ok(())
+}
+
 /// Breaks: ask the author from outside by `co pr link`, or hold its request back as a draft; let the approve or the merge
 /// wait for its answers; or record an answer or a judgement of one.
 #[test]

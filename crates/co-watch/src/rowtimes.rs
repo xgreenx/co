@@ -11,11 +11,7 @@ use co_ledger::{
     gripes::Minutes,
     times::Times,
 };
-use co_run::{
-    Entry,
-    Runs,
-    RunsError,
-};
+use co_run::Runs;
 use co_store::{
     Points,
     store::ReadStore,
@@ -23,7 +19,6 @@ use co_store::{
         Beside,
         Clock,
         Helped,
-        Task,
         Tasks as _,
     },
 };
@@ -32,42 +27,10 @@ use jiff::{
     Timestamp,
 };
 
-use crate::duty::PassError;
-
-/// The waits of a row's runs for their turns.
-pub(crate) trait RowTurns {
-    /// When a run of the member that took `row` of `task` waited for its turn since that take.
-    fn turns(&self, task: &Task, row: &str) -> Result<Vec<Range<Timestamp>>, RunsError>;
-}
-
-impl RowTurns for Runs {
-    fn turns(&self, task: &Task, row: &str) -> Result<Vec<Range<Timestamp>>, RunsError> {
-        let Some(take) = task.row_takes.get(row) else {
-            return Ok(Vec::new());
-        };
-        let entries = self.added_since(take.at)?;
-        Ok(entries
-            .iter()
-            .filter_map(|entry| entry.turn(task, row))
-            .collect())
-    }
-}
-
-/// The wait of a run.
-trait EntryTurn {
-    /// When it waited, for one that the member that took `row` of `task` asked for, and that names no other row.
-    fn turn(&self, task: &Task, row: &str) -> Option<Range<Timestamp>>;
-}
-
-impl EntryTurn for Entry {
-    fn turn(&self, task: &Task, row: &str) -> Option<Range<Timestamp>> {
-        let what = &self.what;
-        let own = what.owner == task.row_takes.get(row)?.name
-            && what.task.as_ref().is_some_and(|id| id.as_str() == task.id)
-            && what.row.as_deref().is_none_or(|named| named == row);
-        own.then_some(self.added.into()..self.started?.into())
-    }
-}
+use crate::{
+    duty::PassError,
+    rowruns::Ran,
+};
 
 /// A row that ended: its time until its last merge, and from there to its end.
 #[derive(Clone, Copy, Debug)]
@@ -100,23 +63,24 @@ impl RowTimes {
             let takes = ended.iter().filter_map(|row| task.row_takes.get(row.row));
             takes.map(|take| take.at)
         });
-        let (entries, helped) = match takes.min() {
+        let (ran, helped): (Vec<Ran>, _) = match takes.min() {
             Some(first) => {
                 let every = tasks.iter().map(Arc::as_ref);
-                (runs.added_since(first)?, Helped::of(every, first.into()))
+                let entries = runs.added_since(first)?;
+                let ran = entries.iter().map(|entry| Ran::of(entry, false));
+                (ran.collect(), Helped::of(every, first.into()))
             }
             None => Default::default(),
         };
         for (task, ended) in ended {
             let plan = store.plan(&task.id)?.rows();
             for row in ended {
+                let own = ran.iter().filter(|one| one.is_of(task, row.row));
                 let beside = Beside {
-                    turns: entries
-                        .iter()
-                        .filter_map(|entry| entry.turn(task, row.row))
-                        .collect(),
+                    turns: own.filter_map(|one| one.turn(row.merged)).collect(),
                     held: roster.held_times(&task.id, row.row),
                     helped: helped.beside(task, row.row),
+                    ..Beside::default()
                 };
                 let clock = task.clock(row.row, &(row.took..row.merged), &beside);
                 let points = plan
@@ -167,7 +131,7 @@ impl fmt::Display for RowTimes {
                 f,
                 "; used {}, of it {} of work, {} for reviews, {} in a queue; {} from the merge to the end",
                 RowTimes::median(rows, |row| row.clock.used()),
-                RowTimes::median(rows, |row| row.clock.work),
+                RowTimes::median(rows, |row| row.clock.work.whole()),
                 RowTimes::median(rows, |row| row.clock.reviews),
                 RowTimes::median(rows, |row| row.clock.queue),
                 RowTimes::median(rows, |row| row.after),

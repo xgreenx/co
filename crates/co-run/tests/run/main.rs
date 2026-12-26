@@ -1153,6 +1153,27 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
+/// Break: begin at the first run the folder has; or begin past a run that waits, or past one added since the moment.
+#[test]
+fn the_runs_begin_at_the_oldest_that_is_open_or_added_since() {
+    let machine = Machine::new();
+    let moment =
+        |hours| At::from(Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours));
+    let add = |hours| machine.runs.add(machine.what(&["true"]), moment(hours));
+    let ids = [1, 2, 3].map(|hours| {
+        let place = add(hours).expect("a place");
+        let id = place.id();
+        machine.leaves(place);
+        id
+    });
+    let open = add(4).expect("a place");
+    let begins = |hours| machine.runs.begins(moment(hours)).expect("a number");
+    assert_eq!(begins(5), open.id(), "the one that waits");
+    assert_eq!(begins(2), ids[1]);
+    assert_eq!(begins(0), ids[0]);
+    machine.leaves(open);
+}
+
 /// Break: hear of runs that are added alone.
 #[test]
 fn a_run_for_another_machine_alone_asks_again_once_another_ended_there() {
