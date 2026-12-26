@@ -769,6 +769,8 @@ pub trait Mint {
         match self.reading(account, age) {
             Ok(token) => Ok(Some(token)),
             Err(AppError::NotInstalled { .. }) => Ok(None),
+            // Each command would say it at each read; the daemon tells it once a day.
+            Err(error @ AppError::NoKey(_)) => Err(error),
             Err(error) => {
                 tracing::warn!(account, %error, "gh-app: no reading token, so gh's own login reads");
                 Err(error)
