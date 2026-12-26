@@ -147,7 +147,7 @@ pub struct LiveOffers {
 impl Offering for LiveOffers {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         let store = self.store.reading();
-        let roster = Roster::of(&**store)?;
+        let roster = store.roster()?;
         let limits = self.build.limits()?;
         let mut company = self.looks.company();
         let mut round = Round {
