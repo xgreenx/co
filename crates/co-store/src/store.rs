@@ -537,10 +537,13 @@ impl ReadStore {
     }
 
     /// The file of the store at `path`.
-    pub(crate) fn on_disk<'p>(&'p self, path: &'p str) -> OnDisk<'p> {
+    pub(crate) fn on_disk<'p, P>(&'p self, path: &'p P) -> OnDisk<'p>
+    where
+        P: AsRef<Path> + ?Sized,
+    {
         OnDisk {
             root: &self.root,
-            path: Path::new(path),
+            path: path.as_ref(),
         }
     }
 
@@ -632,9 +635,12 @@ impl ReadStore {
             };
             let mut older = Vec::new();
             for name in names {
-                let file = format!("{folder}/{}", name.display());
+                let file = Path::new(folder).join(name);
                 let read = self.on_disk(&file).read();
-                older.push(read.map_err(|source| self.io(&file, source))?);
+                older.push(read.map_err(|source| StoreError::Io {
+                    path: self.root.join(&file),
+                    source,
+                })?);
             }
             if older.iter().any(Option::is_none)
                 || found.is_none() && read(&path)?.is_some()
