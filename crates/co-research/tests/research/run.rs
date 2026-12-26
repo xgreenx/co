@@ -230,15 +230,22 @@ impl Desk {
     }
 }
 
-/// How many runs each arm had on each case.
-fn runs(drawn: &Drawn) -> BTreeMap<(String, String), usize> {
-    let mut runs = BTreeMap::new();
-    for run in &drawn.runs {
-        *runs
-            .entry((run.arm.to_string(), run.case.to_string()))
-            .or_default() += 1;
+/// What a test reads of a drawn round.
+trait Runs {
+    /// How many runs each arm had on each case.
+    fn runs_each(&self) -> BTreeMap<(String, String), usize>;
+}
+
+impl Runs for Drawn {
+    fn runs_each(&self) -> BTreeMap<(String, String), usize> {
+        let mut runs = BTreeMap::new();
+        for run in &self.runs {
+            *runs
+                .entry((run.arm.to_string(), run.case.to_string()))
+                .or_default() += 1;
+        }
+        runs
     }
-    runs
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -252,7 +259,7 @@ fn every_agent_of_a_round_runs_at_the_same_time() -> Outcome {
 
     let (folder, ran) = desk.round(MINUTE, Cents(100))?;
 
-    let each: Vec<usize> = runs(&ran.drawn).into_values().collect();
+    let each: Vec<usize> = ran.drawn.runs_each().into_values().collect();
     assert_eq!(each, [2, 2, 2, 2]);
     assert!(
         ran.drawn

@@ -52,17 +52,20 @@ fn part(arms: &[&str], cases: &[&str]) -> Part {
     Part { arms, cases }
 }
 
-/// The arms and cases that a round of `part` asks.
-fn asked(
-    plan: &Plan,
-    part: &Part,
-    past: &Past,
-) -> Result<Vec<(String, String)>, NoRound> {
-    let round = plan.round(part, past)?;
-    let pairs = round.pairs().iter();
-    Ok(pairs
-        .map(|ask| (ask.arm.name.to_string(), ask.case.name.to_string()))
-        .collect())
+/// What a test reads of a plan.
+trait Asked {
+    /// The arms and cases that a round of `part` asks.
+    fn asked(&self, part: &Part, past: &Past) -> Result<Vec<(String, String)>, NoRound>;
+}
+
+impl Asked for Plan {
+    fn asked(&self, part: &Part, past: &Past) -> Result<Vec<(String, String)>, NoRound> {
+        let round = self.round(part, past)?;
+        let pairs = round.pairs().iter();
+        Ok(pairs
+            .map(|ask| (ask.arm.name.to_string(), ask.case.name.to_string()))
+            .collect())
+    }
 }
 
 fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -89,21 +92,18 @@ fn a_part_that_leaves_out_what_nobody_asked_yet_needs_a_reason() {
     desk.adds(MORE);
     let plan = desk.plan().unwrap();
     let (none, all) = (Past::default(), Part::default());
-    assert_eq!(asked(&plan, &all, &none), Ok(pairs(&FIRST)));
+    assert_eq!(plan.asked(&all, &none), Ok(pairs(&FIRST)));
     let new_way = part(&["new-way"], &[]);
     let left = |names: &[&str]| {
         Err(NoRound::LeftOut(
             names.iter().map(|one| name(one)).collect(),
         ))
     };
-    assert_eq!(asked(&plan, &new_way, &none), left(&["third-way"]));
-    assert_eq!(
-        asked(&plan, &part(&[], &[SEEN[0]]), &none),
-        left(&[SEEN[1]])
-    );
+    assert_eq!(plan.asked(&new_way, &none), left(&["third-way"]));
+    assert_eq!(plan.asked(&part(&[], &[SEEN[0]]), &none), left(&[SEEN[1]]));
     // Once each was asked, a round of the best alone needs none.
     assert_eq!(
-        asked(&plan, &new_way, &past(&FIRST)),
+        plan.asked(&new_way, &past(&FIRST)),
         Ok(pairs(&[("new-way", SEEN[0]), ("new-way", SEEN[1])]))
     );
 
@@ -113,7 +113,7 @@ fn a_part_that_leaves_out_what_nobody_asked_yet_needs_a_reason() {
     );
     let plan = desk.plan().unwrap();
     let with_today = [FIRST[0], FIRST[1], FIRST[3], FIRST[4]];
-    assert_eq!(asked(&plan, &new_way, &none), Ok(pairs(&with_today)));
+    assert_eq!(plan.asked(&new_way, &none), Ok(pairs(&with_today)));
 }
 
 #[test]
@@ -123,10 +123,10 @@ fn a_round_without_a_part_asks_what_nobody_asked_and_then_wants_a_name() {
     let plan = desk.plan().unwrap();
     let all = Part::default();
     let some = past(&FIRST[..4]);
-    assert_eq!(asked(&plan, &all, &some), Ok(pairs(&FIRST[4..])));
-    assert_eq!(asked(&plan, &all, &past(&FIRST)), Err(NoRound::AllAsked));
+    assert_eq!(plan.asked(&all, &some), Ok(pairs(&FIRST[4..])));
+    assert_eq!(plan.asked(&all, &past(&FIRST)), Err(NoRound::AllAsked));
     let unknown = part(&["no-way"], &[]);
-    let unknown = asked(&plan, &unknown, &past(&FIRST));
+    let unknown = plan.asked(&unknown, &past(&FIRST));
     assert_eq!(unknown, Err(NoRound::Unknown(name("no-way"))));
 }
 
@@ -139,13 +139,13 @@ fn a_case_that_is_kept_back_serves_one_round_with_todays_questions() {
     let decides = part(&["new-way"], &["kept"]);
     let mut before = past(&FIRST);
     assert_eq!(
-        asked(&plan, &decides, &before),
+        plan.asked(&decides, &before),
         Ok(pairs(&[("today", "kept"), ("new-way", "kept")]))
     );
     before.asked.insert((name("new-way"), name("kept")));
     let third = part(&["third-way"], &["kept"]);
     let served = Err(NoRound::Served(name("kept")));
-    assert_eq!(asked(&plan, &third, &before), served);
+    assert_eq!(plan.asked(&third, &before), served);
 }
 
 /// Break: leave the bar, the goals or the key out of the seal; or seal a case that no agent was asked about.
