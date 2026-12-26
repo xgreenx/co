@@ -4,7 +4,8 @@
 //! ends their `changes` ([`crate::lifts`]). co checks the fields, renders the thread text and keeps the tags
 //! on the verdict. `read` is the reviewer's own word on what it read: the whole change, or only the change since its
 //! own last verdict. `answers` judges the author's answers to the questions its change was asked, `own` answers those
-//! of the reviewer's role, and `traces` those about the traces of the change ([`crate::answers`]). An approve names in
+//! of the reviewer's role, `traces` those about the traces of the change, and `bonds` says what the reviewer compared of
+//! the other sides of its bonds ([`crate::answers`]). An approve names in
 //! `back` the files whose change after it brings the request back to its reviewer.
 //!
 //! The file is one JSON object:
@@ -56,6 +57,7 @@ use crate::{
     answers::{
         Entry,
         Given,
+        GivenBond,
         GivenTrace,
         Own,
     },
@@ -383,6 +385,8 @@ pub struct Findings {
     #[serde(default)]
     traces: Vec<GivenTrace>,
     #[serde(default)]
+    bonds: Vec<GivenBond>,
+    #[serde(default)]
     back: Option<Back>,
 }
 
@@ -430,6 +434,11 @@ impl Findings {
     /// Its judgements of the author's answers.
     pub(crate) fn answers(&self) -> &[Given] {
         &self.answers
+    }
+
+    /// What it compared of the other sides of the change's bonds.
+    pub(crate) fn bonds(&self) -> &[GivenBond] {
+        &self.bonds
     }
 
     /// Its answers about the traces of the change.
