@@ -33,6 +33,8 @@ if [ -f package-lock.json ]; then
     exit 1
   fi
   node_js 26.15.1 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+  # npm has no git here, whatever else names one.
+  export npm_config_git=/usr/bin/false
   npm ci --ignore-scripts --no-audit --no-fund
   found=npm
 fi
