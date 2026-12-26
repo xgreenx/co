@@ -13,6 +13,7 @@ use co_core::Home;
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
 use co_fixtures::renamed::Renamed;
+use co_sys::FileLock;
 use tempfile::TempDir;
 
 use crate::ran::short_home;
@@ -90,8 +91,37 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     let why = String::from_utf8_lossy(&ran.stderr);
     assert!(said.ends_with("/bin/co passed its trial\n"), "{said}{why}");
     assert!(!tried.folder().exists());
+    assert!(!tried.company.at("bin/claude").exists() && !tried.company.at("bin/claude.toml").exists());
 
     assert!(!command("another").status.success());
+}
+
+/// Break: copy the program over what stands there.
+#[test]
+fn a_claude_beside_the_program_stays_as_it_is_and_refuses_the_trial() {
+    let tried = Tried::open();
+    let own = tried.company.at("bin/claude");
+    fs::write(&own, "somebody's own").expect("their program");
+
+    let why = tried.run().expect_err("a name that is taken");
+
+    assert!(why.contains("bin/claude stands there already"), "{why}");
+    assert_eq!(fs::read_to_string(&own).expect("their program"), "somebody's own");
+}
+
+/// Break: take no lock, or take the folder away before it.
+#[test]
+fn a_second_trial_leaves_the_folder_of_the_first_alone() {
+    let tried = Tried::open();
+    let kept = tried.folder().join("store");
+    fs::create_dir_all(&kept).expect("the first one's store");
+    let first = FileLock::try_open(&tried.folder().with_extension("lock")).expect("the lock");
+    assert!(first.is_some());
+
+    let why = tried.run().expect_err("the first is under way");
+
+    assert!(why.starts_with("another trial is under way"), "{why}");
+    assert!(kept.exists());
 }
 
 /// Fails the trial of a program that runs `instead` for each `call` at the step that `told` begins with, and keeps the

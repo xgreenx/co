@@ -107,10 +107,10 @@ pub enum Only {
         /// Where the program goes: a path where nothing stands.
         file: PathBuf,
     },
-    /// Try another program of co as `co version` tries one: with the settings beside it, on a store of its own under the
-    /// home folder, which stays where a step fails.
+    /// Try another program of co as `co version` tries one, on a store of its own under the home folder, which stays where
+    /// a step fails. The program lies in `bin` of a checkout of the company, with its settings beside it.
     Try {
-        /// The program.
+        /// The program, such as bin/co of a checkout.
         program: PathBuf,
     },
 }
