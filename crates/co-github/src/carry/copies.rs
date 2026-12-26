@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -16,8 +17,9 @@ use crate::github::mirror::Mirrors;
 use crate::github::pull_request::Compare;
 use crate::github::{GitHub, Result};
 
-/// How long a command waits for the daemon, whose copy may first have to fetch.
-const ANSWER: Duration = Duration::from_secs(60);
+/// How long a command waits for the daemon, whose copy may first have to fetch: the first fetch of a large repository took
+/// seven seconds. It may hold the store meanwhile.
+const ANSWER: Duration = Duration::from_secs(20);
 
 /// Who tells what two commits differ by, in place of the GitHub at hand.
 pub trait TellsCompares: Debug + Send + Sync {
@@ -120,19 +122,37 @@ impl ToldCompare {
     }
 }
 
-/// The daemon at a socket, asked for its copies' word.
-#[derive(Clone, Debug)]
-pub struct AsksDaemon(pub Socket);
+/// The daemon at a socket, asked for its copies' word until it owes one answer.
+#[derive(Debug)]
+pub struct AsksDaemon {
+    socket: Socket,
+    /// Whether it gave no answer once: a command asks for several compares, and waits for a daemon that hangs only once.
+    silent: AtomicBool,
+}
+
+impl AsksDaemon {
+    /// The one at `socket`.
+    pub fn at(socket: Socket) -> AsksDaemon {
+        AsksDaemon {
+            socket,
+            silent: AtomicBool::new(false),
+        }
+    }
+}
 
 impl TellsCompares for AsksDaemon {
     /// A daemon that is not there, or older than the question, tells nothing: then GitHub is asked.
     fn compare(&self, github: &dyn GitHub, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compare> {
+        let by_github = || github.compare(repo, base.as_str(), head.as_str());
+        if self.silent.load(Ordering::Relaxed) {
+            return by_github();
+        }
         let between = Between {
             repo: repo.clone(),
             base: base.clone(),
             head: head.clone(),
         };
-        let daemon: &dyn Daemon = &self.0;
+        let daemon: &dyn Daemon = &self.socket;
         let told = ask::<CompareRoute>(daemon, &between, ANSWER).inspect_err(|error: &Unanswered| {
             tracing::debug!(%error, "the daemon compares nothing, so GitHub is asked");
         });
@@ -146,7 +166,10 @@ impl TellsCompares for AsksDaemon {
                 command: format!("the daemon's fetch of {repo}"),
                 stderr,
             }),
-            Err(_) => github.compare(repo, base.as_str(), head.as_str()),
+            Err(_) => {
+                self.silent.store(true, Ordering::Relaxed);
+                by_github()
+            }
         }
     }
 }

@@ -15,7 +15,7 @@ use crate::ran::short_home;
 use crate::stand_in::{Answer, StandIn};
 
 /// Breaks: ask GitHub beside a daemon that tells, and the hourly limit goes; take its failed fetch for no answer, and
-/// GitHub's shorter list decides; or refuse where no daemon is there or an older one knows no such question.
+/// GitHub's shorter list decides; ask a daemon again that gave no answer, and each compare waits for it; or refuse where no daemon is there or an older one knows no such question.
 #[test]
 fn a_command_asks_the_daemon_and_github_only_where_none_tells() {
     let origin = TempDir::new().expect("a folder");
@@ -59,13 +59,21 @@ fn a_command_asks_the_daemon_and_github_only_where_none_tells() {
         }
         let at = Home::at(home.path());
         let id = StoreId::of(tasks.path()).expect("the store's id");
-        let daemon = AsksDaemon(Socket::of(&id, StoreKind::Copy(&at)).expect("a socket"));
+        let daemon = AsksDaemon::at(Socket::of(&id, StoreKind::Copy(&at)).expect("a socket"));
         let compared = daemon.compare(&github, &REPO.parse().expect("a repository"), (&base, &head));
         match (case, compared) {
             ("told", Ok(compare)) => assert_eq!(compare.merge_base, "the daemon's"),
             ("never", Err(error)) => assert!(error.answered(), "{error}"),
             ("not now", Err(error)) => assert!(!error.answered(), "{error}"),
-            ("older" | "none", Ok(compare)) => assert_eq!(compare.merge_base, base.as_str()),
+            ("older" | "none", Ok(compare)) => {
+                assert_eq!(compare.merge_base, base.as_str());
+                let again = daemon.compare(&github, &REPO.parse().expect("a repository"), (&base, &head));
+                assert_eq!(
+                    again.expect("GitHub tells").merge_base,
+                    base.as_str(),
+                    "it asks that daemon once"
+                );
+            }
             (case, compared) => panic!("{case}: {compared:?}"),
         }
     }

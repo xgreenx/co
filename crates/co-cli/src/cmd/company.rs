@@ -286,7 +286,7 @@ impl crate::Company<'_> {
         Ok(match self.copy_folder() {
             Some(_) => None,
             None => {
-                let daemon = AsksDaemon(self.socket()?.clone());
+                let daemon = AsksDaemon::at(self.socket()?.clone());
                 let known = Known::home(self.home()?).compared_by(Arc::new(daemon));
                 let carry = Carry::new(github, known, Carry::monotonic());
                 Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
