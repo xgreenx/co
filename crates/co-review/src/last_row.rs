@@ -344,7 +344,7 @@ impl<'r> Board<'r> {
 
     /// Whether the owner's hold lets `row` of `task` go on.
     pub(crate) fn goes_on(&self, task: &Task, row: &Row) -> bool {
-        self.hold.is_none_or(|hold| !hold.holds(&task.id, row.id()))
+        self.hold.is_none_or(|hold| !hold.stops(task, row))
     }
 
     /// The rows of [`FreeRow::among`] that wait for nothing and may be [offered](Board::offered) to `member`, none while it

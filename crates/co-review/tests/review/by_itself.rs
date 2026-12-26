@@ -13,8 +13,8 @@ use co_fixtures::github::{FakeGitHub, TRUNK, app};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, verdict_of};
 use co_github::{
-    Act, Carry, Ci, Committed, JobAttempt, Lent, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched,
-    WorkflowRun,
+    Act, Carry, Ci, Committed, JobAttempt, Lent, Login, MainRow, MergeStatus, Note, ReviewDecision, RollupState,
+    RunStatus, Touched, WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
@@ -443,6 +443,21 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
         by_hand(&unworded)?,
         Some(Hand::Missing("its checks still run (it passes)".to_owned()))
     );
+    Ok(())
+}
+
+/// A block that GitHub tells though each required check passed keeps no request, and one with a check that runs
+/// waits. Break: count the block beside the checks that deny it.
+#[test]
+fn a_block_that_the_checks_deny_keeps_no_request_from_merging_by_itself() -> Outcome {
+    let mut request = Complete::open()?;
+    let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+    merge.status = MergeStatus::Blocked;
+    merge.decision = Some(ReviewDecision::Approved);
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    request.runs_its_checks()?;
+    let leaves = request.leaves()?.join("\n");
+    assert!(leaves.contains("does not merge: a required check"), "{leaves}");
     Ok(())
 }
 

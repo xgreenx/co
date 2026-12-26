@@ -567,7 +567,7 @@ impl Running {
         let stopped = Arc::clone(&self.stopped);
         let hearing = move || {
             loop {
-                if let Err(error) = news.wait() {
+                if let Err(error) = Part::here().does(|| news.wait()) {
                     if !stopped.load(Ordering::Acquire) {
                         tracing::warn!(%error, "duties: the news of {duty} is heard no more");
                     }

@@ -298,12 +298,16 @@ impl Found {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
         };
-        // Whether that file reads is told with the hooks.
+        // Whether that file is there and is JSON is told with the hooks.
         let rules = fs::read_to_string(self.root.join(SETTINGS)).ok();
-        if let Some(rules) = rules.and_then(|text| serde_json::from_str::<ToolRules>(&text).ok()) {
-            let unruled = rules.unruled(&lock, home);
-            self.wrong
-                .extend(unruled.iter().map(|path| format!("{SETTINGS}: {path}")));
+        match rules.map(|text| serde_json::from_str::<ToolRules>(&text)) {
+            Some(Ok(rules)) => {
+                let unruled = rules.unruled(&lock, home);
+                self.wrong
+                    .extend(unruled.iter().map(|path| format!("{SETTINGS}: {path}")));
+            }
+            Some(Err(e)) if e.is_data() => self.wrong.push(format!("{SETTINGS}: {e}")),
+            Some(Err(_)) | None => {}
         }
         let compared = LockFolder::of(home).and_then(|parts| {
             let gone = parts.gone(&lock)?;

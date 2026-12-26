@@ -1,6 +1,6 @@
 //! The open pull requests of a repository.
 
-use co_core::{PullRequestRef, Repo};
+use co_core::{PullRequestRef, Repo, Sha};
 use serde::Deserialize;
 
 use crate::github::graphql::Nodes;
@@ -33,7 +33,8 @@ struct OpenPullRaw {
     deletions: u64,
     /// None where GitHub works out none, as for a branch that is gone.
     files: Option<Nodes<PathRaw>>,
-    commits: Nodes<HeadRaw>,
+    head: Nodes<HeadRaw>,
+    commits: Nodes<HeldRaw>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,6 +48,16 @@ struct CommitRaw {
     committed_date: Stamp,
     /// None before the first check begins.
     status_check_rollup: Option<RollupRaw>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HeldRaw {
+    commit: OidRaw,
+}
+
+#[derive(Debug, Deserialize)]
+struct OidRaw {
+    oid: Sha,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,7 +78,7 @@ impl OpenRaw {
                 let checks = commit.status_check_rollup.map(|rollup| rollup.state);
                 (checks == Some(RollupState::Success)).then_some(commit.committed_date.0)
             };
-            let head = raw.commits.nodes.into_iter().next();
+            let head = raw.head.nodes.into_iter().next();
             OpenPull {
                 pr: PullRequestRef {
                     repo: repo.clone(),
@@ -85,6 +96,7 @@ impl OpenRaw {
                     .files
                     .map(|files| files.nodes.into_iter().map(|file| file.path).collect())
                     .unwrap_or_default(),
+                commits: raw.commits.nodes.into_iter().map(|held| held.commit.oid).collect(),
                 passed: head.and_then(|head| passed(head.commit)),
             }
         };

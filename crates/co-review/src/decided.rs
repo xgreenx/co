@@ -4,9 +4,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{At, DecisionId, PullRequestRef, PushRef, Refusal, Repo, Sha};
+use co_core::{
+    ARCHITECT, At, DecisionId, PullRequestRef, PushRef, Refusal, Repo, SECURITY_AUDITOR, Sha, ShortSha as _, Verdict,
+};
 use co_ledger::Projects;
 use co_ledger::decisions::{Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
+use co_store::called::called;
 use co_store::log::LogRow as _;
 use co_store::store::{ReadStore, Write};
 use co_store::task::{Task, Tasks};
@@ -15,6 +18,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use crate::company::{Company, CompanyError};
+use crate::state::LastVerdict;
 
 /// The day of `now`, as every end of a decision is held against it.
 fn day(now: Timestamp) -> Date {
@@ -54,6 +58,15 @@ impl fmt::Display for Yes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "by {OWNER}'s word, {}: {}", self.decision, self.settles)
     }
+}
+
+/// The owner's recorded yes to a push.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PushYes {
+    /// What it settles.
+    pub(crate) settles: String,
+    /// Whether its words or what it settles name the push or its commit.
+    pub(crate) names: bool,
 }
 
 /// The owner's decisions as a store holds them.
@@ -243,16 +256,44 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// Refused unless the owner's decision `id` is recorded, holds now, reaches `push` of `task` (that task, its
-    /// repository, a project that has it, or the company) and names `sha` or `push` in its words: a decision about
-    /// anything else never lets a push through. Answers what it settles.
+    /// What `reviews`, the last verdicts on a change, lack before the owner's decision `id`, which does not name the
+    /// change, lets `sha` of it through: an approve by an architect and one by a security auditor, neither its author, each
+    /// there and naming `id`. Both say that its words cover what the change does. A company without one of the two roles
+    /// asks the other alone. None where nothing is lacking.
+    pub(crate) fn uncovered(&self, reviews: &[LastVerdict], sha: &Sha, id: DecisionId) -> Option<String> {
+        let unnamed = |role: &str| {
+            let given = reviews.iter().filter(|given| !given.beside && given.role == role);
+            let lacks: Option<Vec<String>> = given.map(|given| given.lacks_name(sha, id)).collect();
+            let says = match lacks?.join(", ") {
+                nobody if nobody.is_empty() => "nobody reviewed it".to_owned(),
+                says => says,
+            };
+            Some(format!("{}: {says}", called(role)))
+        };
+        let asked = [ARCHITECT, SECURITY_AUDITOR]
+            .into_iter()
+            .filter(|role| self.config.roles.has(role));
+        let unnamed: Vec<String> = asked.filter_map(unnamed).collect();
+        (!unnamed.is_empty()).then(|| {
+            format!(
+                "each of these approves {} with `--checks {}{id}`: {}",
+                sha.short_sha(),
+                Verdict::COVERS,
+                unnamed.join("; ")
+            )
+        })
+    }
+
+    /// Refused unless the owner's decision `id` is recorded, holds now and reaches `push` of `task`: that task, its
+    /// repository, a project that has it, or the company. One for a single act counts where it names the push, or `sha`
+    /// once it was used.
     pub(crate) fn yes_to_push(
         &self,
         id: DecisionId,
         task: &str,
         push: &PushRef,
         sha: &Sha,
-    ) -> Result<String, CompanyError> {
+    ) -> Result<PushYes, CompanyError> {
         let refused = |why: String| Refusal::new(format!("{push} is not pushed by {id}: {why}."));
         let store = self.store.as_ref();
         let ledger = Ledger::of(store)?;
@@ -269,15 +310,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             })
         };
         let names_commit = texts.iter().any(|text| text.contains(&commit));
-        if !names_commit && !texts.iter().any(|text| whole(text)) {
-            return Err(refused(format!("it names neither {sha} nor {push}")).into());
-        }
+        let names = names_commit || texts.iter().any(|text| whole(text));
         match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
             Hold::Holds => {}
             // Once used, it lets through the commit it names alone, never the next one on its branch.
             Hold::Over(Over::Used) if names_commit => {}
             Hold::Over(Over::Used) => {
-                return Err(refused(format!("it was used, and names {push} but not {sha}")).into());
+                return Err(refused(format!("it was used, and does not name {sha}")).into());
             }
             Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
             Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
@@ -290,7 +329,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => false,
         };
         match reached {
-            true => Ok(decision.settles.clone()),
+            true => Ok(PushYes {
+                settles: decision.settles.clone(),
+                names,
+            }),
             false => Err(refused("it holds for something else".to_owned()).into()),
         }
     }

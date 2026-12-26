@@ -7,8 +7,8 @@ use co_github::Checks;
 use serde::{Deserialize, Serialize};
 
 use super::{OwnerCell, RowState, Wait};
-use crate::steps::{StepText, Steps};
-use crate::task::Turn;
+use crate::called::called;
+use crate::steps::{OpenStep, Steps};
 
 /// How far a row is, from what stands still to what is almost done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -136,7 +136,7 @@ pub enum Next {
     /// Its member opens a request.
     Write,
     /// Its member builds this step: what merged so far serves, and more is to come.
-    Build(StepText),
+    Build(OpenStep),
     /// Its member makes a draft ready.
     Finish,
     /// A place among the ready requests of its repository is free.
@@ -159,6 +159,15 @@ pub enum Next {
     Confirm,
     /// Its member looks at it live and ends it, or goes on with its next part.
     Look,
+}
+
+/// What the owner reads of how a row stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerWords {
+    /// The words.
+    pub says: String,
+    /// Whether they end where a list of what the row waits for follows.
+    pub lists: bool,
 }
 
 /// Where a row stands: what comes next, and how many of its requests merged.
@@ -203,22 +212,46 @@ impl Next {
         }
     }
 
-    /// Its words without the names of what the row waits for, for a reader that lists those behind them; none where it
-    /// waits for nothing that its plan names.
-    pub fn unnamed(&self) -> Option<String> {
+    /// The words for the owner. They name no work of a member's, such as to tell that a hold is over, and leave what the
+    /// row waits for to the list behind them.
+    pub fn for_owner(&self) -> OwnerWords {
+        let whole = |says| OwnerWords { says, lists: false };
         match self {
-            Next::Come(Wait::For(_)) => Some("waits for".to_owned()),
-            Next::Lift(next) => next.unnamed().map(|words| next.lifted(&words)),
-            _ => None,
+            Next::Lift(next) => {
+                let OwnerWords { says, lists } = next.for_owner();
+                let before = if lists {
+                    " it waited for".to_owned()
+                } else {
+                    format!(": {says}")
+                };
+                OwnerWords {
+                    says: format!("Stopped by you. Before that{before}"),
+                    lists,
+                }
+            }
+            Next::Come(Wait::For(_)) => OwnerWords {
+                says: "waits for".to_owned(),
+                lists: true,
+            },
+            Next::Come(wait @ Wait::State(_)) => whole(wait.to_string()),
+            Next::Build(step) => whole(format!("is being written, step {} of {}", step.number, step.all)),
+            next => whole(next.to_string()),
         }
     }
 
-    /// The words of a stopped row that needs this once the stop is lifted, which `words` say.
-    fn lifted(&self, words: &str) -> String {
-        format!(
-            "goes on once the owner lifts the stop; it stood at: {}: {words}",
-            self.stage()
-        )
+    /// Who approves for `groups`: `a developer and an architect or a team lead`.
+    fn approvers(groups: &[Group]) -> String {
+        let one = |role: &String| {
+            let name = called(role).to_string();
+            let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            format!("{article} {name}")
+        };
+        let group = |group: &Group| group.iter().map(one).collect::<Vec<_>>().join(" or ");
+        groups.iter().map(group).collect::<Vec<_>>().join(" and ")
     }
 
     /// This, for a row that the owner's stop holds.
@@ -238,7 +271,7 @@ impl Next {
             .map(|one| Next::from(&one.stands))
             .min_by_key(Next::rank)?;
         Some(match (next, steps.and_then(Steps::to_build)) {
-            (Next::Confirm | Next::Look, Some(step)) => Next::Build(step.clone()),
+            (Next::Confirm | Next::Look, Some(step)) => Next::Build(step),
             (next, _) => next,
         })
     }
@@ -332,12 +365,16 @@ impl fmt::Display for Next {
     /// What comes next and who does it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Next::Lift(next) => f.write_str(&next.lifted(&next.to_string())),
+            Next::Lift(next) => write!(
+                f,
+                "goes on once the owner lifts the stop; it stood at: {}: {next}",
+                next.stage()
+            ),
             Next::Come(wait) if wait.is_followed() => write!(f, "{wait}"),
             Next::Come(wait) => write!(f, "{wait}; {}", wait.ended_by()),
             Next::Begin(ready) => f.write_str(ready),
             Next::Write => f.write_str("is being written"),
-            Next::Build(step) => write!(f, "its next step is being written: {step}"),
+            Next::Build(step) => write!(f, "its next step is being written: {}", step.text),
             Next::Finish => f.write_str("is a draft that its member finishes"),
             Next::Place => f.write_str("is finished, waits for a place among the requests in review"),
             Next::Theirs => f.write_str("is finished, goes on with the request that took it in"),
@@ -346,7 +383,7 @@ impl fmt::Display for Next {
             Next::Approve(groups) if groups.is_empty() => {
                 f.write_str("waits for a reviewer to approve its newest version")
             }
-            Next::Approve(groups) => write!(f, "waits for the approval of {}", Turn::positions(groups)),
+            Next::Approve(groups) => write!(f, "waits for the approval of {}", Next::approvers(groups)),
             Next::Check => f.write_str("is approved, its checks still run"),
             Next::Merge => f.write_str("is approved, is merged next"),
             Next::Serve => f.write_str("is merged, waits for the next version of co"),

@@ -411,6 +411,17 @@ impl RowStep {
     }
 }
 
+/// A step that nobody has built yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenStep {
+    /// Its number among them, from 1.
+    pub number: usize,
+    /// How many steps its row has.
+    pub all: usize,
+    /// What it builds.
+    pub text: StepText,
+}
+
 /// The steps of one row, in their order. Printed as `3 of 5`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Steps {
@@ -468,10 +479,15 @@ impl Steps {
 
     /// The first open step that builds something: neither the last one, which says how one sees that it works, nor one
     /// that such a look marks.
-    pub fn to_build(&self) -> Option<&StepText> {
+    pub fn to_build(&self) -> Option<OpenStep> {
         let (_, before) = self.list.split_last()?;
-        let mut open = before.iter().filter(|step| step.mark.is_none()).map(|step| &step.text);
-        open.find(|text| text.sight() != Some(Sight::Live))
+        let builds = |step: &&RowStep| step.mark.is_none() && step.text.sight() != Some(Sight::Live);
+        let (number, step) = (1..).zip(before).find(|(_, step)| builds(step))?;
+        Some(OpenStep {
+            number,
+            all: self.all(),
+            text: step.text.clone(),
+        })
     }
 
     /// The first open step of a member's own that stands before a merge or a look at it live: while there is one, a request

@@ -63,7 +63,7 @@ use co_core::{
     At, Build, CLAUDE_CHILD, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal,
     SessionRecords, System, SystemClock, Wakes,
 };
-use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook, Work};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -122,7 +122,7 @@ use now::Now;
 use open_files::OpenFiles;
 use parts::Parts;
 use pressing::{LiveStages, Tended};
-use reads::OwnersReads;
+use reads::{Counting, OwnersReads};
 use serves::{Rehearsal, Serves};
 use sessions::AwsSessions;
 use tokens::Tokens;
@@ -312,6 +312,7 @@ impl Started {
         thread::Builder::new()
             .name("co log".to_owned())
             .spawn(move || {
+                Work::of_this_thread();
                 let opened: Result<(), Refusal> = panic::catch_unwind(AssertUnwindSafe(move || {
                     let opening = Instant::now();
                     room.open(log.open()?);
@@ -342,6 +343,7 @@ impl Started {
         thread::Builder::new()
             .name("co usage".to_owned())
             .spawn(move || {
+                Work::of_this_thread();
                 if let Err(e) = ThisThread::background() {
                     tracing::warn!("co daemon: the usage tally reads at the daemon's own priority: {e}");
                 }
@@ -945,11 +947,14 @@ impl Daemon {
     }
 
     /// What reads on the owner's login for the members that `identify` names; over a copy of the store it reads nothing.
-    pub fn owners_reads(&self, identify: Arc<dyn Identify>, lead: WatcherSends) -> OwnersReads<System, SystemClock> {
+    pub fn owners_reads(&self, identify: Arc<dyn Identify>) -> OwnersReads<Counting<System>, SystemClock> {
         let gh = Env::current().real_tool("gh", &self.main);
-        let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
+        let runner = Counting {
+            runner: System::default(),
+            counts: self.asked.clone(),
+        };
+        let gh = OwnersGh::of(runner, SystemClock, gh, self.home.path().to_owned());
         OwnersReads {
-            lead: Arc::new(lead),
             gh: (self.serves == Serves::Company).then_some(gh),
             // A verdict waits for no limit of the App's.
             github: self

@@ -2,15 +2,15 @@
 
 use std::fs;
 use std::process::{self, Command as Program, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use co_cli::cmd::daemon::installed::Installed;
-use co_cli::cmd::daemon::reads::{OwnersReads, TellsLead};
+use co_cli::cmd::daemon::reads::{Counting, OwnersReads};
 use co_command::reads::{Answered, OwnersGh, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{GitHubReadRoute, Read, Told};
+use co_github::{Counts, GitHubReadRoute, Payer, Read, Told};
 use co_messages::answer::{Asking, Identify};
 use co_sys::Process;
 use serde_json::value::to_raw_value;
@@ -43,22 +43,11 @@ impl CommandRunner for Echo {
     }
 }
 
-/// A team lead, and what it heard.
-#[derive(Default)]
-struct Lead(Mutex<Vec<String>>);
-
-impl TellsLead for Lead {
-    fn hears(&self, text: &str) -> Result<(), Refusal> {
-        self.0.lock().expect("the messages").push(text.to_owned());
-        Ok(())
-    }
-}
-
 /// The daemon's handler, in a company with an App.
 struct Desk {
-    reads: OwnersReads<Echo, SystemClock>,
+    reads: OwnersReads<Counting<Echo>, SystemClock>,
     build: TempDir,
-    lead: Arc<Lead>,
+    counts: Counts,
     /// Its program goes with it.
     _github: ScriptedGh,
 }
@@ -67,20 +56,23 @@ impl Desk {
     fn new() -> Desk {
         let build = tempfile::tempdir().expect("a build folder");
         fs::write(build.path().join("app.toml"), APP).expect("the App's settings");
-        let lead = Arc::<Lead>::default();
+        let counts = Counts::default();
+        let runner = Counting {
+            runner: Echo,
+            counts: counts.clone(),
+        };
         let github = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
         Desk {
             reads: OwnersReads {
-                lead: lead.clone(),
-                gh: Some(OwnersGh::of(Echo, SystemClock, "gh".into(), "/home/ada".into())),
-                github: github.gh(),
+                gh: Some(OwnersGh::of(runner, SystemClock, "gh".into(), "/home/ada".into())),
+                github: github.gh().counted_in(counts.clone()),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(Nobody),
                 },
             },
             build,
-            lead,
+            counts,
             _github: github,
         }
     }
@@ -131,7 +123,6 @@ fn the_installed_co_alone_gets_a_read() {
         out: "gh pr view --repo=ada/company -- 9".to_owned(),
         err: String::new(),
         code: 0,
-        told: None,
     });
     assert_eq!(desk.ask(process::id(), &VIEW), Ok(shown));
     let merge = desk.ask(process::id(), &["pr", "merge", "9", "-R", "ada/company"]);
@@ -151,7 +142,7 @@ fn the_installed_co_alone_gets_a_read() {
     assert!(why.contains("the installed co alone"), "{why}");
 }
 
-/// Its own gh then reads, where the login is open to it. Break: answer [`Answered::Spent`], which is the last word.
+/// Its own gh then reads, where the login is open to it. Break: answer with an empty text.
 #[test]
 fn a_daemon_that_reads_nothing_leaves_it_to_the_caller() {
     let mut desk = Desk::new();
@@ -167,44 +158,40 @@ fn a_daemon_that_reads_nothing_leaves_it_to_the_caller() {
     assert!(desk.ask(process::id(), &VIEW).is_err());
 }
 
-/// Break: count each process without a session by itself, take co's own limits for the company's, or have its own gh go on
-/// where the settings stop a read.
+/// `co github` shows them. Break: count for the route that runs them, or not at all.
 #[test]
-fn the_settings_say_how_many_reads_there_are_and_whether_more_are_refused() {
+fn each_call_is_counted_for_the_member() {
     let desk = Desk::new();
-    let settings = |stops: bool| {
-        let text = format!("[reads]\nan_hour = 2\nstops = {stops}\n");
-        fs::write(desk.build.path().join("budget.toml"), text).expect("the settings");
-    };
-    let told = || match desk.ask(process::id(), &VIEW) {
-        Ok(Answered::Shown(shown)) => shown.told,
-        other => panic!("{other:?}"),
-    };
-    settings(false);
-    assert_eq!((told(), told()), (None, None));
-    let past = told().expect("a word to the member");
-    assert!(past.contains("past the 2 reads an hour"), "{past}");
-    assert!(told().is_some());
-    let heard = desk.lead.0.lock().expect("the messages").clone();
-    assert!(
-        matches!(heard.as_slice(), [one] if one.contains("the callers without a session") && one.ends_with(&past)),
-        "{heard:?}"
+    for words in [
+        VIEW.as_slice(),
+        &VIEW,
+        &["api", "repos/ada/company/pulls/9"],
+        &["api", "rate_limit"],
+    ] {
+        assert!(desk.ask(process::id(), words).is_ok(), "{words:?}");
+    }
+    let counted = desk.counts.take();
+    let told: Vec<_> = counted
+        .iter()
+        .map(|(asked, times)| (asked.part.to_string(), asked.route.to_string(), times.calls))
+        .collect();
+    let member = || "member without a session".to_owned();
+    assert_eq!(
+        told,
+        [(member(), "pr view".to_owned(), 2), (member(), "pulls/N".to_owned(), 1)]
     );
-
-    settings(true);
-    let spent = desk.ask(process::id(), &VIEW).expect("an answer");
-    assert!(
-        matches!(&spent, Answered::Spent(why) if why.contains("past the 2 reads an hour")),
-        "{spent:?}"
-    );
+    assert!(counted.keys().all(|asked| asked.payer == Payer::Holder));
 }
 
-/// Break: answer another program, or a read of which one repository is neither ours nor public.
+/// Break: answer another program, or a read of which one repository is neither ours nor public; or count for the route.
 #[test]
 fn a_read_of_cos_own_has_the_same_bounds() {
     let desk = Desk::new();
     let own = desk.own(process::id(), &trunk("ada/company"));
     assert!(matches!(own, Ok(Told::Read(_))), "{own:?}");
+    let counted = desk.counts.take();
+    let parts: Vec<_> = counted.keys().map(|asked| asked.part.to_string()).collect();
+    assert_eq!(parts, ["member without a session"]);
     let outside = desk.own(process::id(), &trunk("eve/secret"));
     assert!(
         outside.as_ref().is_err_and(|why| why.contains("eve/secret")),
