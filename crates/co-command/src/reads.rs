@@ -48,10 +48,13 @@ static NUMBER_LINK: LazyLock<Regex> =
     pattern!(r"(?i)^https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)(?:[/?#].*)?$");
 
 /// The number of a pull request or an issue, whole.
-static NUMBER: LazyLock<Regex> = pattern!(r"^#?\d+$");
+pub(crate) static NUMBER: LazyLock<Regex> = pattern!(r"^#?\d+$");
 
 /// GitHub's link to the next page among the heads of an answer, its query alone.
 static NEXT: LazyLock<Regex> = pattern!(r#"(?im)^link:.*?<https://api\.github\.com/[^>?]*\?([^>]*)>; rel="next""#);
+
+/// A place in a route that gh fills in from its folder, which the daemon's gh has none of.
+static FILLED: LazyLock<Regex> = pattern!(r"\{|:(?:owner|repo|branch)(?:[^a-z]|$)");
 
 /// The name of an account, whole.
 static ACCOUNT: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9-]*$");
@@ -240,7 +243,7 @@ enum Takes {
     Text,
     /// A filter, which GitHub reads as a part of a search.
     Filter,
-    /// A header.
+    /// A header; none that asks for an answer that is no text.
     Header,
     /// The method.
     Method,
@@ -459,16 +462,21 @@ impl Steps<'_> {
 
 impl Of {
     /// Whose data the REST route `route` shows. A full address, a route that GitHub or gh may read otherwise and one that
-    /// names neither a repository nor an account are refused.
+    /// names neither a repository nor an account are refused, and so is an archive, which is no text.
     fn route(route: &str) -> Result<Of, NoRead> {
         let strange = || NoRead::Strange(route.to_owned());
         let path = route.split('?').next().unwrap_or_default();
         let path = path.strip_prefix('/').unwrap_or(path);
-        if !Steps(path).stay() || route.contains(['#', '\\']) || route.contains(char::is_control) {
+        if !Steps(path).stay()
+            || FILLED.is_match(route)
+            || route.contains(['#', '\\'])
+            || route.contains(char::is_control)
+        {
             return Err(strange());
         }
         let mut steps = path.split('/');
         match (steps.next(), steps.next(), steps.next(), steps.next()) {
+            (Some("repos"), _, _, Some("tarball" | "zipball")) => Err(strange()),
             (Some("repos"), Some(owner), Some(name), _) => {
                 Ok(Of::Repo(format!("{owner}/{name}").parse().map_err(|_| strange())?))
             }
@@ -535,7 +543,7 @@ impl Read {
                 // As gh has it: the folder's branch counts in the folder's own repository alone.
                 None if form.names == Names::Pull && named.is_none() => {
                     let branch = here.branch().ok_or(NoRead::Subject("pull request"))?;
-                    (Of::Repo(folder()?), Some(branch))
+                    (Of::Repo(folder()?), Some(Words::named(branch, form.names)?))
                 }
                 None => return Err(NoRead::Subject("pull request or issue")),
             },
@@ -563,9 +571,10 @@ impl Read {
         &self.of
     }
 
-    /// What it counts as among a member's reads before it runs: the pages of a list. A route's pages count one by one.
+    /// What it counts as among a member's reads before it runs: the pages of a list, by the last limit, as gh takes it. A
+    /// route's pages count one by one.
     fn counts(&self) -> usize {
-        let limit = self.flags.iter().find(|(flag, _)| *flag == "limit");
+        let limit = self.flags.iter().rfind(|(flag, _)| *flag == "limit");
         let limit = limit.and_then(|(_, value)| value.as_ref()?.parse::<usize>().ok());
         limit.map_or(1, |limit| limit.div_ceil(PAGE))
     }
@@ -793,7 +802,9 @@ impl Takes {
             Takes::Filter => !LEAVES.is_match(value),
             Takes::Header => {
                 let name = value.split_once(':').map(|(name, _)| name.trim().to_ascii_lowercase());
-                name.is_some_and(|name| HEADERS.contains(&name.as_str())) && !value.contains(char::is_control)
+                name.is_some_and(|name| HEADERS.contains(&name.as_str()))
+                    && !value.contains(char::is_control)
+                    && !value.to_ascii_lowercase().contains("octet-stream")
             }
             Takes::Method => value == "GET",
             Takes::Limit => value.parse::<usize>().is_ok_and(|limit| (1..=MOST).contains(&limit)),

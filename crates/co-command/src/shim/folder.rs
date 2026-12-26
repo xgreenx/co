@@ -6,7 +6,7 @@ use std::iter;
 use co_core::{Done, Repo};
 
 use super::{GhCall, Shim, ShimEnv, ShimError};
-use crate::reads::Here;
+use crate::reads::{Here, NUMBER};
 
 /// What git's config says of a folder's remotes: the lines of `git config --get-regexp`, each a key and its value.
 struct Remotes<'a>(&'a str);
@@ -102,7 +102,9 @@ impl Here for Shim<'_> {
     }
 
     fn branch(&self) -> Option<String> {
-        let branch = self.git_says(&["symbolic-ref", "--short", "HEAD"])?;
+        // gh would take a branch that is called by a number for the pull request of that number.
+        let branch = self.git_says(&["symbolic-ref", "--short", "HEAD"]);
+        let branch = branch.filter(|branch| !NUMBER.is_match(branch))?;
         // As gh has it: the branch of a pull request from elsewhere is set to its number, any other to its own name.
         let Some(merges) = self.git_says(&["config", "--get", &format!("branch.{branch}.merge")]) else {
             return Some(branch);

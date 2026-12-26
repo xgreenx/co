@@ -1011,7 +1011,8 @@ fn a_closed_login_leaves_a_read_the_app_s() {
     }
 }
 
-/// gh reads the branch's settings before its name. Break: hand on the name alone.
+/// gh reads the branch's settings before its name. Breaks: hand on the name alone; or a name that gh takes for a number,
+/// or that the daemon refuses.
 #[test]
 fn a_branch_names_its_pull_request_as_gh_has_it() {
     let folder = GhFolder::new(None);
@@ -1041,5 +1042,11 @@ fn a_branch_names_its_pull_request_as_gh_has_it() {
         let read = shim.owners_read(&args).expect("a call").expect("a read of the owner's");
         let last = read.as_ref().ok().and_then(|read| read.args().pop());
         assert_eq!(last.as_deref(), word, "{merges:?}: {read:?}");
+    }
+    for branch in ["1234", "fix/#12"] {
+        at.run(&["checkout", "--quiet", "-b", branch]);
+        let args = ["pr", "view"].map(str::to_owned);
+        let read = shim.owners_read(&args).expect("a call").expect("a read of the owner's");
+        assert!(read.is_err(), "{branch}: {read:?}");
     }
 }
