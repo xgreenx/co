@@ -201,6 +201,17 @@ fn too_few_commands_leave_the_bar_of_the_work_as_it_was() {
     assert!(told[0].contains("within its bar again: 25.0 s"), "{told:?}");
 }
 
+/// The settings of an earlier version hold `percent` alone. Break: refuse them, and the daemon starts without its checks.
+#[test]
+fn the_bar_of_an_earlier_version_reads() {
+    let build = tempfile::tempdir().expect("a build");
+    let row = "[[check]]\nname = \"cost\"\nevery = \"1d\"\nto = \"team-lead\"\n\
+               daemon_cost = { mb = 250, percent = 3 }\n";
+    fs::write(build.path().join("checks.toml"), row).expect("the row");
+    let checks = Check::all(&Build::at(build.path().to_owned())).expect("the check");
+    assert_eq!(checks.len(), 1);
+}
+
 /// Breaks: leave out the hours of an earlier version; count one that began before; or count the programs that the daemon
 /// started.
 #[test]

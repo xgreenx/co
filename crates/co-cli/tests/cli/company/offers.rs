@@ -70,8 +70,11 @@ fn more_offers_of_one_pass_read_and_write_the_store_as_often() {
         let row = |id: &&str| format!("| {id}. ring | free (developer) | `build/co/{id}.py` | 5 | open |\n");
         let rows: String = ids.iter().map(row).collect();
         case.plan(&format!("{POINTED}{rows}"));
+        case.commit_plan();
         let (told, cost) = Cost::of(&FakeGitHub::new(), || offers.next());
         assert_eq!(told.len(), 2 * ids.len());
+        let named = case.file("events.jsonl").matches("\"piece-named\"").count();
+        assert_eq!(named, 2 * ids.len(), "each is recorded");
         (cost.used.programs, cost.used.files)
     };
     assert_eq!(asked(&["C", "D", "E", "F"]), asked(&["C"]));
@@ -90,6 +93,7 @@ fn an_offer_that_is_not_recorded_keeps_no_other_from_it() {
     let closed = case.folder.create("Bells", &session("local_manager")).id;
     let closed = case.folder.root().join(closed);
     fs::write(closed.join("plan.md"), row("D")).expect("its plan");
+    case.commit_plan();
     let log = closed.join("events.jsonl");
     fs::set_permissions(&log, Permissions::from_mode(0o444)).expect("a log that takes no line");
 
