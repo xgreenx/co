@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use co_core::{Command, CommandRunner, Done, ORIGIN_MAIN, RunError, Sha};
+use co_core::{Command, CommandRunner, Done, GitDir, ORIGIN_MAIN, RunError, Sha};
 
 use crate::github::Result;
 use crate::github::ancestry::{Ancestry, Holds};
@@ -18,6 +18,30 @@ pub trait GitReads {
     fn pin_state(&self, cwd: &Path, commit: &Sha) -> Result<PinState>;
     /// The checkout's current branch; empty when detached.
     fn current_branch(&self, cwd: &Path) -> Result<String>;
+}
+
+/// How often a fetch of main begins again after another one moved origin/main under it.
+const AGAIN: usize = 3;
+
+/// A checkout whose origin/main is fetched.
+pub trait FetchesMain {
+    /// Runs `fetch`, which writes origin/main, and runs it again where it failed while another fetch moved that ref: git
+    /// gives a ref up that changed since it looked, and at a push several of a company's programs fetch at once.
+    fn fetches_main<E>(&self, fetch: impl Fn() -> Result<(), E>) -> Result<(), E>;
+}
+
+impl FetchesMain for Path {
+    fn fetches_main<E>(&self, fetch: impl Fn() -> Result<(), E>) -> Result<(), E> {
+        let stands = || GitDir::of(self).and_then(|git| git.commit(ORIGIN_MAIN));
+        for _ in 0..AGAIN {
+            let before = stands();
+            let ended = fetch();
+            if ended.is_ok() || stands() == before {
+                return ended;
+            }
+        }
+        fetch()
+    }
 }
 
 /// The live `GitReads`: `git`, each call bounded by a deadline.
@@ -86,12 +110,16 @@ impl GitReads for Git {
         if state == PinState::Merged {
             return Ok(state);
         }
-        let fetched = self
-            .command(cwd, &["fetch", "--quiet", "origin", "refs/heads/main"])
-            .within(&self.git.process)?;
-        if !fetched.ok() {
-            return Err(fetched.failed(format!("git fetch origin main in {}", cwd.display())));
-        }
+        // git moves origin/main at this fetch too, by the clone's own settings.
+        cwd.fetches_main(|| {
+            let fetched = self
+                .command(cwd, &["fetch", "--quiet", "origin", "refs/heads/main"])
+                .within(&self.git.process)?;
+            match fetched.ok() {
+                true => Ok(()),
+                false => Err(fetched.failed(format!("git fetch origin main in {}", cwd.display()))),
+            }
+        })?;
         self.pin_once(cwd, commit)
     }
 

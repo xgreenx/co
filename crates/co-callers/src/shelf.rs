@@ -2,7 +2,7 @@
 
 use crate::index::FORM;
 use crate::{Answer, Asked, Index, Traces};
-use co_core::{Command, CommandRunner, IfThere as _, PullRequestRef, Refuses, Replace as _, Repo, RunError, Sha};
+use co_core::{Command, CommandRunner, Env, IfThere as _, PullRequestRef, Refuses, Replace as _, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -157,7 +157,13 @@ impl Shelf {
             return Ok(None);
         }
         let args = ["rev-list", BEHIND, asked.base.as_str(), "--"];
-        let before = runner.run(&Command::git(args, GIT).cwd(asked.clone))?.checked()?;
+        let before = runner
+            .run(
+                &Command::git(args, GIT)
+                    .cwd(asked.clone)
+                    .env(Env::current().real().for_repo()),
+            )?
+            .checked()?;
         let before = String::from_utf8_lossy(&before.stdout).into_owned();
         let mut commits = before.lines().filter_map(|line| line.parse::<Sha>().ok());
         match commits.find(|commit| kept.contains_key(commit)) {
