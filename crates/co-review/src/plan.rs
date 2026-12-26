@@ -9,13 +9,12 @@ use std::sync::Arc;
 
 use co_core::{CompanyRoles, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work};
 use co_store::called::called;
-use co_store::plan::RowChange;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
 use co_store::steps::{RowList, RowStep};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
-use co_store::{Plan, Row};
+use co_store::{Plan, Row, RowChange};
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
