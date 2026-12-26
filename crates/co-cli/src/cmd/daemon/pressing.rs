@@ -422,12 +422,23 @@ impl LineJudges for LiveLines {
         ahead: &LinesAhead,
     ) -> Result<Standing, Refusal> {
         self.judging(pr, ahead, |company, by| {
-            if !by.own && !company.config.approvals.merge.by_itself().contains(&pr.repo) {
+            if !by.own
+                && !company
+                    .config
+                    .approvals
+                    .merge
+                    .by_itself()
+                    .contains(&pr.repo)
+            {
                 return Ok(Standing::ByHand);
             }
             let mut found = || {
                 let found = company.by_itself(&*self.looks.github, by, pr)?;
-                let words = Tried { url: pr, found: &found }.to_string();
+                let words = Tried {
+                    url: pr,
+                    found: &found,
+                }
+                .to_string();
                 Ok((found, words))
             };
             let found = match &self.kept {
@@ -449,8 +460,8 @@ impl LineJudges for LiveLines {
                 Some(before) => Standing::Left {
                     why: match proofs.stopped()? {
                         true => vec![format!(
-                            "{before}, which serves, has not passed its look (a {}: `co version back`, or `co version next \
-                             --seen \"<why>\"`)",
+                            "{before}, which serves, has not passed its look (a {}: \
+                             `co version back`, or `co version next --seen \"<why>\"`)",
                             called(TEAM_LEAD)
                         )],
                         false => Vec::new(),
