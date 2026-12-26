@@ -243,13 +243,6 @@ impl Unit {
         parts
     }
 
-    /// The task title `status.md`'s text gives, its first line less `# ` and the task id.
-    pub fn title(task: &str, status: &str) -> String {
-        let first = status.lines().next().unwrap_or_default();
-        let first = first.strip_prefix("# ").unwrap_or(first);
-        first.strip_prefix(task).unwrap_or(first).trim().to_owned()
-    }
-
     /// Its head line in `co recall`: its task, heading or title, and file.
     pub(crate) fn head(&self) -> String {
         let named = match self.heading.is_empty() {
