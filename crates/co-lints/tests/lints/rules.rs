@@ -56,7 +56,9 @@ fn the_settings_say_what_a_lint_does() {
     assert!(asks.hold());
     assert_eq!(asks.question("free-function"), Some("Whose is it?"));
 
-    let off = rules("[lint.free-function]\nmode = \"off\"\n").expect("they read");
+    let off = Lint::ALL.iter();
+    let off = off.map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
+    let off = rules(&off.collect::<String>()).expect("they read");
     assert!(!off.ask());
     let unknown = rules("[lint.free-functions]\n").expect_err("no such lint");
     assert_eq!(unknown, "lints.toml: there is no lint free-functions");
