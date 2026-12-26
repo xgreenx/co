@@ -1,6 +1,9 @@
 //! The look at a plan row whose work is merged, as the task's log tells it.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
     Body,
@@ -11,6 +14,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    PartEnd,
     PullRequestRef,
     TakeSaid,
     Taken,
@@ -20,7 +24,10 @@ use co_fixtures::tasks::{
     pull,
     session,
 };
-use co_store::task::Task;
+use co_store::{
+    page::Page,
+    task::Task,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -28,6 +35,9 @@ use jiff::{
 
 const ONE: &str = "https://github.com/acme/site/pull/7";
 const TWO: &str = "https://github.com/acme/site/pull/8";
+
+/// The table of the task's plan.
+const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| Menu | dev-1 | done |\n";
 
 /// A task whose row `Menu` its builder took.
 struct Case {
@@ -218,5 +228,49 @@ fn what_a_look_saw_stands_after_it() {
     assert!(
         closed.ends_with("that it works: both rows show"),
         "{closed}"
+    );
+}
+
+/// Breaks: say of a row that is done at its merge that it changes no program, while its look is open or once it ended; or
+/// tell of one row twice.
+#[test]
+fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
+    let case = Case::new();
+    let plan = case.folder.root().join(&case.id).join("plan.md");
+    fs::write(plan, PLAN).expect("the plan");
+    let done = || Finished {
+        row: "Menu".into(),
+        results: vec![ONE.into()],
+        dropped: None,
+        seen: None,
+        parts: vec![PartEnd {
+            says: "The page shows it.".into(),
+            row: None,
+        }],
+        met: Vec::new(),
+    };
+    let told = |task: &Task| {
+        let store = case.folder.store();
+        let store = store.reading();
+        let index = store.index().expect("the index");
+        let page = Page::of(store, &index, task, None, None).expect("the page");
+        let page = page.to_string();
+        let lines = page.lines().filter(|line| line.starts_with("  Menu: "));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+
+    case.after("local_manager", done());
+    case.opened(&[ONE]);
+    let task = case.after("local_manager", done());
+    let open = told(&task);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0].contains("its last look is free since"), "{open:?}");
+
+    let task = case.ended(Found::Works("a guest read it".into()));
+    let seen = told(&task);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(
+        seen[0].ends_with("that it works: a guest read it"),
+        "{seen:?}"
     );
 }

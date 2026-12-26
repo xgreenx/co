@@ -53,7 +53,10 @@ use co_ledger::{
 };
 use co_messages::{
     members::KeptStaff,
-    messages::mailroom::Mailroom,
+    messages::{
+        mailroom::Mailroom,
+        record::Wake,
+    },
 };
 use co_store::{
     roster::Member,
@@ -74,7 +77,10 @@ use co_store::{
     },
 };
 use co_watch::{
-    duty::Passed,
+    duty::{
+        Passed,
+        Tell,
+    },
     lastmerge::{
         LastMerge,
         LastMergeTold,
@@ -108,6 +114,8 @@ struct Kept {
     full: Arc<Mutex<bool>>,
     /// The looks that found nobody at rest.
     ripe: Arc<RipeLooks>,
+    /// What the end of a row tells its builder; empty where a test leaves that out.
+    word: Arc<Mutex<String>>,
 }
 
 impl Kept {
@@ -126,7 +134,7 @@ impl Kept {
 }
 
 impl Looks for Kept {
-    fn open(&self, _: &TaskId, opened: LookOpened) -> Result<(), Refusal> {
+    fn open(&self, _: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal> {
         if *self.full.lock().unwrap() {
             return Err(Refusal::new("the disk is full"));
         }
@@ -141,8 +149,12 @@ impl Looks for Kept {
             true => line.replace("| open |", "| done |") + "\n",
             false => format!("{line}\n"),
         });
-        fs::write(&file, lines.collect::<String>()).unwrap();
-        Ok(())
+        let now = lines.collect::<String>();
+        let word = self.word.lock().unwrap().clone();
+        let tells = (now != plan && !word.is_empty())
+            .then(|| Tell::notice(PEER, word, Wake::Ride));
+        fs::write(&file, now).unwrap();
+        Ok(tells.into_iter().collect())
     }
 
     fn close(&self, _: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {
@@ -199,6 +211,7 @@ impl Case {
             asked: Arc::default(),
             full: Arc::default(),
             ripe: Arc::default(),
+            word: Arc::default(),
         };
         let duty = Case::duty(&desk, &kept, FakeGitHub::new(), Arc::default());
         let case = Case { desk, kept, duty };
@@ -975,6 +988,25 @@ fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
     assert_eq!(told.len(), 1);
     assert!(told[0].1.contains("Menu"), "{told:?}");
     assert_eq!(case.task().events.len(), ends);
+}
+
+/// Breaks: drop what the end of a row tells its builder, where the pass opens the look or where one stands open; or tell it
+/// at the next pass again.
+#[test]
+fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
+    for looked in [false, true] {
+        let mut case = Case::merged();
+        *case.kept.word.lock().unwrap() = "row Menu done.".to_owned();
+        if looked {
+            case.log(LookOpened {
+                row: "Menu".to_owned(),
+                requests: BTreeSet::from([pull(URL)]),
+            });
+        }
+        let word = (PEER.to_owned(), "row Menu done.".to_owned());
+        assert_eq!(case.told(), [word], "{looked}");
+        assert_eq!(case.told(), [], "{looked}");
+    }
 }
 
 /// Breaks: remind at each pass; leave the reminder open after the look; or go on with one

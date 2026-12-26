@@ -115,8 +115,8 @@ const ASSISTANT: &str = "assistant";
 /// Writes the looks into the tasks' logs, and tells who is at rest.
 pub trait Looks: Send + 'static {
     /// Ends the row of `task` that is `opened`, whose requests are all merged, and opens its look, each unless that is so
-    /// already.
-    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<(), Refusal>;
+    /// already. Answers what the members hear of the end; nothing where the row was over before.
+    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal>;
 
     /// Ends the look at `row` of `task`, which works by what was `seen`.
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal>;
@@ -533,11 +533,14 @@ impl Merged<'_> {
                 None
             }
         };
-        if let Err(error) = looks.open(&self.subtask.task, opened) {
-            tracing::warn!(task = %self.subtask.task, row, %error, "co_watch::lastmerge: a look is opened at the next pass");
-            // The builder had its time to answer: the next pass does not ask again.
-            if let Some(said) = asked {
-                round.keeps(self, said);
+        match looks.open(&self.subtask.task, opened) {
+            Ok(tells) => round.tells.extend(tells),
+            Err(error) => {
+                tracing::warn!(task = %self.subtask.task, row, %error, "co_watch::lastmerge: a look is opened at the next pass");
+                // The builder had its time to answer: the next pass does not ask again.
+                if let Some(said) = asked {
+                    round.keeps(self, said);
+                }
             }
         }
     }
@@ -650,8 +653,11 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                     row: row.id().to_owned(),
                     requests: look.requests.clone(),
                 };
-                if let Err(error) = self.looks.open(&id, merged) {
-                    tracing::warn!(task = %id, row = row.id(), %error, "co_watch::lastmerge: a merged row is done at the next pass");
+                match self.looks.open(&id, merged) {
+                    Ok(tells) => round.tells.extend(tells),
+                    Err(error) => {
+                        tracing::warn!(task = %id, row = row.id(), %error, "co_watch::lastmerge: a merged row is done at the next pass")
+                    }
                 }
             }
             if !requests.is_disjoint(&waiting) || days.contains(&subtask) {

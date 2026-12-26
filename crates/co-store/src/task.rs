@@ -937,6 +937,7 @@ impl Task {
             Body::Taken(taken) => Some(&taken.row),
             Body::Left(left) => Some(&left.row),
             Body::Finished(finished) => Some(&finished.row),
+            Body::LookEnded(ended) => Some(&ended.row),
             _ => None,
         };
         if let Some(row) = row {
@@ -1337,6 +1338,21 @@ impl Task {
         self.row_holders
             .get(row)
             .is_some_and(|holders| holders.contains(member) || holders.iter().any(named))
+    }
+
+    /// Its team leads but `writer`, else its managers, without those who have left the staff of `roster`.
+    pub fn above(&self, roster: &Roster, writer: &str) -> Vec<&str> {
+        let holding = |role: &str| -> Vec<&str> {
+            let members = self.members.iter().filter(|(member, held)| {
+                *held == role && *member != writer && roster.left(member).is_none()
+            });
+            members.map(|(member, _)| member.as_str()).collect()
+        };
+        let leads = holding(TEAM_LEAD);
+        match leads.is_empty() {
+            true => holding(MANAGER),
+            false => leads,
+        }
     }
 
     /// Whether `member` ever took the row of id `row`, under any session of its name, and so answers for its time.

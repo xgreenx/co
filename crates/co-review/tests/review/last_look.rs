@@ -538,6 +538,31 @@ fn a_row_is_done_at_its_last_merge_and_its_look_goes_on() -> Outcome {
     Ok(())
 }
 
+/// Breaks: end the row without a word to its builder, or to the lead that the builder has no row left; or say it again at
+/// the next pass.
+#[test]
+fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let words = desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+
+    let to = |member: &str| -> Vec<&str> {
+        let own = words.iter().filter(|word| word.member == member);
+        own.map(|word| word.text.as_str()).collect()
+    };
+    let builder = to("local_dev-9");
+    assert_eq!(builder.len(), 1, "{words:?}");
+    assert!(
+        builder[0].contains("row A done.") && builder[0].contains("Clean up"),
+        "{words:?}"
+    );
+    assert_eq!(to("local_team-lead").len(), 1, "{words:?}");
+    assert_eq!(words.len(), 2, "{words:?}");
+
+    let again = desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+    assert_eq!(again, []);
+    Ok(())
+}
+
 /// Breaks: leave a look out of the queue once its row is done; keep who has it, what it waits for or how to see it from the
 /// reader; or tell of a task whose texts stay with its members.
 #[test]
