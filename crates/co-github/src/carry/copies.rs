@@ -8,23 +8,21 @@ use std::time::Duration;
 use co_core::{Repo, Sha, Whole as _};
 
 use super::Entered as _;
+use crate::github::Result;
 use crate::github::error::GitHubError;
 use crate::github::mirror::{Mirror, Mirrors};
 use crate::github::pull_request::Compare;
-use crate::github::{GitHub, Result};
 
 /// How long a fetch may take: whoever compares in that repository waits for it.
 const FETCH: Duration = Duration::from_secs(60);
 
 /// Who tells of two commits in place of the GitHub at hand.
 pub trait TellsCompares: Debug + Send + Sync {
-    /// The compare of the base and the head of `pair` in `repo`; asked of `github` where nobody else is there to tell it.
-    fn compare(&self, github: &dyn GitHub, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare>;
+    /// The compare of the base and the head of `pair` in `repo`.
+    fn compare(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare>;
 
-    /// Whether the history of `newer` holds `older`: asked of `github` unless somebody else tells it.
-    fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
-        github.contains(repo, older, newer.as_str())
-    }
+    /// Whether the history of `newer` holds `older`.
+    fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool>;
 }
 
 /// The copies of the repositories that commits are compared in. A copy that lacks one fetches it, once.
@@ -79,11 +77,11 @@ impl Copies {
 }
 
 impl TellsCompares for Copies {
-    fn compare(&self, _: &dyn GitHub, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare> {
+    fn compare(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare> {
         self.compared(repo, pair)
     }
 
-    fn holds(&self, _: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
+    fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
         self.told(repo, [newer, older], |copy| copy.holds(newer, older))
     }
 }

@@ -314,7 +314,7 @@ fn a_review_of_more_files_than_github_lists_counts_at_the_next_commit() {
 struct Long(usize, AtomicUsize);
 
 impl TellsCompares for Long {
-    fn compare(&self, _: &dyn GitHub, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+    fn compare(&self, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
         self.1.fetch_add(1, Ordering::Relaxed);
         let file = FileDiff {
             filename: "a.txt".to_owned(),
@@ -328,6 +328,10 @@ impl TellsCompares for Long {
             files: vec![file],
             merge_base: base.to_string(),
         })
+    }
+
+    fn holds(&self, _: &Name, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
+        Ok(false)
     }
 }
 

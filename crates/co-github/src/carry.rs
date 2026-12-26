@@ -104,7 +104,7 @@ impl Known {
     /// Whether the history of `newer` holds `older`.
     fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
         match &self.by {
-            Some(by) if !self.merges => by.holds(github, repo, newer, older),
+            Some(by) if !self.merges => by.holds(repo, newer, older),
             _ => github.contains(repo, older, newer.as_str()),
         }
     }
@@ -139,7 +139,7 @@ impl Known {
             return Ok(kept.clone());
         }
         let compared = match &self.by {
-            Some(by) => by.compare(github, repo, (base, head)),
+            Some(by) => by.compare(repo, (base, head)),
             None => github.compare(repo, base.as_str(), head.as_str()),
         };
         let compared = match compared {
@@ -166,7 +166,7 @@ impl Known {
         Ok(lines(one?)? == lines(other?)?)
     }
 
-    /// Keeps `parents` for `sha`, whole or not at all: a reader in another process never sees half a file.
+    /// Keeps `parents` for `sha`, whole or not at all: a daemon that stops midway leaves no half of them.
     pub fn keep_parents(&self, repo: &Repo, sha: &Sha, parents: &[Sha]) {
         let path = self.path(repo, sha);
         let lines: Vec<&str> = parents.iter().map(Sha::as_str).collect();
@@ -1013,7 +1013,7 @@ impl<'a> Carry<'a> {
         }
     }
 
-    /// The parents of `sha`, kept for every process once read.
+    /// The parents of `sha`, kept past a restart once read.
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
         if let Some(parents) = self.known.parents(repo, sha) {
             return Ok(parents);
