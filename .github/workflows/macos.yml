@@ -105,10 +105,10 @@ jobs:
             sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
             run: |
               # A branch that `co run add` pushes lists the tests it wants, a line each: `suite <name>` or `name <part of
-              # a name>`. They are words of a command, and no shell reads them.
-              if [ -f macos-tests.txt ]; then
+              # a name>`. They are words of a command, and no shell reads them. Main is tested whole.
+              if [ "$GITHUB_REF" != refs/heads/main ] && [ -f macos-tests.txt ]; then
                 words=()
-                while read -r kind word; do
+                while read -r kind word || [ -n "$kind" ]; do
                   case $kind in
                     suite) words+=(--test "$word") ;;
                     name) words+=("$word") ;;
