@@ -142,6 +142,35 @@ fn a_call_that_talks_on_and_takes_no_files_ends_with_its_caller() -> Outcome {
     Ok(())
 }
 
+/// A key that the machine refuses is told apart from a machine that is down, though ssh ends with 255 for both, and from a
+/// job that prints the same words.
+/// Breaks: judge by the exit code alone; read the words of a machine that answered.
+#[test]
+fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
+    let refuses = "the other machine refuses the sign-in";
+    let closed = "the other machine is closed or silent";
+    for (says, code, why) in [
+        ("job@192.0.2.1: Permission denied (publickey).", 255, refuses),
+        ("Host key verification failed.", 255, refuses),
+        (
+            "ssh: connect to host 192.0.2.1 port 22: Operation timed out",
+            255,
+            closed,
+        ),
+        ("job@192.0.2.1: Permission denied (publickey).", 1, closed),
+    ] {
+        let door = Door::of(&format!("echo '{says}' >&2\nexit {code}\n"))?;
+        let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
+        assert_eq!(ended, Err(Stays::Shut(why.to_owned())), "{says} {code}");
+    }
+    let door = Door::of(&format!(
+        "cat > /dev/null\necho 'started 7 {WORD}'\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
+    ))?;
+    let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
+    assert!(matches!(ended, Err(Stays::Shut(why)) if why != refuses));
+    Ok(())
+}
+
 /// Break: run on this machine what found the door shut.
 #[test]
 fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
