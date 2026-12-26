@@ -12,7 +12,7 @@ use co_store::called::called;
 use co_store::order::Subtask;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, Write};
-use co_store::task::{Listing, Task, TaskFile, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 
 use crate::company::{Company, CompanyError};
 use crate::step::Seen;
@@ -100,7 +100,7 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id)?;
             let pr = &link.pr.reference;
-            let linking = self.linkable(&task, &write.tasks()?, pr)?;
+            let linking = self.linkable(write, &task, pr)?;
             if linking == Linking::Again {
                 return Ok(Linked { task, routed: false });
             }
@@ -150,7 +150,7 @@ impl Company<'_> {
         let id = row.task.as_str();
         store.write(|write| {
             let task = write.load(id)?;
-            match self.unlinked(&task, &write.tasks()?, pr)? {
+            match self.unlinked(write, &task, pr)? {
                 Linking::New => {
                     let plan = write.text(id, TaskFile::Plan)?;
                     if !Plan::from(plan.as_str())
@@ -196,8 +196,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// `task_id` by this session's member or in the place of one who linked it wrongly. `co pr link` asks before it
     /// reads the PR, and `link` asks again inside its write.
     pub fn may_link(&self, task_id: &str, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
-        let task = self.store.as_ref().load(task_id)?;
-        self.linkable(&task, &self.store.as_ref().tasks()?, pr)
+        let store = self.store.as_ref();
+        let task = store.load(task_id)?;
+        self.linkable(store, &task, pr)
     }
 
     /// Whether `pr` needs its repo's default branch read for `link`: a PR the repo's opener account opened, in a repo
@@ -214,7 +215,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The store's refusals of `link`: this session's position links no PR, `task` is closed or holds no repo of `pr`,
     /// or an open task of `tasks` links `pr` already, but `task` by this session's member or as [`Self::corrects`]
     /// allows.
-    fn linkable(&self, task: &Task, tasks: &Listing, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
+    fn linkable(&self, tasks: &impl Tasks, task: &Task, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
         let linkers = self
             .config
             .approvals
@@ -222,11 +223,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .ok_or_else(|| Refusal::new("approvals.toml names no ready gate, so no position links a PR."))?;
         let linkers: Vec<&str> = linkers.owners.iter().map(String::as_str).collect();
         self.member(task, &linkers)?;
-        self.unlinked(task, tasks, pr)
+        self.unlinked(tasks, task, pr)
     }
 
     /// The same of `pr` alone, whoever this session is.
-    fn unlinked(&self, task: &Task, tasks: &Listing, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
+    fn unlinked(&self, tasks: &impl Tasks, task: &Task, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
         let task_id = &task.id;
         if !task.open() {
             return Err(Refusal::new(format!(
@@ -243,14 +244,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        if let Some(owner) = tasks.task_of(&pr.into()).filter(|owner| owner.open()) {
+        if task.holds(&pr.into()) {
             let member = task.member_id(&self.session.id);
-            if owner.id == task.id && task.prs.get(pr).map(String::as_str) == Some(member) {
+            if task.prs.get(pr).map(String::as_str) == Some(member) {
                 return Ok(Linking::Again);
             }
-            if owner.id == task.id {
-                return Ok(self.corrects(task, pr)?);
-            }
+            return Ok(self.corrects(task, pr)?);
+        }
+        let listing = tasks.tasks()?;
+        if let Some(owner) = listing.task_of(&pr.into()).filter(|owner| owner.open()) {
             return Err(Refusal::new(format!("{pr} is already linked to {}.", owner.id)).into());
         }
         Ok(Linking::New)

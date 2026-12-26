@@ -11,7 +11,7 @@ use co_messages::messages::room::Room;
 use co_run::{Runs, RunsError};
 use co_store::settings::Settings;
 use co_store::store::Store;
-use co_store::task::{LoadError, Tasks as _};
+use co_store::task::LoadError;
 use co_store::{Need, Needed, Stands, What};
 use jiff::Timestamp;
 
@@ -37,13 +37,13 @@ pub struct RunsOver {
 impl RunsOver {
     /// Each run that an open plan names and no log has as over, with the first task that names it.
     fn awaited(&self) -> Result<BTreeMap<u64, String>, LoadError> {
-        let mut awaited = self.store.awaited(|what| match what {
-            What::Run(run) => Some(run),
-            _ => None,
-        })?;
-        let tasks = self.store.tasks()?.tasks;
-        awaited.retain(|run, _| tasks.iter().all(|task| !task.runs_over.contains(run)));
-        Ok(awaited)
+        self.store.awaited(
+            |what| match what {
+                What::Run(run) => Some(run),
+                _ => None,
+            },
+            |task, run| task.runs_over.contains(run),
+        )
     }
 
     /// Whether run `id` is over: one that the queue does not hold, or no more, is, since nothing would ever tell of its

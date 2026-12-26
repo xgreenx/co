@@ -7,10 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{DecisionId, Minute, PrState, PullRequestRef, Refusal, Refuses, SubjectError, TaskId};
+use co_core::{
+    DecisionId, MANAGER, Minute, PrState, PullRequestRef, Refusal, Refuses, SubjectError, TEAM_LEAD, TaskId,
+};
 use co_github::{ByPr, Gh};
 use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
+use co_messages::members::KeptStaff;
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
 use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
@@ -19,7 +22,7 @@ use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, RosterError};
 use co_store::spec::{Building, Spec};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Carries, Listing, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who};
+use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -42,6 +45,8 @@ impl Route for NextRoute {
 pub struct Nexts {
     /// The store.
     pub store: Arc<ReadStore>,
+    /// The tasks as the daemon keeps them.
+    pub staff: Arc<KeptStaff>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
     /// The members' holds on pull requests.
@@ -73,6 +78,7 @@ impl Answer<NextRoute> for Nexts {
         let reads = Reads {
             ledger: ledger.as_ref().ok().map(|read| &*read.ledger),
             store: &self.store,
+            staff: Some(&self.staff),
             told: Some(&told),
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
@@ -309,6 +315,9 @@ pub struct Next {
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
+    /// The owner's hold line while one stands; none while work goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<String>,
 }
 
 /// How far what GitHub told of the open requests is behind.
@@ -365,7 +374,7 @@ pub enum NextError {
     /// The staff's roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// Nobody told the questions of the open tasks.
+    /// Nobody told the questions of the open tasks, or the tasks that the daemon keeps did not read.
     #[error(transparent)]
     Questions(#[from] Refusal),
     /// The session is no member.
@@ -380,6 +389,8 @@ impl Refuses for NextError {}
 pub struct Reads<'r> {
     /// The company's store.
     pub store: &'r ReadStore,
+    /// The tasks as the daemon keeps them; none where `store` is read for them.
+    pub staff: Option<&'r KeptStaff>,
     /// What GitHub last told of the open requests.
     pub told: Option<&'r Told>,
     /// The requests that conflict with their base; none where the record of them did not read.
@@ -457,22 +468,26 @@ impl Next {
     /// a merge of main carried; the asks and owed answers of its `queue`; and its move PRs whose CI at their head
     /// failed on a check that ran. A PR GitHub did not tell of is unread, never passed or nobody's move.
     pub fn of(member: &str, reads: &Reads<'_>, queue: Vec<Item>) -> Result<Next, NextError> {
+        let tasks = match reads.staff {
+            Some(staff) => staff.read(|index, _| index.shared())?,
+            None => reads.store.tasks()?.tasks,
+        };
         let around = Around {
             roster: reads.store.roster()?,
             store: reads.store,
         };
-        let listing = reads.store.tasks()?;
-        let open: Vec<&Task> = listing.iter().filter(|task| task.open()).collect();
+        let open: Vec<&Task> = tasks.iter().map(|task| &**task).filter(|task| task.open()).collect();
         let joined = |task: &&Task| task.members.contains_key(member);
         if around.roster.by_session(member).is_none() && !open.iter().any(joined) {
             return Err(NextError::Stranger(member.to_owned()));
         }
         let mut carry = reads.told.map(Told::carried);
         let staffing = around.roster.staffing();
-        let merging = Merging::read(reads, member, staffing.gone, &listing, &mut carry);
+        let merging = Merging::read(reads, member, staffing.gone, &tasks, &mut carry);
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
             behind: reads.told.and_then(|told| Behind::of(told, reads.store.now())),
+            hold: around.roster.hold.as_ref().map(ToString::to_string),
             ..Next::default()
         };
         for item in queue {
@@ -485,7 +500,7 @@ impl Next {
         let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = (reads.questions)(ids)?;
         for task in &open {
-            let rows = around.rows(task)?;
+            let rows = around.rows(task, member, staffing.gone)?;
             let moves = Moves {
                 staffing: &staffing,
                 rows: &rows,
@@ -501,7 +516,7 @@ impl Next {
             }));
             next.conflicts.extend(reads.conflicting(task, member, &around.roster));
             if task.lead(staffing.gone) == Some(member) {
-                next.unbuilt.extend(around.unbuilt(task, &listing)?);
+                next.unbuilt.extend(around.unbuilt(task, &tasks)?);
                 next.unsaid.extend(reads.unsaid(task));
             }
             let roster = &around.roster;
@@ -654,17 +669,17 @@ struct Around<'s> {
 }
 
 impl Around<'_> {
-    /// The open rows of a task's plan at execution; none at any other step.
-    fn rows(&self, task: &Task) -> Result<Vec<Row>, StoreError> {
-        if task.step() != Step::Execution {
+    /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.
+    fn rows(&self, task: &Task, member: &str, gone: &BTreeSet<String>) -> Result<Vec<Row>, StoreError> {
+        if task.step() != Step::Execution || !task.holding(&[TEAM_LEAD, MANAGER], gone).contains(&member) {
             return Ok(Vec::new());
         }
         Ok(self.store.plan(&task.id)?.open_rows())
     }
 
-    /// The features of `task`, one of `listing`, that no row builds; none before its execution, whose plan gives them
+    /// The features of `task`, one of `tasks`, that no row builds; none before its execution, whose plan gives them
     /// their rows, and none of a file that does not read, which every write of it refuses.
-    fn unbuilt(&self, task: &Task, listing: &Listing) -> Result<Option<Unbuilt>, NextError> {
+    fn unbuilt(&self, task: &Task, tasks: &[Arc<Task>]) -> Result<Option<Unbuilt>, NextError> {
         if task.step() < Step::Execution {
             return Ok(None);
         }
@@ -673,7 +688,7 @@ impl Around<'_> {
             return Ok(None);
         }
         let plan = |id: &str| self.store.plan(id);
-        let building = Building::of(&BTreeSet::from([task.id.as_str()]), &listing.tasks, plan)?;
+        let building = Building::of(&BTreeSet::from([task.id.as_str()]), tasks, plan)?;
         let features: Vec<String> = building
             .missing(&task.id, &spec)
             .map(|feature| feature.name.clone())
@@ -707,7 +722,7 @@ impl Merging {
         reads: &Reads<'_>,
         member: &str,
         gone: &BTreeSet<String>,
-        tasks: &Listing,
+        tasks: &[Arc<Task>],
         carry: &mut C,
     ) -> Merging {
         let mut merging = Merging::default();
@@ -715,7 +730,7 @@ impl Merging {
             return merging;
         };
         let mut at_merge = Vec::new();
-        for task in tasks.iter().filter(|task| task.open()) {
+        for task in tasks.iter().map(|task| &**task).filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
             for pr in task.unsettled() {
@@ -724,7 +739,7 @@ impl Merging {
                 }
                 let Ok(Some(turn)) = turns.turn(pr) else { continue };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(pr, turn.sha.as_ref(), tasks.iter())
+                    && let Ok(said) = turns.said(pr, turn.sha.as_ref(), tasks.iter().map(|task| &**task))
                 {
                     at_merge.push((pr.clone(), turn.sha, managed.then_some(said)));
                 }

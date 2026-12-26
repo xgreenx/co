@@ -280,6 +280,14 @@ impl<'r> Board<'r> {
         Board { stages, ..self }
     }
 
+    /// Runs `check` over this board as if no hold of the owner's stood.
+    pub(crate) fn without_hold<T>(&mut self, check: impl FnOnce(&Board<'r>) -> T) -> T {
+        let hold = self.hold.take();
+        let answer = check(self);
+        self.hold = hold;
+        answer
+    }
+
     /// How far `row` of `task` is; none where nobody told it.
     fn standing(&self, task: &Task, row: &Row) -> Option<&Standing> {
         let subtask = Subtask {
@@ -482,6 +490,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(board.offering(listed).told(self.stages.stages()))
     }
 
+    /// The open tasks of `open` under `write`, with the owners of their rows among `roster` and the questions and the
+    /// stages as `known` tells them.
+    pub(crate) fn board_of<'r>(
+        &self,
+        write: &Write<'_>,
+        open: Open,
+        roster: &'r Roster,
+        known: Known,
+    ) -> Result<Board<'r>, CompanyError> {
+        let listed = self.listed(write, &open);
+        let plan = |id: &str| write.plan(id);
+        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
+        Ok(board.offering(listed).told(known.stages))
+    }
+
     /// The open tasks as `write` holds them, with the owners of their rows among `roster` and the questions and the
     /// stages as `known` tells them.
     pub(crate) fn board_in<'r>(
@@ -490,11 +513,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         roster: &'r Roster,
         known: Known,
     ) -> Result<Board<'r>, CompanyError> {
-        let open = Open::of(write)?;
-        let listed = self.listed(write, &open);
-        let plan = |id: &str| write.plan(id);
-        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
-        Ok(board.offering(listed).told(known.stages))
+        self.board_of(write, Open::of(write)?, roster, known)
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
