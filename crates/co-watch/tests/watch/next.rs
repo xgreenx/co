@@ -932,7 +932,7 @@ fn a_request_that_github_did_not_tell_of_is_logged_once() {
         let known = TempDir::new().expect("a folder");
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
-            merge: desk.config.approvals.merge.clone(),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(github, Known::new(known.path()), Carry::monotonic())),
             checks: Box::new(move |prs| reading.checks(prs)),
