@@ -21,8 +21,9 @@ use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
     Routing, SECURITY_AUDITOR, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
 };
-use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow, SecondLook};
 use co_ledger::needs::Question;
+use co_ledger::stages::{self, Stages, StagesRoute};
 use co_ledger::times::Times;
 use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
@@ -69,8 +70,6 @@ use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
-use co_watch::stages::{self, Stages, StagesRoute};
-use jiff::tz::TimeZone;
 use thiserror::Error;
 
 use crate::about::About;
@@ -142,6 +141,9 @@ pub enum ForwardArgs {
         /// Why nobody else can do a part of a row of more than three points now.
         #[arg(long, requires = "row")]
         whole: Option<String>,
+        /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
+        #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole"])]
+        not: Option<String>,
     },
     /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
     /// manager may end any row, or give one up.
@@ -429,7 +431,14 @@ impl Command for ForwardArgs {
                 alone,
                 because,
                 whole,
+                not,
             } => {
+                if let Some(why) = not {
+                    let words = row.join(" ");
+                    let row = co.pass(&id, &words.split_whitespace().collect::<Vec<_>>(), &why)?;
+                    out.print(format_args!("{id} {}: left to others.\n", row.id()))?;
+                    return Ok(ExitCode::SUCCESS);
+                }
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
@@ -937,6 +946,11 @@ pub struct VerdictArgs {
     /// With --for: the subagent's name, shown in the thread entry.
     #[arg(long, default_value = "")]
     pub name: String,
+    /// What you say of each thing that your reviews missed, by the numbers that `co` printed after your last verdict:
+    /// `1=N-0001` for a note you wrote on it, `1=fault <what is broken or missing>` for the list of gripes, or
+    /// `1=once <why it was a single case>`.
+    #[arg(long = "met", value_name = "number=note|fault what|once why")]
+    pub met: Vec<MetAnswer>,
 }
 
 /// What a verdict reads on GitHub.
@@ -973,10 +987,27 @@ impl VerdictArgs {
             .ask_reviewer(github, at, self.on_behalf.as_deref())?)
     }
 
+    /// Records the verdict as [`VerdictArgs::write`] does, and prints then what the member's earlier reviews missed, which
+    /// its next verdict answers for.
+    pub fn record(
+        self,
+        place: &crate::Company<'_>,
+        store: &Store,
+        reads: VerdictReads<'_, impl GitHub>,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        self.write(place, store, reads, out)?;
+        // The verdict is recorded: a question that can't be read holds nothing up.
+        if let Ok(overlooked) = place.acting(store)?.overlooked() {
+            out.print(overlooked)?;
+        }
+        Ok(())
+    }
+
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
     /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
     /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
-    pub fn record(
+    fn write(
         self,
         place: &crate::Company<'_>,
         store: &Store,
@@ -1061,6 +1092,7 @@ impl VerdictArgs {
         if let Some(refused) = weighed.refused {
             return Err(refused);
         }
+        co.judge_reviews(&self.id, &self.met)?;
         let task = co.verdict(&Judgment {
             judged: &weighed.judged,
             ..judgment
@@ -1859,7 +1891,10 @@ impl crate::Company<'_> {
     pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Option<Carry<'g>>, Refusal> {
         Ok(match self.copy_folder() {
             Some(_) => None,
-            None => Some(Carry::new(github, Known::home(self.home()?), Carry::monotonic())),
+            None => {
+                let carry = Carry::new(github, Known::home(self.home()?), Carry::monotonic());
+                Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
+            }
         })
     }
 }
@@ -2251,10 +2286,6 @@ impl Post<'_, '_> {
                 unordered.join(", ")
             ))?;
         }
-        let today = self.place.now().to_zoned(TimeZone::UTC).date();
-        let dated = planned.dated(today);
-        self.out
-            .print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
         if file != HandFile::Plan || diff.is_empty() {
             return Ok(());
         }

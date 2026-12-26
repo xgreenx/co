@@ -4,6 +4,7 @@
 use std::fs;
 use std::time::{Duration, SystemTime};
 
+use co_cli::cmd::offer::FREE;
 use co_cli::cmd::update::duties::{Fault, OldRehearsals, Said, Worked};
 use co_core::{At, Home, WATCHER};
 use co_messages::messages::record::{MessageId, Record, Sent};
@@ -56,6 +57,9 @@ fn eleven_messages_of_the_watcher_are_a_flood() {
 
     assert_eq!(faults(others(10).chain(rows).chain(member)), []);
     assert_eq!(faults(others(11)), [Fault::Flood(11)]);
+    let said = Said::of(others(2)).to_string();
+    assert_eq!(said.lines().count(), 2);
+    assert!(said.contains(" to team-lead: News 1."), "{said}");
 }
 
 /// Break: take an id that only begins with the ask's for it.
@@ -77,6 +81,23 @@ fn a_row_is_asked_at_most_twice_whether_it_is_done() {
 
     assert_eq!(faults([ask("A"), ask("A"), ask("B"), ask("B")]), []);
     assert_eq!(faults([ask("A"), ask("A"), ask("A"), ask("B")]), [Fault::AskedAgain(1)]);
+}
+
+/// Breaks: count offers with the others; count one row's offers to several members together.
+#[test]
+fn a_free_row_is_offered_to_a_member_at_most_twice() {
+    let offer = |member: &str| {
+        let mut offer = sent(WATCHER, format!("T-0001 row Menu{FREE}developer: run it."));
+        if let Record::Sent(sent) = &mut offer {
+            sent.address = member.to_owned();
+        }
+        offer
+    };
+    let members: Vec<String> = (0..11).map(|n| format!("local_{n}")).collect();
+
+    assert_eq!(faults(members.iter().map(|member| offer(member))), []);
+    assert_eq!(faults([offer("a"), offer("a"), offer("b")]), []);
+    assert_eq!(faults([offer("a"), offer("a"), offer("a")]), [Fault::OfferedAgain(1)]);
 }
 
 /// Break: count what the daemon took before it rested.
@@ -119,6 +140,7 @@ mod sandboxed {
     use co_cli::cmd::update::duties::{Company, Fault, PROFILE, Pace, Rehearsed, TellLead};
     use co_core::{Home, Refusal};
     use co_fixtures::Program as _;
+    use co_fixtures::github::Repo as _;
     use co_fixtures::renamed::Renamed;
     use tempfile::TempDir;
 
@@ -197,7 +219,8 @@ mod sandboxed {
 
     /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
     /// told of it, which the lead hears; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-    /// whole folder; copy links; leave the hold; tell nobody; call the lead once.
+    /// whole folder; copy links; leave the hold; tell nobody; call the lead once;
+    /// name the store's author for the copy's first commit alone.
     #[test]
     fn a_rehearsal_serves_a_copy_and_tells_a_lead_what_it_found() {
         let company = Renamed::open().expect("a company");
@@ -239,5 +262,6 @@ mod sandboxed {
         assert_eq!(there, [true, false, false, false]);
         let staff = fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
         assert!(staff.contains("\"lifted\""), "{staff}");
+        assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
     }
 }

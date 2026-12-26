@@ -3,6 +3,7 @@
 mod label;
 mod one_row;
 mod owner;
+mod plain;
 mod points;
 mod stage;
 mod state;
@@ -16,13 +17,13 @@ use std::sync::LazyLock;
 
 use co_core::{Beginning as _, Cell as _, pattern};
 use indexmap::IndexMap;
-use jiff::civil::Date;
 use regex::Regex;
 
 pub use label::{Label, unmarked};
 pub use one_row::{NewCell, NewCellError, RowError};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
+pub use plain::Plain;
 pub use points::{OffScale, Points};
 pub use stage::{Lacks, Next, Requested, RowRequest, Served, Stage, Stood};
 pub use state::RowState;
@@ -54,9 +55,6 @@ static IN_TURN: LazyLock<Regex> =
     pattern!(r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
 /// Parenthesised text in an owner cell, a note beside its owners.
 static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
-/// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
-/// written short or wrong in its place, such as `due 12-24`.
-static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b");
 /// The column that lists what a row waits for, each by its name alone.
 const NEEDS: &str = "after";
 /// The column of how much work a row is.
@@ -115,6 +113,8 @@ pub struct Row {
     pub points: Option<Points>,
     /// The features it serves; empty in a table without that column.
     pub features: Vec<FeatureName>,
+    /// What it is in plain words; none in a table without those columns.
+    pub plain: Option<Plain>,
 }
 
 impl Row {
@@ -128,6 +128,16 @@ impl Row {
     /// The row's short name, the first word of its label (`A`, `C1`, `F-parser`).
     pub fn id(&self) -> &str {
         Row::id_of(self.label.split_whitespace().next().unwrap_or("—"))
+    }
+
+    /// Whether it changes a program, by the first of the marks `[build]` and `[no build]` in its label: a later one is a word
+    /// of its text. None for a row that bears neither.
+    pub fn builds(&self) -> Option<bool> {
+        let marks = [("[build]", true), ("[no build]", false)].into_iter();
+        let first = marks
+            .filter_map(|(mark, builds)| Some((self.label.find(mark)?, builds)))
+            .min();
+        first.map(|(_, builds)| builds)
     }
 
     /// The sentences of its text, as a reader takes them in.
@@ -358,28 +368,6 @@ impl Row {
         self.standing() == DONE
     }
 
-    /// Each day its text says it is due, as written, and the day it names; none for a day with no year or in no
-    /// calendar. A done row's too, since what is left of its work may wait for a day; a dropped row's none.
-    fn dues(&self) -> impl Iterator<Item = (&str, Option<Date>)> {
-        DUE.captures_iter(&self.line)
-            .filter(|_| self.standing() != DROPPED)
-            .filter_map(|found| found.get(1))
-            .map(|day| (day.as_str(), day.as_str().parse().ok()))
-    }
-
-    /// The days its text says it is due, each `due 2026-12-24` in any of its cells, unless the row is dropped.
-    pub fn due(&self) -> BTreeSet<Date> {
-        self.dues().filter_map(|(_, day)| day).collect()
-    }
-
-    /// Each day after a `due` in its text that names none, as written: `12-24`, which has no year.
-    pub fn undated(&self) -> BTreeSet<&str> {
-        self.dues()
-            .filter(|(_, day)| day.is_none())
-            .map(|(text, _)| text)
-            .collect()
-    }
-
     /// A label as one line of a list: its first [`LISTED`] characters, `…` where more were cut.
     pub fn cut(label: &str) -> String {
         label.beginning(LISTED)
@@ -545,6 +533,7 @@ impl Plan {
                     needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
                     features: get(FEATURE).map(|cell| FeatureName::listed(&cell)).unwrap_or_default(),
+                    plain: Plain::of(get),
                 });
             }
         }

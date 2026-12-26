@@ -135,7 +135,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let limits = self.build.limits()?;
         let roster = self.staff()?;
         let now = store.now();
-        let board = self.board(&roster, now)?;
+        let board = self.board(&roster)?;
         let on_offer = board.on_offer(member, (&first.task, first.row.id()), now);
         let free = board.free(member, &limits, None).into_iter();
         // A command names a row by its id, which no other open row may share.

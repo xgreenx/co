@@ -8,7 +8,6 @@ use super::fresh::Freshness;
 use super::moving::Moving;
 use super::news::News;
 use super::own_runs::OwnRuns;
-use super::passing::Passing;
 use super::pieces::Pieces;
 use super::rests::Rests;
 use super::states::States;
@@ -79,6 +78,7 @@ use co_page::seen::Seen;
 use co_page::steps::TaskSteps;
 use co_page::stumble::Stumbles;
 use co_page::switches::Switched;
+use co_page::table::WorkTable;
 use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
@@ -590,16 +590,6 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             runs: Arc::new(OwnRuns::of(home.clone())),
         };
-        let passing = Passing {
-            offers: self.daemon.offers(&self.room, &self.staff),
-            sends: WatcherSends {
-                room: self.room.clone(),
-                staff: Arc::<KeptStaff>::clone(&self.staff),
-                clock: self.clock.clone(),
-                limits: self.limits.clone(),
-            },
-            identify: identify.clone(),
-        };
         let pieces = Pieces {
             looks: self.daemon.looks(&self.room, &self.github),
             store: Arc::clone(&self.daemon.store),
@@ -728,7 +718,6 @@ impl<'d> Routes<'d> {
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),
-            Arc::new(passing),
             Arc::new(news),
         ];
         if let Some(docker) = &self.followed.docker {
@@ -792,6 +781,7 @@ impl<'d> Routes<'d> {
             standings: self.standings.clone(),
             github: self.github.clone(),
             config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
             limits: self.limits.clone(),
             room: self.room.clone(),
             built: Provenance::here().commit().map(str::to_owned),
@@ -802,6 +792,13 @@ impl<'d> Routes<'d> {
         let followed = Arc::clone(&stages).follow();
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
+        let table = WorkTable {
+            store: Arc::clone(store.reading()),
+            staff: staff.clone(),
+            questions: self.room.clone(),
+            screens: self.screens.clone(),
+            stages: stages.clone(),
+        };
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -845,6 +842,7 @@ impl<'d> Routes<'d> {
             Arc::new(approves),
             prs,
             stages,
+            Arc::new(table),
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),

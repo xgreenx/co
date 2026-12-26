@@ -477,8 +477,8 @@ fn a_row_that_names_its_taker_brings_the_small_ones_too() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a take or an offer bring a row that another member was just offered; keep it from its own; or split two
-/// rows that one member heard of together and left.
+/// Breaks: let a take or an offer bring a row that only another member was just offered; keep it from its own; or split two
+/// rows that one member heard of together.
 #[test]
 fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
     let rows = [
@@ -496,13 +496,12 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
         let rows = desk.co("dev-a").small_rows_with(member, &free[0])?;
         Ok(rows.iter().map(|row| row.id()).collect())
     };
-    co.offered(b, &desk.task, &[&free[1].row])?;
+    co.offered(&desk.task, &[(b, vec![&free[1].row])])?;
     assert_eq!([beside(a)?, beside(b)?], ["C", "BC"]);
-    co.offered(b, &desk.task, &[&free[0].row])?;
-    assert_eq!(beside(a)?, "BC", "both were the other's, and it left them");
-    co.offered(a, &desk.task, &[&free[0].row])?;
+    co.offered(&desk.task, &[(b, vec![&free[0].row])])?;
+    assert_eq!(beside(a)?, "BC", "the other heard of both together");
     let Took { joined, .. } = co.take(desk.id(), "A")?;
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
-    assert_eq!(joined, ["C"]);
+    assert_eq!(joined, ["B", "C"]);
     Ok(())
 }

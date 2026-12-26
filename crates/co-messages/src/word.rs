@@ -62,10 +62,13 @@ pub enum Word {
         /// The line.
         text: String,
     },
-    /// Says something about a task, open or closed.
+    /// Says something about a task, open or closed, or about one row of its plan.
     About {
         /// The task.
         task: TaskId,
+        /// The row; none for the whole task.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// What it is.
         text: String,
     },
@@ -251,6 +254,14 @@ impl Word {
         }
     }
 
+    /// The row it says something about.
+    pub fn at_row(&self) -> Option<&RowName> {
+        match self {
+            Word::About { row, .. } => row.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether the owner can take it back: it changed a record alone, which held something else before.
     pub fn undoable(&self) -> bool {
         match self {
@@ -292,7 +303,12 @@ impl Word {
             Word::AskBack { text, .. } => format!("“{about}”, asks back: {}", written(text)),
             Word::Task { text } => format!("A new task: {}", written(text)),
             Word::Line { to, text } => format!("To {}: {}", called(to.as_str()), written(text)),
-            Word::About { task, text } => format!("About {task}: {}", written(text)),
+            Word::About { task, row: None, text } => format!("About {task}: {}", written(text)),
+            Word::About {
+                task,
+                row: Some(row),
+                text,
+            } => format!("About {task}/{row}: {}", written(text)),
             Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
             Word::Staff { role, more: false } => format!("Remove one {:#}.", called(role.as_str())),
             Word::Assign { member, task } => format!("Move {} to {task}.", called(member.as_str())),

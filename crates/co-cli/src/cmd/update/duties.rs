@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom, Write as _};
+use std::iter;
 use std::os::unix::fs::{DirBuilderExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command as Process};
@@ -23,12 +24,13 @@ use co_store::roster::{self, Change, Roster};
 use co_store::store::ReadStore;
 use co_watch::duty::{Duty, Records, Tell};
 use co_watch::lastmerge::ASKS_OF_A_ROW;
-use jiff::Timestamp;
+use jiff::{Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 
 use super::fetch::Version;
 use super::trial::{CALL, Running, TOOLS, Told as _};
 use super::{ANSWER, BUILT, CompanyDaemon};
+use crate::cmd::offer::FREE;
 use crate::cmd::settings::Setting;
 use crate::unwound::Unwound;
 
@@ -111,6 +113,8 @@ pub enum Fault {
     ToldAgain(usize),
     /// This many rows were asked more than twice whether they are done.
     AskedAgain(usize),
+    /// This many rows were offered to one member more than twice.
+    OfferedAgain(usize),
     /// The daemon at rest took this much of a core, in percent.
     Restless(u32),
     /// The watch over the runs left no record.
@@ -131,6 +135,7 @@ impl fmt::Display for Fault {
                 f,
                 "the owners of {rows} rows were asked more than twice whether they are done"
             ),
+            Fault::OfferedAgain(offers) => write!(f, "{offers} rows were offered to one member more than twice"),
             Fault::Restless(percent) => write!(
                 f,
                 "the daemon at rest took {percent} % of a core, and {AT_REST} % is the most"
@@ -150,6 +155,8 @@ pub struct Rehearsed {
     pub commit: Sha,
     /// What was wrong.
     pub faults: Vec<Fault>,
+    /// Whether a day began meanwhile: what the watcher says by the day is then among its messages.
+    pub midnight: bool,
 }
 
 impl fmt::Display for Rehearsed {
@@ -162,6 +169,12 @@ impl fmt::Display for Rehearsed {
         )?;
         for fault in &self.faults {
             write!(f, "\n- {fault}")?;
+        }
+        if self.midnight {
+            write!(
+                f,
+                "\n\nA day began meanwhile, so what comes by the day is among the messages."
+            )?;
         }
         write!(f, "\n\nIt was built of {commit}.")
     }
@@ -210,19 +223,22 @@ impl Company<'_> {
         lead: &dyn TellLead,
     ) -> Result<String, Refusal> {
         let folder = self.home.path().join(FOLDER).join(process::id().to_string());
+        let today = || Zoned::now().date();
+        let began = today();
         let found = Copy::lay(self, program, &folder).and_then(|copy| copy.faults(self.pace));
         let (faults, why) = match found {
-            Ok(faults) if faults.is_empty() => {
+            Ok((faults, _)) if faults.is_empty() => {
                 fs::remove_dir_all(&folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
                 return Ok(format!("co {version} passed the rehearsal of its duties\n"));
             }
-            Ok(faults) => (faults, String::new()),
+            Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
             Err(why) => (vec![Fault::Stopped], format!("{why}\n")),
         };
         let rehearsed = Rehearsed {
             version,
             commit,
             faults,
+            midnight: today() != began,
         };
         let told = match self.told(&rehearsed, lead) {
             Ok(()) => String::new(),
@@ -382,22 +398,18 @@ impl Copy {
 
     fn git(&self, folder: &Path, args: &[&str]) -> Result<(), Refusal> {
         let git = self.git.display().to_string();
-        let known = [
-            &git,
-            "-c",
-            "user.name=rehearsal",
-            "-c",
-            "user.email=rehearsal@localhost",
-        ];
-        let argv = known.iter().chain(args).map(|arg| (*arg).to_owned());
+        let argv = iter::once(git).chain(args.iter().map(|&arg| arg.to_owned()));
         let git = Command::new(argv, CALL).cwd(folder).env(self.env());
         System::default().run(&git).and_then(Done::checked)?;
         Ok(())
     }
 
-    /// Makes `folder` a repository on `branch` whose one commit holds `what` of it.
+    /// Makes `folder` a repository on `branch` whose one commit holds `what` of it. It names an author, for the daemon
+    /// commits to the store too: an offer it can't record goes out again and again.
     fn commits(&self, folder: &Path, branch: &str, what: &str) -> Result<(), Refusal> {
         self.git(folder, &["init", "--quiet", "--initial-branch", branch])?;
+        self.git(folder, &["config", "user.name", "rehearsal"])?;
+        self.git(folder, &["config", "user.email", "rehearsal@localhost"])?;
         self.git(folder, &["add", "--all", "--", what])?;
         self.git(folder, &["commit", "--quiet", "--message", "copy"])
     }
@@ -421,8 +433,9 @@ impl Copy {
             .collect()
     }
 
-    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end.
-    fn faults(&self, pace: Pace) -> Result<Vec<Fault>, Refusal> {
+    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
+    /// what it said.
+    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Refusal> {
         let log = self.state().join(MESSAGES).join(LOG);
         let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
         // A company that sent no message yet has no log; the daemon starts one.
@@ -449,7 +462,8 @@ impl Copy {
         let rested = Worked::of(&daemon)?;
         daemon.runs(pace.tells)?;
         drop(daemon);
-        let mut faults = Said::since(&log, before).map_err(unread)?.faults(asked);
+        let said = Said::since(&log, before).map_err(unread)?;
+        let mut faults = said.faults(asked);
         faults.extend(rested.since(began).restless(pace.rests));
         // A company that watches no runs has no such record.
         let watched = self.checkout().join(BUILT).join(Setting::Runs.file()).exists();
@@ -457,7 +471,7 @@ impl Copy {
         if watched && !records.folder.join("runs.json").exists() {
             faults.push(Fault::NoRuns);
         }
-        Ok(faults)
+        Ok((faults, said))
     }
 
     /// The ask of the first team lead to the first developer, once the daemon has read the messages.
@@ -581,10 +595,12 @@ impl Said {
     }
 
     /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks each row whose requests are
-    /// all merged once more whether it is done; those questions come once, so they count apart.
+    /// all merged once more whether it is done, and each free row goes to members until one takes it: both grow with the
+    /// plans, so they count apart.
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
         let asked = asked.to_string();
         let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut offers: BTreeMap<(&str, &str), usize> = BTreeMap::new();
         let (mut told, mut others) = (0, 0);
         for sent in &self.0 {
             if sent.names(&asked) {
@@ -595,20 +611,34 @@ impl Said {
                 .and_then(|rest| rest.split_once(" is merged"))
             {
                 *rows.entry(row).or_default() += 1;
+            } else if let Some((row, _)) = sent.text.split_once(FREE) {
+                *offers.entry((row, &sent.address)).or_default() += 1;
             } else {
                 others += 1;
             }
         }
         let again = rows.values().filter(|times| **times > TWICE).count();
+        let offered = offers.values().filter(|times| **times > TWICE).count();
         [
             (others > MOST).then_some(Fault::Flood(others)),
             (told == 0).then_some(Fault::Untold),
             (told > TWICE).then_some(Fault::ToldAgain(told)),
             (again > 0).then_some(Fault::AskedAgain(again)),
+            (offered > 0).then_some(Fault::OfferedAgain(offered)),
         ]
         .into_iter()
         .flatten()
         .collect()
+    }
+}
+
+impl fmt::Display for Said {
+    /// Each message by its time, whom it went to and its first line.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|sent| {
+            let first = sent.text.lines().next().unwrap_or_default();
+            writeln!(f, "- {} to {}: {first}", sent.at, sent.address)
+        })
     }
 }
 

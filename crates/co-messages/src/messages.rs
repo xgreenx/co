@@ -52,9 +52,25 @@ pub fn held_but(except: &Except) -> String {
     )
 }
 
-/// Whether `text` is the watcher's word of a hold, of either kind.
+/// How the watcher's word of rows that go on beside the others begins, and how it ends.
+static LET_GO: LazyLock<String> = LazyLock::new(|| format!("{OWNER} lets go on too: "));
+const ALL_ELSE: &str = ". What was stopped beside stays stopped until the lift.";
+
+/// The watcher's word when the owner lets `rows` go on beside what a hold told before excepts.
+pub fn let_go(rows: &Except) -> String {
+    let named: Vec<&str> = rows.names().collect();
+    format!("{}{}{ALL_ELSE}", *LET_GO, named.join(", "))
+}
+
+/// The rows that the watcher's word `text` lets go on; none for any other text.
+pub fn lets_go(text: &str) -> Option<Except> {
+    let named = text.strip_prefix(LET_GO.as_str())?.strip_suffix(ALL_ELSE)?;
+    Some(named.split(", ").map(str::to_owned).collect())
+}
+
+/// Whether `text` is the watcher's word of a hold: of either kind, or of rows that go on under it.
 pub fn tells_hold(text: &str) -> bool {
-    text == *HELD || text.starts_with(HELD_BUT.as_str())
+    text == *HELD || text.starts_with(HELD_BUT.as_str()) || lets_go(text).is_some()
 }
 
 /// How long the same text to the same address, unanswered, is the earlier message rather than a new one.

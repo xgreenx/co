@@ -318,7 +318,12 @@ impl Said {
     /// The newest part of the talk of `task`.
     pub(crate) fn of(&self, task: &str) -> Talk {
         let task = Some(task.parse().expect("a task"));
-        self.talk(Ask { task, before: None }).expect("a talk")
+        self.talk(Ask {
+            task,
+            row: None,
+            before: None,
+        })
+        .expect("a talk")
     }
 
     /// The newest part of the general talk.
@@ -562,6 +567,46 @@ fn a_saying_that_names_a_held_task_or_a_person_is_counted_alone() {
     assert_eq!((texts(&talk), talk.hidden), (vec!["Go on."], 4));
 }
 
+/// Breaks: answer the whole talk, or the comments without what came back; leave the row off a comment, and the whole talk
+/// does not say where it stands; or answer a row of no task with the general talk.
+#[test]
+fn the_talk_at_a_row_is_its_comments_and_their_answers() {
+    let said = Said::open();
+    let comment = |n, row: Option<&str>, text: &str| {
+        said.say(
+            n,
+            Word::About {
+                task: task("T-0001"),
+                row: row.map(|row| row.parse().expect("a row")),
+                text: text.to_owned(),
+            },
+        )
+    };
+    comment(1, None, "how far is it?");
+    let oven = comment(2, Some("Oven"), "is it off?");
+    comment(3, Some("Door"), "is it shut?");
+    said.answer(oven, "M-0002".parse().expect("an id"), "It is.");
+    let at_oven = |task| Ask {
+        task,
+        row: Some("Oven".parse().expect("a row")),
+        before: None,
+    };
+    let talk = said.talk(at_oven(Some(task("T-0001")))).expect("a talk");
+    let [came, asked] = &talk.entries[..] else {
+        panic!("a comment and its answer: {talk:?}")
+    };
+    assert!(matches!(&came.what, What::Answer { to, .. } if *to == oven), "{came:?}");
+    let What::Word { id, row, .. } = &asked.what else {
+        panic!("a comment: {asked:?}")
+    };
+    assert_eq!(
+        (*id, row.as_ref().map(ToString::to_string)),
+        (oven, Some("Oven".to_owned()))
+    );
+    assert_eq!(said.of("T-0001").entries.len(), 4);
+    said.talk(at_oven(None)).expect_err("a row of no task");
+}
+
 /// Break: say that the page may not show the task, or ask nothing about it.
 #[test]
 fn a_held_task_is_refused_like_none() {
@@ -569,6 +614,7 @@ fn a_held_task_is_refused_like_none() {
     let refused = |id: &str| {
         let ask = Ask {
             task: Some(task(id)),
+            row: None,
             before: None,
         };
         said.talk(ask)
@@ -594,6 +640,7 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
     let place = first.next.expect("a next part").to_string();
     let rest = said.talk(Ask {
         task: Some(task("T-0001")),
+        row: None,
         before: Some(place.parse().expect("a place")),
     });
     let rest = rest.expect("a talk");
@@ -819,6 +866,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     said.say(5, blue);
     let about = Word::About {
         task: task("T-0001"),
+        row: None,
         text: "Is it dry?".into(),
     };
     said.say(6, about);
