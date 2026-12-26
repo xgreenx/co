@@ -600,7 +600,8 @@ impl QuestionSets {
                 return Err(QuestionsError::When(set.name.clone()));
             }
             let held = |scope: &&ScopeName| {
-                **scope == *DESIGNED || scopes.is_some_and(|scopes| scopes.holds(scope))
+                scope.to_string() == DESIGNED
+                    || scopes.is_some_and(|scopes| scopes.holds(scope))
             };
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
                 return Err(QuestionsError::NoScope {

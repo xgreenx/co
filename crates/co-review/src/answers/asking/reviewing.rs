@@ -530,14 +530,10 @@ impl Company<'_, Store> {
                 .scopes
                 .unwrap_or_default(),
         };
-        let behind = reviewer.task.designs_behind(pr).into_iter();
-        scopes.extend(behind.map(|design| {
-            Behind {
-                task: task_id,
-                design,
-            }
-            .scope()
-        }));
+        for design in reviewer.task.designs_behind(pr) {
+            let task = task_id;
+            scopes.push(Behind { task, design }.scope()?);
+        }
         Ok(Some(Asker {
             task: reviewer.task,
             role: reviewer.role,

@@ -1,9 +1,6 @@
 //! `co pr design`: a row's design, a draft request that calls the roles named for it before anybody writes code.
 
-use std::{
-    fmt,
-    sync::LazyLock,
-};
+use std::fmt;
 
 use co_core::{
     ARCHITECT,
@@ -17,7 +14,6 @@ use co_core::{
     Refusal,
     Repo,
     RowsDesigned,
-    ScopeName,
     ScopePlaces,
     TEAM_LEAD,
     TaskId,
@@ -38,8 +34,7 @@ pub mod rows;
 
 /// The scope of a change to a row that came from a merged design, for a question to its reviewers: no line of the change
 /// puts it there, so `scopes.toml` does not hold it.
-pub(crate) static DESIGNED: LazyLock<ScopeName> =
-    LazyLock::new(|| "designed".parse().expect("it is a scope's name"));
+pub(crate) const DESIGNED: &str = "designed";
 
 /// How many roles write a design at most.
 const MOST: usize = 5;
@@ -119,14 +114,14 @@ pub struct Behind<'a> {
 
 impl Behind<'_> {
     /// It as what puts a change in [`DESIGNED`].
-    pub(crate) fn scope(&self) -> InScope {
-        InScope {
-            scope: DESIGNED.clone(),
+    pub(crate) fn scope(&self) -> Result<InScope, Refusal> {
+        Ok(InScope {
+            scope: DESIGNED.parse().map_err(Refusal::of)?,
             file: self.to_string(),
             line: None,
             lines: 1,
             texts: None,
-        }
+        })
     }
 }
 
