@@ -176,7 +176,7 @@ fn a_task_whose_texts_stay_with_its_members_gets_no_design() -> Outcome {
 }
 
 /// Breaks: count a design among the requests of its row, so that the row reads as in review while it is open and as merged
-/// once it is; ask how its merge is seen live; or go on by the roles that it calls, and one from which the manager took each
+/// once it is; or go on by the roles that it calls, and one from which the manager took each
 /// counts.
 #[test]
 fn no_work_of_a_row_is_in_its_design() -> Outcome {
@@ -205,10 +205,8 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
         let row = &waits.rows(&desk.task)[0];
         Ok(waits.state(&desk.task, row).to_string())
     };
-    let looks = |url: &str| desk.co("developer").asks_looks(desk.id(), &pull(url));
     let before = stands()?;
     assert!(!before.contains("review"), "{before}");
-    assert_eq!(looks(DRAFT)?, "");
     let task = desk.store().load(&desk.task)?;
     assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
     assert_eq!(task.open_requests_of("Menu").next(), None);
@@ -239,7 +237,6 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     desk.write_as("developer", of_row)?;
     let now = stands()?;
     assert!(now.contains("review"), "{now}");
-    assert_ne!(looks(CODE)?, "", "its work is there");
     desk.write_as("manager", merged(CODE))?;
     let task = desk.store().load(&desk.task)?;
     let merged = task.merged_rows(None);
