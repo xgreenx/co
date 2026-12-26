@@ -375,7 +375,10 @@ impl RealGh<'_> {
             match answered {
                 Ok(Answered::Shown(shown)) => return ByDaemon::Shown(shown),
                 Ok(Answered::Spent(why)) => return ByDaemon::Not(why),
-                // It waits here, as each wait in the daemon would hold a connection that others need.
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a wait for the daemon's word would hold a connection that others need"
+                )]
                 Ok(Answered::Full) => thread::sleep(PLACE),
                 Err(why) if shim.env.login_closed() => return ByDaemon::Not(why),
                 Err(why) => {
