@@ -58,14 +58,9 @@ const LINES: &[Line] = &[
             LOG,
             STAMP,
             Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
                 what: What::Asked,
-                each: 2,
-                why: "the parents of each head and the base of each request",
+                each: 1,
+                why: "the ends of each request, all in one call",
             },
         ],
         again: &[],
@@ -80,14 +75,9 @@ const LINES: &[Line] = &[
                 why: "breach: a turn that tells anything looks at each task's log twice",
             },
             Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
                 what: What::Asked,
-                each: 4,
-                why: "the merge state, the checks and the base of each request, and the parents of its head",
+                each: 3,
+                why: "the merge state, the checks and the ends of each request, each kind in one call",
             },
         ],
         again: &[],
@@ -145,14 +135,9 @@ const LINES: &[Line] = &[
             LOG,
             STAMP,
             Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
                 what: What::Asked,
-                each: 3,
-                why: "the head, its parents and the base of each approved request",
+                each: 2,
+                why: "the head and the ends of each approved request, each kind in one call",
             },
         ],
         again: &[
@@ -186,14 +171,9 @@ const LINES: &[Line] = &[
             LOG,
             STAMP,
             Grows {
-                what: What::Calls,
-                each: 3,
-                why: "breach: the base, the parents of the head and the files of each request are asked for by a call each",
-            },
-            Grows {
                 what: What::Asked,
-                each: 4,
-                why: "the head, its parents, the base and the files of each request",
+                each: 3,
+                why: "the head, the ends and the files of each request, each kind in one call",
             },
         ],
         again: &[],
