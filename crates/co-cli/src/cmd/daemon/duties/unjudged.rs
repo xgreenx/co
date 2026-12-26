@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Unjudged`].
-    pub fn unjudged(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn unjudged(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         let unjudged = Unjudged {
             store: Arc::clone(daemon.store.reading()),

@@ -6,8 +6,8 @@ use std::fs;
 
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
-    Assigned, Build, Config, Decision, GateName, Paused, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded,
-    Scope, TaskId, Verdict, WATCHER,
+    Assigned, Build, Config, Decision, GateName, Paused, PrLinked, PrRow, PrSettled, PrState, PullRequestRef,
+    ReposAdded, Scope, TaskId, Verdict, WATCHER,
 };
 use co_fixtures::github::opened;
 use co_fixtures::pr;
@@ -882,5 +882,60 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     assert!(why.is_err_and(|why| why.to_string().ends_with("of B, C")));
     let both = ["B".to_owned(), "C".to_owned()];
     assert_eq!(desk.co("team-lead").rows_to_join(&into, &both)?, both);
+    Ok(())
+}
+
+/// Breaks: ask for an open row; take a request that is not merged; write the rows or the repair twice; drop the row that
+/// the request had.
+#[test]
+fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
+    let desk = Desk::open()?;
+    let task: TaskId = desk.task.parse()?;
+    let plan = "| row | owner | files | state |\n|---|---|---|---|\n| A. work | dev-7 | a.rs | done |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    let link = PrLinked {
+        url: pull(OTHER),
+        author: String::new(),
+    };
+    desk.write_as("peer", link)?;
+    let mended = || desk.co("developer").mended(&task, &pull(OTHER));
+    assert!(mended().refused().contains("is not merged"));
+    let settled = PrSettled {
+        url: pull(OTHER),
+        state: PrState::Merged,
+    };
+    desk.write_as("manager", settled)?;
+    assert!(mended().refused().contains("is for no row"));
+    let named = PrRow {
+        url: pull(OTHER),
+        row: "A".into(),
+        beside: Vec::new(),
+    };
+    desk.write_as("peer", named)?;
+    let merged = mended()?;
+    assert_eq!(
+        (merged.rows.as_slice(), merged.author.as_str()),
+        (["A".to_owned()].as_slice(), "local_peer")
+    );
+    assert!(
+        desk.co("peer")
+            .mends(&task, &pull(URL), &merged)
+            .refused()
+            .contains("links no"),
+        "another member linked it"
+    );
+
+    let own = PrRow {
+        url: pull(URL),
+        row: "B".into(),
+        beside: Vec::new(),
+    };
+    desk.write_as("developer", own)?;
+    desk.co("developer").mends(&task, &pull(URL), &merged)?;
+    let after = desk.store().load(&desk.task)?;
+    assert_eq!(after.rows_of(&pull(URL)), ["B", "A"]);
+    assert_eq!(after.mends.get(&pull(URL)), Some(&pull(OTHER)));
+    desk.co("developer").mends(&task, &pull(URL), &merged)?;
+    assert_eq!(desk.store().load(&desk.task)?.events.len(), after.events.len());
     Ok(())
 }

@@ -7,7 +7,7 @@ use crate::cmd::update::duties::OldRehearsals;
 
 impl Starting<'_> {
     /// Starts [`OldRehearsals`], for the company's daemon on macOS alone, where rehearsals run.
-    pub fn old_rehearsals(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn old_rehearsals(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         if cfg!(target_os = "macos") && daemon.serves == Serves::Company {
             self.start(OldRehearsals::of(&daemon.home))?;

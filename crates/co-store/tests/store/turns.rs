@@ -1315,7 +1315,7 @@ fn ballots_fail_while_github_does_not_tell_whether_an_earlier_verdict_counts() {
     case.by("security-auditor", earlier);
     case.review("developer", HEAD, Decision::Approve);
     let github = FakeGitHub {
-        failing: [Batch::Bases].into(),
+        failing: [Batch::Tips].into(),
         ..FakeGitHub::new()
     };
     let suite = Suite::open().expect("a folder");

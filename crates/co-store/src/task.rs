@@ -306,6 +306,8 @@ pub struct Task {
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// The merged PR that each linked PR mends.
+    pub mends: IndexMap<PullRequestRef, PullRequestRef>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -521,6 +523,9 @@ impl Task {
                         rows.retain(|row| *row != left.row);
                     }
                 }
+            }
+            Body::PrMends(mend) => {
+                self.mends.insert(mend.url.clone(), mend.mends.clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
@@ -768,7 +773,8 @@ impl Task {
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with
-    /// those and when the merge was recorded; `coming` is a merge that no line records yet.
+    /// those and when the merge was recorded; `coming` is a merge that no line records yet. An open repair keeps a row from
+    /// them only where the member that linked the merged request linked it too.
     pub fn merged_rows(&self, coming: Option<(&PullRequestRef, At)>) -> BTreeMap<&str, Vec<(&PullRequestRef, At)>> {
         let mut merged: BTreeMap<&str, Vec<(&PullRequestRef, At)>> = BTreeMap::new();
         let mut open = BTreeSet::new();
@@ -785,6 +791,7 @@ impl Task {
                     merged.entry(row).or_default().push((pr, at));
                 }
                 Some(_) => {}
+                None if self.mended_by_another(pr, row) => {}
                 None => {
                     open.insert(row);
                 }
@@ -792,6 +799,13 @@ impl Task {
         }
         merged.retain(|row, _| !open.contains(row));
         merged
+    }
+
+    /// Whether `pr` repairs a merged request for `row` that another member linked: that one's work on the row is over.
+    fn mended_by_another(&self, pr: &PullRequestRef, row: &str) -> bool {
+        self.mends.get(pr).is_some_and(|merged| {
+            self.prs.get(merged) != self.prs.get(pr) && self.rows_of(merged).iter().any(|one| one == row)
+        })
     }
 
     /// Each PR of it that neither merged nor closed, and the member who linked it.

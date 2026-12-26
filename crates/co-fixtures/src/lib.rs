@@ -9,6 +9,8 @@ mod any_system;
 #[cfg(feature = "test-helpers")]
 pub mod clock;
 #[cfg(feature = "test-helpers")]
+pub mod cost;
+#[cfg(feature = "test-helpers")]
 pub mod crowded;
 #[cfg(feature = "test-helpers")]
 pub mod daemon;

@@ -529,8 +529,8 @@ impl<'a> Carry<'a> {
         self.held = held;
     }
 
-    /// Names `prs` as the ones the caller goes on to ask about: the first of them whose base is needed reads
-    /// the bases of all in one query, and none is read before one is needed.
+    /// Names `prs` as the ones the caller goes on to ask about: the first of them whose base or whose
+    /// head's parents are needed reads those of all in one query, and none is read before one is needed.
     pub fn expect(&mut self, prs: &[&PullRequestRef]) {
         self.expected = prs.iter().copied().cloned().collect();
     }
@@ -541,9 +541,7 @@ impl<'a> Carry<'a> {
     pub fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
         let asked = (self.clock)().saturating_sub(age);
         self.alone(pr, |carry| {
-            if carry.known.parents(&pr.repo, &tips.head).is_none() {
-                carry.known.keep_parents(&pr.repo, &tips.head, &tips.parents);
-            }
+            carry.keep_parents(&pr.repo, tips);
             let now = (carry.clock)();
             let mut bases = carry.read.bases.enter();
             let kept = bases.get(pr);
@@ -784,6 +782,11 @@ impl<'a> Carry<'a> {
     /// The head `merge` carries on `pr`, or None.
     fn carried(&mut self, pr: &PullRequestRef, merge: &Sha) -> Result<Option<Sha>> {
         let repo = &pr.repo;
+        if self.known.parents(repo, merge).is_none() && self.expected.contains(pr) {
+            // One question for all of the expected PRs keeps the parents of their heads too. What it does not tell is asked
+            // for below, and a failure stands for whoever needs the base.
+            drop(self.base(pr));
+        }
         let parents = self.parents(repo, merge)?;
         let [head, merged] = parents.as_slice() else {
             return Ok(None);
@@ -991,6 +994,13 @@ impl<'a> Carry<'a> {
         Ok(below)
     }
 
+    /// Keeps the parents that `tips` names of its head, where none are kept.
+    fn keep_parents(&self, repo: &Repo, tips: &Tips) {
+        if self.known.parents(repo, &tips.head).is_none() {
+            self.known.keep_parents(repo, &tips.head, &tips.parents);
+        }
+    }
+
     /// The parents of `sha`, kept for every process once read.
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
         if let Some(parents) = self.known.parents(repo, sha) {
@@ -1021,8 +1031,8 @@ impl<'a> Carry<'a> {
 
     /// The PR's [`Base`], read once per `FRESH` unless held, or [`STANDS`] where events come, so every comparison of a
     /// pass uses one tip.
-    /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
-    /// so a pass asks a GitHub that refuses once and not for each PR.
+    /// The read takes the bases of the expected PRs along and keeps the parents of every head. One that fails or leaves a
+    /// PR out is kept as an answer is, so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
         let read = self.read.clone();
         let mut bases = read.bases.enter();
@@ -1036,11 +1046,14 @@ impl<'a> Carry<'a> {
             .filter(|pr| self.known_base(&bases, pr, now).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let answer = self.github.bases(&asked).map_err(Arc::new);
+        let answer = self.github.tips(&asked).map_err(Arc::new);
+        for (pr, tips) in answer.iter().flatten() {
+            self.keep_parents(&pr.repo, tips);
+        }
         let at = (self.clock)();
         let told = |pr: &PullRequestRef| match &answer {
             // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-            Ok(named) => named.get(pr).cloned().ok_or_else(|| {
+            Ok(named) => named.get(pr).map(|tips| tips.base.clone()).ok_or_else(|| {
                 Arc::new(GitHubError::Failed {
                     command: "gh api graphql".to_owned(),
                     stderr: format!("GitHub names no base of {pr}"),

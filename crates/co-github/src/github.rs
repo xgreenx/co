@@ -40,8 +40,8 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::commit::Commit;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull,
-    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull, Opened,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, Tips,
 };
 use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
@@ -73,8 +73,12 @@ pub trait GitHub: Sync {
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>>;
     /// Each PR's state.
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
-    /// The base branch of each PR, with the commit GitHub compares it with.
-    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
+    /// The base branch of each PR with the commit GitHub compares it with, and its head with that commit's parents; a PR
+    /// with no commit is left out.
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<ByPr<Tips>>;
+    /// Every path each PR changes, with the old path of each rename; none of a PR whose files take a question of their
+    /// own ([`GitHub::whole_files`]): it renames one, or changes more than one answer lists.
+    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>>;
     /// `pr` as one answer shows it; none where GitHub does not show it, or it has no commit.
     fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>>;
     /// How each PR merged or closed.

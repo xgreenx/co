@@ -46,11 +46,20 @@ impl Git {
         Ok(self.run(clone, args, input)?.checked()?.stdout)
     }
 
-    /// The setting `key` of the user's own; none where they have none.
-    pub(crate) fn global(&self, key: &str) -> Result<Option<String>, RunError> {
-        let told = self.run(Path::new("."), &["config", "--global", "--get", key], "")?;
-        let value = String::from_utf8_lossy(&told.stdout).trim().to_owned();
-        Ok((told.succeeded() && !value.is_empty()).then_some(value))
+    /// The user's own name and address, each none where they set none.
+    pub(crate) fn user(&self) -> Result<[Option<String>; 2], RunError> {
+        let of = ["config", "--global", "--null", "--get-regexp", r"^user\.(name|email)$"];
+        let told = String::from_utf8_lossy(&self.run(Path::new("."), &of, "")?.stdout).into_owned();
+        // Of a setting made twice the last counts.
+        let last = |key: &str| {
+            let of = told
+                .split('\0')
+                .rev()
+                .find_map(|one| one.strip_prefix(key)?.strip_prefix('\n'));
+            of.map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+        Ok(["user.name", "user.email"].map(last))
     }
 
     /// Whether `clone` holds the object `sha`.

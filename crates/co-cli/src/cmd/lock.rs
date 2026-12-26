@@ -1,30 +1,102 @@
-//! `lock`: the switch of the lock of macOS that members' commands start under.
+//! `lock`: the switch of the lock of macOS that members' commands start under, and the look for what it leaves open.
 
+use std::error::Error;
+use std::fmt;
 use std::process::ExitCode;
 
 use clap::Args;
-use co_command::lock::LockFolder;
-use co_core::Refusal;
+use co_command::lock::{Gap, Lock, LockFolder};
+use co_core::{Build, Refusal};
 use co_messages::queue::QueueCheck;
 
+use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::msg::Print as _;
-use crate::{Checked, Command, Context};
+use crate::{Checked, Command, Context, NO};
 
-/// `co lock on` and `co lock off`.
+/// `co lock on`, `co lock off` and `co lock check`.
 #[derive(Debug, Args)]
 pub struct LockArgs {
-    /// Whether the lock holds from the next command on.
+    /// What to do with the lock.
     #[arg(value_enum)]
-    turn: Turn,
+    act: Act,
 }
 
-/// Which way the switch goes.
+/// What is done with the lock.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-enum Turn {
-    /// Members' commands start under it.
+enum Act {
+    /// Members' commands start under it from the next one on; what it leaves open is printed.
     On,
-    /// Every command starts without it.
+    /// Every command starts without it from the next one on.
     Off,
+    /// Goes through everything in the closed places and prints what can be read under the lock all the same.
+    Check,
+}
+
+impl LockArgs {
+    fn refused(error: &dyn Error) -> Refusal {
+        Refusal::new(format!("co lock: {error}"))
+    }
+
+    /// What the table of the main checkout closes and leaves open; nothing where it has no lock.
+    fn gaps(ctx: &Context<'_>, folder: &LockFolder) -> Result<Gaps, Refusal> {
+        let build = Build::at(ctx.company.main_checkout()?.join("build"));
+        let shell = ShellToml::of(&build).map_err(|e| LockArgs::refused(&e))?;
+        Gaps::of(ctx, shell.lock.as_ref(), folder)
+    }
+}
+
+/// What the lock leaves open, as the one who asks may read it.
+pub(crate) struct Gaps {
+    found: Vec<Gap>,
+    /// Whether the places are named, or only counted.
+    named: bool,
+}
+
+impl Gaps {
+    /// What `lock` leaves open in the home of `folder`.
+    pub(crate) fn of(ctx: &Context<'_>, lock: Option<&Lock>, folder: &LockFolder) -> Result<Gaps, Refusal> {
+        let named = ctx.company.is_lead_or_terminal()?;
+        let found = lock.map(|lock| lock.gaps(folder.home())).transpose();
+        let found = found.map_err(|error| match named {
+            true => LockArgs::refused(&error),
+            false => Refusal::new(format!("co lock: a closed place did not read: {}", error.kind())),
+        })?;
+        Ok(Gaps {
+            found: found.unwrap_or_default(),
+            named,
+        })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    /// What is printed of them, a line each.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        match (self.named, self.found.len()) {
+            (_, 0) => Vec::new(),
+            (true, _) => self.found.iter().map(ToString::to_string).collect(),
+            (false, count) => {
+                let ways = Ways { count, new: false };
+                vec![format!("{ways}: `co lock check` prints them to a team lead")]
+            }
+        }
+    }
+}
+
+/// A count of ways into closed places.
+pub(crate) struct Ways {
+    pub(crate) count: usize,
+    /// Whether nobody heard of them yet.
+    pub(crate) new: bool,
+}
+
+impl fmt::Display for Ways {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let new = if self.new { "new " } else { "" };
+        let ways = if self.count == 1 { "way" } else { "ways" };
+        write!(f, "{} {new}{ways} into closed places", self.count)
+    }
 }
 
 impl Command for LockArgs {
@@ -33,15 +105,38 @@ impl Command for LockArgs {
         QueueCheck::Read
     }
 
-    /// A command under the lock can't write the switch, so macOS refuses a member.
+    /// A command under the lock can neither write the switch nor look into a closed place, so macOS refuses a member.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let said = |e| Refusal::new(format!("co lock: {e}"));
-        let lock = LockFolder::of(ctx.company.home()?).map_err(said)?;
-        lock.switch(matches!(self.turn, Turn::On)).map_err(said)?;
-        ctx.out.print(match self.turn {
-            Turn::On => "the lock holds from the next command on\n",
-            Turn::Off => "the lock is off from the next command on\n",
-        })?;
-        Ok(ExitCode::SUCCESS)
+        let folder = LockFolder::of(ctx.company.home()?).map_err(|e| LockArgs::refused(&e))?;
+        let switch = |on| folder.switch(on).map_err(|e| LockArgs::refused(&e));
+        match self.act {
+            Act::Off => {
+                switch(false)?;
+                ctx.out.print("the lock is off from the next command on\n")?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Act::On => {
+                switch(true)?;
+                ctx.out.print("the lock holds from the next command on\n")?;
+            }
+            Act::Check if !ctx.company.is_lead_or_terminal()? => {
+                return Err(Refusal::new(
+                    "co lock check: it prints the places to a lead: ask a team lead to run it",
+                ));
+            }
+            Act::Check => {}
+        }
+        let gaps = LockArgs::gaps(ctx, &folder)?;
+        for line in gaps.lines() {
+            ctx.out.print(format_args!("{line}\n"))?;
+        }
+        Ok(match self.act {
+            Act::Check if !gaps.is_empty() => ExitCode::from(NO),
+            Act::Check => {
+                ctx.out.print("nothing in the closed places reads under the lock\n")?;
+                ExitCode::SUCCESS
+            }
+            Act::On | Act::Off => ExitCode::SUCCESS,
+        })
     }
 }
