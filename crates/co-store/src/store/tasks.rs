@@ -9,7 +9,7 @@ use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing,
 use co_github::NoCarry;
 use co_sys::Used;
 
-use super::{CURRENT, ROTATE_AT, ReadStore, Store, StoreError, UNSEEN, Write};
+use super::{CURRENT, HEADS, ROTATE_AT, ReadStore, Store, StoreError, UNSEEN, Write};
 use crate::Template;
 use crate::index::{Closed, Index};
 use crate::plan::Plan;
@@ -352,31 +352,46 @@ impl Store {
     }
 
     /// Leaves the `status.md` of each task that has an event origin's branch lacks, as the task now reads, in one commit;
-    /// none where each reads so already.
-    pub(crate) fn leave_statuses(&self, routing: &Routing) -> Result<(), StoreError> {
+    /// none where each reads so already. The newest commit that holds no event without its `status.md`: a write that lands
+    /// right after has its own left by the next call.
+    pub(crate) fn leave_statuses(&self, routing: &Routing) -> Result<String, StoreError> {
         let mut args = vec!["log", "--format=", "--name-only"];
         args.extend(UNSEEN);
-        let paths = self.run(&args, None)?;
-        let folders = paths
-            .lines()
-            .filter_map(|path| path.strip_suffix(CURRENT)?.strip_suffix('/'));
-        let tasks: BTreeSet<&str> = folders.filter(|folder| Task::is_id(folder)).collect();
-        if tasks.is_empty() {
-            return Ok(());
-        }
-        self.write(|write| {
+        let (held, left) = self.write(|write| {
+            // Read under the store's lock, so no event is in the one and not in the other.
+            let held = self.run(&["rev-parse", HEADS], None)?.trim().to_owned();
+            let paths = self.run(&args, None)?;
+            let folders = paths
+                .lines()
+                .filter_map(|path| path.strip_suffix(CURRENT)?.strip_suffix('/'));
+            let tasks: BTreeSet<&str> = folders.filter(|folder| Task::is_id(folder)).collect();
+            let mut left = false;
             for id in tasks {
                 match write.load(id) {
                     Ok(task) => {
                         let status = task.status(routing, &mut NoCarry).into_bytes();
-                        write.status.insert(id.to_owned(), status);
+                        if self.disk(&format!("{id}/{}", TaskFile::Status))?.as_ref() != Some(&status) {
+                            write.status.insert(id.to_owned(), status);
+                            left = true;
+                        }
                     }
                     Err(error) => tracing::warn!(task = id, %error, "co-store: a task's status.md stays as it was"),
                 }
             }
-            write.kinds.push("status".to_owned());
-            Ok(())
-        })
+            if left {
+                write.kinds.push("status".to_owned());
+            }
+            Ok::<_, StoreError>((held, left))
+        })?;
+        if !left {
+            return Ok(held);
+        }
+        // Nobody else writes while the lock holds, so the commit after `held` is the one with the statuses.
+        let since = self.run(
+            &["rev-list", "--reverse", "--first-parent", &format!("{held}..{HEADS}")],
+            None,
+        )?;
+        Ok(since.lines().next().map_or(held, str::to_owned))
     }
 
     /// The closed part that takes over `held`, what the task's log at `path` holds, once that passed [`ROTATE_AT`]: the

@@ -416,7 +416,8 @@ fn a_redirect_is_followed_on_the_same_machine_alone() {
     assert!(matches!(error, ConnectionError::Elsewhere), "{error}");
 }
 
-/// Two pages, the first in chunks. Break: stop after the first page.
+/// Two pages, the first in chunks, with a comma in an address. Breaks: stop after the first page; or part the links at
+/// each comma.
 #[test]
 fn a_list_is_read_through_all_its_pages() {
     let file = |name: &str| {
@@ -429,7 +430,7 @@ fn a_list_is_read_through_all_its_pages() {
         let (port, body) = (server.port, file("a"));
         let (one, two) = body.split_at(9);
         Does::Says(format!(
-            "HTTP/1.1 200 OK\r\nLink: <https://{host}:{port}/a?page=1>; rel=\"prev\", <https://{host}:{port}/b?page=2>; \
+            "HTTP/1.1 200 OK\r\nLink: <https://{host}:{port}/a?page=1>; rel=\"prev\", <https://{host}:{port}/b?labels=x,y&page=2>; \
              rel=\"next\"\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{one}\r\n{:X};a=b\r\n{two}\r\n0\r\nLast: 1\r\n\r\n",
             one.len(),
             two.len()
@@ -444,7 +445,11 @@ fn a_list_is_read_through_all_its_pages() {
         ["a", "b"]
     );
     assert!(server.asked()[0].text.contains("per_page=100"), "{:?}", server.asked());
-    assert!(server.asked()[1].text.starts_with("GET /b?page=2 HTTP/1.1\r\n"));
+    assert!(
+        server.asked()[1]
+            .text
+            .starts_with("GET /b?labels=x,y&page=2 HTTP/1.1\r\n")
+    );
     let error = gh.pr_files(&pull()).expect_err("a page elsewhere");
     assert!(
         matches!(
@@ -507,7 +512,8 @@ fn held(gh: &Gh) -> u64 {
 /// GraphQL says it with 200. Break: read the status alone; or wait a minute whatever GitHub says; or wait for ever.
 #[test]
 fn a_used_up_limit_holds_as_long_as_github_says() {
-    let limited = r#"{"errors": [{"type": "RATE_LIMITED", "message": "API rate limit already exceeded"}]}"#;
+    let limited =
+        |kind: &str| format!(r#"{{"errors": [{{"type": "{kind}", "message": "API rate limit already exceeded"}}]}}"#);
     let reset = |seconds: i64| Timestamp::now().as_second() + seconds;
     let spent = |seconds| format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}\r\n", reset(seconds));
     let cases = [
@@ -521,9 +527,11 @@ fn a_used_up_limit_holds_as_long_as_github_says() {
         ),
     ];
     for (headers, holds) in cases {
-        let gh = Server::new([says(200, &headers, limited)]).gh(&unasked());
-        let held = held(&gh);
-        assert!(holds.contains(&held), "{headers:?}: {held} s");
+        for kind in ["RATE_LIMITED", "RATE_LIMIT"] {
+            let gh = Server::new([says(200, &headers, &limited(kind))]).gh(&unasked());
+            let held = held(&gh);
+            assert!(holds.contains(&held), "{kind}, {headers:?}: {held} s");
+        }
     }
 }
 

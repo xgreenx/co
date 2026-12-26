@@ -122,7 +122,8 @@ enum Step {
 impl Failure {
     /// Whether the login's limit is used up.
     pub(crate) fn limited(&self) -> bool {
-        self.kind == "RATE_LIMITED"
+        // GitHub writes both.
+        matches!(self.kind.as_str(), "RATE_LIMITED" | "RATE_LIMIT")
     }
 
     /// Whether it is of a field inside the PR `alias` names, which GitHub did resolve. Whom a review is asked of does

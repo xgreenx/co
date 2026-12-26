@@ -254,12 +254,10 @@ impl Head {
 
     /// The next page's address.
     fn next(&self) -> Option<&str> {
-        let next = self
-            .link
-            .as_deref()?
-            .split(',')
-            .find(|link| link.contains("rel=\"next\""))?;
-        Some(next.split_once('<')?.1.split_once('>')?.0)
+        // An address may hold a comma itself: each link goes from one `<` to the next.
+        let mut links = self.link.as_deref()?.split('<').filter_map(|link| link.split_once('>'));
+        let (address, _) = links.find(|(_, about)| about.contains("rel=\"next\""))?;
+        Some(address)
     }
 }
 
@@ -464,6 +462,7 @@ impl Connections {
                 }
                 Some(next) if matches!(asks, Asks::Pages(_)) => {
                     pages += 1;
+                    redirects = 0;
                     route = leads(Some(next))?;
                     text.push('\n');
                 }

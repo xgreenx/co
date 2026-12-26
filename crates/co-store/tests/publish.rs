@@ -225,7 +225,7 @@ fn a_commit_is_pushed_once() {
 }
 
 /// A task's writes leave its `status.md` to the publisher, which commits it once before the push. Breaks: render it in each
-/// write; push before it is left; commit it again though it reads the same.
+/// write; push before it is left, or an event that landed after it was; commit it again though it reads the same.
 #[test]
 fn a_task_s_status_is_left_once_before_the_push() {
     let main = Main::open();
@@ -270,6 +270,53 @@ fn a_task_s_status_is_left_once_before_the_push() {
     publisher.run(&mut Due, &mut |_| {}).expect("the run");
     assert_eq!(commits(), "status\n");
     assert_eq!(main.origin(), main.heads());
+
+    let titled = Titled {
+        title: "Four".to_owned(),
+    };
+    let writer = Writer {
+        session: &session,
+        routing: &ROUTING,
+        carry: &mut NoCarry,
+    };
+    let written = store.append(&task.id, |_| Ok::<_, LoadError>(titled.into()), writer, None);
+    let task = written.expect("an event");
+    let held = publisher.lock().expect("the lock").expect("free");
+    assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
+    let shown = git(
+        &main.clones.dir().join("origin.git"),
+        &["show", &format!("tasks:{log}")],
+    );
+    assert_eq!(shown, task.status(&ROUTING, &mut NoCarry));
+}
+
+/// Without an App no push starts, and the statuses are left all the same. Breaks: leave none; or let the write that leaves
+/// them start the next publisher, which leaves them again, without an end.
+#[test]
+fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
+    let main = Main::open();
+    let session = session("local_m");
+    let writer = Writer {
+        session: &session,
+        routing: &ROUTING,
+        carry: &mut NoCarry,
+    };
+    let started = main.clones.dir().join("publish.log");
+    let store = main
+        .store()
+        .publishing(Spawn::new("/usr/bin/true".into(), started.clone()));
+    let created = store.write(|write| write.create("One", &["acme/r".to_owned()], writer, &Build::compiled()));
+    let task = created.expect("a task");
+    let status = store.root().join(&task.id).join("status.md");
+    assert!(!status.exists());
+    fs::remove_file(&started).expect("the write started one");
+
+    for _ in 0..2 {
+        store.leave_unpushed_statuses(&ROUTING).expect("they are left");
+        let read = fs::read_to_string(&status).expect("the status");
+        assert_eq!(read, task.status(&ROUTING, &mut NoCarry));
+        assert!(!started.exists());
+    }
 }
 
 /// Break: push to `origin` by its name, or skip the comparison, and the store's commits land where `origin` points.

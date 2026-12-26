@@ -575,8 +575,14 @@ impl Heard {
     fn publisher<'s>(&self, company: &'s Company<'_>, store: &'s Store) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
-        let login = AppLogin::of(&main, user.path()).map_err(|e| Heard::refused(&e))?;
-        let publisher = Publisher::new(store, &company.config()?.routing, login, Origin::company(company.env()));
+        let routing = &company.config()?.routing;
+        let login = AppLogin::of(&main, user.path()).inspect_err(|_| {
+            if let Err(error) = store.leave_unpushed_statuses(routing) {
+                tracing::warn!(%error, "co publish: each status.md stays as it was");
+            }
+        });
+        let login = login.map_err(|e| Heard::refused(&e))?;
+        let publisher = Publisher::new(store, routing, login, Origin::company(company.env()));
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)

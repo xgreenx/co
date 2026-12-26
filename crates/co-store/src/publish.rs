@@ -455,6 +455,17 @@ pub struct Publisher<'s> {
     told: Option<Timestamp>,
 }
 
+impl Store {
+    /// Leaves each `status.md` where no push can start, as in a company without an App. The publishers' lock is held
+    /// meanwhile, or the write would start the next publisher, and that one another; one at work leaves them itself.
+    pub fn leave_unpushed_statuses(&self, routing: &Routing) -> Result<(), PublishError> {
+        if let Some(_held) = Held::of(self)? {
+            self.leave_statuses(routing)?;
+        }
+        Ok(())
+    }
+}
+
 impl<'s> Publisher<'s> {
     /// The publisher of `store`, pushing to `origin` with `login`.
     pub fn new(store: &'s Store, routing: &'s Routing, login: AppLogin, origin: Origin) -> Publisher<'s> {
@@ -498,9 +509,6 @@ impl<'s> Publisher<'s> {
         while let Some(lock) = held {
             loop {
                 self.gather(pause)?;
-                if let Err(error) = self.store.leave_statuses(self.routing) {
-                    tracing::warn!(%error, "co-store: the tasks are published, each status.md as it was");
-                }
                 match self.turn(&lock)? {
                     Push::Clean => break,
                     Push::Pushed => {}
@@ -580,7 +588,8 @@ impl<'s> Publisher<'s> {
         Ok(String::from_utf8_lossy(&head).trim().to_owned())
     }
 
-    /// One push of the next part of what origin's branch lacks, under the publishers' lock `_held`.
+    /// One push of the next part of what origin's branch lacks, under the publishers' lock `_held`: no event goes out
+    /// before the `status.md` that tells of it.
     pub fn turn(&mut self, _held: &Held) -> Result<Push, PublishError> {
         let Some(waiting) = self.store.unpublished()? else {
             self.refused = None;
@@ -600,9 +609,18 @@ impl<'s> Publisher<'s> {
         let address = self.origin.checked(&String::from_utf8_lossy(&named))?.to_owned();
         let rewrites = self.git(&["config", "-z", "--get-regexp", REWRITES])?;
         self.origin.unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
+        let left = match self.store.leave_statuses(self.routing) {
+            Ok(left) => left,
+            // An event that went out without its `status.md` would leave it old until the task's next event.
+            Err(error) => {
+                let said = format!("no status.md is left: {error}");
+                return Ok(Push::Failed { said, waiting });
+            }
+        };
         // One commit for the push and for origin's branch after it: a write that lands meanwhile stays unpublished.
-        let next = self.next(&waiting)?;
-        let whole = next == HEADS;
+        let part = self.next(&waiting)?;
+        let whole = part == HEADS;
+        let next = if whole { left } else { part };
         let next = self
             .git(&["rev-parse", "--verify", &format!("{next}^{{commit}}")])?
             .checked()?
