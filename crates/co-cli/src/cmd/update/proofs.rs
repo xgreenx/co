@@ -118,12 +118,23 @@ impl Proofs<'_> {
                 "{head} changes {other}, which is no part of the pin"
             )));
         }
+        if !self.stands(head)? {
+            return Err(Refusal::new(format!(
+                "{head} was tried over another version than main names now"
+            )));
+        }
         if let Some(before) = self.unwatched(head)? {
             return Err(Refusal::new(format!(
                 "{before}, which serves, has not passed its look"
             )));
         }
         self.sound(&commit, head)
+    }
+
+    /// Whether origin's main still names the version over which `head`, the request of another one, was tried.
+    pub(crate) fn stands(&self, head: &Sha) -> Result<bool, Refusal> {
+        let over = self.pin(&format!("{head}^"))?.source();
+        Ok(over == self.pin(ORIGIN_MAIN)?.source())
     }
 
     /// The version that origin's main names while its look has not passed, for which `head`, the request of the next one,

@@ -4543,6 +4543,8 @@ impl Versions {
                     if self.told {
                         github.states.insert(link.to_string(), PrState::Closed);
                     }
+                } else {
+                    github.states.insert(link.to_string(), PrState::Open);
                 }
                 github.prs.insert(link.to_string(), request);
             } else {
@@ -5110,6 +5112,46 @@ fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
     assert!(live.ends_with(&format!("live: {serves}\n")), "{live}");
     versions.merges(&head).expect("the look passed");
     assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// The version after one that the company went back from holds its fault, though its request was open before. Breaks: go on
+/// with that request before an answer; let it merge as it was tried; open a second one.
+#[test]
+fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
+    let versions = Versions::watched(
+        "2s",
+        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
+    );
+    versions.go("0.3.0").expect_err("a new fault");
+    let head = || versions.origin.run(&["rev-parse", "co-0.4.0"]);
+    let before = head();
+
+    versions.go("back").expect("a request");
+    versions.go("back").expect("live");
+
+    let asks = versions.go("next").expect_err("no answer yet").to_string();
+    assert!(asks.contains("the company went back from it"), "{asks}");
+    let early = versions
+        .merges(&before)
+        .expect_err("another main")
+        .to_string();
+    assert_eq!(
+        early,
+        format!("{before} was tried over another version than main names now")
+    );
+    let anew = versions.done("0.4.0 mends it").expect("a trial");
+    assert!(anew.contains("it is tried anew"), "{anew}");
+    assert!(
+        matches!(versions.told(), Some(End::Opened(opened))
+            if opened.pr == Origin::link(2) && opened.head.as_str() == head()),
+        "{:?}",
+        versions.told()
+    );
+    assert_ne!(head(), before);
+    versions
+        .merges(&head())
+        .expect("it was tried over what main names");
+    assert_eq!(versions.requests.lock().whole().len(), 3);
 }
 
 /// A trial of the next version that fails is told by the call after the look. Break: end the look with it.

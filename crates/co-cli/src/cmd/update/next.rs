@@ -249,7 +249,7 @@ impl Way<'_> {
     /// What is begun and not over: a way back; the version that main names while it has not passed its look, for the
     /// request after it merges no sooner; an open request.
     fn under_way(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
-        let open = self.open(stands)?;
+        let open = self.begun(stands)?;
         if open == Some(To::Back)
             || stands.serves && self.proofs().looked(&stands.named)?
         {
@@ -262,9 +262,27 @@ impl Way<'_> {
         Ok(self.pinned(&stands.head)?.map(To::Version).or(open))
     }
 
-    /// Where the open request goes, a way back before another; none where none is open. That of the version which main
+    /// Where the open request goes. One from before the company went back holds the fault that it went back for: it waits
+    /// as a new version does, until somebody said what was done about it.
+    fn begun(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
+        let Some((to, head)) = self.open(stands)? else {
+            return Ok(None);
+        };
+        if to == To::Back
+            || !self.went_back(&stands.named)?
+            || self.proofs().stands(&head)?
+        {
+            return Ok(Some(to));
+        }
+        let mut known = self.known()?;
+        self.leaves(stands, &mut known)?;
+        let answered = known.left.values().all(|left| left.done.is_some());
+        Ok(answered.then_some(to))
+    }
+
+    /// Where the open request goes and its head, a way back before another; none where none is open. That of the version which main
     /// names has merged, also where GitHub still shows it as open.
-    fn open(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
+    fn open(&self, stands: &Stands) -> Result<Option<(To, Sha)>, Refusal> {
         let main = self.main();
         let named = self.pinned(&stands.head)?.map(To::Version);
         let ours = main.repository()?;
@@ -275,7 +293,9 @@ impl Way<'_> {
         ])?;
         let mut first = None;
         for line in pushed.lines() {
-            let branch = line.rsplit("refs/heads/").next().unwrap_or(line);
+            let Some((head, branch)) = line.split_once("\trefs/heads/") else {
+                continue;
+            };
             // Another branch may begin alike.
             let Some(to) = To::of_branch(branch) else {
                 continue
@@ -285,10 +305,11 @@ impl Way<'_> {
             }
             let open = self.update.github.open_pr(&ours, branch);
             if open.map_err(Refusal::of)?.is_some() {
+                let head = head.parse().map_err(Refusal::of)?;
                 if to == To::Back {
-                    return Ok(Some(to));
+                    return Ok(Some((to, head)));
                 }
-                first = Some(to);
+                first = Some((to, head));
             }
         }
         Ok(first)
@@ -361,7 +382,7 @@ impl Way<'_> {
             // It merges nothing.
             by_itself: true,
         };
-        let end = match self.open(&stands).at(Stage::Checks)? {
+        let end = match self.begun(&stands).at(Stage::Checks)? {
             // Nothing newer comes beside a way back.
             Some(To::Back) => End::Waits,
             Some(to) => self.to(to, &stands, &args, out)?,
