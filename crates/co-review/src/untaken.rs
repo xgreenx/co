@@ -27,7 +27,7 @@ pub struct Untaken {
 
 /// A free row that a member hears of.
 #[derive(Clone, Debug)]
-pub struct Offered {
+pub struct OfferedRow {
     /// The row's task.
     pub task: String,
     /// The row.
@@ -88,13 +88,13 @@ impl Company<'_> {
 
     /// Records that each member of `offers` hears of its row, all in one write, so none of them is named to it again today.
     /// A task that does not read refuses them all.
-    pub fn offered(&mut self, offers: &[Offered]) -> Result<(), CompanyError> {
+    pub fn offered(&mut self, offers: &[OfferedRow]) -> Result<(), CompanyError> {
         if offers.is_empty() {
             return Ok(());
         }
         let store = self.store;
         store.write(|write| {
-            for Offered { task, row, member } in offers {
+            for OfferedRow { task, row, member } in offers {
                 let named = PieceNamed {
                     member: member.clone(),
                     row: row.clone(),

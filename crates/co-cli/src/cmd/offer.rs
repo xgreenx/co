@@ -214,7 +214,7 @@ struct Round<'m> {
     /// What goes beside a row.
     small: SmallRows<'m>,
     /// What each member hears of in this round.
-    told: Vec<untaken::Offered>,
+    told: Vec<untaken::OfferedRow>,
 }
 
 impl Round<'_> {
@@ -297,7 +297,7 @@ impl LiveOffers {
             .collect();
         for (member, beside) in hearers.iter().zip(&beside) {
             let rows = [one.row].into_iter().chain(beside);
-            round.told.extend(rows.map(|row| untaken::Offered {
+            round.told.extend(rows.map(|row| untaken::OfferedRow {
                 task: one.task.id.clone(),
                 row: row.id().to_owned(),
                 member: member.session.clone(),

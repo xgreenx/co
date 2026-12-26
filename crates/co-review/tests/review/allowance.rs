@@ -8,7 +8,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_ledger::stages::{Stages, Standing};
 use co_review::company::Took;
-use co_review::untaken::Offered;
+use co_review::untaken::OfferedRow;
 use co_review::wanted::Wanted;
 use co_store::order::Subtask;
 use co_store::roster::Roster;
@@ -508,7 +508,7 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
             .with(member, &free[0], &[])?;
         Ok(rows.iter().map(|row| row.id()).collect())
     };
-    let told = |at: usize| Offered {
+    let told = |at: usize| OfferedRow {
         task: desk.task.clone(),
         row: free[at].row.id().to_owned(),
         member: b.session.clone(),

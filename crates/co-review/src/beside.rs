@@ -12,7 +12,7 @@ use crate::allowance::{ABOUT, InWork};
 use crate::company::CompanyError;
 use crate::free::FreeRow;
 use crate::last_row::Board;
-use crate::untaken::Offered;
+use crate::untaken::OfferedRow;
 
 /// How near the files of two rows are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -140,7 +140,7 @@ pub struct SmallRows<'c> {
 impl SmallRows<'_> {
     /// The rows that a take of `first` gives `member` with it now. `told` are offers of this moment that the store does
     /// not hold yet.
-    pub fn with(&self, member: &Member, first: &FreeRow, told: &[Offered]) -> Result<Vec<Row>, CompanyError> {
+    pub fn with(&self, member: &Member, first: &FreeRow, told: &[OfferedRow]) -> Result<Vec<Row>, CompanyError> {
         let Some((task, _)) = self.board.planned(&first.task) else {
             return Ok(Vec::new());
         };

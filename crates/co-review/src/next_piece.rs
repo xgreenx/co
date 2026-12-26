@@ -17,7 +17,7 @@ use crate::company::{Company, CompanyError};
 use crate::decided::WholeTask;
 use crate::free::FreeRow;
 use crate::last_row::Board;
-use crate::untaken::Offered;
+use crate::untaken::OfferedRow;
 
 /// So long a piece is not named to a member again.
 pub(crate) const NAMED: SignedDuration = SignedDuration::from_hours(24);
@@ -188,7 +188,7 @@ impl Board<'_> {
         member: &Member,
         first: (&str, &str),
         now: Timestamp,
-        told: &[Offered],
+        told: &[OfferedRow],
     ) -> BTreeSet<(String, String)> {
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
         let named = self.named(lately);
