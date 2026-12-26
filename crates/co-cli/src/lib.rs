@@ -14,6 +14,7 @@
 pub mod cmd {
     pub mod agent;
     pub mod awaited;
+    pub mod callers;
     pub mod claude;
     pub mod company;
     pub mod daemon;
@@ -81,10 +82,10 @@ use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
-    disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
-    limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs,
-    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
+    agent::AgentArgs, awaited::WaitCommand, callers::CallersArgs, claude::ClaudeArgs, company::CompanyArgs,
+    daemon::DaemonArgs, disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs,
+    ledger::LedgerArgs, limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs,
+    page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
     self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs,
     task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
     update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
@@ -961,6 +962,9 @@ pub enum Area {
     /// Which merge lines merge by themselves.
     #[command(subcommand)]
     SelfMerge(SelfMergeCommand),
+    /// Who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
+    #[command(subcommand)]
+    Callers(CallersArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
@@ -1010,6 +1014,7 @@ impl Command for Area {
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
             Area::SelfMerge(args) => args.queue(),
+            Area::Callers(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
@@ -1065,6 +1070,7 @@ impl Command for Area {
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
             Area::SelfMerge(args) => checked.hand(ctx, args),
+            Area::Callers(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
