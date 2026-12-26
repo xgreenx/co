@@ -194,6 +194,12 @@ impl<'s> Code<'s> {
         self.derives.get(wanted).into_iter().flatten().copied()
     }
 
+    /// Whether `symbol` is defined in what serves tests alone.
+    pub(crate) fn is_test(&self, symbol: &str) -> bool {
+        let defined = self.defined.get(symbol);
+        defined.is_some_and(|defined| self.tests.holds(defined.file, defined.line))
+    }
+
     /// The variants of the enum `symbol`, each with its name.
     pub(crate) fn variants(&self, symbol: &str) -> Vec<(&'s str, &'s str)> {
         let mut variants: Vec<_> = self

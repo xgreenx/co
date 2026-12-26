@@ -27,7 +27,7 @@ pub const COMPILER: &str = "CO_CALLERS_COMPILER";
 pub const ENDING: &str = ".calls";
 
 /// The crates of the standard library, whose own functions no list names.
-const STANDARD: [&str; 3] = ["std::", "core::", "alloc::"];
+pub(crate) const STANDARD: [&str; 3] = ["std", "core", "alloc"];
 /// Has the compiler write each function as it first lowers it, with the place of each name and names in full.
 const DUMP: [&str; 4] = [
     "-Zdump-mir=built",
@@ -175,13 +175,15 @@ impl<'t> Lowered<'t> {
         // What it holds is told once each: a type for the whole function, a call for each line.
         let mut types = BTreeMap::new();
         let mut calls = BTreeSet::new();
-        // `alloc1 (static: names::WORD, size: 16, align: 8) {`, below the code that reads it.
+        // `alloc1 (static: names::WORD, size: 16, align: 8) {` below the code that reads it, or `alloc1 (static: names::WORD)`
+        // below another static.
         let statics: BTreeMap<&str, &str> = self
             .0
             .lines()
             .filter_map(|line| {
                 let (memory, held) = line.split_once(" (static: ")?;
-                Some((memory, held.split_once(", size: ")?.0))
+                let sized = held.split_once(", size: ").map(|(held, _)| held);
+                Some((memory, sized.or_else(|| held.strip_suffix(')'))?))
             })
             .collect();
         let takes = head.split_once(name).map_or("", |(_, takes)| takes);
@@ -339,7 +341,8 @@ impl<'l> List<'l> {
 
 /// Whether the standard library holds `name`.
 fn is_standard(name: &str) -> bool {
-    STANDARD.iter().any(|library| name.starts_with(library))
+    name.split_once("::")
+        .is_some_and(|(library, _)| STANDARD.contains(&library))
 }
 
 /// `<file>:<line>` of a place `<file>:<line>:<column>: <line>:<column>`.

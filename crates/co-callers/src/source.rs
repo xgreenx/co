@@ -5,6 +5,7 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::slice;
+use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
@@ -586,6 +587,13 @@ impl<'a> Visit<'a> for Patterns<'_> {
     fn visit_pat(&mut self, pattern: &'a Pat) {
         match pattern {
             Pat::Path(path) => self.0.take(&path.path),
+            Pat::Range(range) => {
+                for end in [&range.start, &range.end].into_iter().flatten() {
+                    if let syn::Expr::Path(path) = &**end {
+                        self.0.take(&path.path);
+                    }
+                }
+            }
             // A bare name is a new one, or a constant.
             Pat::Ident(name) if name.subpat.is_none() && name.by_ref.is_none() && name.mutability.is_none() => {
                 self.0.take(&Path::from(name.ident.clone()));
@@ -593,5 +601,25 @@ impl<'a> Visit<'a> for Patterns<'_> {
             _ => {}
         }
         visit::visit_pat(self, pattern);
+    }
+
+    /// `matches!(…)` holds a pattern, and so may what stands in another macro, such as `assert!`.
+    fn visit_macro(&mut self, called: &'a syn::Macro) {
+        if called.path.is_ident("matches") {
+            let pattern = called.parse_body_with(|input: ParseStream<'_>| {
+                input.parse::<syn::Expr>()?;
+                input.parse::<Token![,]>()?;
+                let pattern = Pat::parse_multi_with_leading_vert(input)?;
+                input.parse::<TokenStream>()?;
+                Ok(pattern)
+            });
+            if let Ok(pattern) = pattern {
+                Patterns(self.0).visit_pat(&pattern);
+            }
+        } else if let Ok(held) = called.parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated) {
+            for held in &held {
+                Patterns(self.0).visit_expr(held);
+            }
+        }
     }
 }

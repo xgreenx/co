@@ -201,6 +201,62 @@ pub fn locks(lock: &std::sync::Mutex<u8>) -> u8 {
     lock.lock().shut()
 }
 
+pub const LEAST: u8 = 210;
+pub const LAST: u8 = 211;
+
+pub fn between(size: u8) -> bool {
+    assert!(!matches!(size, LEAST | 1));
+    match size {
+        ..=LAST => true,
+        _ => false,
+    }
+}
+
+pub static BOTH: [&LazyLock<u8>; 1] = [&LAZY];
+
+pub fn takes_any<T>(one: impl Into<u8>, _: T) -> u8 {
+    one.into() + 190
+}
+
+pub fn gives_one(one: impl Into<u8>) -> u8 {
+    takes_any(one, 1)
+}
+
+macro_rules! handed {
+    (pub enum $args:ident { $($command:ident($of:ty)),+ }) => {
+        #[derive(Subcommand)]
+        pub enum $args { $($command($of)),+ }
+    };
+}
+
+// Without clap it does not compile.
+#[cfg(target_os = \"none\")]
+pub mod cli {
+    #[derive(Parser)]
+    pub struct Cli {
+        area: Area,
+    }
+
+    handed! {
+        pub enum Area {
+            Wait(WaitArgs)
+        }
+    }
+
+    #[derive(Subcommand)]
+    pub enum WaitArgs {
+        Add(AddArgs),
+    }
+
+    pub struct AddArgs;
+
+    impl AddArgs {
+        pub fn run() -> u8 {
+            200
+        }
+    }
+}
+
 pub mod brew {
     pub fn brew() -> u8 {
         110
@@ -228,6 +284,8 @@ const MAIN: &str = "fn main() {
     shop::leftmost();
     shop::brew();
     shop::least(1);
+    shop::gives_one(1);
+    shop::between(1);
     shop::waits_for_it();
     shop::goes_far();
     shop::in_closures(&[]);
@@ -236,7 +294,13 @@ const MAIN: &str = "fn main() {
 }
 ";
 
-const TEST: &str = "#[test]
+const TEST: &str = "#[cfg(target_os = \"none\")]
+#[derive(Parser)]
+struct Typed {
+    wait: shop::cli::WaitArgs,
+}
+
+#[test]
 fn a_plain_one_is_told() {
     assert_eq!(shop::plain(), 80);
 }
@@ -424,10 +488,13 @@ fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {
     Ok(())
 }
 
+/// Break: look for a static's name as code alone has it, not as another static does.
 #[test]
 fn a_static_behind_a_pointer_reaches_who_reads_it() -> Outcome {
-    let found = way("shop/src/lib.rs", "LazyLock::new(|| 130)", "LazyLock::new(|| 131)")?;
-    assert_eq!(found, is("LAZY", "Command shop: waits_for_it < main"));
+    let changed = reaches("shop/src/lib.rs", "LazyLock::new(|| 130)", "LazyLock::new(|| 131)")?.changed;
+    let callers = changed.iter().flat_map(|one| &one.callers);
+    let callers: Vec<&str> = callers.map(|caller| caller.step.name.as_str()).collect();
+    assert_eq!(callers, ["waits_for_it", "BOTH"]);
     Ok(())
 }
 
@@ -450,6 +517,26 @@ fn a_call_in_a_closure_is_its_functions() -> Outcome {
 fn the_one_type_of_a_trait_is_meant_by_any_name() -> Outcome {
     let (_, found) = way("shop/src/lib.rs", "        170\n", "        171\n")?;
     assert_eq!(found, ["Command shop: locks < main"]);
+    Ok(())
+}
+
+/// Break: take what a function is generic over for its type.
+#[test]
+fn a_function_that_takes_any_type_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "one.into() + 190", "one.into() + 191")?;
+    assert_eq!(found, is("takes_any", "Command shop: gives_one < main"));
+    Ok(())
+}
+
+/// Break: name it by the parser of a test, or pass over an enum that a macro defines.
+#[test]
+fn a_command_has_all_its_words() -> Outcome {
+    let changed = reaches("shop/src/lib.rs", "            200\n", "            201\n")?.changed;
+    let entries = changed
+        .iter()
+        .flat_map(|one| &one.ways)
+        .map(|way| way.entry.name.as_str());
+    assert_eq!(entries.collect::<Vec<_>>(), ["wait add"]);
     Ok(())
 }
 
@@ -492,10 +579,17 @@ fn a_constant_reaches_who_reads_it() -> Outcome {
     for (old, new, name) in [
         ("SIZE: u8 = 40", "SIZE: u8 = 43", "SIZE"),
         ("MOST: u8 = 41", "MOST: u8 = 43", "MOST"),
+        ("LEAST: u8 = 210", "LEAST: u8 = 212", "LEAST"),
+        ("LAST: u8 = 211", "LAST: u8 = 213", "LAST"),
         ("[u8; 1] = [42]", "[u8; 1] = [43]", "TABLE"),
     ] {
         let found = way("shop/src/lib.rs", old, new)?;
-        assert_eq!(found, is(name, "Command shop: sizes < main"));
+        let reads = if matches!(name, "LEAST" | "LAST") {
+            "between"
+        } else {
+            "sizes"
+        };
+        assert_eq!(found, is(name, &format!("Command shop: {reads} < main")));
     }
     Ok(())
 }
