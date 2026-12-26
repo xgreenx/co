@@ -1236,7 +1236,7 @@ fn a_turn_s_end_names_once_a_question_to_a_manager_that_holds_nobody() {
 fn the_daemon_answers_what_a_carry_is_asked() {
     let lab = Lab::open();
     let serving = lab.serving_by_home();
-    let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let socket = Socket::at(lab.socket).unwrap_or_else(|e| panic!("{e}"));
     let asked = CarryAsk {
         pr: pull(URL),
         asked: CarryQuestion::Heads(commit_id(HEAD)),
