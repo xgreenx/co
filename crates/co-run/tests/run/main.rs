@@ -1053,17 +1053,13 @@ fn a_run_past_its_part_ends_with_all_it_started() {
     assert!(build.try_lock().is_ok(), "something it started lives on");
 }
 
-/// Breaks: count from its start, and one that goes on talking ends too; or end the command alone, and what it left behind
+/// Breaks: count from its start, or go on counting past a word, and one that goes on talking ends too; or end the command alone, and what it left behind
 /// goes on beside the next run.
 #[test]
 fn a_run_that_says_nothing_for_long_ends_with_all_it_started() {
     let machine = Machine::new();
     let silence = Path::new("5s");
-    let talks = machine.what(&[
-        "sh",
-        "-c",
-        "for word in 1 2 3 4 5 6 7 8 9 10 11 12; do echo $word; sleep 0.5; done",
-    ]);
+    let talks = machine.what(&["sh", "-c", "for word in 1 2 3 4 5 6 7; do echo $word; sleep 1; done"]);
     let talks = machine.add_with(talks, &[(SILENCE, silence)]);
     assert_eq!(machine.ended(talks), State::Ended(End::Passed));
     let never = machine.pipe("never");
