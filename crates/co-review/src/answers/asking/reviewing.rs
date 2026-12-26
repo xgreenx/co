@@ -178,7 +178,7 @@ impl Company<'_, Store> {
     }
 
     /// The calls of a change from outside the staff, for the one reviewer that judges the answers of a member; empty for
-    /// anybody else and for a member's change.
+    /// anybody else and for a member's change. Of a change whose files GitHub does not list whole, each reviewer reads that.
     fn calls_to_read<G: GitHub>(
         &self,
         texts: &HeadTexts<'_, G>,
@@ -189,11 +189,13 @@ impl Company<'_, Store> {
         if questions.calls.is_none() || !asker.task.outside.contains_key(pr) {
             return Ok(String::new());
         }
-        let files = texts.github.whole_files(pr)?.unwrap_or_default();
-        let files: Vec<String> = files.iter().map(|file| file.filename.clone()).collect();
-        let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
-        if asker.role.as_str() != judge_of(&required) {
-            return Ok(String::new());
+        // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
+        if let Some(files) = texts.github.whole_files(pr)? {
+            let files: Vec<String> = files.iter().map(|file| file.filename.clone()).collect();
+            let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
+            if asker.role.as_str() != judge_of(&required) {
+                return Ok(String::new());
+            }
         }
         let head = self.head(texts.at, &[])?;
         Ok(ToRead { head: &head, questions }.to_string())

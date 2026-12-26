@@ -8,7 +8,7 @@ use co_fixtures::Suite;
 use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
 use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
-use co_github::RollupState;
+use co_github::{PR_FILES, RollupState};
 use co_review::answers::{AskedAt, AskedTask, Callers, GivenAnswers, NoCallers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
@@ -943,7 +943,7 @@ fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
 }
 
 /// Breaks: leave the calls out for the reviewer that judges a member's answers, by `co verdict` or by `co pr diff`; put them
-/// to another reviewer; or put them where a member wrote the change.
+/// to another reviewer, or where a member wrote the change; or tell one reviewer alone of a list that GitHub cuts.
 #[test]
 fn the_calls_of_a_change_from_outside_stand_before_the_auditor() -> Outcome {
     let mut case = Case::open("held")?;
@@ -974,6 +974,15 @@ fn the_calls_of_a_change_from_outside_stand_before_the_auditor() -> Outcome {
         assert!(
             said.contains("- past: ") && !said.contains(point),
             "another reviewer: {said}"
+        );
+    }
+
+    case.push_files(&"c".repeat(40), PR_FILES);
+    for key in ["security-auditor", "peer"] {
+        let said = before(&case, key)?;
+        assert!(
+            said.starts_with("not read for the questions: the files past the end"),
+            "{said}"
         );
     }
     Ok(())
