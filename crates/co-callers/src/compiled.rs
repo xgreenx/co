@@ -5,7 +5,7 @@ use crate::lists::{COMPILER, ENDING, FOLDER, List};
 use crate::source::Target;
 use co_core::{Command, CommandRunner, Env, Refuses, RunError, Sha};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
