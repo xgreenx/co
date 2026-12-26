@@ -2,7 +2,6 @@
 //! `co verdict`, with the questions of each reviewer's role.
 
 use std::{
-    borrow::Cow,
     collections::{
         BTreeSet,
         HashMap,
