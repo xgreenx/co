@@ -56,6 +56,9 @@ const TAKES: &str = "It takes two minutes, and its answer holds up nothing.";
 const NO_PROOF: &str = "\"none\" is no proof that a shape is good: the question found the better one in about half of the cases \
                         that it was tried on.";
 
+/// What is kept of an answer that holds a credential.
+const WITHHELD: &str = "The answer held a credential, so its words are left out, and so is another main object if it named one.";
+
 /// `shape.toml`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -407,8 +410,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }))
     }
 
-    /// What a reviewer in `role` reads before the code of `pr`, an architect alone: the answer about its shape in words, where
-    /// one came, each about the code of its rows, on an earlier request too, and how to ask where a row has none. Empty for
+    /// What a reviewer in `role` reads before the code of `pr`, an architect alone: each answer about the
+    /// shape in words of its rows and about their code, on an earlier request too, and how to ask where a row has none. Empty for
     /// anybody else.
     pub(crate) fn asks_code(
         &self,
@@ -420,8 +423,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let task_id: TaskId = task.id.parse().map_err(Refusal::of)?;
         let rows = task.rows_of(pr);
-        let words = rows.iter().find_map(|row| task.shape_in_words(row));
-        let mut answers: Vec<&ShapeTold> = words.into_iter().collect();
+        let words = rows.iter().filter_map(|row| task.shape_in_words(row));
+        let mut answers: Vec<&ShapeTold> = words.collect();
         for told in rows.iter().filter_map(|row| task.shape_in_code(row)) {
             if !answers.contains(&told) {
                 answers.push(told);
@@ -448,24 +451,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 }
 
 impl Company<'_> {
-    /// `asked` without the lines of its answer that hold a credential, and without all of them where the rest holds one
-    /// still. An answer is paid for and asked for once, so it is kept without them.
+    /// `asked` without the words of its answer where they hold a credential, which may go over several lines. An answer is
+    /// paid for and asked for once, so it still counts as one.
     pub fn without_credentials(&self, asked: ShapeAsked) -> ShapeAsked {
-        let answer = asked.answer.map(|answer| {
-            if self.clean(&answer).is_ok() {
-                return answer;
-            }
-            let lines = answer.lines().map(|line| match self.clean(line) {
-                Ok(()) => line,
-                Err(_) => "(A line that held a credential is left out.)",
-            });
-            let left = lines.collect::<Vec<_>>().join("\n");
-            match self.clean(&left) {
-                Ok(()) => left,
-                Err(_) => {
-                    "The answer held a credential, so its words are left out.".to_owned()
-                }
-            }
+        let answer = asked.answer.map(|answer| match self.clean(&answer) {
+            Ok(()) => answer,
+            Err(_) => WITHHELD.to_owned(),
         });
         ShapeAsked { answer, ..asked }
     }
