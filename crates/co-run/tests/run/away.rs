@@ -266,37 +266,40 @@ impl CommandRunner for Counts {
     }
 }
 
-<<<<<<< HEAD
-/// Counts the questions to GitHub.
-#[derive(Default)]
-struct Asks(AtomicUsize);
+/// Counts the calls of git that hold a word.
+struct Calls {
+    word: &'static str,
+    seen: AtomicUsize,
+}
 
-impl CommandRunner for Asks {
-    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
-        let asks = command.argv().iter().any(|word| word == "ls-remote");
-        self.0.fetch_add(usize::from(asks), Ordering::Relaxed);
-=======
-/// Counts the lists of the clone's branches.
-#[derive(Default)]
-struct Lists(AtomicUsize);
+impl Calls {
+    fn of(word: &'static str) -> Calls {
+        Calls {
+            word,
+            seen: AtomicUsize::default(),
+        }
+    }
 
-impl CommandRunner for Lists {
+    fn seen(&self) -> usize {
+        self.seen.load(Ordering::Relaxed)
+    }
+}
+
+impl CommandRunner for Calls {
     fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
-        let lists = command.argv().iter().any(|word| word == "for-each-ref");
-        self.0.fetch_add(usize::from(lists), Ordering::Relaxed);
->>>>>>> origin/page-topics
+        let holds = command.argv().iter().any(|word| word == self.word);
+        self.seen.fetch_add(usize::from(holds), Ordering::Relaxed);
         System::default().run(command)
     }
 }
 
-<<<<<<< HEAD
 /// Break: ask GitHub again what the look has asked, or ask it for a run that no machine takes.
 #[test]
 fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     let bench = Bench::open()?;
     let what = bench.run(&TEST)?;
     let github = format!("file://{}", bench.folder().join("github").display());
-    let asked = Arc::<Asks>::default();
+    let asked = Arc::new(Calls::of("ls-remote"));
     let sends = |machine| -> Outcome<Sends<'_>> {
         Ok(Sends {
             leaves: bench.lanes.leaving().ok_or("nothing leaves")?.clone(),
@@ -315,13 +318,15 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     }))?;
     let look = there.look(&bench.clone, &repo).ok_or("no look")?;
     assert_eq!(there.goes(&what, LATER.parse()?, Some(look)), Goes::There);
-    assert_eq!(asked.0.load(Ordering::Relaxed), 1);
+    assert_eq!(asked.seen(), 1);
     assert_eq!(there.goes(&what, LATER.parse()?, None), Goes::There);
-    assert_eq!(asked.0.load(Ordering::Relaxed), 2);
+    assert_eq!(asked.seen(), 2);
 
     let nowhere = sends(Err(Stays::Here("there is no other machine".to_owned())))?;
     assert!(nowhere.look(&bench.clone, &repo).is_none());
-=======
+    Ok(())
+}
+
 /// Break: look for the branches that hold a commit where one of them ends at it.
 #[test]
 fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
@@ -329,15 +334,14 @@ fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
     bench.git(&["checkout", "-q", "-b", "work", "main"])?;
     bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
     let (last, added) = (bench.run(&TEST)?, LATER.parse::<At>()?);
-    let lists = Lists::default();
+    let lists = Calls::of("for-each-ref");
     bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
-    assert_eq!(lists.0.into_inner(), 1);
+    assert_eq!(lists.seen(), 1);
 
     bench.commit(&[("src/b.rs", "fn g() {}\n")])?;
-    let lists = Lists::default();
+    let lists = Calls::of("for-each-ref");
     bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
-    assert_eq!(lists.0.into_inner(), 2, "a commit behind the last one is looked for");
->>>>>>> origin/page-topics
+    assert_eq!(lists.seen(), 2, "a commit behind the last one is looked for");
     Ok(())
 }
 
