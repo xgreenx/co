@@ -97,13 +97,10 @@ struct Said {
 
 impl Duty for Said {
     const NAME: &'static str = StoreLink::NAME;
+    const EVERY: Duration = StoreLink::EVERY;
 
     type Told = StoreLinkTold;
     type Error = StoreError;
-
-    fn every(&self, now: Timestamp) -> Duration {
-        self.duty.every(now)
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         self.duty.follows()

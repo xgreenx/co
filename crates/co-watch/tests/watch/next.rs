@@ -1331,9 +1331,9 @@ impl Carries for Counted {
     fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
-/// A task is read anew once its log, a commit of its request's repository or the head moved, or an event may be lost;
+/// A task is read anew once its log, its request, the branch of its merge or the head moved, or an event may be lost;
 /// what was read of it before stands else. Breaks, each in turn: read each task at each look; read none again; take a
-/// check's end for a commit; never read again without an event.
+/// check's end for a commit; read all of a repository at a push or a request's event; never read again without an event.
 #[test]
 fn a_task_is_read_anew_only_once_it_moved() {
     let mut desk = Desk::open();
@@ -1353,7 +1353,26 @@ fn a_task_is_read_anew_only_once_it_moved() {
         desk.answer("manager", Some(&told)).expect("the moves")
     );
     assert!(!read(&desk, HEAD, &told, &moved(Kind::CheckSuite)).0, "checks ended");
-    assert!(read(&desk, HEAD, &told, &moved(Kind::Push)).0, "a branch moved");
+    let push = |branch: &str| GitHubEvent {
+        number: None,
+        branch: Some(branch.to_owned()),
+        ..event(Kind::Push)
+    };
+    let another = GitHubEvent {
+        number: Some(12),
+        ..event(Kind::PullRequest)
+    };
+    for (event, anew) in [
+        (push("main"), true),
+        (push("a-topic"), false),
+        (event(Kind::PullRequest), true),
+        (another, false),
+        (event(Kind::IssueComment), false),
+    ] {
+        let mut moved = MovedRepos::default();
+        moved.hear(&event);
+        assert_eq!(read(&desk, HEAD, &told, &moved).0, anew, "{event:?}");
+    }
     assert!(read(&desk, MERGED, &told, &none).0, "another head");
     desk.now += Duration::from_secs(5 * 60);
     assert!(read(&desk, HEAD, &told, &none).0, "an event may be lost");

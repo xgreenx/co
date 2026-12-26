@@ -14,11 +14,19 @@ Nothing is recorded yet. Add what is missing to the line below and run it.
               none       no: a rule, an answer, a go for one act.
               Talk,Files features that stand in a spec.md, whose sentences stay. Of another task: T-0002/Files.
 --features  In place of it, or beside it: a file of the features they add or change. You decide whose work each is:
-              task = "T-0002"                                        # a subtask of that task, or
-              task = { title = "…", repos = ["owner/name"] }         # a task of its own, opened now
+              task = "T-0002"                          # a subtask of that task. One of its own, opened now:
+                                                       # task = { title = "…", repos = ["owner/name"] }
               [[feature]]
-              area = "Chat"                                          # the heading it stands under; not for one that stands
-              name = "Files"                                         # one short word, never renamed
-              feature = "Pictures open in place."                    # what it does once it is finished
-              row = { word = "Fileview", text = "…", owner = "free (developer)", files = "…", after = "any", points = 3 }
-            Something small that an open row covers already: row = "Fileview".
+              area = "Chat"                            # the heading it stands under; not for one that stands
+              name = "Files"                           # one short word, never renamed
+              feature = "Pictures open in place."      # what it does once it is finished
+              [feature.row]                            # the row that builds it; an open one covers it: row = "Fileview"
+              word = "Fileview"
+              text = "…"
+              owner = "free (developer)"
+              files = "…"
+              after = "any"
+              points = 3
+              what = "…"                               # what the row does, for a reader who does not work on it
+              why = "…"                                # what is wrong without it, for the same reader
+              gives = "…"                              # what it brings, for the same reader
