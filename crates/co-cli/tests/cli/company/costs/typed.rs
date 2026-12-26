@@ -211,6 +211,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "msg unread", &["msg.inbox"]),
     asks("developer", "msg list word", &["msg.find"]),
     asks("developer", "msg prompt", &["msg.prompt"]),
+    asks("developer", "take", &["rows.free"]),
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
