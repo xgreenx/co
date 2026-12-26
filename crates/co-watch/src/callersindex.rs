@@ -75,6 +75,8 @@ const AGAIN: Duration = Duration::from_secs(60 * 60);
 const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long the name of a main branch stands: another branch can become the main one while the old one stays.
+const NAMED: Duration = Duration::from_secs(60 * 60);
 /// Why a repository of no project here has no index.
 const NOT_OURS: &str = "its code is compiled for no project here";
 
@@ -181,7 +183,7 @@ pub struct CallersIndex<G> {
     /// What tells of a push.
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
-    pub mains: BTreeMap<Repo, String>,
+    pub mains: BTreeMap<Repo, Main>,
     /// When the main branch of each was last looked at.
     pub looked: BTreeMap<Repo, Timestamp>,
     /// Since when the build of each waits for the queue.
@@ -206,6 +208,15 @@ pub struct Newest {
     pub main: String,
     /// When it came.
     pub came: Timestamp,
+}
+
+/// The main branch of a repository, as GitHub named it.
+#[derive(Clone, Debug)]
+pub struct Main {
+    /// Its name.
+    pub name: String,
+    /// When GitHub was asked for it.
+    pub asked: Timestamp,
 }
 
 /// The indexes of one repository.
@@ -310,12 +321,17 @@ impl<G: GitHub> CallersIndex<G> {
             self.looked.insert(repo.clone(), now);
             return Ok(self.watched(repo).lacks(None, NOT_OURS, now)?);
         }
-        let main = match self.mains.get(repo) {
-            Some(main) => main.clone(),
+        let named = self.mains.get(repo);
+        let main = match named.filter(|main| main.asked + NAMED > now) {
+            Some(main) => main.name.clone(),
             None => {
-                let main = self.github.repo_default_branch(repo)?;
-                self.mains.insert(repo.clone(), main.clone());
-                main
+                let name = self.github.repo_default_branch(repo)?;
+                let main = Main {
+                    name: name.clone(),
+                    asked: now,
+                };
+                self.mains.insert(repo.clone(), main);
+                name
             }
         };
         let due = self.watched(repo).due(&main, now).inspect_err(|_| {
