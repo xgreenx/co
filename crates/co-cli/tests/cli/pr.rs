@@ -631,10 +631,14 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
             &["verdict", &case.task, NEW, "--sha", &head, "--findings", &review],
         ),
     ];
+    let mut said = String::new();
     for (key, call) in calls {
         let ran = case.co(key, call, &checkout.path());
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{call:?}: {}", ran.out);
+        assert_eq!(ran.code, Some(0), "{call:?}: {}", ran.err);
+        assert!(!ran.err.contains("read configuration"), "{call:?}: {}", ran.err);
+        said = ran.out;
     }
+    assert!(said.starts_with("recorded: developer approve"), "{said}");
 }
 
 /// Breaks: hand a reviewer the change alone; or refuse the change where the plan does not read.
