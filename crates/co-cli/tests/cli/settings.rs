@@ -1609,6 +1609,34 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
     Ok(())
 }
 
+/// A request that names another version of co may bring the text that this version lays, which is not the one of the
+/// program that runs here. Breaks: hold each checkout against this program's text; or let another text pass without the
+/// version that lays it.
+#[test]
+fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
+    let origin = Origin::open()?;
+    let hook = "build/git-hooks/company/pre-push";
+    let alone = origin.commit("main~0", hook, "# another text\n")?;
+    let refused = origin.lets(COMPANY, &alone)?.expect_err("nobody lays that text");
+    assert!(
+        refused.contains(&format!("{hook}: it is not the text co lays")),
+        "{refused}"
+    );
+
+    let pin = format!(
+        "[package]\nname = \"pin\"\nversion = \"0.0.0\"\n\n[dependencies]\nco-cli = {{ git = \
+         \"https://github.com/acme/co\", rev = \"{}\" }}\n",
+        "f".repeat(40)
+    );
+    let version = origin.commit(&alone, "build/co/Cargo.toml", &pin)?;
+    let told = origin.lets(COMPANY, &version)?;
+    assert!(
+        !matches!(&told, Err(why) if why.contains("is not the text co lays")),
+        "{told:?}"
+    );
+    Ok(())
+}
+
 /// A key that this program does not know stops the merge that brings it, by the key and the program's version: once merged
 /// it would stop every command. Breaks: compare the merge's faults with nothing; or name no version, and nobody knows
 /// what the request waits for; or name main's commit, and its author hears of the same fault each time main moves.

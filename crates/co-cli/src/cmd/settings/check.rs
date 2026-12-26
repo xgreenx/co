@@ -26,7 +26,9 @@ use crate::cmd::hook::closed::SETTINGS;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::settings::{Printed, Standings};
 use crate::cmd::update::beside::Folder;
+use crate::cmd::update::pin::{PIN, Pin};
 use crate::cmd::update::web::{WEB, Web};
+use crate::provenance::Provenance;
 
 /// The company's own table, and the ones beside the settings that a program of co reads.
 const COMPANY: &str = "company.toml";
@@ -187,10 +189,20 @@ impl Found {
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
+    /// Whether the checkout `root` names a commit of co that this program was not built at.
+    fn pins_another(root: &Path) -> bool {
+        let pin = fs::read_to_string(root.join(PIN)).ok();
+        let pin = pin.and_then(|text| Pin::of(&text).ok().flatten());
+        let here = Provenance::here().commit();
+        pin.is_some_and(|pin| here.is_none_or(|here| !pin.rev().starts_with(here)))
+    }
+
     /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
-    /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
+    /// told, as is another text where the checkout names another version: that one lays its own. The hooks git runs in its
+    /// repository are co's. An older text of co's in a hook is told: the program
     /// that serves laid it, and `co update` lays the new one.
     fn laid(&mut self, root: &Path, places: &Places, env: &Env) {
+        let of_another = Found::pins_another(root);
         for laid in Laid::ALL {
             // What co can't write without a setting is told, so a company without it keeps working.
             if let Some(wanting) = laid.wants(places) {
@@ -199,6 +211,10 @@ impl Found {
             }
             match laid.unlike(root, places) {
                 Ok(None) => {}
+                Ok(Some(Unlike::Differs)) if of_another => self.told.push(format!(
+                    "{laid}: not the text of {}, which runs here; the version that {PIN} names lays its own",
+                    Provenance::here()
+                )),
                 Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),
                 Err(e) => self.wrong.push(format!("{laid}: {e}")),
             }
