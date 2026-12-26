@@ -26,7 +26,8 @@ const JOINED: &str = "**Joined**";
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
-/// this branch is closed with a link and its rows go along. Where both change the same lines, nothing is pushed and the files are named.
+/// this branch is closed with a link and its rows go along. Where both change the same lines, nothing is pushed and the
+/// files are named.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>
@@ -284,7 +285,8 @@ impl Piece<'_> {
     fn listed(&self, body: &str) -> String {
         let mut text = body.trim_end().to_owned();
         // An earlier join that broke off may have written it.
-        if self.own.is_some_and(|own| text.contains(&own.pr.to_string())) {
+        let from = self.own.map(|own| format!(", from {}", own.pr));
+        if from.is_some_and(|from| text.lines().any(|line| line.ends_with(&from))) {
             return text;
         }
         if !text.contains(JOINED) {

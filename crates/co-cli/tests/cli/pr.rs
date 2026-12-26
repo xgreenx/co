@@ -930,7 +930,12 @@ impl Joining {
 /// request open.
 #[test]
 fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
-    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let why = format!("Why it is. Follows {NEW}\nand {NEW}5");
+    let theirs = Listed {
+        body: &why,
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let listed = [theirs, Listed::of(31, BRANCH, "c.txt")];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.links_for_a_row(NEW);
     let ran = joining.joins();
@@ -944,10 +949,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     theirs.sort();
     assert_eq!(theirs, ["a.txt", "b.txt", "c.txt"]);
     let body = fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
-    assert_eq!(
-        body,
-        format!("Why it is.\n\n**Joined**\n\n- Keep the order, from {NEW}\n")
-    );
+    assert_eq!(body, format!("{why}\n\n**Joined**\n\n- Keep the order, from {NEW}\n"));
     let told = joining.case.inbox("developer");
     assert!(
         matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
