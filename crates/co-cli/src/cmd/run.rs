@@ -32,10 +32,12 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
+pub mod hand;
 pub mod order;
 pub mod start;
 pub(crate) mod stopped;
 
+use hand::HandArgs;
 use order::OrderArgs;
 use stopped::Stopped;
 
@@ -52,6 +54,9 @@ pub enum RunCommand {
     /// Everybody who may list the queue reads the command's words, so put no secret in them, and run no outsider's
     /// code here.
     Add(AddArgs),
+    /// Start a script that `by_hand` of lanes.toml names, here and now, with the real cargo and forge on PATH: it writes
+    /// what it builds into the clone. Any other is refused.
+    Hand(HandArgs),
     /// The queue: what runs, what waits, and how the last ones ended.
     List(ListArgs),
     /// Take a run out: your own, or anybody's as the manager or a team lead.
@@ -818,6 +823,7 @@ impl CliCommand for RunCommand {
             RunCommand::Hold(args) => args.run(&queue()?)?,
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
+            RunCommand::Hand(args) => return args.run(&ctx.company),
             RunCommand::Turn(args) => return args.run(&queue()?),
             RunCommand::Call => return queue()?.call(),
         };

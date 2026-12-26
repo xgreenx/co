@@ -1,6 +1,6 @@
 //! `co cargo`, `co forge` and `co playwright`: the program with its own words, as the stand-ins in `bin/builds` name
 //! them. What `lanes.toml` has the queue start goes into it, as `co run add` puts it there; a light command starts at
-//! once, and the rest is refused.
+//! once, and the rest is refused, but for a stand-in's call, which starts it at once.
 
 use std::io::{self, Write as _};
 use std::iter;
@@ -43,7 +43,7 @@ pub struct StartArgs {
     #[arg(long, requires = "task")]
     row: Option<String>,
     /// Called by a stand-in of `bin/builds`: a run it puts into the queue ends with [`QUEUED`], since the script that
-    /// called it has no result yet.
+    /// called it has no result yet, and a command neither queued nor the owner's starts at once.
     #[arg(long)]
     stand_in: bool,
     /// The program's own words.
@@ -256,7 +256,8 @@ impl CliCommand for StartCommand {
         let judged = asked.judged();
         if !lanes.queues(&judged) {
             let light = asked.verb.as_deref().is_none_or(|verb| program.light().contains(&verb));
-            if light || asked.asks() || lanes.free(&judged) {
+            // A stand-in sits where the real program stood, so what the queue does not take runs as it ran before.
+            if stand_in || light || asked.asks() || lanes.free(&judged) {
                 return Ok(Self::now(program, &words));
             }
             return Err(Refusal::new(format!(
@@ -301,22 +302,31 @@ impl CliCommand for StartCommand {
 impl StartCommand {
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.
     fn now(program: Program, words: &[String]) -> ExitCode {
-        let Env(env) = Env::current().without_builds();
-        // `bin/co` set the variable for this call alone: a co the program runs from another checkout serves its own.
         let (first, before) = program.start();
-        let started = process::Command::new(first)
+        process::Command::new(first)
             .args(program.installed_only())
             .args(before)
             .args(words)
-            .env_clear()
-            .envs(env)
-            .env_remove(CHECKOUT)
-            .status();
+            .here_and_now(program.name())
+    }
+}
+
+/// A program that co starts here and now, past the stand-ins of `bin/builds`.
+pub(crate) trait HereAndNow {
+    /// Starts it with the real programs on PATH and ends with its own exit code; `name` names it where it does not start.
+    fn here_and_now(&mut self, name: &str) -> ExitCode;
+}
+
+impl HereAndNow for process::Command {
+    fn here_and_now(&mut self, name: &str) -> ExitCode {
+        let Env(env) = Env::current().without_builds();
+        // `bin/co` set the variable for this call alone: a co the program runs from another checkout serves its own.
+        let started = self.env_clear().envs(env).env_remove(CHECKOUT).status();
         match started {
             Ok(status) => ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)),
             Err(error) => {
                 // Standard error may be closed; the exit code still says it did not start.
-                writeln!(io::stderr(), "co {}: {error}", program.name()).ok();
+                writeln!(io::stderr(), "co {name}: {error}").ok();
                 ExitCode::from(127)
             }
         }
