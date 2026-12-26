@@ -96,6 +96,15 @@ struct Complete {
 }
 
 impl Complete {
+    /// The check that the branch's rules require still runs.
+    fn runs_its_checks(&mut self) -> Outcome {
+        let ci = self.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+        ci.state = Some(RollupState::Pending);
+        ci.passed.clear();
+        ci.running = ci.required.clone();
+        Ok(())
+    }
+
     fn open() -> Outcome<Complete> {
         let mut github = github();
         github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
@@ -340,7 +349,7 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     unnamed.line()?.by_itself = None;
     let hand = by_hand(&unnamed)?;
     assert!(matches!(hand, Some(Hand::Missing(_))), "{hand:?}");
-    unworded.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    unworded.runs_its_checks()?;
     assert_eq!(
         by_hand(&unworded)?,
         Some(Hand::Missing("its checks still run (it passes)".to_owned()))
@@ -406,13 +415,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             merge.methods.squash = false;
             Ok(())
         }),
-        ("checks still running", |request| {
-            let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
-            ci.state = Some(RollupState::Pending);
-            ci.passed.clear();
-            ci.running = ci.required.clone();
-            Ok(())
-        }),
+        ("checks still running", |request| request.runs_its_checks()),
         ("these checks failed: tests", |request| {
             let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
             ci.state = Some(RollupState::Failure);
@@ -761,13 +764,7 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
             },
             Standing::Waits,
         ),
-        (
-            |request| {
-                request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
-                Ok(())
-            },
-            Standing::Runs,
-        ),
+        (|request| request.runs_its_checks(), Standing::Runs),
         (
             |request| {
                 let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
@@ -800,9 +797,7 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     assert!(matches!(&standing, Standing::Left { base: true, .. }), "{standing:?}");
 
     let mut conflict = Complete::open()?;
-    let ci = conflict.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
-    ci.state = Some(RollupState::Pending);
-    ci.passed.clear();
+    conflict.runs_its_checks()?;
     let merge = conflict.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
     merge.status = MergeStatus::Dirty;
     let left = Standing::Left {
