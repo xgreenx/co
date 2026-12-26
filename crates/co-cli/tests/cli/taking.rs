@@ -10,7 +10,7 @@ use co_core::daemon::Serves as _;
 use co_messages::messages::room::Room;
 use co_store::settings::Settings;
 use co_watch::calls::CallNews;
-use co_watch::watched::{LiveRows, WatchedRows};
+use co_watch::watched::{LiveRows, RowsRead, WatchedRows};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -76,7 +76,7 @@ fn a_file_that_does_not_read_is_refused_with_the_others() -> Outcome {
 const RUNS: &str =
     "[[watch]]\nrepo = \"acme/site\"\nworkflows = [\"live.yml\"]\nevent = \"schedule\"\nto = \"team-lead\"\n";
 
-/// Breaks: leave the rows of the start; or name the file though its rows are the same.
+/// Breaks: leave the rows of the start; name the file though its rows are the same; or leave out whose runs an order stops.
 #[test]
 fn the_daemon_takes_the_watched_runs_as_it_runs() -> Outcome {
     let company = Company::open()?;
@@ -89,6 +89,15 @@ fn the_daemon_takes_the_watched_runs_as_it_runs() -> Outcome {
         Took::Nothing
     );
     assert_eq!(company.taking.watched.now().runs.len(), 1);
+
+    let stops = "[[stops]]\nrepo = \"acme/site\"\nworkflows = [\"ci.yml\"]\n";
+    for (text, named) in [(format!("{RUNS}{stops}"), 1), (RUNS.to_owned(), 0)] {
+        assert_eq!(
+            company.takes("runs.toml", &text)?,
+            Took::These(vec!["runs.toml".to_owned()])
+        );
+        assert_eq!(company.taking.watched.now().stops.len(), named);
+    }
     Ok(())
 }
 
@@ -112,7 +121,10 @@ fn watched_runs_that_do_not_read_are_refused_with_the_others() -> Outcome {
 #[test]
 fn a_part_that_the_start_left_off_needs_a_start() -> Outcome {
     let mut company = Company::open()?;
-    company.taking.watched = LiveRows::started(None, Some(Vec::new()));
+    company.taking.watched = LiveRows::from(RowsRead {
+        mains: Some(Vec::new()),
+        ..RowsRead::default()
+    });
     assert_eq!(company.takes("runs.toml", RUNS)?, Took::NeedsStart);
     Ok(())
 }

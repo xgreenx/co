@@ -189,7 +189,10 @@ struct Watch {
 impl Watch {
     /// Its rows, as the daemon goes by them.
     fn live(&self) -> LiveRows {
-        LiveRows::started(Some(self.rows.clone()), Some(Vec::new()))
+        LiveRows::from(WatchedRows {
+            runs: self.rows.clone(),
+            ..WatchedRows::default()
+        })
     }
 
     fn of(rows: Vec<Watched>) -> Watch {
@@ -355,7 +358,7 @@ mod live {
     #[test]
     fn a_row_named_as_the_watch_runs_is_read_at_its_next_pass() {
         let mut watch = watch();
-        let rows = LiveRows::started(Some(Vec::new()), Some(Vec::new()));
+        let rows = LiveRows::from(WatchedRows::default());
         let mut runs = Runs::new(rows.clone(), watch.actions.clone());
         watch.pass();
         let told = watch.told.clone();
@@ -364,7 +367,7 @@ mod live {
 
         let named = WatchedRows {
             runs: watch.rows.clone(),
-            mains: Vec::new(),
+            ..WatchedRows::default()
         };
         assert_eq!(rows.take(named), TookRows::New);
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);

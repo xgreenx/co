@@ -37,7 +37,7 @@ use co_watch::checks::ChecksTold;
 use co_watch::duty::{CALM, Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
 use co_watch::runwatch::{Runs, RunsTold};
 use co_watch::tried::Tried;
-use co_watch::watched::LiveRows;
+use co_watch::watched::{LiveRows, WatchedRows};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -990,7 +990,10 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
     actions.live(27, "failure", "live.yml", false);
     actions.live(28, "failure", "live.yml", true);
     let mut runs = Runs::new(
-        LiveRows::started(Some(vec![row(REPO, &["live.yml"], "schedule", "team-lead")]), None),
+        LiveRows::from(WatchedRows {
+            runs: vec![row(REPO, &["live.yml"], "schedule", "team-lead")],
+            ..WatchedRows::default()
+        }),
         actions,
     );
 

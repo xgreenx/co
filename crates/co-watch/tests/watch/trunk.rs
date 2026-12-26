@@ -158,7 +158,10 @@ impl Branch {
             most_ready: MainRow::most_ready(),
         };
         let mut ground = Ground::of(&folder, github);
-        ground.mains = LiveRows::started(None, Some(vec![row]));
+        ground.mains = LiveRows::from(WatchedRows {
+            mains: vec![row],
+            ..WatchedRows::default()
+        });
         let branch = Branch { folder, task, ground };
         branch.list(runs);
         branch
@@ -451,6 +454,18 @@ fn a_red_main_nobody_repairs_is_told_to_the_lead_without_news() {
         link(9)
     );
     assert_eq!(daemon.next(), ("local_team-lead".to_owned(), still, Wake::Now));
+}
+
+/// The row goes as the daemon runs, and the branch may have passed since. Break: tell of what no row names any more.
+#[test]
+fn a_red_main_that_nobody_watches_any_more_is_not_told_as_standing() {
+    let branch = Branch::of(&[(9, Jobs::Red(&["first"]))], REPAIR);
+    let daemon = branch.daemon();
+    daemon.next_to(2);
+    assert_eq!(branch.ground.mains.take(WatchedRows::default()), TookRows::New);
+    branch.ground.clock.pass(REPAIR);
+    daemon.run_ends();
+    daemon.quiet();
 }
 
 /// Break: keep a red run's time though a later run no longer has its failure, and the lead hears that nobody repaired what

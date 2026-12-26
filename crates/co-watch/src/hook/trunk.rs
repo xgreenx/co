@@ -80,12 +80,24 @@ enum End {
 
 /// A red run that was told and stands, and when its team lead hears that nobody repaired it.
 struct Standing {
+    repo: Repo,
+    branch: String,
+    workflow: String,
     /// Who hears then.
     lead: String,
     /// When.
     at: Timestamp,
     /// What it says.
     text: String,
+}
+
+impl Standing {
+    /// Whether one of `rows` has its workflow watched on its branch.
+    fn is_watched(&self, rows: &[MainRow]) -> bool {
+        let here = |row: &MainRow| row.repo == self.repo && row.branch == self.branch;
+        rows.iter()
+            .any(|row| here(row) && row.workflows.contains_key(&self.workflow))
+    }
 }
 
 /// Who hears of a red run: whose pull request brought it, and the team lead of its task.
@@ -158,9 +170,13 @@ impl<G: GitHub> Trunk<G> {
     }
 
     /// Tells the team lead of each red run that still stands at `now` past its time. One the log does not take is told
-    /// [`AGAIN`] later.
+    /// [`AGAIN`] later, and one that no row has watched any more is forgotten.
     pub(crate) fn overdue(&mut self, log: &mut Logged, now: Timestamp) {
+        let rows = self.rows.now();
         self.standing.retain(|_, standing| {
+            if !standing.is_watched(&rows.mains) {
+                return false;
+            }
             let due = standing.at <= now;
             if due && log.once(&standing.lead, &standing.text, Wake::Now).is_ok() {
                 return false;
@@ -318,6 +334,9 @@ impl<G: GitHub> Trunk<G> {
                 None => "It was taken for flaky.".to_owned(),
             };
             let standing = Standing {
+                repo: check.row.repo.clone(),
+                branch: check.row.branch.clone(),
+                workflow: check.workflow.to_owned(),
                 text: format!(
                     "{}: nobody repaired it in {:#}. {who}",
                     check.still_red(&run.url),

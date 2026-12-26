@@ -1,8 +1,9 @@
 //! What `runs.toml` has watched, as the daemon goes by it: a change of the file is taken as it runs.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 
-use co_core::{Build, Whole as _};
+use co_core::{Build, Repo, Whole as _};
 use co_github::MainRow;
 
 use crate::runwatch::{RunsFileError, Watched};
@@ -14,6 +15,19 @@ pub struct WatchedRows {
     pub runs: Vec<Watched>,
     /// The main branches whose checks are watched.
     pub mains: Vec<MainRow>,
+    /// The workflows, by repository and file name, whose runs a manager's order stops.
+    pub stops: BTreeSet<(Repo, String)>,
+}
+
+/// What a daemon that starts read of the file, each part none where it did not read.
+#[derive(Debug, Default)]
+pub struct RowsRead {
+    /// [`WatchedRows::runs`].
+    pub runs: Option<Vec<Watched>>,
+    /// [`WatchedRows::mains`].
+    pub mains: Option<Vec<MainRow>>,
+    /// [`WatchedRows::stops`].
+    pub stops: Option<BTreeSet<(Repo, String)>>,
 }
 
 impl WatchedRows {
@@ -25,6 +39,7 @@ impl WatchedRows {
         Ok(WatchedRows {
             runs: Watched::all(build)?,
             mains: MainRow::all(build)?,
+            stops: Watched::stops(build)?,
         })
     }
 }
@@ -53,21 +68,27 @@ pub enum TookRows {
 
 impl From<WatchedRows> for LiveRows {
     fn from(rows: WatchedRows) -> LiveRows {
-        LiveRows::started(Some(rows.runs), Some(rows.mains))
+        LiveRows::from(RowsRead {
+            runs: Some(rows.runs),
+            mains: Some(rows.mains),
+            stops: Some(rows.stops),
+        })
+    }
+}
+
+impl From<RowsRead> for LiveRows {
+    fn from(RowsRead { runs, mains, stops }: RowsRead) -> LiveRows {
+        let whole = runs.is_some() && mains.is_some() && stops.is_some();
+        let rows = Arc::new(WatchedRows {
+            runs: runs.unwrap_or_default(),
+            mains: mains.unwrap_or_default(),
+            stops: stops.unwrap_or_default(),
+        });
+        LiveRows(Arc::new(RwLock::new(Held { rows, whole })))
     }
 }
 
 impl LiveRows {
-    /// Those of a daemon that starts, each part none where it did not read.
-    pub fn started(runs: Option<Vec<Watched>>, mains: Option<Vec<MainRow>>) -> LiveRows {
-        let whole = runs.is_some() && mains.is_some();
-        let rows = Arc::new(WatchedRows {
-            runs: runs.unwrap_or_default(),
-            mains: mains.unwrap_or_default(),
-        });
-        LiveRows(Arc::new(RwLock::new(Held { rows, whole })))
-    }
-
     /// Those that count now.
     pub fn now(&self) -> Arc<WatchedRows> {
         Arc::clone(&self.0.read().whole().rows)
