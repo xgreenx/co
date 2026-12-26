@@ -186,7 +186,6 @@ mod gate {
     use co_messages::queue::Item;
     use co_store::store::{ReadStore, Store};
     use std::cell::OnceCell;
-    use std::io::Write;
     use std::marker::PhantomData;
     use std::path::PathBuf;
     use std::sync::Arc;
