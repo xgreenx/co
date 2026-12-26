@@ -1,13 +1,15 @@
 //! The files that members' commands hand to the daemon: each laid whole in a folder of the members, from where the daemon
 //! takes its own copy.
 
-use std::fs::{self, File, OpenOptions};
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use co_core::{Hex as _, IfThere as _, checked_text};
-use co_sys::{OwnFolder as _, PlainFile as _};
+use co_core::daemon::StoreId;
+use co_core::{Hex as _, Home, IfThere as _, checked_text};
+use co_sys::{OwnFolder as _, PlainFolder};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -44,6 +46,9 @@ checked_text!(
 /// The folder in which files are handed over.
 #[derive(Clone, Debug)]
 pub struct Handing {
+    /// The folder of what co keeps, which no member's command changes.
+    state: PathBuf,
+    /// It lies below that one, in the folder of what members' commands keep.
     folder: PathBuf,
 }
 
@@ -55,10 +60,11 @@ pub struct Laid {
 }
 
 impl Handing {
-    /// The one in `members`, the folder of what members' commands keep.
-    pub fn of(members: &Path) -> Handing {
+    /// The one for the store `id`.
+    pub fn of(home: &Home, id: &StoreId) -> Handing {
         Handing {
-            folder: members.join("files"),
+            state: home.state(),
+            folder: home.members_dir(id).join("files"),
         }
     }
 
@@ -86,9 +92,16 @@ impl Handing {
         incoming.keep()
     }
 
+    /// The folder as it stands now. A member may put a link in the place of any folder that it writes in, and none is
+    /// followed.
+    fn held(&self) -> io::Result<PlainFolder> {
+        let below = self.folder.strip_prefix(&self.state).map_err(io::Error::other)?;
+        PlainFolder::below(&self.state, below)
+    }
+
     /// The file as it was laid: no link, and no other file's second name.
     fn opened(&self, name: &LaidName) -> io::Result<File> {
-        let file = self.path(name).open_plain()?;
+        let file = self.held()?.open_plain(name.to_string().as_ref())?;
         let file = file.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no regular file was laid"))?;
         match file.metadata()?.nlink() {
             0 | 1 => Ok(file),
@@ -101,22 +114,18 @@ impl Handing {
 
     /// Deletes what was laid more than an hour ago, which the command that laid it left.
     pub(crate) fn tidy(&self, now: Timestamp) -> io::Result<()> {
-        let Some(listed) = fs::read_dir(&self.folder).if_there()? else {
+        let Some(folder) = self.held().if_there()? else {
             return Ok(());
         };
-        for entry in listed {
-            let entry = entry?;
-            let laid = entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.parse::<LaidName>().is_ok());
+        let laid = |name: &OsString| name.to_str().is_some_and(|name| name.parse::<LaidName>().is_ok());
+        for name in folder.names()?.into_iter().filter(laid) {
             // A command that ends meanwhile takes its file with it.
-            let Some(found) = entry.metadata().if_there()?.filter(|_| laid) else {
+            let Some(written) = folder.written(&name).if_there()?.flatten() else {
                 continue;
             };
-            let written = Timestamp::try_from(found.modified()?).map_err(io::Error::other)?;
+            let written = Timestamp::try_from(written).map_err(io::Error::other)?;
             if now.duration_since(written) >= HALF {
-                fs::remove_file(entry.path()).if_there()?;
+                folder.remove(&name).if_there()?;
             }
         }
         Ok(())

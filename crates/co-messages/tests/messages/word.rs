@@ -8,7 +8,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use co_core::{At, MemberName, Orbit, Refusal, StaffLimits, TaskId, Way, WordId};
+use co_core::daemon::StoreId;
+use co_core::{At, Home, MemberName, Orbit, Refusal, StaffLimits, TaskId, Way, WordId};
 use co_fixtures::clock::Hands;
 use co_fixtures::settings::settings;
 use co_messages::awaited::{Item, Link};
@@ -845,25 +846,31 @@ fn a_file_no_word_or_answer_names_goes_after_a_day() {
 
 /// The folder of what members' commands keep.
 struct Commands {
-    folder: TempDir,
+    home: TempDir,
+    /// The members' own.
+    folder: PathBuf,
     handing: Handing,
 }
 
 impl Commands {
     fn open() -> Commands {
-        let folder = tempfile::tempdir().expect("a folder");
-        let handing = Handing::of(folder.path());
-        Commands { folder, handing }
+        let root = tempfile::tempdir().expect("a folder");
+        let (home, store) = (Home::at(root.path()), StoreId::of(root.path()).expect("the store"));
+        Commands {
+            folder: home.members_dir(&store),
+            handing: Handing::of(&home, &store),
+            home: root,
+        }
     }
 
     /// Where what is laid as `name` lies.
     fn path(&self, name: &str) -> PathBuf {
-        self.folder.path().join("files").join(name)
+        self.folder.join("files").join(name)
     }
 
     /// The names of what is laid, in their order.
     fn laid(&self) -> BTreeSet<String> {
-        let listed = fs::read_dir(self.folder.path().join("files")).expect("the folder");
+        let listed = fs::read_dir(self.folder.join("files")).expect("the folder");
         let name = |entry: fs::DirEntry| entry.file_name().into_string().expect("a name");
         listed.map(|entry| name(entry.expect("an entry"))).collect()
     }
@@ -916,7 +923,7 @@ fn only_a_file_that_was_laid_is_taken() {
     );
     let at = |name: &LaidName| commands.path(&name.to_string());
     let elsewhere = |name: &str| {
-        let path = commands.folder.path().join(name);
+        let path = commands.home.path().join(name);
         fs::write(&path, "elsewhere").expect("a file");
         path
     };
@@ -948,7 +955,32 @@ fn only_a_file_that_was_laid_is_taken() {
     }
 }
 
-/// Breaks: leave what a killed command laid; or delete what nobody laid.
+/// Break: go by the path of the folder, and a link in its place, or in that of the one above it, has the daemon copy and
+/// delete the files of another folder.
+#[test]
+fn no_link_in_the_place_of_the_members_folder_is_followed() {
+    let desk = Desk::open();
+    for swapped in ["files", ""] {
+        let commands = Commands::open();
+        let laid = commands.handing.lay(&b"mine"[..]).expect("it is laid");
+        let elsewhere = commands.home.path().join("elsewhere");
+        let folder = commands.folder.join(swapped);
+        let name = laid.name.to_string();
+        let path = commands.path(&name);
+        let file = File::options().write(true).open(&path).expect("it opens");
+        let then = Timestamp::from(at(NOW)) - SignedDuration::from_hours(2);
+        file.set_modified(then.into()).expect("its time");
+        fs::rename(&folder, &elsewhere).expect("it moves");
+        symlink(&elsewhere, folder.components().as_path()).expect("a link");
+        assert!(
+            matches!(desk.words.take(&commands.handing, &laid.name), Err(NotSaid::Files(_))),
+            "`{swapped}`"
+        );
+        assert!(path.exists(), "`{swapped}`: what lies elsewhere stays");
+    }
+}
+
+/// Breaks: leave what a killed command laid; delete what nobody laid; or stop at a folder with such a name.
 #[test]
 fn what_a_command_left_goes_after_an_hour() {
     let desk = Desk::open();
@@ -964,9 +996,14 @@ fn what_a_command_left_goes_after_an_hour() {
         let then = Timestamp::from(at(NOW)) - SignedDuration::from_hours(hours);
         file.set_modified(then.into()).expect("its time");
     }
+    let folder = "b".repeat(32);
+    fs::create_dir(commands.path(&folder)).expect("a folder");
+    let old = File::open(commands.path(&folder)).expect("it opens");
+    let then = Timestamp::from(at(NOW)) - SignedDuration::from_hours(2);
+    old.set_modified(then.into()).expect("its time");
     desk.words
         .take(&commands.handing, &fresh.name)
         .expect("it reads")
         .expect("room");
-    assert_eq!(commands.laid(), BTreeSet::from([fresh.name.to_string(), other]));
+    assert_eq!(commands.laid(), BTreeSet::from([fresh.name.to_string(), other, folder]));
 }

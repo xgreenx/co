@@ -18,7 +18,7 @@ impl Common<'_> {
         let questioning = self.questioning();
         let takes_files = TakesFiles {
             words: self.words.clone(),
-            handing: Handing::of(&self.daemon.home.members_dir(&self.daemon.id)),
+            handing: Handing::of(&self.daemon.home, &self.daemon.id),
         };
         vec![
             Arc::new(Served::<awaited::AddRoute, _>::of(

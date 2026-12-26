@@ -833,7 +833,7 @@ impl<'a> Company<'a> {
         Ok(Outbox {
             folder: folder
                 .ok_or_else(|| Refusal::new(format!("{name} has no folder of its own in {}", home.work().display())))?,
-            handing: Handing::of(&home.members_dir(&id)),
+            handing: Handing::of(&home, &id),
         })
     }
 
