@@ -716,11 +716,13 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
         })
     };
     let later = "b".repeat(40);
-    // Another text, since the same one is not sent again to who has not read it.
-    for text in ["What: it is newer.", "What: it is new."] {
-        sends.merge_line(&line(HEAD), text).expect("a line");
-    }
+    sends.merge_line(&line(HEAD), "What: it is newer.").expect("a line");
     let first = stands();
+    // Another text, since the same one is not sent again to who has not read it.
+    sends
+        .merge_line(&line(HEAD), "What: it is new.")
+        .expect("no second line");
+    let again = stands();
     sends.merge_line(&line(&later), "What: it is newer.").expect("a line");
     let second = stands();
 
@@ -728,6 +730,7 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
         panic!("one line: {first:?}")
     };
     assert_eq!((by.as_str(), sha.as_str()), (WATCHER, HEAD));
+    assert_eq!(again, first);
     assert!(desk.room.logged(*line).notice, "nobody answers it");
     assert!(
         matches!(second.as_slice(), [(next, _, sha)] if next > line && *sha == later),
