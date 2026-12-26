@@ -16,8 +16,6 @@ use co_core::{
     MANAGER,
     RoleNames,
     SECURITY_AUDITOR,
-    ShapeAsked,
-    ShapeSettled,
     TEAM_LEAD,
     daemon::Route,
 };
@@ -269,8 +267,6 @@ impl Hands {
             | Body::ShapeSettled(_)
             | Body::Left(_)
             | Body::LastRows(_)
-            | Body::ShapeAsked(_)
-            | Body::ShapeSettled(_)
             | Body::PieceNamed(_)
             | Body::NewsNamed(_)
             | Body::Told(_) => Hands::Any,
@@ -390,11 +386,11 @@ impl Giver<'_> {
             Body::Resolved(resolved) => {
                 self.may_resolve(task, path, &resolved.blocker)?;
             }
-            Body::ShapeAsked(ShapeAsked { row, .. })
-            | Body::ShapeSettled(ShapeSettled { row, .. })
-                if !self.has(ARCHITECT) =>
-            {
-                self.may_end(task, path, row)?;
+            Body::ShapeAsked(asked) if !self.has(ARCHITECT) => {
+                self.may_end(task, path, &asked.row)?;
+            }
+            Body::ShapeSettled(settled) if !self.has(ARCHITECT) => {
+                self.may_end(task, path, &settled.row)?;
             }
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
