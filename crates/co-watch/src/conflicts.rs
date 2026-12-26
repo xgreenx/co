@@ -448,7 +448,6 @@ impl<G: GitHub> Conflicts<G> {
             }
         }
         *due = Due::default();
-        due.requests.extend(unread.prs().cloned());
         let mut found = BTreeSet::new();
         for (repo, mut requests) in looked {
             match self.look(&repo, &mut requests, told, now) {
@@ -488,6 +487,8 @@ impl<G: GitHub> Conflicts<G> {
             Some((pr.clone(), mending))
         });
         self.room.conflicts(mended.collect());
+        // Only now: what git told of one that GitHub did not is kept and told above.
+        due.requests.extend(unread.prs().cloned());
         let tell = |pr: PullRequestRef| {
             let (owned, request) = (owned.get(&pr)?, told.0.get(&pr)?);
             let text = Told {

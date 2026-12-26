@@ -627,3 +627,23 @@ fn a_paused_accounts_request_is_looked_at_once_its_limit_is_back() {
         "it is asked about without an event"
     );
 }
+
+/// git brings a request's head and base also where GitHub does not tell of it. Breaks: pass over it when the conflicts are
+/// told, and its author never hears; or take it out of those the room knows.
+#[test]
+fn a_conflict_of_a_paused_accounts_request_is_told_and_known() {
+    let mut desk = Desk::open();
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.insert("ada".to_owned());
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    let by = URL.replace("/9", "/11");
+    assert_eq!(desk.look(), [conflict(&format!("{by} merged"))]);
+    let head = desk.head().sha.clone();
+    assert!(desk.room.mended_by(&pull(9), &head).is_some());
+
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
+    assert_eq!(desk.look(), []);
+    assert!(desk.room.mended_by(&pull(9), &head).is_some(), "it stands");
+}

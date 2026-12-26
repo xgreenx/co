@@ -1154,7 +1154,7 @@ fn a_paused_accounts_requests_are_named_as_not_read_beside_the_board() -> Outcom
     assert_eq!(needs.unread, [OTHER_PR, STALE_PR].map(pull).into());
     let text = needs.text();
     let (_, said) = text
-        .split_once("Not read, since a limit of GitHub is used up\n")
+        .split_once("Not read, so a section may lack them\n")
         .expect("the section");
     assert!(said.contains(OTHER_PR), "{text}");
     Ok(())

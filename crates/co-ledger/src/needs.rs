@@ -104,8 +104,8 @@ pub struct Needs {
     pub answer: Vec<Item>,
     /// Our PRs with their approvals in, waiting on their team lead.
     pub approved: Vec<Approved>,
-    /// PRs that were not read, as an account's limit of GitHub is used up: a section may lack one of them, or what blocks
-    /// it.
+    /// PRs that were not read, as those of an account whose limit of GitHub is used up: a section may lack one of them,
+    /// or what blocks it.
     pub unread: BTreeSet<PullRequestRef>,
     /// The size of the message logs.
     pub message_bytes: u64,
@@ -347,7 +347,7 @@ impl Needs {
                     .collect(),
             ),
             (
-                "Not read, since a limit of GitHub is used up",
+                "Not read, so a section may lack them",
                 self.unread.iter().map(|pr| line(&[&pr.to_string()])).collect(),
             ),
         ];
