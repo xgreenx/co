@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, Repo, TaskId, Whole as _};
-use co_github::{Checks, GitHub};
+use co_github::{Checks, GitHub, Part as Worker};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
 use co_ledger::times::Times;
 use co_messages::members::KeptStaff;
@@ -104,11 +104,7 @@ impl Told {
 
 /// The requests of `task` that are for its `row` and neither closed nor linked elsewhere since.
 pub(crate) fn requests<'t>(task: &'t Task, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
-    let of_row = task
-        .pr_rows
-        .iter()
-        .filter(move |(_, rows)| rows.iter().any(|one| one == row));
-    of_row.map(|(pr, _)| pr).filter(|pr| {
+    task.prs_of(row).iter().filter(|pr| {
         let settled = task.settled.get(*pr).map(|settled| settled.body.state);
         settled != Some(PrState::Closed)
     })
@@ -296,7 +292,7 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         let learning = move || {
             loop {
                 let seen = self.room.moves(Part::Store);
-                if let Err(error) = self.learn() {
+                if let Err(error) = Worker::here().does(|| self.learn()) {
                     tracing::warn!(%error, "co_watch::stages: whether this program holds a merge was not told");
                 }
                 let moved = |_: &Mailroom| (self.room.moves(Part::Store) != seen).then_some(());
@@ -451,7 +447,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;
             }
-            if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
+            if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
             rows_told.insert(key, Standing::of(&stood, &requests, steps, used));

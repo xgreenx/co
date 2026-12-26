@@ -11,11 +11,11 @@ use std::time::Duration;
 use co_cli::cmd::run::order::OrderArgs;
 use co_cli::cmd::run::start::QUEUED;
 use co_core::company::OWNER;
-use co_core::{At, Home, RunRef};
+use co_core::{At, Home, PrOutside, RunRef};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::renamed::Renamed;
-use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::tasks::{TaskFolder, pull, session};
 use co_github::Seen;
 use co_messages::envelope::MessageId;
 use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
@@ -152,6 +152,11 @@ impl Case {
                     | Brakes: its part | ada (took; was free (developer)) |  | 1 |  | open |\n\
                     | Wheels: its part | ada |  | 1 |  | open |\n\
                     | Lights: its part | grace |  | 1 |  | open |\n";
+        self.planned(plan);
+    }
+
+    /// The task's plan is `plan`.
+    fn planned(&self, plan: &str) {
         let store = self.folder.store();
         let write = |write: &mut Write<'_>| {
             write.replace(
@@ -273,6 +278,17 @@ impl Case {
 
     fn journal(&self) -> String {
         fs::read_to_string(self.path("journal")).unwrap_or_default()
+    }
+
+    /// `co <program> --stand-in <args>` in the clone, as a stand-in of `bin/builds` calls it for ada.
+    fn stand_in(&self, program: &str, args: &[&str]) -> Output {
+        let mut command = self.co(&self.path("clone"), "ada");
+        command
+            .arg(program)
+            .arg("--stand-in")
+            .args(args)
+            .output()
+            .expect("co runs")
     }
 }
 
@@ -672,6 +688,36 @@ fn a_run_of_a_member_with_a_row_that_goes_on_runs() {
     assert_eq!(case.journal(), "cargo test\ncargo check\ncargo test brakes\n");
 }
 
+/// Breaks: hold the run that the review of a request from outside needs; or let one go for a row that changes files.
+#[test]
+fn a_run_for_the_review_of_a_request_from_outside_goes_under_a_stop() {
+    let case = Case::new();
+    let theirs = "https://github.com/ada/engine/pull/1";
+    let plan = format!(
+        "| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
+         | Brakes: its part | grace |  |  | 1 |  | open |\n\
+         | Theirs: the review of {theirs} | ada | ada/engine: none, a review |  | 1 |  | open |\n\
+         | Mends: what {theirs} lacks | ada | ada/engine: a.rs |  | 1 |  | open |\n"
+    );
+    case.planned(&plan);
+    let outside = PrOutside {
+        url: pull(theirs),
+        author: "hedy".to_owned(),
+    };
+    let lead = session("local_lead");
+    case.folder
+        .append(&case.task, &lead, outside.into(), None)
+        .expect("a write");
+    case.holds_but(&["Brakes"]);
+    let add = |row: &'static str| ["add", "--task", &case.task, "--row", row, "--", "cargo", "test"].map(str::to_owned);
+    let [theirs, mends] = ["Theirs", "Mends"].map(add);
+    case.passes("ada", &theirs.each_ref().map(String::as_str));
+    case.ended(1);
+    let refused = case.refused("ada", &mends.each_ref().map(String::as_str));
+    assert!(refused.contains("not queued: held by"), "{refused}");
+    assert_eq!(case.journal(), "cargo test\n");
+}
+
 #[test]
 fn a_reviewer_s_run_goes_for_a_task_with_a_row_that_goes_on_and_no_other() {
     let case = Case::new();
@@ -1054,7 +1100,8 @@ fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
 }
 
 /// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; hold up a test
-/// called by its name; or search what git ignores, which no push sends.
+/// called by its name; search what git ignores, which no push sends; or refuse what the public `main` holds already, or
+/// pass over a change of it.
 #[test]
 fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     let (company, case) = Case::copied("true");
@@ -1082,7 +1129,22 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
         let added = case.run_in(folder, "ada", command);
         assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
     }
-    for id in 1..=3 {
+
+    let merged = case.path("merged");
+    public.copy_to(&merged);
+    merged.run(&["add", "notes.md"]);
+    merged.run(&["commit", "-q", "-m", "Notes"]);
+    merged.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let added = case.run_in(&merged, "ada", &whole);
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    fs::write(merged.join("notes.md"), "Lovelace said more.\n").expect("a change");
+    let refused = case.run_in(&merged, "ada", &whole);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains("notes.md:1: Lovelace"),
+        "{said}"
+    );
+    for id in 1..=4 {
         case.ended(id);
     }
 }
@@ -1126,8 +1188,10 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
 }
 
 /// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx
-/// playwright test`, a report opens at once, and the rest is refused. Breaks: start `playwright` from PATH, where the
-/// project keeps none; queue it without npx, which the queue's list names; or start a browser's download at once.
+/// playwright test`, a report opens at once with `npx --yes=false`, which installs no Playwright (it may start one from
+/// npx's cache or a global install), and the rest is refused. Breaks: start `playwright` from PATH, where the project
+/// keeps none; queue it without npx, which the queue's list names; open a report without `--yes=false`; or start a
+/// browser's download at once.
 #[test]
 fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {
     let (company, case) = Case::scripted("");
@@ -1151,7 +1215,7 @@ fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {
     assert!(report.status.success(), "{}", String::from_utf8_lossy(&report.stderr));
     assert_eq!(
         case.journal(),
-        "npx playwright test --project chromium\nnpx playwright show-report\n"
+        "npx playwright test --project chromium\nnpx --yes=false playwright show-report\n"
     );
     let download = playwright(&["install", "chromium"]);
     assert!(!download.status.success());
@@ -1266,6 +1330,104 @@ fn a_stand_in_s_queued_call_ends_without_a_result_and_a_light_one_with_its_own()
         case.journal(),
         "cargo test -p engine a_name\ncargo metadata --no-deps\n"
     );
+}
+
+/// A stand-in's call that the queue does not take starts the real program at once, as it started before the stand-in,
+/// while `co cargo` typed by hand refuses it. Breaks: refuse a stand-in's `cargo update`, or start one typed by hand.
+#[test]
+fn a_stand_in_starts_what_the_queue_does_not_take() {
+    let case = Case::new();
+    let updated = case.stand_in("cargo", &["update", "--dry-run"]);
+    assert!(updated.status.success(), "{}", String::from_utf8_lossy(&updated.stderr));
+    assert_eq!(case.journal(), "cargo update --dry-run\n");
+    let by_hand = case
+        .co(&case.path("clone"), "ada")
+        .args(["cargo", "update"])
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&by_hand.stderr);
+    assert!(said.contains("is neither started by the queue nor light"), "{said}");
+}
+
+/// A stand-in's `cargo install` builds here as the real cargo did, under the session's own lock. Break: refuse it, or
+/// queue it.
+#[test]
+fn a_stand_in_s_install_starts_at_once() {
+    let case = Case::new();
+    let installed = case.stand_in("cargo", &["install", "cargo-deny", "--locked"]);
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    assert_eq!(case.journal(), "cargo install cargo-deny --locked\n");
+}
+
+/// A stand-in's command that acts in the owner's name stays refused. Break: start a stand-in's `cargo publish`.
+#[test]
+fn a_stand_in_refuses_what_is_the_owner_s() {
+    let case = Case::new();
+    let refused = case.stand_in("cargo", &["publish"]);
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("acts in the owner's name"), "{said}");
+    assert_eq!(case.journal(), "");
+}
+
+/// A stand-in's command that the settings add to the queue's programs goes into the queue. Break: start a stand-in's
+/// `cargo miri test` at once once `programs` names it.
+#[test]
+fn a_stand_in_queues_what_the_settings_add() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    assert!(settings.contains(programs), "{settings}");
+    fs::write(
+        &lanes,
+        settings.replacen(programs, "programs = [\"cargo test\", \"cargo miri\"]", 1),
+    )
+    .expect("the settings");
+    let queued = case.stand_in("cargo", &["miri", "test"]);
+    assert_eq!(queued.status.code(), Some(i32::from(QUEUED)));
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo miri test\n");
+}
+
+/// `co run hand` starts a script that `by_hand` names with the real cargo before the stand-in, as the script writes its
+/// build into the clone, and refuses any other. Breaks: leave the stand-ins on the script's PATH, or start a script the
+/// settings don't name.
+#[test]
+fn hand_starts_a_named_script_past_the_stand_ins() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    assert!(settings.contains(programs), "{settings}");
+    let named = format!("{programs}\nby_hand = [\"vendor.sh\"]");
+    fs::write(&lanes, settings.replacen(programs, &named, 1)).expect("the settings");
+    let stand_in = format!(
+        "#!/bin/sh\n# co shim\necho \"stand-in $*\" >> '{}'\nexit 75\n",
+        case.path("journal").display()
+    );
+    case.path("builds/cargo").script(&stand_in).expect("a stand-in");
+    let script = "#!/bin/sh\nset -e\ncargo build --release\n";
+    case.path("clone/vendor.sh").script(script).expect("a script");
+    case.path("clone/other.sh").script(script).expect("a script");
+    let started = case
+        .command(&case.path("clone"), "ada", &["hand", "./vendor.sh"])
+        .output()
+        .expect("co runs");
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    assert_eq!(case.journal(), "cargo build --release\n");
+    let refused = case
+        .command(&case.path("clone"), "ada", &["hand", "./other.sh"])
+        .output()
+        .expect("co runs");
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("`other.sh` is not named by `by_hand`"), "{said}");
+    assert_eq!(case.journal(), "cargo build --release\n");
 }
 
 /// Break: read every task's log to compute `caller.leads` during `co run add`, read the staff log more than once, or

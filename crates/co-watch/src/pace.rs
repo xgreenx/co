@@ -8,7 +8,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_command::reads::ReadLimits;
 use co_core::{Build, ConfigError, MANAGER, Refusal};
 use co_messages::messages::record::Wake;
 use co_usage::Document;
@@ -68,7 +67,7 @@ impl PaceError {
     }
 }
 
-/// `build/budget.toml`: where the accounts' use is read, and what the members may take of the owner's GitHub login.
+/// `build/budget.toml`: where the accounts' use is read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Budget {
@@ -77,9 +76,6 @@ pub struct Budget {
     /// The file that names the accounts that count, under the home folder, with white space between two names; every
     /// account counts without one.
     pub counted: Option<PathBuf>,
-    /// What the members' reads may take of the owner's GitHub login.
-    #[serde(default)]
-    pub reads: ReadLimits,
 }
 
 impl Budget {

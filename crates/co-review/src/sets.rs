@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use co_core::{Build, ConfigError, Refuses, RoleKey, checked_text};
+use co_core::{Build, ConfigError, Globs, Refuses, RoleKey, checked_text};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
@@ -37,6 +37,9 @@ pub struct QuestionSets {
     /// What a reviewer is asked about each trace from a changed function to an entry point; none for nothing.
     #[serde(default)]
     traces: Option<WaysAsked>,
+    /// What is told of the names that the change takes away or alters and that are used outside the code; none for nothing.
+    #[serde(default)]
+    uses: Option<UsesTold>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
@@ -50,6 +53,17 @@ pub(crate) struct WaysAsked {
     pub(crate) most: usize,
     /// The question. One for a reviewer may name the ends of its trace: `{entry}` and `{changed}`.
     pub(crate) question: SetQuestion,
+}
+
+/// What is told of the names of a change that are used outside the code.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UsesTold {
+    /// About how many of them at most.
+    pub(crate) most: usize,
+    /// The files, in any repository, that tell what was: a name taken away stands there rightly.
+    #[serde(default)]
+    pub(crate) past: Globs,
 }
 
 /// How many questions are asked at one time.
@@ -235,7 +249,8 @@ impl Questions {
     /// The settings that ask something.
     fn on(calls: Option<OutsideCalls>, sets: Option<QuestionSets>, scopes: Option<Scopes>) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
-        let sets = sets.filter(|sets| !sets.set.is_empty() || sets.ways.is_some() || sets.traces.is_some());
+        let of_reach = |sets: &QuestionSets| sets.ways.is_some() || sets.traces.is_some() || sets.uses.is_some();
+        let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
         (calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes })
     }
 
@@ -258,6 +273,16 @@ impl Questions {
     /// What is asked about the traces of a change.
     pub(crate) fn traces(&self) -> Option<&WaysAsked> {
         self.sets.as_ref()?.traces.as_ref()
+    }
+
+    /// What is told of the names of a change that are used outside the code.
+    pub(crate) fn uses(&self) -> Option<&UsesTold> {
+        self.sets.as_ref()?.uses.as_ref()
+    }
+
+    /// The files that tell what was, where a name taken away stands rightly.
+    pub fn past(&self) -> Globs {
+        self.uses().map(|uses| uses.past.clone()).unwrap_or_default()
     }
 
     /// The words of the question `name`.

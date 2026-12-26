@@ -7,15 +7,15 @@ use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{At, Body, Event, PrSettled, PrState, PullRequestRef, checked_text};
+use co_core::{At, Body, Event, PrState, PullRequestRef, checked_text};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::Points;
 use crate::log::TaskRow;
 use crate::order::Subtask;
 use crate::store::StoreError;
-use crate::task::{LoadError, Recorded, Task, TaskFile, Tasks};
-use crate::{Points, Row};
+use crate::task::{LoadError, Task, TaskFile, Tasks};
 
 /// How many characters a step has at most where it is written: one line of a list. A stored one reads at any length.
 const LONGEST: usize = 200;
@@ -70,18 +70,17 @@ impl Sight {
 
     /// Each time it was seen of `row` in `task`.
     fn seen_as<'t>(self, task: &'t Task, row: &str) -> Vec<Sighted<'t>> {
-        let own = |pr: &&PullRequestRef| task.rows_of(pr).iter().any(|of| of == row);
         match self {
             Sight::Request => {
                 let stands = |pr: &&PullRequestRef| {
                     let settled = task.settled.get(*pr);
                     settled.is_none_or(|settled| settled.body.state != PrState::Closed)
                 };
-                let links = task.prs.iter().filter(|(pr, _)| own(pr) && stands(pr));
-                let mark = |(pr, by): (&'t PullRequestRef, &String)| {
+                let links = task.prs_of(row).iter().filter(stands);
+                let mark = |pr: &'t PullRequestRef| {
                     let mark = Mark {
                         at: task.linked_at(pr)?,
-                        session: by.clone(),
+                        session: task.prs.get(pr)?.clone(),
                     };
                     Some(Sighted {
                         pr: Some(pr),
@@ -92,26 +91,27 @@ impl Sight {
                 links.filter_map(mark).collect()
             }
             Sight::Merged => {
-                let merges = task.settled.iter().filter(|(pr, _)| own(pr) && task.merged(pr));
-                let mark = |(pr, settled): (&'t PullRequestRef, &Recorded<PrSettled>)| {
+                let merges = task.prs_of(row).iter().filter(|pr| task.merged(pr));
+                let mark = |pr: &'t PullRequestRef| {
+                    let settled = task.settled.get(pr)?;
                     let mark = Mark {
                         at: settled.at,
                         session: settled.session.clone(),
                     };
-                    Sighted {
+                    Some(Sighted {
                         pr: Some(pr),
                         mark,
                         over: Some(settled.at),
-                    }
+                    })
                 };
-                merges.map(mark).collect()
+                merges.filter_map(mark).collect()
             }
             Sight::Live => {
-                let ends = task.events.iter().filter(|event| match &event.body {
-                    Body::Finished(finished) => Row::id_of(&finished.row) == row && finished.seen.is_some(),
+                let ends = task.events_of(row).filter(|(_, event)| match &event.body {
+                    Body::Finished(finished) => finished.seen.is_some(),
                     _ => false,
                 });
-                let mark = |event: &Event| {
+                let mark = |(_, event): (usize, &Event)| {
                     let mark = Mark {
                         at: event.at,
                         session: event.session.clone(),
@@ -411,6 +411,17 @@ impl RowStep {
     }
 }
 
+/// A step that nobody has built yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenStep {
+    /// Its number among them, from 1.
+    pub number: usize,
+    /// How many steps its row has.
+    pub all: usize,
+    /// What it builds.
+    pub text: StepText,
+}
+
 /// The steps of one row, in their order. Printed as `3 of 5`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Steps {
@@ -468,10 +479,15 @@ impl Steps {
 
     /// The first open step that builds something: neither the last one, which says how one sees that it works, nor one
     /// that such a look marks.
-    pub fn to_build(&self) -> Option<&StepText> {
+    pub fn to_build(&self) -> Option<OpenStep> {
         let (_, before) = self.list.split_last()?;
-        let mut open = before.iter().filter(|step| step.mark.is_none()).map(|step| &step.text);
-        open.find(|text| text.sight() != Some(Sight::Live))
+        let builds = |step: &&RowStep| step.mark.is_none() && step.text.sight() != Some(Sight::Live);
+        let (number, step) = (1..).zip(before).find(|(_, step)| builds(step))?;
+        Some(OpenStep {
+            number,
+            all: self.all(),
+            text: step.text.clone(),
+        })
     }
 
     /// The first open step of a member's own that stands before a merge or a look at it live: while there is one, a request

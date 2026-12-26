@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use std::{io, mem, slice, thread};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Whole as _};
-use co_github::{Activity, Answers, ByPr, GitHub, GitHubError, MergeState, MergeStatus, Unread};
+use co_github::{Activity, Answers, ByPr, GitHub, GitHubError, MergeState, MergeStatus, Part as Worker, Unread};
 use co_ledger::needs::{Needs, NeedsError, Reads, Searches, Tells};
 use co_messages::messages::room::{Part, Room};
 use co_store::settings::Settings;
@@ -164,7 +164,7 @@ impl Waiting {
                     merge: &set.config.approvals.merge,
                     github: &*sources.github,
                 };
-                let looked = panic::catch_unwind(AssertUnwindSafe(|| self.look(outside)));
+                let looked = panic::catch_unwind(AssertUnwindSafe(|| Worker::here().does(|| self.look(outside))));
                 match looked {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::waiting: the look failed"),

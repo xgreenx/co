@@ -23,7 +23,6 @@ use super::pressing::LiveLooks;
 use super::serves::Serves;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::live::CompanyRequests;
-use crate::cmd::update::number::NUMBERED;
 use crate::cmd::update::pin::{LOCKED, PIN};
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::{Trials, Way};
@@ -69,7 +68,9 @@ impl Drives for LiveDrives {
         Arc::clone(&self.follow).after(call)
     }
 
-    fn offer(&self, opened @ Opened { pr, passed, laid, .. }: &Opened) -> Result<(), Refusal> {
+    fn offer(&self, Opened { pr, head, passed, laid }: &Opened) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        self.looks.company(&set).link_own(&self.row, pr)?;
         let trial: String = passed.iter().map(|command| format!("\n- `{command}`")).collect();
         let merges = match laid.is_empty() {
             true => format!("It merges by itself once every review is in; `co pr hold {pr}` keeps it from that."),
@@ -87,45 +88,18 @@ impl Drives for LiveDrives {
             .into_iter()
             .chain(laid.iter().map(String::as_str))
             .collect();
-        // The pin is all that such a request changes, or it does not merge by itself.
-        let by_itself = laid.is_empty().then(|| ByItself { after: Vec::new() });
-        self.offers(opened, &files, &text, by_itself)
-    }
-
-    fn number(&self, opened: &Opened) -> Result<(), Refusal> {
-        let pr = &opened.pr;
-        let text = format!(
-            "**The next number of co's releases waits for its reviews:** {pr}\nWhat: whoever takes co from its releases \
-             gets what main has got since the last number.\nA manager merges it once every review is in: the merge \
-             publishes the release."
-        );
-        self.offers(opened, &NUMBERED, &text, None)
-    }
-}
-
-impl LiveDrives {
-    /// Links `opened`, a request that changes `files`, sends its merge line `text`, by which it merges as `by_itself` says or
-    /// by a manager, and opens it to its reviewers.
-    fn offers(
-        &self,
-        Opened { pr, head, .. }: &Opened,
-        files: &[&str],
-        text: &str,
-        by_itself: Option<ByItself>,
-    ) -> Result<(), Refusal> {
-        let set = self.looks.settings();
-        self.looks.company(&set).link_own(&self.row, pr)?;
         let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
-        let unnamed = set.config.approvals.merge.unnamed_runs(&pr.repo, files, text);
+        let unnamed = set.config.approvals.merge.unnamed_runs(&pr.repo, &files, &text);
         let line = MergeAsk {
             pr: pr.clone(),
             sha: head.to_string(),
             tested_on: tested_on.map_err(Refusal::of)?.to_string(),
             joint: false,
             unnamed: Some(unnamed),
-            by_itself,
+            // The pin is all that such a request changes, or it does not merge by itself.
+            by_itself: laid.is_empty().then(|| ByItself { after: Vec::new() }),
         };
-        self.sends.merge_line(&line, text).map_err(Refusal::of)?;
+        self.sends.merge_line(&line, &text).map_err(Refusal::of)?;
         let env = Env::current();
         CompanyRequests {
             main: &self.main,

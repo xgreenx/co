@@ -33,6 +33,13 @@ asked_at_once = { small = 3, large = 5, lines = 100 }
 # most = 4
 # question = { name = "handed", text = "`{entry}` now meets the rule of `{changed}`: is what it hands down still accepted?", card = "cards/reviewer.md:4" }
 
+# The author and each reviewer are told of the commands, options, fields and words that the change takes away or alters and
+# that a script, a workflow, a settings file or a text uses, here or in the project's other repositories (`projects.toml`),
+# those first that are gone, at most `most` of them. `past` names the files that tell what was, in any of them.
+# [uses]
+# most = 3
+# past = ["CHANGELOG.md"]
+
 # A set is asked of a change in one of its `scopes`, or of each change with `any = true`:
 # [[set]]
 # name = "public"

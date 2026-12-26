@@ -1,0 +1,108 @@
+//! `co callers uses`: where else the names are used that a change takes away or alters.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use co_callers::{Beside, Found, Uses};
+use co_core::{Build, Globs, Refusal, Repo, Sha, System};
+use co_github::{Mirror, Mirrors};
+use co_ledger::Projects;
+use co_review::sets::Questions;
+
+use super::Here;
+use crate::Context;
+use crate::cmd::daemon::copies::{CopyUse, StateCopies};
+
+/// `co callers uses [<head>] [--since <base>] [--name <name>]`
+#[derive(Debug, Args)]
+pub struct UsesArgs {
+    /// The change's last commit.
+    #[arg(default_value = "HEAD")]
+    head: String,
+    /// The commit it starts from, in place of where it left origin's main.
+    #[arg(long)]
+    since: Option<String>,
+    /// Tell this name alone, as it is written, such as `--foo`; once for each of several.
+    #[arg(long, value_name = "NAME", allow_hyphen_values = true)]
+    name: Vec<String>,
+}
+
+/// The other repositories of a project, in the copies that the daemon keeps of them.
+#[derive(Debug)]
+pub(crate) struct Neighbours {
+    kept: Vec<Beside>,
+    /// Those that the daemon has not copied yet, so nobody looks there.
+    missing: Vec<Repo>,
+}
+
+impl Neighbours {
+    /// Those of `repo` by the projects in `build`, where the daemon's folder is `state`.
+    pub(crate) fn of(state: PathBuf, build: &Build, repo: &Repo) -> Result<Neighbours, Refusal> {
+        let copies = StateCopies::of(state).at(CopyUse::Names);
+        let beside = Projects::of(build)?.beside(repo).into_iter();
+        let beside = beside.map(|repo| Beside {
+            git_dir: Mirrors::git_dir(&copies, &repo),
+            commit: Mirror::NEWEST.to_owned(),
+            repo,
+        });
+        let (kept, missing): (Vec<_>, Vec<_>) = beside.partition(|one| Mirror::has_newest(&one.git_dir));
+        for Beside { repo, .. } in &missing {
+            tracing::warn!(%repo, "co callers: the daemon has no copy of it yet, so nobody looks there");
+        }
+        Ok(Neighbours {
+            kept,
+            missing: missing.into_iter().map(|one| one.repo).collect(),
+        })
+    }
+
+    /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`.
+    pub(crate) fn uses(&self, clone: &Path, (base, head): (&Sha, &Sha), past: &Globs) -> Result<Found, Refusal> {
+        let uses = Uses {
+            clone,
+            base,
+            head,
+            beside: &self.kept,
+            past,
+        };
+        Ok(uses.found(&System::default())?)
+    }
+}
+
+impl UsesArgs {
+    pub fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
+        let here = Here::now()?;
+        let (base, head) = here.ends(&self.head, self.since.as_deref())?;
+        let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
+        let neighbours = Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
+        let Found { mut used, too_many } = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
+        used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
+        let mut text = String::new();
+        if let Some(names) = too_many {
+            let _ = writeln!(text, "Not looked for: {names} of the change, which are too many.");
+        } else if used.is_empty() {
+            text.push_str(
+                "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",
+            );
+        }
+        for used in used {
+            let is = if used.gone { "gone" } else { "altered" };
+            let _ = writeln!(
+                text,
+                "{} of {}, {}: {is}, {} uses",
+                used.name,
+                used.of,
+                used.at,
+                used.uses.len()
+            );
+            for one in used.uses {
+                let repo = one.repo.map(|repo| format!("{repo} ")).unwrap_or_default();
+                let _ = writeln!(text, "  {repo}{}: {}", one.at, one.text);
+            }
+        }
+        for repo in &neighbours.missing {
+            let _ = writeln!(text, "Not looked in {repo}: the daemon has no copy of it yet.");
+        }
+        Ok(text)
+    }
+}

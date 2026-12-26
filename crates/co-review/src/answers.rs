@@ -22,12 +22,14 @@ use crate::scope::{InScope, ScopeName};
 mod asking;
 mod given;
 mod traces;
+mod uses;
 mod ways;
 
 pub use asking::{AskedAt, AskedTask, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, GivenTrace, Own};
 use traces::{TraceAnswered, Traced};
+use uses::ToldUses;
 use ways::Followed;
 pub use ways::{AskedWay, Callers, NoCallers};
 

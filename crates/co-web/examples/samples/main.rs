@@ -71,7 +71,6 @@ use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
-use co_page::written::Written;
 use co_shown::{PageList, PageScreen, Screens, Stored};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
@@ -111,6 +110,7 @@ fn main() -> Outcome<ExitCode> {
     let company = Company::sample()?;
     let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
+    let (disk, waits) = (disk::sample()?, waits::sample()?);
     let mut stale = false;
     let answers = [
         (MembersRoute::NAME, json(&company.crew(&room)?)?),
@@ -128,17 +128,25 @@ fn main() -> Outcome<ExitCode> {
         (WishesRoute::NAME, json(&wishes::sample()?)?),
         (TrafficRoute::NAME, json(&traffic::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
-        (DiskRoute::NAME, json(&disk::sample()?)?),
+        (DiskRoute::NAME, json(&disk)?),
         (RolesRoute::NAME, json(&roles::sample()?)?),
         (VersionsRoute::NAME, json(&versions::sample()?)?),
-        (WaitsRoute::NAME, json(&waits::sample()?)?),
+        (WaitsRoute::NAME, json(&waits)?),
         (SwitchesRoute::NAME, json(&empty.switches()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
         (TableRoute::NAME, json(&table::sample()?)?),
-        (StreamRoute::NAME, json(&stream::sample(company.crew(&room)?)?)?),
+        (
+            StreamRoute::NAME,
+            json(&stream::sample(
+                company.crew(&room)?,
+                company.standing(&room)?,
+                waits.clone(),
+                disk.clone(),
+            )?)?,
+        ),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();
@@ -755,7 +763,7 @@ impl Company {
             staff: self.staff(),
             screens: self.screens(),
             build: self.build(),
-            written: Written::default(),
+            written: Arc::default(),
             store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(())?)

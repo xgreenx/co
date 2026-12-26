@@ -79,7 +79,6 @@ use std::time::{Duration, Instant};
 
 use about::About;
 use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
-use cmd::awaited::WaitList;
 use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::outbox::Outbox;
@@ -917,11 +916,10 @@ impl Cli {
                 | Area::Page(_)
                 | Area::Update(_)
                 | Area::Version(_)
-                | Area::Run(_)
+                | Area::Run(RunCommand::Turn(_) | RunCommand::Call | RunCommand::Again(_) | RunCommand::Stop(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Watch(WatchArgs::Webhook)
-                | Area::Wait(WaitCommand::List(WaitList { follow: true, .. }))
                 | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))))
         )
     }
@@ -949,13 +947,10 @@ impl Cli {
         .serve();
         System::tell_ended(Used::ended);
         let env = Env::current();
-        let mut out: Box<dyn Output> = match &self.command {
-            Area::Wait(wait) if wait.follows() => Box::new(io::stdout()),
-            _ => Box::new(Piped::new(io::stdout())),
-        };
+        let mut out = Piped::new(io::stdout());
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
-            out: &mut *out,
+            out: &mut out,
         };
         let code = ctx.run(self.command).unwrap_or_else(|refusal| {
             // Standard error may be closed; the exit code still says co refused.

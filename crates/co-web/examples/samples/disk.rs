@@ -109,11 +109,16 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
         docker: None,
     });
     looks.serve(AskDisk { again: true })?;
-    let looked = |_: &_| looks.serve(AskDisk::default()).ok().filter(|stands| !stands.looking);
+    let looked = |_: &_| {
+        looks
+            .serve(AskDisk::default())
+            .ok()
+            .filter(|stands| !stands.facts.looking)
+    };
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut stands = room.wait(deadline, looked).ok_or("the look did not end")?;
     drop(build);
-    stands.free = FREE;
+    stands.facts.free = FREE;
     for kind in &mut stands.kinds {
         for thing in &mut kind.goes {
             let size = SIZES.iter().find(|(name, _)| *name == thing.name);

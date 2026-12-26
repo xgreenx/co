@@ -68,6 +68,9 @@ fn a_repository_is_part_of_each_project_that_names_it() {
     assert_eq!(of("acme-labs/core-contracts"), ["core"]);
     assert_eq!(of("Acme-Labs/Indexer"), ["core", "site"]);
     assert_eq!(of("acme/infra"), Vec::<String>::new());
+    let beside = projects.beside(&"acme-labs/indexer".parse().expect("a repository"));
+    let beside: Vec<&str> = beside.iter().map(|repo| repo.as_str()).collect();
+    assert_eq!(beside, ["acme/site"]);
     assert!("acme.site".parse::<ProjectName>().is_ok());
     assert!("Core".parse::<ProjectName>().is_err());
 }

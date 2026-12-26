@@ -9,9 +9,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Source, Step, Trace, Way};
+use co_callers::{Answer, Asked, Caller, Changed, Found, Index, Kind, Reaches, Shelf, Source, Step, Trace, Way};
 use co_core::{
-    Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
+    Build, Command as Run, CommandRunner as _, GitDir, Globs, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha,
+    ShortSha as _, System,
 };
 use co_github::PullRequest;
 use co_messages::queue::QueueCheck;
@@ -21,8 +22,10 @@ use co_review::change::Checkout;
 use crate::{Checked, Command, Company, Context};
 
 mod traces;
+mod uses;
 
 use traces::TracesArgs;
+use uses::{Neighbours, UsesArgs};
 
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
@@ -34,6 +37,9 @@ pub enum CallersArgs {
     Of(OfArgs),
     /// Print every trace between what a change changes and the entry points, how many there are first.
     Traces(TracesArgs),
+    /// Print each name that a change takes away or alters and that scripts, workflows or texts use, here and in the project's
+    /// other repositories: a command, an option, a field or a word that is read.
+    Uses(UsesArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
@@ -77,6 +83,9 @@ pub struct KeepArgs {
 pub struct InClone {
     here: Here,
     shelf: Shelf,
+    /// The daemon's folder.
+    state: PathBuf,
+    build: Build,
     /// The request's base; without one the change starts where it left origin's main.
     base: Option<Sha>,
 }
@@ -95,6 +104,8 @@ impl InClone {
         Some(InClone {
             here,
             shelf,
+            state,
+            build: company.build().clone(),
             base: None,
         })
     }
@@ -111,13 +122,18 @@ impl InClone {
         }
     }
 
+    /// Where the change that ends at `head` starts.
+    fn start(&self, head: &Sha) -> Result<Sha, Refusal> {
+        match &self.base {
+            Some(base) => self.here.commit(&["merge-base", base.as_str(), head.as_str()]),
+            None => self.here.base(head),
+        }
+    }
+
     fn follow(&self, head: &Sha) -> Result<Answer, Refusal> {
         let asked = Asked {
             clone: &self.here.clone,
-            base: match &self.base {
-                Some(base) => self.here.commit(&["merge-base", base.as_str(), head.as_str()])?,
-                None => self.here.base(head)?,
-            },
+            base: self.start(head)?,
             head: head.clone(),
         };
         Ok(self.shelf.reaches(&asked, &System::default())?)
@@ -132,6 +148,19 @@ impl Callers for InClone {
         }
         self.follow(head)
             .inspect_err(|error| tracing::warn!(%pr, %error, "co callers: the change is not followed"))
+            .ok()
+    }
+
+    /// Nothing is asked about the names of a change that git can't tell, and the log says why.
+    fn uses(&self, pr: &PullRequestRef, head: &Sha, past: &Globs) -> Option<Found> {
+        if pr.repo != self.here.repo {
+            return None;
+        }
+        let used = self.start(head).and_then(|base| {
+            let neighbours = Neighbours::of(self.state.clone(), &self.build, &self.here.repo)?;
+            neighbours.uses(&self.here.clone, (&base, head), past)
+        });
+        used.inspect_err(|error| tracing::warn!(%pr, %error, "co callers: who uses its names is not looked for"))
             .ok()
     }
 }
@@ -260,6 +289,7 @@ impl Command for CallersArgs {
         let text = match self {
             CallersArgs::Of(of) => of.text(ctx)?,
             CallersArgs::Traces(traces) => return traces.tell(ctx).map(|()| ExitCode::SUCCESS),
+            CallersArgs::Uses(uses) => uses.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
         };
         ctx.out

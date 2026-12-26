@@ -1,7 +1,9 @@
 //! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
-use co_callers::{Answer, Changed, Entry, Kind, Place, Reaches, Source, Step, Way};
-use co_core::{PullRequestRef, Sha};
+use co_callers::{
+    Answer, Changed, Entry, Found, Kind, NameKind, Place, Reaches, Source, Step, TooManyNames, Use, Used, Way,
+};
+use co_core::{Globs, PullRequestRef, Sha};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
 use co_review::answers::{AskedAt, Callers, GivenAnswers};
 
@@ -40,9 +42,60 @@ const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
 #[derive(Debug)]
 struct Index(Answer);
 
+/// At most two names are told that are used outside the code.
+const USES: &str = r#"
+author = "Show each."
+asked_at_once = { small = 1, large = 1, lines = 10 }
+[uses]
+most = 2
+past = ["history.md"]
+"#;
+
+/// Tells the same uses of names for every change, and follows none.
+#[derive(Debug)]
+struct Names(Found);
+
+impl Callers for Names {
+    fn reaches(&self, _: &PullRequestRef, _: &Sha) -> Option<Answer> {
+        None
+    }
+
+    fn uses(&self, _: &PullRequestRef, _: &Sha, past: &Globs) -> Option<Found> {
+        assert!(past.holds("history.md"));
+        Some(self.0.clone())
+    }
+}
+
+/// The option `name`, declared at `line`, with `uses` lines of a script that use it.
+fn used(name: &str, line: u32, gone: bool, uses: u32) -> Used {
+    let script = |line| Use {
+        repo: (line > 1).then(|| "acme/scripts".parse().expect("a repository")),
+        at: Place {
+            file: "run.sh".to_owned(),
+            line,
+        },
+        text: format!("tool {name}"),
+    };
+    Used {
+        kind: NameKind::Option,
+        name: name.to_owned(),
+        of: "SendArgs".to_owned(),
+        gone,
+        at: Place {
+            file: "src/args.rs".to_owned(),
+            line,
+        },
+        uses: (1..=uses).map(script).collect(),
+    }
+}
+
 impl Callers for Index {
     fn reaches(&self, _: &PullRequestRef, _: &Sha) -> Option<Answer> {
         Some(self.0.clone())
+    }
+
+    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Found> {
+        None
     }
 }
 
@@ -104,7 +157,7 @@ impl Case {
     }
 
     /// What `co pr link` prints for its author by `index`, once `answers` are recorded.
-    fn follow(&self, index: &Index, answers: Option<&str>) -> Outcome<String> {
+    fn follow(&self, index: &dyn Callers, answers: Option<&str>) -> Outcome<String> {
         let given: Option<GivenAnswers> = answers.map(str::parse).transpose()?;
         let at = AskedAt {
             task_id: &self.desk.task,
@@ -186,6 +239,57 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
         places(&said),
         ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
     );
+    Ok(())
+}
+
+/// Breaks: tell of an altered name before one that is gone; leave out where it is used, or how many are not told; keep it
+/// back that no command is looked for; or tell the author again beside its answers.
+#[test]
+fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
+    let case = Case::of_ways()?;
+    case.set("questions.toml", USES)?;
+    let names = |used, too_many| Names(Found { used, too_many });
+    let all = names(
+        vec![
+            used("--all", 3, false, 1),
+            used("--foo", 9, true, 5),
+            used("--ink", 12, false, 1),
+        ],
+        None,
+    );
+    let told = "used outside the code, so look whether each place still holds; `co callers uses` tells them all:\n";
+    let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1, acme/scripts run.sh:2, acme/scripts run.sh:3 and 2 more\n";
+    let rest = "- the option `--all` (src/args.rs:3) is altered: run.sh:1\n- names beside these: 1\n";
+    assert_eq!(case.follow(&all, None)?, format!("{told}{foo}{rest}"));
+    assert_eq!(case.follow(&all, Some(r#"{"answers": []}"#))?, "");
+    let fields = names(vec![used("--foo", 9, true, 1)], Some(TooManyNames::Commands));
+    let untold = "nobody looked who uses the commands and the options of the change: they are too many.\n";
+    let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1\n";
+    assert_eq!(case.follow(&fields, None)?, format!("{untold}{told}{foo}"));
+    assert_eq!(case.follow(&names(Vec::new(), None), None)?, "");
+    Ok(())
+}
+
+/// Breaks: tell the author alone; or tell a reviewer only where its role is asked something.
+#[test]
+fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
+    let mut case = Case::by_role()?;
+    case.set("questions.toml", USES)?;
+    case.push(HEAD, FILE);
+    let read = |found: Found| -> Outcome<Option<String>> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        Ok(case.desk.co("peer").ask_reader(&case.github, pr, &Names(found), None)?)
+    };
+    let one = Found {
+        used: vec![used("--foo", 9, true, 1)],
+        too_many: None,
+    };
+    let told = read(one)?.ok_or("told nothing")?;
+    assert!(
+        told.ends_with("\n- the option `--foo` (src/args.rs:9) is gone: run.sh:1\n"),
+        "{told}"
+    );
+    assert_eq!(read(Found::default())?, None);
     Ok(())
 }
 

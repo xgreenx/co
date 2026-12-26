@@ -24,6 +24,7 @@ mod free;
 mod fresh;
 mod handover;
 mod hindsight;
+mod joined;
 mod last_row;
 mod learned;
 mod leave;

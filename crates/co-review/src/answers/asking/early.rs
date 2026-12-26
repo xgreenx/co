@@ -100,6 +100,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(head.filter(waits).map(|head| {
             let asked = AskedOfAuthor {
                 unindexed: None,
+                uses: None,
                 task_id: at.task_id,
                 pr: at.pr,
                 questions: &questions,

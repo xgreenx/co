@@ -237,6 +237,11 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git tells the commits that go out and their texts",
     )]),
+    typed("developer", "callers uses --since HEAD~1").may(&[grows(
+        What::Programs,
+        0,
+        "git tells what the change does and who uses its names",
+    )]),
     typed("developer", "commands"),
     typed("developer", "settings acts ."),
     typed("developer", "github"),
@@ -276,6 +281,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
+    asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),
     asks("developer", "pr unhold $PR", &["queue.open", "pr.unhold"]),
     asks(
@@ -325,7 +331,8 @@ pub(super) const ASKS: &[Asks] = &[
 /// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
-/// others of `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it.
+/// others of `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it. `cargo`, `forge`,
+/// `playwright` and `run hand` start a program whose asks are its own.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
@@ -380,6 +387,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "run add",
     "run again",
     "run call",
+    "run hand",
     "run hold",
     "run out",
     "run stop",

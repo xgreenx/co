@@ -21,13 +21,17 @@ use co_store::Stage;
 use co_store::order::Subtask;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
+use co_watch::event::GitHubEvent;
+use co_watch::hook::Kind;
 use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
+use co_watch::prs::Hears as _;
 use co_watch::stages::{LastTold, Learned, StageReads};
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
+use crate::crowded::event;
 use crate::moves::room;
 use crate::program::Holding;
 
@@ -143,7 +147,12 @@ impl Epic {
         let mail = TempDir::new_in(self._kept.path()).expect("a folder").keep();
         let room = room(&mail);
         let store = Arc::clone(self.folder.shared().reading());
-        let line = PlaceLine::open(self._kept.path().join(PlaceLine::FILE), Arc::clone(&room)).expect("a line");
+        let line = PlaceLine::open(
+            self._kept.path().join(PlaceLine::FILE),
+            Arc::clone(&room),
+            Arc::new(Hands::at(AT.parse().expect("a time"))),
+        )
+        .expect("a line");
         StageReads {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
@@ -265,6 +274,8 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         told: None,
         mends: None,
         room: false,
+        first: None,
+        works: None,
     }
 }
 
@@ -292,9 +303,14 @@ fn a_change_of_who_waits_for_a_place_is_told() {
     );
 
     reads.line.join(finished(None, HEAD));
+    let pushed = GitHubEvent {
+        branch: Some("oven".to_owned()),
+        head: Some(commit_id(MERGE)),
+        ..event(Kind::Push, None)
+    };
     let before = reads.room.moves(Part::Line);
     for _ in 0..2 {
-        reads.line.leave(&pull(URL).repo, "oven");
+        reads.line.hear(&pushed);
     }
     assert_eq!(reads.room.moves(Part::Line), before + 1, "it leaves once");
 }
@@ -502,7 +518,7 @@ fn the_approves_its_files_ask_for_come_first() {
     github.add(URL, HEAD, &["src/oven.rs"]);
     let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
     let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
-    let next = "waits for the approval of security-auditor, team-lead";
+    let next = "waits for the approval of a security-auditor and a team-lead";
     assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
 }
 

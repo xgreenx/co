@@ -169,7 +169,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
-| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early; how much of the owner's GitHub login the members' reads may take |
+| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |
@@ -350,7 +350,7 @@ python3 -I changes/changes.py             # prints the next version's part
 python3 -I changes/changes.py cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
 ```
 
-The daemon of the company that `co` is made in opens the request of the next number once a day, where `numbers` stands under `next` in its `version.toml`. A note that ends with `.do.md` grows the middle number, any other the last one.
+`python3 -I changes/number.py` gives `co` its next number: it opens a draft from the newest state of `main` that served, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. The script's own text names the steps after it.
 
 ## Layout
 

@@ -34,7 +34,7 @@ impl Pages for ReleasedTasks {
                 let told = Told {
                     task,
                     title: task.title.as_ref().filter(tells)?,
-                    goal: task.goal.as_ref().filter(tells),
+                    goal: task.more.goal.as_ref().filter(tells),
                 };
                 Some(Page {
                     name: format!("tasks/{}", task.id),
@@ -64,10 +64,10 @@ impl fmt::Display for Told<'_> {
         if let Some(since) = task.paused {
             writeln!(f, "paused since {since}")?;
         }
-        if let Some(filled) = task.filled {
+        if let Some(filled) = task.more.filled {
             writeln!(f, "parts done: {} of {}", filled.done, filled.all)?;
         }
-        for pr in &task.prs {
+        for pr in &task.more.prs {
             let (owner, repo, number) = (&pr.owner, &pr.repo, pr.number);
             writeln!(f, "open change: https://github.com/{owner}/{repo}/pull/{number}")?;
         }

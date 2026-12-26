@@ -447,7 +447,7 @@ fn a_start_counts_the_single_rows_that_go_on() -> Outcome {
         card.text.lines().next().map(str::to_owned),
         Some(format!(
             "held by {OWNER} since 2026-12-17 10:00 UTC but for T-0001 and 40 single rows, which `co next` names: no \
-             other row is offered, taken, freed or merged"
+             other row is offered, taken, freed or merged, but the review of a request from outside the company is"
         ))
     );
     let held = Change::Held {

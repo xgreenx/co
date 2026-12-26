@@ -17,7 +17,7 @@ use super::given::Says;
 use super::traces::Reached;
 use super::{
     AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Callers, Followed, GivenAnswers,
-    GivenGrounds, Grounds, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, Waiting,
+    GivenGrounds, Grounds, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, ToldUses, Waiting,
 };
 use crate::company::{Company, CompanyError};
 use crate::findings::Line;
@@ -100,6 +100,13 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             self.followed = Some(reaches);
         }
         self.followed.as_ref()?.as_ref()
+    }
+
+    /// Who uses the names of the change outside the code; none where the settings tell nobody or nobody can look here.
+    fn uses(&self, questions: &Questions) -> Option<ToldUses> {
+        let told = questions.uses()?;
+        let found = self.at.callers.uses(self.at.pr, self.at.sha, &told.past)?;
+        Some(ToldUses { found, most: told.most })
     }
 
     /// What the change asks at the head, with the answers of `log` that end there; `reaches` is what it reaches.
@@ -366,6 +373,7 @@ impl Company<'_, Store> {
         }
         let asked = AskedOfAuthor {
             unindexed: texts.unindexed.as_ref(),
+            uses: given.is_none().then(|| texts.uses(&questions)).flatten(),
             task_id: at.task_id,
             pr: at.pr,
             questions: &questions,
@@ -706,6 +714,8 @@ struct AskedOfAuthor<'h> {
     all: bool,
     /// The base without an index, for want of which the change is not followed.
     unindexed: Option<&'h Sha>,
+    /// Who uses its names; none beside answers, whose author was told.
+    uses: Option<ToldUses>,
 }
 
 impl fmt::Display for AskedOfAuthor<'_> {
@@ -719,6 +729,9 @@ impl fmt::Display for AskedOfAuthor<'_> {
         }
         if let Some(followed) = &self.head.followed {
             followed.fmt(f)?;
+        }
+        if let Some(uses) = &self.uses {
+            uses.fmt(f)?;
         }
         if self.questions.traces().is_some() {
             Unmarked(self).fmt(f)?;

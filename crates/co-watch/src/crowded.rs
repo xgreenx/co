@@ -10,14 +10,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{Build, Clock, Decision, PullRequestRef, Refusal, Repo, ShortSha as _, Subject, Whole as _};
+use co_core::{Build, Clock, Decision, PullRequestRef, Refusal, Repo, ShortSha as _, Subject, TEAM_LEAD, Whole as _};
 use co_github::crowd::{ALONE, Change, Few, MENDS};
 use co_github::github::GitHub;
 use co_github::{GitHubError, MainRow, OpenPull};
 use co_messages::answer::{Answer, Asking};
-use co_messages::members::KeptStaff;
+use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
+use co_messages::send::Secrets;
 use co_store::Row;
+use co_store::called::called;
 use co_store::index::Index;
 use co_store::order::Subtask;
 use co_store::roster::Roster;
@@ -29,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::calls::{CallBoard, Followed};
 use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
-use crate::placeline::{Finished, PlaceLine, Places, Tip};
+use crate::placeline::{Finished, First, PlaceLine, Places, Tip};
 use crate::prs::Hears;
 use crate::stages::Author;
 
@@ -124,6 +126,27 @@ pub struct CrowdAsk {
     pub tip: Option<Tip>,
 }
 
+/// `pr.first`: a team lead puts the finished change on a branch first in its line for a place; answered with how many stand
+/// before it still.
+pub struct FirstRoute;
+
+impl Route for FirstRoute {
+    const NAME: &'static str = "pr.first";
+    type Ask = PutFirst;
+    type Answer = usize;
+}
+
+/// Which change goes first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutFirst {
+    /// Its branch.
+    pub branch: String,
+    /// Its repository; none where one line alone holds the branch.
+    pub repo: Option<Repo>,
+    /// Why, for those it goes past.
+    pub because: String,
+}
+
 /// Judges whether one more request may open, and which open ones are to be joined.
 pub struct Crowd<G> {
     /// The company's `build/`, whose rows say how many there may be.
@@ -138,6 +161,8 @@ pub struct Crowd<G> {
     pub board: CallBoard,
     /// The finished changes that wait for a place.
     pub line: Arc<PlaceLine>,
+    /// What finds a credential in a lead's reason, which refuses it.
+    pub secrets: Arc<dyn Secrets>,
     /// The time.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -288,6 +313,7 @@ impl<G: GitHub> Crowd<G> {
             self.pulls.moves(&ask.repo);
         }
         let open = self.pulls.at(&ask.repo, now)?;
+        self.let_go(&ask.repo, &open)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
         let change = own.map_or(
             Change {
@@ -349,10 +375,24 @@ impl<G: GitHub> Crowd<G> {
         let Some(tip) = &ask.tip else {
             return Ok(refused.map(|(text, ..)| text));
         };
+        let change_in_line = |row, mends| Finished {
+            member: asking.member.to_string(),
+            name: asking.name.to_string(),
+            repo: ask.repo.clone(),
+            own: ask.own.clone(),
+            row,
+            tip: tip.clone(),
+            since: now.into(),
+            told: None,
+            mends,
+            room: false,
+            works: None,
+            first: None,
+        };
         Ok(match refused {
             None => {
                 match ask.own {
-                    Some(_) => self.line.leave(&ask.repo, &tip.branch),
+                    Some(_) => self.line.goes_in(change_in_line(None, None), now),
                     None => self.line.drafts_by(&ask.repo, &tip.branch, now),
                 }
                 None
@@ -370,21 +410,19 @@ impl<G: GitHub> Crowd<G> {
                          team lead makes room for it"
                     )
                 });
-                let before = self.line.join(Finished {
-                    member: asking.member.to_string(),
-                    name: asking.name.to_string(),
-                    repo: ask.repo.clone(),
-                    own: ask.own.clone(),
-                    row,
-                    tip: tip.clone(),
-                    since: now.into(),
-                    told: None,
-                    mends,
-                    room: false,
+                let before = self.line.join(change_in_line(row, mends));
+                let first = self.line.first(&ask.repo, &tip.branch).and_then(|one| {
+                    let first = one.first?;
+                    Some(format!(
+                        " (`{}` goes first, by {}: {})",
+                        one.tip.branch, first.by, first.because
+                    ))
                 });
                 Some(format!(
-                    "{text}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it: it counts as \
-                     no work of yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",
+                    "{text}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}: it \
+                     counts as no work of yours, so take another piece, and you hear once a place is free. A push to `{}` makes \
+                     it work again",
+                    first.unwrap_or_default(),
                     tip.branch
                 ))
             }
@@ -419,6 +457,17 @@ impl<G: GitHub> Crowd<G> {
         plan.map_or_else(|_| Vec::new(), |plan| plan.open_rows())
     }
 
+    /// Takes out of the line what needs no place of `repo` any more, by its `open` requests and the cancelled rows.
+    fn let_go(&self, repo: &Repo, open: &[OpenPull]) -> Result<(), PassError> {
+        Ok(self.staff.read(|index, _| {
+            let cancelled = |row: &Subtask| {
+                let task = index.task(&row.task);
+                task.is_some_and(|task| task.cancelled.contains_key(&row.row))
+            };
+            self.line.let_go(repo, open, cancelled);
+        })?)
+    }
+
     /// Whom of those in line a place is free for at `now`.
     fn call(&self, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let rows = MainRow::all(&self.build)?;
@@ -436,6 +485,7 @@ impl<G: GitHub> Crowd<G> {
             {
                 self.line.still_mends(&repo, red.as_deref());
             }
+            self.let_go(&repo, &open)?;
             let most = Few::of(&rows, repo.as_str()).most;
             tells.extend(self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open, now);
@@ -455,6 +505,29 @@ impl<G: GitHub> Crowd<G> {
 impl<G: GitHub + Send + Sync + 'static> Answer<CrowdRoute> for Arc<Crowd<G>> {
     fn answer(&self, asking: &Asking, ask: CrowdAsk) -> Result<Option<String>, Refusal> {
         self.refusal(asking, &ask).map_err(Refusal::of)
+    }
+}
+
+impl<G: GitHub + Send + Sync + 'static> Answer<FirstRoute> for Arc<Crowd<G>> {
+    fn answer(&self, asking: &Asking, ask: PutFirst) -> Result<usize, Refusal> {
+        let reach = self.staff.reach()?;
+        if !reach
+            .directory
+            .held_by(asking.member.as_str())
+            .any(|role| role == TEAM_LEAD)
+        {
+            return Err(Refusal::new(format!(
+                "which change goes first in line is a {}'s word",
+                called(TEAM_LEAD)
+            )));
+        }
+        let first = First {
+            by: asking.name.to_string(),
+            because: self.secrets.reason(&ask.because)?,
+            told: false,
+        };
+        let put = self.line.put_first(&ask.branch, ask.repo.as_ref(), first);
+        put.map_err(|why| Refusal::new(format!("the branch {}: {why}", ask.branch)))
     }
 }
 
