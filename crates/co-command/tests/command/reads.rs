@@ -3,7 +3,9 @@
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 
-use co_command::reads::{AT_ONCE, Answered, Here, NoRead, Of, OwnersGh, PAGED, READS, Read, ReadError, Shown};
+use co_command::reads::{
+    AT_ONCE, Answered, Here, MOST, NoRead, Of, OwnersGh, PAGED, READS, RESERVE, Read, ReadError, Shown,
+};
 use co_core::{Clock, Command, CommandRunner, Done, Repo, RunError};
 use co_fixtures::clock::Hands;
 use jiff::{SignedDuration, Timestamp};
@@ -52,6 +54,12 @@ fn gh_gets_words_put_together_anew() {
         ),
         ("issue view 4 -c", "issue view --repo=ada/company --comments -- 4"),
         ("release view", "release view --repo=ada/company"),
+        (
+            "release view pkg/v1.2.0-rc.1",
+            "release view --repo=ada/company -- pkg/v1.2.0-rc.1",
+        ),
+        ("pr view #9", "pr view --repo=ada/company -- #9"),
+        ("pr view feat/oven_2", "pr view --repo=ada/company -- feat/oven_2"),
         ("release list -R https://github.com/o/r", "release list --repo=o/r"),
         ("repo view", "repo view -- ada/company"),
         ("repo view O/R --json name", "repo view --json=name -- o/r"),
@@ -66,8 +74,8 @@ fn gh_gets_words_put_together_anew() {
         ),
         ("api rate_limit", "api --method=GET -- rate_limit"),
         (
-            "api orgs/ada/teams?per_page=9 --paginate",
-            "api --method=GET --paginate -- orgs/ada/teams?per_page=9",
+            "api orgs/ada/repos?per_page=9 --paginate",
+            "api --method=GET --paginate -- orgs/ada/repos?per_page=9",
         ),
         (
             "api repos/o/r/branches/a%2Fb",
@@ -119,6 +127,28 @@ fn no_other_call_is_a_read() {
         "api graphql -f query=query{viewer{login}}",
         "api user/repos",
         "api repositories/1",
+        "pr view https:/o/r/pull/9",
+        "pr checks https:/o/r/pull/9",
+        "issue view https:/o/r/issues/9",
+        "issue view oven",
+        "pr view o:oven",
+        "pr view ../../p/q",
+        "pr view -- -w",
+        "release view ../../../../p/q/releases/latest",
+        "release view v1/../../../../p/q",
+        "release view %2e%2e/x",
+        "release view v1?x=1",
+        "release view v1#x",
+        "release view v1//x",
+        "repo view o/r --branch ../x",
+        "repo view o/r -b x&y=%2e",
+        "api users/ada/events",
+        "api users/ada/events/orgs/x",
+        "api users/ada/received_events",
+        "api orgs/ada/repos/x",
+        "pr list --limit many",
+        "pr list --limit 0",
+        "pr list --limit 1001",
         "api search/code?q=a",
         "api https://api.github.com/repos/o/r",
         "api repos/o/r -X DELETE",
@@ -179,6 +209,8 @@ struct Gh {
     env: Arc<Mutex<Vec<String>>>,
     visibility: &'static str,
     out: Vec<u8>,
+    /// What is left of the login's limits, and how often that was asked.
+    left: Arc<Mutex<(u32, u32, usize)>>,
 }
 
 impl Gh {
@@ -188,6 +220,7 @@ impl Gh {
             env: Arc::default(),
             visibility,
             out: out.to_owned(),
+            left: Arc::new(Mutex::new((5000, 5000, 0))),
         }
     }
 
@@ -199,6 +232,22 @@ impl Gh {
 impl CommandRunner for Gh {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let line = command.argv().join(" ");
+        if line.ends_with(" rate_limit") {
+            let mut left = self.left.lock().expect("the limits");
+            left.2 += 1;
+            let (core, graphql, _) = *left;
+            let reset = noon().as_second() + 600;
+            return Ok(Done {
+                program: "gh".to_owned(),
+                code: Some(0),
+                signal: None,
+                stdout: format!(
+                    r#"{{"core":{{"remaining":{core},"reset":{reset}}},"graphql":{{"remaining":{graphql},"reset":{reset}}},"search":{{}}}}"#
+                )
+                .into_bytes(),
+                stderr: Vec::new(),
+            });
+        }
         let asks = line.contains(".visibility");
         self.started.lock().expect("the calls").push(line);
         let shown = format!("{command:?}");
@@ -324,7 +373,7 @@ struct Gate(Arc<Barrier>);
 
 impl CommandRunner for Gate {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
-        if command.argv().last().is_some_and(|word| word != "1") {
+        if command.argv().last().is_some_and(|word| word == "9") {
             self.0.wait();
             self.0.wait();
         }
@@ -335,6 +384,56 @@ impl CommandRunner for Gate {
             stdout: Vec::new(),
             stderr: Vec::new(),
         })
+    }
+}
+
+/// Break: count a list as one read, whatever it asks for.
+#[test]
+fn a_long_list_counts_its_pages() {
+    let gh = Gh::of("private", b"");
+    let reads = owners(&gh, Hands::at(noon()));
+    let list = |limit: usize| read(&format!("pr list --limit {limit}")).expect("a read");
+    for _ in 0..READS / 10 {
+        reads.read("dev-1", &list(MOST), on_ada).expect("an answer");
+    }
+    assert!(matches!(
+        reads.read("dev-1", &list(1), on_ada),
+        Err(ReadError::Spent(_))
+    ));
+    for _ in 0..READS {
+        reads.read("dev-2", &list(100), on_ada).expect("an answer");
+    }
+}
+
+/// Break: look at one of the two limits alone, ask for them at each read, or keep them for good.
+#[test]
+fn members_leave_the_login_what_merges_need() {
+    let one = read("pr view 9").expect("a read");
+    for (core, graphql) in [(RESERVE - 1, 5000), (5000, RESERVE - 1)] {
+        let (gh, clock) = (Gh::of("private", b""), Hands::at(noon()));
+        let reads = owners(&gh, clock.clone());
+        for _ in 0..3 {
+            reads.read("dev-1", &one, on_ada).expect("an answer");
+        }
+        let left = |core, graphql| {
+            let mut left = gh.left.lock().expect("the limits");
+            (left.0, left.1) = (core, graphql);
+            left.2
+        };
+        assert_eq!(left(core, graphql), 1, "it was asked once for the three");
+        clock.pass(SignedDuration::from_mins(1));
+        let refused = reads.read("dev-1", &one, on_ada).expect_err("a refusal");
+        assert!(
+            refused.spent() && matches!(refused, ReadError::Reserved(_)),
+            "{refused}"
+        );
+        let own = reads.allow("dev-1", 1, &[], on_ada).expect_err("a refusal");
+        assert!(matches!(own, ReadError::Reserved(_)), "{own}");
+        let rate = read("api rate_limit").expect("a read");
+        assert!(reads.read("dev-1", &rate, on_ada).is_ok(), "the limit itself is shown");
+        left(5000, 5000);
+        clock.pass(SignedDuration::from_mins(1));
+        reads.read("dev-1", &one, on_ada).expect("an answer");
     }
 }
 

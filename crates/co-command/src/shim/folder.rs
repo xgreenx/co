@@ -1,6 +1,8 @@
 //! The repository of the folder a gh call runs in: what git's remotes there name for a read, what gh answers for a
 //! write.
 
+use std::iter;
+
 use co_core::{Done, Repo};
 
 use super::{GhCall, Shim, ShimEnv, ShimError};
@@ -82,6 +84,15 @@ impl Shim<'_> {
     }
 }
 
+impl Shim<'_> {
+    /// The line that git answers `args` with in this folder; none where it says nothing.
+    fn git_says(&self, args: &[&str]) -> Option<String> {
+        let argv = iter::once("git").chain(args.iter().copied()).map(str::to_owned);
+        let done = self.run(argv, Some(self.cwd)).ok()?.checked().ok()?;
+        Some(String::from_utf8_lossy(&done.stdout).trim().to_owned()).filter(|line| !line.is_empty())
+    }
+}
+
 impl Here for Shim<'_> {
     fn repo(&self) -> Option<Repo> {
         match self.env.set("GH_REPO") {
@@ -91,8 +102,17 @@ impl Here for Shim<'_> {
     }
 
     fn branch(&self) -> Option<String> {
-        let head = ["git", "symbolic-ref", "--short", "HEAD"].map(str::to_owned);
-        let done = self.run(head, Some(self.cwd)).ok()?.checked().ok()?;
-        Some(String::from_utf8_lossy(&done.stdout).trim().to_owned()).filter(|branch| !branch.is_empty())
+        let branch = self.git_says(&["symbolic-ref", "--short", "HEAD"])?;
+        // As gh has it: the branch of a pull request from elsewhere is set to its number, any other to its own name.
+        let Some(merges) = self.git_says(&["config", "--get", &format!("branch.{branch}.merge")]) else {
+            return Some(branch);
+        };
+        let number = merges
+            .strip_prefix("refs/pull/")
+            .and_then(|rest| rest.strip_suffix("/head"));
+        match number {
+            Some(number) => Some(number.to_owned()),
+            None => (merges.strip_prefix("refs/heads/") == Some(branch.as_str())).then_some(branch),
+        }
     }
 }

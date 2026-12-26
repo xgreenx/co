@@ -24,8 +24,9 @@ use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
 use crate::github::{ByPr, GitHub, Result};
 
-/// How long a command waits for the daemon's answer: one read takes several calls of GitHub.
-const ANSWERS: Duration = Duration::from_secs(125);
+/// How long a command waits for the daemon's answer: it looks at the login's limit and at who may read the repository
+/// before the read, which takes several calls of GitHub.
+const ANSWERS: Duration = Duration::from_secs(185);
 /// How many pull requests of a list count as one read.
 const LISTED: usize = 10;
 

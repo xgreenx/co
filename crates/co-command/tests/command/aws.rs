@@ -14,6 +14,7 @@ const SIGNED_IN: &str = r#"{"Version":1,"AccessKeyId":"OWN","SecretAccessKey":"o
 
 const TABLE: &str = r#"
 region = "us-east-1"
+closed_actions = ["lambda:ListFunctions", "ecs:DescribeTaskDefinition"]
 
 [sign_in]
 company = ["/bin/signs-in", "--certificate", "/keys/aws.pem"]
@@ -44,7 +45,7 @@ data-urlencode = "RoleArn=arn:aws:iam::123456789012:role/company"
 data-urlencode = "RoleSessionName=dev-1"
 data-urlencode = "DurationSeconds=3600"
 data-urlencode = "PolicyArns.member.1.arn=arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"
-data-urlencode = "Policy={\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":\"s3:GetObject*\",\"Resource\":[\"arn:aws:s3:::acme-state/*\"]}]}"
+data-urlencode = "Policy={\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"s3:GetObject*\"],\"Resource\":[\"arn:aws:s3:::acme-state/*\"]},{\"Effect\":\"Deny\",\"Action\":[\"lambda:ListFunctions\",\"ecs:DescribeTaskDefinition\"],\"Resource\":[\"*\"]}]}"
 "#;
 
 fn noon() -> Timestamp {
@@ -211,11 +212,13 @@ fn the_daemon_signs_in_again_before_its_own_session_ends() {
 /// Break: key a kept session by the profile's name alone.
 #[test]
 fn a_changed_table_hands_out_a_new_session() {
-    let desk = Desk::new();
-    desk.session("dev-1", "test").expect("a session");
-    desk.lay(&TABLE.replace("acme-state", "acme-other"));
-    let session = desk.session("dev-1", "test").expect("a session");
-    assert_eq!(session.access_key_id, "HANDED-3");
+    for (was, now) in [("acme-state", "acme-other"), ("lambda:ListFunctions", "lambda:List*")] {
+        let desk = Desk::new();
+        desk.session("dev-1", "test").expect("a session");
+        desk.lay(&TABLE.replace(was, now));
+        let session = desk.session("dev-1", "test").expect("a session");
+        assert_eq!(session.access_key_id, "HANDED-3", "{now}");
+    }
 }
 
 /// Break: sign in before the name is looked up.
