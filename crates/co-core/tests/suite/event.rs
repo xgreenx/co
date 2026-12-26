@@ -3,8 +3,11 @@
 //! `fixtures/event/every-kind.jsonl` is one line of every kind as the live logs hold it: field order, defaults and
 //! escapes. A new kind adds its line; a line there never changes, since the logs keep it.
 
+use std::collections::BTreeSet;
+
 use co_core::{
     Body,
+    ChangeId,
     Decision,
     Event,
     EventError,
@@ -77,13 +80,46 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 74);
+    assert_eq!(lines.len(), 80);
     for line in lines {
         let event = Event::from_json(line)
             .expect("reads")
             .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
+}
+
+/// Once a number is a change's first name, each record that may hold it does: the kinds that keep a link are those that
+/// name a pull request of GitHub's. Break: forget a kind, and a part of a change's history stays under its link.
+#[test]
+fn each_record_that_may_hold_a_change_s_number_takes_it() {
+    let number: ChangeId = "C-0001".parse().expect("a number");
+    let mut kept = BTreeSet::new();
+    for line in json_lines(include_str!("../fixtures/event/every-kind.jsonl")) {
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
+        let kind = event.body.kind();
+        let named = Event {
+            body: event.body.by_first_name(|_| Some(number)),
+            ..event
+        };
+        if named.to_json().expect("writes").contains("/pull/") {
+            kept.insert(kind);
+        }
+    }
+    let of_github = [
+        "act-granted",
+        "change-shown",
+        "finished",
+        "granted",
+        "held",
+        "merged",
+        "outside",
+        "push-counts",
+        "reviews-judged",
+    ];
+    assert_eq!(kept, BTreeSet::from(of_github));
 }
 
 /// `fixtures/event/subjects.jsonl`: a verdict and a message on each form a subject has, and a grant on a release.

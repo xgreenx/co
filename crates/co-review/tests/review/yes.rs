@@ -148,7 +148,7 @@ impl Desk {
         let url = format!("https://github.com/{SECOND_REPO}/pull/4");
         let desk = Desk::open()?.with_second_repo()?;
         let linked = PrLinked {
-            url: pull(&url),
+            url: pull(&url).into(),
             author: String::new(),
         };
         desk.write_as("developer", linked)?;
@@ -313,7 +313,7 @@ fn the_author_names_the_decision_in_nobody_s_place() -> Outcome {
     let desk = Desk::asking()?;
     let yes = desk.say_yes()?;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     desk.write_as("architect", linked)?;
@@ -674,7 +674,7 @@ fn a_joint_request_merges_by_a_yes_that_holds_for_the_part_of_the_owners() -> Ou
     let github = joining(&[part])?;
     let another = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: pull(part),
+        url: pull(part).into(),
         author: String::new(),
     };
     desk.write_to(&another, "manager", linked)?;

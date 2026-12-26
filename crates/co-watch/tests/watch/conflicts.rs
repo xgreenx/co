@@ -199,7 +199,7 @@ impl Desk {
     /// Links request `n` to the task, at `head`.
     fn links(&mut self, n: u64, head: Head) {
         let linked = PrLinked {
-            url: pull(n),
+            url: pull(n).into(),
             author: String::new(),
         };
         self.tasks

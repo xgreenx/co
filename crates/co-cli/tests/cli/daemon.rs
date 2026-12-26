@@ -2414,11 +2414,11 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
         })?
         .id;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     let merged = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     for body in [Body::from(linked), Body::from(merged)] {

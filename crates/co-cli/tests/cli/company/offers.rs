@@ -281,7 +281,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let running = [("dev-row", "busy"), ("dev-rest", "idle")];
     let _running = running.map(|(key, status)| case.session(key, status));
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     case.folder
@@ -411,11 +411,11 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
     let ran = case.co("dev-new", &["take", &case.task, "C"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     let its_row = PrRow {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "C".to_owned(),
         beside: Vec::new(),
     };

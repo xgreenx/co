@@ -284,7 +284,7 @@ impl Case {
 
     fn link(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.by("developer", linked, None)
@@ -624,7 +624,7 @@ fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -
         .create("Review again", &session("local_manager"))
         .id;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     case.on(&again, "developer", linked, None)?;

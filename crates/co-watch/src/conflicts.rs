@@ -358,8 +358,8 @@ impl Owned {
         let mut owned = BTreeMap::new();
         for task in index.open() {
             for pr in task
-                .unsettled()
-                .filter(|pr| task.self_reviewer(pr).is_some())
+                .unsettled_prs()
+                .filter(|pr| task.self_reviewer(*pr).is_some())
             {
                 let blocked = questions.blocks(task, pr);
                 owned.entry(pr.clone()).or_insert_with(|| Owned {

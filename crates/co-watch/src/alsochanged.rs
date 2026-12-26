@@ -93,8 +93,8 @@ impl NamedFiles {
         }
         // The name of a repository reads as a path too.
         named.files.retain(|path| !task.repos.contains(path));
-        let known = task.unsettled_links().filter(|(request, author)| {
-            let mut rows = task.rows_of(request).iter();
+        let known = task.unsettled_pr_links().filter(|(request, author)| {
+            let mut rows = task.rows_of(*request).iter();
             *author == taker || rows.any(|row| taken.contains(row.as_str()))
         });
         named.known = known.map(|(request, _)| request.clone()).collect();

@@ -970,7 +970,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert!(warned.trim_end().ends_with(&astray), "{warned}");
     again()?;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     bench
@@ -1920,6 +1920,23 @@ fn a_release_and_a_route_verdict_record_without_github() -> Outcome {
     })?;
     let shas: Vec<Option<Sha>> = task.verdicts().map(|v| v.body.sha.clone()).collect();
     assert_eq!(shas[shas.len() - 2..], [None, Some(commit_id(OLD))]);
+    Ok(())
+}
+
+/// Break: take a number that no change of the task has, and a verdict stands on nothing.
+#[test]
+fn a_verdict_on_a_change_that_the_task_has_not_is_refused_and_writes_nothing() -> Outcome
+{
+    let bench = Bench::seated(&[])?;
+    let before = bench.load()?.events.len();
+    let done = bench.co("peer").verdict(&Judgment {
+        subject: &subject("C-0001"),
+        ..bench.approve()
+    });
+    let refused = done.refused();
+    let why = format!("{} has no change C-0001.", bench.task);
+    assert!(refused.contains(&why), "{refused}");
+    assert_eq!(bench.load()?.events.len(), before);
     Ok(())
 }
 

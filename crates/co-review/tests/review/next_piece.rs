@@ -17,7 +17,6 @@ use co_core::{
     Paused,
     PrLinked,
     PrRow,
-    PrSettled,
     PrState,
     RowMoved,
 };
@@ -76,7 +75,7 @@ fn looking() -> Outcome<Desk> {
     ])?;
     let opened = LookOpened {
         row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21))]),
+        requests: BTreeSet::from([pull(pr!(21)).into()]),
     };
     desk.write_as("dev-two", opened)?;
     desk.co("dev-row").take_look(desk.id(), "A")?;
@@ -547,11 +546,23 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     let (url, author) = (pull(FIRST), String::new());
-    desk.write_as("dev-row", PrLinked { url, author })?;
+    desk.write_as(
+        "dev-row",
+        PrLinked {
+            url: url.into(),
+            author,
+        },
+    )?;
     let (url, row, beside) = (pull(FIRST), "A".to_owned(), Vec::new());
-    desk.write_as("dev-row", PrRow { url, row, beside })?;
-    let (url, state) = (pull(FIRST), PrState::Merged);
-    desk.write_as("manager", PrSettled { url, state })?;
+    desk.write_as(
+        "dev-row",
+        PrRow {
+            url: url.into(),
+            row,
+            beside,
+        },
+    )?;
+    desk.reported(FIRST, PrState::Merged)?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
@@ -575,7 +586,7 @@ fn a_repair_by_another_member_holds_no_owner_at_the_merged_row() -> Outcome {
             desk.write_as(
                 who,
                 PrLinked {
-                    url: pull(url),
+                    url: pull(url).into(),
                     author,
                 },
             )?;
@@ -584,13 +595,12 @@ fn a_repair_by_another_member_holds_no_owner_at_the_merged_row() -> Outcome {
         desk.write_as(
             "dev-row",
             PrRow {
-                url: pull(FIRST),
+                url: pull(FIRST).into(),
                 row,
                 beside,
             },
         )?;
-        let (url, state) = (pull(FIRST), PrState::Merged);
-        desk.write_as("manager", PrSettled { url, state })?;
+        desk.reported(FIRST, PrState::Merged)?;
         let mended = desk.co(by).mended(desk.id(), &pull(FIRST))?;
         desk.co(by).mends(desk.id(), &pull(REPAIR), &mended)?;
 

@@ -185,7 +185,7 @@ impl Company<'_> {
                 let places = ScopePlaces(here.cloned().collect());
                 if carried && places.is_empty() {
                     let gone = PrUntagged {
-                        url: pr.clone(),
+                        url: pr.clone().into(),
                         importance: importance.clone(),
                         reason: None,
                     };
@@ -211,7 +211,7 @@ impl Company<'_> {
                     }
                 }
                 let tag = PrTagged {
-                    url: pr.clone(),
+                    url: pr.clone().into(),
                     importance: importance.clone(),
                     groups,
                     holds: places.clone(),

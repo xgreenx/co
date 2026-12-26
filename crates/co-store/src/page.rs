@@ -181,7 +181,7 @@ impl Page {
         );
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        for pr in task.unsettled() {
+        for pr in task.unsettled_prs() {
             let Ok(turn) = turns.turn(pr);
             if let Some(turn) = turn {
                 page +=

@@ -94,7 +94,7 @@ impl Desk {
     fn answered(&self, url: Option<&str>, answer: Option<&str>) -> Outcome {
         let asked = ShapeAsked {
             row: "Oven".into(),
-            pr: url.map(pull),
+            pr: url.map(|url| pull(url).into()),
             answer: answer.map(str::to_owned),
             seconds: 90,
         };
@@ -105,11 +105,17 @@ impl Desk {
     fn links_oven(&self, url: &str) -> Outcome {
         let (url, author) = (pull(url), String::new());
         let named = PrRow {
-            url: url.clone(),
+            url: url.clone().into(),
             row: "Oven".into(),
             beside: Vec::new(),
         };
-        self.write_as("dev-9", PrLinked { url, author })?;
+        self.write_as(
+            "dev-9",
+            PrLinked {
+                url: url.into(),
+                author,
+            },
+        )?;
         self.write_as("dev-9", named)
     }
 }
@@ -333,7 +339,7 @@ fn who_asks_an_architect_hears_of_its_row_without_a_request() -> Outcome {
     assert!(beside("dev-9")?.contains("`co shape ask T-0001 "));
     assert_eq!(beside("dev-3")?, "", "it has no row");
     let linked = PrRow {
-        url: pull(ONE),
+        url: pull(ONE).into(),
         row: "Door".into(),
         beside: vec!["Roof".into()],
     };
