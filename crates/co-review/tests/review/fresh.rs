@@ -37,6 +37,25 @@ fn desk(served: ForWhom) -> Outcome<Desk> {
 }
 
 impl Desk {
+    /// How far the daemon tells row `B` to be: `next` comes next for it.
+    fn b_stands(&self, next: Next) -> Outcome<Stages> {
+        let stood = Stood {
+            next,
+            merged: 1,
+            requests: 1,
+            moved: None,
+        };
+        let b = Subtask {
+            task: self.id().clone(),
+            row: "B".to_owned(),
+        };
+        Ok(Stages {
+            rows: BTreeMap::from([(b, Standing::of(&stood, &[], None, None))]),
+            failed: None,
+            at: LATER.parse()?,
+        })
+    }
+
     /// The session of `key` runs `conversation` since `at`.
     fn begins(&self, key: &str, conversation: &str, at: &str, empty: bool) -> Outcome {
         self.staff(Change::Began(Began {
@@ -205,25 +224,6 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     Ok(())
 }
 
-/// How far the daemon tells row `B` of `desk` to be: `next` comes next for it.
-fn told(desk: &Desk, next: Next) -> Outcome<Stages> {
-    let stood = Stood {
-        next,
-        merged: 1,
-        requests: 1,
-        moved: None,
-    };
-    let b = Subtask {
-        task: desk.id().clone(),
-        row: "B".to_owned(),
-    };
-    Ok(Stages {
-        rows: BTreeMap::from([(b, Standing::of(&stood, &[], None, None))]),
-        failed: None,
-        at: LATER.parse()?,
-    })
-}
-
 /// Who may take no row before an empty conversation is always one that begins it. Breaks: refuse a take by the ended row
 /// alone; read the board without how far its rows are, and a last look holds the conversation; or take a stopped row for
 /// one with nothing to write.
@@ -247,7 +247,7 @@ fn a_take_waits_for_an_empty_conversation_that_begins() -> Outcome {
         (Next::Write, false),
         (Next::Lift(Box::new(Next::Write)), false),
     ] {
-        desk.stages.0.replace(Some(told(&desk, next.clone())?));
+        desk.stages.0.replace(Some(desk.b_stands(next.clone())?));
         assert_eq!(desk.due(None)?.len(), usize::from(begins), "{next:?}");
         assert_eq!(desk.awaiting()?.len(), usize::from(begins), "{next:?}");
         let refused = desk.co("dev-row").take(desk.id(), "F").refused();
