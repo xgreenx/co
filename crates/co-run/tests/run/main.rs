@@ -22,9 +22,9 @@ use std::time::Duration;
 
 use co_core::company::Settings;
 use co_core::{At, Build, Clock as _, Refusal, SystemClock};
-use co_fixtures::Program as _;
 use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
+use co_fixtures::{AnySystem, Program as _};
 use co_run::{
     End, Entry, Files, Follow, GRACE, Lane, Lanes, Out, Over, Place, Places, Runs, RunsError, Sends, Standing, Starts,
     State, Stop, Turn, What,
@@ -123,6 +123,7 @@ fn a_run() {
                     leaves: lanes.leaving().expect("what may leave").clone(),
                     github,
                     search: &away::Finds,
+                    runner: Box::new(AnySystem),
                     machine: Ok(co_run::Machine {
                         call: vec![format!("{there}/call")],
                         opens: Duration::from_secs(20),

@@ -372,6 +372,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 leaves: leaves.clone(),
                 github: GITHUB,
                 search: self,
+                runner: Box::new(System::default()),
                 machine,
             })));
         }

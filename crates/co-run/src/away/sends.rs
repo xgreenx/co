@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::Path;
 use std::thread;
 
-use co_core::{At, Sha, System};
+use co_core::{At, CommandRunner, Sha};
 
 use super::git::Git;
 use super::macos::MacCode;
@@ -20,6 +20,8 @@ pub struct Sends<'a> {
     pub github: &'a str,
     /// The search before a push.
     pub search: &'a dyn Search,
+    /// Starts git over the clone.
+    pub runner: Box<dyn CommandRunner + Sync>,
     /// The other machine, or why there is none.
     pub machine: Result<Machine, Stays>,
 }
@@ -37,7 +39,7 @@ impl Sends<'_> {
             leaves: &self.leaves,
             github: self.github,
             search: self.search,
-            runner: &System::default(),
+            runner: &*self.runner,
         };
         Ok((machine, away.job(what, since)?))
     }
@@ -47,7 +49,7 @@ impl Sends<'_> {
         let (machine, job) = self.job(what, since)?;
         let git = Git {
             clone: &what.clone,
-            runner: &System::default(),
+            runner: &*self.runner,
         };
         // Its difference where the clone holds the commit that the machine has, else all files.
         let files = |held: Option<&Sha>| match held {
@@ -59,7 +61,7 @@ impl Sends<'_> {
             let unbuilt = both.spawn(|| {
                 let git = Git {
                     clone: &what.clone,
-                    runner: &System::default(),
+                    runner: &*self.runner,
                 };
                 MacCode::unbuilt(&git, &job.commit)
             });
