@@ -10,10 +10,9 @@ use co_messages::msg::question::{Decides, OwnersAnswer};
 use co_messages::question::About;
 use co_review::company::Company;
 use co_review::holds::Untold;
-use co_store::Plan;
 use co_store::roster::Session;
 use co_store::store::{Store, Write};
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 
 /// The ledger of the daemon's store.
 pub struct LedgerDecides {
@@ -29,12 +28,11 @@ impl LedgerDecides {
     /// The reach of an answer to a question about `about`: its row, or the whole task where it names none or its row
     /// left the plan. It ends with the task at the latest.
     fn reach(about: &About, write: &Write<'_>) -> Result<Reach, Refusal> {
-        let plan = write.text(about.task.as_str(), TaskFile::Plan)?;
-        let plan = Plan::from(plan.as_str());
+        let plan = write.plan(&about.task)?;
         let named = about
             .row
             .iter()
-            .filter(|name| plan.rows().iter().any(|row| name.names(row)));
+            .filter(|name| plan.every().iter().any(|row| name.names(row)));
         let level = Level::Task {
             task: about.task.clone(),
             rows: named.cloned().collect(),

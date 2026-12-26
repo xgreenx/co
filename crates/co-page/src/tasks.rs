@@ -17,7 +17,7 @@ use co_shown::{Line, Screens};
 use co_store::goal::Goal;
 use co_store::order::{Base, Orders, Subtask};
 use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::store::ReadStore;
+use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Points, Row, RowState, unmarked};
 use indexmap::IndexMap;
@@ -314,16 +314,17 @@ impl OpenTasks {
     /// The task of `head` with what its files say and what was `decided` in it, and whether each of them could be read.
     fn open_task(&self, head: Head, decided: Option<Vec<Decided>>, around: &Around<'_>) -> (OpenTask, bool) {
         let Around { specs, lineup, reader } = *around;
-        let text = |file| {
-            let text = self.store.text(head.id.as_str(), file);
-            text.inspect_err(|error| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read"))
-                .ok()
-        };
-        let (plan, intake) = (text(TaskFile::Plan), text(TaskFile::Intake));
+        let unread =
+            |error: &StoreError| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read");
+        let plan = self.store.plan(&head.id).inspect_err(unread).ok();
+        let intake = self
+            .store
+            .text(head.id.as_str(), TaskFile::Intake)
+            .inspect_err(unread)
+            .ok();
         let whole = plan.is_some() && intake.is_some() && decided.is_some();
         let written = self.written.lines(&self.store, &head.id);
-        let (rows, filled, points) =
-            reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written, lineup);
+        let (rows, filled, points) = reader.rows(&head, &plan.unwrap_or_default(), &written, lineup);
         let spot = lineup.task(&head.id);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
