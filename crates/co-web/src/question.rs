@@ -13,6 +13,7 @@ use co_page::decisions::DecisionsRoute;
 use co_page::deploys::DeploysRoute;
 use co_page::disk::{AskDisk, DiskRoute};
 use co_page::follow::{FollowRoute, Marks};
+use co_page::gripes::GripesRoute;
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
 use co_page::mail::MailRoute;
@@ -112,7 +113,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 24] = [
+pub(crate) const QUESTIONS: [Question; 25] = [
     Question::whole::<TasksRoute>(Holds::Nothing, include_str!("../answers/page.tasks.json")),
     Question::whole::<TableRoute>(Holds::Nothing, include_str!("../answers/page.table.json")),
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
@@ -134,6 +135,7 @@ pub(crate) const QUESTIONS: [Question; 24] = [
     Question::of::<TalkRoute>(Holds::Nothing, include_str!("../answers/page.talk.json")),
     Question::whole::<MailRoute>(Holds::Nothing, include_str!("../answers/page.mail.json")),
     Question::of::<HistoryRoute>(Holds::Nothing, include_str!("../answers/page.history.json")),
+    Question::whole::<GripesRoute>(Holds::Nothing, include_str!("../answers/page.gripes.json")),
     Question::whole::<NotesRoute>(Holds::Nothing, include_str!("../answers/page.notes.json")),
     Question::of::<DecisionsRoute>(Holds::Nothing, include_str!("../answers/page.decisions.json")),
     Question::whole::<RolesRoute>(Holds::Nothing, include_str!("../answers/page.roles.json")),
