@@ -354,13 +354,21 @@ impl<'c, 's> Items<'c, 's> {
     fn with_entries(mut self, rules: &Rules) -> Self {
         let code = self.code;
         let commands = Commands::of(code);
-        let by_type: HashMap<Type<'s>, &str> = commands
-            .iter()
-            .filter_map(|(symbol, words)| {
-                let symbol = code.symbols.get(symbol)?;
-                Some(((symbol.package, symbol.name()), words.as_str()))
-            })
-            .collect();
+        let mut by_type: HashMap<Type<'s>, Vec<(Vec<&str>, &str)>> = HashMap::new();
+        for (symbol, words) in &commands {
+            if let Some(symbol) = code.symbols.get(symbol) {
+                let named = by_type.entry((symbol.package, symbol.name())).or_default();
+                named.push((symbol.modules(), words.as_str()));
+            }
+        }
+        // An `impl` tells the bare name of its type, which another module may use too.
+        let words_of = |of: &Type<'s>, modules: &[&str]| match by_type.get(of)?.as_slice() {
+            [(_, words)] => Some(*words),
+            several => several
+                .iter()
+                .find(|(around, _)| around == modules)
+                .map(|(_, words)| *words),
+        };
         let names = self.names();
         let types: BTreeSet<Type<'s>> = code
             .defined
@@ -389,7 +397,7 @@ impl<'c, 's> Items<'c, 's> {
                 Some((of, _)) => Some((symbol.package, of)),
                 None => known.is_type.then(|| (symbol.package, symbol.name())),
             };
-            if let Some(words) = of.and_then(|of| by_type.get(&of))
+            if let Some(words) = of.and_then(|of| words_of(&of, &symbol.modules()))
                 && let Some(kind) = rules.command(words)
             {
                 let tested = *said.entry(words).or_insert_with(|| {
@@ -401,7 +409,10 @@ impl<'c, 's> Items<'c, 's> {
                         format!("[{quoted}")
                     })
                 });
-                let name = if words.is_empty() { symbol.package } else { words };
+                let name = match words {
+                    "" => program(&known.at.file, symbol.package),
+                    words => words,
+                };
                 entries.push((item, kind, name.to_owned(), tested));
             } else if let Some((of, Some(implemented))) = implements
                 && let Some(kind) = rules.implements(implemented)
@@ -411,7 +422,8 @@ impl<'c, 's> Items<'c, 's> {
                 let name = names.get(&of).cloned().unwrap_or_else(|| of.1.to_owned());
                 entries.push((item, kind, name, started.contains(&of)));
             } else if self.is_main(item) {
-                entries.push((item, Kind::Command, symbol.package.to_owned(), true));
+                let name = program(&known.at.file, symbol.package).to_owned();
+                entries.push((item, Kind::Command, name, true));
             }
         }
         for (item, (package, name)) in &self.outside {
@@ -498,14 +510,21 @@ impl<'c, 's> Items<'c, 's> {
         named(item) || callers(item).iter().any(|call| named(call.by))
     }
 
-    /// The packages that hold a program of the repository, or that one of these uses.
+    /// The packages that hold a program of the repository, or that one of these uses, and those that others use in their
+    /// tests alone.
     pub(crate) fn used_packages(&self) -> BTreeSet<&'s str> {
         let package = |item: u32| self.symbol(item).map(|symbol| symbol.package);
         let mut uses: BTreeMap<&str, BTreeSet<&'s str>> = BTreeMap::new();
+        let mut tests_use: BTreeSet<&'s str> = BTreeSet::new();
         for (number, item) in self.numbers().zip(&self.items) {
-            for call in item.callers.iter().filter(|call| !self.is_test(call.by)) {
-                if let (Some(of), Some(by)) = (package(number), package(call.by)) {
-                    uses.entry(by).or_default().insert(of);
+            for call in &item.callers {
+                if let (Some(of), Some(by)) = (package(number), package(call.by))
+                    && of != by
+                {
+                    match self.is_test(call.by) {
+                        true => tests_use.insert(of),
+                        false => uses.entry(by).or_default().insert(of),
+                    };
                 }
             }
         }
@@ -517,6 +536,8 @@ impl<'c, 's> Items<'c, 's> {
                 open.extend(uses.get(package).into_iter().flatten());
             }
         }
+        let elsewhere: BTreeSet<&str> = uses.into_values().flatten().collect();
+        used.extend(tests_use.into_iter().filter(|package| !elsewhere.contains(package)));
         used
     }
 
@@ -599,4 +620,12 @@ impl<'c, 's> Items<'c, 's> {
         }
         started
     }
+}
+
+/// The program that the file `file` of `package` belongs to, as cargo names it.
+fn program<'f>(file: &'f str, package: &'f str) -> &'f str {
+    let own = file
+        .split_once("src/bin/")
+        .and_then(|(_, rest)| rest.split(['/', '.']).next());
+    own.unwrap_or(package)
 }

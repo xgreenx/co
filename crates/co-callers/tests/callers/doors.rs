@@ -162,6 +162,15 @@ async fn greets() {
     3;
 }
 
+#[utoipa::path(
+    get,
+    path = "/words/{word}",
+    responses((status = 200, description = "a word")),
+)]
+async fn defines() {
+    10;
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn door() {
     4;
@@ -202,6 +211,7 @@ const OPEN_NAMES: &[Name] = &[
     ),
     ("async fn hello", "impl#[Node]hello().", Some("async fn hello")),
     ("async fn greets()", "greets().", Some("#[get(\"/hello")),
+    ("fn defines()", "defines().", Some("#[utoipa::path(")),
     ("fn door()", "door().", Some("#[unsafe(no_mangle)]")),
     ("fn opens", "impl#[Held]opens().", Some("pub fn opens")),
     ("fn inner", "impl#[Held]inner().", Some("fn inner")),
@@ -217,6 +227,7 @@ fn what_other_programs_call_is_an_entry_point() {
         ("        1;", &["Route EthServer::balance, untested: "][..]),
         ("        2;", &["Route Greeter::hello, untested: "]),
         ("    3;", &["Route GET /hello/{name}, untested: "]),
+        ("    10;", &["Route GET /words/{word}, untested: "]),
         ("    4;", &["Export door, untested: "]),
         ("        5;", &["Export Held::opens, untested: "]),
         ("        6;", &[]),
@@ -229,18 +240,128 @@ fn what_other_programs_call_is_an_entry_point() {
     }
 }
 
-/// Break: offer each public function, and those that a program of the repository uses are called entry points too.
+/// Breaks: offer each public function, and those that a program of the repository uses are called entry points too; or
+/// those of a package that other packages use in their tests alone.
 #[test]
-fn a_public_function_that_a_program_uses_is_none() {
-    let code = "fn main() {\n    kit::cut();\n}\n\npub fn cut() {\n    1;\n}\n\npub fn sewn() {\n    2;\n}\n";
+fn a_public_function_that_the_repository_uses_is_none() {
+    let code = "fn main() {\n    kit::cut();\n}\n\npub fn cut() {\n    1;\n}\n\npub fn sewn() {\n    2;\n}\n\npub fn \
+                dyed() {\n    3;\n}\n\n#[test]\nfn holds() {\n    dye::dyed();\n}\n";
     let names: &[Name] = &[
         ("fn main()", "main().", Some("fn main()")),
         ("kit::cut()", "kit cut().", None),
         ("pub fn cut()", "kit cut().", Some("pub fn cut()")),
         ("pub fn sewn()", "yarn sewn().", Some("pub fn sewn()")),
+        ("pub fn dyed()", "dye dyed().", Some("pub fn dyed()")),
+        ("fn holds()", "holds().", Some("#[test]")),
+        ("dye::dyed()", "dye dyed().", None),
     ];
     assert_eq!(ways(code, names, "", "    1;"), ["Command post: main"]);
     assert_eq!(ways(code, names, "", "    2;"), ["Public sewn, untested: "]);
+    assert_eq!(ways(code, names, "", "    3;"), Vec::<String>::new());
+}
+
+const LISTS: &str = r#"#[derive(Parser)]
+enum Cli {
+    Verify(verify::Opts),
+    Yank(yank::Opts),
+}
+
+fn main() {
+    0;
+}
+
+mod verify {
+    #[derive(Parser)]
+    pub struct Opts {}
+
+    impl Opts {
+        fn run() {
+            1;
+        }
+    }
+}
+
+mod yank {
+    #[derive(Parser)]
+    pub struct Opts {}
+
+    impl Opts {
+        fn run() {
+            2;
+        }
+    }
+}
+"#;
+
+const LIST_NAMES: &[Name] = &[
+    ("enum Cli", "Cli#", Some("#[derive(Parser)]\nenum")),
+    ("derive(Parser)]\nenum", "clap_derive Parser:", None),
+    ("    Verify(", "Cli#Verify#", Some("    Verify(")),
+    ("    Verify(", "verify/Opts#", None),
+    ("    Yank(", "Cli#Yank#", Some("    Yank(")),
+    ("    Yank(", "yank/Opts#", None),
+    ("fn main()", "main().", Some("fn main()")),
+    (
+        "pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            1;",
+        "verify/Opts#",
+        Some("    #[derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            1;"),
+    ),
+    (
+        "derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            1;",
+        "clap_derive Parser:",
+        None,
+    ),
+    (
+        "fn run() {\n            1;",
+        "verify/impl#[Opts]run().",
+        Some("        fn run() {\n            1;"),
+    ),
+    (
+        "pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            2;",
+        "yank/Opts#",
+        Some("    #[derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            2;"),
+    ),
+    (
+        "derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            2;",
+        "clap_derive Parser:",
+        None,
+    ),
+    (
+        "fn run() {\n            2;",
+        "yank/impl#[Opts]run().",
+        Some("        fn run() {\n            2;"),
+    ),
+];
+
+/// Breaks: know a command by the bare name of its type, and one stands for all of that name; pass over a list that
+/// derives `Parser`; or begin with a type that such a list holds, and its word is lost.
+#[test]
+fn commands_whose_types_share_a_name_keep_their_words() {
+    assert_eq!(
+        ways(LISTS, LIST_NAMES, "", "            1;"),
+        ["Command verify, untested: "]
+    );
+    assert_eq!(
+        ways(LISTS, LIST_NAMES, "", "            2;"),
+        ["Command yank, untested: "]
+    );
+}
+
+/// Break: name each program by its package.
+#[test]
+fn a_program_is_named_by_its_file() {
+    let names: &[Name] = &[("fn main()", "main().", Some("fn main()"))];
+    for (file, program) in [
+        ("src/main.rs", "post"),
+        ("src/bin/sweep.rs", "sweep"),
+        ("crates/post/src/bin/wash/main.rs", "wash"),
+        ("crates/src/binary/main.rs", "post"),
+    ] {
+        let post = Post::placed(file, "fn main() {\n    1;\n}\n", names, "");
+        let changed = post.changed(&[("    1;", "    2;")]);
+        let ways: Vec<String> = changed.iter().flat_map(|one| &one.ways).map(told).collect();
+        assert_eq!(ways, [format!("Command {program}: ")], "{file}");
+    }
 }
 
 /// Breaks: tell a new type's function that a library calls as if nothing led to it; tell one that every type has as a

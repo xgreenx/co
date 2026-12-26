@@ -305,7 +305,7 @@ fn document(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
         if let Some(item) = item {
             let first = line(text, item);
             name.extend([3 << 3, 1]);
-            name.extend(field(7, &[first, 0, last(text, first), 1]));
+            name.extend(field(7, &[first, 0, last(text, first.max(at)), 1]));
         }
         document.extend(field(2, &name));
     }
@@ -328,6 +328,8 @@ pub(crate) fn scip_with(names: &[Name]) -> Vec<u8> {
 /// The program in a repository, with the index of its first commit.
 pub(crate) struct Post {
     folder: TempDir,
+    /// The program's file.
+    file: &'static str,
     pub(crate) base: Sha,
     pub(crate) index: Index,
 }
@@ -346,16 +348,29 @@ impl Post {
         }
         let base: Sha = folder.path().commit_all("the program").parse().expect("a commit");
         let index = Index::of(folder.path(), base.clone(), scip, &System::default()).expect("an index");
-        Post { folder, base, index }
+        Post {
+            folder,
+            file: LIB,
+            base,
+            index,
+        }
     }
 
     /// A program of the text `code` alone, in which the `names` stand, beside a test of the text `test`; it has no file
     /// that tells its entry points.
     pub(crate) fn plain(code: &str, names: &[Name], test: &str) -> Post {
+        Post::placed(LIB, code, names, test)
+    }
+
+    /// The same, whose text is the file `file`.
+    pub(crate) fn placed(file: &'static str, code: &str, names: &[Name], test: &str) -> Post {
         let mut scip = field(1, b"");
-        scip.extend(field(2, &document(LIB, code, names)));
+        scip.extend(field(2, &document(file, code, names)));
         scip.extend(field(2, &document(TESTS, test, &[])));
-        Post::of(&[(LIB, code), (TESTS, test)], &scip)
+        Post {
+            file,
+            ..Post::of(&[(file, code), (TESTS, test)], &scip)
+        }
     }
 
     /// A commit that no longer tells the entry points.
@@ -380,7 +395,7 @@ impl Post {
 
     /// The program's text now.
     pub(crate) fn text(&self) -> String {
-        std::fs::read_to_string(self.folder.path().join(LIB)).expect("the program")
+        std::fs::read_to_string(self.folder.path().join(self.file)).expect("the program")
     }
 
     /// Puts `text` into the file `file`, for the next commit.
@@ -404,7 +419,7 @@ impl Post {
             assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
             text = text.replace(old, new);
         }
-        write(self.folder.path(), LIB, &text);
+        write(self.folder.path(), self.file, &text);
         self.folder.path().commit_all("a change").parse().expect("a commit")
     }
 
