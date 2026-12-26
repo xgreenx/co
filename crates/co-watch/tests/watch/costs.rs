@@ -1,41 +1,87 @@
 //! What a duty's turn asks of GitHub and of the system, over 10 and over 300 tasks that hold a request each.
 //!
-//! A [`Line`] says how much a turn may ask for each task, and why. What it does not name stays the same at both sizes,
-//! and a second turn over an unchanged store asks GitHub nothing that the line does not name.
+//! [`LINES`] holds what each may ask for.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::sync::Arc;
 
-use co_core::{Body, Build, Config, Decision, PrRow, PrSettled, PrState, Subject, TakeSaid, Taken, Used, Verdict};
-use co_fixtures::github::{ALL_METHODS, Called, FakeGitHub, app};
-use co_fixtures::tasks::{REPO, commit_id, linked, pull, session, step, verdict_of};
-use co_github::{Head, Known, MergeState, MergeStatus};
+use co_core::{Body, Build, Config, Decision, PrRow, PrSettled, PrState, Subject, TakeSaid, Taken, Verdict};
+use co_fixtures::cost::{Cost, FEW, Grows, Line, MANY, What};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at};
+use co_fixtures::pr;
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, step, verdict_of};
+use co_github::{Activity, GitHub as _, Head, Known, MergeState, MergeStatus, RollupState};
 use co_messages::members::KeptStaff;
-use co_store::task::{Step, Tasks as _};
+use co_store::task::{KeptFiles, NoCarry, Step, Tasks as _};
 use co_watch::approved::Approved;
 use co_watch::duty::{Duty, Passed};
+use co_watch::event::GitHubEvent;
+use co_watch::hook::Kind;
 use co_watch::lastmerge::LastMerge;
+use co_watch::standings::{MovedRepos, Outside, Told};
 
 use crate::duties::Desk;
 
-const FEW: usize = 10;
-const MANY: usize = 300;
 const NOW: &str = "2026-12-17T10:05:00Z";
 const MEMBER: &str = "local_peer";
-
-/// What one turn asked for.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Cost {
-    /// The calls of GitHub, by what they read.
-    calls: BTreeMap<&'static str, Called>,
-    used: Used,
-}
+/// The first request of a [`Company`].
+const FIRST: &str = pr!(100);
+/// The look at the open requests, which the listener's events begin.
+const OPEN_REQUESTS: &str = "open-requests";
 
 /// A company with a number of tasks, each with a row at work and a request.
 struct Company {
     desk: Desk,
     github: Arc<FakeGitHub>,
+}
+
+/// What the made-up GitHub tells of a request.
+trait Tells {
+    /// The request at `url` stands as `state`: its head is `sha`, its checks passed and nothing was written on it.
+    fn tell(&mut self, url: &str, sha: &str, state: PrState);
+}
+
+impl Tells for FakeGitHub {
+    fn tell(&mut self, url: &str, sha: &str, state: PrState) {
+        let quiet = Activity {
+            pushed: None,
+            notes: Vec::new(),
+            opener: app(),
+        };
+        let sha = commit_id(sha);
+        self.add(url, sha.as_str(), &["src/lib.rs"]);
+        let head_at = sha.clone();
+        let head = Head {
+            sha,
+            additions: 1,
+            deletions: 1,
+            files: 1,
+            state,
+            draft: false,
+            fork: false,
+            author: app(),
+            member: false,
+            base: "main".to_owned(),
+            deleted_base: None,
+            asked: Vec::new(),
+        };
+        self.head_states.insert(url.to_owned(), head);
+        let merge = MergeState {
+            status: MergeStatus::Clean,
+            decision: None,
+            rebaseable: true,
+            state,
+            stacked_on: None,
+            into_default: true,
+            by_itself: false,
+            methods: ALL_METHODS,
+        };
+        self.merge_state.insert(url.to_owned(), merge);
+        let checks = ci_at(head_at.as_str(), Some(RollupState::Success), "page", "main");
+        self.ci.insert(url.to_owned(), checks);
+        self.activities.insert(url.to_owned(), quiet);
+    }
 }
 
 impl Company {
@@ -46,36 +92,10 @@ impl Company {
         desk.hire(MEMBER, "dry-peer", "developer");
         let mut github = FakeGitHub::new();
         let (manager, member) = (session("local_manager"), session(MEMBER));
+        github.tell(URL, HEAD, state);
         for number in 0..size {
             let url = format!("https://github.com/{REPO}/pull/{}", 100 + number);
-            let sha = commit_id(&format!("{:x}", 0xa000 + number));
-            github.add(&url, sha.as_str(), &["src/lib.rs"]);
-            let head = Head {
-                sha,
-                additions: 1,
-                deletions: 1,
-                files: 1,
-                state,
-                draft: false,
-                fork: false,
-                author: app(),
-                member: false,
-                base: "main".to_owned(),
-                deleted_base: None,
-                asked: Vec::new(),
-            };
-            github.head_states.insert(url.clone(), head);
-            let merge = MergeState {
-                status: MergeStatus::Clean,
-                decision: None,
-                rebaseable: true,
-                state,
-                stacked_on: None,
-                into_default: true,
-                by_itself: false,
-                methods: ALL_METHODS,
-            };
-            github.merge_state.insert(url.clone(), merge);
+            github.tell(&url, &format!("{:x}", 0xa000 + number), state);
             let task = desk.tasks.create("A page", &manager).id;
             let plan = "| task | owner | state |\n|---|---|---|\n| Menu: the page | dry-peer (took) | open |\n";
             fs::write(desk.tasks.root().join(&task).join("plan.md"), plan).unwrap();
@@ -152,63 +172,31 @@ impl Company {
         )
     }
 
-    /// What each of two turns of `duty` in a row asks for.
-    fn turns<D: Duty>(&self, mut duty: D) -> [Cost; 2] {
-        self.github.take_calls();
-        [(), ()].map(|()| {
-            let before = Used::so_far();
-            let passed = self.desk.duties.turn(&mut duty);
-            assert!(matches!(passed, Passed::Told(_)), "{}: {passed:?}", D::NAME);
-            Cost {
-                calls: self.github.take_calls(),
-                used: Used::so_far() - before,
-            }
+    /// A look at the open requests after `last`, with what `moved` since, and what it asked for.
+    fn look(&self, last: &Told, moved: &MovedRepos) -> (Told, Cost) {
+        let config = Config::load(&Build::compiled()).unwrap();
+        let outside = Outside {
+            store: self.desk.store.reading(),
+            merge: &config.approvals.merge,
+            github: &*self.github,
+            files: &KeptFiles::default(),
+            checks: &|prs| self.github.checks(prs),
+            named: BTreeSet::new(),
+            now: NOW.parse().unwrap(),
+        };
+        Cost::of(&self.github, || {
+            Told::read(&outside, &mut NoCarry, last, moved).unwrap()
         })
     }
-}
 
-/// What a count is of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum What {
-    /// Calls of GitHub.
-    Calls,
-    /// Pull requests asked about in them.
-    Asked,
-    /// Programs started.
-    Programs,
-    /// Files of the store read.
-    Files,
-    /// Files of the store looked at for a change.
-    Looks,
-}
-
-impl Cost {
-    fn of(&self, what: What) -> usize {
-        let used = match what {
-            What::Calls => return self.calls.values().map(|called| called.calls).sum(),
-            What::Asked => return self.calls.values().map(|called| called.items).sum(),
-            What::Programs => self.used.programs,
-            What::Files => self.used.files,
-            What::Looks => self.used.looks,
-        };
-        used.try_into().expect("a small count")
+    /// What each of two turns of `duty` in a row asks for.
+    fn turns<D: Duty>(&self, mut duty: D) -> [Cost; 2] {
+        [(), ()].map(|()| {
+            let (passed, cost) = Cost::of(&self.github, || self.desk.duties.turn(&mut duty));
+            assert!(matches!(passed, Passed::Told(_)), "{}: {passed:?}", D::NAME);
+            cost
+        })
     }
-}
-
-/// A count that grows by `each` for each task, and why it may. A breach is one too, with the mend it waits for: its
-/// number falls with the mend.
-struct Grows {
-    what: What,
-    each: usize,
-    why: &'static str,
-}
-
-/// What two turns of a duty in a row may ask for.
-struct Line {
-    duty: &'static str,
-    first: &'static [Grows],
-    /// Of the second turn, before which nothing changed.
-    again: &'static [Grows],
 }
 
 const LOG: Grows = Grows {
@@ -224,36 +212,61 @@ const STAMP: Grows = Grows {
 
 const LINES: &[Line] = &[
     Line {
-        duty: Approved::<FakeGitHub>::NAME,
+        of: OPEN_REQUESTS,
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 3,
+                why: "the checks, the merge state and the activity of each open request, each kind in one call",
+            },
+        ],
+        again: &[
+            STAMP,
+            Grows {
+                what: What::Calls,
+                each: 0,
+                why: "one call for the checks, one for the merge state at the event's commit",
+            },
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "breach: the checks of every open request are asked for again, not only of the event's",
+            },
+        ],
+    },
+    Line {
+        of: Approved::<FakeGitHub>::NAME,
         first: &[
             LOG,
             STAMP,
             Grows {
                 what: What::Calls,
-                each: 2,
-                why: "breach: the base and the commits of each approved request are asked for by calls of their own",
+                each: 1,
+                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
             },
             Grows {
                 what: What::Asked,
                 each: 3,
-                why: "the head, the base and the commits of each approved request",
+                why: "the head, its parents and the base of each approved request",
             },
         ],
         again: &[
             Grows {
                 what: What::Calls,
-                each: 1,
-                why: "breach: the base of each approved request is asked for by a call of its own",
+                each: 0,
+                why: "one call for the heads and one for the bases, which can move",
             },
             Grows {
                 what: What::Asked,
                 each: 2,
-                why: "the head and the base of each approved request, which can move",
+                why: "the head and the base of each approved request",
             },
         ],
     },
     Line {
-        duty: LastMerge::<FakeGitHub>::NAME,
+        of: LastMerge::<FakeGitHub>::NAME,
         first: &[
             STAMP,
             Grows {
@@ -270,41 +283,9 @@ const LINES: &[Line] = &[
     },
 ];
 
-/// What is wrong with `few` and `many`, one turn's cost at the two sizes, by what `may` grow. `idle` says that nothing
-/// changed before the turn, so what may not grow is not asked for at all.
-fn faults(may: &[Grows], few: &Cost, many: &Cost, idle: bool) -> Vec<String> {
-    let kinds = [What::Calls, What::Asked, What::Programs, What::Files, What::Looks];
-    let mut faults = Vec::new();
-    for what in kinds {
-        let (few, many) = (few.of(what), many.of(what));
-        let line = may.iter().find(|grows| grows.what == what);
-        let each = line.map_or(0, |grows| grows.each);
-        let grew = many.saturating_sub(few).div_ceil(MANY - FEW);
-        if grew != each {
-            let why = line.map_or("no reason", |grows| grows.why);
-            faults.push(format!(
-                "{what:?} grow by {grew} for each task, from {few} to {many}; the line says {each}: {why}"
-            ));
-        } else if idle && line.is_none() && many > 0 {
-            faults.push(format!("{what:?}: {many} asked for though nothing changed"));
-        }
-    }
-    faults
-}
-
-/// The turns of `duty` at the two sizes stand as its line says.
-fn stands(duty: &str, few: [Cost; 2], many: [Cost; 2]) {
-    let line = LINES
-        .iter()
-        .find(|line| line.duty == duty)
-        .expect("a line for the duty");
-    let mut wrong = faults(line.first, &few[0], &many[0], false);
-    wrong.extend(
-        faults(line.again, &few[1], &many[1], true)
-            .into_iter()
-            .map(|fault| format!("again: {fault}")),
-    );
-    assert!(wrong.is_empty(), "{duty}: {wrong:#?}\n{few:?}\n{many:?}");
+/// The line of `name`.
+fn line(name: &str) -> &'static Line {
+    LINES.iter().find(|line| line.of == name).expect("a line")
 }
 
 /// Break: ask for each request's head by a call of its own.
@@ -315,7 +296,7 @@ fn the_approved_duty_asks_for_all_requests_at_once() {
         company.approves();
         company.turns(company.approved())
     });
-    stands(Approved::<FakeGitHub>::NAME, few, many);
+    line(Approved::<FakeGitHub>::NAME).holds(&few, &many);
 }
 
 /// Break: ask GitHub again for a merge that was told.
@@ -325,5 +306,33 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
         let company = Company::of(size, PrState::Merged);
         company.turns(company.last_merge())
     });
-    stands(LastMerge::<FakeGitHub>::NAME, few, many);
+    line(LastMerge::<FakeGitHub>::NAME).holds(&few, &many);
+}
+
+/// A look at every open request, then one after the end of a check at the head of one.
+///
+/// Break: have a check's event ask again how each request of the repository merges.
+#[test]
+fn an_event_asks_only_about_the_request_at_its_commit() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, PrState::Open);
+        let first = company.look(&Told::default(), &MovedRepos::default());
+        let mut moved = MovedRepos::default();
+        moved.hear(&GitHubEvent {
+            delivery: None,
+            kind: Kind::CheckRun,
+            repo: pull(FIRST).repo,
+            number: None,
+            head: Some(company.github.head_states[FIRST].sha.clone()),
+            outside: None,
+            going: false,
+            change: None,
+            branch: None,
+            workflow: None,
+            base: None,
+        });
+        let again = company.look(&first.0, &moved);
+        [first.1, again.1]
+    });
+    line(OPEN_REQUESTS).holds(&few, &many);
 }
