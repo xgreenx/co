@@ -14,7 +14,7 @@ use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::presses::PressedAct;
 use co_messages::messages::record::{MergeLine, PrHold};
 use co_messages::messages::room::{Part, Room};
-use co_messages::msg::merge::Whose;
+use co_messages::msg::merge::{Returned, Whose};
 use co_messages::send::Sending;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -285,7 +285,11 @@ impl<G, J: Judges> Offers<G, J> {
             Whose::Company => Ok(None),
             Whose::NotYet => Ok(Some(WHOLE)),
             Whose::Untold => Ok(Some(AGAIN)),
-            Whose::Unsaid => self.sending.return_merge(line).map(|()| Some(WHOLE)),
+            Whose::Unsaid => self.sending.return_merge(line, Returned::Unsaid).map(|()| Some(WHOLE)),
+            Whose::Faulty(why) => self
+                .sending
+                .return_merge(line, Returned::Faulty(&why))
+                .map(|()| Some(WHOLE)),
             Whose::Owner(offer) => self.sending.offer_merge(line, *offer).map(|_| Some(WHOLE)),
         }
     }

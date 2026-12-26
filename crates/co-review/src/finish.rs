@@ -15,12 +15,12 @@ use co_store::called::called;
 use co_store::order::Subtask;
 use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks};
-use co_store::{Plan, Row, Wait, Waits};
+use co_store::{LastPlanned, Plan, Row, Wait, Waits};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, not_one};
 use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, What, Work};
-use crate::plan::{HandFile, LastPlanned, Planned};
+use crate::plan::{HandFile, Planned};
 
 pub(crate) mod fault;
 pub(crate) mod met;

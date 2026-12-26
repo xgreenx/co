@@ -38,8 +38,19 @@ pub enum Whose {
     Untold,
     /// The owner's, whose list it can't join: its author does not say what gets better and for whom.
     Unsaid,
+    /// The owner's, whose list it can't join: the files its merge makes have faults that main lacks, in words.
+    Faulty(String),
     /// The owner's, and nothing else is missing.
     Owner(Box<Offer>),
+}
+
+/// Why a line of the owner's merge is not on the owner's list, which its author mends.
+#[derive(Clone, Copy, Debug)]
+pub enum Returned<'a> {
+    /// It does not say what gets better and for whom.
+    Unsaid,
+    /// The files its merge makes have these faults.
+    Faulty(&'a str),
 }
 
 impl Sending {
@@ -111,9 +122,10 @@ impl Sending {
         Ok(added)
     }
 
-    /// Tells the author of `line`, once, that the merge is not on the owner's list until a line says what gets better and
-    /// for whom; nothing where an item of the list waits on it already.
-    pub fn return_merge(&self, line: &MergeLine) -> Result<(), Refusal> {
+    /// Tells the author of `line`, once for each reason, why the merge is not on the owner's list: nothing where an item
+    /// of the list waits on it already. A repeat is known by the notice's first line, which names the line and the reason
+    /// alone, whatever the faults say.
+    pub fn return_merge(&self, line: &MergeLine, why: Returned<'_>) -> Result<(), Refusal> {
         let unread = |e: MailroomError| Refusal::new(format!("the daemon cannot read its log: {e}"));
         let waiting = |mailroom: &Mailroom| {
             let listed = mailroom.items_on(&line.pr).next().is_some();
@@ -124,16 +136,28 @@ impl Sending {
         };
         let sent = sent.message().map_err(unread)?;
         let MergeLine { id, by, pr, sha, .. } = line;
-        let text = format!(
-            "{pr} at {} waits for {OWNER}'s yes and is not on {OWNER}'s list: {id} does not say what gets better and for \
-             whom. Send the line again, the same `co msg send {} --merge {pr} --sha {sha} --body-file -`, with one plain \
-             sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
-            sha.short_sha(),
-            sent.address,
-            What::EXAMPLE
-        );
+        let short = sha.short_sha();
+        let text = match why {
+            Returned::Unsaid => format!(
+                "{pr} at {short} waits for {OWNER}'s yes and is not on {OWNER}'s list: {id} does not say what gets better \
+                 and for whom. Send the line again, the same `co msg send {} --merge {pr} --sha {sha} --body-file -`, with \
+                 one plain sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
+                sent.address,
+                What::EXAMPLE
+            ),
+            Returned::Faulty(faults) => format!(
+                "{pr} at {short} waits for {OWNER}'s yes and is not on {OWNER}'s list: the files of {id}'s merge have \
+                 faults.\n{faults}\nMend them in a new commit and send a merge line for it."
+            ),
+        };
+        let reason = text.lines().next();
         let told = self.room.read(|mailroom| mailroom.watcher_lines(sent.at));
-        if told.heard().map_err(unread)?.contains_key(&text) {
+        if told
+            .heard()
+            .map_err(unread)?
+            .keys()
+            .any(|heard| heard.lines().next() == reason)
+        {
             return Ok(());
         }
         let notice = WatcherNotice::to_member(by, text, self.clock.now().into(), Wake::Now);

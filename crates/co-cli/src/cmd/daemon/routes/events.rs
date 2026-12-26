@@ -29,6 +29,7 @@ use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
 use crate::cmd::daemon::pressing::PressNews;
 use crate::cmd::msg::ring::Machine;
+use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
 use crate::main_head::MainSettings;
 use crate::provenance::Provenance;
 
@@ -96,6 +97,13 @@ impl Common<'_> {
         let followed = Arc::clone(&stages).follow();
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
+        let pages = Arc::new(KeptPages {
+            config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
+            store: Arc::clone(store.reading()),
+            room: self.room.clone(),
+            stages: Arc::clone(&stages),
+        });
         let table = WorkTable {
             talk: Arc::new(self.talk()),
             seen: Arc::clone(&self.seen),
@@ -144,6 +152,8 @@ impl Common<'_> {
             Arc::new(approves),
             prs,
             stages,
+            Arc::new(TellsPages(Arc::clone(&pages))),
+            Arc::new(TellsOrders(pages)),
             Arc::new(table),
             self.versions.clone(),
             Arc::new(wakes),
