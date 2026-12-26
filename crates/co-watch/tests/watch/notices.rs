@@ -3438,7 +3438,7 @@ fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
 
 /// Break: take a read that failed for a review still to come, and the author never hears that every review is in.
 #[test]
-fn what_is_left_is_told_after_a_read_of_it_failed() {
+fn what_is_left_is_told_at_the_next_event_after_a_read_of_it_failed() {
     let watched = Watched::with(passed_ci(false), false, |folder, task| {
         decided(folder, &task.id, PEER, Decision::Approve);
         // Read for the merge line alone: an author is no reviewer that the head left behind.
@@ -3447,7 +3447,9 @@ fn what_is_left_is_told_after_a_read_of_it_failed() {
     });
     watched.fail_next(Batch::Bases);
     watched.event(Kind::CheckSuite, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), complete(&watched));
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// Break: keep what was told in the daemon alone, and the next one tells the head again.
