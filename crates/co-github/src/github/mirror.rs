@@ -397,6 +397,24 @@ impl Mirror<'_> {
             .is_ok_and(|done| done.code == Some(0))
     }
 
+    /// The path of every file that [`Mirror::NEWEST`] holds in the copy in `git_dir`; none where the copy does not hold
+    /// it.
+    pub fn newest_files(git_dir: &Path) -> Option<BTreeSet<String>> {
+        let folder = format!("--git-dir={}", git_dir.display());
+        let git = Tool::own_git();
+        let list = [
+            &folder,
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            Mirror::NEWEST,
+        ];
+        let listed = git.command(&list).answer(&git.process).ok()?;
+        let files = listed.split_terminator('\0').map(str::to_owned);
+        Some(files.collect())
+    }
+
     /// Keeps what it weighs after its first fetch.
     fn weighed(&self) -> Result<()> {
         let first = self.path.join(FIRST);

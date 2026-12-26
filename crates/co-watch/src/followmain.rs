@@ -62,8 +62,9 @@ pub trait Follows: Send + 'static {
     /// Moves it to main where nothing holds it back.
     fn follow(&self) -> Result<Followed, Refusal>;
 
-    /// What its settings name that the company's staff lacks, a line each; none where the staff does not read.
-    fn strangers(&self) -> Option<Vec<String>>;
+    /// What its settings name that is not there, a line each: a member whom the staff lacks, and a file under review that
+    /// its repository lacks; none where the staff does not read.
+    fn astray(&self) -> Option<Vec<String>>;
 }
 
 /// Who knows how a commit came to main.
@@ -117,7 +118,7 @@ impl Hears for MainNews {
 pub struct FollowTold {
     /// What a lead was told holds the checkout back; none once it stands at main.
     held: Option<String>,
-    /// What the settings at main name that the staff lacks, as a lead was told of it.
+    /// What the settings at main name that is not there, as a lead was told of it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     strangers: BTreeSet<String>,
 }
@@ -146,27 +147,27 @@ impl<F: Follows> FollowMain<F> {
 }
 
 impl<F: Follows> FollowMain<F> {
-    /// What a lead hears of the names that the settings at main hold and the staff lacks: each once.
-    fn strangers(&self, told: &mut FollowTold) -> Vec<Tell> {
+    /// What a lead hears of what the settings at main name and is not there: each once.
+    fn astray(&self, told: &mut FollowTold) -> Vec<Tell> {
         told.held = None;
         // A staff that does not read leaves what was told as it is.
-        let Some(strangers) = self.follows.strangers() else {
+        let Some(astray) = self.follows.astray() else {
             return Vec::new();
         };
-        let strangers: BTreeSet<String> = strangers.into_iter().collect();
-        let new: Vec<&str> = strangers
+        let astray: BTreeSet<String> = astray.into_iter().collect();
+        let new: Vec<&str> = astray
             .difference(&told.strangers)
             .map(String::as_str)
             .collect();
         let tells = (!new.is_empty()).then(|| {
             let text = format!(
-                "**The settings on main name somebody the staff lacks.** `co settings check` tells it and refuses \
-                 nothing:\n- {}\nHire the member, or take the name out of the settings.",
+                "**The settings on main name what is not there.** `co settings check` tells it and refuses nothing:\n- \
+                 {}\nHire the member or give the file's new path, or take the name out of the settings.",
                 new.join("\n- ")
             );
             Tell::ask(TEAM_LEAD, text, Wake::Now)
         });
-        told.strangers = strangers;
+        told.strangers = astray;
         tells.into_iter().collect()
     }
 }
@@ -195,7 +196,7 @@ impl<F: Follows> Duty for FollowMain<F> {
         let held = match followed {
             Followed::AtMain => {
                 self.seen = None;
-                return Ok(self.strangers(told));
+                return Ok(self.astray(told));
             }
             Followed::Waits(why) => {
                 tracing::info!(%why, "the main checkout waits behind main");

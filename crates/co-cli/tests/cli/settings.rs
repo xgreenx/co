@@ -42,6 +42,7 @@ use co_cli::{
             follow::MainCheckout,
             head::HeadCheck,
             kept::KeptChecks,
+            named::NewestMains,
             staff::{
                 RollCall,
                 StaffRoll,
@@ -73,7 +74,14 @@ use co_fixtures::{
     Program as _,
     github::Repo,
     staff::hired,
-    store::GitStore,
+    store::{
+        GitStore,
+        git,
+    },
+};
+use co_github::{
+    Mirror,
+    Mirrors,
 };
 use co_review::merge::{
     Files,
@@ -2020,6 +2028,7 @@ impl Origin {
             comes,
             versions: self.folder.path().join("versions"),
             staff: Arc::new(StaffRoll::Unread),
+            mains: NewestMains::of(self.folder.path().join("state")),
         };
         let before = Origin::git(&folder, &["rev-parse", "HEAD"])?;
         let followed = checkout.follow()?;
@@ -2554,6 +2563,84 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
             .contains("are not asked: no company's staff is here"),
         "{unread}"
     );
+    Ok(())
+}
+
+/// A file that `routing.toml` names and its repository no longer has is told, by the check and to whoever hears of the main
+/// checkout, and refuses nothing. Breaks: tell none; ask the copy for the company's own files, whose newest may be older than
+/// the checkout; or tell a path with a `*`, a file that is there, or one of a repository without a copy.
+#[test]
+fn a_review_path_without_its_file_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let (root, state) = (checkout.0.path(), checkout.1.path().join("state"));
+    let routing = root.join("build/routing.toml");
+    let kinds = "[review.importance]\n";
+    let rules = r#"security = [["developer"]]
+
+[[review.path]]
+repo = "lin/tool"
+globs = ["src/kept.rs", "src/moved.rs", "src/gone/**"]
+importance = "security"
+
+[[review.path]]
+repo = "ada/company"
+globs = ["build/routing.toml", "build/none.toml"]
+importance = "security"
+
+[[review.path]]
+repo = "lin/unseen"
+globs = ["src/any.rs"]
+importance = "security"
+"#;
+    let text = fs::read_to_string(&routing)?;
+    fs::write(
+        &routing,
+        text.replacen(kinds, &format!("{kinds}{rules}"), 1),
+    )?;
+    let tool = Mirrors::git_dir(&state.join("copies/names"), &"lin/tool".parse()?);
+    fs::create_dir_all(&tool)?;
+    let from = checkout.1.path().join("tool");
+    fs::create_dir_all(from.join("src"))?;
+    fs::write(from.join("src/kept.rs"), "")?;
+    git(&from, &["init", "-q"]);
+    git(&from, &["add", "."]);
+    git(&from, &["commit", "-q", "-m", "a file"]);
+    git(&tool, &["init", "-q", "--bare"]);
+    let into = format!("HEAD:{}", Mirror::NEWEST);
+    git(&from, &["push", "-q", &tool.display().to_string(), &into]);
+
+    let mains = NewestMains::of(state);
+    let home = Home::at(checkout.1.path());
+    let mut found = Found::at(root, &home, &Env::current(), &StaffRoll::Unread)?;
+    let wrong = found.wrong().to_vec();
+    found.paths(&mains, "ada/company");
+    let gone = [
+        "build/routing.toml: build/none.toml is no file on the main of ada/company, so nobody is asked to review it",
+        "build/routing.toml: src/moved.rs is no file on the main of lin/tool, so nobody is asked to review it",
+    ];
+    let said = found.to_string();
+    let told: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("Nothing wrong: build/routing.toml: "))
+        .collect();
+    let named = gone.map(|line| line.trim_start_matches("build/routing.toml: "));
+    assert_eq!(told, named, "{said}");
+    assert_eq!(found.wrong(), wrong, "none of it is wrong");
+
+    let main = MainCheckout {
+        repository: "ada/company".to_owned(),
+        folder: root.to_owned(),
+        home,
+        comes: Came(None),
+        versions: checkout.1.path().join("versions"),
+        staff: Arc::new(StaffRoll::Known {
+            now: ["dev-1".to_owned()].into(),
+            left: BTreeSet::new(),
+        }),
+        mains,
+    };
+    let astray = main.astray().ok_or("the staff reads")?;
+    assert_eq!(astray, gone);
     Ok(())
 }
 

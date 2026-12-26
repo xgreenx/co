@@ -8,6 +8,7 @@ mod expected;
 pub mod follow;
 pub mod head;
 pub mod kept;
+pub mod named;
 mod project;
 pub mod staff;
 
@@ -48,7 +49,10 @@ use co_core::{
     Refusal,
     SettingsReader,
     System,
-    company::claude_env,
+    company::{
+        REPOSITORY,
+        claude_env,
+    },
 };
 use co_disk::DiskRules;
 use co_docker::DockerRules;
@@ -104,6 +108,7 @@ use thiserror::Error;
 
 use self::{
     check::Found,
+    named::NewestMains,
     project::RustProject,
     staff::StaffRoll,
 };
@@ -190,12 +195,17 @@ impl Command for SettingsArgs {
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         if let Some(Alone::Check { folder }) = self.alone {
-            let found = Found::at(
-                &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
+            let root = folder.map_or_else(|| ctx.company.main_checkout(), Ok)?;
+            let mut found = Found::at(
+                &root,
                 ctx.company.home()?,
                 ctx.company.env(),
                 &StaffRoll::of_place(&ctx.company),
             )?;
+            // Outside a company no daemon keeps copies.
+            if let Ok(state) = ctx.company.state_dir() {
+                found.paths(&NewestMains::of(state), &REPOSITORY);
+            }
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
                 true => ExitCode::SUCCESS,

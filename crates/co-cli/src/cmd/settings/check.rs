@@ -58,6 +58,10 @@ use super::{
         Expected,
         FILE,
     },
+    named::{
+        NewestMains,
+        Own,
+    },
     staff::StaffRoll,
 };
 use crate::{
@@ -163,6 +167,15 @@ impl Found {
             Err(why) => found.wrong.push(why.to_string()),
         }
         Ok(found)
+    }
+
+    /// Tells each path whose reviewers nobody asks, since the repository it names holds no such file: `repository` as this
+    /// checkout, the others by `mains`. None of it is wrong: a file may come later than its reviewers.
+    pub fn paths(&mut self, mains: &NewestMains, repository: &str) {
+        self.told.extend(mains.lacking(Own {
+            repository,
+            root: &self.root,
+        }));
     }
 
     /// Whether the check reads one of `paths` of the checkout whose settings are `build`.
