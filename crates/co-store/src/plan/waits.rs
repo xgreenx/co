@@ -373,6 +373,24 @@ impl Wait {
             Wait::For(needed) => needed.iter().all(|one| !one.stands.never()),
         }
     }
+
+    /// Who ends one that `co` does [not follow](Wait::is_followed), and how, in words.
+    pub(crate) fn ended_by(&self) -> &'static str {
+        match self {
+            Wait::State(_) => "co does not see that happen, so the row's owner tells it when it has",
+            Wait::For(needed) if needed.iter().any(Needed::is_no_row) => {
+                "the plan names a row it doesn't have, which its team lead mends"
+            }
+            Wait::For(_) => "that never comes now, so its team lead changes the plan",
+        }
+    }
+}
+
+impl Needed {
+    /// Whether it is a row that no plan has.
+    fn is_no_row(&self) -> bool {
+        self.stands == Stands::Unknown && matches!(self.need.what, What::Row { .. })
+    }
 }
 
 impl fmt::Display for Wait {

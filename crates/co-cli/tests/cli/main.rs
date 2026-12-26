@@ -15,6 +15,7 @@ mod cli;
 mod closed;
 mod command;
 mod company;
+mod compares;
 mod context;
 mod cut;
 #[cfg(target_os = "macos")]

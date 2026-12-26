@@ -250,7 +250,7 @@ impl fmt::Display for MergeMethod {
 }
 
 /// One file a compare or a PR changes.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileDiff {
     /// Its path.
     pub filename: String,
@@ -314,10 +314,10 @@ impl<'f> From<&'f FileDiff> for Changed<'f> {
     }
 }
 
-/// GitHub's compare of `base...head`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A compare of `base...head`, as GitHub or a copy of the repository tells it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compare {
-    /// The files of `merge-base(base, head)..head`, fewer than GitHub's cap of 300.
+    /// The files of `merge-base(base, head)..head`; GitHub tells fewer than 300.
     pub files: Vec<FileDiff>,
     /// The commit both sides share; empty where not read.
     pub merge_base: String,
