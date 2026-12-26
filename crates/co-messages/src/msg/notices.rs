@@ -9,11 +9,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{
-    At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, TEAM_LEAD, WATCHER, Whole as _,
-};
+use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, TEAM_LEAD, WATCHER, Whole as _};
 use co_store::called::called;
 use co_store::publish::{LATE, Stall};
+use co_store::settings::Settings;
 use co_store::store::{ReadStore, StoreError, Unpublished};
 use jiff::Timestamp;
 use serde_json::value::RawValue;
@@ -325,7 +324,7 @@ pub struct WatcherSends {
     /// The time each message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// What the members never take: a message to a role passes over one it keeps.
-    pub limits: Arc<StaffLimits>,
+    pub settings: Settings,
 }
 
 impl WatcherSends {
@@ -377,7 +376,8 @@ impl WatcherSends {
             }
             to => (address, to?),
         };
-        let (address, to) = match reach.but_off(to, &self.limits) {
+        let set = self.settings.now();
+        let (address, to) = match reach.but_off(to, &set.limits) {
             Ok(to) => (address, to),
             Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
         };
@@ -390,7 +390,7 @@ impl WatcherSends {
                 wake,
             };
             let draft = shaped(notice.sent(mailroom.next_id()));
-            let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &self.limits)?;
+            let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &set.limits)?;
             let sent = Sent { to, ..draft };
             Ok::<_, NoticeError>((vec![Record::Sent(sent.clone())], sent.id))
         };

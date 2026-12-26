@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
-use co_core::{At, Clock, PullRequestRef, Refusal, StaffLimits};
+use co_core::{At, Clock, PullRequestRef, Refusal};
 use co_github::Gh;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::notices::WakeNotices;
@@ -84,9 +84,8 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             standings: self.standings.clone(),
             github: self.github.clone(),
-            config: self.daemon.settings.now().config.clone(),
+            settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
-            limits: self.limits.clone(),
             room: self.room.clone(),
             program: self.program.clone(),
             held: Mutex::default(),
@@ -98,7 +97,7 @@ impl Common<'_> {
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
         let pages = Arc::new(KeptPages {
-            config: self.daemon.settings.now().config.clone(),
+            settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
             room: self.room.clone(),
@@ -169,7 +168,7 @@ impl Common<'_> {
         let clock = self.clock.clone();
         let looks = RequestSources {
             store: Arc::clone(self.daemon.store.reading()),
-            merge: self.daemon.settings.now().config.approvals.merge.clone(),
+            settings: self.daemon.settings.clone(),
             github: self.github.clone(),
             carry: self.carry.clone(),
             checks: Box::new(move |prs| checks.read(prs, clock.now())),
@@ -184,7 +183,7 @@ impl Common<'_> {
 
     /// What each member does, and why one that does nothing stands still, which may wait for a test of `runs`.
     fn crews(&self, runs: Arc<RecentRuns>) -> Crews<Standings, RecentRuns, Carried> {
-        let standings = || self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
+        let standings = || self.daemon.standings(&self.room);
         let limits = AtLimits {
             present: Present(standings()),
             machine: Machine::of(self.daemon.home.clone(), Arc::clone(&self.staff), self.clock.clone()),
@@ -209,7 +208,7 @@ impl Common<'_> {
             staff: self.staff.clone(),
             alone: Arc::new(MainSettings {
                 main: self.daemon.main.clone(),
-                config: self.daemon.settings.now().config.clone(),
+                settings: self.daemon.settings.clone(),
             }),
             screens: self.screens.clone(),
             clock: self.clock.clone(),

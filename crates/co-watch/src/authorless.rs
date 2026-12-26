@@ -15,6 +15,7 @@ use co_messages::msg::notices::WatcherSends;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
+use co_store::settings::Settings;
 use co_store::task::{Task, Who};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,7 @@ pub struct Authorless<G> {
     /// The log that holds the open questions.
     pub sends: WatcherSends,
     /// Who is off.
-    pub limits: StaffLimits,
+    pub settings: Settings,
     /// GitHub, which tells how each request stands.
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
@@ -151,7 +152,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
         let mut orphans = self
             .staff
-            .read(|index, roster| Orphan::all(index, roster, &self.limits, &questions))?;
+            .read(|index, roster| Orphan::all(index, roster, &self.settings.now().limits, &questions))?;
         told.0.retain(|link, author| {
             let still = |orphan: &Orphan| orphan.author == *author && orphan.pr.to_string() == *link;
             orphans.iter().any(still)

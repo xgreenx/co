@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use co_core::daemon::Serves;
-use co_core::{Approvals, At, ChatPerson, ChatTaskId, Clock, MANAGER, Refusal, TaskId};
+use co_core::{At, ChatPerson, ChatTaskId, Clock, MANAGER, Refusal, TaskId};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::Mailroom;
@@ -15,6 +15,7 @@ use co_slack::{
     CancelRoute, Cancelled, Cancels, ChatTask, ChatWords, HandRoute, Handover, NEWS_WAIT, News, NewsId, NewsRoute,
     SlackSettings,
 };
+use co_store::settings::Settings;
 use co_store::task::Telling;
 
 use super::handed::{Cancel, Given, Handed, HandedError, HandedFile, Opened, Terms};
@@ -33,8 +34,8 @@ pub struct ChatTasks {
     pub file: HandedFile,
     /// Who may give tasks.
     pub settings: Arc<Merged<SlackSettings>>,
-    /// The patterns of a credential, which no task may hold.
-    pub approvals: Approvals,
+    /// The company's tables, whose approvals hold the patterns of a credential, which no task may hold.
+    pub tables: Settings,
     /// The company's members and tasks, and its messages.
     pub now: Now,
     /// The time.
@@ -55,9 +56,10 @@ impl ChatTasks {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
         let now = self.clock.now().into();
+        let set = self.tables.now();
         let terms = Terms {
             settings: &settings,
-            approvals: &self.approvals,
+            approvals: &set.config.approvals,
         };
         let answer = self.change(|handed| handed.take(task, terms, &opened, now))?;
         self.tend();

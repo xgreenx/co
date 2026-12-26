@@ -61,7 +61,7 @@ impl Common<'_> {
                 room: self.room.clone(),
                 staff: self.staff.clone(),
                 clock: self.clock.clone(),
-                limits: self.limits.clone(),
+                settings: self.daemon.settings.clone(),
             },
         };
         let managers = Arc::new(Managers::of(&sending, home, &state));

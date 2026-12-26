@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use co_core::{Clock, StaffLimits};
+use co_core::Clock;
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
 use co_messages::members::KeptStaff;
@@ -32,7 +32,7 @@ impl Common<'_> {
         let Daemon { home, store, id, .. } = self.daemon;
         let setups = RoleSetups {
             main: self.daemon.main.clone(),
-            routing: self.daemon.settings.now().config.routing.clone(),
+            settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             skills: home.claude_skills(),
             staff: self.staff.clone(),
@@ -44,7 +44,7 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             github: self.github.clone(),
             publish_log: home.state_dir(id).join(LOG),
-            limits: StaffLimits::clone(&self.limits),
+            settings: self.daemon.settings.clone(),
             questions: self.room.clone(),
             decisions: Box::new(move |store| {
                 let counts = Projects::of(&build).map_err(CompanyError::from);
@@ -58,9 +58,9 @@ impl Common<'_> {
         let queues = Queues {
             store: Arc::clone(store.reading()),
             standings: Arc::clone(&self.standings),
-            limits: StaffLimits::clone(&self.limits),
+            settings: self.daemon.settings.clone(),
         };
-        let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
+        let standings = self.daemon.standings(&self.room);
         let learned = LiveNotes {
             store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
@@ -86,7 +86,7 @@ impl Common<'_> {
                 room: self.room.clone(),
                 staff: Arc::<KeptStaff>::clone(&self.staff),
                 clock: self.clock.clone(),
-                limits: self.limits.clone(),
+                settings: self.daemon.settings.clone(),
             },
             &home.state_dir(id),
         );

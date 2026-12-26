@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use co_cli::cmd::slack::released::ReleasedTasks;
 use co_cli::cmd::slack::shelf::Pages as _;
-use co_core::{Build, Config, KeptBack, PrLinked, Released};
+use co_core::{Build, KeptBack, PrLinked, Released, StaffLimits};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{URL, session};
 use co_page::tasks::OpenTasks;
 use co_page::written::Written;
@@ -19,7 +20,7 @@ impl Office {
         let (build, now) = (Build::compiled(), &self.tasks.now);
         let screens = StoreScreens::of(
             build.clone(),
-            Config::load(&build)?.approvals,
+            settings(StaffLimits::default()),
             Arc::clone(&now.staff),
             Arc::clone(self.company.shared().reading()),
             Arc::clone(&now.room),

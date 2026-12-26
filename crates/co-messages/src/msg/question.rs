@@ -54,8 +54,6 @@ pub struct Questioning {
     pub sending: Sending,
     /// The tasks.
     pub store: Arc<ReadStore>,
-    /// Whom each role and topic escalates to.
-    pub routing: Routing,
     /// The company's settings, whose projects tell where a decision holds.
     pub build: Build,
     /// What puts the owner's answers on record as decisions.
@@ -696,7 +694,8 @@ impl Questioning {
         members: Vec<String>,
     ) -> Result<Sent, Refusal> {
         let reach = &scene.reach;
-        let Dispatched { to, .. } = reach.recipients(&carrying, members, mailroom, &self.sending.limits)?;
+        let Dispatched { to, .. } =
+            reach.recipients(&carrying, members, mailroom, &self.sending.settings.now().limits)?;
         let id = mailroom.next_id();
         Ok(Sent { id, to, ..carrying })
     }
@@ -705,7 +704,8 @@ impl Questioning {
     fn up(&self, by: &answer::Asking, scene: &Scene, open: &Open, advice: String) -> Result<Answered, Refusal> {
         self.sending.check(&advice)?;
         let id = open.question.id;
-        let (to, members) = scene.next(&self.routing, &open.to, None, &open.question.asker)?;
+        let set = self.sending.settings.now();
+        let (to, members) = scene.next(&set.config.routing, &open.to, None, &open.question.asker)?;
         let named = |by: &str| scene.directory().label(by).to_owned();
         let mut advised: Vec<(String, String)> = open
             .advice
@@ -823,9 +823,10 @@ impl Questioning {
         // An answer to its own ask goes also to an asker that is off.
         let needing = needing.chain(self.joined(scene, open));
         let mut woken = new(vec![asker]);
+        let limits = &self.sending.settings.now().limits;
         let (off, on): (Vec<String>, Vec<String>) = new(needing.collect())
             .into_iter()
-            .partition(|member| self.sending.limits.off(&label(member)).is_some());
+            .partition(|member| limits.off(&label(member)).is_some());
         let unheard: String = off
             .iter()
             .map(|member| Unheard::off(label(member)).to_string())
@@ -899,7 +900,8 @@ impl Questioning {
 
     /// Those of `members` whose limits let a message through.
     fn reachable(&self, scene: &Scene, members: Vec<String>) -> Vec<String> {
-        scene.reach.but_off(members, &self.sending.limits).unwrap_or_default()
+        let limits = &self.sending.settings.now().limits;
+        scene.reach.but_off(members, limits).unwrap_or_default()
     }
 
     /// Logs the end of `open` with those of `messages` that reach anybody: the members they reach.
@@ -1112,7 +1114,8 @@ impl Answer<AskRoute> for Questioning {
         if ask.blocks && !scene.task.members.contains_key(asker) {
             return Err(QuestionError::Stranger(task.clone()).into());
         }
-        match self.answerer(&scene, &ask)? {
+        let set = self.sending.settings.now();
+        match self.answerer(&scene, &ask, &set.config.routing)? {
             Answerer::Owner(his) => return self.straight(by, &scene, ask, his),
             Answerer::Member if scene.directory().is_manager(asker) => return self.straight(by, &scene, ask, None),
             Answerer::Member => {}
@@ -1124,7 +1127,7 @@ impl Answer<AskRoute> for Questioning {
         let role = in_task
             .or_else(|| scene.directory().held_by(asker).next())
             .ok_or_else(|| Refusal::new("a question comes from a member of the task or of the staff"))?;
-        let (to, members) = scene.next(&self.routing, role, ask.topic.as_deref(), asker)?;
+        let (to, members) = scene.next(&set.config.routing, role, ask.topic.as_deref(), asker)?;
         let at = self.now();
         self.append(|mailroom| {
             let question = ask.asked(mailroom.questions().next(), asker, at);

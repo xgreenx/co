@@ -7,9 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Body, Build, Config, Decision, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffRow, Verdict, WATCHER,
+    Body, Build, Config, Decision, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffLimits, StaffRow, Verdict,
+    WATCHER,
 };
 use co_fixtures::github::{FakeGitHub, app, ci_at};
+use co_fixtures::settings::{configured, settings};
 use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Head, RollupState};
 use co_messages::answer::Answer;
@@ -146,7 +148,7 @@ impl Seats {
             sends: desk.duties.sends.clone(),
             carry: desk.carry(&github),
             github,
-            config,
+            settings: configured(config, StaffLimits::default()),
             attendance: rows.clone(),
             news: CallNews::of(Arc::clone(&desk.room)),
             board: CallBoard::default(),
@@ -327,8 +329,7 @@ impl Seats {
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
                 clock: Arc::clone(&sends.clock),
-                limits: Arc::clone(&sends.limits),
-                roles: Arc::new(Build::compiled().roles().unwrap()),
+                settings: sends.settings.clone(),
             },
             board: self.duty.board.clone(),
         };
@@ -397,13 +398,34 @@ fn a_ready_request_opens_every_seat_of_its_route_at_once() {
 #[test]
 fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
     let mut seats = Seats::of(READY);
-    seats.duty.config.routing.reviewers_called = Some(NOW.parse::<jiff::Timestamp>().unwrap().into());
+    let mut config = seats.duty.settings.now().config.clone();
+    config.routing.reviewers_called = Some(NOW.parse::<jiff::Timestamp>().unwrap().into());
+    seats.duty.settings = configured(config, StaffLimits::default());
     assert_eq!(seats.called(), Vec::<String>::new());
 
     let mut seats = Seats::of(Told { draft: true, ..READY });
     assert_eq!(seats.called(), Vec::<String>::new());
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
+}
+
+/// Breaks: keep the open seats whichever settings they were found by, and the architect hears of it with the next event
+/// alone; or take the seats that changed so for a push, and it is written down once more.
+#[test]
+fn a_review_that_new_settings_ask_for_is_called_without_an_event() {
+    let mut seats = Seats::of(READY);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    let pushed = seats.pushed().len();
+    let before = seats.duty.settings.now();
+    let mut config = before.config.clone();
+    config.routing.always.push(vec!["architect".to_owned()]);
+    let after = configured(config, before.limits.clone());
+
+    seats.duty.settings = after;
+
+    assert_eq!(seats.called(), [ARCHITECT]);
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert_eq!(seats.pushed().len(), pushed);
 }
 
 /// Break: keep the call by the commit too, and each push asks a reader anew who has not judged yet.
@@ -596,7 +618,7 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
     let mut seats = Seats::of(READY);
     seats.is(FIRST, "developer", Presence::Off);
     seats.second("dev-7", Presence::Idle);
-    seats.duty.sends.limits = Arc::new(Build::compiled().limits().unwrap());
+    seats.duty.sends.settings = settings(Build::compiled().limits().unwrap());
     let calls = seats.turn();
     let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
     assert_eq!(to, [LEAD, LEAD]);

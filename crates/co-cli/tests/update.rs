@@ -39,9 +39,10 @@ use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Serves as _, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
-    SystemClock, WATCHER, Whole as _,
+    StaffLimits, SystemClock, WATCHER, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
+use co_fixtures::settings::settings;
 use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
@@ -3142,8 +3143,7 @@ impl Office {
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),
             clock: Arc::new(Stopped),
-            limits: Arc::default(),
-            roles: Arc::new(Build::compiled().roles().expect("the roles")),
+            settings: settings(StaffLimits::default()),
         };
         Managers::of(&sending, &self.home, &self.state)
     }

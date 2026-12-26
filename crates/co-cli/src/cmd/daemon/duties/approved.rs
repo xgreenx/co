@@ -15,7 +15,7 @@ impl Starting<'_> {
         let approved = Approved {
             staff: Arc::clone(staff),
             room: Arc::clone(room),
-            config: daemon.settings.now().config.clone(),
+            settings: daemon.settings.clone(),
             github: daemon.github(),
             known: daemon.known.clone(),
         };

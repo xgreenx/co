@@ -14,10 +14,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
+use co_core::{At, Clock, Command, CommandRunner, Done, RunError, StaffLimits};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::logs::Warnings;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::TaskFolder;
 use co_github::{Carry, KeptCarry, Known};
 use co_messages::envelope::MessageId;
@@ -268,7 +269,7 @@ impl Desk {
                 room: Arc::clone(&room),
                 staff: Arc::clone(store.reading()) as Arc<_>,
                 clock: Arc::new(now.clone()),
-                limits: Arc::default(),
+                settings: settings(StaffLimits::default()),
             },
             records: Records {
                 folder: state.path().join("watch-told"),

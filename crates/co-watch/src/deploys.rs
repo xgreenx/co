@@ -12,13 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, Whole as _,
+    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, RunRef, Sha, TEAM_LEAD, Whole as _,
 };
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::msg::prompt::Starts;
 use co_messages::underway::{Running, Step, Underway, Usual};
 use co_store::roster::Session;
+use co_store::settings::Settings;
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
@@ -193,7 +194,7 @@ pub struct Deploys<G, S> {
     /// The tasks' logs.
     pub store: Arc<Store>,
     /// What the logs are written with.
-    pub routing: Routing,
+    pub settings: Settings,
     /// What was heard between two looks.
     pub heard: Heard,
     /// Where the page reads those that go on.
@@ -408,6 +409,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
     /// Writes `deployed` into the log of `task`, unless it is there or the task closed meanwhile.
     fn log(&self, task: &str, deployed: &Deployed) -> Result<(), LoadError> {
+        let set = self.settings.now();
         self.store.write(|write| {
             let task = write.load(task)?;
             if !task.open() || task.ran(&deployed.run, deployed.attempt) {
@@ -415,7 +417,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
             }
             let writer = Writer {
                 session: &Session::watcher(),
-                routing: &self.routing,
+                routing: &set.config.routing,
                 carry: &mut NoCarry,
             };
             write.append(&task.id, deployed.clone().into(), writer, None)?;

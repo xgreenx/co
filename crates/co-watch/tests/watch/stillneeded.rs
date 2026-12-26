@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::sync::{Arc, Mutex};
 
-use co_core::{Body, Clock as _, KeptBack, Needed, QuestionId, Refusal};
+use co_core::{Body, Clock as _, KeptBack, Needed, QuestionId, Refusal, StaffLimits};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::session;
 use co_messages::messages::questions::{Asked, Ended, How, Question};
 use co_messages::messages::record::Record;
@@ -85,7 +86,7 @@ impl Case {
         let duty = StillNeeded {
             store: Arc::new(Store::folder(desk.store.root().to_owned()).with_clock(clock)),
             sends: desk.duties.sends.clone(),
-            routing: desk.tasks.routing().clone(),
+            settings: settings(StaffLimits::default()),
             owner: list,
         };
         let moved = "2026-12-18T00:00:00Z".parse().expect("a time");

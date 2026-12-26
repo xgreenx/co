@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
-use co_core::{Body, Decision, Fix, Group, PrSettled, PrState, Sha, Tags, Trigger, Verdict};
+use co_core::{Body, Decision, Fix, Group, PrSettled, PrState, Sha, StaffLimits, Tags, Trigger, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{HEAD, URL, assigned, blocker, commit_id, linked, pull, resolved, session, verdict_of};
 use co_github::{Head, Login};
 use co_messages::members::KeptStaff;
@@ -53,7 +54,7 @@ impl Asks {
             sends: desk.duties.sends.clone(),
             carry: desk.carry(&github),
             github,
-            routing: desk.tasks.routing().clone(),
+            settings: settings(StaffLimits::default()),
             looked: Looked::default(),
         };
         Asks { desk, duty }

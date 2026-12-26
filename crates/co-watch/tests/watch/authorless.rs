@@ -5,6 +5,7 @@ use std::sync::Arc;
 use co_core::{Body, Decision, Limit, MemberName, Never, PrState, StaffLimits};
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{HEAD, URL, linked, session, verdict_of};
 use co_github::{Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::members::KeptStaff;
@@ -35,7 +36,7 @@ impl Orphans {
         let duty = Authorless {
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             sends: desk.duties.sends.clone(),
-            limits: StaffLimits::default(),
+            settings: settings(StaffLimits::default()),
             github: Arc::new(FakeGitHub::default()),
             known: Known::new(desk.tasks.root().join("known")),
         };

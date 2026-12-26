@@ -57,7 +57,11 @@ impl Duty for LeftFree {
         // A pass that fails names no moment, or the next one would run at once.
         self.next = None;
         let roster = self.offers.store.reading().roster()?;
-        let all = self.offers.looks.company().untaken(&roster)?;
+        let all = self
+            .offers
+            .looks
+            .company(&self.offers.looks.settings())
+            .untaken(&roster)?;
         let (due, waits): (Vec<Untaken>, Vec<Untaken>) = all.into_iter().partition(|one| one.due() <= now);
         self.next = waits.iter().map(Untaken::due).min();
         let mut tells = self.offers.to_others(&due)?;

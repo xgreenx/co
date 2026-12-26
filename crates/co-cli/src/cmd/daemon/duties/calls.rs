@@ -25,7 +25,7 @@ impl Starting<'_> {
                 sends: self.duties.sends.clone(),
                 github: daemon.github(),
                 carry: Arc::clone(&daemon.carry),
-                config: daemon.settings.now().config.clone(),
+                settings: daemon.settings.clone(),
                 attendance: self.present()?,
                 news: calls.clone(),
                 board: board.clone(),

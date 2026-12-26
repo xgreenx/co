@@ -21,7 +21,7 @@ impl Starting<'_> {
                 runs: runs.clone(),
                 store: daemon.store.clone(),
                 room: Arc::clone(room),
-                routing: daemon.settings.now().config.routing.clone(),
+                settings: daemon.settings.clone(),
             };
             self.start(over)?;
             let room = Arc::clone(room);

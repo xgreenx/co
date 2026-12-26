@@ -46,8 +46,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, Wakes,
+    At, Build, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords, System,
+    SystemClock, Wakes,
 };
 use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::answer::Identify;
@@ -129,17 +129,17 @@ const GIT: Duration = Duration::from_secs(30);
 /// The tasks in the store, where the watcher records a linked PR's state on GitHub and takes the steps it decides,
 /// as co-watch.
 struct StoreSettles {
-    config: Config,
-    build: Build,
+    settings: Settings,
     store: Arc<Store>,
     room: Arc<Room>,
 }
 
 impl TaskSettles for StoreSettles {
     fn settled(&self, task: &Task, states: &[(&PullRequestRef, PrState)]) -> Result<(), Refusal> {
+        let set = self.settings.now();
         let company = Company {
-            config: &self.config,
-            build: &self.build,
+            config: &set.config,
+            build: &set.build,
             store: self.store.as_ref(),
             session: Session::watcher(),
             carry: Box::new(None::<Carry<'_>>),
@@ -542,7 +542,7 @@ impl Daemon {
         Arc::new(ChatTasks {
             file: HandedFile::of(&self.home.state_dir(&self.id)),
             settings: Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS)),
-            approvals: self.settings.now().config.approvals.clone(),
+            tables: self.settings.clone(),
             now,
             clock: Arc::new(SystemClock),
         })
@@ -638,8 +638,7 @@ impl Daemon {
             clock: clock.clone(),
         });
         let records = Arc::new(StoreSettles {
-            config: self.settings.now().config.clone(),
-            build: self.build.clone(),
+            settings: self.settings.clone(),
             store: Arc::clone(&self.store),
             room: Arc::clone(room),
         });
@@ -647,10 +646,8 @@ impl Daemon {
             reads: WorkerReads {
                 staff,
                 plans: Arc::clone(self.store.reading()),
-                limits: self.limits(),
                 checks,
-                config: self.settings.now().config.clone(),
-                roles: self.settings.now().config.roles.clone(),
+                settings: self.settings.clone(),
                 build: self.build.clone(),
                 reach,
                 carry: Arc::clone(&self.carry),
@@ -728,7 +725,7 @@ impl Daemon {
             file: self.home.state_dir(&self.id).join(dockerkeep::FILE),
             store: Arc::clone(self.store.reading()),
             sends: self.sends(room, staff, clock.clone())?,
-            secrets: Arc::new(self.settings.now().config.approvals.clone()),
+            secrets: Arc::new(self.settings.clone()),
             clock,
         };
         let keep = DockerKeep::start(keeping);
@@ -747,24 +744,19 @@ impl Daemon {
             room: Arc::clone(room),
             staff: Arc::<KeptStaff>::clone(staff),
             clock,
-            limits: Arc::new(self.limits()),
+            settings: self.settings.clone(),
         })
     }
 
-    /// What the members never take, as this co carries it.
-    fn limits(&self) -> StaffLimits {
-        self.settings.now().limits.clone()
-    }
-
     /// The standing members with their state, their unread messages counted in `room`.
-    fn standings(&self, room: &Arc<Room>, limits: StaffLimits) -> Standings {
+    fn standings(&self, room: &Arc<Room>) -> Standings {
         Standings {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),
             records: SessionRecords(self.home.claude_sessions()),
             wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
-            limits,
+            settings: self.settings.clone(),
         }
     }
 
@@ -840,10 +832,9 @@ impl Daemon {
     /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.
     fn screens(&self, staff: Arc<KeptStaff>, room: Arc<Room>) -> Arc<StoreScreens> {
         let build = Build::at(self.main.join(BUILD));
-        let approvals = self.settings.now().config.approvals.clone();
         Arc::new(StoreScreens::of(
             build,
-            approvals,
+            self.settings.clone(),
             staff,
             Arc::clone(self.store.reading()),
             room,

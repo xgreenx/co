@@ -243,7 +243,13 @@ impl<A: Attendance> Unbegun<A> {
                 && row.session != review.author
                 && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
                 && !review.judged.contains(&row.session)
-                && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
+                && self
+                    .sends
+                    .settings
+                    .now()
+                    .limits
+                    .over(&row.name, Work::Message(&ask.text))
+                    .is_none()
         };
         let able: Vec<&str> = staff
             .rows

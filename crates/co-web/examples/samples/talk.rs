@@ -8,9 +8,10 @@ use co_core::attached::{Attached, FileKind, FileName, Sum};
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
 use co_core::{
-    Clock as _, Config, DecisionId, MemberName, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, RunRef,
-    StaffLimits, TaskId, Told as Note, Way, WordId,
+    Clock as _, DecisionId, MemberName, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, RunRef, StaffLimits,
+    TaskId, Told as Note, Way, WordId,
 };
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::pull;
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
@@ -102,33 +103,26 @@ pub(crate) struct Desk {
 
 impl Desk {
     fn of(company: &Company) -> Outcome<Desk> {
-        let Config {
-            approvals,
-            routing,
-            roles,
-        } = Config::load(&Build::compiled())?;
+        let settings = settings(StaffLimits::default());
         let clock = Arc::new(Hand::at("2026-05-04T08:00:00Z")?);
         let room = company.room(Vec::new())?;
         let words = Arc::new(Words::open(
             &company.home.path().join("words"),
             Arc::new(Led),
-            approvals.clone(),
+            settings.clone(),
             clock.clone(),
         ));
-        let limits = Arc::new(StaffLimits::default());
         let questions = Questioning {
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: company.staff(),
-                secrets: Arc::new(approvals),
+                secrets: Arc::new(settings.clone()),
                 settlements: Arc::new(Unasked),
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
-                limits: Arc::clone(&limits),
-                roles: Arc::new(roles),
+                settings: settings.clone(),
             },
             store: Arc::clone(company.store().reading()),
-            routing: routing.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(Unasked), Arc::clone(&words))),
             build: company.build(),
         };
@@ -137,7 +131,7 @@ impl Desk {
             words,
             room: Arc::clone(&room),
             staff: company.staff(),
-            limits,
+            settings,
             notices: WorkNotices {
                 room,
                 staff: company.staff(),
@@ -145,7 +139,6 @@ impl Desk {
                 turn: Mutex::default(),
             },
             questions,
-            routing,
             clock: clock.clone(),
             wakes: mpsc::sync_channel(1).0,
         };

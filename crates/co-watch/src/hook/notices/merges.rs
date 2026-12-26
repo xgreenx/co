@@ -248,8 +248,9 @@ impl<G: GitHub> Teller<G> {
                 Untold
             })?;
         }
+        let set = self.reads.settings.now();
         let judge = Judge {
-            table: &self.reads.config.approvals.merge,
+            table: &set.config.approvals.merge,
             github: &*self.github,
         };
         let ruling = judge.ruling(pr, &said, &MergedAlready).map_err(|e| {
