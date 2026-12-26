@@ -212,10 +212,8 @@ impl<G: GitHub> Teller<G> {
     ) -> Result<BTreeSet<&'p str>, Untold> {
         let mut reviewers = BTreeSet::new();
         // Where the reviewers are called, a call tells them.
-        let linked = pushed.task.linked_at(pushed.url);
-        if linked.is_some_and(|at| {
-            self.reads.settings.now().config.routing.calls_reviewers(at)
-        }) {
+        let set = self.reads.settings.now();
+        if pushed.task.calls_reviewers(pushed.url, &set.config.routing) {
             return Ok(reviewers);
         }
         for member in pushed.reviewers(gone) {

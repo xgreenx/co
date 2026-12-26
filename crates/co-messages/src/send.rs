@@ -520,7 +520,8 @@ impl Reach {
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work
     /// there, one free member at a time; a role without them still reaches every
     /// holder in an open task. With no deadline, a review for a busy `reviewer` may go to a free performance engineer.
-    /// A member of the role whose `limits` keep it from the message is passed over. Refused when a recipient,
+    /// A member of the role whose `limits` keep it from the message is passed over, and so is one who wrote a pull request
+    /// that an ask links, while another can take it. Refused when a recipient,
     /// or every standing member of the role, is passed over. A member that is off gets no message, and one to
     /// it alone is refused; only an answer to its own ask goes to it, which closes that ask for the answerer.
     pub(crate) fn recipients(
@@ -545,7 +546,7 @@ impl Reach {
             let over = |member: &str| {
                 limits.over(self.directory.label(member), Work::Message(&draft.text))
             };
-            let passed_over: Vec<PassedOver> =
+            let mut passed_over: Vec<PassedOver> =
                 standing.iter().filter_map(|member| over(member)).collect();
             let able: Vec<&str> = standing
                 .into_iter()
@@ -560,6 +561,24 @@ impl Reach {
                     kept.join("; ")
                 )));
             }
+            // Its author answers an ask on a change only where nobody else of the role can.
+            let wrote = |member: &str| {
+                let pr = self.directory.wrote(member, &draft.text)?;
+                Some(PassedOver {
+                    name: self.directory.label(member).parse().ok()?,
+                    limit: format!("wrote {pr}"),
+                })
+            };
+            let (authors, others): (Vec<&str>, Vec<&str>) = able
+                .iter()
+                .partition(|member| !draft.notice && wrote(member).is_some());
+            let able = match others.is_empty() {
+                true => able,
+                false => {
+                    passed_over.extend(authors.into_iter().filter_map(wrote));
+                    others
+                }
+            };
             let spare: Vec<&str> = if no_deadline && address == REVIEWER {
                 let performance =
                     self.directory.holders(PERFORMANCE_ENGINEER).into_iter();

@@ -127,6 +127,8 @@ pub struct LastVerdict {
     pub back: Vec<String>,
     /// Whether the pull request is its giver's own.
     pub own: bool,
+    /// The push it was given on, in words; empty where it was given on the pull request.
+    pub given_on: String,
 }
 
 impl LastVerdict {
@@ -615,6 +617,7 @@ impl LastVerdict {
                     beside,
                     back: verdict.back.clone(),
                     own: own(member),
+                    given_on: verdict.given_on(),
                 },
             );
         }
@@ -974,6 +977,7 @@ impl fmt::Display for Reviews<'_> {
                 checks,
                 sha,
                 beside,
+                given_on,
                 back,
                 ..
             } = verdict;
@@ -987,11 +991,11 @@ impl fmt::Display for Reviews<'_> {
             match sha == Some(self.head) {
                 true => writeln!(
                     f,
-                    "- {role} {by}: {decision} at this head{claims}{place}{back}"
+                    "- {role} {by}: {decision} at this head{claims}{place}{given_on}{back}"
                 )?,
                 false => writeln!(
                     f,
-                    "- {role} {by}: {decision} at {}, not this head{claims}{place}{back}",
+                    "- {role} {by}: {decision} at {}, not this head{claims}{place}{given_on}{back}",
                     sha.map_or("", ShortSha::short_sha)
                 )?,
             }

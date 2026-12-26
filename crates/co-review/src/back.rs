@@ -82,8 +82,7 @@ pub(crate) struct Approver<'a> {
 impl Approver<'_> {
     /// Whether its approve has to name them: `co` calls the request's reviewers, so it calls this one again.
     pub(crate) fn asked(&self) -> bool {
-        let linked = self.task.linked_at(self.pr);
-        linked.is_some_and(|at| self.config.routing.calls_reviewers(at))
+        self.task.calls_reviewers(self.pr, &self.config.routing)
     }
 
     /// Every file where a tag asks for its role; else what its last approve named, the files that its findings are in and

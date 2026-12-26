@@ -4,6 +4,7 @@ mod consents;
 mod corpus;
 mod decisions;
 mod gripes;
+mod likeness;
 mod needs;
 mod notes;
 mod quotation;

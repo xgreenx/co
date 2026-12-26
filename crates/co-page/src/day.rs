@@ -435,6 +435,8 @@ impl Reader {
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::PrMends(_)
+            | Body::PushLetGo(_)
+            | Body::PushCounts(_)
             | Body::PrLook(_)
             | Body::Published(_)
             | Body::RunOver(_)

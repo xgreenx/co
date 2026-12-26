@@ -41,6 +41,6 @@ fn main() -> ExitCode {
     }
     let (cli, ran) = Cli::timed();
     let code = cli.run();
-    ran.note();
+    ran.note(code);
     code
 }
