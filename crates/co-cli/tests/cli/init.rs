@@ -117,7 +117,7 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
         .ok_or_else(|| format!("no command for the first task in {said:?}"))?
         .replace("\"<title>\"", "\"First\"")
         .replace("\"<what it is for>\"", "\"What-it-is-for\"");
-    assert!(line.contains("--repo lin/office"), "{line}");
+    assert!(line.contains("--repo this.computer/office"), "{line}");
     let args: Vec<&str> = line.split(' ').map(|arg| arg.trim_matches('"')).collect();
     let opened = home.run(&folder.join("bin/co"), &folder, &args)?;
     assert!(

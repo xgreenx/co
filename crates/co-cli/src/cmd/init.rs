@@ -25,6 +25,10 @@ use co_core::{
     Home,
     RunError,
     System,
+    company::{
+        Settings,
+        SettingsError,
+    },
 };
 use serde::{
     Deserialize,
@@ -38,8 +42,6 @@ use toml::{
 
 include!(concat!(env!("OUT_DIR"), "/sample.rs"));
 
-/// The settings of the sample, which a company keeps beside its program and not among its tables.
-const SAMPLE_SETTINGS: &str = "company.toml";
 /// The folder of a company's tables.
 const TABLES: &str = "build";
 /// The folder of a company's program and its settings.
@@ -107,6 +109,9 @@ pub enum InitError {
     /// The settings can't be written as TOML.
     #[error("the settings can't be written: {0}")]
     Settings(#[from] WriteError),
+    /// The settings it would write do not read as a company's.
+    #[error("the settings it would write do not read: {0}")]
+    Unread(#[from] SettingsError),
 }
 
 /// The settings that `co init` writes: what a company without GitHub's App, launchd or a board needs.
@@ -257,24 +262,11 @@ impl InitArgs {
         // co takes a comment by this login for the owner's: it is never guessed.
         let login = company.needed("github.user", "your GitHub login")?;
         let email = company.told("user.email")?;
-        // The first task's repository: the company's own, under the owner's login, by the folder's name.
-        let folder_name = checkout.rsplit('/').next().unwrap_or(&checkout);
-        let repository = format!("{login}/{folder_name}");
         let program = env::current_exe().map_err(unknown("this program"))?;
-        company.git(&["init", "--quiet", "--initial-branch=main"])?;
-        let mut program_repository = None;
-        for (path, text) in SAMPLE {
-            match *path {
-                SAMPLE_SETTINGS => {
-                    let sample: SampleProgram = toml::from_str(text)?;
-                    program_repository = Some(sample.company.program);
-                }
-                path => company.write(&Path::new(TABLES).join(path), text.as_bytes())?,
-            }
-        }
+        let sample: SampleProgram = toml::from_str(SAMPLE_SETTINGS)?;
         let settings = NewSettings {
             company: NewCompany {
-                program: program_repository.unwrap_or_default(),
+                program: sample.company.program,
             },
             owner: NewOwner { name, login, email },
             folders: NewFolders {
@@ -292,7 +284,15 @@ impl InitArgs {
             },
         };
         let bin = Path::new(PROGRAM);
-        company.write(&bin.join("co.toml"), toml::to_string(&settings)?.as_bytes())?;
+        let settings_file = bin.join("co.toml");
+        let text = toml::to_string(&settings)?;
+        // The first task's repository is the company's own, as co reads it from these settings.
+        let repository = Settings::read(&settings_file, &text)?.repository;
+        company.git(&["init", "--quiet", "--initial-branch=main"])?;
+        for (path, text) in SAMPLE {
+            company.write(&Path::new(TABLES).join(path), text.as_bytes())?;
+        }
+        company.write(&settings_file, text.as_bytes())?;
         let copy = company.0.join(bin).join("co");
         fs::copy(&program, &copy)
             .map_err(|source| InitError::Write { file: copy, source })?;

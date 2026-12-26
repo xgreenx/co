@@ -19,6 +19,9 @@ const OF_MAIN: &str = "CO_OF_MAIN";
 /// The sample company's folder of tables, below the workspace, which `co init` writes into a new company.
 const SAMPLE: &str = "crates/co-fixtures/build";
 
+/// The sample's settings, which a company keeps beside its program and not among its tables.
+const SETTINGS: &str = "company.toml";
+
 /// The checkout the crate is built from.
 struct Checkout(PathBuf);
 
@@ -56,48 +59,58 @@ impl Checkout {
     }
 }
 
-/// Each file below `folder`, by its path from `root`, in a stable order.
-fn files(
-    root: &Path,
-    folder: &Path,
-    found: &mut Vec<PathBuf>,
-) -> Result<(), Box<dyn Error>> {
-    let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
-        let path = entry.path();
-        match entry.file_type()?.is_dir() {
-            true => files(root, &path, found)?,
-            false => found.push(path.strip_prefix(root)?.to_owned()),
-        }
-    }
-    Ok(())
-}
+/// The sample company's folder of tables.
+struct Sample(PathBuf);
 
-/// Writes the sample's files into the program as `SAMPLE`, each by its path in the folder and its text.
-fn carry_sample(root: &Path) -> Result<(), Box<dyn Error>> {
-    let folder = root.join(SAMPLE);
-    println!("cargo::rerun-if-changed={}", folder.display());
-    let mut found = Vec::new();
-    files(&folder, &folder, &mut found)?;
-    let mut code = String::from(
-        "/// The sample company's tables, each by its path in `build` and its text.\n",
-    );
-    code.push_str("pub(crate) const SAMPLE: &[(&str, &str)] = &[\n");
-    for path in &found {
-        code.push_str(&format!(
-            "    ({:?}, include_str!({:?})),\n",
-            path.to_str().ok_or("a sample path is no text")?,
-            folder
-                .join(path)
-                .to_str()
-                .ok_or("a sample path is no text")?,
-        ));
+impl Sample {
+    /// Adds each file below `folder` to `found`, by its path in the sample, in a stable order.
+    fn walk(
+        &self,
+        folder: &Path,
+        found: &mut Vec<PathBuf>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let path = entry.path();
+            match entry.file_type()?.is_dir() {
+                true => self.walk(&path, found)?,
+                false => found.push(path.strip_prefix(&self.0)?.to_owned()),
+            }
+        }
+        Ok(())
     }
-    code.push_str("];\n");
-    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("no OUT_DIR")?);
-    fs::write(out.join("sample.rs"), code)?;
-    Ok(())
+
+    /// Writes the sample's tables into the program as `SAMPLE`, each by its path in the folder and its text, and its settings
+    /// as `SAMPLE_SETTINGS`.
+    fn carry(&self) -> Result<(), Box<dyn Error>> {
+        println!("cargo::rerun-if-changed={}", self.0.display());
+        let mut found = Vec::new();
+        self.walk(&self.0, &mut found)?;
+        let mut code = String::from(
+            "/// The sample company's tables, each by its path in `build` and its text.\n",
+        );
+        code.push_str("pub(crate) const SAMPLE: &[(&str, &str)] = &[\n");
+        for path in found.iter().filter(|path| path.as_os_str() != SETTINGS) {
+            code.push_str(&format!(
+                "    ({:?}, include_str!({:?})),\n",
+                path.to_str().ok_or("a sample path is no text")?,
+                self.0
+                    .join(path)
+                    .to_str()
+                    .ok_or("a sample path is no text")?,
+            ));
+        }
+        code.push_str("];\n");
+        code.push_str(&format!(
+            "/// The sample company's settings, which a company keeps beside its program.\n\
+             pub(crate) const SAMPLE_SETTINGS: &str = include_str!({:?});\n",
+            self.0.join(SETTINGS).to_str().ok_or("a sample path is no text")?,
+        ));
+        let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("no OUT_DIR")?);
+        fs::write(out.join("sample.rs"), code)?;
+        Ok(())
+    }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -125,5 +138,5 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (name, time) = commit.unwrap_or_default();
     println!("cargo::rustc-env=CO_COMMIT={name}");
     println!("cargo::rustc-env=CO_COMMIT_TIME={time}");
-    carry_sample(root)
+    Sample(root.join(SAMPLE)).carry()
 }
