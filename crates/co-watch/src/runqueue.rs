@@ -55,12 +55,19 @@ pub struct Answer {
     pub tests: Option<Results>,
 }
 
+impl Answer {
+    /// Whether the command passed: every job, or each test that it picks.
+    pub fn passed(&self) -> bool {
+        self.tests.as_ref().is_none_or(|tests| tests.failed.is_empty())
+    }
+}
+
 impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("on GitHub, on Linux, with the commit merged into its base, ")?;
         match &self.tests {
             None => f.write_str("every job passed")?,
-            Some(Results { passed, failed }) if failed.is_empty() => {
+            Some(Results { passed, .. }) if self.passed() => {
                 write!(f, "these passed: {}", FirstFew::<FEW>::of(passed.iter().cloned()))?
             }
             Some(Results { failed, .. }) => write!(f, "these failed: {}", FirstFew::<FEW>::of(failed.iter().cloned()))?,

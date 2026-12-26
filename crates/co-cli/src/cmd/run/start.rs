@@ -11,7 +11,7 @@ use co_core::{Env, Refusal, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{CommandLine as _, Lanes, PastBuilds as _};
 
-use super::{AddArgs, Queue};
+use super::{AddArgs, Added, Queue};
 use crate::cmd::roles::CHECKOUT;
 use crate::{Checked, Command as CliCommand, Context};
 
@@ -43,7 +43,8 @@ pub struct StartArgs {
     #[arg(long, requires = "task")]
     row: Option<String>,
     /// Called by a stand-in of `bin/builds`: a run it puts into the queue ends with [`QUEUED`], since the script that
-    /// called it has no result yet, and a command neither queued nor the owner's starts at once.
+    /// called it has no result yet, one that GitHub's jobs answered ends as they did, and a command neither queued nor
+    /// the owner's starts at once.
     #[arg(long)]
     stand_in: bool,
     /// The program's own words.
@@ -284,18 +285,20 @@ impl CliCommand for StartCommand {
             server: None,
             command,
         };
-        let mut said = add.run(&Queue::of(&ctx.company)?)?;
-        if stand_in {
-            said.push_str(name);
-            said.push_str(": no result yet: the run is in the queue, and a message tells its end\n");
-        }
+        let added = add.run(&Queue::of(&ctx.company)?)?;
+        let (said, code) = match &added {
+            Added::Queued(_) if stand_in => (
+                format!("{added}{name}: no result yet: the run is in the queue, and a message tells its end\n"),
+                ExitCode::from(QUEUED),
+            ),
+            // GitHub's jobs give the result that the script waits for.
+            Added::Answered(answer) if stand_in && !answer.passed() => (added.to_string(), ExitCode::FAILURE),
+            Added::Queued(_) | Added::Answered(_) => (added.to_string(), ExitCode::SUCCESS),
+        };
         ctx.out
             .write_all(said.as_bytes())
             .map_err(|error| Refusal::new(format!("co {name}: {error}")))?;
-        Ok(match stand_in {
-            true => ExitCode::from(QUEUED),
-            false => ExitCode::SUCCESS,
-        })
+        Ok(code)
     }
 }
 
