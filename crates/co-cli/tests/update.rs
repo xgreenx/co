@@ -3851,7 +3851,7 @@ fn a_history_git_cannot_read_is_no_head_off_main() {
 
     assert!(
         ran.err
-            .contains("git cannot tell whether HEAD is in origin/main"),
+            .contains("git cannot tell whether HEAD is in refs/remotes/origin/main"),
         "{}",
         ran.err
     );
