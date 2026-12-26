@@ -109,7 +109,7 @@ pub enum EarlyDoes {
     Done,
 }
 
-/// The folder of the words, one file for each reviewer and request.
+/// The folder of the words: a folder for each reviewer, a file in it for each position and request.
 #[derive(Clone, Debug)]
 pub struct EarlyWords(PathBuf);
 
@@ -123,24 +123,28 @@ impl EarlyWords {
     pub fn does(&self, reviewer: &str, ask: &EarlyAsk) -> Result<Option<Early>, EarlyError> {
         let file = self.file(reviewer, ask);
         let done = match &ask.does {
-            EarlyDoes::Keep(early) => self.keep(&file, early).map(|()| None),
+            EarlyDoes::Keep(early) => EarlyWords::keep(&file, early).map(|()| None),
             EarlyDoes::Read => EarlyWords::read(&file),
             EarlyDoes::Done => fs::remove_file(&file).if_there().map(|_| None),
         };
         done.map_err(|source| EarlyError { path: file, source })
     }
 
+    /// Each reviewer has a folder: a position is what the caller says, and leads to no other one's words.
     fn file(&self, reviewer: &str, EarlyAsk { pr, on_behalf, .. }: &EarlyAsk) -> PathBuf {
         let position = on_behalf
             .iter()
-            .map(|position| format!("-{position}"))
+            .map(|position| format!("{position}-"))
             .collect::<String>();
-        let name = format!("{reviewer}{position}-{}-{}.json", pr.repo, pr.number);
-        self.0.join(name.replace(['/', ':'], "-"))
+        let name = format!("{position}{}-{}.json", pr.repo, pr.number);
+        let [reviewer, name] = [reviewer, &name].map(|part| part.replace(['/', ':'], "-"));
+        self.0.join(reviewer).join(name)
     }
 
-    fn keep(&self, file: &Path, early: &Early) -> io::Result<()> {
-        self.0.make_own()?;
+    fn keep(file: &Path, early: &Early) -> io::Result<()> {
+        if let Some(folder) = file.parent() {
+            folder.make_own()?;
+        }
         file.replace_with(&serde_json::to_vec(early)?)
     }
 

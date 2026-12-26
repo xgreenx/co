@@ -52,6 +52,18 @@ fn each_reviewer_reads_its_own_words_until_its_verdict() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// Break: join the reviewer and the position in one name.
+#[test]
+fn a_position_leads_to_no_other_reviewers_words() -> Result<(), Box<dyn Error>> {
+    let state = TempDir::new()?;
+    let kept = EarlyWords::of(state.path());
+    kept.does("dev-2", &ask(None, EarlyDoes::Keep(words("a race"))))?;
+
+    kept.does("dev", &ask(Some("2"), EarlyDoes::Keep(words("all is well"))))?;
+    assert_eq!(kept.does("dev-2", &ask(None, EarlyDoes::Read))?, Some(words("a race")));
+    Ok(())
+}
+
 /// Break: read the folder that members could write.
 #[test]
 fn words_in_the_folder_of_an_older_version_are_not_read() -> Result<(), Box<dyn Error>> {
