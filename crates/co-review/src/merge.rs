@@ -310,6 +310,8 @@ pub enum StopKind {
     Owners(PullRequestRef),
     /// The approval GitHub asks for.
     Approval,
+    /// Its author compares the other side of a bond of its rows as that stands now.
+    Bond,
     /// An approve of each review group its change needs. `co pr merge` tells it and merges.
     Review,
     /// A test run the repo asks for its files is named. `co pr merge` tells it and merges.
@@ -1013,8 +1015,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
     /// GitHub blocks it; a person's changes request or the manager's changes at its head stand; a review group its
     /// change needs has not approved it, but for a pinned line that asks none, on facts GitHub tells now; no merge line
-    /// names a test run the repo asks for its files. To be read, and left out where it is older than the moment
-    /// `request` names: open points, a reviewer's standing changes, and checks that failed or still run.
+    /// names a test run the repo asks for its files; its author has not compared the
+    /// other side of a bond as it stands now. To be read, and left out where it is older than the moment `request` names:
+    /// open points, a reviewer's standing changes, and checks that failed or still run.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -1123,19 +1126,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub: a merge by
         // itself passes over checks that no rule requires.
         let may_pass = stops.iter().all(|stop| stop.kind == StopKind::Checks);
-        if let (true, Some((task_id, _))) = (may_pass, &state.reviews)
-            && let Some(why) = self.unjudged(
-                github,
-                AskedAt {
-                    task_id,
-                    pr,
-                    sha,
-                    callers: &NoCallers,
-                    linted: None,
-                },
-            )?
-        {
-            stops.push(Stop::new(StopKind::Review, format!("{why}.")));
+        if let (true, Some((task_id, _))) = (may_pass, &state.reviews) {
+            let at = AskedAt {
+                task_id,
+                pr,
+                sha,
+                callers: &NoCallers,
+                linted: None,
+            };
+            let unjudged = self.unjudged(github, at)?;
+            stops.extend(
+                unjudged.map(|why| Stop::new(StopKind::Review, format!("{why}."))),
+            );
+            let unfitting = self.unfitting(github, at)?;
+            stops.extend(
+                unfitting.map(|why| Stop::new(StopKind::Bond, format!("{why}."))),
+            );
         }
         Ok(stops)
     }

@@ -108,6 +108,8 @@ pub enum Standing {
         why: Vec<String>,
         /// Whether some of it is the branch it goes into, which no event of the request changes.
         base: bool,
+        /// Whether some of it is what its author has to compare, whose answer is no event of the request either.
+        bond: bool,
     },
     /// Nothing is missing.
     Merges(Box<Complete>),

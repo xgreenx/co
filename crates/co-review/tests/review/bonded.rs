@@ -9,6 +9,7 @@ use co_core::{
     TaskId,
 };
 use co_fixtures::tasks::{
+    HEAD,
     REPO,
     URL,
     commit_id,
@@ -19,18 +20,27 @@ use co_github::{
     Settlement,
     Title,
 };
-use co_review::answers::{
-    AskedAt,
-    GivenAnswers,
-    NoCallers,
+use co_review::{
+    answers::{
+        AskedAt,
+        GivenAnswers,
+        NoCallers,
+    },
+    merge::{
+        MergeRequest,
+        Stop,
+        StopKind,
+    },
 };
 
 use crate::{
     answers::Case,
     fixture::{
+        LATER,
         Outcome,
         SECOND_REPO,
     },
+    merge,
 };
 
 /// One question for each other side.
@@ -46,6 +56,18 @@ card = "cards/developer.md:4"
 const OTHER: &str = "https://github.com/acme/infra/pull/5";
 /// An answer about the first other side.
 const COMPARED: &str = r#"{"answers": [{"set": "bonds", "place": 1, "question": "fits", "compared": "the fields of both"}]}"#;
+/// Questions of which none is about a bond.
+const SET_ALONE: &str = r#"
+author = "Answer each."
+asked_at_once = { small = 1, large = 1, lines = 10 }
+[[set]]
+name = "public"
+any = true
+[[set.question]]
+name = "caller"
+text = "Who calls it?"
+card = "cards/developer.md:4"
+"#;
 /// A set whose one question takes the one place that the limit leaves.
 const SET: &str = r#"
 [[set]]
@@ -118,6 +140,31 @@ impl Case {
         };
         let co = self.desk.co("developer");
         Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
+    }
+
+    /// What keeps the request from merging, once its reviews are read.
+    fn stops(&self) -> Outcome<Vec<Stop>> {
+        let request = MergeRequest {
+            pr: pull(URL),
+            sha: self.head.clone(),
+            joint: false,
+            unnamed: None,
+            read: Some(LATER.parse()?),
+            decision: None,
+            reverts: None,
+        };
+        let mut co = self.desk.co("manager");
+        let state = co.state(&self.github, &request.pr)?;
+        Ok(co.stops(&self.github, &request, &state)?)
+    }
+
+    /// The one reason that a bond gives; empty where none does.
+    fn unfitting(&self) -> Outcome<String> {
+        Ok(match &self.stops()?[..] {
+            [] => String::new(),
+            [stop] if stop.kind == StopKind::Bond => stop.why.clone(),
+            more => return Err(format!("{more:?}").into()),
+        })
     }
 
     /// Why the request stays a draft; empty where nothing keeps it.
@@ -333,5 +380,64 @@ fn an_answer_about_a_bond_says_what_was_compared() -> Outcome {
         let why = why.to_string();
         assert!(why.contains("holds `compared`"), "{set}, {field}: {why}");
     }
+    Ok(())
+}
+
+/// A merge waits until the author compared the other side at its newest commit, and at what its merge made.
+///
+/// Breaks: let an answer for an older commit pass; take the head of a merged request for its newest; keep a request whose
+/// answer is at the newest; or name no commit from which to read on.
+#[test]
+fn a_merge_waits_until_the_author_compared_the_newest() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.desk.write_as("local_developer", linked(OTHER))?;
+    case.is_for(OTHER, "Marks")?;
+    case.desk = case.desk.approved(URL)?.later();
+    case.other(PrState::Open, &commit("c"), None);
+    let why = case.unfitting()?;
+    assert!(why.contains("at ccccccc: co pr link"), "{why}");
+
+    case.compare(None)?;
+    case.compare(Some(COMPARED))?;
+    assert_eq!(case.unfitting()?, "");
+
+    case.other(PrState::Open, &commit("d"), None);
+    let why = case.unfitting()?;
+    let new = |from: &str, to: &str| {
+        let (from, to) = (commit(from), commit(to));
+        format!("https://github.com/{SECOND_REPO}/compare/{from}..{to}")
+    };
+    assert!(why.contains("compared at ccccccc"), "{why}");
+    assert!(why.contains(&new("c", "d")), "{why}");
+    let said = case.compare(None)?;
+    assert!(said.contains(&new("c", "d")), "{said}");
+    case.compare(Some(COMPARED))?;
+    assert_eq!(case.unfitting()?, "");
+
+    case.other(PrState::Merged, &commit("d"), Some(&commit("e")));
+    let why = case.unfitting()?;
+    assert!(why.contains(&new("d", "e")), "{why}");
+    case.compare(None)?;
+    case.compare(Some(COMPARED))?;
+    assert_eq!(case.unfitting()?, "");
+    Ok(())
+}
+
+/// Breaks: ask about a dropped row; or ask at the merge where no question is on.
+#[test]
+fn a_merge_waits_for_no_side_that_nobody_asks_about() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.desk = case.desk.approved(URL)?.later();
+    let why = case.unfitting()?;
+    assert!(why.contains("it has no request yet"), "{why}");
+    case.rows("dropped")?;
+    assert_eq!(case.unfitting()?, "");
+    case.rows("open")?;
+    case.set("questions.toml", SET_ALONE)?;
+    assert_eq!(case.unfitting()?, "");
     Ok(())
 }

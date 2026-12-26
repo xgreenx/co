@@ -273,6 +273,7 @@ fn left(why: &str) -> Result<Standing, Refusal> {
     Ok(Standing::Left {
         why: vec![why.to_owned()],
         base: false,
+        bond: false,
     })
 }
 
@@ -1050,6 +1051,12 @@ fn a_line_is_judged_again_when_something_moved() {
     let cleared = |base: bool| Standing::Left {
         why: vec!["its checks failed".to_owned()],
         base,
+        bond: false,
+    };
+    let uncompared = || Standing::Left {
+        why: vec!["its author has yet to compare what it shares".to_owned()],
+        base: false,
+        bond: true,
     };
     let nothing: fn(&Desk) = |_| ();
     let of_base: fn(&Desk) = |desk| desk.hears_of(None, Some(LATER));
@@ -1096,6 +1103,8 @@ fn a_line_is_judged_again_when_something_moved() {
         1,
         "an event may be lost"
     );
+    assert_eq!(judged(uncompared(), nothing, 9), 0);
+    assert_eq!(judged(uncompared(), nothing, 10), 1, "no event tells it");
     assert_eq!(judged(Standing::Untold, nothing, 9), 0);
     assert_eq!(
         judged(Standing::Untold, nothing, 10),

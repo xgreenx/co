@@ -467,6 +467,7 @@ impl LineJudges for LiveLines {
                         false => Vec::new(),
                     },
                     base: true,
+                    bond: false,
                 },
             })
         })

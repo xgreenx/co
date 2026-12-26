@@ -328,6 +328,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 | StopKind::Held
                 | StopKind::Company
                 | StopKind::Owners(_)
+                | StopKind::Bond
                 | StopKind::Review
                 | StopKind::Run
                 | StopKind::ToRead

@@ -204,6 +204,11 @@ impl Leaves {
         )
     }
 
+    /// Whether it is of the other side of a bond.
+    fn of_bond(&self) -> bool {
+        matches!(self, Leaves::Stop(stop) if stop.kind == StopKind::Bond)
+    }
+
     /// Whether the line was sent before its request is through: a review is missing or asks for changes, or a push came
     /// after it. `co` calls the reviewers and tells the author what they say, so it is told to nobody else.
     fn is_early(&self) -> bool {
@@ -268,6 +273,7 @@ impl Leaves {
                 | StopKind::Rule
                 | StopKind::Denied
                 | StopKind::Draft
+                | StopKind::Bond
                 | StopKind::Run => "its author clears it",
                 StopKind::Held => "whose word ends the hold lets it go",
                 StopKind::Review => "a reviewer clears it",
@@ -476,6 +482,7 @@ impl Found {
             }
             _ => Standing::Left {
                 base: leaves.iter().any(Leaves::of_base),
+                bond: leaves.iter().any(Leaves::of_bond),
                 why: leaves
                     .iter()
                     .map(|why| format!("{why} ({})", why.clears()))

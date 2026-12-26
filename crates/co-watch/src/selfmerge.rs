@@ -413,8 +413,11 @@ impl<G, J, A> SelfMerging<G, J, A> {
                 read.again = now + AGAIN;
                 Vec::new()
             }
-            Ok(Standing::Left { why, base }) => {
+            Ok(Standing::Left { why, base, bond }) => {
                 read.base = base;
+                if bond {
+                    read.again = now + AGAIN;
+                }
                 why
             }
             Err(error) => {

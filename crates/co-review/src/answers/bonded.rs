@@ -22,6 +22,8 @@ use serde::{
 
 use super::{
     AnswerLog,
+    Answered,
+    AskedAt,
     AskedHead,
     AskedHere,
     AskedLine,
@@ -42,6 +44,7 @@ use crate::{
         CallKind,
         QuestionName,
     },
+    sets::Questions,
 };
 
 /// The other side of a bond, as an author is asked about it.
@@ -109,6 +112,17 @@ impl AskedBond {
     pub(crate) fn commit(&self) -> Option<&Sha> {
         self.commit.as_ref()
     }
+
+    /// Where GitHub shows what is new in it since `compared`: straight from that commit to this one, since a squashed
+    /// merge does not follow from the head it merged.
+    fn since(&self, compared: &Sha) -> Option<String> {
+        let link: PullRequestRef = self.known.id.text.parse().ok()?;
+        let newest = self.commit()?;
+        Some(format!(
+            "https://github.com/{}/compare/{compared}..{newest}",
+            link.repo
+        ))
+    }
 }
 
 impl fmt::Display for AskedBond {
@@ -145,7 +159,33 @@ impl fmt::Display for Moved {
             self.place,
             self.bond,
             self.compared.short_sha()
-        )
+        )?;
+        match self.bond.since(&self.compared) {
+            Some(since) => write!(f, "; what is new: {since}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The other side of a bond as it stands now, which the author has yet to compare.
+#[derive(Debug)]
+struct Uncompared<'b> {
+    bond: &'b AskedBond,
+    /// The commit of it that the author compared last.
+    last: Option<&'b Sha>,
+}
+
+impl fmt::Display for Uncompared<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.bond.fmt(f)?;
+        let Some(last) = self.last else {
+            return Ok(());
+        };
+        write!(f, " (compared at {}", last.short_sha())?;
+        if let Some(since) = self.bond.since(last) {
+            write!(f, ", what is new: {since}")?;
+        }
+        f.write_str(")")
     }
 }
 
@@ -211,21 +251,43 @@ impl AskedHead {
 }
 
 impl AnswerLog {
-    /// The newest answer about each bond in `asked` whose other side stands at another commit than it was compared at.
-    pub(crate) fn moved(&self, asked: &AskedHere) -> Vec<Moved> {
+    /// The author's newest answer to `question`, at whichever head.
+    fn newest(&self, question: &Question) -> Option<&Answered> {
         let answers = self.0.iter().rev().filter_map(|row| match &row.body {
             RowBody::Answered { answers } => Some(answers.iter().rev()),
             _ => None,
         });
-        let answers: Vec<_> = answers.flatten().collect();
+        answers.flatten().find(|answer| answer.to == *question)
+    }
+
+    /// Those of `sides`, the other sides of bonds as they are now, that its author has not compared at the commit each
+    /// stands at.
+    fn uncompared<'b>(&'b self, sides: &'b [AskedPoint]) -> Vec<Uncompared<'b>> {
+        let mut left = Vec::new();
+        for point in sides {
+            let AskedPlace::Bond(bond) = &point.place else {
+                continue;
+            };
+            for name in &point.questions {
+                let newest = self.newest(&point.question(name));
+                if newest.is_none_or(|answer| answer.compared.as_ref() != bond.commit()) {
+                    let last = newest.and_then(|answer| answer.compared.as_ref());
+                    left.push(Uncompared { bond, last });
+                }
+            }
+        }
+        left
+    }
+
+    /// The newest answer about each bond in `asked` whose other side stands at another commit than it was compared at.
+    pub(crate) fn moved(&self, asked: &AskedHere) -> Vec<Moved> {
         let mut moved = Vec::new();
         for (place, point) in (1..).zip(&asked.points) {
             let AskedPlace::Bond(bond) = &point.place else {
                 continue;
             };
             for name in &point.questions {
-                let question = point.question(name);
-                let newest = answers.iter().find(|answer| answer.to == question);
+                let newest = self.newest(&point.question(name));
                 let compared = newest.and_then(|answer| answer.compared.as_ref());
                 if let Some(compared) = compared.filter(|at| Some(*at) != bond.commit()) {
                     moved.push(Moved {
@@ -242,6 +304,38 @@ impl AnswerLog {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// Why the change at `at` can't merge yet: the other side of a bond of its rows stands at a commit that its author has
+    /// not compared. GitHub is asked for a change with a bond alone, and nobody outside the staff is asked about one.
+    pub(crate) fn unfitting(
+        &self,
+        github: &impl GitHub,
+        at: AskedAt<'_>,
+    ) -> Result<Option<String>, CompanyError> {
+        let (questions, _) = Questions::of_approve(self.build)?;
+        let Some(asked) = questions.as_ref().and_then(Questions::bonds) else {
+            return Ok(None);
+        };
+        if self.by_outsider(at)? {
+            return Ok(None);
+        }
+        let sides = self.sides_of(github, at.pr, &asked.name)?;
+        if sides.is_empty() {
+            return Ok(None);
+        }
+        let log = AnswerLog::of(self.store.as_ref(), at.task_id, at.pr)?;
+        let left = log.uncompared(&sides);
+        if left.is_empty() {
+            return Ok(None);
+        }
+        let left: Vec<String> = left.iter().map(Uncompared::to_string).collect();
+        Ok(Some(format!(
+            "its author has yet to compare what it shares, as that stands now: {}: co pr link {} {}",
+            left.join("; "),
+            at.task_id,
+            at.pr
+        )))
+    }
+
     /// The other sides of the bonds of the rows that `pr` is for, each with `question`: a place for each request of the
     /// other row that is open or merged, or the row alone where it has none. A row that no plan has any more is none of
     /// them, and one of another task whose texts stay with its members is not told of.
