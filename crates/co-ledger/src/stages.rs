@@ -49,6 +49,9 @@ pub struct Stages {
 pub struct Standing {
     /// How far it is.
     pub stage: Stage,
+    /// Whether its member has something to write for it now; none in the answer of an older daemon.
+    #[serde(default)]
+    pub writes: Option<bool>,
     /// How many of its steps are done; none for a row without steps.
     pub steps: Option<StepsDone>,
     /// Its time, and what it used of it; none for one that nobody took or whose points give no time.
@@ -92,6 +95,7 @@ impl Standing {
         let drafts = requests.iter().filter(|one| one.stands == Requested::Draft);
         Standing {
             stage: stood.next.stage(),
+            writes: Some(stood.next.writes(steps)),
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),
