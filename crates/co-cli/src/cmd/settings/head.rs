@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Env, Home, ORIGIN_MAIN, Refusal, System};
-use co_github::Merging;
+use co_github::{FetchesMain as _, Merging};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
@@ -102,7 +102,8 @@ impl HeadCheck<'_> {
     /// Fetches main and `sha` into the main checkout: main's commit.
     fn fetched(&self, sha: &str) -> Result<String, String> {
         let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
-        self.git(&["fetch", "--quiet", "--no-tags", "origin", &main, sha], None)?;
+        let fetch = ["fetch", "--quiet", "--no-tags", "origin", &main, sha];
+        self.checkout.fetches_main(|| self.git(&fetch, None).map(drop))?;
         self.git(
             &[
                 "rev-parse",
