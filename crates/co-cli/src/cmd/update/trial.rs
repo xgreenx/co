@@ -449,7 +449,9 @@ impl Place<'_> {
     fn ringer(&self) -> Result<(), Refusal> {
         let mut ringer = self.starts(&RINGER)?;
         self.asked(Who::Second)?;
-        ringer.until(&["no wake reaches this member", Who::Second.name()])
+        ringer
+            .until(&["no wake reaches this member", Who::Second.name()])
+            .map(drop)
     }
 
     /// The manager's message to `who`: its id.
