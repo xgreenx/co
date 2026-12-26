@@ -523,13 +523,10 @@ impl Case {
             callers: &NoCallers,
             linted: self.linted.as_ref(),
         };
-        Ok(self.desk.co(key).ask_author(
-            &self.github,
-            at,
-            self.linted.as_ref(),
-            given.as_ref(),
-            all,
-        )?)
+        Ok(self
+            .desk
+            .co(key)
+            .ask_author(&self.github, at, given.as_ref(), all)?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
