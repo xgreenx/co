@@ -328,7 +328,7 @@ impl CliCommand for VersionArgs {
             up_within: UP_WITHIN,
         };
         if self.by_itself {
-            return Ok(way.reports(&self, ctx.out)?);
+            return way.reports(&self, ctx.out);
         }
         way.go(&self, ctx.out)?;
         Ok(ExitCode::SUCCESS)
