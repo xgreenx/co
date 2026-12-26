@@ -1072,6 +1072,13 @@ impl Desk {
         fs::write(self.case.path("plan.md"), text).expect("a plan");
     }
 
+    /// Opens tasks up to `id`, whose plan is then `text`.
+    pub(crate) fn beside(&self, id: &str, text: &str) {
+        let folder = &self.case.folder;
+        folder.create_up_to(id, "Another", &session("local_manager"));
+        fs::write(folder.root().join(id).join("plan.md"), text).expect("a plan");
+    }
+
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
     pub(crate) fn merged(&self, url: &str, row: &str) {
         let of = PrRow {

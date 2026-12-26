@@ -402,6 +402,9 @@ pub struct SplitWhy {
     pub beside: String,
     /// Who tests while others write.
     pub tests: String,
+    /// Which open row that is near a new one is extended, or what differs; none where no row was near.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<String>,
 }
 
 /// A member heard of the task's news up to this line's time, which it is to tell the owner.

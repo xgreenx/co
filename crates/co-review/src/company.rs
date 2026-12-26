@@ -759,9 +759,12 @@ impl Company<'_> {
         let split = match rewrite.file {
             HandFile::Plan if self.config.routing.asks_split => {
                 let held = write.text(id, file)?;
-                rewrite
-                    .split_line(&task, &held, &over(&held)?)
-                    .map_err(Box::new)?
+                let text = over(&held)?;
+                let split = rewrite.split_line(&task, &held, &text).map_err(Box::new)?;
+                if let Some(split) = &split {
+                    self.answers_near(rewrite, split, (&held, &text))?;
+                }
+                split
             }
             _ => None,
         };
