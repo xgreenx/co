@@ -37,6 +37,8 @@ pub struct Table {
     pub epics: Vec<Epic>,
     /// How much work they are.
     pub sum: Sum,
+    /// How many more rows there are that the page never shows.
+    pub hidden: usize,
     /// Which orders their places are of.
     pub bases: Bases,
     /// When GitHub was last looked at for the stages; none while it is still being read.
@@ -212,8 +214,10 @@ impl<S: Serves<Route = StagesRoute, Error = Refusal>> Serves for WorkTable<S> {
             .filter_map(|task| Some(Open::of(task, &reader, &lineup, stages.as_ref())?.epic()))
             .collect();
         let untold = untold.or_else(|| stages.as_ref()?.failed.clone());
+        let sum: Sum = epics.iter().flat_map(|epic| &epic.rows).collect();
         Ok(Table {
-            sum: epics.iter().flat_map(|epic| &epic.rows).collect(),
+            hidden: lineup.open_rows().saturating_sub(sum.rows),
+            sum,
             epics,
             bases: Bases {
                 board: lineup.orders.tasks.base,

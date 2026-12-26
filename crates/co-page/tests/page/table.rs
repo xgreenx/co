@@ -111,6 +111,7 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
         stages: [(Stage::InReview, 1)].into(),
     };
     assert_eq!((&table.sum, &table.epics[1].sum), (&sum, &sum));
+    assert_eq!(table.hidden, 1);
     assert_eq!(table.stages_at, Some(at(90)));
     assert_eq!(table.stages_missing, Some(text("acme/shop#9 is not read yet")));
 
