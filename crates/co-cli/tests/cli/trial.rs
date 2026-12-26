@@ -63,8 +63,9 @@ impl Tried {
 
     /// Tries it: why it failed.
     fn run(&self) -> Result<(), String> {
-        let trial = Trial(Home::at(self.home.path()));
-        trial.run(&self.company.at("bin/co")).map_err(|e| e.to_string())
+        let trial = Trial::of(Home::at(self.home.path()), &self.company.at(""));
+        let passed = trial.run(&self.company.at("bin/co"));
+        passed.map(drop).map_err(|e| e.to_string())
     }
 
     fn folder(&self) -> PathBuf {
@@ -89,7 +90,10 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     let ran = command("co");
     let said = String::from_utf8_lossy(&ran.stdout);
     let why = String::from_utf8_lossy(&ran.stderr);
-    assert!(said.ends_with("/bin/co passed its trial\n"), "{said}{why}");
+    assert!(
+        said.ends_with("/bin/co passed its trial and read no record, for no version serves here\n"),
+        "{said}{why}"
+    );
     assert!(!tried.folder().exists());
     assert!(!tried.company.at("bin/claude").exists() && !tried.company.at("bin/claude.toml").exists());
 

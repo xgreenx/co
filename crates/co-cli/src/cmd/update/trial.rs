@@ -2,6 +2,8 @@
 //! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
 //! ticks. It starts no claude and reaches neither GitHub nor the company's store.
 
+use std::collections::BTreeSet;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -19,6 +21,8 @@ use co_sys::FileLock;
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 
+use super::CURRENT;
+use super::duties::Handover;
 use super::version::Tail;
 use crate::unwound::Unwound;
 
@@ -30,6 +34,8 @@ pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 pub(crate) const CALL: Duration = Duration::from_secs(120);
 /// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
 const START: Duration = Duration::from_secs(120);
+/// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
+const TURNS: Duration = Duration::from_secs(20);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
 
@@ -48,15 +54,36 @@ const THREAD: &str = "threads/trial-trial-1.md";
 /// Who tries the program of a version.
 pub trait Tries {
     /// Tries `program`, which reads its settings beside it. Refused at the first step that fails, by its name.
-    fn run(&self, program: &Path) -> Result<(), Refusal>;
+    fn run(&self, program: &Path) -> Result<Passed, Refusal>;
+}
+
+/// What a trial read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Passed {
+    /// The records of the daemon's duties that the version before wrote; none where no version serves here.
+    pub records: Option<usize>,
+}
+
+impl fmt::Display for Passed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.records {
+            Some(records) => write!(f, "read the {records} records that the version before left"),
+            None => f.write_str("read no record, for no version serves here"),
+        }
+    }
 }
 
 /// The trial in a folder of its own under a home, which holds the last one that failed until the next.
-pub struct Trial(pub Home);
+pub struct Trial {
+    /// The home.
+    pub home: Home,
+    /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
+    pub before: PathBuf,
+}
 
 impl Tries for Trial {
-    fn run(&self, program: &Path) -> Result<(), Refusal> {
-        let folder = self.0.path().join(FOLDER);
+    fn run(&self, program: &Path) -> Result<Passed, Refusal> {
+        let folder = self.home.path().join(FOLDER);
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(folder.parent().unwrap_or(&folder)).map_err(at)?;
         let Some(_held) = FileLock::try_open(&folder.with_extension("lock")).map_err(at)? else {
@@ -74,10 +101,37 @@ impl Tries for Trial {
         };
         let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
-        place
-            .steps()
-            .map_err(|why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display())))?;
-        fs::remove_dir_all(&folder).map_err(at)
+        let stays = |why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display()));
+        let records = self.reads(&place).map_err(stays)?;
+        place.steps().map_err(stays)?;
+        fs::remove_dir_all(&folder).map_err(at)?;
+        Ok(Passed { records })
+    }
+}
+
+impl Trial {
+    /// The trial under `home` of a program for the main checkout `main`.
+    pub fn of(home: Home, main: &Path) -> Trial {
+        Trial {
+            home,
+            before: main.join("bin").join(CURRENT),
+        }
+    }
+
+    /// The records that the program of `place` reads of the one that serves.
+    fn reads(&self, place: &Place) -> Result<Option<usize>, Refusal> {
+        if !self.before.exists() {
+            return Ok(None);
+        }
+        let handover = Handover {
+            home: &self.home,
+            store: &place.store(),
+            turns: TURNS,
+        };
+        let left = handover.left_by(&self.before, &place.folder.join("r"));
+        left.and_then(|left| left.read_by(&place.program))
+            .map(Some)
+            .map_err(|why| Refusal::new(format!("records: {why}")))
     }
 }
 
@@ -541,12 +595,21 @@ impl<'a> Running<'a> {
 
     /// Lets it run for `time`.
     pub(crate) fn runs(&mut self, time: Duration) -> Result<(), Refusal> {
+        self.says(time, |_| false).map(drop)
+    }
+
+    /// Lets it run for `time`: the lines of its log that `takes` wants, each once.
+    pub(crate) fn says(&mut self, time: Duration, takes: impl Fn(&str) -> bool) -> Result<BTreeSet<String>, Refusal> {
+        let mut said = BTreeSet::new();
         let mut last = String::new();
         let why = match self.hears(time, |line| {
+            if takes(&line) {
+                said.insert(line.clone());
+            }
             last = line;
             false
         }) {
-            Waited::Heard | Waited::Passed => return Ok(()),
+            Waited::Heard | Waited::Passed => return Ok(said),
             Waited::Ended => "ended".to_owned(),
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };

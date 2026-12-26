@@ -26,7 +26,7 @@ use co_cli::cmd::settings::{Read, Setting};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
-use co_cli::cmd::update::trial::Tries;
+use co_cli::cmd::update::trial::{Passed, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
@@ -4070,11 +4070,11 @@ impl Versions {
 
 impl Tries for Versions {
     /// Notes the program, and passes unless the trial is to fail.
-    fn run(&self, program: &Path) -> Result<(), Refusal> {
+    fn run(&self, program: &Path) -> Result<Passed, Refusal> {
         self.tried.lock().whole().push(program.to_owned());
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
-            false => Ok(()),
+            false => Ok(Passed { records: Some(3) }),
         }
     }
 }

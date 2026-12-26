@@ -1,7 +1,7 @@
 //! The rehearsal of the watcher's duties by a version, over a copy of the company's store and messages: a flood, one
 //! thing told twice, a duty that never begins or a daemon that finds no rest show there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -25,6 +25,7 @@ use co_store::store::ReadStore;
 use co_watch::diskspace::ABOUT_THE_DISK;
 use co_watch::duty::{Duty, Records, Tell};
 use co_watch::lastmerge::ASKS_OF_A_ROW;
+use co_watch::state::StateError;
 use jiff::{Timestamp, Zoned};
 
 use super::BUILT;
@@ -216,6 +217,68 @@ impl Company<'_> {
     }
 }
 
+/// A store of made-up content, over which a version reads what the one before it keeps.
+pub struct Handover<'a> {
+    /// The home of whoever tries the version.
+    pub home: &'a Home,
+    /// The store.
+    pub store: &'a Path,
+    /// How long each of the two daemons runs: a duty takes its first turn at once.
+    pub turns: Duration,
+}
+
+impl Handover<'_> {
+    /// Has the daemon of `before` write its duties' records over a copy in `folder`.
+    pub fn left_by(&self, before: &Path, folder: &Path) -> Result<Left, Refusal> {
+        let company = Company {
+            home: self.home,
+            store: self.store,
+            pace: PACE,
+        };
+        let copy = Copy::lay(&company, before, folder)?;
+        copy.turns(self.turns)
+            .map_err(|why| Refusal::new(format!("the version before, {}: {why}", before.display())))?;
+        Ok(Left {
+            copy,
+            turns: self.turns,
+        })
+    }
+}
+
+/// What the daemon of a version left for the next.
+pub struct Left {
+    copy: Copy,
+    turns: Duration,
+}
+
+impl Left {
+    /// The folder of its duties' records.
+    pub fn records(&self) -> PathBuf {
+        Records::of(&self.copy.home(), &self.copy.id).folder
+    }
+
+    /// Has the daemon of `program` read them: how many there were. Refused where one doesn't read, with the duty and the
+    /// reason as the daemon's log names them; the folder then stays.
+    pub fn read_by(self, program: &Path) -> Result<usize, Refusal> {
+        let records = self.records();
+        let at = |e: io::Error| Refusal::new(format!("{}: {e}", records.display()));
+        let left = fs::read_dir(&records).map_err(at)?;
+        let left = left.collect::<Result<Vec<_>, _>>().map_err(at)?.len();
+        self.copy.lay_program(program)?;
+        let unread = self.copy.turns(self.turns)?;
+        if !unread.is_empty() {
+            let unread: Vec<String> = unread.into_iter().collect();
+            return Err(Refusal::new(format!(
+                "what the version before wrote does not read:\n{}",
+                unread.join("\n")
+            )));
+        }
+        let folder = &self.copy.folder;
+        fs::remove_dir_all(folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        Ok(left)
+    }
+}
+
 /// Why a rehearsal has no answer.
 enum Broken {
     /// The daemon under rehearsal ended by itself.
@@ -275,9 +338,7 @@ impl Copy {
             folder,
             unwound,
         };
-        copy.lay_program(program).map_err(at)?;
-        copy.commits(&copy.checkout(), "main", BUILT)?;
-        copy.git(&copy.checkout(), &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+        copy.lay_program(program)?;
         copy.lay_store(company.store).map_err(at)?;
         if Roster::of(&ReadStore::folder(&store))?.full_hold().is_some() {
             copy.lift().map_err(at)?;
@@ -317,7 +378,17 @@ impl Copy {
         self.home().path().join(STORE)
     }
 
-    fn lay_program(&self, program: &Path) -> io::Result<()> {
+    /// Lays the checkout that holds `program`, its settings and its tables, in place of one that stands.
+    fn lay_program(&self, program: &Path) -> Result<(), Refusal> {
+        let checkout = self.checkout();
+        self.lay_files(program)
+            .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))?;
+        self.commits(&checkout, "main", BUILT)?;
+        self.git(&checkout, &["update-ref", "refs/remotes/origin/main", "HEAD"])
+    }
+
+    fn lay_files(&self, program: &Path) -> io::Result<()> {
+        fs::remove_dir_all(self.checkout()).if_there()?;
         let bin = self.checkout().join("bin");
         fs::create_dir_all(&bin)?;
         for file in [self.program(), self.member()] {
@@ -406,16 +477,8 @@ impl Copy {
             .collect()
     }
 
-    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
-    /// what it said.
-    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
-        let log = self.state().join(MESSAGES).join(LOG);
-        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
-        // A company that sent no message yet has no log; the daemon starts one.
-        let before = fs::metadata(&log)
-            .if_there()
-            .map_err(unread)?
-            .map_or(0, |log| log.len());
+    /// Starts the daemon of the laid program over the copy.
+    fn daemon(&self) -> Result<Running<'_>, Refusal> {
         let words = self.sandboxed(&self.program());
         let mut daemon = Process::new(SANDBOX);
         daemon
@@ -426,7 +489,28 @@ impl Copy {
             .env_clear()
             .envs(self.env().0);
         let name = "co daemon --rehearse".to_owned();
-        let mut daemon = Running::start(name, daemon, &self.folder.join(DAEMON_LOG), &self.unwound)?;
+        Running::start(name, daemon, &self.folder.join(DAEMON_LOG), &self.unwound)
+    }
+
+    /// Lets the daemon of the laid program take the first turn of each duty, for `time`: the records that did not read,
+    /// each by the line of its log that says so.
+    fn turns(&self, time: Duration) -> Result<BTreeSet<String>, Refusal> {
+        let mut daemon = self.daemon()?;
+        daemon.until(&["co daemon: serving on "])?;
+        daemon.says(time, StateError::unread)
+    }
+
+    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
+    /// what it said.
+    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
+        let log = self.state().join(MESSAGES).join(LOG);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
+        // A company that sent no message yet has no log; the daemon starts one.
+        let before = fs::metadata(&log)
+            .if_there()
+            .map_err(unread)?
+            .map_or(0, |log| log.len());
+        let mut daemon = self.daemon()?;
         let served = self.serves(&mut daemon, pace);
         let (asked, restless) = served.map_err(|why| match daemon.has_ended() {
             true => Broken::Daemon(why),

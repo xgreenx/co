@@ -220,8 +220,9 @@ impl Only {
             Only::Try { program } => {
                 let program =
                     path::absolute(&program).map_err(|e| Refusal::new(format!("{}: {e}", program.display())))?;
-                Trial(ctx.company.home()?.clone()).run(&program)?;
-                Ok(format!("{} passed its trial\n", program.display()))
+                let trial = Trial::of(ctx.company.home()?.clone(), &ctx.company.main_checkout()?);
+                let passed = trial.run(&program)?;
+                Ok(format!("{} passed its trial and {passed}\n", program.display()))
             }
         }
     }
