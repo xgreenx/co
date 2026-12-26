@@ -606,14 +606,15 @@ impl VerdictArgs {
         };
         let approves = typed.as_ref().map(Findings::decision).or(self.decision)
             == Some(Decision::Approve);
-        let linted = match pr {
-            Some(pr) => {
-                let task = store.load(self.id.as_str())?;
-                self.linted(place, &task, (pr, live.as_ref()), approves)
-            }
+        let linked = match pr {
+            Some(pr) => Some((pr, store.load(self.id.as_str())?)),
             None => None,
         };
-        let weighed = co.weigh(github, &judgment, linted.as_ref())?;
+        let linted = || {
+            let (pr, task) = linked.as_ref()?;
+            self.linted(place, task, (pr, live.as_ref()), approves)
+        };
+        let weighed = co.weigh(github, &judgment, linted)?;
         if let Some(Ring { member, text }) = weighed.rings {
             let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
             Post::landed(rung, format!("telling {member}"));

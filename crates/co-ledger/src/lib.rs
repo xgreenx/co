@@ -40,6 +40,7 @@ pub use guides::Guide;
 pub use likeness::Likeness;
 pub use log::LogError;
 pub use projects::{
+    Older,
     ProjectName,
     ProjectNameError,
     Projects,

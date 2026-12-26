@@ -1,0 +1,291 @@
+//! What the lints over a whole repository find in a change.
+
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
+
+use co_core::{
+    Done,
+    Globs,
+    RunError,
+};
+use co_lints::{
+    Answers,
+    Edited,
+    OverTree,
+    Reader,
+    Sides,
+};
+
+/// Reads in this process.
+struct Here;
+
+impl Answers for Here {
+    fn answer(&self, files: Vec<u8>) -> Result<Done, RunError> {
+        let mut stdout = Vec::new();
+        Sides::answer(files.as_slice(), &mut stdout).expect("it is read");
+        Ok(Done {
+            program: "here".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout,
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// A file with its text before and after a change.
+type File<'c> = (&'c str, Option<&'c str>, Option<&'c str>);
+
+/// What the lint `named` finds where the change edits `changed` beside the files `rest`: `file:line: what` of each.
+fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String> {
+    let edited: Vec<Edited<'_>> = changed
+        .iter()
+        .map(|&(path, before, after)| Edited {
+            path,
+            before,
+            after,
+        })
+        .collect();
+    let after = changed
+        .iter()
+        .filter_map(|(path, _, after)| Some((*path, (*after)?)));
+    let files: BTreeMap<String, String> = after
+        .chain(rest.iter().copied())
+        .map(|(path, text)| (path.to_owned(), text.to_owned()))
+        .collect();
+    let over = OverTree {
+        lints: [named.to_owned().try_into().expect("a lint's name")].into(),
+        entries: Globs::new(vec!["main.ts".to_owned()]).ok(),
+        lacks: BTreeMap::new(),
+    };
+    let reader = Reader(Arc::new(Here));
+    let finds = reader.over_tree(&over, &edited, files).expect("it is read");
+    finds.iter().map(ToString::to_string).collect()
+}
+
+const COPIED: &str = "copied-block";
+const UNTESTED: &str = "untested-solidity";
+
+/// Ten lines of code, over sixty words, that begin with `head`.
+fn block(head: &str) -> String {
+    let lines =
+        (0..8).map(|n| format!("  total += price(rows[{n}], {n}) * share.of({n});\n"));
+    format!("{head}\n{}}}\n", lines.collect::<String>())
+}
+
+/// Breaks: look at one language alone; or name the place that stood, not the one that is new.
+#[test]
+fn a_block_that_stands_elsewhere_is_named_in_each_language() {
+    for ending in ["rs", "ts", "tsx", "mjs", "sol"] {
+        let (old, new) = (block("old {"), format!("first\n\n{}", block("new {")));
+        let (there, here) = (format!("there.{ending}"), format!("here.{ending}"));
+        assert_eq!(
+            found(COPIED, &[(&here, None, Some(&new))], &[(&there, &old)]),
+            [format!("{here}:3: 10 lines stand at {there}:1 too")]
+        );
+    }
+}
+
+/// Breaks: name copies that stood before, in a file that the change touches elsewhere; or a block that the change moves.
+#[test]
+fn a_copy_that_stood_and_a_block_that_moves_are_no_finds() {
+    let (block, line) = (block("same {"), "next();\n");
+    let edited = format!("{block}{line}");
+    assert_eq!(
+        found(
+            COPIED,
+            &[("here.rs", Some(&block), Some(&edited))],
+            &[("there.rs", &block)]
+        ),
+        [""; 0]
+    );
+    assert_eq!(
+        found(
+            COPIED,
+            &[
+                ("from.rs", Some(&edited), Some(line)),
+                ("to.rs", None, Some(&block)),
+            ],
+            &[]
+        ),
+        [""; 0]
+    );
+}
+
+/// Break: take a block for new that a formatter broke into other lines.
+#[test]
+fn a_block_that_is_formatted_anew_is_no_find() {
+    let old = block("same {");
+    let new = old.replace(", ", ",\n    ").replace(") *", ",\n  ) *");
+    assert_ne!(old, new);
+    let changed = [("here.rs", Some(&*old), Some(&*new))];
+    assert_eq!(found(COPIED, &changed, &[("there.rs", &old)]), [""; 0]);
+    let both = format!("{new}{new}");
+    let changed = [("here.rs", Some(&*old), Some(&*both))];
+    assert_eq!(found(COPIED, &changed, &[]).len(), 1, "a second one is new");
+}
+
+/// Break: ask once for each block that two files share.
+#[test]
+fn two_files_that_share_several_blocks_are_one_question() {
+    let blocks = |between: &str| {
+        let (one, two) = (block("one {"), block("two {").replace("share", "part"));
+        format!("{one}{between}\n{two}last();\n{two}")
+    };
+    let (here, there) = (blocks("here()"), blocks("there()"));
+    let finds = found(COPIED, &[("a.ts", None, Some(&here))], &[("b.ts", &there)]);
+    let of_the_other: Vec<&String> =
+        finds.iter().filter(|find| find.contains("b.ts:")).collect();
+    assert_eq!(of_the_other.len(), 1, "{finds:?}");
+    assert!(
+        of_the_other.iter().all(|find| find.contains("more blocks")),
+        "{finds:?}"
+    );
+}
+
+/// Breaks: compare languages with each other; count the lines that name what a file uses; or read a generated file.
+#[test]
+fn what_only_looks_alike_is_no_copy() {
+    let text = block("same {");
+    let lines = (0..30).map(|n| format!("    part{n},\n"));
+    let uses = format!("use of_it::{{\n{}}};\n", lines.collect::<String>());
+    let made = format!("// Code generated by a program. DO NOT EDIT.\n{text}");
+    for (here, there, new, stood) in [
+        ("here.rs", "there.ts", &text, &text),
+        ("here.rs", "there.rs", &uses, &uses),
+        ("here.rs", "there.rs", &made, &text),
+        ("here.md", "there.md", &text, &text),
+    ] {
+        let finds = found(COPIED, &[(here, None, Some(new))], &[(there, stood)]);
+        assert_eq!(finds, [""; 0], "{here} and {there}");
+    }
+}
+
+/// Breaks: take `import.meta` for a line that names what a file uses; or a constant for what a generated file says of
+/// itself.
+#[test]
+fn what_only_looks_like_an_import_or_a_generated_file_is_compared() {
+    for head in ["import.meta.env {", "const MARK = `do not edit` {"] {
+        let text = block(head);
+        let changed = [("here.ts", None, Some(&*text))];
+        assert_eq!(
+            found(COPIED, &changed, &[("there.ts", &text)]),
+            ["here.ts:1: 10 lines stand at there.ts:1 too"],
+            "{head}"
+        );
+    }
+}
+
+/// Breaks: cut a comment or a text in quotes wrong, and the block after it differs from the one that stood.
+#[test]
+fn comments_and_quotes_do_not_hide_a_copy() {
+    let block = block("same {");
+    for (ending, before) in [
+        (
+            "rs",
+            "/* one /* in */ another */ let a = 'x'; let b: &'a str = r#\"a \" b\"#;\n",
+        ),
+        ("ts", "const a = /\"/; // it's\nconst b = `one\n\"two`;\n"),
+        ("sol", "// it's\nstring a = \"\\\"\"; /* \" */\n"),
+    ] {
+        let (here, there) = (format!("here.{ending}"), format!("there.{ending}"));
+        let new = format!("{before}{block}");
+        let found = found(COPIED, &[(&here, None, Some(&new))], &[(&there, &block)]);
+        let line = before.lines().count() + 1;
+        assert_eq!(
+            found,
+            [format!("{here}:{line}: 10 lines stand at {there}:1 too")]
+        );
+    }
+}
+
+const GATE: &str = "contracts/Gate.sol";
+const TEST: &str = "contracts/test/Gate.t.sol";
+
+/// Breaks: ask of an error that a test names, also inside a text; or take a name in a comment for a test.
+#[test]
+fn an_error_and_a_contract_that_no_test_names_are_found() {
+    let gate =
+        "error Closed(uint256 at);\nerror Shut();\nerror Late();\ncontract Gate {\n}\n";
+    let test = "contract GateTest {\n // Late\n  bytes4 a = Gate.Closed.selector;\n string b = \"Shut()\";\n}\n";
+    let gated = [(GATE, None, Some(gate))];
+    assert_eq!(
+        found(UNTESTED, &gated, &[(TEST, test)]),
+        ["contracts/Gate.sol:3: no test names the error `Late`"]
+    );
+    assert_eq!(
+        found(UNTESTED, &gated, &[]).last().map(String::as_str),
+        Some("contracts/Gate.sol:4: no test names the contract `Gate`")
+    );
+}
+
+/// Breaks: ask of what stood before the change, was moved by it, or is no contract that a test makes.
+#[test]
+fn what_stood_before_and_what_others_test_is_not_asked_about() {
+    let closed = "error Closed();\n";
+    let more = "error Closed();\nabstract contract Base {}\nlibrary Sums {}\ninterface Gated {}\n";
+    for changed in [
+        vec![(GATE, Some(closed), Some(more))],
+        vec![
+            (GATE, Some(closed), None),
+            ("contracts/Door.sol", None, Some(closed)),
+        ],
+        vec![(
+            TEST,
+            None,
+            Some("error Odd();\ncontract GateTest is Test {}\n"),
+        )],
+        vec![(
+            GATE,
+            None,
+            Some("// Made by a program. Do not edit.\nerror Odd();\n"),
+        )],
+        vec![(
+            "script/Gate.s.sol",
+            None,
+            Some("contract Deploy is Script {}\n"),
+        )],
+    ] {
+        assert_eq!(found(UNTESTED, &changed, &[]), [""; 0], "{changed:?}");
+    }
+}
+
+/// Breaks: take a script that deploys a contract for its test; or know tests by their folder alone.
+#[test]
+fn a_test_in_another_language_names_a_contract_and_a_script_does_not() {
+    let gated = [(GATE, None, Some("contract Gate {}\n"))];
+    let names = "deploy('Gate');\n";
+    let asks = ["contracts/Gate.sol:1: no test names the contract `Gate`"];
+    assert_eq!(
+        found(UNTESTED, &gated, &[("scripts/build.mjs", names)]),
+        asks
+    );
+    assert_eq!(
+        found(UNTESTED, &gated, &[("src/calls.test.ts", names)]),
+        [""; 0]
+    );
+}
+
+/// Breaks: hand the lints of a project's scripts no word of where its programs start, or not what stood before the change.
+#[test]
+fn a_change_is_asked_what_it_leaves_unused_and_what_it_writes_twice() {
+    let main = ("import { a } from './a';", "import './a';");
+    let changed = [
+        ("main.ts", Some(main.0), Some(main.1)),
+        ("b.ts", None, Some("const ink = '#123ABC';")),
+    ];
+    let rest = [("a.ts", "export const a = '#123ABC';")];
+    assert_eq!(
+        found("unused-code", &changed, &rest),
+        [
+            "a.ts:1: nobody uses `a`",
+            "b.ts:1: no entry file leads to this file"
+        ]
+    );
+    assert_eq!(
+        found("value-written-twice", &changed, &rest),
+        ["b.ts:1: `ink` is '#123ABC', and so is `a` at a.ts:1"]
+    );
+}
