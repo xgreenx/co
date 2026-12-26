@@ -13,7 +13,6 @@ use co_core::{
 use co_fixtures::tasks::{
     TaskFolder,
     URL,
-    pull,
 };
 use co_review::answers::AnswerRow;
 use co_watch::duty::Duty as _;
