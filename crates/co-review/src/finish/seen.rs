@@ -71,8 +71,12 @@ impl Ending<'_> {
         let mut typed: String = left.chain(parts).chain(met).collect();
         typed.extend(done.seen.map(|seen| quoted("seen", seen.to_string())));
         if unseen {
-            why += "It changes a program, so say what was seen of it live. Look at it where it runs, then say in one line \
-                    what you ran or looked at, where, and what it showed. Not live yet? Then it stays open until it is.\n";
+            why += &format!(
+                "It changes a program, so say what was seen of it live. Look at it where it runs, then say in one line \
+                 what you ran or looked at, where, and what it showed. Not live yet, or is what shows it still to come? \
+                 Then it stays open until it was seen: `co remind add <day> \"<what to see>\" --row {task}/{id}` asks \
+                 you then.\n"
+            );
             typed += " --seen \"<what, where, what it showed>\"";
         }
         if !whole.open.is_empty() {

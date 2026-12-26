@@ -4,7 +4,7 @@
 //! and again each hour while the row stands with none of its steps left; a merge whose commit GitHub does not tell yet
 //! is looked up again at the next pass, and a program that knows no commit of its own asks once at the merge. Any other
 //! row is asked at the merge and again each day. The ask ends with `co finish`, and the watcher takes it back once the
-//! row ends, changes hands or has an open request again; one asked because the program held its merges stays when an
+//! row ends, changes hands or has an open request again, and while a later look at it (`co remind`) is set for a day to come; one asked because the program held its merges stays when an
 //! older program serves again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -15,6 +15,7 @@ use std::time::Duration;
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{At, PullRequestRef};
 use co_github::{GitHub, GitHubError};
+use co_ledger::Reminders;
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
@@ -22,6 +23,7 @@ use co_store::steps::RowSteps;
 use co_store::store::ReadStore;
 use co_store::task::{Take, Task, Tasks as _};
 use co_store::{Label, Plan, Row};
+use co_usage::stamp::UtcDay as _;
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -227,9 +229,10 @@ impl Merged {
                 format!(
                     "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
                      {links}Look at it live, once, 15 minutes: {}.{look} Seen it work? {finish} ends the row, what \
-                     waits for it starts, and you are free. Does it have to show itself over days? It ends now all the \
-                     same: `bin/co remind add <day> \"<what to see, and the number to compare>\" --row {task}/{id}` asks \
-                     you then. Is something left? Link its next request with `bin/co pr link`.",
+                     waits for it starts, and you are free; whether it still works on a later day, `bin/co remind add <day> \
+                     \"<what to see, and the number to compare>\" --row {task}/{id}` asks you then. Not seen yet, since what \
+                     shows it is still to come? The row stays open: with the same reminder for the day it comes nobody asks \
+                     you before, and you are free until then. Is something left? Link its next request with `bin/co pr link`.",
                     label.name
                 )
             }
@@ -298,6 +301,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
             }
             wanted.insert(id, asks);
         }
+        self.rest(&mut wanted, now)?;
         let mut tells = Vec::new();
         for (task, asks) in &told.0 {
             for (row, ask) in asks {
@@ -339,6 +343,23 @@ impl<G: GitHub> LastMerge<G> {
             program,
             holds: HashMap::new(),
         }
+    }
+
+    /// Takes out of `asks` those for the look at a live row whose member set one for a later day.
+    fn rest(&self, asks: &mut BTreeMap<String, BTreeMap<String, Ask>>, now: Timestamp) -> Result<(), PassError> {
+        let looks = |ask: &Ask| ask.with == Some(With::Held);
+        if !asks.values().flat_map(BTreeMap::values).any(looks) {
+            return Ok(());
+        }
+        let today = now.utc_day();
+        for (reminder, look) in Reminders::of(&*self.store)?.looks() {
+            if reminder.due.date() > today
+                && let Some(asks) = asks.get_mut(look.row.task.as_str())
+            {
+                asks.retain(|row, ask| *row != look.row.row || !looks(ask));
+            }
+        }
+        Ok(())
     }
 
     /// Whether nothing is left of `row` of `task` but the look at it live: no step of it that builds something is open.
