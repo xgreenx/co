@@ -11,12 +11,13 @@ use crate::hook::logged::{Logged, Untold};
 use crate::hook::reach::Reach;
 use crate::listed::FirstFew;
 use crate::runwatch::{Failure, JobLog};
-use co_core::{MANAGER, PullRequestRef, Repo, Sha, StaffLimits, TEAM_LEAD};
+use co_core::{MANAGER, PullRequestRef, Repo, Sha, TEAM_LEAD};
 use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, MainRow, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::called::called;
 use co_store::roster::Directory;
+use co_store::settings::Settings;
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,7 +100,7 @@ pub(crate) struct Trunk<G> {
     rows: Vec<MainRow>,
     github: Arc<G>,
     staff: Arc<KeptStaff>,
-    limits: StaffLimits,
+    settings: Settings,
     reach: Arc<dyn Reach>,
     ended: LruCache<(u64, u64), End>,
     /// Each red run told since the start, by its link.
@@ -112,14 +113,14 @@ impl<G: GitHub> Trunk<G> {
         rows: Vec<MainRow>,
         github: Arc<G>,
         staff: Arc<KeptStaff>,
-        limits: StaffLimits,
+        settings: Settings,
         reach: Arc<dyn Reach>,
     ) -> Trunk<G> {
         Trunk {
             rows,
             github,
             staff,
-            limits,
+            settings,
             reach,
             ended: LruCache::new(ENDED),
             standing: BTreeMap::new(),
@@ -364,10 +365,11 @@ impl<G: GitHub> Trunk<G> {
     /// Who hears of a red run `pr` brought: by its task, open or closed since; the managers where no task links it.
     fn hearers(&self, pr: Option<&PullRequestRef>) -> Result<Vec<Hearers>, Untold> {
         let reached = self.reach.look();
+        let set = self.settings.now();
         let read = self.staff.read(|index, roster| {
             let present = Present {
                 roster,
-                limits: &self.limits,
+                limits: &set.limits,
                 reached: &*reached,
             };
             let linked = pr.and_then(|pr| {

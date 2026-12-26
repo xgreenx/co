@@ -7,8 +7,9 @@ use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
+use co_core::{At, MemberName, Orbit, Refusal, StaffLimits, TaskId, Way, WordId};
 use co_fixtures::clock::Hands;
+use co_fixtures::settings::settings;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::files::{FileKind, Files, LARGEST, MOST, Picked, Sum};
@@ -85,8 +86,7 @@ impl Desk {
     }
 
     fn words(folder: &Path, studio: &Arc<Studio>, clock: &Arc<Hands>) -> Words {
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-        Words::open(folder, studio.clone(), approvals, clock.clone())
+        Words::open(folder, studio.clone(), settings(StaffLimits::default()), clock.clone())
     }
 
     /// The words as the next daemon reads them.

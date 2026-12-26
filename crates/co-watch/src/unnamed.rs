@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_core::{Approvals, Build, MANAGER, Refusal, TaskId, Whole as _};
+use co_core::{Build, MANAGER, Refusal, TaskId, Whole as _};
 use co_ledger::decisions::KeptLedger;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_shown::{PageList, PageScreen, Screens, Stored, Unnamed};
+use co_store::settings::{Settings, SettingsSet};
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 use jiff::Timestamp;
@@ -27,7 +28,7 @@ const EVERY: Duration = Duration::from_secs(300);
 /// hold of the list changed.
 pub struct StoreScreens {
     build: Build,
-    approvals: Approvals,
+    settings: Settings,
     staff: Arc<KeptStaff>,
     store: Arc<ReadStore>,
     ledger: KeptLedger,
@@ -40,6 +41,7 @@ pub struct StoreScreens {
 struct Kept {
     list: PageList,
     stored: BTreeMap<TaskId, Stored>,
+    by: Arc<SettingsSet>,
     screen: Arc<PageScreen>,
 }
 
@@ -48,14 +50,14 @@ impl StoreScreens {
     /// page never shows.
     pub fn of(
         build: Build,
-        approvals: Approvals,
+        settings: Settings,
         staff: Arc<KeptStaff>,
         store: Arc<ReadStore>,
         room: Arc<Room>,
     ) -> StoreScreens {
         StoreScreens {
             build,
-            approvals,
+            settings,
             staff,
             ledger: KeptLedger::of(Arc::clone(&store)),
             store,
@@ -125,16 +127,19 @@ impl Screens for StoreScreens {
         let mut kept = self.kept.lock().whole();
         let list = PageList::of(&self.build).map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
-        if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list && kept.stored == stored) {
+        let by = self.settings.now();
+        let same = |kept: &&Kept| kept.list == list && kept.stored == stored && Arc::ptr_eq(&kept.by, &by);
+        if let Some(kept) = kept.as_ref().filter(same) {
             return Ok(Arc::clone(&kept.screen));
         }
         let screen = list
-            .screen(&stored, self.approvals.clone())
+            .screen(&stored, by.config.approvals.clone())
             .map_err(StoreScreens::unread)?;
         let screen = Arc::new(screen);
         let holds_other = kept.as_ref().is_some_and(|kept| kept.list == list);
         *kept = Some(Kept {
             list,
+            by,
             stored,
             screen: Arc::clone(&screen),
         });

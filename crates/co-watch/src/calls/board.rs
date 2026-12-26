@@ -422,6 +422,12 @@ impl CallNews {
         }
     }
 
+    /// Has the duty look again: what a request needs may have changed for all of them.
+    pub fn all(&self) {
+        self.heard.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
+    }
+
     /// What was named since the last look.
     pub(crate) fn take(&self) -> Named {
         mem::take(&mut *self.named.lock().whole())

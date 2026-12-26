@@ -5,6 +5,7 @@ mod docker;
 mod events;
 mod mail;
 mod merges;
+mod orders;
 mod prompts;
 mod questions;
 mod sends;
@@ -82,7 +83,7 @@ impl Common<'_> {
             words: Arc::clone(&self.words),
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
-            limits: Arc::clone(&self.limits),
+            settings: self.daemon.settings.clone(),
             notices: WorkNotices {
                 room: Arc::clone(&self.room),
                 staff: self.staff.clone(),
@@ -90,7 +91,6 @@ impl Common<'_> {
                 turn: Mutex::default(),
             },
             questions: self.questioning(),
-            routing: self.daemon.config.routing.clone(),
             clock: self.clock.clone(),
             wakes,
         }
@@ -172,6 +172,7 @@ impl Common<'_> {
             self.docker_holds(),
             self.mail(),
             self.merges(),
+            self.orders(),
             self.prompts(),
             self.questions(),
             self.sends(),

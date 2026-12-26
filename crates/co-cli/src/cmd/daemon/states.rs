@@ -19,7 +19,8 @@ pub struct States {
 
 impl Answer<StateRoute> for States {
     fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<Option<Remembered>, Refusal> {
-        let (told, company) = (self.standings.told(), self.looks.company());
+        let set = self.looks.settings();
+        let (told, company) = (self.standings.told(), self.looks.company(&set));
         let now = company.store.now();
         let kept = told.fresh(&pr, now).filter(|_| self.standings.hears());
         let Some((standing, since)) = kept else {

@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use co_core::{Build, MANAGER, MemberName, Refusal, StaffLimits, TEAM_LEAD, TaskId};
+use co_core::{Build, MANAGER, MemberName, Refusal, TEAM_LEAD, TaskId};
 use co_messages::awaited::Item;
 use co_messages::files::Sum;
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::Room;
 use co_messages::word::Company;
 use co_roles::roles::Catalog;
+use co_store::settings::Settings;
 use co_store::task::Task;
 
 /// The owner's list, the members, the tasks and the roles, each read as it is asked for.
@@ -19,7 +20,7 @@ pub struct Now {
     /// The members and the tasks.
     pub staff: Arc<KeptStaff>,
     /// Which members are off.
-    pub limits: Arc<StaffLimits>,
+    pub settings: Settings,
     /// The settings that name the roles.
     pub build: Build,
 }
@@ -54,8 +55,9 @@ impl Company for Now {
     }
 
     fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
+        let set = self.settings.now();
         self.staff.read(|index, roster| {
-            let gone = roster.gone(&self.limits);
+            let gone = roster.gone(&set.limits);
             let found = index.task(task).filter(|found| found.open())?;
             let lead = found.lead(&gone)?;
             // Without a team lead, the manager runs the task.

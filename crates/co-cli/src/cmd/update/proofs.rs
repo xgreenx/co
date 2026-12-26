@@ -34,7 +34,7 @@ pub struct Proofs<'a> {
     /// Where a version's commit, its checks and its program are read.
     github: &'a dyn GitHub,
     /// The folder of the trials, one for each commit.
-    folder: PathBuf,
+    pub(crate) folder: PathBuf,
 }
 
 impl<'a> Proofs<'a> {

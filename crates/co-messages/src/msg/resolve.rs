@@ -173,8 +173,8 @@ impl Sending {
             return Ok(None);
         }
         let directory = self.staff.reach()?.directory;
-        let answers =
-            |asked: &&str| directory.left(asked).is_none() && self.limits.off(directory.label(asked)).is_none();
+        let limits = &self.settings.now().limits;
+        let answers = |asked: &&str| directory.left(asked).is_none() && limits.off(directory.label(asked)).is_none();
         Ok(asked
             .into_iter()
             .find(answers)
