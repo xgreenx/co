@@ -447,9 +447,14 @@ impl Program {
     }
 
     fn lock(&self) -> Outcome {
+        self.lock_in("")
+    }
+
+    /// Writes the `Cargo.lock` of the workspace in `folder`.
+    fn lock_in(&self, folder: &str) -> Outcome {
         let made = Command::new(env!("CARGO"))
             .args(["generate-lockfile", "--offline"])
-            .current_dir(self.clone.path())
+            .current_dir(self.clone.path().join(folder))
             .output()?;
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
         Ok(())
@@ -1018,6 +1023,46 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     assert_eq!(
         after(&base, "shop/src/later.rs", "pub fn later() {\n    drop(2);\n}\n")?,
         Vec::<String>::new()
+    );
+    Ok(())
+}
+
+/// Breaks: read the top's workspace alone; give no index where one below it does not compile; or tell nothing of that one.
+#[test]
+fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
+    let program = Program::new()?;
+    let alone =
+        |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n");
+    for (folder, code) in [
+        (
+            "onchain/tool",
+            "fn main() {\n    turned();\n}\n\nfn turned() {\n    drop(1);\n}\n",
+        ),
+        ("broken", "fn main() {\n    missing();\n}\n"),
+    ] {
+        let name = folder.rsplit('/').next().ok_or("a name")?;
+        program.write(&format!("{folder}/Cargo.toml"), &alone(name))?;
+        program.write(&format!("{folder}/src/main.rs"), code)?;
+        program.lock_in(folder)?;
+    }
+    let index = program.indexed()?;
+    let base = index.commit().clone();
+    program.write(
+        "onchain/tool/src/main.rs",
+        "fn main() {\n    turned();\n}\n\nfn turned() {\n    drop(2);\n}\n",
+    )?;
+    let asked = Asked {
+        clone: program.clone.path(),
+        base,
+        head: program.clone.path().commit_all("a change").parse()?,
+    };
+    let changed = index.reaches(&asked, &System::default())?.changed;
+    let ways: Vec<String> = changed.iter().flat_map(|one| &one.ways).map(told).collect();
+    assert_eq!(ways, ["Command tool: main"]);
+    let gaps = String::from_utf8(index.written()?)?;
+    assert!(
+        gaps.contains("The code below `broken/` was not read: error[E0425]"),
+        "{gaps}"
     );
     Ok(())
 }
