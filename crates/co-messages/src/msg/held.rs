@@ -70,8 +70,9 @@ impl Answer<HeldRoute> for HoldNotices {
 impl HoldNotices {
     /// Under a hold, tells it, with what it lets go on, to every live member and each member a wake runs for; after the
     /// lift, tells it to every live member and each one told of a hold; never the member with session `knows`. A hold
-    /// said again with another list prompts only the members with a row that it starts or stops; the others hear it with
-    /// their next work. None when this word is the last the watcher gave of the hold, or reaches no one.
+    /// said again with another list tells only the members with a row that it starts or stops: to the others nothing
+    /// changes, and a take reads the list itself. None when this word is the last the watcher gave of the hold, or
+    /// reaches no one.
     pub fn tell(&self, knows: Option<&str>) -> Result<Option<Told>, Refusal> {
         let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -123,7 +124,7 @@ impl HoldNotices {
             .filter(|member| (live.contains(*member) || more.contains(*member)) && Some(member.as_str()) != knows)
             .cloned()
             .collect();
-        let post = |to: Vec<String>, many: &str, wake: Wake| -> Result<Option<Told>, Refusal> {
+        let post = |to: Vec<String>, many: &str| -> Result<Option<Told>, Refusal> {
             let address = match to.as_slice() {
                 [] => return Ok(None),
                 [one] => one.clone(),
@@ -134,32 +135,18 @@ impl HoldNotices {
                 to,
                 text: text.clone(),
                 at: now,
-                wake,
+                wake: Wake::Now,
             };
             let sent = notice.post(&self.room, &reach.directory)?;
-            Ok(Some(Told {
-                address,
-                sent,
-                later: None,
-            }))
+            Ok(Some(Told { address, sent }))
         };
         let told = match (&roster.hold, before) {
             // Members end their turns on a stop of every turn, so a list after one is news to each.
             (Some(hold), Some(before)) if !hold.of_every_turn() && !before.is_empty() => {
                 let changed = self.changed(&reach.directory, &hear, before, hold)?;
-                let (changed, others) = hear.into_iter().partition(|member| changed.contains(member));
-                // Those whose work it changes first: a daemon that ends between the two leaves out no one who must act.
-                let changed = post(changed, CHANGED, Wake::Now)?;
-                let others = post(others, EVERY_LIVE, Wake::Ride)?;
-                match changed {
-                    Some(changed) => Some(Told {
-                        later: others.map(|others| others.sent),
-                        ..changed
-                    }),
-                    None => others,
-                }
+                post(changed.into_iter().collect(), CHANGED)?
             }
-            _ => post(hear, EVERY_LIVE, Wake::Now)?,
+            _ => post(hear, EVERY_LIVE)?,
         };
         drop(turn);
         Ok(told)

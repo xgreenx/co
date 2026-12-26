@@ -763,10 +763,6 @@ impl<'w> Words<'w> {
                 }
                 .to_string(),
             );
-            if let Some(sent) = &told.later {
-                let address = "the others, with their next work";
-                text.push_str(&Sent { address, sent }.to_string());
-            }
         }
         ctx.out.print(text)?;
         change?;

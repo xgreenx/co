@@ -349,14 +349,6 @@ fn a_lift_clears_the_hold() {
             question: None,
             line: None,
         },
-        later: None,
-    };
-    let told = Told {
-        later: Some(SentTo {
-            id: "M-0008".parse::<MessageId>().expect("an id"),
-            ..told.sent.clone()
-        }),
-        ..told
     };
     case.daemon(Some(told));
     case.conversation(&[(
@@ -388,8 +380,7 @@ fn a_lift_clears_the_hold() {
     assert_eq!((lifted.code, lifted.err.as_str()), (Some(0), ""));
     assert_eq!(
         lifted.out,
-        "lifted\nsent M-0007 to every live member: dry-developer, dry-team-lead; rang the session of dry-developer\n\
-         sent M-0008 to the others, with their next work: dry-developer, dry-team-lead; rang the session of dry-developer\n"
+        "lifted\nsent M-0007 to every live member: dry-developer, dry-team-lead; rang the session of dry-developer\n"
     );
     assert_eq!(case.roster().hold, None);
     assert_eq!(case.ringer_held(), Some(false));
