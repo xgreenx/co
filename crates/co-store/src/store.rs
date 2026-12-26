@@ -602,11 +602,6 @@ impl ReadStore {
         self.git_in(&self.root).with_env(env).ask(args)
     }
 
-    /// The store's own git folder, where the publishers' lock is.
-    pub(crate) fn own_git_folder(&self) -> Result<PathBuf, StoreError> {
-        self.git_folder()
-    }
-
     /// The checkout whose `.tasks` this store is.
     fn checkout(&self) -> PathBuf {
         self.root.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
@@ -726,9 +721,16 @@ impl ReadStore {
             .collect())
     }
 
-    /// The main checkout's git folder, shared by its work trees.
+    /// The git folder that holds the branches, which the main checkout shares with its work trees. The files of a store
+    /// that stands name it, so a write under the store's lock starts no git for it; before that the checkout does.
     pub(crate) fn common_dir(&self) -> Result<PathBuf, StoreError> {
-        Ok(GitDir::shared(&self.checkout(), &*self.process)?)
+        if !self.present()? {
+            return Ok(GitDir::shared(&self.checkout(), &*self.process)?);
+        }
+        let own = self.git_folder()?;
+        let named = fs::read_to_string(own.join("commondir")).if_there();
+        let named = named.map_err(|e| self.io(".git", e))?;
+        Ok(named.map_or(own.clone(), |named| own.join(named.trim())))
     }
 
     /// Keeps the store's folder out of the main checkout's own changes, on a line of its own.
@@ -763,7 +765,7 @@ impl ReadStore {
     }
 
     /// Where git keeps this store's `HEAD`: a work tree's `.git` is a file that names it.
-    fn git_folder(&self) -> Result<PathBuf, StoreError> {
+    pub(crate) fn git_folder(&self) -> Result<PathBuf, StoreError> {
         let link = self.root.join(".git");
         if link.is_dir() {
             return Ok(link);

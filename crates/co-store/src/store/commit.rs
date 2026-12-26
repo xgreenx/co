@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::{IfThere as _, Say};
@@ -119,7 +119,7 @@ impl Store {
         );
         let commit = Arc::new(Commit {
             changes,
-            branch: self.shared_folder()?.join(HEADS),
+            branch: self.common_dir()?.join(HEADS),
             head: head.into_bytes(),
         });
         let talk = Arc::clone(&commit);
@@ -168,20 +168,12 @@ impl Store {
 
     /// The commit the branch stands at.
     pub(crate) fn tip(&self) -> Result<String, StoreError> {
-        let branch = self.shared_folder()?.join(HEADS);
+        let branch = self.common_dir()?.join(HEADS);
         let named = fs::read_to_string(&branch).if_there().map_err(|e| self.io(HEADS, e))?;
         match named {
             Some(commit) => Ok(commit.trim().to_owned()),
             // git packed it.
             None => Ok(self.run(&["rev-parse", "--verify", HEADS], None)?.trim().to_owned()),
         }
-    }
-
-    /// The git folder that holds the branches, which a work tree's own folder names.
-    pub(crate) fn shared_folder(&self) -> Result<PathBuf, StoreError> {
-        let own = self.git_folder()?;
-        let named = fs::read_to_string(own.join("commondir")).if_there();
-        let named = named.map_err(|e| self.io(".git", e))?;
-        Ok(named.map_or(own.clone(), |named| own.join(Path::new(named.trim()))))
     }
 }
