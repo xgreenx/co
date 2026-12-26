@@ -12,8 +12,8 @@ use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refusal, Refuses, Re
 
 /// How long git has for each step.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
-/// What git is told of: all files but those that browser tests leave behind.
-const TOLD: [&str; 2] = [".", ":(exclude,glob)**/test-results/**"];
+/// The files that go though git does not know them: all but those that browser tests leave behind.
+const NEW: [&str; 2] = [".", ":(exclude,glob)**/test-results/**"];
 
 /// A clone's files at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,16 +63,12 @@ impl What {
         Ok((of.trim() == tree.as_str()).then_some(commit))
     }
 
-    /// Tells git of the clone's new files, as `git add -N` does, and names them: a run of files that git does not know goes
-    /// to no other machine.
-    pub fn tell_git(&self) -> Result<Vec<String>, TreeError> {
+    /// The clone's files that git does not know yet and that go with a run all the same: all but those it ignores and those
+    /// that browser tests left behind.
+    pub fn new_files(&self) -> Result<Vec<String>, TreeError> {
         let list = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
-        let new = Files::git(&self.clone, None, &[&list[..], &TOLD].concat())?;
-        let new: Vec<String> = new.split_terminator('\0').map(str::to_owned).collect();
-        if !new.is_empty() {
-            Files::git(&self.clone, None, &[&["add", "-N", "--"], &TOLD[..]].concat())?;
-        }
-        Ok(new)
+        let new = Files::git(&self.clone, None, &[&list[..], &NEW].concat())?;
+        Ok(new.split_terminator('\0').map(str::to_owned).collect())
     }
 }
 

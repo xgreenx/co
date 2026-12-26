@@ -491,11 +491,6 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
         server: Some("its code is another's".to_owned()),
         ..what.clone()
     };
-    let loose = bench.of(bench.loose("loose.txt", "new\n")?)?;
-    assert_eq!(
-        bench.goes(&loose)?,
-        Goes::Not("git does not know loose.txt: git add".to_owned())
-    );
     let logs = What {
         front: Some("logs".to_owned()),
         ..what.clone()
@@ -657,10 +652,10 @@ fn a_job_says_where_code_for_macos_names_what_changes_beside_it() -> Outcome {
     .map(drop)
 }
 
-/// Breaks: leave a new file out; tell git of one that it ignores or that browser tests left behind; or put its text into
-/// the index.
+/// Breaks: leave a new file out; name one that git ignores or that browser tests left behind; or tell git of it, by which
+/// the next `git restore .` empties it.
 #[test]
-fn a_run_tells_git_of_its_new_files() -> Outcome {
+fn a_new_file_goes_and_the_clone_s_index_stays() -> Outcome {
     let bench = Bench::open()?;
     fs::write(bench.clone.join(".git/info/exclude"), "*.log\n")?;
     fs::create_dir_all(bench.clone.join("web/test-results"))?;
@@ -668,15 +663,17 @@ fn a_run_tells_git_of_its_new_files() -> Outcome {
         fs::write(bench.clone.join(file), "new\n")?;
     }
     let what = bench.of(Files::of(&bench.clone)?.tree)?;
-    assert!(matches!(bench.goes(&what)?, Goes::Not(_)));
-    assert_eq!(what.tell_git()?, ["loose.txt"]);
-    bench.job(&what)?;
-    assert_eq!(bench.git(&["diff", "--cached", "--name-only"])?, "");
-    assert_eq!(what.tell_git()?, [""; 0]);
+    assert_eq!(what.new_files()?, ["loose.txt"]);
+    let goes = bench.job(&what)?.commit;
+    let files = bench.git(&["ls-tree", "-r", "--name-only", goes.as_str()])?;
+    assert_eq!(files, "kept.txt\nloose.txt");
+    assert_eq!(bench.git(&["ls-files"])?, "kept.txt");
+    bench.git(&["restore", "."])?;
+    assert_eq!(fs::read_to_string(bench.clone.join("loose.txt"))?, "new\n");
     Ok(())
 }
 
-/// Breaks: refuse it as a new file; or leave out a file of such a folder that git knows.
+/// Breaks: let it go; or leave out a file of such a folder that git knows.
 #[test]
 fn what_browser_tests_left_behind_does_not_go() -> Outcome {
     let bench = Bench::open()?;
@@ -818,15 +815,10 @@ fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask of no file whether git knows it, or only of a new one; or let git put a file through a filter on its way.
+/// Break: let git put a file through a filter on its way.
 #[test]
 fn a_file_goes_as_the_search_read_it() -> Outcome {
     let bench = Bench::open()?;
-    let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
-    bench.job(&what)?;
-    bench.git(&["rm", "-q", "--cached", "kept.txt"])?;
-    bench.stays("git does not know kept.txt", &what)?;
-    bench.git(&["reset", "-q", "--hard"])?;
     bench.git(&["config", "filter.other.smudge", "tr a-z A-Z"])?;
     bench.put(".git/info/attributes", "kept.txt filter=other\n")?;
     bench.stays("writes kept.txt otherwise than it holds it", &bench.run(&TEST)?)?;

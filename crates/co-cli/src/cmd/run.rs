@@ -508,12 +508,12 @@ impl AddArgs {
             }
         };
         let new = match (&what.repo, lanes.leaving()) {
-            (Some(repo), Some(leaves)) if lane == Lane::Away && leaves.changes_of(repo) => what.tell_git()?,
+            (Some(repo), Some(leaves)) if lane == Lane::Away && leaves.changes_of(repo) => what.new_files()?,
             _ => Vec::new(),
         };
-        let known = match new.is_empty() {
+        let untold = match new.is_empty() {
             true => String::new(),
-            false => format!("git add -N: git knows {} now, so the run can go\n", new.join(", ")),
+            false => format!("git does not know {} yet; it goes with the run\n", new.join(", ")),
         };
         let goes = match &first {
             Starts::There(sends) => sends.goes(&what, SystemClock.now().into()),
@@ -536,7 +536,7 @@ impl AddArgs {
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "{github}{known}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
+            "{github}{untold}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
         ))

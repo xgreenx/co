@@ -29,6 +29,9 @@ static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
 static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
+/// What the machine says, before anything of the job runs, of a difference that its files do not take.
+const UNAPPLIED: &str = "the difference does not apply to the main of the build server's image";
+
 /// How each test runner tells what it ran: every number of a match counts.
 static RESULTS: [LazyLock<Regex>; 6] = [
     pattern!(r"test result: .* ([0-9]+) passed; ([0-9]+) failed"),
@@ -174,8 +177,8 @@ impl Machine {
     }
 
     /// Runs `job` and gives the exit code of its command. `files` makes what goes over, told which commit the machine holds
-    /// where it says one. The log goes to `log`; `waits` stands while the job waits for a place there. The call is of this
-    /// process's group, and ends with it.
+    /// where it says one. A difference that the machine's files do not take goes once more, as all files. The log goes to
+    /// `log`; `waits` stands while the job waits for a place there. The call is of this process's group, and ends with it.
     pub fn run(
         &self,
         job: &Job,
@@ -183,11 +186,32 @@ impl Machine {
         waits: &Path,
         log: &mut impl Write,
     ) -> Result<i32, Stays> {
+        if let Some(code) = self.once(job, &files, waits, log)? {
+            return Ok(code);
+        }
+        Log::of(log, self.kept).say("away: the other machine did not take the difference; the files go again, whole");
+        let whole = Job {
+            shown: None,
+            ..job.clone()
+        };
+        let code = self.once(&whole, &files, waits, log)?;
+        code.ok_or_else(Machine::lost)
+    }
+
+    /// One call for `job`. None where its files went as a difference that the machine did not take.
+    fn once(
+        &self,
+        job: &Job,
+        files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        waits: &Path,
+        log: &mut impl Write,
+    ) -> Result<Option<i32>, Stays> {
+        let difference = job.shown.is_some();
         let asked = Asked {
             repository: &job.repo,
             commit: &job.commit,
             command: &job.command,
-            send: match job.public {
+            send: match difference {
                 true => "diff",
                 false => "tar",
             },
@@ -210,7 +234,7 @@ impl Machine {
         };
         // A machine that is closed ends the call before it read all, and says so by its silence.
         let told = to.write_all(&sent);
-        let parcel = match job.public {
+        let parcel = match difference {
             true => {
                 let first = told
                     .ok()
@@ -222,13 +246,12 @@ impl Machine {
             }
             false => files(None)?,
         };
-        let public = job.public;
         thread::spawn(move || {
             let (kind, bytes) = match &parcel {
                 Parcel::Difference(bytes) => ("diff\n", bytes),
                 Parcel::Tar(bytes) => ("tar\n", bytes),
             };
-            if public {
+            if difference {
                 to.write_all(kind.as_bytes())?;
             }
             to.write_all(bytes)?;
@@ -239,6 +262,10 @@ impl Machine {
 
     fn closed() -> Stays {
         Stays::Shut("the other machine is closed or silent".to_owned())
+    }
+
+    fn lost() -> Stays {
+        Stays::Shut("the other machine was lost before the end".to_owned())
     }
 }
 
@@ -422,7 +449,8 @@ impl<W: Write> Heard<'_, W> {
         }
     }
 
-    fn end(mut self, call: &mut Call, waits: &Path) -> Result<i32, Stays> {
+    /// The exit code of the job. None where its files went as a difference that the machine did not take.
+    fn end(mut self, call: &mut Call, waits: &Path) -> Result<Option<i32>, Stays> {
         let started = self.place(waits).ok_or_else(Machine::closed)?;
         let started = STARTED.captures(&started).ok_or_else(Machine::closed)?;
         let word = &started[1];
@@ -431,9 +459,11 @@ impl<W: Write> Heard<'_, W> {
         let mut ran = Ran::default();
         // The machine's own end is its last line, which is no part of the log.
         let mut held: Option<String> = None;
+        let mut unapplied = false;
         let last = loop {
             match self.said.next() {
                 Ok(line) => {
+                    unapplied |= line == UNAPPLIED;
                     if let Some(line) = held.replace(line) {
                         let line = line.shown();
                         ran.read(&line, self.job);
@@ -450,9 +480,12 @@ impl<W: Write> Heard<'_, W> {
             .filter(|end| end[1] == *word)
             .and_then(|end| end[2].parse::<u8>().ok())
             .map(i32::from);
+        if code.is_none() && self.job.shown.is_some() && unapplied {
+            return Ok(None);
+        }
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));
-        let code = ended.ok_or_else(|| Stays::Shut("the other machine was lost before the end".to_owned()))?;
+        let code = ended.ok_or_else(Machine::lost)?;
         let tests = ran.tests.unwrap_or(0);
         if tests == 0 {
             // A test may print the same words, once what it needs is there.
@@ -473,7 +506,7 @@ impl<W: Write> Heard<'_, W> {
         self.log.say(&format!(
             "away: ended with {code}; {tests} tests ran, on Linux{unbuilt}"
         ));
-        Ok(code)
+        Ok(Some(code))
     }
 }
 
