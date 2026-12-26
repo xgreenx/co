@@ -7,6 +7,7 @@ use co_github::Checks;
 use serde::{Deserialize, Serialize};
 
 use super::{RowState, Wait};
+use crate::steps::{StepText, Steps};
 use crate::task::Turn;
 
 /// How far a row is, from what stands still to what is almost done.
@@ -99,14 +100,16 @@ pub enum Lacks {
 /// What has to happen next for a row to go on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// The owner lifts the stop; it stood at this stage.
-    Lift(Stage),
+    /// The owner lifts the stop; then this comes.
+    Lift(Box<Next>),
     /// What it waits for comes, or who holds it lets it go.
     Come(Wait),
     /// Somebody begins it, in words.
     Begin(String),
     /// Its member opens a request.
     Write,
+    /// Its member builds this step: what merged so far serves, and more is to come.
+    Build(StepText),
     /// Its member makes a draft ready.
     Finish,
     /// Its member mends a check that failed.
@@ -141,33 +144,42 @@ pub struct Stood {
 }
 
 impl Next {
-    /// What comes next for an open row in `state` with these requests.
-    pub fn of(state: &RowState<'_>, requests: &[RowRequest]) -> Next {
+    /// What comes next for an open row in `state` with these requests and `steps`. One that waits goes by a request of its
+    /// own while one is open.
+    pub fn of(state: &RowState<'_>, requests: &[RowRequest], steps: Option<&Steps>) -> Next {
+        let going = requests.iter().any(|one| !matches!(one.stands, Requested::Merged(_)));
         match state {
             RowState::Held(words) => Next::Come(Wait::State(words.clone())),
-            RowState::Waits { wait, .. } => Next::Come(wait.clone()),
-            RowState::Ready(_) => Next::by_requests(requests).unwrap_or_else(|| Next::Begin(state.to_string())),
-            RowState::Taken(_) | RowState::InReview { .. } | RowState::Done | RowState::Dropped => {
-                Next::by_requests(requests).unwrap_or(Next::Write)
-            }
+            RowState::Waits { wait, .. } if !going => Next::Come(wait.clone()),
+            RowState::Ready(_) => Next::by_requests(requests, steps).unwrap_or_else(|| Next::Begin(state.to_string())),
+            RowState::Waits { .. }
+            | RowState::Taken(_)
+            | RowState::InReview { .. }
+            | RowState::Done
+            | RowState::Dropped => Next::by_requests(requests, steps).unwrap_or(Next::Write),
         }
     }
 
-    /// This, for a row that the owner's stop holds: one that waits goes on waiting.
+    /// This, for a row that the owner's stop holds.
     #[must_use]
     pub fn stopped(self) -> Next {
-        match self.stage() {
-            Stage::Stopped | Stage::Waiting => self,
-            stage => Next::Lift(stage),
+        match self {
+            Next::Lift(_) => self,
+            next => Next::Lift(Box::new(next)),
         }
     }
 
-    /// What `requests` need next, the one furthest behind first; none without any.
-    fn by_requests(requests: &[RowRequest]) -> Option<Next> {
-        requests
+    /// What `requests` need next, the one furthest behind first, and once all merged and none waits for a version, what
+    /// `steps` have still to build; none without any request.
+    fn by_requests(requests: &[RowRequest], steps: Option<&Steps>) -> Option<Next> {
+        let next = requests
             .iter()
             .map(|one| Next::from(&one.stands))
-            .min_by_key(Next::rank)
+            .min_by_key(Next::rank)?;
+        Some(match (next, steps.and_then(Steps::to_build)) {
+            (Next::Confirm | Next::Look, Some(step)) => Next::Build(step.clone()),
+            (next, _) => next,
+        })
     }
 
     /// The order in which a row's requests say what comes next.
@@ -182,7 +194,7 @@ impl Next {
             Next::Serve => 6,
             Next::Confirm => 7,
             Next::Look => 8,
-            Next::Lift(_) | Next::Come(_) | Next::Begin(_) | Next::Write => 9,
+            Next::Lift(_) | Next::Come(_) | Next::Begin(_) | Next::Write | Next::Build(_) => 9,
         }
     }
 
@@ -192,7 +204,7 @@ impl Next {
             Next::Lift(_) => Stage::Stopped,
             Next::Come(_) => Stage::Waiting,
             Next::Begin(_) => Stage::NotStarted,
-            Next::Write | Next::Finish | Next::Mend => Stage::Working,
+            Next::Write | Next::Build(_) | Next::Finish | Next::Mend => Stage::Working,
             Next::Answer | Next::Approve(_) | Next::Check => Stage::InReview,
             Next::Merge => Stage::ReadyToMerge,
             Next::Serve => Stage::Unreleased,
@@ -233,11 +245,12 @@ impl fmt::Display for Next {
     /// What comes next and who does it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Next::Lift(stage) => write!(f, "the owner lifts the stop; it stood at: {stage}"),
+            Next::Lift(next) => write!(f, "the owner lifts the stop; it stood at: {}: {next}", next.stage()),
             Next::Come(wait) if wait.is_followed() => write!(f, "{wait}"),
             Next::Come(wait) => write!(f, "{wait}; co cannot follow that"),
             Next::Begin(ready) => f.write_str(ready),
             Next::Write => f.write_str("its member opens a request"),
+            Next::Build(step) => write!(f, "its member's next step: {step}"),
             Next::Finish => f.write_str("its member makes the draft ready"),
             Next::Mend => f.write_str("its member mends a failed check"),
             Next::Answer => f.write_str("its member answers the changes asked for"),
@@ -255,11 +268,11 @@ impl fmt::Display for Next {
 }
 
 impl Stood {
-    /// Where an open row in `state` stands with these requests, which last changed at `moved`.
-    pub fn of(state: &RowState<'_>, requests: &[RowRequest], moved: Option<At>) -> Stood {
+    /// Where an open row in `state` stands with these requests and `steps`, which last changed at `moved`.
+    pub fn of(state: &RowState<'_>, requests: &[RowRequest], steps: Option<&Steps>, moved: Option<At>) -> Stood {
         let merged = requests.iter().filter(|one| matches!(one.stands, Requested::Merged(_)));
         Stood {
-            next: Next::of(state, requests),
+            next: Next::of(state, requests, steps),
             merged: merged.count(),
             requests: requests.len(),
             moved,

@@ -460,12 +460,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                     continue;
                 }
             };
-            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, moved(task, row, &prs));
+            let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
+            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, steps, moved(task, row, &prs));
             if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
                 stood.next = Next::stopped(stood.next);
             }
             if let Ok(id) = task.id.parse() {
-                let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
                 let key = Subtask {
                     task: id,
                     row: row.id().to_owned(),
