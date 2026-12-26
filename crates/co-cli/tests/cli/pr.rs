@@ -842,8 +842,8 @@ impl Joining {
     const THEIRS: &'static str = "theirs";
 
     /// With `theirs` changing `their_file` and the checkout's branch `own_file`, and a stand-in `gh` that lists the open
-    /// requests `listed` and keeps the text of each it edits.
-    fn of(their_file: &str, own_file: &str, listed: &[Listed<'_>]) -> Joining {
+    /// requests `listed`, tells [`URL`] as `state` and keeps the text of each it edits.
+    fn of(their_file: &str, own_file: &str, listed: &[Listed<'_>], state: &str) -> Joining {
         let case = Case::new();
         let origin = TempDir::new().expect("an origin");
         origin.path().run(&["init", "--quiet", "--bare"]);
@@ -860,10 +860,28 @@ impl Joining {
         let nodes = serde_json::to_string(listed).expect("the requests");
         let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#);
         fs::write(&open, answer).expect("the open requests");
+        let head = folder.head();
+        let viewed = Viewed {
+            url: URL,
+            head_ref_oid: &head,
+            base_ref_name: "main",
+            base_ref_oid: &head,
+            author: Author { login: &APP_LOGIN },
+            changed_files: 1,
+            state,
+            head_ref_name: Self::THEIRS,
+            is_cross_repository: false,
+            is_draft: false,
+            maintainer_can_modify: false,
+        };
         let script = [
             "#!/bin/sh".to_owned(),
             format!("printf '%s\\n' \"$*\" | head -1 >> '{}'", case.calls().display()),
             "case \"$*\" in".to_owned(),
+            format!(
+                "\"pr view \"*) echo '{}' ;;",
+                serde_json::to_string(&viewed).expect("a PR")
+            ),
             format!("*headRefName*) cat '{}' ;;", open.display()),
             format!("\"pr edit \"*) cat > '{}' ;;", case.tools.path().join("body").display()),
             "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
@@ -894,7 +912,7 @@ impl Joining {
 #[test]
 fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
-    let joining = Joining::of("b.txt", "c.txt", &listed);
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     let ran = joining.joins();
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(
@@ -925,10 +943,22 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
 
+/// Break: close the own request without a look whether the other still takes commits in.
+#[test]
+fn a_join_into_a_request_that_merged_meanwhile_leaves_the_own_one_open() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "MERGED");
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("your own request stays as it was"), "{}", ran.err);
+    let calls = joining.case.gh_calls();
+    assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
 /// Breaks: push what conflicts, or leave the folder it was tried in behind.
 #[test]
 fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
-    let joining = Joining::of("b.txt", "b.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")]);
+    let joining = Joining::of("b.txt", "b.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")], "OPEN");
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(ran.err.contains("the same lines of b.txt"), "{}", ran.err);
@@ -946,7 +976,7 @@ fn a_further_request_is_opened_only_with_a_reason() {
         .into_iter()
         .map(|n| Listed::of(n, "other", if n == 11 { "c.txt" } else { "d.txt" }))
         .collect();
-    let joining = Joining::of("b.txt", "c.txt", &listed);
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
     let opens = |more: &[&str]| {
         let call = ["gh-app", "gh", "pr", "create", "--title", "x", "-R", REPO, "--body"];

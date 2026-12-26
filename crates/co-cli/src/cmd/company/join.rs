@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Args;
-use co_core::{Command as Run, CommandRunner as _, Done, RunError, System};
+use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
 use co_core::{Env, PullRequestRef, Refusal};
 use co_github::{GitHub as _, OpenPull};
 use co_messages::envelope::Kind;
@@ -74,6 +74,13 @@ impl Command for JoinArgs {
             joined.counted(),
             joined.head
         ))?;
+        // Merged or closed while this ran, it takes in no commit any more, and the own request has to stay.
+        let state = github.pull_request(Some(&url.to_string()), None, &cwd)?.state;
+        if state != PrState::Open {
+            return Err(Refusal::new(format!(
+                "{url} is open no more, so it takes your commits in no longer: your own request stays as it was"
+            )));
+        }
         // The commits stand there now: what fails from here on is said, and the rest still runs.
         let piece = Piece {
             own: own.as_ref(),
