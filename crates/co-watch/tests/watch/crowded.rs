@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    os::unix::fs::PermissionsExt as _,
     sync::{
         Arc,
         atomic::Ordering,
@@ -973,6 +974,78 @@ fn a_request_that_took_two_in_takes_no_more() {
         .join(changes("peer", "roof", &["f.rs"]));
     crowding.told();
     assert_eq!(crowding.groups(), [into("oven", None), into("roof", None)]);
+}
+
+/// Break: count a change that goes into another's request as one that takes a place, and call nobody to the second.
+#[test]
+fn a_change_that_goes_into_another_takes_no_place() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["d.rs"]),
+        changes("peer", "late", &["c.rs", "d.rs"]),
+    ]);
+    crowding.told();
+    crowding.has(Vec::new());
+    let told = crowding.told();
+    let called = told.iter().filter(|(_, text)| text.contains("is free for"));
+    let called: Vec<&str> = called.map(|(to, _)| to.as_str()).collect();
+    assert_eq!(called, ["local_developer", "local_peer"], "{told:?}");
+    assert!(
+        told.iter().any(|(_, text)| text.contains("`late`")),
+        "{told:?}"
+    );
+}
+
+/// Break: put two together though the plan that may name an order between them does not read.
+#[test]
+fn two_changes_whose_plan_does_not_read_stay_apart() {
+    let row = |name: &str| Some(format!("{TASK}/{name}").parse().expect("a row"));
+    let mut crowding = Crowding::full(vec![
+        Finished {
+            row: row("Oven"),
+            ..changes("developer", "oven", &["c.rs"])
+        },
+        Finished {
+            row: row("Door"),
+            ..changes("peer", "door", &["d.rs"])
+        },
+    ]);
+    let plan = crowding.desk.tasks.root().join(TASK).join("plan.md");
+    fs::write(&plan, "").expect("a plan");
+    fs::set_permissions(&plan, fs::Permissions::from_mode(0o000)).expect("it closes");
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("oven", None), into("door", None)]);
+}
+
+/// Break: say nothing to the opener once a change that left its group comes back.
+#[test]
+fn an_opener_hears_again_of_a_change_that_comes_back() {
+    let line = |branch: &str, files: &[&str]| changes("peer", branch, files);
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        line("door", &["d.rs"]),
+        line("sign", &["e.rs"]),
+    ]);
+    let hears = |crowding: &mut Crowding| {
+        let told = crowding.told();
+        let opens = |(to, text): &(String, String)| {
+            to == "local_developer" && text.contains("`door`")
+        };
+        told.iter().filter(|one| opens(one)).count()
+    };
+    assert_eq!(hears(&mut crowding), 1);
+    crowding.judge.0.line.hear(&GitHubEvent {
+        branch: Some("door".to_owned()),
+        head: Some("b".repeat(40).parse::<Sha>().expect("a commit")),
+        ..event(Kind::Push, None)
+    });
+    assert_eq!(hears(&mut crowding), 0);
+    let back = Finished {
+        tip: tip("door", "b").expect("a branch"),
+        ..line("door", &["d.rs"])
+    };
+    crowding.judge.0.line.join(back);
+    assert_eq!(hears(&mut crowding), 1);
 }
 
 /// Break: hold what mends the red main branch back for the request that it was to go into.
