@@ -640,12 +640,7 @@ impl<'a> Company<'a> {
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
     pub fn caller(&self, store: &ReadStore) -> Result<String, Refusal> {
-        let session = self.session()?;
-        let directory = Directory::load(store)?;
-        Ok(directory
-            .member(session)
-            .map_or(session.id.as_str(), |member| directory.label(member))
-            .to_owned())
+        Ok(Directory::caller(store, self.session()?)?)
     }
 
     /// The member on `store`'s staff whose session runs the command; none, logged, where the session or the staff does
