@@ -1086,6 +1086,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff fire dev-1",
                 "staff quiet on",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
+                "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr merge --re M-0001 M-0002",
                 "pr tag https://github.com/ada/company/pull/9 security",
