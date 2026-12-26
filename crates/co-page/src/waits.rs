@@ -28,7 +28,7 @@ pub mod button;
 pub mod list;
 
 use button::WaitingStand;
-use list::WaitingList;
+pub use list::WaitingList;
 
 /// `page.waits`: the items of the owner's list and the open blockers to the owner.
 pub struct WaitsRoute;
