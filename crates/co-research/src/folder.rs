@@ -17,6 +17,7 @@ use co_core::{
     IfThere as _,
     Refuses,
     Replace as _,
+    Uncopied,
 };
 use thiserror::Error;
 use toml::de::Error as TomlError;
@@ -97,6 +98,12 @@ impl ResearchError {
     pub(crate) fn unread(path: &Path) -> impl FnOnce(io::Error) -> ResearchError {
         let path = path.to_owned();
         |source| ResearchError::Unread { path, source }
+    }
+}
+
+impl From<Uncopied> for ResearchError {
+    fn from(Uncopied { path, source }: Uncopied) -> ResearchError {
+        ResearchError::Unread { path, source }
     }
 }
 

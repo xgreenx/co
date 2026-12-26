@@ -18,6 +18,7 @@ mod clock;
 pub mod company;
 mod conclusion;
 mod config;
+mod copy_files;
 pub mod daemon;
 mod deadline;
 pub mod details;
@@ -78,6 +79,10 @@ pub use conclusion::{
     Unconcluded,
 };
 pub use config::*;
+pub use copy_files::{
+    CopyFiles,
+    Uncopied,
+};
 pub use deadline::Deadline;
 pub use event::{
     ActGranted,

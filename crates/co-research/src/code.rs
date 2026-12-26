@@ -8,6 +8,7 @@ use std::{
     },
 };
 
+use co_core::CopyFiles as _;
 use co_review::outside::ChangedFile;
 use tempfile::TempDir;
 
@@ -43,21 +44,7 @@ impl Room {
     pub(crate) fn code(&mut self, from: &Path) -> Result<Code, ResearchError> {
         self.copies += 1;
         let code = Code(self.folder.path().join(self.copies.to_string()));
-        let mut folders = vec![(from.to_owned(), code.0.clone())];
-        while let Some((from, to)) = folders.pop() {
-            fs::create_dir(&to).map_err(ResearchError::unread(&to))?;
-            for entry in Code::entries(&from)? {
-                let to = to.join(entry.file_name());
-                let from = entry.path();
-                let kind = entry.file_type().map_err(ResearchError::unread(&from))?;
-                // A link may lead out of the code.
-                if kind.is_dir() && entry.file_name() != HISTORY {
-                    folders.push((from, to));
-                } else if kind.is_file() && entry.file_name() != HISTORY {
-                    fs::copy(&from, &to).map_err(ResearchError::unread(&from))?;
-                }
-            }
-        }
+        from.copy_files(&code.0, &[HISTORY])?;
         Ok(code)
     }
 }
