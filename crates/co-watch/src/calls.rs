@@ -1,5 +1,5 @@
 //! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role. Every member
-//! of it who is free hears of it at once, and the first to take it gets one ask with the link. Who gave the last verdict
+//! of it who is free hears of it at once, or each at work beside its work while none is free, and the first to take it gets one ask with the link. Who gave the last verdict
 //! gets that ask after a push without a take, while free. An ask without a verdict goes back to the role after [`READ`]. It
 //! ends with the verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
 
@@ -125,6 +125,12 @@ struct Call {
     /// Who heard that the seat is open.
     #[serde(default)]
     heard: BTreeSet<String>,
+    /// Who was told so beside its work, which its turn may end without reading.
+    #[serde(default)]
+    rode: BTreeSet<String>,
+    /// Who had it for its time and gave no verdict. From the first of them on it is the role's, until a verdict.
+    #[serde(default)]
+    passed: BTreeSet<String>,
 }
 
 /// Why a pass told nothing.
@@ -260,6 +266,8 @@ struct Sitters {
     able: BTreeSet<String>,
     /// Those of them who hear of it now: at rest.
     free: BTreeSet<String>,
+    /// Those of them at work.
+    working: BTreeSet<String>,
     /// Whether none of them is at work or at rest.
     nobody: bool,
 }
@@ -578,9 +586,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 state.is_some_and(|state| !matches!(state, Presence::Working | Presence::Stuck | Presence::Off));
             at_rest && !busy.contains(*session)
         };
+        let works = |session: &&String| {
+            let state = round.state(session);
+            state.is_some_and(|state| matches!(state, Presence::Working | Presence::Stuck)) && !busy.contains(*session)
+        };
         let here = |session: &String| round.state(session).is_some_and(|state| state != Presence::Off);
         Sitters {
             free: able.iter().filter(rests).cloned().collect(),
+            working: able.iter().filter(works).cloned().collect(),
             nobody: !able.iter().any(here),
             able,
         }
@@ -630,7 +643,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let sitters = self.sitters(round, vacant, busy);
         let given = self.given(round, vacant, &sitters);
         let reading = self.reading(round, vacant, &words, last);
-        let went = reading.is_some();
+        let mut passed = last.map(|last| last.passed.clone()).unwrap_or_default();
+        let had = reading.as_ref().and_then(|reading| reading.to.clone());
         let mut tells = Vec::new();
         let mut call = Call {
             group: group.clone(),
@@ -640,11 +654,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             nobody: false,
             longer: false,
             heard: BTreeSet::new(),
+            rode: BTreeSet::new(),
+            passed: BTreeSet::new(),
         };
         if let Some(reading) = reading.filter(|reading| self.reads_on(reading, given.as_ref(), now)) {
             call = reading;
-        } else if let Some(Given { to, .. }) = given.filter(|given| given.alone || !went) {
-            // Who had it for its time and gave no verdict takes it anew like all the others.
+        } else if let Some(Given { to, .. }) = given.filter(|given| given.alone || (had.is_none() && passed.is_empty()))
+        {
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
             tells.push(Tell::owed(&to, &call.text, Wake::Now));
             call.to = Some(to);
@@ -661,11 +677,26 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             if let Some(open) = last.filter(|last| last.to.is_none() && !last.nobody) {
                 call.at = open.at;
                 call.heard = &open.heard | &self.board.heard(pr, group);
+                call.rode.clone_from(&open.rode);
             }
             let new = sitters.free.difference(&call.heard);
             tells.extend(new.map(|member| Tell::notice(member, &words.offer, Wake::Now)));
+            if sitters.free.is_empty() {
+                // A turn can last for hours, and the seat would wait for its end.
+                let new = sitters
+                    .working
+                    .iter()
+                    .filter(|member| !call.heard.contains(*member) && !call.rode.contains(*member));
+                let new: Vec<String> = new.cloned().collect();
+                tells.extend(new.iter().map(|member| Tell::notice(member, &words.offer, Wake::Ride)));
+                call.rode.extend(new);
+            }
             call.heard.extend(sitters.free);
         }
+        if call.to.is_none() {
+            passed.extend(had);
+        }
+        call.passed = passed;
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
@@ -710,6 +741,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             text,
             nobody: false,
             heard: BTreeSet::new(),
+            rode: BTreeSet::new(),
+            passed: BTreeSet::new(),
         })
     }
 

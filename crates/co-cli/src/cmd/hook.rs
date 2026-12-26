@@ -356,8 +356,9 @@ impl StopInput {
             .flatten()
     }
 
-    /// A review that is open to the caller, else its next piece of work, which the turn goes on with; none for a conversation that is nearly full, which
-    /// its own summary interrupts soon. It is named once, so it is asked for only where the block that names it follows.
+    /// A review that is open to the caller, else its next piece of work, which the turn goes on with; none for a
+    /// conversation that is nearly full, which its own summary interrupts soon. It is named once, so it is asked for only
+    /// where the block that names it follows.
     fn next_piece(&self, daemon: &impl Daemon) -> Option<String> {
         let read = self.transcript_path.clone().map(|path| Transcript::at(path).context());
         match read {

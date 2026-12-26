@@ -255,8 +255,17 @@ impl Seats {
             .into_iter()
             .map(|id| self.desk.room.logged(id))
             .map(|sent| {
-                assert_eq!(sent.wake, Some(Wake::Now));
                 let offer = sent.text.contains("makes it yours");
+                let rows = self.rows.0.lock().unwrap();
+                let works = |to: &String| {
+                    rows.iter()
+                        .any(|row| row.session == *to && row.state == Presence::Working)
+                };
+                let wake = match offer && sent.to.iter().all(works) {
+                    true => Wake::Ride,
+                    false => Wake::Now,
+                };
+                assert_eq!(sent.wake, Some(wake), "an offer alone lets a member at work go on");
                 assert_eq!(
                     sent.notice, offer,
                     "an offer is a notice, an ask is none: {}",
@@ -476,18 +485,18 @@ fn a_member_that_goes_off_leaves_its_call_to_another_and_keeps_no_ask() {
 #[test]
 fn every_member_at_rest_hears_of_an_open_seat_and_one_at_work_as_its_turn_ends() {
     use Presence::{Idle, Off, Working};
-    for (first, second, told) in [
-        (Working, Idle, &[SECOND, LEAD] as &[&str]),
-        (Idle, Working, &[FIRST, LEAD]),
-        (Idle, Idle, &[FIRST, SECOND, LEAD]),
-        (Off, Working, &[LEAD]),
+    for (first, second, told, rides) in [
+        (Working, Idle, &[SECOND, LEAD] as &[&str], None),
+        (Idle, Working, &[FIRST, LEAD], None),
+        (Idle, Idle, &[FIRST, SECOND, LEAD], None),
+        (Off, Working, &[LEAD], Some(SECOND)),
     ] {
         let mut seats = Seats::of(READY);
         seats.second("dry-second", second);
         seats.is(FIRST, "developer", first);
-        let mut told = told.to_vec();
-        told.sort_unstable();
-        assert_eq!(seats.called(), told, "{first:?} {second:?}");
+        let mut all: Vec<&str> = told.iter().copied().chain(rides).collect();
+        all.sort_unstable();
+        assert_eq!(seats.called(), all, "{first:?} {second:?}");
         for member in [FIRST, SECOND] {
             let heard = told.contains(&member);
             assert_eq!(seats.hears(member).is_none(), heard, "{member}: {first:?} {second:?}");
@@ -498,6 +507,31 @@ fn every_member_at_rest_hears_of_an_open_seat_and_one_at_work_as_its_turn_ends()
         assert_eq!(seats.hears(ARCHITECT), None, "no seat of its role");
         assert_eq!(seats.hears(AUTHOR), None, "its own request");
     }
+}
+
+/// Breaks: tell nobody while a whole role is at work; wake it; tell it at each pass; tell it beside one who is at rest;
+/// or count what rode as heard, and a turn that ends unread names no review.
+#[test]
+fn a_role_that_is_all_at_work_hears_of_an_open_seat_beside_its_work() {
+    use Presence::{Idle, Working};
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Working);
+    seats.is(FIRST, "developer", Working);
+    let Passed::Told(ids) = seats.desk.duties.turn(&mut seats.duty) else {
+        panic!("the turn did not run")
+    };
+    let sent = ids.into_iter().map(|id| seats.desk.room.logged(id));
+    let mut told: Vec<_> = sent.map(|sent| (sent.to.join(" "), sent.wake, sent.notice)).collect();
+    told.sort_by(|one, other| one.0.cmp(&other.0));
+    let rides = |member: &str| (member.to_owned(), Some(Wake::Ride), true);
+    let wakes = (LEAD.to_owned(), Some(Wake::Now), true);
+    assert_eq!(told, [rides(FIRST), rides(SECOND), wakes]);
+    assert_eq!(seats.called(), [""; 0], "once each");
+
+    assert!(seats.hears(FIRST).is_some(), "its turn ends");
+    seats.is(SECOND, "developer", Idle);
+    assert_eq!(seats.called(), [SECOND]);
+    seats.take(SECOND, Some(URL)).unwrap();
 }
 
 /// Breaks: give a seat to two; give it to one of another role or to who wrote the request; or tell nobody who has it.
@@ -609,6 +643,23 @@ fn a_seat_without_a_verdict_goes_back_to_the_role_after_a_quarter_of_an_hour() {
         assert_eq!(seats.called(), Vec::<String>::new());
         seats.take(SECOND, None).unwrap();
     }
+}
+
+/// Break: give the seat back to the last reader, who let its time pass, at the pass after the one that opened it.
+#[test]
+fn a_seat_that_its_last_reader_let_pass_stays_open_to_the_role() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.called();
+    seats.take(FIRST, None).unwrap();
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.called();
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), [FIRST], "the last reader has it first");
+    seats.desk.at("2026-12-17T10:20:00Z");
+    assert_eq!(seats.called(), [FIRST, SECOND], "its time is over");
+    assert_eq!(seats.called(), Vec::<String>::new(), "the seat stays open");
+    seats.take(SECOND, None).unwrap();
 }
 
 /// Break: keep the call of a member that left the staff, and nobody reads.
