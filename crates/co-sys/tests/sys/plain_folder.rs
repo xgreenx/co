@@ -83,3 +83,55 @@ fn a_held_folder_stays_the_one_that_was_opened() {
     assert_eq!(names, ["deep", "link"]);
     assert!(path.join("one").exists());
 }
+
+/// Breaks: go by the path again for a write; follow a link at the file or above it; keep what a longer file held; or
+/// leave the spare file behind.
+#[test]
+fn a_held_folder_is_written_through_no_link() {
+    let root = tempfile::tempdir().expect("a folder");
+    let (path, moved) = (root.path().join("deep/files"), root.path().join("moved"));
+    let held = PlainFolder::made_below(root.path(), Path::new("deep/files"))
+        .expect("the folders are made");
+    let outside = root.path().join("outside");
+    fs::write(&outside, "theirs").expect("a file");
+    symlink(&outside, path.join("link")).expect("a link");
+    fs::rename(&path, &moved).expect("it moves");
+    fs::create_dir(&path).expect("another folder");
+
+    let (one, link) = (OsStr::new("one"), OsStr::new("link"));
+    held.append(one, b"a line\n").expect("it is made");
+    held.append(one, b"more\n").expect("it grows");
+    let text = || fs::read_to_string(moved.join("one")).expect("it is read");
+    assert_eq!(text(), "a line\nmore\n");
+    held.cut(one, 7).expect("it is cut");
+    assert_eq!(text(), "a line\n");
+    held.replace(one, ".spare-", b"new").expect("it is another");
+    assert_eq!(text(), "new");
+
+    assert!(held.append(link, b"x").is_err());
+    assert!(held.cut(link, 0).is_err());
+    held.replace(link, ".spare-", b"own")
+        .expect("the link goes");
+    assert_eq!(fs::read_to_string(&outside).expect("it stands"), "theirs");
+    let mut names = held.names().expect("the names");
+    names.sort();
+    assert_eq!(names, ["link", "one"]);
+    assert_eq!(fs::read_dir(&path).expect("it stands").count(), 0);
+
+    symlink(&moved, root.path().join("led")).expect("a link");
+    assert!(PlainFolder::made_below(root.path(), Path::new("led/new")).is_err());
+    assert!(!moved.join("new").exists());
+}
+
+/// Break: delete a folder that holds something.
+#[test]
+fn only_an_empty_folder_goes() {
+    let root = tempfile::tempdir().expect("a folder");
+    fs::create_dir_all(root.path().join("full/one")).expect("the folders");
+    let held = PlainFolder::below(root.path(), Path::new("full")).expect("it opens");
+    let above = PlainFolder::below(root.path(), Path::new("")).expect("it opens");
+    let gone = |folder: &PlainFolder, name: &str| folder.remove_empty(name.as_ref());
+    assert!(!gone(&above, "full").expect("it is looked at"));
+    assert!(gone(&held, "one").expect("it goes"));
+    assert!(gone(&above, "full").expect("it goes"));
+}
