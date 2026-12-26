@@ -14,14 +14,16 @@ use std::time::{Duration, Instant};
 use co_core::company::OWNER;
 use co_core::{Command as Run, CommandRunner, Done, RunError, System};
 use co_fixtures::Program;
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::{Clones, command, git};
 use co_store::board::Table;
 use co_store::origin::{Origin, OriginError};
 use co_store::publish::{
-    AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall, TOGETHER, Woke,
+    AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall, TOGETHER, UNPUBLISHED, Woke,
 };
 use co_store::store::{Store, StoreError, Writers};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 /// The App's helper as `.claude/settings.json` names it: a program the shell runs, under the home.
@@ -757,18 +759,22 @@ fn a_write_starts_a_publisher_only_while_none_is_at_work() {
     assert!(publisher.lock().expect("the lock").is_some(), "the look let it go");
 }
 
-/// `co task list`'s line for commits origin lacks names `co publish` and the log it writes.
+/// `co task list`'s line for commits that origin lacks names `co publish` and the log it writes, once they waited longer
+/// than the pause between two pushes makes them. Break: print it at once.
 #[test]
-fn the_table_names_co_publish_and_its_log_while_commits_wait() {
+fn the_table_names_co_publish_and_its_log_once_commits_wait_too_long() {
     let main = Main::open();
-    let store = main.store();
-    Main::write(&store, "{}");
+    Main::write(&main.store(), "{}");
     let log = main.home.join(LOG);
+    let table = |later: Duration| {
+        let now = Timestamp::now() + later;
+        let store = main.store().with_clock(StoppedAt(now));
+        let table = Table::of(&store, &FakeGitHub::new(), &log, &BTreeMap::new());
+        table.expect("the table").to_string()
+    };
 
-    let table = Table::of(&store, &FakeGitHub::new(), &log, &BTreeMap::new())
-        .expect("the table")
-        .to_string();
-
+    assert_eq!(table(TOGETHER), "");
+    let table = table(2 * UNPUBLISHED);
     let last = table.lines().last().expect("a line");
     assert!(last.contains(" unpublished since "), "{table}");
     assert!(

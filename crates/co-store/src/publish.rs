@@ -27,8 +27,10 @@ use crate::store::{HEADS, ReadStore, SEEN, StoreError, UNSEEN, Unpublished};
 /// One push carries at most this many commits: a push given up on sends nothing, and 300 commits took 13 s.
 pub const AT_ONCE: usize = 500;
 /// The writes of this long after a push go together in the next one. A write waits no longer for its push, so it stays
-/// below the minute after which a write says that commits wait.
+/// below [`UNPUBLISHED`].
 pub const TOGETHER: Duration = Duration::from_secs(30);
+/// A write and the table of the tasks say what is unpublished once the oldest of it has waited this long.
+pub const UNPUBLISHED: Duration = Duration::from_secs(60);
 /// The upkeep runs once in this many pushes: until then a log opens the few commits that the commit-graph lacks.
 pub const UPKEEP_EACH: u64 = 20;
 /// A failed push is tried again this long after it, or at the next write, whichever comes first.

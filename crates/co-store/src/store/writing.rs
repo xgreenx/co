@@ -21,7 +21,7 @@ use super::{
     BRANCH, CURRENT, HEADS, HELD, LiveStore, MESSAGES, ROTATE_AT, ReadStore, Remake, SEEN, StoreError, TRIES, Write,
     Writers, write,
 };
-use crate::publish::{Held, Spawn};
+use crate::publish::{Held, Spawn, UNPUBLISHED};
 use crate::task::TaskFile;
 
 /// How co changes a file only it writes.
@@ -44,8 +44,6 @@ const OWNED: [(&str, Kept); 8] = [
     ("*/threads/*", Kept::Appended),
     ("*/meetings.md", Kept::Rewritten),
 ];
-/// A write says what is unpublished once the oldest of it has waited this long.
-const UNPUBLISHED: Duration = Duration::from_secs(60);
 
 /// The store open to write; every write goes through [`Store::write`], and every read through the [`ReadStore`] it is.
 pub struct Store {
