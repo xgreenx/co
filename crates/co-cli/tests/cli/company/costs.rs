@@ -285,7 +285,7 @@ fn a_verdict_asks_github_once_for_each_thing() {
     for key in ["architect", "peer"] {
         let ((), Cost { calls, .. }) = Cost::of(&desk.github, || drop(desk.judge(key, &["approve"])));
         let once = Called { calls: 1, items: 1 };
-        let each = ["bases", "changed_files", "pull_request"].map(|read| (read, once));
+        let each = ["changed_files", "pull_request", "tips"].map(|read| (read, once));
         assert_eq!(calls, BTreeMap::from(each), "{key}");
     }
 }

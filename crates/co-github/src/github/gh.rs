@@ -23,15 +23,15 @@ use crate::github::commit::{Commit, MAIN};
 use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FilesAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
-    NEWEST, NewestRaw, OPEN, OpenRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
+    ActivityRaw, ChecksRaw, FilesAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw, NEWEST,
+    NewestRaw, OPEN, OpenRaw, PathsRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw, TipsRaw,
 };
 use crate::github::listed::ViewedPr;
 use crate::github::pause::Pauses;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull,
-    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull, Opened,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, Tips, WrittenBy,
 };
 use crate::github::reader::{AppLogin, ReadTokens};
 use crate::github::record::HeadRecord;
@@ -298,8 +298,13 @@ impl GitHub for Gh {
         self.api.each::<StateRaw, _>(prs)
     }
 
-    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
-        self.api.each::<BaseRaw, _>(prs)
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<ByPr<Tips>> {
+        let read = self.api.each::<TipsRaw, Option<Tips>>(prs)?.into_iter();
+        Ok(read.filter_map(|(pr, tips)| Some((pr, tips?))).collect())
+    }
+
+    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>> {
+        self.api.each::<PathsRaw, _>(prs)
     }
 
     fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
