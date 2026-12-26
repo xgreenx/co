@@ -266,6 +266,9 @@ fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
     Ok(())
 }
 
+/// A way the store's repository moves.
+type Move = fn(&Store) -> Result<String, StoreError>;
+
 /// What is committed reads the same wherever the store's commits lie. Break: read the checkout's branch alone, and no
 /// decision finds a task once the store has a repository of its own.
 #[test]
@@ -273,8 +276,7 @@ fn what_is_committed_reads_the_same_from_a_repository_of_the_stores_own() -> Out
     let branch = Branch::open()?;
     let task = branch.create("planned")?;
     branch.plan(&task, "| row | free |\n", "plan.md")?;
-    let moves: [fn(&Store) -> Result<String, StoreError>; 2] =
-        [Store::own_repository, Store::shared_repository];
+    let moves: [Move; 2] = [Store::own_repository, Store::shared_repository];
     for (n, each) in moves.into_iter().enumerate() {
         each(&branch.store)?;
         assert_eq!(branch.store.snapshot()?.load(&task)?.title, "planned");
