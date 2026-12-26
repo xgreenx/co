@@ -4,6 +4,8 @@
 
 mod away;
 mod lanes;
+mod machine;
+mod there;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
@@ -19,13 +21,13 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::company::Settings;
-use co_core::{At, Clock as _, Refusal, SystemClock};
-use co_fixtures::Program as _;
+use co_core::{At, Build, Clock as _, Refusal, SystemClock};
 use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
+use co_fixtures::{AnySystem, Program as _};
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, Starts, State, Stop,
-    Turn, What,
+    End, Entry, Files, Follow, GRACE, Lane, Lanes, Out, Over, Place, Places, Runs, RunsError, Sends, Standing, Starts,
+    State, Stop, Turn, What,
 };
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
@@ -41,6 +43,8 @@ const ENTRY: &str = "CO_RUN_TEST_ENTRY";
 const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
 /// The script that has another machine run the command.
 const AWAY: &str = "CO_RUN_TEST_AWAY";
+/// The folder of a bench whose `call` reaches another machine.
+const THERE: &str = "CO_RUN_TEST_THERE";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
@@ -110,7 +114,26 @@ fn a_run() {
             std::process::exit(0);
         }
         let script = if turn.lane() == Lane::Away { AWAY } else { SCRIPT };
-        let starts = std::env::var_os(script).map_or(Starts::Folder, |script| Starts::Script(script.into()));
+        let there = std::env::var(THERE).ok().filter(|_| turn.lane() == Lane::Away);
+        let github = there.as_ref().map(|there| format!("file://{there}/github"));
+        let starts = match (&there, &github) {
+            (Some(there), Some(github)) => {
+                let lanes = Lanes::of(&Build::at(there)).expect("the settings");
+                Starts::There(Box::new(Sends {
+                    leaves: lanes.leaving().expect("what may leave").clone(),
+                    github,
+                    search: &away::Finds,
+                    runner: Box::new(AnySystem),
+                    machine: Ok(co_run::Machine {
+                        call: vec![format!("{there}/call")],
+                        opens: Duration::from_secs(20),
+                        silent: Duration::from_secs(20),
+                        kept: 2_000_000,
+                    }),
+                }))
+            }
+            _ => std::env::var_os(script).map_or(Starts::Folder, |script| Starts::Script(script.into())),
+        };
         let Some(back) = turn.run(starts, &SystemClock).expect("an end") else {
             break;
         };

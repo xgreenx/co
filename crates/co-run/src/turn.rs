@@ -18,6 +18,7 @@ use rustix::process::{Signal, getpgrp, kill_process_group};
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
+use crate::away::{Sends, Stays};
 use crate::copies::Copies;
 use crate::entry::{End, Entry, Out};
 use crate::lanes::{Lane, Places};
@@ -118,14 +119,15 @@ pub enum TurnError {
 impl Refuses for TurnError {}
 
 /// Where a run's command starts.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Starts {
+pub enum Starts<'a> {
     /// In the folder of the clone it was asked in, while the files there are those of the run.
     Folder,
     /// Where this script of its repository has it start.
     Script(PathBuf),
     /// Over a copy of the files.
     Copy(Box<Copies>),
+    /// On another machine.
+    There(Box<Sends<'a>>),
 }
 
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
@@ -235,7 +237,7 @@ impl Turn {
     /// Runs the command, where `starts` says, and records how it ended. Gives
     /// back a run that the other machine did not take, with its number: it waits in its lane here next, or for that
     /// machine where it goes nowhere else.
-    pub fn run(mut self, starts: Starts, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
+    pub fn run(mut self, starts: Starts<'_>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
         // Looked up before the script asks: what ends there meanwhile is news already.
         let tried = match away && self.entry.what.server.is_some() {
@@ -244,6 +246,8 @@ impl Turn {
         };
         let end = if self.entry.what.command.is_empty() {
             self.hold()
+        } else if let Starts::There(sends) = &starts {
+            self.there(sends)
         } else if away && !matches!(starts, Starts::Script(_)) {
             End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
@@ -381,7 +385,31 @@ impl Turn {
         }
     }
 
-    fn command(&mut self, starts: Starts) -> End {
+    /// Runs the command on another machine. The call is of this process's group: whoever ends the run ends it too.
+    fn there(&self, sends: &Sends<'_>) -> End {
+        let (what, began) = (&self.entry.what, Instant::now());
+        let mut log = io::stdout();
+        let why = match sends.run(what, self.entry.added, &self.runs.waits(self.entry.id), &mut log) {
+            Ok(0) => return End::Passed,
+            Ok(code) => return End::Failed(Some(code)),
+            Err(why) => why,
+        };
+        let ends = match what.server {
+            Some(_) => "not run",
+            None => "here",
+        };
+        if let Err(error) = writeln!(log, "away: {ends}, since {why} ({} s)", began.elapsed().as_secs()) {
+            tracing::warn!(%error, "co run: a line of the log is not written");
+        }
+        match why {
+            Stays::Shut(_) => End::Refused,
+            Stays::Here(_) | Stays::Amiss(_) => {
+                End::Unstarted("the other machine does not take it, and its output says why".to_owned())
+            }
+        }
+    }
+
+    fn command(&mut self, starts: Starts<'_>) -> End {
         let what = &self.entry.what;
         let scripted = matches!(starts, Starts::Script(_));
         let away = what.lane == Lane::Away;

@@ -24,7 +24,7 @@ mod silent;
 mod tree;
 mod turn;
 
-pub use away::{Away, GITHUB, Goes, Job, Leaves, Search, Stays};
+pub use away::{Away, GITHUB, Goes, Job, Leaves, Machine, Parcel, Search, Sends, Stays};
 pub use copies::{Copies, CopyError};
 pub use entry::{End, Entry, Out, Shut, State, What};
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests, Places, ProgramRun};
