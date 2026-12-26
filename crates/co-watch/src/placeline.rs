@@ -753,6 +753,11 @@ impl PlaceLine {
                     one.own.get_or_insert_with(|| draft.pr.clone());
                     one.files = change.files.to_vec();
                     one.alone = change.alone();
+                    if let Some(together) = &mut one.together {
+                        let took = |branch: &&String| change.took_in(branch);
+                        together.took =
+                            together.heard.iter().filter(took).cloned().collect();
+                    }
                 }
             }
             line.retain(|one| {

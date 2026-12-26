@@ -2,6 +2,8 @@
 //! and none of which waits for another. One of them opens the request, the others put their commits into it, and the place
 //! goes to that request. A change stays by itself only by a team lead's word.
 
+use std::collections::BTreeSet;
+
 use co_core::{
     PullRequestRef,
     Repo,
@@ -26,6 +28,19 @@ pub struct Together {
     pub into: String,
     /// What its author heard of it: the branches that go together, and the request's link.
     pub heard: Vec<String>,
+    /// The branches that its request took in, as that says.
+    #[serde(default)]
+    pub took: Vec<String>,
+}
+
+impl Together {
+    fn into(branch: &str) -> Together {
+        Together {
+            into: branch.to_owned(),
+            heard: Vec::new(),
+            took: Vec::new(),
+        }
+    }
 }
 
 /// Why a finished change goes in by itself.
@@ -111,21 +126,19 @@ impl Finished {
                 members.all(|member| member.fits(one, in_order))
             };
             let has_room = |opener: &&Finished| {
-                let heard = |together: &Together| together.heard.len();
-                let now = line.iter().filter(|other| {
+                let took = opener.together.iter().flat_map(|together| &together.took);
+                let comes = line.iter().filter(|other| {
                     other.repo == *repo
                         && other.follows()
                         && other.goes_into(&opener.tip.branch)
                 });
-                let took = opener.together.as_ref().map_or(0, heard).max(now.count());
-                opener.leads() && opener.may_group() && took + 1 < MOST
+                let others = took.chain(comes.map(|other| &other.tip.branch));
+                let others: BTreeSet<&String> = others.collect();
+                opener.leads() && opener.may_group() && others.len() + 1 < MOST
             };
             let group = line.iter().filter(has_room).find(|opener| fits_all(opener));
             if let Some(into) = group.map(|opener| opener.tip.branch.clone()) {
-                line[at].together = Some(Together {
-                    into,
-                    heard: Vec::new(),
-                });
+                line[at].together = Some(Together::into(&into));
                 continue;
             }
             let free = |other: &(usize, &Finished)| {
@@ -146,10 +159,7 @@ impl Finished {
                 .unwrap_or(first);
             let into = line[opens].tip.branch.clone();
             for place in [at, with] {
-                line[place].together = Some(Together {
-                    into: into.clone(),
-                    heard: Vec::new(),
-                });
+                line[place].together = Some(Together::into(&into));
             }
             // The request stands where the first of them stood.
             line[first..=opens].rotate_right(1);
@@ -194,22 +204,30 @@ impl Finished {
                 });
             }
         }
-        let followed: Vec<String> = line
+        let followers: Vec<(String, String)> = line
             .iter()
             .filter(|one| one.repo == *repo && one.follows())
-            .filter_map(|one| Some(one.together.as_ref()?.into.clone()))
+            .filter_map(|one| {
+                Some((one.together.as_ref()?.into.clone(), one.tip.branch.clone()))
+            })
             .collect();
         for one in line
             .iter_mut()
             .filter(|one| one.repo == *repo && one.leads())
         {
+            let Some(together) = one.together.as_mut() else {
+                continue;
+            };
+            let comes = |branch: &String| {
+                followers.contains(&(one.tip.branch.clone(), branch.clone()))
+            };
+            // Whoever comes back hears of it again.
+            together
+                .heard
+                .retain(|branch| comes(branch) || together.took.contains(branch));
+            let followed = followers.iter().any(|(into, _)| *into == one.tip.branch);
             // One that took others in keeps its place through the pushes that follow.
-            let took = one.apart.is_none()
-                && one
-                    .together
-                    .as_ref()
-                    .is_some_and(|together| !together.heard.is_empty());
-            if !took && !followed.contains(&one.tip.branch) {
+            if one.apart.is_some() || !followed && together.took.is_empty() {
                 one.together = None;
             }
         }

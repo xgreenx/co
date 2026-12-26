@@ -947,6 +947,60 @@ fn a_change_goes_in_by_itself_by_a_team_lead_s_word_alone() {
     assert_eq!(crowding.groups(), [into("oven", None), into("sign", None)]);
 }
 
+/// Breaks: take a fourth change into a request that took two in; or have it lose its place at the push that brought them.
+#[test]
+fn a_request_that_took_two_in_takes_no_more() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["d.rs"]),
+        changes("peer", "sign", &["e.rs"]),
+    ]);
+    crowding.told();
+    let joined = OpenPull {
+        draft: true,
+        branch: "oven".to_owned(),
+        body: "**Joined**\n\n- The door, from the branch `door`\n- The sign, from the branch `sign`\n"
+            .to_owned(),
+        commits: vec!["a".repeat(40).parse().expect("a commit")],
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), joined]);
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("peer", "roof", &["f.rs"]));
+    crowding.told();
+    assert_eq!(
+        crowding.groups(),
+        [into("oven", Some("oven")), into("roof", None)]
+    );
+}
+
+/// Break: hold what mends the red main branch back for the request that it was to go into.
+#[test]
+fn a_grouped_change_that_mends_the_red_main_branch_goes_by_itself() {
+    let mut crowding = Crowding::full(vec![
+        changes("peer", "oven", &["c.rs"]),
+        changes("developer", "door", &["d.rs"]),
+    ]);
+    crowding.told();
+    let run = "https://github.com/ada/company/actions/runs/7";
+    let mends = format!("Mends: {run}");
+    let asks = |crowding: &Crowding| {
+        let judge = &crowding.judge;
+        let why = judge.refused_at(None, &["d.rs"], &mends, tip("door", "a"));
+        why.expect("no place")
+    };
+    let grouped = asks(&crowding);
+    assert!(grouped.contains("one request with `oven`"), "{grouped}");
+    crowding.reddens(run);
+    let why = asks(&crowding);
+    assert!(why.contains("makes room"), "{why}");
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("door", None), into("oven", None)]);
+}
+
 /// Break: send the request that others put their commits into to the end of the line.
 #[test]
 fn a_request_keeps_its_place_in_line_while_others_go_into_it() {

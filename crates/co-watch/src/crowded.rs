@@ -509,8 +509,22 @@ impl<G: GitHub> Crowd<G> {
         let open = self.pulls.at(&ask.repo, now)?;
         self.let_go(&ask.repo, &open)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
+        let change = own.map_or(
+            Change {
+                own: None,
+                files: &ask.files,
+                text: &ask.text,
+            },
+            OpenPull::change,
+        );
         if let Some(tip) = &ask.tip {
-            if let Some(opener) = self.line.taken_in_by(&ask.repo, &tip.branch) {
+            let mends = || {
+                let named = change.mends()?;
+                self.stopped_by(&ask.repo, named)
+            };
+            if let Some(opener) = self.line.taken_in_by(&ask.repo, &tip.branch)
+                && mends().is_none()
+            {
                 let how = match &opener.own {
                     Some(own) => {
                         format!("run `co pr join {own}` from the folder of your branch")
@@ -540,14 +554,6 @@ impl<G: GitHub> Crowd<G> {
             true => BTreeMap::new(),
             false => self.tested(&open, now),
         };
-        let change = own.map_or(
-            Change {
-                own: None,
-                files: &ask.files,
-                text: &ask.text,
-            },
-            OpenPull::change,
-        );
         let refused = self.staff.read(|index, roster| {
             let look =
                 Look::of((index, roster), &self.board, &open, now).with_tested(tested);
