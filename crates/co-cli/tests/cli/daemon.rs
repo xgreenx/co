@@ -222,6 +222,8 @@ use crate::{
     ran::short_home,
 };
 
+mod started;
+
 /// The test that runs as a daemon child or a sender child, by the variable set below.
 const RESTART: &str = "daemon::a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
 /// The test whose children ask a question and take its delivery, each through the daemon then running.

@@ -6,6 +6,7 @@ use co_core::{
     Proc,
     Refusal,
     SessionRecords,
+    StartedPrograms,
 };
 use co_store::{
     roster::{
@@ -38,7 +39,7 @@ impl Company<'_> {
             Some(_) => Session::from_env(self.env, None),
             None => {
                 let user = Company::user_home()?;
-                Session::of_process(&user)
+                Session::of_process(&user, self.started()?)
             }
         }?;
         Ok(self.session.get_or_init(|| session))
@@ -68,6 +69,11 @@ impl Company<'_> {
         })
     }
 
+    /// The programs started as members, as the store's daemon records them.
+    fn started(&self) -> Result<StartedPrograms, Refusal> {
+        Ok(StartedPrograms::of(&self.state_dir()?))
+    }
+
     /// Claude Code's records of its running sessions, under [`Company::user_home`].
     pub(crate) fn user_records() -> Result<SessionRecords, Refusal> {
         Ok(SessionRecords(Company::user_home()?.claude_sessions()))
@@ -94,7 +100,7 @@ impl Company<'_> {
     /// Whether the manager or a team lead types the command, or somebody in a terminal outside every session. Beside a
     /// `CO_STORE` folder a Claude Code session is neither.
     pub(crate) fn is_lead_or_terminal(&self) -> Result<bool, Refusal> {
-        let session = match Session::of_process(&Company::user_home()?) {
+        let session = match Session::of_process(&Company::user_home()?, self.started()?) {
             Ok(_) if self.copy_folder().is_some() => return Ok(false),
             Ok(session) => session,
             Err(SessionError::NoClaude) => match Session::from_env(self.env, None) {

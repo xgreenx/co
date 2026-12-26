@@ -215,9 +215,9 @@ impl<'m> Card<'m> {
         }
     }
 
-    /// How a Claude member takes a free row of its role, before it idles; one in another harness takes none.
+    /// How the member takes a free row of its role, before it idles; one that runs another vendor's program takes none.
     fn take(&self, co: &str) -> String {
-        if self.member.harness != CLAUDE {
+        if self.member.is_launched() {
             return "With nothing in your inbox, ".to_owned();
         }
         self.part(Part::TAKE, &[("co", co)])

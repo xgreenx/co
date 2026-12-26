@@ -296,6 +296,11 @@ Each file of the settings, those it leaves out too, is explained in its example,
    ```sh
    bin/co staff hire <its session id> reviewer --name rev-1
    ```
+   **Any other program** can be a member too, without a hire: `co start` runs it in your terminal, and what it runs of `co`, it runs as that member. It reads its messages itself, with `bin/co msg wait` and `bin/co msg inbox`. Type it in a terminal of your own: a member starts no other member.
+   ```sh
+   bin/co start reviewer --name rev-2 -- /bin/zsh
+   ```
+   The daemon knows it by its process. Without `[lock]` in `shell.toml` that holds among members you trust: a program that leaves its session behind looks like one that you started.
 9. **The first merge:** a small change, from its branch to `main`. `gh` has to be signed in. In `approvals.toml`, the repository's `merger` has to be `company`; where it is `owner`, you press the button yourself. The members call `co` by its full path, since they work in clones of the repository.
    1. **The developer** clones the repository to `<work>/dev-1/<repository>`, `<work>` being the `clones` of `approvals.toml`. It commits the change on a branch, pushes it, opens the pull request and marks it ready with `gh pr ready`, since nobody reviews a draft. Then, in that clone and on that branch, it links the request to the task and says that it read its own change. The head is the request's last commit, all 40 characters of it:
       ```sh

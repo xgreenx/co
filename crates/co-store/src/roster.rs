@@ -96,6 +96,8 @@ pub const FOLDER: &str = "staff";
 pub const VERSION: u32 = 1;
 /// The harness of a member in Claude Code; a member in any other runs under `co harness run`.
 pub const CLAUDE: &str = "claude";
+/// The harness of a member whose program `co start` put in a terminal.
+pub const STARTED: &str = "started";
 /// One change to the roster: a line of its log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -345,6 +347,13 @@ pub struct Member {
     pub persona: String,
     /// The harness it runs in.
     pub harness: String,
+}
+
+impl Member {
+    /// Whether it runs another vendor's program under a launcher of co.
+    pub fn is_launched(&self) -> bool {
+        ![CLAUDE, STARTED].contains(&self.harness.as_str())
+    }
 }
 
 /// The owner's stop of all work, or of all but some rows: when it was recorded, the prompt that says it with its words,

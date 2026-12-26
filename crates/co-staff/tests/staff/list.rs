@@ -22,6 +22,7 @@ use co_core::{
     SettingsStamp,
     StaffLimits,
     StaffList,
+    StartedPrograms,
     Wakes,
 };
 use co_fixtures::{
@@ -123,6 +124,7 @@ impl Staff {
             records: SessionRecords(suite.root().join("sessions")),
             wakes: Wakes(wakes),
             launchers: Launchers(suite.root().join("co-harness")),
+            started: StartedPrograms::of(suite.root()),
             settings: settings(StaffLimits {
                 limits: vec![Limit {
                     member: member_name("dev-1"),

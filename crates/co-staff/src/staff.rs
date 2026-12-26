@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use co_core::{
     Attendance,
+    IdError,
     Limit,
     Presence,
     Refuses,
@@ -12,6 +13,7 @@ use co_core::{
     StaffList,
     StaffRoute,
     StaffRow,
+    StartedPrograms,
     Wakes,
     daemon::Serves,
 };
@@ -21,10 +23,10 @@ use co_messages::{
 };
 use co_store::{
     roster::{
-        CLAUDE,
         Member,
         Rest,
         RosterError,
+        STARTED,
     },
     settings::Settings,
     store::ReadStore,
@@ -58,8 +60,10 @@ pub struct Standings {
     pub records: SessionRecords,
     /// The watcher's wake results.
     pub wakes: Wakes,
-    /// The launchers of the members in another harness.
+    /// The launchers of the members that run another vendor's program.
     pub launchers: Launchers,
+    /// The programs of the members that somebody started in a terminal.
+    pub started: StartedPrograms,
     /// What the members never take.
     pub settings: Settings,
     /// Which settings their sessions run with.
@@ -67,6 +71,24 @@ pub struct Standings {
 }
 
 impl Standings {
+    /// Up while the program that `co start` recorded for `name` runs.
+    fn started(&self, name: &str) -> Presence {
+        let running = name.parse().map_err(|error: IdError| error.to_string());
+        let running = running.and_then(|name| {
+            self.started
+                .running(&name)
+                .map_err(|error| error.to_string())
+        });
+        match running {
+            Ok(Some(_)) => Presence::Idle,
+            Ok(None) => Presence::Down,
+            Err(error) => {
+                tracing::warn!(name, %error, "co_staff::staff::Standings::started: the member's program is not known");
+                Presence::Down
+            }
+        }
+    }
+
     /// The list now: by role, then name.
     pub fn list(&self) -> Result<StaffList, StandingsError> {
         let roster = self.store.roster()?;
@@ -91,7 +113,9 @@ impl Standings {
                 let untimed = |state| Attendance { state, since: None };
                 let Attendance { state, since } = if off {
                     untimed(Presence::Off)
-                } else if member.harness != CLAUDE {
+                } else if member.harness == STARTED {
+                    untimed(self.started(&member.name))
+                } else if member.is_launched() {
                     untimed(self.launchers.state(&member.name))
                 } else {
                     sessions.attendance(&member.session, |r| r.alive(), woke.is_some())
