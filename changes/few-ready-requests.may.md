@@ -1,0 +1,7 @@
+- **A repository has at most five open requests that are ready:** the next `gh pr ready`, or `gh pr create` without
+  `--draft`, is refused with the name of the open request that lies nearest, its author and the files both change. Drafts
+  and requests of forks do not count. `most_ready` of the repository's `[[main]]` row in `runs.toml` sets another number.
+- **`co pr join <link>` puts the commits of your branch onto the branch of another request,** each with its author. The
+  request's text lists the piece, its author is told, and your own request is closed with a link. A conflict pushes nothing
+  and names the files.
+- **One that has to stand alone says why** in a line of its text: `Alone: <why>`.
