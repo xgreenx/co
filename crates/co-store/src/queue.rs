@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::roster::{Roster, RosterError, Seating};
+use crate::roster::{RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
 use crate::task::{Carries, Seated, Task, Tasks};
 
@@ -63,7 +63,7 @@ impl Queue {
         carry: &mut C,
         skips: &dyn Fn(&PullRequestRef) -> bool,
     ) -> Result<Queue, QueueError> {
-        let standing = Roster::of(store)?.seating(limits);
+        let standing = store.roster()?.seating(limits);
         Queue::of(store, &standing, carry, skips)
     }
 

@@ -405,6 +405,13 @@ pub struct RowMoved {
     pub word: Option<WordId>,
 }
 
+/// The task got another title.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Titled {
+    /// The title.
+    pub title: String,
+}
+
 /// The owner cancelled a row of the task's plan, or took that back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowCancelled {
@@ -516,13 +523,6 @@ pub struct StepTaken {
     /// Why; its prefix says who took it when co did.
     #[serde(default)]
     pub note: String,
-}
-
-impl StepTaken {
-    /// The note of a step co takes because the task's events already decided it.
-    pub const AUTO: &str = "auto:";
-    /// The closing note of a task whose work merged before its steps caught up.
-    pub const FINISHED: &str = "finished:";
 }
 
 /// What a member that works on a task tells the owner, in the task's talk on the page.
@@ -1189,6 +1189,7 @@ bodies! {
     Unplaced => "unplaced",
     RowMoved => "row-moved",
     RowCancelled => "row-cancelled",
+    Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",

@@ -17,7 +17,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, STORE_REST, Tell};
 
 /// The table in the build folder.
 const FILE: &str = "budget.toml";
@@ -285,6 +285,7 @@ impl<S: Spending> Pace<S> {
 }
 
 impl<S: Spending> Duty for Pace<S> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "weekly-pace";
 
     type Told = PaceTold;

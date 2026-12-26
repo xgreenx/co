@@ -572,6 +572,11 @@ impl Mailroom {
         lasts.map(|(_, line)| line).filter(move |line| stands(line.id))
     }
 
+    /// Whether `line` is its sender's last one on its pull request, and unanswered.
+    pub fn line_stands(&self, line: &MergeLine) -> bool {
+        self.last_merge_lines(&line.pr).any(|last| last.id == line.id)
+    }
+
     /// The last merge line of each member naming each pull request, but for an answered one.
     pub fn last_lines(&self) -> impl Iterator<Item = &MergeLine> {
         self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))

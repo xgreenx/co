@@ -8,7 +8,7 @@ use co_core::{ConfigError, Refusal};
 use co_ledger::gripes::Minutes;
 use co_ledger::times::Times;
 use co_run::{Entry, Runs, RunsError};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::RosterError;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Beside, Clock, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Points};
@@ -90,7 +90,7 @@ impl RowTimes {
         week: &Range<Timestamp>,
     ) -> Result<RowTimes, CountError> {
         let mut rows: BTreeMap<Option<Points>, Vec<Took>> = BTreeMap::new();
-        let roster = Roster::of(store)?;
+        let roster = store.roster()?;
         let tasks = store.tasks()?.tasks;
         let ended = tasks.iter().map(|task| (task, task.ended_in(week)));
         let ended: Vec<_> = ended.filter(|(_, ended)| !ended.is_empty()).collect();

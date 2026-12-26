@@ -19,7 +19,7 @@ use co_core::{Clock, Home, MANAGER, TEAM_LEAD};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::RosterError;
 use co_store::store::ReadStore;
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
@@ -389,7 +389,7 @@ impl Duties {
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {
         let now = self.clock.now();
-        if Roster::of(&*self.store)?.full_hold().is_some() {
+        if self.store.roster()?.full_hold().is_some() {
             return Ok(Passed::Held);
         }
         let mut record = self.records.open::<D>().map_err(TurnError::Record)?;

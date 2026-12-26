@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD};
@@ -520,6 +521,28 @@ fn the_roster_of_a_store_is_its_staff_log() {
         roster.member("dev-9").map(|m| m.persona.as_str()),
         Some("You test first.")
     );
+}
+
+/// Breaks: keep the roster past a change of its file, and a hire is not seen; read it at each ask, and the second is
+/// another one.
+#[test]
+fn a_store_reads_its_roster_again_only_once_the_staff_log_changed() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    let hire = |name: &str| {
+        let line = hired(name, "developer", CLAUDE).line().expect("a line");
+        store
+            .log(FOLDER, "hire", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("the hire");
+    };
+    let names = |roster: &Roster| roster.members().iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    assert!(store.roster().expect("an empty roster").members().is_empty());
+    hire("dev-9");
+    let first = store.roster().expect("a roster");
+    assert_eq!(names(&first), ["dev-9"]);
+    assert!(Arc::ptr_eq(&first, &store.roster().expect("the same roster")));
+    hire("dev-8");
+    assert_eq!(names(&store.roster().expect("a roster")).len(), 2);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_messages::answer::Identify;
 use co_messages::messages::room::Room;
 use co_review::fresh::{Due, FreshAsk, FreshRoute};
-use co_store::roster::{Began, Change, Roster};
+use co_store::roster::{Began, Change};
 use co_store::store::Store;
 use serde_json::value::RawValue;
 
@@ -35,7 +35,7 @@ impl Freshness {
         let session = self.identify.asking(caller)?.member;
         let session = session.as_str();
         let company = self.looks.company();
-        let roster = Roster::of(&**self.store.reading())?;
+        let roster = self.store.reading().roster()?;
         let served = &company.config.routing.fresh_start;
         let Some(member) = roster.by_session(session).filter(|member| served.serves(&member.name)) else {
             return Ok(None);
