@@ -942,7 +942,7 @@ fn what_git_told_of_two_commits_is_told_again_without_it() {
 #[test]
 fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew() {
     let shelf = Shelf::open();
-    let [before, _, after] = shelf.two_changes();
+    let [before, between, after] = shelf.two_changes();
     let copies = shelf.copies();
     let name = repo(REPO);
     let read = || {
@@ -958,6 +958,9 @@ fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew()
     let (first, held) = read().expect("git tells it");
     assert!(held);
     fs::remove_dir_all(shelf.copy()).expect("it stood");
+    // Another question makes the copy anew, and brings its own two commits alone.
+    let other = copies.compare(&name, (&before, &between));
+    other.expect("git tells it");
     assert_eq!(read().expect("it is fetched again"), (first.clone(), true));
     let objects = shelf.copy().join("objects");
     fs::rename(&objects, shelf.copy().join("away")).expect("they stood");
