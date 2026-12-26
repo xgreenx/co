@@ -1,3 +1,10 @@
+# How long a row may take, by its points: `[points]` with a line for each number, as `5 = "1h30m"`.
+# `co take` tells it, rows taken together add up, and it names each row whose points have no time.
+# A weekly run counts by points how long the rows took, and a member hears once at half of a row's time with no request
+# open, and once at its end, with the question what holds it up.
+# An ask has the time of one point, from its first read or the end of its park, and one question at the end of it.
+# Without the file no time is told and nobody is asked.
+
 # How long a row of a plan may take, by its points: `co take` tells its taker. Rows taken together add up.
 [points]
 0 = "30m"

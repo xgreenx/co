@@ -1,3 +1,7 @@
+# Who reads a request again after a push: with `enforce_reviews = false` only those whose approve names a changed file,
+# but everybody for a new file and for those in `all_read`.
+# Without the file every reviewer does.
+
 # Who reads a request again after a push that changes it.
 
 # Whether every reviewer does. With `false`, the approve of one stands whose approve names none of the files that changed.

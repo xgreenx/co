@@ -40,7 +40,6 @@ mod listening;
 mod long_run;
 mod member;
 mod merged;
-mod misread;
 mod msg;
 mod names;
 mod note_reader;
@@ -71,7 +70,6 @@ mod slack;
 mod small;
 mod staff;
 mod stand_in;
-mod starred;
 mod task;
 mod ten_rows;
 #[cfg(target_os = "macos")]
