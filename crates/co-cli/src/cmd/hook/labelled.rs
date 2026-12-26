@@ -9,7 +9,7 @@ use co_store::Plan;
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 
-use crate::cmd::hook::misread::Simple;
+use crate::cmd::hook::simple::Simple;
 
 /// The words that may stand before a command's program.
 const BEFORE: [&str; 16] = [
@@ -79,7 +79,7 @@ impl<'l> Unlabelled<'l> {
 
 impl Simple {
     /// Each word it gives `named`, with where the word ends in the line; none when it runs another program.
-    pub(crate) fn given_to(&self, named: &str) -> Option<impl Iterator<Item = (&String, &usize)>> {
+    fn given_to(&self, named: &str) -> Option<impl Iterator<Item = (&String, &usize)>> {
         let assigns = |word: &str| {
             let name = word.split_once('=').map_or("", |(name, _)| name);
             !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')

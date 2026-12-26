@@ -328,7 +328,7 @@ pub enum Setting {
     Runs,
     /// What a change touches, by its lines.
     Scopes,
-    /// The members whose Bash lines are put right where zsh would misread them.
+    /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
     Shell,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
     Slack,

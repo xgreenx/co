@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Acts, Blocker, Config, Doer, Refusal, Sha};
+use co_core::{Acts, Blocker, Config, Doer, PullRequestRef, Refusal, Sha};
 use co_github::{ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
@@ -13,6 +13,7 @@ use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::{Busy, Looks, Pressing, Waiting};
+use co_messages::msg::requests::{Asked, KeptRequests, Stood};
 use co_messages::send::Secrets;
 use co_messages::word::Words;
 use co_page::waits::{OnOwner, OwnerWaits};
@@ -41,6 +42,26 @@ impl Looks for Ready {
 
     fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
         Ok(None)
+    }
+}
+
+impl KeptRequests for Ready {
+    fn stood(&self, _: &PullRequestRef) -> Option<Stood> {
+        let told = NOW.parse().ok()?;
+        Some(Stood {
+            since: told,
+            read: told,
+        })
+    }
+
+    fn look(&self, act: &Act) -> Result<Option<Look>, Refusal> {
+        Looks::look(self, act).map(Some)
+    }
+
+    fn ask(&self, _: &PullRequestRef) {}
+
+    fn moves(&self) -> u64 {
+        0
     }
 }
 
@@ -78,6 +99,8 @@ impl Company {
             clock: Arc::new(Hand::at(NOW)?),
             acts: Arc::new(Acts::read(Path::new("no such file"), false)?),
             looks: Arc::new(Ready),
+            requests: Arc::new(Ready),
+            asked: Asked::default(),
             acting: Arc::new(Ready),
             secrets: Arc::new(Ready),
             busy: Busy::default(),
