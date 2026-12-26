@@ -2,11 +2,14 @@
 
 use co_research::{
     Broken,
+    Drawn,
+    Ended,
     NoRound,
     Part,
     Past,
     Plan,
     ResearchError,
+    Run,
 };
 
 use crate::plan::{
@@ -43,12 +46,17 @@ fn past(asked: &[(&str, &str)]) -> Past {
 }
 
 fn part(arms: &[&str], cases: &[&str]) -> Part {
-    let [arms, cases] = [arms, cases].map(|names| names.iter().map(|one| name(one)).collect());
+    let [arms, cases] =
+        [arms, cases].map(|names| names.iter().map(|one| name(one)).collect());
     Part { arms, cases }
 }
 
 /// The arms and cases that a round of `part` asks.
-fn asked(plan: &Plan, part: &Part, past: &Past) -> Result<Vec<(String, String)>, NoRound> {
+fn asked(
+    plan: &Plan,
+    part: &Part,
+    past: &Past,
+) -> Result<Vec<(String, String)>, NoRound> {
     let round = plan.round(part, past)?;
     let pairs = round.pairs().iter();
     Ok(pairs
@@ -82,7 +90,11 @@ fn a_part_that_leaves_out_what_nobody_asked_yet_needs_a_reason() {
     let (none, all) = (Past::default(), Part::default());
     assert_eq!(asked(&plan, &all, &none), Ok(pairs(&FIRST)));
     let new_way = part(&["new-way"], &[]);
-    let left = |names: &[&str]| Err(NoRound::LeftOut(names.iter().map(|one| name(one)).collect()));
+    let left = |names: &[&str]| {
+        Err(NoRound::LeftOut(
+            names.iter().map(|one| name(one)).collect(),
+        ))
+    };
     assert_eq!(asked(&plan, &new_way, &none), left(&["third-way"]));
     assert_eq!(
         asked(&plan, &part(&[], &[SEEN[0]]), &none),
@@ -94,7 +106,10 @@ fn a_part_that_leaves_out_what_nobody_asked_yet_needs_a_reason() {
         Ok(pairs(&[("new-way", SEEN[0]), ("new-way", SEEN[1])]))
     );
 
-    desk.edits("# beside = \"\"", "beside = \"it is written from the first answers\"");
+    desk.edits(
+        "# beside = \"\"",
+        "beside = \"it is written from the first answers\"",
+    );
     let plan = desk.plan().unwrap();
     let with_today = [FIRST[0], FIRST[1], FIRST[3], FIRST[4]];
     assert_eq!(asked(&plan, &new_way, &none), Ok(pairs(&with_today)));
@@ -137,10 +152,15 @@ fn a_case_that_is_kept_back_serves_one_round_with_todays_questions() {
 fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
     let desk = Desk::ready();
     desk.adds(MORE);
-    desk.edits("key.md\"\ncode = \"cases/better-known/code\"\ndecides", "goals.md\"\ncode = \"cases/better-known/code\"\ndecides");
+    desk.edits(
+        "key.md\"\ncode = \"cases/better-known/code\"\ndecides",
+        "goals.md\"\ncode = \"cases/better-known/code\"\ndecides",
+    );
     desk.edits("[bar]\nhits_percent = 50", "[bar]\nhits_percent = 40");
     let plan = desk.plan().unwrap();
-    let round = desk.research.begin(&plan, &Part::default(), &Past::default());
+    let round = desk
+        .research
+        .begin(&plan, &Part::default(), &Past::default());
     assert_eq!(round.unwrap().pairs().len(), 6);
     let broken = || match desk.plan() {
         Err(ResearchError::Broken(broken)) => Some(broken),
@@ -159,6 +179,37 @@ fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
         assert_eq!(broken(), None);
     }
     // Nobody was asked about the case that is kept back.
-    desk.edits("name = \"kept\"\ngoals = \"cases/better-known/goals.md\"", "name = \"kept\"\ngoals = \"cases/right-as-it-is/goals.md\"");
+    desk.edits(
+        "name = \"kept\"\ngoals = \"cases/better-known/goals.md\"",
+        "name = \"kept\"\ngoals = \"cases/right-as-it-is/goals.md\"",
+    );
     assert_eq!(broken(), None);
+}
+
+/// Break: count a run that gave no answer as asked, and nobody asks it again; or let a round that was broken off keep every
+/// later one from starting.
+#[test]
+fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
+    let desk = Desk::ready();
+    let plan = desk.plan().unwrap();
+    let run = |arm: &str, cents, ended| Run {
+        number: 1,
+        arm: name(arm),
+        case: name(SEEN[0]),
+        run: 1,
+        seconds: 90,
+        cents,
+        ended,
+    };
+    let first = desk.research.next_round().unwrap();
+    let runs = vec![
+        run("today", Some(120), Ended::Answered),
+        run("new-way", Some(80), Ended::Over),
+        run("new-way", None, Ended::Late),
+    ];
+    first.tell(&Drawn { runs }).unwrap();
+    desk.research.next_round().unwrap();
+    let past = Past::of(&desk.research, &plan).unwrap();
+    assert_eq!(past.asked, self::past(&[("today", SEEN[0])]).asked);
+    assert_eq!((past.steps, past.dollars), (2, 2.0));
 }

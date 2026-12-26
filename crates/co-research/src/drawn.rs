@@ -1,0 +1,162 @@
+//! What a round leaves behind: each answer under a number that says nothing of its arm, and one file that tells whose
+//! each was, for after the scores.
+
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
+
+use co_core::{
+    IfThere as _,
+    Refuses,
+    Replace as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use thiserror::Error;
+
+use crate::{
+    Name,
+    Research,
+    ResearchError,
+};
+
+/// Why a round did not run, or does not read.
+#[derive(Debug, Error)]
+pub enum RoundError {
+    /// A file or folder of the research did not read, or was not written.
+    #[error(transparent)]
+    Research(#[from] ResearchError),
+    /// A file of the round holds something else.
+    #[error("{}: {source}", file.display())]
+    Json {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: serde_json::Error,
+    },
+}
+
+impl Refuses for RoundError {}
+
+impl RoundError {
+    /// `file` holds something else.
+    fn json(file: &Path) -> impl FnOnce(serde_json::Error) -> RoundError {
+        let file = file.to_owned();
+        |source| RoundError::Json { file, source }
+    }
+}
+
+/// How the run of an agent ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ended {
+    /// It answered its last step.
+    Answered,
+    /// It gave no answer.
+    Failed(String),
+    /// Its time was over.
+    Late,
+    /// Its money was spent.
+    Over,
+}
+
+/// One agent's run on one case.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    /// Its number, drawn at random, which names the file of its answer.
+    pub number: usize,
+    /// The arm that asked it.
+    pub arm: Name,
+    /// The case it was asked about.
+    pub case: Name,
+    /// Which of the arm's runs on the case it was, from 1.
+    pub run: usize,
+    /// How long it took.
+    pub seconds: u64,
+    /// What its steps cost at list price; none where one was cut off before it told.
+    pub cents: Option<u32>,
+    /// How it ended.
+    pub ended: Ended,
+}
+
+/// Whose each answer of a round is. No judge sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Drawn {
+    /// Each run that ended, by its number.
+    pub runs: Vec<Run>,
+}
+
+/// The folder of one round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoundFolder(PathBuf);
+
+impl Research {
+    /// Makes the folder of its next round.
+    pub fn next_round(&self) -> Result<RoundFolder, ResearchError> {
+        let number = self.rounds()?.len() + 1;
+        let round = self.round(number);
+        let answers = round.0.join(RoundFolder::ANSWERS);
+        // Refused where another run made it since.
+        fs::create_dir(&round.0).map_err(ResearchError::unread(&round.0))?;
+        fs::create_dir(&answers).map_err(ResearchError::unread(&answers))?;
+        Ok(round)
+    }
+
+    /// The folder of each round it had, the first one first.
+    pub fn rounds(&self) -> Result<Vec<RoundFolder>, ResearchError> {
+        let mut rounds = Vec::new();
+        loop {
+            let round = self.round(rounds.len() + 1);
+            let there = fs::metadata(&round.0).if_there();
+            if there.map_err(ResearchError::unread(&round.0))?.is_none() {
+                return Ok(rounds);
+            }
+            rounds.push(round);
+        }
+    }
+
+    fn round(&self, number: usize) -> RoundFolder {
+        RoundFolder(self.folder().join(format!("round-{number}")))
+    }
+}
+
+impl RoundFolder {
+    const ANSWERS: &str = "answers";
+    const DRAWN: &str = "drawn.json";
+
+    /// The folder.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The file of the answer `number`.
+    pub fn answer(&self, number: usize) -> PathBuf {
+        self.0
+            .join(RoundFolder::ANSWERS)
+            .join(format!("{number}.md"))
+    }
+
+    /// Whose each answer is; none while the round runs, or where it was broken off.
+    pub fn drawn(&self) -> Result<Option<Drawn>, RoundError> {
+        let file = self.0.join(RoundFolder::DRAWN);
+        let text = fs::read(&file).if_there();
+        let text = text.map_err(ResearchError::unread(&file))?;
+        text.map(|text| serde_json::from_slice(&text).map_err(RoundError::json(&file)))
+            .transpose()
+    }
+
+    /// Writes whose each answer is, whole or not at all.
+    pub fn tell(&self, drawn: &Drawn) -> Result<(), RoundError> {
+        let file = self.0.join(RoundFolder::DRAWN);
+        let text = serde_json::to_vec_pretty(drawn).map_err(RoundError::json(&file))?;
+        file.replace_with(&text)
+            .map_err(ResearchError::unread(&file))?;
+        Ok(())
+    }
+}

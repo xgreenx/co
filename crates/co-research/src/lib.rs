@@ -15,6 +15,7 @@
 )]
 
 mod config;
+mod drawn;
 mod folder;
 mod lacks;
 mod plan;
@@ -22,6 +23,13 @@ mod round;
 mod seal;
 
 pub use config::ResearchToml;
+pub use drawn::{
+    Drawn,
+    Ended,
+    RoundError,
+    RoundFolder,
+    Run,
+};
 pub use folder::{
     Research,
     ResearchError,

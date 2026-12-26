@@ -206,7 +206,12 @@ fn a_round_costs_by_the_steps_of_its_answers_and_waits_above_either_limit() {
     assert_eq!([cheap.round, dear.round, last.round], [18.0, 36.0, 18.0]);
     assert_eq!(
         [first, cheap, dear, last].map(|price| price.over(&settings)),
-        [None, None, Some(Over::Round(25.0)), Some(Over::Research(75.0))]
+        [
+            None,
+            None,
+            Some(Over::Round(25.0)),
+            Some(Over::Research(75.0))
+        ]
     );
     let home = Home::at("/home/ada");
     assert!(settings.folder(&home).starts_with(Path::new("/home/ada")));

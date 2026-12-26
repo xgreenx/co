@@ -115,7 +115,10 @@ impl fmt::Display for Over {
         match self {
             Over::Round(limit) => write!(f, "above the ${limit:.2} of one round"),
             Over::Research(limit) => {
-                write!(f, "with the rounds before above the ${limit:.2} of one research")
+                write!(
+                    f,
+                    "with the rounds before above the ${limit:.2} of one research"
+                )
             }
         }
     }
