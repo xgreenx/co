@@ -1316,6 +1316,11 @@ fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
             false,
         ),
         ("http.get('\"', a );", &["http.get('\"', a);"], true),
+        (
+            "http.get('\\\"', \"a b\");",
+            &["http.get('\\\"', \"a  b\");"],
+            false,
+        ),
         ("http.get(a & &b);", &["http.get(a && b);"], false),
         ("http.get(a as u8);", &["http.get(asu8);"], false),
         // The braces of a lone expression mean nothing, and those of a statement do.
@@ -1332,6 +1337,11 @@ fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
         (
             "go(|a| http.get(a));",
             &["go(|a| {", "    http.get(a);", "});"],
+            false,
+        ),
+        (
+            "go(|a| b + http.get(a).c());",
+            &["go(|a| { b + http.get(a) }.c());"],
             false,
         ),
         (

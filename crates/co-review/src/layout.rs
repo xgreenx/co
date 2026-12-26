@@ -74,8 +74,8 @@ struct Code {
     quote: Option<Option<usize>>,
     /// Whether white space stood since the last character.
     gap: bool,
-    /// Whether the last character is a comma in place of an arm's braces: the arm may have its own too.
-    ended: bool,
+    /// Whose braces ended just now and were taken away.
+    ended: Option<Body>,
 }
 
 impl Code {
@@ -145,11 +145,15 @@ impl Code {
 
     /// Adds `next`, a character of the code.
     fn code(&mut self, next: char, left: &mut Peekable<Chars<'_>>) {
+        match self.ended.take() {
+            // It stands in place of the arm's braces already.
+            Some(Body::Arm) if next == ',' => return,
+            // What follows takes the whole block, and without the braces the end of its expression alone.
+            Some(Body::Closure) if !",;)]}".contains(next) => self.text.push('}'),
+            _ => {}
+        }
         let last = self.text.chars().next_back();
         let gap = mem::take(&mut self.gap);
-        if mem::take(&mut self.ended) && next == ',' {
-            return;
-        }
         let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '"' | '\'' | '#');
         match next {
             ')' | ']' | '}' => {
@@ -203,7 +207,10 @@ impl Code {
         self.text.push(next);
         match next {
             '"' => self.quote = Some(self.hashes()),
-            // A quote as a character opens no text.
+            // A quote as a character opens no text, and neither does one after a `\`.
+            '\'' if left.peek() == Some(&'\\') => {
+                self.text.extend(left.by_ref().take(2));
+            }
             '\'' if left.clone().take(2).eq(['"', '\'']) => {
                 self.text.extend(left.by_ref().take(2));
             }
@@ -224,8 +231,8 @@ impl Code {
         self.text.replace_range(open.at..=open.at, gap);
         if body == Body::Arm {
             self.text.push(',');
-            self.ended = true;
         }
+        self.ended = Some(body);
         true
     }
 
