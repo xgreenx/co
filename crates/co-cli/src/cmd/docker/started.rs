@@ -21,14 +21,14 @@ use crate::cmd::roles::CHECKOUT;
 const HELP: Duration = Duration::from_secs(10);
 
 /// Docker's words, on their way to it.
-pub(super) struct Started<'c, 'e> {
-    pub(super) words: DockerWords,
-    pub(super) company: &'c Company<'e>,
+pub(crate) struct Started<'c, 'e> {
+    pub(crate) words: DockerWords,
+    pub(crate) company: &'c Company<'e>,
 }
 
 impl Started<'_, '_> {
     /// Becomes docker, so its input, its output, its signals and its exit code are its own; returns only why it did not.
-    pub(super) fn go(self) -> Refusal {
+    pub(crate) fn go(self) -> Refusal {
         self.become_docker()
             .unwrap_or_else(|why| Refusal::new(format!("co docker: {why}")))
     }
@@ -47,7 +47,7 @@ impl Started<'_, '_> {
             .envs(env)
             .env_remove(CHECKOUT)
             .exec();
-        Ok(Refusal::new(error.to_string()))
+        Ok(Refusal::new(format!("docker does not start: {error}")))
     }
 
     /// The words that start a container, with whose it is.
@@ -59,7 +59,7 @@ impl Started<'_, '_> {
                 .run(&help)
                 .and_then(Done::checked)
                 .map_err(Refusal::of)?;
-            let folder = env::current_dir().map_err(|error| Refusal::new(error.to_string()))?;
+            let folder = env::current_dir().map_err(|error| Refusal::new(format!("the folder you are in: {error}")))?;
             let ground = Ground {
                 rules: &rules,
                 home: self.company.home()?.path(),
