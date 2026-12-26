@@ -21,7 +21,9 @@ mod hints;
 mod lacks;
 mod plan;
 mod round;
+mod score;
 mod seal;
+mod table;
 
 pub use config::ResearchToml;
 pub use drawn::{
@@ -61,7 +63,21 @@ pub use round::{
     Price,
     Round,
 };
+pub use score::{
+    AnswerMark,
+    JudgeAsk,
+    KeyMark,
+    NoMark,
+    Unscored,
+};
 pub use seal::{
     Broken,
     Seal,
+};
+pub use table::{
+    ArmLine,
+    ArmScore,
+    ArmStands,
+    MarkedRun,
+    RoundTable,
 };
