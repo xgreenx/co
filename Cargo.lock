@@ -436,6 +436,13 @@ name = "co-callers"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-fixtures",
+ "co-sys",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -445,6 +452,7 @@ dependencies = [
  "cargo_metadata",
  "clap",
  "co-adapters",
+ "co-callers",
  "co-command",
  "co-core",
  "co-disk",

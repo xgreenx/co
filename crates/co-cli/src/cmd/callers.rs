@@ -9,10 +9,13 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use co_callers::{Answer, Asked, Changed, Index, Kind, Reaches, Shelf, Step, Way};
-use co_core::{Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, ShortSha as _, System};
+use co_core::{
+    Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
+};
 use co_messages::queue::QueueCheck;
+use co_review::answers::Callers;
 
-use crate::{Checked, Command, Context};
+use crate::{Checked, Command, Company, Context};
 
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
@@ -49,7 +52,46 @@ pub struct KeepArgs {
     commit: Sha,
 }
 
+/// Follows the change of a pull request in the clone that the caller stands in.
+#[derive(Debug)]
+pub struct InClone {
+    here: Here,
+    shelf: Shelf,
+}
+
+impl InClone {
+    /// The working folder's clone; none where that is no clone of a repository.
+    pub fn now(company: &Company<'_>) -> Option<InClone> {
+        let here = Here::now().ok()?;
+        let state = company.state_dir().ok()?;
+        let shelf = Shelf::of(&state, &here.repo);
+        Some(InClone { here, shelf })
+    }
+
+    fn follow(&self, head: &Sha) -> Result<Answer, Refusal> {
+        let asked = Asked {
+            clone: &self.here.clone,
+            base: self.here.base(head)?,
+            head: head.clone(),
+        };
+        Ok(self.shelf.reaches(&asked, &System::default())?)
+    }
+}
+
+impl Callers for InClone {
+    /// A change that git or the index can't follow is asked nothing about its callers, and the log says why.
+    fn reaches(&self, pr: &PullRequestRef, head: &Sha) -> Option<Answer> {
+        if pr.repo != self.here.repo {
+            return None;
+        }
+        self.follow(head)
+            .inspect_err(|error| tracing::warn!(%pr, %error, "co callers: the change is not followed"))
+            .ok()
+    }
+}
+
 /// The clone that the caller stands in.
+#[derive(Debug)]
 struct Here {
     clone: PathBuf,
     repo: Repo,
@@ -70,6 +112,11 @@ impl Here {
 
     fn shelf(&self, ctx: &Context<'_>) -> Result<Shelf, Refusal> {
         Ok(Shelf::of(&ctx.company.state_dir()?, &self.repo))
+    }
+
+    /// Where the change that ends at `head` left origin's main.
+    fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
+        self.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])
     }
 
     /// The commit that git answers `args` with.
@@ -98,7 +145,7 @@ impl OfArgs {
         let head = named(&self.head)?;
         let base = match &self.since {
             Some(since) => named(since)?,
-            None => here.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])?,
+            None => here.base(&head)?,
         };
         let asked = Asked {
             clone: &here.clone,
