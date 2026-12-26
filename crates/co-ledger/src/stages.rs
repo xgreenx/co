@@ -58,6 +58,10 @@ pub struct Standing {
     pub time: Option<TimeUsed>,
     /// What comes next, and who does it.
     pub next: String,
+    /// `next` without the names of what the row waits for, for a reader that lists those behind it; none where it names
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<String>,
     /// How many of its requests merged.
     pub merged: usize,
     /// Its requests that are open or merged, the open ones first.
@@ -105,6 +109,7 @@ impl Standing {
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),
+            unnamed: stood.next.unnamed(),
             merged: stood.merged,
             drafts: drafts.map(|one| one.pr.clone()).collect(),
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
@@ -114,7 +119,7 @@ impl Standing {
 }
 
 impl fmt::Display for Standing {
-    /// `in review, 3 of 5 steps done, 40 min of 55 min used, 15 min left: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
+    /// `in review, 3 of 5 steps done, 40 min of 55 min used, 15 min left: waits for the approval of architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.stage)?;
         if let Some(StepsDone { done, all }) = self.steps {
