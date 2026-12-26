@@ -452,7 +452,7 @@ fn a_question_is_told_to_its_asker_alone() {
         panic!("one word: {told:?}")
     };
     assert_eq!((to.as_str(), *wake), (AUTHOR, Some(Wake::Ride)));
-    assert!(text.ends_with(" after ten minutes and is waiting."), "{text}");
+    assert!(text.contains(" after ten minutes and is waiting. "), "{text}");
     assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
 }
 
