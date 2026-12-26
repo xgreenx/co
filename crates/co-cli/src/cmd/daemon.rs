@@ -703,13 +703,13 @@ impl Daemon {
         let reader = FreeFunctionsArgs::reader()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
-        let copies = Arc::new(Copies::of(Mirrors {
+        let copies = Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
             source: serves.source(build.fetches_as()),
-        }));
-        let known = Known::new(state)
-            .holding(PATCHES)
-            .compared_by(Arc::clone(&copies) as Arc<dyn TellsCompares>);
+        });
+        let copies = Arc::new(copies.holding(PATCHES));
+        let known =
+            Known::new(state).compared_by(Arc::clone(&copies) as Arc<dyn TellsCompares>);
         let second_look =
             SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::logged(), Counts::default());
