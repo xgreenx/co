@@ -340,6 +340,8 @@ cargo test --locked
 
 The nightly is for the format alone, since `rustfmt.toml` has options that the stable one passes over: `rustup toolchain install nightly-2026-08-10 --profile minimal --component rustfmt` brings it. All else runs on the toolchain that `rust-toolchain.toml` names.
 
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` lets `git blame` pass over the commits that changed the format alone, as GitHub does by itself.
+
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
 
 `cargo run -p co-lints` fails for each free function whose first parameter is an object, an id included: make it a method of that type, or a trait's where the type is another crate's. It reads any repository that git knows, from its root. `free-functions.toml` names the functions that stood before the rule; `co-lints list` takes out those that are gone.

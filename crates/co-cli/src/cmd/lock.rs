@@ -24,7 +24,7 @@ use crate::{
     Context,
     NO,
     cmd::{
-        hook::repaired::ShellToml,
+        hook::shelltoml::ShellToml,
         msg::Print as _,
     },
 };

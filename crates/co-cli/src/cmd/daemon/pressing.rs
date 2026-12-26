@@ -29,6 +29,7 @@ use co_core::{
     Refusal,
     Sha,
     SystemClock,
+    TEAM_LEAD,
     WATCHER,
     company::REPOSITORY,
     daemon::{
@@ -108,6 +109,7 @@ use co_review::{
     state::Kept,
 };
 use co_store::{
+    called::called,
     roster::Session,
     settings::{
         Settings,
@@ -338,6 +340,14 @@ impl LiveLines {
         judge(&mut company, &by)
     }
 
+    /// What this machine kept of the versions, read with `env`.
+    fn proofs<'l>(&'l self, env: &'l Env) -> Proofs<'l> {
+        let LiveLooks {
+            main, home, github, ..
+        } = &self.looks;
+        Proofs::of(main, env, &**github, &home.work().join(BUILDS))
+    }
+
     /// Whether the daemon itself linked `pr` as the request of a version, and brings the versions still, as `newest` of
     /// the main branch says.
     fn brings(
@@ -435,7 +445,30 @@ impl LineJudges for LiveLines {
                 Some(kept) => kept.keeps(pr, found)?,
                 None => found()?.0,
             };
-            Ok(found.standing())
+            let standing = found.standing();
+            let Standing::Merges(complete) = &standing else {
+                return Ok(standing);
+            };
+            if complete.line.by != WATCHER {
+                return Ok(standing);
+            }
+            let env = Env::current();
+            let proofs = self.proofs(&env);
+            // The end of the look has it judged again.
+            Ok(match proofs.unwatched(complete.act.head())? {
+                None => standing,
+                Some(before) => Standing::Left {
+                    why: match proofs.stopped()? {
+                        true => vec![format!(
+                            "{before}, which serves, has not passed its look (a {}: \
+                             `co version back`, or `co version next --seen \"<why>\"`)",
+                            called(TEAM_LEAD)
+                        )],
+                        false => Vec::new(),
+                    },
+                    base: true,
+                },
+            })
         })
     }
 
@@ -444,11 +477,7 @@ impl LineJudges for LiveLines {
         let company = self.looks.company(&set);
         if complete.line.by == WATCHER {
             let env = Env::current();
-            let LiveLooks {
-                main, home, github, ..
-            } = &self.looks;
-            Proofs::of(main, &env, &**github, &home.work().join(BUILDS))
-                .merges(complete.act.head())?;
+            self.proofs(&env).merges(complete.act.head())?;
         }
         Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
     }

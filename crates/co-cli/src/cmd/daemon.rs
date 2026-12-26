@@ -110,6 +110,7 @@ use co_github::{
     KeptCarry,
     Known,
     Mirrors,
+    Part,
     SecondLook,
     TellsCompares,
     Work,
@@ -744,6 +745,7 @@ impl Daemon {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
         System::tell_ended(Used::ended);
+        System::count_beside(Part::counts_beside);
         let writer = Writer::hold(&self.folder())
             .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());

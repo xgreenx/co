@@ -452,6 +452,20 @@ mod changed_files {
         );
     }
 
+    /// GitHub lists a link that becomes a file as `removed` and as `added`, and counts it once. Break: the entries
+    /// counted in place of the paths, and no verdict on such a merged PR is ever recorded.
+    #[test]
+    fn a_merged_list_that_names_a_path_twice_counts_it_once() {
+        let mut pr = open_pr("main");
+        (pr.state, pr.changed_count) = (PrState::Merged, 2);
+        let files = r#"[{"filename": "link", "status": "removed", "changes": 1},
+            {"filename": "link", "status": "added", "changes": 4},
+            {"filename": "new.py", "status": "renamed", "previous_filename": "old.py", "changes": 0}]"#;
+        let script = ScriptedGh::new(&[Answer::ok(files.to_owned())]);
+        let found = script.gh().changed_files(&pr).expect("the files");
+        assert_eq!(found, ["link", "new.py", "old.py"]);
+    }
+
     /// The watcher asks for an open PR's files every minute: one read per base and head. Break: the kept list
     /// dropped, or kept past a new head.
     #[test]
