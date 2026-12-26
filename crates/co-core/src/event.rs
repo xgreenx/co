@@ -289,6 +289,59 @@ pub struct Finished {
     pub met: Vec<MetEnd>,
 }
 
+/// The work on a plan row is merged and its builder is done with it: somebody else looks whether it works.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookOpened {
+    /// The row's id.
+    pub row: String,
+    /// Its merged requests. The same ones open no second look.
+    pub requests: BTreeSet<PullRequestRef>,
+}
+
+/// The member that wrote the line takes the look at a plan row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookTaken {
+    /// The row's id.
+    pub row: String,
+    /// The member's session name.
+    pub name: String,
+}
+
+/// What a look at a plan row has to see has not happened yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookWaits {
+    /// The row's id.
+    pub row: String,
+    /// What it waits for.
+    pub on: String,
+}
+
+/// The look at a plan row ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookEnded {
+    /// The row's id.
+    pub row: String,
+    /// What was seen.
+    pub found: Found,
+}
+
+/// What a look at something live found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Found {
+    /// It works, and this was seen.
+    Works(String),
+    /// It does not: the finding.
+    Fails(String),
+}
+
+impl Found {
+    /// Whether it does not work.
+    pub fn fails(&self) -> bool {
+        matches!(self, Found::Fails(_))
+    }
+}
+
 /// One thing that went wrong in a member's work, and what the member said of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetEnd {
@@ -1258,6 +1311,10 @@ bodies! {
     Unplaced => "unplaced",
     RowMoved => "row-moved",
     RowCancelled => "row-cancelled",
+    LookOpened => "look-opened",
+    LookTaken => "look-taken",
+    LookWaits => "look-waits",
+    LookEnded => "look-ended",
     Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",

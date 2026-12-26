@@ -1,0 +1,156 @@
+//! The look at a plan row whose work is merged, as the task's log tells it.
+
+use std::collections::BTreeSet;
+
+use co_core::{
+    Body,
+    Finished,
+    Found,
+    LookEnded,
+    LookOpened,
+    LookTaken,
+    LookWaits,
+    PullRequestRef,
+    TakeSaid,
+    Taken,
+};
+use co_fixtures::tasks::{
+    TaskFolder,
+    pull,
+    session,
+};
+use co_store::task::Task;
+
+const ONE: &str = "https://github.com/acme/site/pull/7";
+const TWO: &str = "https://github.com/acme/site/pull/8";
+
+/// A task whose row `Menu` its builder took.
+struct Case {
+    folder: TaskFolder,
+    id: String,
+}
+
+impl Case {
+    fn new() -> Case {
+        let folder = TaskFolder::open();
+        let id = folder.create("Menu", &session("local_manager")).id;
+        let case = Case { folder, id };
+        case.taken("local_builder", "dev-1");
+        case
+    }
+
+    /// The task once `member` wrote `body`.
+    fn after(&self, member: &str, body: impl Into<Body>) -> Task {
+        let written = self
+            .folder
+            .append(&self.id, &session(member), body.into(), None);
+        written.expect("the line")
+    }
+
+    fn taken(&self, member: &str, name: &str) -> Task {
+        let taken = Taken {
+            role: "developer".into(),
+            member: member.into(),
+            name: name.into(),
+            row: "Menu".into(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        self.after(member, taken)
+    }
+
+    fn opened(&self, prs: &[&str]) -> Task {
+        let opened = LookOpened {
+            row: "Menu".into(),
+            requests: about(prs),
+        };
+        self.after("local_manager", opened)
+    }
+
+    fn ended(&self, found: Found) -> Task {
+        let ended = LookEnded {
+            row: "Menu".into(),
+            found,
+        };
+        self.after("local_other", ended)
+    }
+}
+
+fn about(prs: &[&str]) -> BTreeSet<PullRequestRef> {
+    prs.iter().map(|pr| pull(pr)).collect()
+}
+
+/// Break: drop the holder at the word of what it waits for.
+#[test]
+fn a_look_keeps_who_has_it_and_what_it_waits_for() {
+    let case = Case::new();
+    let task = case.opened(&[ONE]);
+    let look = task.look_at("Menu").expect("a look");
+    assert_eq!(look.requests, about(&[ONE]));
+    assert_eq!((&look.holder, &look.waits), (&None, &None));
+
+    let took = LookTaken {
+        row: "Menu".into(),
+        name: "rel-1".into(),
+    };
+    case.after("local_other", took);
+    let waits = LookWaits {
+        row: "Menu".into(),
+        on: "the next refused push".into(),
+    };
+    let task = case.after("local_other", waits);
+    let look = task.look_at("Menu").expect("the same look");
+    let holder = look.holder.as_ref().expect("a holder");
+    assert_eq!((&*holder.member, &*holder.name), ("local_other", "rel-1"));
+    assert_eq!(look.waits.as_deref(), Some("the next refused push"));
+    assert!(task.row_takes.contains_key("Menu"), "its builder is known");
+}
+
+/// Breaks: open a look at each pass over the same merges; or none for a merge that came later.
+#[test]
+fn the_same_merges_open_one_look_and_another_merge_opens_the_next() {
+    let case = Case::new();
+    let task = case.opened(&[ONE]);
+    assert_eq!(task.opens_look("Menu", about(&[ONE])), None);
+    let task = case.ended(Found::Works("both rows show".into()));
+    assert_eq!(task.look_at("Menu"), None);
+    assert_eq!(task.opens_look("Menu", about(&[ONE])), None, "it was seen");
+    let next = task.opens_look("Menu", about(&[ONE, TWO]));
+    assert_eq!(next.expect("another merge").requests, about(&[ONE, TWO]));
+}
+
+/// Break: leave the row its builder's after a look that failed, or take it from them after one that did not.
+#[test]
+fn a_row_that_does_not_work_is_nobodys_and_one_that_works_keeps_its_builder() {
+    for (found, kept) in [
+        (Found::Works("both rows show".into()), true),
+        (Found::Fails("the second is missing".into()), false),
+    ] {
+        let case = Case::new();
+        case.opened(&[ONE]);
+        let task = case.ended(found);
+        assert_eq!(task.look_at("Menu"), None);
+        assert_eq!(task.row_takes.contains_key("Menu"), kept);
+    }
+}
+
+/// Break: keep a look open at a row that somebody works on again, or that is over.
+#[test]
+fn a_look_goes_with_a_new_take_and_with_the_rows_end() {
+    let case = Case::new();
+    case.opened(&[ONE]);
+    let task = case.taken("local_other", "dev-2");
+    assert_eq!(task.look_at("Menu"), None);
+
+    let case = Case::new();
+    case.opened(&[ONE]);
+    let finished = Finished {
+        row: "Menu".into(),
+        results: vec![ONE.into()],
+        dropped: None,
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+    };
+    assert_eq!(case.after("local_builder", finished).look_at("Menu"), None);
+}

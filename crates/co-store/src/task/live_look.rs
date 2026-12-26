@@ -1,0 +1,106 @@
+//! The look at a plan row whose work is merged: whether it works live, seen by somebody other than its builder.
+
+use std::collections::BTreeSet;
+
+use co_core::{
+    At,
+    Body,
+    Event,
+    LookOpened,
+    PullRequestRef,
+};
+
+use super::Task;
+use crate::plan::Row;
+
+/// The open look at a plan row. The row's last take names who built it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveLook {
+    /// The merged requests it is about.
+    pub requests: BTreeSet<PullRequestRef>,
+    /// Since when it is open.
+    pub opened: At,
+    /// Who has it; none while it is free.
+    pub holder: Option<Looker>,
+    /// What it waits for, as its holder said: what it has to see has not happened yet.
+    pub waits: Option<String>,
+}
+
+/// A member that took a look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Looker {
+    /// Its id.
+    pub member: String,
+    /// Its session name.
+    pub name: String,
+    /// When it took the look.
+    pub at: At,
+}
+
+impl Task {
+    /// The open look at `row`: its builder has nothing left to do there, so it counts among nobody's rows in work.
+    pub fn look_at(&self, row: &str) -> Option<&LiveLook> {
+        self.looks.get(row)
+    }
+
+    /// What opens the look at `row` about `requests`; none where the last look there was about the same ones, open or
+    /// ended.
+    pub fn opens_look(
+        &self,
+        row: &str,
+        requests: BTreeSet<PullRequestRef>,
+    ) -> Option<LookOpened> {
+        (self.looked_at.get(row) != Some(&requests)).then(|| LookOpened {
+            row: row.to_owned(),
+            requests,
+        })
+    }
+
+    /// Takes in what `event` says of a look. A line about one that is not open says nothing.
+    pub(super) fn hears_of_look(&mut self, event: &Event, member: &str) {
+        match &event.body {
+            Body::LookOpened(opened) => {
+                let row = Row::id_of(&opened.row).to_owned();
+                self.looked_at.insert(row.clone(), opened.requests.clone());
+                let look = LiveLook {
+                    requests: opened.requests.clone(),
+                    opened: event.at,
+                    holder: None,
+                    waits: None,
+                };
+                self.looks.insert(row, look);
+            }
+            Body::LookTaken(taken) => {
+                if let Some(look) = self.looks.get_mut(Row::id_of(&taken.row)) {
+                    look.holder = Some(Looker {
+                        member: member.to_owned(),
+                        name: taken.name.clone(),
+                        at: event.at,
+                    });
+                }
+            }
+            Body::LookWaits(waits) => {
+                if let Some(look) = self.looks.get_mut(Row::id_of(&waits.row)) {
+                    look.waits = Some(waits.on.clone());
+                }
+            }
+            Body::LookEnded(ended) => {
+                let row = Row::id_of(&ended.row);
+                if self.looks.remove(row).is_some() && ended.found.fails() {
+                    self.row_takes.shift_remove(row);
+                }
+            }
+            // Somebody works on the row again, or it is over.
+            Body::Taken(taken) => {
+                self.looks.remove(Row::id_of(&taken.row));
+            }
+            Body::Left(left) => {
+                self.looks.remove(Row::id_of(&left.row));
+            }
+            Body::Finished(finished) => {
+                self.looks.remove(Row::id_of(&finished.row));
+            }
+            _ => {}
+        }
+    }
+}

@@ -57,3 +57,8 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"piece-named","session":"local_s","member":"local_m","row":"A"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"piece-named","session":"local_s","member":"local_m","row":"A","why":"no Mac at hand"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"reviews-judged","session":"local_s","met":[{"what":"You took your yes on https://github.com/acme/site/pull/7 back","said":{"fault":"G-0001"}}]}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-opened","session":"local_s","row":"A","requests":["https://github.com/acme/site/pull/7"]}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-taken","session":"local_s","row":"A","name":"dev-2"}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-waits","session":"local_s","row":"A","on":"the next refused push"}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"works":"the page shows both rows"}}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"fails":"the second row is missing"}}
