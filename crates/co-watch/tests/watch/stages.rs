@@ -430,6 +430,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         first: None,
         works: None,
         files: Vec::new(),
+        lines: None,
         alone: false,
         took: 0,
         together: None,

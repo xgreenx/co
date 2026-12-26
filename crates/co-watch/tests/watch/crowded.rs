@@ -16,6 +16,7 @@ use co_core::{
     Conclusion,
     Decision,
     PrJoined,
+    PrRow,
     PrState,
     RowCancelled,
     Sha,
@@ -211,6 +212,7 @@ impl Judge {
             repo: REPO.parse().expect("a repository"),
             own: own.map(pull),
             files: files.iter().map(|&file| file.to_owned()).collect(),
+            lines: None,
             text: text.to_owned(),
             tip,
             draft: false,
@@ -224,6 +226,7 @@ impl Judge {
             repo: REPO.parse().expect("a repository"),
             own: None,
             files: files.iter().map(|&file| file.to_owned()).collect(),
+            lines: None,
             text: String::new(),
             tip: None,
             draft: false,
@@ -700,6 +703,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         first: None,
         works: None,
         files: Vec::new(),
+        lines: None,
         alone: false,
         took: 0,
         together: None,
@@ -782,6 +786,7 @@ fn two_finished_changes_go_into_one_request_and_that_gets_the_place() {
             repo: REPO.parse().expect("a repository"),
             own: None,
             files: vec!["c.rs".to_owned()],
+            lines: None,
             text: String::new(),
             tip: tip(branch, "a"),
             draft,
@@ -851,6 +856,106 @@ fn a_group_has_three_at_most_that_share_no_file_and_have_no_order() {
             into("roof", Some("sign")),
             into("wall", Some("same")),
         ]
+    );
+}
+
+/// Breaks: count the changes alone, not their points; leave out those that a group has already; take one of more points, or
+/// a long one without any, with others; or read a change whose length nobody knows as a long one.
+#[test]
+fn what_goes_together_has_eight_points_at_most() {
+    let sized = |name: &str, lines: Option<u64>| Finished {
+        row: Some(format!("{TASK}/{name}").parse().expect("a row")),
+        lines,
+        ..changes("peer", &name.to_lowercase(), &[&format!("{name}.rs")])
+    };
+    let cases = [
+        // Eight together, and nine.
+        (["Five", "Three", "One"], [Some("five"), Some("five"), None]),
+        (
+            ["Eight", "One", "None"],
+            [Some("eight"), None, Some("eight")],
+        ),
+        (
+            ["Thirteen", "Three", "Five"],
+            [None, Some("three"), Some("three")],
+        ),
+        (["Long", "One", "Three"], [None, Some("one"), Some("one")]),
+    ];
+    let plan: String = [
+        "Five 5",
+        "Three 3",
+        "One 1",
+        "Eight 8",
+        "Thirteen 13",
+        "None ",
+        "Long ",
+    ]
+    .iter()
+    .filter_map(|row| row.split_once(' '))
+    .map(|(name, points)| format!("| {name}: it bakes | a | {points} | open |\n"))
+    .collect();
+    let plan = format!("| task | owner | points | state |\n|---|---|---|---|\n{plan}");
+    for (names, groups) in cases {
+        let line = names.map(|name| {
+            sized(
+                name,
+                (name == "Long")
+                    .then_some(1501)
+                    .or((name == "None").then_some(1500)),
+            )
+        });
+        let mut crowding = Crowding::full(line.to_vec());
+        let path = crowding.desk.tasks.root().join(TASK).join("plan.md");
+        fs::write(path, &plan).expect("a plan");
+        crowding.told();
+        let got = crowding.groups().into_iter().collect::<BTreeMap<_, _>>();
+        let expected = names.iter().zip(groups);
+        let expected = expected.map(|(name, group)| into(&name.to_lowercase(), group));
+        assert_eq!(got, expected.collect::<BTreeMap<_, _>>(), "{names:?}");
+    }
+}
+
+/// Break: put a change of a workflow into another's request, where its author can't push it.
+#[test]
+fn a_change_of_a_workflow_goes_in_by_itself() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs", ".github/workflows/ci.yml"]),
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("oven", None), into("door", None)]);
+}
+
+/// Breaks: send a small change into a request of more points; or say that each merges within minutes where one is large.
+#[test]
+fn no_change_is_sent_into_a_large_request() {
+    let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let is_for = |n: u64, row: &str| {
+        let row = PrRow {
+            url: open(n, "").pr,
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        crowding
+            .desk
+            .tasks
+            .append(TASK, &session(LEAD), row.into(), None)
+            .expect("the row");
+    };
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n| Door: it opens | a | 13 | open |\n\
+                | Oven: it bakes | b | 5 | open |\n";
+    fs::write(crowding.desk.tasks.root().join(TASK).join("plan.md"), plan)
+        .expect("a plan");
+    is_for(5, "Door");
+    assert_eq!(crowding.judge.nearest(&["a.rs"]), Some(12));
+    is_for(12, "Door");
+    let why = crowding
+        .judge
+        .refused(None, &["a.rs"], "")
+        .expect("no place");
+    assert!(
+        why.contains("with it one request would have more than 8 points"),
+        "{why}"
     );
 }
 
@@ -2080,16 +2185,24 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         )
     };
     let rows = MainRow::read(
-        &[row("acme/shop", "most_ready = 9"), row("acme/bank", "")].concat(),
+        &[
+            row("acme/shop", "most_ready = 9\nmost_points = 13"),
+            row("acme/bank", ""),
+        ]
+        .concat(),
     )
     .expect("the rows");
     let few = |repo: &str| {
-        let Few { base, most } = Few::of(&rows, repo);
-        (base, most)
+        let Few {
+            base,
+            most,
+            most_points,
+        } = Few::of(&rows, repo);
+        (base, most, most_points)
     };
-    assert_eq!(few("Acme/shop"), ("trunk".to_owned(), 9));
-    assert_eq!(few("acme/bank"), ("trunk".to_owned(), 5));
-    assert_eq!(few("acme/elsewhere"), ("main".to_owned(), 5));
+    assert_eq!(few("Acme/shop"), ("trunk".to_owned(), 9, 13));
+    assert_eq!(few("acme/bank"), ("trunk".to_owned(), 5, 8));
+    assert_eq!(few("acme/elsewhere"), ("main".to_owned(), 5, 8));
 }
 
 /// Breaks: tell the author of the oldest; name a younger one to join; leave its author out; tell at each pass; or end the
