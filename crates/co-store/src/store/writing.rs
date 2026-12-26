@@ -31,6 +31,7 @@ use co_core::{
     CommandRunner,
     Fold as _,
     RunError,
+    company::remote,
 };
 use co_sys::FileLock;
 
@@ -515,7 +516,8 @@ impl Store {
         Ok(())
     }
 
-    /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
+    /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none or the company
+    /// has no remote. The work tree is made
     /// under the checkout's start lock, so two writers of a new clone make it once. Nothing is made where this store may
     /// not write.
     pub fn start(&self) -> Result<(), StoreError> {
@@ -538,12 +540,13 @@ impl Store {
             return Ok(());
         }
         let main = self.checkout();
-        if !self
-            .git_in(&main)
-            .run(&["ls-remote", "origin", HEADS], None)?
-            .trim()
-            .is_empty()
-        {
+        let at_origin = remote()
+            && !self
+                .git_in(&main)
+                .run(&["ls-remote", "origin", HEADS], None)?
+                .trim()
+                .is_empty();
+        if at_origin {
             self.git_in(&main)
                 .run(&["fetch", "-q", "origin", &format!("{HEADS}:{SEEN}")], None)?;
             self.make_tree(Remake::Yes)?;
