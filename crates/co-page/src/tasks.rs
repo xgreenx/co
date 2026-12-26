@@ -316,7 +316,7 @@ impl OpenTasks {
         let Around { specs, lineup, reader } = *around;
         let unread =
             |error: &StoreError| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read");
-        let plan = self.store.plan(&head.id).inspect_err(unread).ok();
+        let plan = self.store.plan(head.id.as_str()).inspect_err(unread).ok();
         let intake = self
             .store
             .text(head.id.as_str(), TaskFile::Intake)

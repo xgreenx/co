@@ -28,7 +28,7 @@ impl LedgerDecides {
     /// The reach of an answer to a question about `about`: its row, or the whole task where it names none or its row
     /// left the plan. It ends with the task at the latest.
     fn reach(about: &About, write: &Write<'_>) -> Result<Reach, Refusal> {
-        let plan = write.plan(&about.task)?;
+        let plan = write.plan(about.task.as_str())?;
         let named = about
             .row
             .iter()
