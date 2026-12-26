@@ -70,6 +70,7 @@ use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
+use co_watch::ownlogin::Refused;
 use thiserror::Error;
 
 use crate::about::About;
@@ -1865,7 +1866,11 @@ impl crate::Company<'_> {
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
-        Ok(AppReads(self.build().clone()).github(self.real_tool("gh")?))
+        let reads = AppReads {
+            build: self.build().clone(),
+            refused: Refused::default(),
+        };
+        Ok(reads.github(self.real_tool("gh")?))
     }
 
     /// A checkout through the main checkout's own `git`, never a member's shim.
@@ -2339,7 +2344,7 @@ impl Post<'_, '_> {
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
                 true => co
-                    .brief(id, &changed.member, Some(&changed.rows))
+                    .brief(id, &changed.member, Some(&changed.whole()))
                     .map_err(Refusal::from)
                     .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
                 false => self.tell(&changed.member, co.rows_changed(&task, &changed.rows), Kind::Notice),

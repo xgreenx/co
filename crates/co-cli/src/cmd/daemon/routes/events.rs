@@ -98,10 +98,8 @@ impl Common<'_> {
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
         let table = WorkTable {
-            store: Arc::clone(store.reading()),
-            staff: staff.clone(),
-            questions: self.room.clone(),
-            screens: self.screens.clone(),
+            talk: Arc::new(self.talk()),
+            seen: Arc::clone(&self.seen),
             stages: stages.clone(),
         };
         let queue = Runs::home(home)

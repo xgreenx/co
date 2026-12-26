@@ -23,7 +23,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, STORE_REST, Tell};
 
 /// How long the duty sleeps where nothing it hears of brings a pass.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -725,6 +725,7 @@ impl Look {
 }
 
 impl<O: Offering> Duty for Resolved<O> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "resolved";
     type Told = ResolvedTold;
     type Error = ResolvedError;
