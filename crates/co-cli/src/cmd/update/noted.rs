@@ -118,8 +118,16 @@ impl Noted {
     }
 
     /// Notes that `found` stood at `path` in `source`, beside what was found there before, and writes the notes again
-    /// where that is new.
+    /// where that is new. A file outside the checkout is no setting of the job: it checks a commit's settings in a folder
+    /// that goes away, which would read as a change.
     pub fn note(&mut self, source: Source, path: &Path, found: Found) -> io::Result<()> {
+        let bin = self.file.parent();
+        if !bin
+            .and_then(Path::parent)
+            .is_some_and(|checkout| path.starts_with(checkout))
+        {
+            return Ok(());
+        }
         let read = match source {
             Source::Disk => &mut self.disk,
             Source::Main => &mut self.main,
