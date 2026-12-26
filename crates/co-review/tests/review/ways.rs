@@ -42,17 +42,13 @@ const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
 #[derive(Debug)]
 struct Index(Answer);
 
-/// One question about each of at most two names that are used outside the code.
+/// At most two names are told that are used outside the code.
 const USES: &str = r#"
 author = "Show each."
 asked_at_once = { small = 1, large = 1, lines = 10 }
 [uses]
 most = 2
 past = ["history.md"]
-[uses.question]
-name = "mended"
-text = "Was each place mended, or why not?"
-card = "cards/developer.md:4"
 "#;
 
 /// Tells the same uses of names for every change, and follows none.
@@ -246,12 +242,11 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask about an altered name before one that is gone; leave out where it is used, or how many are not asked about;
-/// ask again at a later head, where the name's line is another one, what was answered; or keep it back that no command is
-/// looked for.
+/// Breaks: tell of an altered name before one that is gone; leave out where it is used, or how many are not told; keep it
+/// back that no command is looked for; or tell the author again beside its answers.
 #[test]
-fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcome {
-    let mut case = Case::of_ways()?;
+fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
+    let case = Case::of_ways()?;
     case.set("questions.toml", USES)?;
     let names = |used, too_many| Names(Found { used, too_many });
     let all = names(
@@ -262,29 +257,39 @@ fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcom
         ],
         None,
     );
-    let said = case.follow(&all, None)?;
-    assert_eq!(
-        places(&said),
-        [
-            "1. the option `--foo` (src/args.rs:9) is gone, and used in run.sh:1, acme/scripts run.sh:2, acme/scripts \
-         run.sh:3 and 2 more: `co callers uses --name --foo`: mended",
-            "2. the option `--all` (src/args.rs:3) is altered, and used in run.sh:1: mended",
-        ]
-    );
-    let untold = "who uses the commands and the options of the change is not asked";
-    assert!(
-        said.contains("1 more names of the change are used") && !said.contains(untold),
-        "{said}"
-    );
+    let told = "used outside the code, so look whether each place still holds; `co callers uses` tells them all:\n";
+    let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1, acme/scripts run.sh:2, acme/scripts run.sh:3 and 2 more\n";
+    let rest = "- the option `--all` (src/args.rs:3) is altered: run.sh:1\n- names beside these: 1\n";
+    assert_eq!(case.follow(&all, None)?, format!("{told}{foo}{rest}"));
+    assert_eq!(case.follow(&all, Some(r#"{"answers": []}"#))?, "");
+    let fields = names(vec![used("--foo", 9, true, 1)], Some(TooManyNames::Commands));
+    let untold = "nobody looked who uses the commands and the options of the change: they are too many.\n";
+    let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1\n";
+    assert_eq!(case.follow(&fields, None)?, format!("{untold}{told}{foo}"));
+    assert_eq!(case.follow(&names(Vec::new(), None), None)?, "");
+    Ok(())
+}
 
-    let answer = r#"{"answers": [{"set": "uses", "place": 1, "question": "mended", "cannot": "The scripts go."}]}"#;
-    case.follow(&all, Some(answer))?;
-    case.push(LATER, FILE);
-    let said = case.follow(
-        &names(vec![used("--foo", 14, true, 4)], Some(TooManyNames::Commands)),
-        None,
-    )?;
-    assert!(said.contains("is answered") && said.contains(untold), "{said}");
+/// Breaks: tell the author alone; or tell a reviewer only where its role is asked something.
+#[test]
+fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
+    let mut case = Case::by_role()?;
+    case.set("questions.toml", USES)?;
+    case.push(HEAD, FILE);
+    let read = |found: Found| -> Outcome<Option<String>> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        Ok(case.desk.co("peer").ask_reader(&case.github, pr, &Names(found), None)?)
+    };
+    let one = Found {
+        used: vec![used("--foo", 9, true, 1)],
+        too_many: None,
+    };
+    let told = read(one)?.ok_or("told nothing")?;
+    assert!(
+        told.ends_with("\n- the option `--foo` (src/args.rs:9) is gone: run.sh:1\n"),
+        "{told}"
+    );
+    assert_eq!(read(Found::default())?, None);
     Ok(())
 }
 

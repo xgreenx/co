@@ -123,8 +123,8 @@ impl Company<'_, Store> {
 
     /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
     /// recorded as asked, and the traces of the change that `callers` tells: its verdict then answers them at the first
-    /// try. None once each is answered, for its author, for who has no role in its task, and once the request is merged or
-    /// closed.
+    /// try. Before them, who uses the names of the change outside the code. None where nothing is left of these, for its
+    /// author, for who has no role in its task, and once the request is merged or closed.
     pub fn ask_reader(
         &self,
         github: &impl GitHub,
@@ -133,7 +133,8 @@ impl Company<'_, Store> {
         on_behalf: Option<&str>,
     ) -> Result<Option<String>, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
-        let Some(questions) = questions.filter(Questions::asks_reviewers) else {
+        let tells = |questions: &Questions| questions.asks_reviewers() || questions.uses().is_some();
+        let Some(questions) = questions.filter(tells) else {
             return Ok(None);
         };
         if pr.state != PrState::Open {
@@ -162,7 +163,8 @@ impl Company<'_, Store> {
                 true => put.untold(),
                 false => put.to_string(),
             });
-        let put = questions.listed(&asked) + &traces.unwrap_or_default();
+        let uses = texts.uses(&questions).map(|uses| uses.to_string());
+        let put = uses.unwrap_or_default() + &questions.listed(&asked) + &traces.unwrap_or_default();
         Ok((!put.is_empty()).then_some(put))
     }
 
