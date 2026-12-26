@@ -117,12 +117,12 @@ fn a_page_that_lets_everybody_in_is_wrong_for_all_but_the_owner() {
         all[0],
         "WRONG  the owner's data, for a browser not let in: 200"
     );
-    assert_eq!(paths[1], "GET /answers/page.gripes HTTP/1.1");
+    assert_eq!(paths[1], "GET /answers/page.merge_titles HTTP/1.1");
 
     let (all, paths) = Way::Internet.on_an_open_page(3);
     assert_eq!(all.len(), 3, "{all:?}");
     assert_eq!(all[0], "WRONG  the owner's data, over the internet: 200");
-    assert_eq!(paths[0], "GET /answers/page.gripes HTTP/1.1");
+    assert_eq!(paths[0], "GET /answers/page.merge_titles HTTP/1.1");
 }
 
 /// A way to a page.

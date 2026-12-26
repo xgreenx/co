@@ -152,6 +152,20 @@ impl Case {
         (company, case)
     }
 
+    /// A company with a folder for another machine, which is not there, and a clone of a project that its settings name
+    /// nowhere.
+    fn strange() -> (Renamed, Case) {
+        let (company, case) = Case::scripted("");
+        case.settings(
+            &company,
+            "[leaves]\nmachine = \"work/other\"\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n",
+        );
+        let loom = "https://github.com/grace/loom.git";
+        case.path("clone")
+            .run(&["remote", "set-url", "origin", loom]);
+        (company, case)
+    }
+
     /// A company whose runs of the clone's repository go over a copy. Its main lane has two places, and `cargo` is a
     /// shell with `script`.
     fn copied(script: &str) -> (Renamed, Case) {
@@ -654,6 +668,38 @@ fn a_run_without_another_machine_says_that_it_runs_here() {
     case.ended(2);
 }
 
+/// Breaks: ask a line of settings for a project of other people; refuse its run for the other machine alone; or run that
+/// one here.
+#[test]
+fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
+    let (_company, case) = Case::strange();
+    let test = ["--", "cargo", "test", "a_name"];
+
+    let said = case.passes("ada", &[&["add"], &test[..]].concat());
+    assert!(
+        said.contains("it runs on this machine: there is no other machine\nrun 1 waits in the away lane"),
+        "{said}"
+    );
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test a_name\n");
+
+    let here = ["add", "--mac", "its tests ask this screen"];
+    let said = case.passes("ada", &[&here, &test[..]].concat());
+    assert!(!said.contains("away lane"), "{said}");
+    case.ended(2);
+    assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
+
+    let there = ["add", "--server", "a stranger's code"];
+    let said = case.passes("ada", &[&there, &test[..]].concat());
+    assert!(
+        said.contains("it waits for the other machine: there is no other machine"),
+        "{said}"
+    );
+    case.passes("ada", &["out", "3", "--because", "seen"]);
+    case.ended(3);
+    assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
+}
+
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
 #[test]
 fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
@@ -1048,11 +1094,12 @@ fn a_program_that_a_command_named_in_its_copy_s_git_starts_in_no_later_run() {
     }
 }
 
+/// One that the other machine gave back stays under it too.
 /// Break: start a run from a process that whoever adds one did not start.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
-    let case = Case::new();
+    let (_company, case) = Case::strange();
     let (closed, seen) = (case.path("closed"), case.path("seen"));
     fs::write(&closed, "a made-up word\n").expect("a file");
     let script = format!(

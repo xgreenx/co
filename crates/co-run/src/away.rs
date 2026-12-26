@@ -36,6 +36,7 @@ mod git;
 mod hosted;
 mod machine;
 mod macos;
+mod nextest;
 mod seen;
 mod sends;
 
@@ -56,6 +57,7 @@ pub use machine::{
     Reach,
 };
 use macos::MacCode;
+use nextest::Nextest;
 pub use seen::Look;
 use seen::{
     GitHub,
@@ -83,7 +85,8 @@ const NO_FILE: &str = "000000";
 pub struct Leaves {
     /// The folder of the other machine below the home folder: its `address`, its host key and the key that hands in jobs.
     pub(crate) machine: Option<PathBuf>,
-    /// The repositories whose runs go there by themselves. For any other its `away` script sends them.
+    /// The repositories whose runs go there by themselves, as do those of one that the settings name nowhere. For any other
+    /// its `away` script sends them.
     #[serde(default)]
     pub(crate) repositories: BTreeSet<Repo>,
     /// The commands that text answers.
@@ -181,7 +184,7 @@ pub struct Job {
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
-    /// The `main` that GitHub shows to strangers, where it shows them that commit too. Its difference may then go in place
+    /// The [`main`](Shown::main) that GitHub shows to strangers, where it shows them that commit too. Its difference may then go in place
     /// of all files: one of changes could hold a file's bytes as git packs them, which the search before a push does not
     /// read.
     pub shown: Option<Sha>,
@@ -324,7 +327,13 @@ impl Away<'_> {
         Away::for_mac(&git, &goes, &what.command)?;
         let (commit, command) = match &what.in_turn {
             Some(turn) => (git.commit(&goes, &turn.tree)?, turn.command(command)),
-            None => (goes, command),
+            None => {
+                // What `command` has before the member's own words leads to their folder.
+                let mut command = command;
+                let own = command.split_off(command.len() - what.command.len());
+                command.extend(Nextest::instead(&git, &goes, &what.folder, own)?);
+                (goes, command)
+            }
         };
         Ok(Job {
             repo: repo.clone(),

@@ -434,6 +434,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         warned: false,
         ran_out: false,
         files: Vec::new(),
+        lines: None,
         alone: false,
         took: 0,
         together: None,

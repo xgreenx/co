@@ -1191,7 +1191,10 @@ impl Paths for clap::Command {
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
     let table = [
-        (QueueCheck::Upkeep, &["publish"] as &[&str]),
+        (
+            QueueCheck::Upkeep,
+            &["task repository own", "publish"] as &[&str],
+        ),
         (
             QueueCheck::Resolve,
             &[
@@ -1387,6 +1390,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "plan T-0001 plan.md --body-file - --base-file a.md",
                 "plan row T-0001/Menu --set points=3",
                 "plan steps T-0001/Menu --done 1",
+                "plan split T-0001/Menu",
                 "route T-0001",
                 "step T-0001 execution",
                 "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",

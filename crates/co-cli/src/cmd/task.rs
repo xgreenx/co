@@ -6,7 +6,10 @@ use std::{
         self,
         Write as _,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::ExitCode,
     time::{
         Duration,
@@ -24,6 +27,7 @@ use co_core::{
     Home,
     MANAGER,
     Refusal,
+    System,
     TaskId,
     company::OWNER,
     daemon,
@@ -67,6 +71,7 @@ use co_store::{
     store::{
         ReadStore,
         Store,
+        Writers,
     },
     task::{
         NoCarry,
@@ -99,6 +104,10 @@ use crate::{
     Company,
     Context,
     cmd::{
+        hook::shelltoml::{
+            FILE,
+            ShellToml,
+        },
         msg::ANSWER,
         order::{
             MoveArgs,
@@ -159,6 +168,92 @@ pub enum TaskCommand {
     /// copy the task store for a trial: its last commit, as a repository of its own in a missing or empty folder that
     /// no git run there can take back to the company's tasks
     Copy(CopyArgs),
+    /// say where the task store's commits lie: `own` gives them a repository in the store's folder, `shared` takes them
+    /// back into the main checkout's; none is lost on either way (a team lead or the manager)
+    Repository(RepositoryArgs),
+}
+
+/// `co task repository <own|shared>`.
+#[derive(Debug, Args)]
+pub struct RepositoryArgs {
+    /// whose repository holds the commits
+    #[arg(value_enum)]
+    pub whose: Whose,
+}
+
+/// Whose repository holds the store's commits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Whose {
+    /// The store's own, `.git` in its folder.
+    Own,
+    /// The main checkout's, of whose branches the store's is one.
+    Shared,
+}
+
+impl RepositoryArgs {
+    /// Moves `store`'s commits where they are to lie, and says where they are then.
+    fn run(&self, company: &Company<'_>, store: &Store) -> Result<String, Refusal> {
+        if company.copy_folder().is_none() && !company.is_lead_or_terminal()? {
+            return Err(Refusal::new(
+                "a team lead or the manager moves the task store's repository",
+            ));
+        }
+        // A copy opens as a plain folder, and only a branch moves.
+        let copy = company
+            .copy()?
+            .map(|copied| Store::branch(copied.folder, Writers::Any, System::default()));
+        let around = copy.as_ref().and_then(|copy| copy.root().parent());
+        let around = around.and_then(|folder| folder.canonicalize().ok());
+        let main = company.main_checkout().ok();
+        let main = main.and_then(|main| main.canonicalize().ok());
+        if around.is_some() && around == main {
+            return Err(Refusal::new(
+                "CO_STORE lies in the company's checkout, whose repository this would change",
+            ));
+        }
+        let store = copy.as_ref().unwrap_or(store);
+        let (moved, place) = match self.whose {
+            Whose::Own => (store.own_repository()?, "a repository of its own"),
+            Whose::Shared => {
+                (store.shared_repository()?, "the main checkout's repository")
+            }
+        };
+        Ok(format!(
+            "the task store is at {commit} in {place}. Start the daemon anew: it follows the old place's files\n\
+             before the store's lock: {fetched:.1} s the commits, {indexed:.1} s the search of a path; under it: {locked:.2} s\n",
+            commit = moved.commit,
+            fetched = moved.fetched.as_secs_f64(),
+            indexed = moved.indexed.as_secs_f64(),
+            locked = moved.locked.as_secs_f64(),
+        ))
+    }
+
+    /// Refuses where a lock leaves open the place of the store's own repository, or the one where a move prepares it:
+    /// decisions read their record there, and git runs outside the lock by the settings it finds in either.
+    fn kept(company: &Company<'_>) -> Result<(), Refusal> {
+        let shell = ShellToml::of(company.build()).map_err(Refusal::of)?;
+        let Some(lock) = shell.lock else {
+            return Ok(());
+        };
+        let home = company.home()?.path();
+        let main = company.main_checkout()?;
+        // A checkout is found by its real path, and the table may go through a link.
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let places = |main: &Path| {
+            let own = Store::company_folder(main).join(".git");
+            [own, Store::aside_folder(main)]
+        };
+        for (place, really) in places(&main).into_iter().zip(places(&real(&main))) {
+            if !lock.keeps(&place, home) && !lock.keeps(&really, &real(home)) {
+                return Err(Refusal::new(format!(
+                    "`[lock]` of {FILE} leaves {place} open, where the store's record would lie: add \"{place}\" to \
+                     `kept` first",
+                    place = place.display()
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `co task copy <folder>`.
@@ -625,6 +720,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Copy(_)) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Repository(_)) => QueueCheck::Upkeep,
             TaskArgs::Publish => QueueCheck::Upkeep,
         }
     }
@@ -741,6 +837,16 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task copy: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            TaskArgs::Task(TaskCommand::Repository(whose)) => {
+                if whose.whose == Whose::Own && ctx.company.copy_folder().is_none() {
+                    RepositoryArgs::kept(&ctx.company)?;
+                }
+                let said = whose.run(&ctx.company, ctx.company.store(&checked)?)?;
+                ctx.out
+                    .write_all(said.as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task repository: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
             TaskArgs::Publish => {
                 Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?)
             }
@@ -758,12 +864,16 @@ struct Heard(Watch<Retry>);
 impl Heard {
     /// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
     /// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write
-    /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
+    /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late. In a
+    /// company without a remote there is nothing to publish.
     fn publish(
         mut self,
         company: &Company<'_>,
         store: &Store,
     ) -> Result<ExitCode, Refusal> {
+        let Some(origin) = Origin::company(company.env()) else {
+            return Ok(ExitCode::SUCCESS);
+        };
         let daemon = company.daemon()?;
         let mut tell = |stall: Stall| {
             if let Err(e) = daemon::ask::<UnpublishedRoute>(
@@ -774,15 +884,15 @@ impl Heard {
                 tracing::warn!(?stall, "co publish: the managers were not told: {e}");
             }
         };
-        let ran = self
-            .publisher(company, store)
-            .and_then(|(mut publisher, kernel)| {
-                let ran = publisher
-                    .run(&mut self, &mut tell)
-                    .map_err(|e| Heard::refused(&e));
-                drop(kernel);
-                ran
-            });
+        let ran =
+            self.publisher(company, store, origin)
+                .and_then(|(mut publisher, kernel)| {
+                    let ran = publisher
+                        .run(&mut self, &mut tell)
+                        .map_err(|e| Heard::refused(&e));
+                    drop(kernel);
+                    ran
+                });
         ran.inspect_err(|_| tell(Stall::Failing))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -808,6 +918,7 @@ impl Heard {
         &self,
         company: &'s Company<'_>,
         store: &'s Store,
+        origin: Origin,
     ) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
@@ -815,12 +926,7 @@ impl Heard {
             Heard::left(company, store);
             Heard::refused(&e)
         })?;
-        let publisher = Publisher::new(
-            store,
-            &company.config()?.routing,
-            login,
-            Origin::company(company.env()),
-        );
+        let publisher = Publisher::new(store, &company.config()?.routing, login, origin);
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)

@@ -19,6 +19,10 @@ use co_core::{
     Refusal,
     Sha,
     System,
+    company::{
+        main_ref,
+        remote,
+    },
 };
 use co_github::{
     FetchesMain as _,
@@ -235,18 +239,20 @@ impl HeadCheck<'_> {
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
-    /// Fetches main and `sha` into the main checkout: main's commit.
+    /// Fetches main and `sha` into the main checkout, in a company with a remote: main's commit.
     fn fetched(&self, sha: &str) -> Result<String, String> {
         let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
         let fetch = ["fetch", "--quiet", "--no-tags", "origin", &main, sha];
-        self.checkout
-            .fetches_main(|| self.git(&fetch, None).map(drop))?;
+        if remote() {
+            self.checkout
+                .fetches_main(|| self.git(&fetch, None).map(drop))?;
+        }
         self.git(
             &[
                 "rev-parse",
                 "--verify",
                 "--end-of-options",
-                &format!("{ORIGIN_MAIN}^{{commit}}"),
+                &format!("{}^{{commit}}", main_ref()),
             ],
             None,
         )

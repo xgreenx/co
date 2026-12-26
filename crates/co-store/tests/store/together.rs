@@ -197,6 +197,40 @@ fn where_the_one_commit_fails_each_write_lands_by_itself() -> Outcome {
     Ok(())
 }
 
+/// git fails, and the store can't be looked at after it either, so nothing puts the disk right later. Break: take the writes
+/// back from the first to the last, and the first one's line stays on the disk though its writer hears that it failed.
+#[test]
+fn writes_that_fail_together_leave_none_of_their_lines() -> Outcome {
+    let git = GitStore::open();
+    let gits = Gits::default();
+    let store = git.store_with(gits.clone()).applying();
+    store.take_each(&[git.line("zero")?]);
+    let all = [git.line("one")?, git.line("two")?];
+    let calls = [" fast-import ", " status ", " status "];
+    gits.fails.lock().expect("the calls").extend(calls);
+    let made = store.take_each(&all);
+
+    assert!(
+        made.iter().all(|one| matches!(one, Err(Wrong::Store(_)))),
+        "{made:?}"
+    );
+    let log = fs::read_to_string(git.root().join(LOG))?;
+    assert_eq!(log, "{\"text\": \"zero\"}\n");
+
+    assert!(
+        store
+            .take_each(&all)
+            .iter()
+            .all(|one| matches!(one, Ok(Hand::Kept)))
+    );
+    assert_eq!(
+        git.committed(LOG),
+        "{\"text\": \"zero\"}\n{\"text\": \"one\"}\n{\"text\": \"two\"}\n"
+    );
+    assert_eq!(git.status(), "");
+    Ok(())
+}
+
 /// Breaks: look at each write; or go by what is kept after another program wrote.
 #[test]
 fn the_one_who_applies_looks_again_only_once_another_wrote() -> Outcome {

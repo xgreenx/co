@@ -302,7 +302,7 @@ impl Bench {
         })
     }
 
-    fn job(&self, what: &What) -> Outcome<Job> {
+    pub(crate) fn job(&self, what: &What) -> Outcome<Job> {
         Ok(self.since(what, LATER)??)
     }
 
@@ -598,6 +598,22 @@ fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
     let lost =
         said("fatal: unable to access 'https://github.com/': Could not resolve host")?;
     assert!(matches!(lost, Err(Stays::Shut(why)) if why.contains("does not answer")));
+    Ok(())
+}
+
+/// Break: take a project without a `main` for none, though its default branch has another name.
+#[test]
+fn a_project_whose_default_branch_has_another_name_goes() -> Outcome {
+    let bench = Bench::open()?;
+    let github = bench.shown();
+    Bench::git_in(&github, &["branch", "-m", "main", "trunk"])?;
+    let what = bench.run(&TEST)?;
+    let job = bench.job(&what)?;
+    assert_eq!(Some(&job.commit), what.commit.as_ref());
+    assert_eq!(job.shown, what.commit);
+
+    Bench::git_in(&github, &["symbolic-ref", "HEAD", "refs/heads/none"])?;
+    bench.stays("no main or default branch", &what)?;
     Ok(())
 }
 

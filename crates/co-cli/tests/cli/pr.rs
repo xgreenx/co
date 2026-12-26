@@ -2100,12 +2100,14 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
         let CrowdAsk {
             own,
             files,
+            lines,
             text,
             tip,
             draft,
             ..
         } = asked.ask;
         assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
+        assert_eq!(lines, Some(1));
         assert_eq!(
             tip.map(|tip| (tip.branch, tip.head.to_string())),
             Some(stands.clone())

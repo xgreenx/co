@@ -461,6 +461,7 @@ impl Reader {
             | Body::PrHelped(_)
             | Body::ChangeOpened(_)
             | Body::ChangeShown(_)
+            | Body::RowsDesigned(_)
             | Body::Published(_)
             | Body::RunOver(_)
             | Body::PrHeld(_)

@@ -37,6 +37,7 @@ use crate::{
         plan_row::{
             PlanPart,
             PlanRowArgs,
+            PlanSplitArgs,
             PlanStepsArgs,
         },
     },
@@ -89,7 +90,8 @@ impl Command for PlanArgs {
         match &self.part {
             Some(
                 PlanPart::Row(PlanRowArgs { row, .. })
-                | PlanPart::Steps(PlanStepsArgs { row, .. }),
+                | PlanPart::Steps(PlanStepsArgs { row, .. })
+                | PlanPart::Split(PlanSplitArgs { row, .. }),
             ) => Some(About::default().rows([&row.row]).within(&row.task)),
             None => None,
         }
@@ -123,6 +125,13 @@ impl Command for PlanArgs {
             }
             Some(PlanPart::Steps(steps)) => {
                 out.print(steps.told(&mut co)?)?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Some(PlanPart::Split(split)) => {
+                let github = place.github()?;
+                let (id, planned, told) = split.write(&mut co, &github)?;
+                place.tell_planned(out, store, &id, &[planned])?;
+                out.print(told)?;
                 return Ok(ExitCode::SUCCESS);
             }
             None => {}
