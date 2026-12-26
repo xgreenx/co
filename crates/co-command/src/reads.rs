@@ -54,6 +54,19 @@ static NEXT: LazyLock<Regex> = pattern!(r#"(?im)^link:.*?<https://api\.github\.c
 /// A place in a route that gh fills in from its folder, which the daemon's gh has none of.
 static FILLED: LazyLock<Regex> = pattern!(r"\{|:(?:owner|repo|branch)(?:[^a-z]|$)");
 
+/// What of a repository a route reads here, whole: the steps after its name.
+static PARTS: LazyLock<Regex> = pattern!(
+    r"(?x)^(?:
+        (?:branches|check-runs|check-suites|comments|commits|compare|contents|deployments|git|issues|labels|milestones
+            |pulls|readme|releases|rules|rulesets|statuses|tags)(?:/.+)?
+        | actions/(?:artifacts|jobs|runs|workflows)(?:/[^/%]+)?
+        | actions/runs/[^/%]+/(?:approvals|artifacts|attempts/[0-9]+(?:/jobs)?|jobs|timing)
+        | actions/workflows/[^/%]+/runs
+        | attestations/[^/%]+ | environments(?:/[^/%]+)?
+        | activity | assignees | contributors | forks | immutable-releases | languages | stargazers | subscribers | topics
+    )$"
+);
+
 /// The name of an account, whole.
 static ACCOUNT: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9-]*$");
 
@@ -387,7 +400,7 @@ impl Steps<'_> {
 
 impl Of {
     /// Whose data the REST route `route` shows. A full address, a route that GitHub or gh may read otherwise and one that
-    /// names neither a repository nor an account are refused, and so is an archive, which is no text.
+    /// names neither one of the [`PARTS`] of a repository nor an account are refused.
     fn route(route: &str) -> Result<Of, NoRead> {
         let strange = || NoRead::Strange(route.to_owned());
         let path = route.split('?').next().unwrap_or_default();
@@ -401,8 +414,11 @@ impl Of {
         }
         let mut steps = path.split('/');
         match (steps.next(), steps.next(), steps.next(), steps.next()) {
-            (Some("repos"), _, _, Some("tarball" | "zipball")) => Err(strange()),
-            (Some("repos"), Some(owner), Some(name), _) => {
+            (Some("repos"), Some(owner), Some(name), part) => {
+                let part = part.map(|first| iter::once(first).chain(steps).collect::<Vec<_>>().join("/"));
+                if part.is_some_and(|part| !PARTS.is_match(&part)) {
+                    return Err(strange());
+                }
                 Ok(Of::Repo(format!("{owner}/{name}").parse().map_err(|_| strange())?))
             }
             // What else stands below an account can show what the login alone may see elsewhere, such as its events.

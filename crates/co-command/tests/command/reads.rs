@@ -177,6 +177,33 @@ fn no_other_call_is_a_read() {
         "api repos/o/r#x",
         "api repos/o/r/zipball",
         "api repos/o/r/tarball/main",
+        "api repos/o/r/secret-scanning/alerts",
+        "api repos/o/r/secret-scanning/alerts/1",
+        "api repos/o/r/security-advisories",
+        "api repos/o/r/security-advisories/GHSA-1",
+        "api repos/o/r/dependabot/alerts",
+        "api repos/o/r/dependabot/secrets",
+        "api repos/o/r/code-scanning/alerts",
+        "api repos/o/r/actions/variables",
+        "api repos/o/r/actions/variables/X",
+        "api repos/o/r/actions/secrets",
+        "api repos/o/r/actions/jobs/1/logs",
+        "api repos/o/r/actions/runs/1/logs",
+        "api repos/o/r/actions/runs/1/attempts/1/logs",
+        "api repos/o/r/actions/artifacts/1/zip",
+        "api repos/o/r/environments/e/variables",
+        "api repos/o/r/environments/e%2Fvariables",
+        "api repos/o/r/environments/e/secrets",
+        "api repos/o/r/hooks",
+        "api repos/o/r/hooks/1",
+        "api repos/o/r/invitations",
+        "api repos/o/r/keys",
+        "api repos/o/r/collaborators",
+        "api repos/o/r/collaborators/ada/permission",
+        "api repos/o/r/traffic/views",
+        "api repos/o/r/codespaces/secrets",
+        "api repos/o/r/issuesx",
+        "api repos/o/r/pulls%2F9",
         "api repos/o/r/releases/assets/1 -H Accept:application/octet-stream",
     ] {
         assert!(
@@ -481,6 +508,50 @@ fn what_is_no_text_is_not_given() {
     let gh = Gh::of("private", &[0xff, 0xfe]);
     let given = owners(&gh, Hands::at(noon())).read("dev-1", &read("pr view 9").expect("a read"), on_ada);
     assert!(matches!(given, Err(ReadError::NoText)), "{given:?}");
+}
+
+/// Break: leave out one of the parts of a repository that members read.
+#[test]
+fn a_repository_is_read_in_these_parts() {
+    for part in [
+        "pulls",
+        "pulls/9/comments",
+        "issues/9/timeline",
+        "issues/comments",
+        "commits/a/check-runs",
+        "commits/a/status",
+        "compare/a...b",
+        "contents/src/a.rs",
+        "git/ref/heads/a/b",
+        "tags",
+        "branches/a%2Fb",
+        "branches/a/protection",
+        "releases/latest",
+        "releases/assets/1",
+        "labels",
+        "milestones",
+        "readme",
+        "actions/runs",
+        "actions/runs/1",
+        "actions/runs/1/jobs",
+        "actions/runs/1/attempts/2/jobs",
+        "actions/jobs/1",
+        "actions/workflows/ci.yml/runs",
+        "check-runs/1/annotations",
+        "check-suites/1",
+        "statuses/a",
+        "rulesets/1",
+        "rules/branches/main",
+        "environments",
+        "environments/e",
+        "deployments/1/statuses",
+        "activity?ref=refs/heads/a",
+        "attestations/sha256:a",
+        "immutable-releases",
+    ] {
+        let route = format!("api repos/o/r/{part}");
+        assert!(read(&route).is_ok(), "{route}: {:?}", read(&route));
+    }
 }
 
 #[test]
