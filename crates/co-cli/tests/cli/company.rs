@@ -218,6 +218,11 @@ use co_store::{
     },
 };
 use co_watch::{
+    alsochanged::{
+        AlsoChanged,
+        AlsoChangedRoute,
+        NamedFiles,
+    },
     calls::HearRoute,
     duty::{
         Duty,
@@ -304,6 +309,9 @@ struct Queue {
     news: Option<GivenNews>,
     /// The open review that the caller hears of.
     review: Option<String>,
+    /// The files that a take asked about, and who changes their functions.
+    begun: Option<NamedFiles>,
+    also: AlsoChanged,
 }
 
 /// The line of a next piece.
@@ -338,6 +346,7 @@ enum Written {
     Files(Vec<Picked>),
     Laid(LaidName),
     Question(Box<Asking>),
+    Begun(NamedFiles),
 }
 
 impl Post {
@@ -546,6 +555,11 @@ impl Case {
                 (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
+                }
+                (AlsoChangedRoute::NAME, Some(Written::Begun(begun)), _) => {
+                    let mut queue = taken.1.lock().expect("the queue");
+                    queue.begun = Some(begun);
+                    Answer::of(&queue.also)
                 }
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
