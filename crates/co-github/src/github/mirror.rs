@@ -518,13 +518,7 @@ impl Mirror<'_> {
         }
     }
 
-    /// Fetches `commit`, with what it stands on, where no ref holds it.
-    pub fn hold(&self, commit: &Sha) -> Result<()> {
-        self.open()?;
-        self.asks(&FETCH, &[commit.as_str().to_owned()]).map(drop)
-    }
-
-    /// What `git grep` with `how` prints of the files under `folder` at `commit`, which [`Mirror::hold`] fetched, a
+    /// What `git grep` with `how` prints of the files under `folder` at `commit`, which [`Mirror::hold`] holds, a
     /// line each without the commit's name; none where nothing matches.
     pub fn grep(&self, commit: &Sha, folder: &str, how: &[&str]) -> Result<Vec<String>> {
         let mut args = vec!["grep", "--no-color", "-I"];

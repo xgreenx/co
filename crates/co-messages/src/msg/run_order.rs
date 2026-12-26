@@ -113,7 +113,7 @@ impl RunOrders {
     /// read; or the files can't be read.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
         let copy = self.copies.of(&run.repo);
-        let found = copy.hold(head).and_then(|()| {
+        let found = copy.hold(&[head]).and_then(|()| {
             let naming = copy.grep(head, WORKFLOWS, &["-l", "-F", "-e", STARTER])?;
             let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;
             Ok((naming, calls))
