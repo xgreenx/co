@@ -13,6 +13,7 @@ use co_core::{
     Refusal,
     Repo,
     TaskId,
+    TimePart,
     WordId,
     daemon::{
         Route,
@@ -224,9 +225,9 @@ pub struct RowFacts {
     /// no time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<TimeUsed>,
-    /// The newest answer in its talk to why its time ran out; none while there is none.
+    /// The newest answer in its talk to why its time ran out; none while there is none, or where the page may not show it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub late: Option<LateAnswer>,
+    pub late: Option<LateLine>,
     /// When something of it last changed.
     pub moved: Option<At>,
     /// Its requests that are open or merged, the open ones first.
@@ -313,6 +314,17 @@ pub enum RequestState {
     Open,
     /// It merged.
     Merged,
+}
+
+/// A member's answer in a row's talk to why its time ran out, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateLine {
+    /// The part of the time it is about.
+    pub part: TimePart,
+    /// What it says.
+    pub text: Line,
+    /// When it was written.
+    pub at: At,
 }
 
 /// What a row is, for a reader who does not work on it.
@@ -600,7 +612,9 @@ impl<'t> Open<'t> {
             waits: words.filter(|words| words.lists).map(|_| self.awaited(row)),
             steps: standing.and_then(|standing| standing.steps),
             time: standing.and_then(|standing| standing.time),
-            late: standing.and_then(|standing| standing.late.clone()),
+            late: standing
+                .and_then(|standing| standing.late.as_ref())
+                .and_then(|late| self.late(late)),
             moved: standing.and_then(|standing| standing.moved),
             requests: standing.map_or_else(Vec::new, |standing| self.requests(standing)),
             plain: row.plain.as_ref().and_then(|plain| self.plain(plain)),
@@ -718,6 +732,15 @@ impl<'t> Open<'t> {
             },
         });
         requested.collect()
+    }
+
+    /// `late` as the page shows it; none where its text may not be shown.
+    fn late(&self, late: &LateAnswer) -> Option<LateLine> {
+        Some(LateLine {
+            part: late.part,
+            text: self.line(&late.text)?,
+            at: late.at,
+        })
     }
 
     fn plain(&self, plain: &co_store::Plain) -> Option<Plain> {
