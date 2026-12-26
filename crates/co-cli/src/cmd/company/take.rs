@@ -50,8 +50,11 @@ pub struct TakeArgs {
     /// Why nobody else can do a part of a row of more than three points now.
     #[arg(long, requires = "row")]
     whole: Option<String>,
+    /// What of your own broke live: its mend goes before the piece you have in work.
+    #[arg(long, value_name = "what", requires = "row")]
+    mend: Option<String>,
     /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
-    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole"])]
+    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend"])]
     not: Option<String>,
 }
 
@@ -75,6 +78,7 @@ impl Command for TakeArgs {
             alone,
             because,
             whole,
+            mend,
             not,
         } = self;
         let place = &ctx.company;
@@ -103,7 +107,12 @@ impl Command for TakeArgs {
         let roster = Roster::of(&**store)?;
         let wanted = Wanted {
             rows: [row.join(" ")].into_iter().chain(with).collect(),
-            said: TakeSaid { alone, because, whole },
+            said: TakeSaid {
+                alone,
+                because,
+                whole,
+                mend,
+            },
         };
         let took = co.take(&id, wanted)?;
         for gone in &took.gone {
