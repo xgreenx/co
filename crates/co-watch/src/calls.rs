@@ -346,7 +346,10 @@ impl Open {
                     pr: pr.clone(),
                     task: task.id.clone(),
                     title: task.title.clone(),
-                    rows: task.rows_of(pr).to_vec(),
+                    rows: task
+                        .designs
+                        .get(pr)
+                        .map_or_else(|| task.rows_of(pr).to_vec(), Vec::clone),
                     mends: task.mends.get(pr).cloned(),
                     author: author.to_owned(),
                     outside: task.outside.get(pr).cloned(),

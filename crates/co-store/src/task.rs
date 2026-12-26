@@ -38,6 +38,7 @@ use co_core::{
     Blocker,
     Body,
     Chatted,
+    Designs,
     Event,
     Group,
     Left,
@@ -450,6 +451,9 @@ pub struct Task {
     pub outside: IndexMap<PullRequestRef, String>,
     /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// The plan rows that each linked design is of, by their ids. A design is none of the requests of its row: its merge ends
+    /// no work there.
+    pub designs: IndexMap<PullRequestRef, Vec<String>>,
     /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// Each PR that a change of its rows went into, with when and by whom each row's did.
@@ -699,8 +703,13 @@ impl Task {
             Body::PrRow(named) => {
                 let rows: Vec<String> =
                     named.beside.iter().chain([&named.row]).cloned().collect();
-                self.last_rows.insert(named.url.clone(), rows.clone());
-                self.names_rows(&named.url, Some(rows));
+                match self.designs.get_mut(&named.url) {
+                    Some(held) => *held = rows,
+                    None => {
+                        self.last_rows.insert(named.url.clone(), rows.clone());
+                        self.names_rows(&named.url, Some(rows));
+                    }
+                }
             }
             Body::PrRowLeft(left) => {
                 if let Some(mut rows) = self.pr_rows.get(&left.url).cloned() {
@@ -767,6 +776,14 @@ impl Task {
                 self.runs_over.insert(over.run);
             }
             Body::PrTagged(tagged) => {
+                if Designs::is_seat(&tagged.importance)
+                    && !self.designs.contains_key(&tagged.url)
+                {
+                    let rows = self.rows_of(&tagged.url).to_vec();
+                    self.names_rows(&tagged.url, None);
+                    self.last_rows.shift_remove(&tagged.url);
+                    self.designs.insert(tagged.url.clone(), rows);
+                }
                 let tags = self.tags.entry(tagged.url.clone()).or_default();
                 if !tags.contains(&tagged.importance) {
                     tags.push(tagged.importance.clone());

@@ -546,7 +546,8 @@ fn a_ready_request_opens_every_seat_of_its_route_at_once() {
     );
 }
 
-/// Breaks: go by the switch alone and not by when the request was linked; or by the link and not by the draft.
+/// Breaks: go by the switch alone and not by when the request was linked; by the link and not by the draft; or judge a draft
+/// that calls no role, which reads as one whose reviews are all in.
 #[test]
 fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
     let mut seats = Seats::of(READY);
@@ -561,6 +562,8 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
         ..READY
     });
     assert_eq!(seats.called(), Vec::<String>::new());
+    let shown = seats.duty.board.seats(&pull(URL));
+    assert!(shown.is_none(), "no review of a draft is judged");
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
 }

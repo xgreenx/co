@@ -180,15 +180,6 @@ impl Company<'_> {
                 .into(),
                 None,
             )?;
-            // Another author's link says anew which rows a request is for: a design stays that of its row.
-            if writes_design && let [row, beside @ ..] = task.rows_of(pr) {
-                let named = PrRow {
-                    url: pr.clone(),
-                    row: row.clone(),
-                    beside: beside.to_vec(),
-                };
-                self.append(write, task_id, named.into(), None)?;
-            }
             if let Some(pushed) = &link.pushed {
                 self.append(write, task_id, pushed.clone().into(), None)?;
             }

@@ -179,6 +179,14 @@ impl Designs {
     pub fn is_seat(tag: &str) -> bool {
         tag.starts_with(Designs::SEAT)
     }
+
+    /// Whether `groups` are what such a `tag` calls: its own role and no other.
+    pub fn calls_its_role(tag: &str, groups: &[Group]) -> bool {
+        match groups {
+            [group] => matches!(group.as_slice(), [role] if Designs::seat(role) == tag),
+            _ => false,
+        }
+    }
 }
 
 impl Routing {

@@ -201,6 +201,13 @@ impl Hands {
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
             // The daemon alone reads what a change holds.
             Body::PrTagged(tagged) if !tagged.holds.is_empty() => Hands::Daemon,
+            // Written anew with another role, or with none, it takes the named one off without a word.
+            Body::PrTagged(tagged)
+                if Designs::is_seat(&tagged.importance)
+                    && !Designs::calls_its_role(&tagged.importance, &tagged.groups) =>
+            {
+                Hands::Daemon
+            }
             // The roles that write a design are named for its row.
             Body::PrUntagged(untagged) if Designs::is_seat(&untagged.importance) => {
                 Hands::Manager

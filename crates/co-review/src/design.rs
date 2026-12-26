@@ -84,8 +84,8 @@ impl Design {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The design of `row`, which `named` write beside an architect and a developer. Refused where the settings name no
-    /// place for designs, to all but the task's team lead and the manager, where the row is not open or has an open design,
-    /// for a role that reviews nothing, and for more than [`MOST`].
+    /// place for designs, to all but the task's team lead and the manager, for a task whose texts stay with its members, where
+    /// the row is not open or has an open design, for a role that reviews nothing, and for more than [`MOST`].
     pub fn design(
         &self,
         row: &Subtask,
@@ -100,10 +100,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let id = row.task.as_str();
         let task = store.load(id)?;
         self.member(&task, &[self.config.roles.holder(TEAM_LEAD), MANAGER])?;
+        if self.build.closed_tasks()?.named(id).is_some() {
+            return Err(Refusal::new(format!(
+                "the texts of {id} stay with its members, and every member reads a design"
+            ))
+            .into());
+        }
         let mut open = task.unsettled_links().map(|(pr, _)| pr);
-        if let Some(pr) = open.find(|pr| {
-            !task.design_seats(pr).is_empty() && task.rows_of(pr).contains(&row.row)
-        }) {
+        let is_its = |pr: &&PullRequestRef| {
+            task.designs
+                .get(*pr)
+                .is_some_and(|rows| rows.contains(&row.row))
+        };
+        if let Some(pr) = open.find(is_its) {
             return Err(Refusal::new(format!("{row} has its design: {pr}")).into());
         }
         let plan = store.plan(&task.id)?;

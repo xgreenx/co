@@ -508,6 +508,10 @@ impl Company<'_> {
                     Refusal::new(format!("{task_id} links no {pr} of yours.")).into()
                 );
             }
+            // A design stays that of its row, whoever writes it.
+            if let Some(rows) = task.designs.get(pr) {
+                return Ok(RowOfPr::Named(rows.clone()));
+            }
             let held = task.rows_of(pr);
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
             let (row, beside) = match &named {

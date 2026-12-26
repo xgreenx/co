@@ -2,18 +2,30 @@
 
 use std::fs;
 
-use co_core::Group;
+use co_core::{
+    Group,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    TakeSaid,
+    Taken,
+};
 use co_fixtures::{
     github::opened,
+    pr,
     tasks::{
         HEAD,
         commit_id,
         pull,
     },
 };
-use co_review::link::{
-    Link,
-    LinkedFrom,
+use co_review::{
+    link::{
+        Link,
+        LinkedFrom,
+    },
+    pr_row::RowOfPr,
 };
 use co_store::{
     order::Subtask,
@@ -132,7 +144,7 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
     let design = lead.design(&menu, &named(&["security-auditor"]))?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
+    assert_eq!(task.designs[&pull(DRAFT)], ["Menu"]);
     assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_team-lead"));
     let seats: Vec<Group> = task
         .design_seats(&pull(DRAFT))
@@ -143,6 +155,72 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
     assert_eq!(seats, roles.map(|role| vec![role.to_owned()]));
     let again = lead.design(&menu, &[]).refused();
     assert_eq!(again, format!("{menu} has its design: {DRAFT}"));
+    Ok(())
+}
+
+/// Break: write the goal of a task whose texts stay with its members where every member reads it.
+#[test]
+fn a_task_whose_texts_stay_with_its_members_gets_no_design() -> Outcome {
+    let desk = desk()?;
+    let at = tempfile::tempdir()?;
+    let closed = format!("task = \"\"\nclosed = [\"{}\"]\n", desk.task);
+    let desk = desk.with_settings(at.path(), "notes.toml", &closed)?;
+    for key in ["team-lead", "manager"] {
+        let why = desk.co(key).design(&desk.row("Menu")?, &[]).refused();
+        let said = format!("the texts of {} stay with its members", desk.task);
+        assert!(why.starts_with(&said), "{key}: {why}");
+    }
+    Ok(())
+}
+
+/// Breaks: count a design among the requests of its row, so that its merge ends the row's work or ticks a step of it off; or
+/// go on by the roles that it calls, and one from which the manager took each counts.
+#[test]
+fn the_merge_of_a_design_ends_no_work_on_its_row() -> Outcome {
+    const CODE: &str = pr!(12);
+    let desk = desk()?;
+    let mut lead = desk.co("team-lead");
+    let design = lead.design(&desk.row("Menu")?, &[])?;
+    lead.opens_design(&design, &pull(DRAFT))?;
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: "Menu".to_owned(),
+        repos: Vec::new(),
+        said: TakeSaid::default(),
+    };
+    desk.write_as("developer", taken)?;
+    for role in ["architect", "developer"] {
+        let tag = format!("design:{role}");
+        let why = Some("it is written");
+        desk.co("manager").untag(&pull(DRAFT), &tag, why)?;
+    }
+    let merged = |url: &str| PrSettled {
+        url: pull(url),
+        state: PrState::Merged,
+    };
+    desk.write_as("manager", merged(DRAFT))?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.prs_of("Menu"), []);
+    assert!(task.merged_rows(None).is_empty());
+
+    let code = PrLinked {
+        url: pull(CODE),
+        author: String::new(),
+    };
+    desk.write_as("developer", code)?;
+    let of_row = PrRow {
+        url: pull(CODE),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.write_as("developer", of_row)?;
+    desk.write_as("manager", merged(CODE))?;
+    let task = desk.store().load(&desk.task)?;
+    let merged = task.merged_rows(None);
+    let merged: Vec<_> = merged["Menu"].iter().map(|(pr, _)| *pr).collect();
+    assert_eq!(merged, [&pull(CODE)]);
     Ok(())
 }
 
@@ -209,7 +287,9 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
         if may {
             let task = desk.store().load(&desk.task)?;
             assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_architect"));
-            assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
+            assert_eq!(task.designs[&pull(DRAFT)], ["Menu"]);
+            let row = desk.co("architect").row_of(desk.id(), &pull(DRAFT), None)?;
+            assert_eq!(row, RowOfPr::Named(named(&["Menu"])));
             assert_eq!(task.design_seats(&pull(DRAFT)).len(), 2);
         }
     }
