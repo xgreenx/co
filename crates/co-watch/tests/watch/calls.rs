@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Body, Build, Config, Decision, Fix, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffRow, Tags, Trigger,
-    Verdict, WATCHER,
+    Body, Build, Config, Decision, Fix, Group, PrMends, PrRow, PrSettled, PrState, Presence, Refusal, StaffRow, Tags,
+    Trigger, Verdict, WATCHER,
 };
 use co_fixtures::github::{FakeGitHub, app, ci_at};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, verdict_of};
@@ -1047,4 +1047,40 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
     seats.take(FIRST, Some(URL)).expect("the seat");
     assert_eq!(judge.nearest(&[PLAIN]), Some(10));
+}
+
+/// Breaks: offer it to the whole role; ask that reader while it works; call it without a word of what it mends.
+#[test]
+fn a_repair_goes_first_to_who_read_the_merged_request() {
+    for (state, told) in [(Presence::Idle, vec![SECOND]), (Presence::Working, vec![FIRST])] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Idle);
+        seats.verdict(SECOND, "developer", Decision::Approve);
+        let settled = PrSettled {
+            url: pull(URL),
+            state: PrState::Merged,
+        };
+        seats.write(MANAGER, settled);
+        seats.is(SECOND, "developer", state);
+        let tenth = URL.replace("/pull/9", "/pull/10");
+        seats.requests(10..=10);
+        let mend = PrMends {
+            url: pull(&tenth),
+            mends: pull(URL),
+        };
+        seats.write(AUTHOR, mend);
+
+        let calls = seats.turn();
+
+        let of_developers: Vec<&(String, String)> = calls
+            .iter()
+            .filter(|(to, _)| [FIRST, SECOND].contains(&to.as_str()))
+            .collect();
+        let heard: Vec<&str> = of_developers.iter().map(|(to, _)| to.as_str()).collect();
+        assert_eq!(heard, told, "{calls:?}");
+        for (_, text) in of_developers {
+            assert!(text.contains(&format!("It mends {URL}: ")), "{text}");
+            assert!(!text.contains("your review again"), "{text}");
+        }
+    }
 }

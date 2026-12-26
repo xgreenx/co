@@ -306,6 +306,8 @@ pub struct Task {
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// The merged PR that each linked PR mends.
+    pub mends: IndexMap<PullRequestRef, PullRequestRef>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -521,6 +523,9 @@ impl Task {
                         rows.retain(|row| *row != left.row);
                     }
                 }
+            }
+            Body::PrMends(mend) => {
+                self.mends.insert(mend.url.clone(), mend.mends.clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
