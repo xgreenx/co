@@ -21,7 +21,7 @@ use super::{
     BRANCH, CURRENT, HEADS, HELD, LiveStore, MESSAGES, ROTATE_AT, ReadStore, Remake, SEEN, StoreError, TRIES, Write,
     Writers, write,
 };
-use crate::publish::Spawn;
+use crate::publish::{Held, Spawn};
 use crate::task::TaskFile;
 
 /// How co changes a file only it writes.
@@ -418,8 +418,8 @@ impl Store {
         tracing::warn!(log = %current, %error, "co-store: a later write renames the log");
     }
 
-    /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and says what waits once
-    /// the oldest of it waited a minute.
+    /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and none is at work: one at
+    /// work looks for this write once it let the lock go. Says what waits once the oldest of it waited a minute.
     fn publish_after(&self) {
         match self.unpublished() {
             Ok(None) => return,
@@ -429,7 +429,16 @@ impl Store {
             Ok(Some(_)) => {}
             Err(error) => tracing::warn!(%error, "co-store: what waits for co publish is unknown"),
         }
-        if let Some(publish) = &self.publish {
+        let Some(publish) = &self.publish else {
+            return;
+        };
+        // The look lets the lock go before the start, or the publisher would find it held and leave.
+        let at_work = Held::of(self).map(|held| held.is_none());
+        let at_work = at_work.unwrap_or_else(|error| {
+            tracing::warn!(%error, "co-store: whether a publisher is at work is unknown");
+            false
+        });
+        if !at_work {
             publish.start();
         }
     }

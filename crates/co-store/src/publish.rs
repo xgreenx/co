@@ -11,10 +11,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use co_core::company::OWNER;
-use co_core::{Done, Env, OneLine as _, RunError};
+use co_core::{Done, Env, IfThere as _, OneLine as _, RunError};
 use co_github::{Ancestry, Holds};
 use co_sys::{FileLock, NewSession};
 use jiff::Timestamp;
@@ -26,6 +26,11 @@ use crate::store::{HEADS, ReadStore, SEEN, StoreError, UNSEEN, Unpublished};
 
 /// One push carries at most this many commits: a push given up on sends nothing, and 300 commits took 13 s.
 pub const AT_ONCE: usize = 500;
+/// The writes of this long after a push go together in the next one. A write waits no longer for its push, so it stays
+/// below the minute after which a write says that commits wait.
+pub const TOGETHER: Duration = Duration::from_secs(30);
+/// The upkeep runs once in this many pushes: until then a log opens the few commits that the commit-graph lacks.
+pub const UPKEEP_EACH: u64 = 20;
 /// A failed push is tried again this long after it, or at the next write, whichever comes first.
 pub const RETRY: Duration = Duration::from_secs(30);
 /// The managers hear of pushes that failed once the oldest unpublished commit waited this long.
@@ -39,6 +44,9 @@ pub const LOG: &str = "publish.log";
 const REJECTED: &str = "[rejected]";
 /// The publishers' lock in the store's git folder: one pushes at a time.
 const LOCK: &str = "co-publish.lock";
+/// The file beside the lock that is written at each push: when it was tells the last push, and it holds how many there
+/// were.
+const PUSHES: &str = "co-publish.pushes";
 /// The variable git counts its settings from the environment by; without it a push goes as whoever runs it.
 const CONFIG_COUNT: &str = "GIT_CONFIG_COUNT";
 /// The names of the `n`th setting's key and value, git reading only those below [`CONFIG_COUNT`].
@@ -55,7 +63,7 @@ const HOME: &str = "HOME";
 const ASKPASS: [&str; 2] = ["GIT_ASKPASS", "SSH_ASKPASS"];
 /// The most of a failed push's words one log line keeps.
 const SAID: usize = 300;
-/// The store's upkeep after each push, in order.
+/// The store's upkeep after a push, in order.
 ///
 /// - The commit-graph gains the new commits with their changed-path filters, which let a path-limited log of the
 ///   store (`co needs`' questions, a plan's last write) skip each commit that left the path alone: 2.4 s to 0.14 s
@@ -368,6 +376,15 @@ pub enum PublishError {
         #[source]
         source: io::Error,
     },
+    /// The file that tells of the last push did not read or was not written.
+    #[error("the publisher's count of pushes {}: {source}", path.display())]
+    Pushes {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        #[source]
+        source: io::Error,
+    },
     /// Nothing would wake the publisher between turns: the kernel's listener stopped.
     #[error("the publisher cannot wait for the branch's next change: {0}")]
     Paused(#[source] io::Error),
@@ -379,10 +396,46 @@ pub struct Held {
     _lock: FileLock,
 }
 
+impl Held {
+    /// The lock of the publishers of `store`, taken without waiting; none while a publisher holds it, which then owns
+    /// the backlog.
+    pub(crate) fn of(store: &ReadStore) -> Result<Option<Held>, PublishError> {
+        let path = store.own_git_folder()?.join(LOCK);
+        let lock = FileLock::try_open(&path).map_err(|source| PublishError::Lock { path, source })?;
+        Ok(lock.map(|lock| Held { _lock: lock }))
+    }
+}
+
+/// What ended a wait of the publisher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Woke {
+    /// Something changed in the folder of the branch's ref.
+    Changed,
+    /// The time came that the wait was given.
+    Due,
+}
+
 /// What the publisher waits on between turns: a deadline, the branch's next commit, or a hand merge.
 pub trait Pause {
     /// Returns once the store's branch changes, or at `until` when one is given; an error when nothing would wake it.
-    fn until_change(&mut self, until: Option<Instant>) -> io::Result<()>;
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke>;
+}
+
+/// The pushes of a store so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pushes {
+    /// When the last one was.
+    last: Option<SystemTime>,
+    count: u64,
+}
+
+impl Pushes {
+    /// How much of [`TOGETHER`] is left at `now`; none once it passed. A last push after `now`, as a clock set back
+    /// leaves it, holds the next one no longer than that.
+    fn left(&self, now: SystemTime) -> Option<Duration> {
+        let since = now.duration_since(self.last?).unwrap_or_default();
+        TOGETHER.checked_sub(since).filter(|left| !left.is_zero())
+    }
 }
 
 /// Pushes the store's unpublished commits to origin's branch as the App.
@@ -412,9 +465,7 @@ impl<'s> Publisher<'s> {
     /// The publishers' lock, taken without waiting; none while another publisher holds it, which then owns the
     /// backlog.
     pub fn lock(&self) -> Result<Option<Held>, PublishError> {
-        let path = self.store.own_git_folder()?.join(LOCK);
-        let lock = FileLock::try_open(&path).map_err(|source| PublishError::Lock { path, source })?;
-        Ok(lock.map(|lock| Held { _lock: lock }))
+        Held::of(self.store)
     }
 
     /// The folder holding the branch's ref, which changes at each commit and at a hand merge.
@@ -432,13 +483,14 @@ impl<'s> Publisher<'s> {
         self.lock()
     }
 
-    /// Pushes until origin's branch has every commit: a failed push is tried again at [`RETRY`] or at the branch's
+    /// Pushes until origin's branch has every commit, [`TOGETHER`] after the push before at the earliest: a failed push is tried again at [`RETRY`] or at the branch's
     /// next change, a refused one once a hand merge moved the branch, and `tell` hears of each stall once. It returns
     /// at once while another publisher holds the lock.
     pub fn run(&mut self, pause: &mut dyn Pause, tell: &mut dyn FnMut(Stall)) -> Result<(), PublishError> {
         let mut held = self.lock()?;
         while let Some(lock) = held {
             loop {
+                self.gather(pause)?;
                 match self.turn(&lock)? {
                     Push::Clean => break,
                     Push::Pushed => {}
@@ -468,11 +520,48 @@ impl<'s> Publisher<'s> {
     fn pause(&self, pause: &mut dyn Pause, until: Option<Instant>) -> Result<(), PublishError> {
         let before = self.branch()?;
         loop {
-            pause.until_change(until).map_err(PublishError::Paused)?;
-            if until.is_some_and(|until| Instant::now() >= until) || self.branch()? != before {
+            let woke = pause.until_change(until).map_err(PublishError::Paused)?;
+            if woke == Woke::Due || self.branch()? != before {
                 return Ok(());
             }
         }
+    }
+
+    /// Waits until [`TOGETHER`] has passed since the last push, where something waits for the next: what is written
+    /// meanwhile goes with it.
+    fn gather(&self, pause: &mut dyn Pause) -> Result<(), PublishError> {
+        let Some(left) = self.pushes()?.left(SystemTime::now()) else {
+            return Ok(());
+        };
+        if self.store.unpublished()?.is_none() {
+            return Ok(());
+        }
+        let until = Instant::now() + left;
+        while pause.until_change(Some(until)).map_err(PublishError::Paused)? == Woke::Changed {}
+        Ok(())
+    }
+
+    fn pushes_file(&self) -> Result<PathBuf, PublishError> {
+        Ok(self.store.own_git_folder()?.join(PUSHES))
+    }
+
+    /// The pushes so far; none where no file tells of them.
+    fn pushes(&self) -> Result<Pushes, PublishError> {
+        let path = self.pushes_file()?;
+        let read = || -> io::Result<Option<Pushes>> {
+            let Some(text) = fs::read_to_string(&path).if_there()? else {
+                return Ok(None);
+            };
+            Ok(Some(Pushes {
+                last: Some(fs::metadata(&path)?.modified()?),
+                count: text.trim().parse().unwrap_or_default(),
+            }))
+        };
+        let pushes = read().map_err(|source| PublishError::Pushes {
+            path: path.clone(),
+            source,
+        })?;
+        Ok(pushes.unwrap_or_default())
     }
 
     /// The store's branch, by its commit.
@@ -503,6 +592,7 @@ impl<'s> Publisher<'s> {
         self.origin.unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
         // One commit for the push and for origin's branch after it: a write that lands meanwhile stays unpublished.
         let next = self.next(&waiting)?;
+        let whole = next == HEADS;
         let next = self
             .git(&["rev-parse", "--verify", &format!("{next}^{{commit}}")])?
             .checked()?
@@ -512,11 +602,9 @@ impl<'s> Publisher<'s> {
         if pushed.succeeded() {
             // A push by address moves no remote branch: origin's is set to what it now holds.
             self.git(&["update-ref", SEEN, &next])?.checked()?;
-            for upkeep in UPKEEP {
-                let done = self.git(upkeep)?;
-                if !done.succeeded() {
-                    tracing::warn!(git = %upkeep.join(" "), said = %Publisher::said(&done), "co-store: the upkeep after a push failed");
-                }
+            // A part of a long backlog is no push of its own: the next part follows at once.
+            if whole {
+                self.pushed()?;
             }
             return Ok(Push::Pushed);
         }
@@ -538,6 +626,22 @@ impl<'s> Publisher<'s> {
             said: Publisher::said(&pushed),
             waiting,
         })
+    }
+
+    /// Counts a push, and does the upkeep that is due with it.
+    fn pushed(&self) -> Result<(), PublishError> {
+        let count = self.pushes()?.count;
+        if count.is_multiple_of(UPKEEP_EACH) {
+            for upkeep in UPKEEP {
+                let done = self.git(upkeep)?;
+                if !done.succeeded() {
+                    tracing::warn!(git = %upkeep.join(" "), said = %Publisher::said(&done), "co-store: the upkeep after a push failed");
+                }
+            }
+        }
+        let path = self.pushes_file()?;
+        let text = format!("{}\n", count.wrapping_add(1));
+        fs::write(&path, text).map_err(|source| PublishError::Pushes { path, source })
     }
 
     /// The newest commit of the next push: the branch, or the [`AT_ONCE`]th commit origin lacks when more wait. A

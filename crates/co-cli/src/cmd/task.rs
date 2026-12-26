@@ -16,7 +16,7 @@ use co_review::company::{Merges, NewTask, Pin};
 use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
-use co_store::publish::{AppLogin, Pause, Publisher, Stall};
+use co_store::publish::{AppLogin, Pause, Publisher, Stall, Woke};
 use co_store::queue::Queue;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, Store};
@@ -589,7 +589,7 @@ impl Heard {
 }
 
 impl Pause for Heard {
-    fn until_change(&mut self, until: Option<Instant>) -> io::Result<()> {
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke> {
         match until {
             Some(at) => self.0.deadlines().set(Retry, at),
             None => self.0.deadlines().cancel(&Retry),
@@ -599,7 +599,9 @@ impl Pause for Heard {
             Some(Next::Input(Input::Dropped(path))) => {
                 Err(io::Error::other(format!("{} is no longer followed", path.display())))
             }
-            _ => Ok(()),
+            Some(Next::Due(_)) => Ok(Woke::Due),
+            Some(Next::Input(_)) => Ok(Woke::Changed),
+            None => Err(io::Error::other("the kernel tells of no more changes")),
         }
     }
 }

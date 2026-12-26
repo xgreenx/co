@@ -6,7 +6,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,9 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::{Clones, command, git};
 use co_store::board::Table;
 use co_store::origin::{Origin, OriginError};
-use co_store::publish::{AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall};
+use co_store::publish::{
+    AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall, TOGETHER, Woke,
+};
 use co_store::store::{Store, StoreError, Writers};
 use serde::Deserialize;
 
@@ -163,19 +166,35 @@ impl Filters {
 struct Never;
 
 impl Pause for Never {
-    fn until_change(&mut self, _until: Option<Instant>) -> io::Result<()> {
+    fn until_change(&mut self, _until: Option<Instant>) -> io::Result<Woke> {
         panic!("the publisher paused")
     }
 }
 
-/// A pause that ends the run: what it was asked for, and the branches as they stood then.
+/// A pause whose time comes at once, and which is never without one.
+struct Due;
+
+impl Pause for Due {
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke> {
+        until.expect("a time");
+        Ok(Woke::Due)
+    }
+}
+
+/// A pause that ends the run at the first wait without a time: how often it was asked for each kind.
+#[derive(Default)]
 struct Stop {
-    asked: Vec<Option<Instant>>,
+    timed: usize,
+    untimed: usize,
 }
 
 impl Pause for Stop {
-    fn until_change(&mut self, until: Option<Instant>) -> io::Result<()> {
-        self.asked.push(until);
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke> {
+        if until.is_some() {
+            self.timed += 1;
+            return Ok(Woke::Due);
+        }
+        self.untimed += 1;
         Err(io::Error::other("the test stops the run here"))
     }
 }
@@ -288,6 +307,75 @@ impl CommandRunner for WritesDuringPush {
     }
 }
 
+/// The system's git, which counts the pushes and the writes of the commit-graph.
+#[derive(Clone, Default)]
+struct Counts {
+    pushes: Arc<AtomicUsize>,
+    graphs: Arc<AtomicUsize>,
+}
+
+impl CommandRunner for Counts {
+    fn run(&self, command: &Run) -> Result<Done, RunError> {
+        for (word, count) in [("push", &self.pushes), ("commit-graph", &self.graphs)] {
+            if command.argv().iter().any(|arg| arg == word) {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        System::default().run(command)
+    }
+}
+
+/// A pause in which one more write lands, as another session's would, before its time comes.
+struct WritesMeanwhile<'s> {
+    store: &'s Store,
+    waits: Vec<Duration>,
+}
+
+impl Pause for WritesMeanwhile<'_> {
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke> {
+        self.waits.push(until.expect("a time").duration_since(Instant::now()));
+        if self.waits.len() > 1 {
+            return Ok(Woke::Due);
+        }
+        Main::write(self.store, "{\"n\": 3}");
+        Ok(Woke::Changed)
+    }
+}
+
+/// Breaks: push at each change; push what stood before the pause alone; do the upkeep at each push; or wait with nothing
+/// to push.
+#[test]
+fn the_writes_after_a_push_go_together_in_the_next() {
+    let main = Main::open();
+    let counts = Counts::default();
+    let store = Store::branch(main.checkout.join(".tasks"), Writers::Any, counts.clone());
+    Main::write(&store, "{}");
+    let publish = |pause: &mut dyn Pause| {
+        Publisher::new(&store, main.login(), main.address())
+            .run(pause, &mut |stall| panic!("{stall:?}"))
+            .expect("the run");
+    };
+    publish(&mut Never);
+    publish(&mut Never);
+    Main::write(&store, "{\"n\": 2}");
+    let mut meanwhile = WritesMeanwhile {
+        store: &store,
+        waits: Vec::new(),
+    };
+
+    publish(&mut meanwhile);
+
+    assert_eq!(main.origin(), main.heads(), "the last write went too");
+    assert_eq!(counts.pushes.load(Ordering::Relaxed), 2);
+    assert_eq!(counts.graphs.load(Ordering::Relaxed), 1);
+    assert_eq!(meanwhile.waits.len(), 2);
+    assert!(
+        meanwhile.waits.iter().all(|wait| *wait <= TOGETHER),
+        "{:?}",
+        meanwhile.waits
+    );
+}
+
 /// Break: push the branch by its name and set origin's branch after it by that name, and a write that lands during the
 /// push counts as published: the next turn finds nothing to push.
 #[test]
@@ -385,15 +473,15 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     let local = main.heads();
     let mut publisher = Publisher::new(&store, main.login(), main.address());
     let mut told = Vec::new();
-    let mut stop = Stop { asked: Vec::new() };
+    let mut stop = Stop::default();
 
     let stopped = publisher.run(&mut stop, &mut |stall| told.push(stall));
 
     assert!(stopped.is_err(), "the run ended at the test's pause");
     assert_eq!(told, [Stall::Refused]);
     assert_eq!(
-        stop.asked,
-        [None],
+        (stop.timed, stop.untimed),
+        (1, 1),
         "a refused push waits for a hand merge, with no deadline"
     );
     assert_eq!(main.origin(), foreign);
@@ -414,7 +502,7 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     );
     let mut told = Vec::new();
     publisher
-        .run(&mut Never, &mut |stall| told.push(stall))
+        .run(&mut Due, &mut |stall| told.push(stall))
         .expect("the run after the merge");
 
     assert!(told.is_empty(), "{told:?}");
