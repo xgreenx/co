@@ -173,15 +173,10 @@ impl DesignRows {
                 "the plan has each row of the design of {of}: the lead changes one there with `co plan row`"
             )));
         }
-        let mut text = match large.unfinished() {
-            true => {
-                let parts: Vec<String> =
-                    rows.iter().map(|row| row.id().to_owned()).collect();
-                plan.with_waits_on(own, &of.row, &parts)
-                    .map_err(Refusal::of)?
-            }
-            false => held.to_owned(),
-        };
+        let parts: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
+        let mut text = plan
+            .with_waits_on(own, &of.row, &parts)
+            .map_err(Refusal::of)?;
         let mut below = of.row.clone();
         for (line, row) in self.table.lines().filter_map(|line| {
             let row = rows.iter().find(|row| row.line == line.text().trim())?;
@@ -302,7 +297,7 @@ impl Company<'_> {
             let held = write.text(id, plan)?;
             let task = write.load(id)?;
             self.member(&task, &[self.config.roles.holder(TEAM_LEAD), MANAGER])?;
-            let Taken { text, new } = rows.over(&held, of)?;
+            let Taken { new, .. } = rows.over(&held, of)?;
             let large = Plan::from(held.as_str()).one_row(&of.row).map_err(Refusal::of)?;
             if let Some(pr) = task.open_requests_of(&of.row).next() {
                 return Err(Refusal::new(format!(
@@ -310,35 +305,15 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let tasks = write.tasks()?.tasks;
-            let before = Waits::of(&tasks, |id| write.plan(id), &told)?;
-            let steps: Vec<RowList> =
-                rows.steps.iter().filter(|list| new.contains(&list.row)).cloned().collect();
-            let rewrite = Rewrite {
-                task_id,
-                file: HandFile::Plan,
-                text: &text,
-                base: None,
-                same: &[],
-                split: SplitAnswer::Given(&rows.split),
-                steps: &steps,
-            };
-            let mut planned = self.written(write, &rewrite, Some(known.clone()))?;
-            let came = RowsDesigned {
-                rows: new.clone(),
-                of: of.row.clone(),
-                url: design.pr.clone(),
-                commit: design.commit.clone(),
-            };
-            self.append(write, id, came.into(), None)?;
             let mut waiting = Vec::new();
+            let mut before = None;
+            // It ends first: the plan has to read as `co plan` wrote it for that.
             if large.unfinished() {
+                let tasks = write.tasks()?.tasks;
+                let waits = Waits::of(&tasks, |id| write.plan(id), &told)?;
                 let staff = self.staff()?;
                 let own = task.member_of(&self.session).unwrap_or(&self.session.id);
                 let by = task.name_of(own, &staff).to_owned();
-                let row = Plan::from(write.text(id, plan)?.as_str())
-                    .one_row(&of.row)
-                    .map_err(Refusal::of)?;
                 let finished = Finished {
                     row: of.row.clone(),
                     results: Vec::new(),
@@ -352,17 +327,44 @@ impl Company<'_> {
                     met: Vec::new(),
                 };
                 let end = RowEnd {
-                    row,
+                    row: large,
                     by: &by,
                     finished,
-                    before: &before,
+                    before: &waits,
                     questions: told.clone(),
                 };
                 let closed = self.end_row(write, task_id, end)?;
-                planned.after = closed.planned.after;
+                before = Some(closed.planned.before);
                 let others = closed.others.into_iter();
                 waiting = others.filter(|(other, _)| other != id).collect();
             }
+            let Taken { text, .. } = rows.over(&write.text(id, plan)?, of)?;
+            let steps: Vec<RowList> = rows
+                .steps
+                .iter()
+                .filter(|list| new.contains(&list.row))
+                .cloned()
+                .collect();
+            let rewrite = Rewrite {
+                task_id,
+                file: HandFile::Plan,
+                text: &text,
+                base: None,
+                same: &[],
+                split: SplitAnswer::Given(&rows.split),
+                steps: &steps,
+            };
+            let mut planned = self.written(write, &rewrite, Some(known.clone()))?;
+            if let Some(before) = before {
+                planned.before = before;
+            }
+            let came = RowsDesigned {
+                rows: new.clone(),
+                of: of.row.clone(),
+                url: design.pr.clone(),
+                commit: design.commit.clone(),
+            };
+            self.append(write, id, came.into(), None)?;
             Ok::<_, CompanyError>(Designed {
                 planned,
                 rows: new,

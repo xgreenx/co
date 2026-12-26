@@ -181,6 +181,8 @@ fn a_design_whose_rows_do_not_fit_changes_nothing() -> Outcome {
             "a design names a role alone",
         ),
         (String::new(), "no table of rows"),
+        (is("| Page: it", "| Fee: it"), "steps for Page"),
+        (is("p.rs | List", "p.rs | Nobody"), "Nobody"),
     ] {
         let case = Case::open(&rows)?;
         let (plan, events) = (case.plan(), case.task()?.events.len());
