@@ -768,13 +768,19 @@ impl Lab {
     }
 }
 
-/// The daemon child: binds the socket, says so, and serves until it is stopped; a SIGTERM ends it as it ends the
-/// daemon.
-fn serve(daemon: Daemon) {
-    let unwound = Unwound::hold().unwrap_or_else(|e| panic!("{e}"));
-    let started = daemon.start().unwrap_or_else(|e| panic!("{e}"));
-    println!("{SERVING}");
-    started.serve(&unwound).unwrap_or_else(|e| panic!("{e}"));
+/// The daemon child of a test.
+trait ServesHere {
+    /// Binds the socket, says so, and serves until it is stopped; a SIGTERM ends it as it ends the daemon.
+    fn serve_here(self);
+}
+
+impl ServesHere for Daemon {
+    fn serve_here(self) {
+        let unwound = Unwound::hold().unwrap_or_else(|e| panic!("{e}"));
+        let started = self.start().unwrap_or_else(|e| panic!("{e}"));
+        println!("{SERVING}");
+        started.serve(&unwound).unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 /// A child that asks the daemon as a member's session: the home its session record goes under, and the socket.
@@ -958,10 +964,9 @@ fn a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log(
     if let (Some(home), Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS))
     {
         let home = Home::at(home);
-        return serve(
-            Daemon::at(&Build::compiled(), home, Some(tasks.into()))
-                .unwrap_or_else(|e| panic!("{e}")),
-        );
+        return Daemon::at(&Build::compiled(), home, Some(tasks.into()))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .serve_here();
     }
     if let (Some(home), Some(socket), Ok(route)) = (
         env::var_os(SEND_HOME),
@@ -1011,10 +1016,9 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     if let (Some(home), Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS))
     {
         let home = Home::at(home);
-        return serve(
-            Daemon::at(&Build::compiled(), home, Some(tasks.into()))
-                .unwrap_or_else(|e| panic!("{e}")),
-        );
+        return Daemon::at(&Build::compiled(), home, Some(tasks.into()))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .serve_here();
     }
     if let (Some(home), Some(socket), Ok(text)) = (
         env::var_os(SEND_HOME),
@@ -1255,10 +1259,9 @@ fn a_daemon_whose_log_does_not_open_ends() {
 #[test]
 fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     if let (None, Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS)) {
-        return serve(
-            Daemon::of(&Build::compiled(), Some(tasks.into()))
-                .unwrap_or_else(|e| panic!("{e}")),
-        );
+        return Daemon::of(&Build::compiled(), Some(tasks.into()))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .serve_here();
     }
     let lab = Lab::open();
     let id = StoreId::of(lab.store.root()).unwrap_or_else(|e| panic!("{e}"));
@@ -2473,11 +2476,7 @@ fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read()
         env::var_os(SERVE_HOME),
         env::var_os(SERVE_TASKS),
     ) {
-        serve(Daemon::at(
-            &Build::at(build),
-            Home::at(home),
-            Some(tasks.into()),
-        )?);
+        Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?.serve_here();
         return Ok(());
     }
     let lab = Lab::open();
@@ -2522,11 +2521,7 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() -> Result<(), Box<dy
         env::var_os(SERVE_HOME),
         env::var_os(SERVE_TASKS),
     ) {
-        serve(Daemon::at(
-            &Build::at(build),
-            Home::at(home),
-            Some(tasks.into()),
-        )?);
+        Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?.serve_here();
         return Ok(());
     }
     let lab = Lab::open();
@@ -2573,11 +2568,7 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
         env::var_os(SERVE_HOME),
         env::var_os(SERVE_TASKS),
     ) {
-        serve(Daemon::at(
-            &Build::at(build),
-            Home::at(home),
-            Some(tasks.into()),
-        )?);
+        Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?.serve_here();
         return Ok(());
     }
     let lab = Lab::open();

@@ -71,19 +71,28 @@ fn pressed() -> PressedList {
     PressedList::of(1, at(0), items)
 }
 
-/// The item whose turn it is.
-fn turn(list: &PressedList) -> Option<u32> {
-    list.turn().map(|listed| listed.item)
+/// What a list says of its items.
+trait ItsItems {
+    /// The item whose turn it is.
+    fn turn_item(&self) -> Option<u32>;
+
+    /// Where `item` stands.
+    fn stand_of(&self, item: u32) -> &Stand;
 }
 
-/// Where `item` stands.
-fn stand(list: &PressedList, item: u32) -> &Stand {
-    &list
-        .items
-        .iter()
-        .find(|listed| listed.item == item)
-        .expect("an item of the list")
-        .stand
+impl ItsItems for PressedList {
+    fn turn_item(&self) -> Option<u32> {
+        self.turn().map(|listed| listed.item)
+    }
+
+    fn stand_of(&self, item: u32) -> &Stand {
+        &self
+            .items
+            .iter()
+            .find(|listed| listed.item == item)
+            .expect("an item of the list")
+            .stand
+    }
 }
 
 fn done() -> News {
@@ -113,7 +122,7 @@ fn first(news: News) -> PressedList {
 fn the_items_run_one_after_the_other_as_pressed() {
     let mut list = pressed();
     for (item, network) in [(4, "test"), (9, "side"), (2, "main")] {
-        assert_eq!(turn(&list), Some(item));
+        assert_eq!(list.turn_item(), Some(item));
         assert_eq!(
             list.start(item, ready(network), at(1)),
             Ok(Some(start(network)))
@@ -125,7 +134,7 @@ fn the_items_run_one_after_the_other_as_pressed() {
         let link = LINK.to_owned();
         list.news(item, News::Runs { link }, at(2))
             .expect("it runs");
-        assert_eq!(turn(&list), Some(item));
+        assert_eq!(list.turn_item(), Some(item));
         list.news(item, done(), at(3)).expect("it runs");
     }
     assert_eq!(list.stand, ListStand::Ended { at: at(3) });
@@ -142,8 +151,8 @@ fn a_list_stops_at_the_first_item_that_is_not_done() {
     ] {
         let list = first(news);
         assert_eq!(list.stand, ListStand::Stopped { at: at(2), item: 4 });
-        assert_eq!(turn(&list), None);
-        assert_eq!(stand(&list, 9), &Stand::Listed { list: 1 });
+        assert_eq!(list.turn_item(), None);
+        assert_eq!(list.stand_of(9), &Stand::Listed { list: 1 });
     }
 }
 
@@ -157,7 +166,7 @@ fn an_item_that_changed_since_the_press_does_not_run() {
         let mut list = pressed();
         assert_eq!(list.start(4, now.clone(), at(1)), Ok(None));
         assert_eq!(list.stand, ListStand::Stopped { at: at(1), item: 4 });
-        assert_eq!(stand(&list, 4), &now);
+        assert_eq!(list.stand_of(4), &now);
     }
 }
 
@@ -181,7 +190,7 @@ fn going_on_runs_the_item_it_stopped_at_as_the_owner_reads_it_now() {
         Ok(start("main"))
     );
     list.news(4, done(), at(4)).expect("it runs");
-    assert_eq!(turn(&list), Some(9));
+    assert_eq!(list.turn_item(), Some(9));
 }
 
 /// Break: start again whatever the list stopped at, and an act that may have run runs twice.
@@ -198,7 +207,7 @@ fn an_item_that_may_have_run_is_not_started_again() {
             Err(NotNow::Started(4))
         );
         list.skip(4, at(3)).expect("it stopped there");
-        assert_eq!(turn(&list), Some(9));
+        assert_eq!(list.turn_item(), Some(9));
     }
 }
 
@@ -219,10 +228,10 @@ fn a_list_goes_on_once_the_approval_it_waited_for_is_given() {
         at(4),
     )
     .expect("it runs");
-    assert_eq!(turn(&list), Some(4));
+    assert_eq!(list.turn_item(), Some(4));
     let mut list = first(waits());
     list.news(4, done(), at(4)).expect("it runs");
-    assert_eq!(turn(&list), Some(9));
+    assert_eq!(list.turn_item(), Some(9));
 }
 
 /// Break: take no news of an unanswered item, and the list stands still at an act that was done after all.
@@ -233,10 +242,10 @@ fn an_unanswered_item_takes_the_answer_that_comes_late() {
     };
     let mut list = first(unanswered());
     list.news(4, done(), at(3)).expect("it was done");
-    assert_eq!(turn(&list), Some(9));
+    assert_eq!(list.turn_item(), Some(9));
     let mut list = first(unanswered());
     list.news(4, failed(), at(3)).expect("it was not done");
-    assert_eq!(turn(&list), None);
+    assert_eq!(list.turn_item(), None);
     let again = list.go_on(&press(4, "test"), ready("test"), at(4));
     assert_eq!(again, Ok(start("test")));
 }
@@ -250,8 +259,8 @@ fn an_item_done_before_its_turn_lets_the_list_go_on() {
         link: LINK.to_owned(),
     };
     assert_eq!(list.start(4, now.clone(), at(2)), Ok(None));
-    assert_eq!(stand(&list, 4), &now);
-    assert_eq!(turn(&list), Some(9));
+    assert_eq!(list.stand_of(4), &now);
+    assert_eq!(list.turn_item(), Some(9));
 }
 
 /// Break: let the news of a skipped item move the list, and two items run at once.
@@ -265,7 +274,7 @@ fn a_skipped_item_no_longer_moves_the_list() {
     list.start(9, ready("side"), at(4)).expect("its turn");
     list.news(4, done(), at(5)).expect("it runs");
     assert_eq!(list.stand, ListStand::Runs { item: 9 });
-    assert!(matches!(stand(&list, 4), Stand::Done { .. }));
+    assert!(matches!(list.stand_of(4), Stand::Done { .. }));
 }
 
 /// Break: go to the next item at the end of the one that ran, and an ended list starts another.
@@ -277,7 +286,7 @@ fn an_ended_list_starts_nothing_more() {
     list.end(at(2)).expect("it runs");
     list.news(4, done(), at(3)).expect("it runs");
     assert_eq!(list.stand, ListStand::Ended { at: at(2) });
-    assert!(matches!(stand(&list, 4), Stand::Done { .. }));
+    assert!(matches!(list.stand_of(4), Stand::Done { .. }));
     assert_eq!(
         list.start(9, ready("side"), at(4)),
         Err(NotNow::NotItsTurn(9))

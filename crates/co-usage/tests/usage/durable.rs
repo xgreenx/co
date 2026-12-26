@@ -9,11 +9,13 @@ use co_core::{
     FormerName,
     SessionRecord,
 };
-use co_store::board::Listed;
+use co_store::{
+    board::Listed,
+    stamp::UtcDay,
+};
 use co_usage::{
     Tokens,
     document::Ask,
-    stamp::UtcDay,
     tokens::round4,
 };
 use jiff::{

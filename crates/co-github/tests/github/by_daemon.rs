@@ -489,6 +489,30 @@ fn the_app_reads_what_it_sees_and_the_daemon_the_rest() {
     assert_eq!(gh.tokens(), ["reads-acme", "reads-acme"]);
 }
 
+/// Breaks: ask GitHub, whose compare is cut, before the daemon's copy; or give up where no daemon answers.
+#[test]
+fn a_whole_compare_is_the_daemons_and_else_githubs() {
+    let answer = format!(r#"{{"files": [], "merge_base_commit": {{"sha": "{HEAD}"}}}}"#);
+    let gh = ScriptedGh::new(&[Answer::ok(&answer)]);
+    let mut held = full();
+    let ends = (sha(OLDER).to_string(), HEAD.to_owned());
+    let compare = Compare {
+        files: Vec::new(),
+        merge_base: "of-the-copy".to_owned(),
+    };
+    held.compares.insert(ends, compare);
+    let read = |daemon: Option<Reads>| {
+        let app = gh.gh().reading_with(Installed).app_alone();
+        let open = None;
+        let reads = DaemonReads { app, daemon, open };
+        let compare = reads.whole_compare(&repo("acme/r"), &sha(OLDER), &sha(HEAD));
+        compare.expect("a compare").merge_base
+    };
+    assert_eq!(read(Some(Reads(held))), "of-the-copy");
+    assert_eq!(gh.tokens(), Vec::<String>::new());
+    assert_eq!(read(None), HEAD);
+}
+
 /// Break: ask the daemon for all of them again, or leave out what it could not read, and why.
 #[test]
 fn of_many_requests_the_daemon_is_asked_for_those_the_app_may_not_read() {

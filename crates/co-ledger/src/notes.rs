@@ -28,6 +28,7 @@ pub use form::{
     Topic,
     Touch,
     Without,
+    refuse_secret,
 };
 pub use near::{
     Near,
@@ -453,7 +454,7 @@ impl Notes {
         if because.is_empty() {
             return Err(Refusal::new(format!("{id} moves with a reason")));
         }
-        form::refuse_secret([because], approvals)?;
+        refuse_secret([because], approvals)?;
         let row = Row::Moved {
             id,
             at: signature.at,

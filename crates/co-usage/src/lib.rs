@@ -28,7 +28,6 @@ pub mod refs;
 pub mod reviews;
 pub mod shell;
 mod spend;
-pub mod stamp;
 pub mod tally;
 pub mod tokens;
 pub mod transcript;

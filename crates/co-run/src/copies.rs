@@ -284,7 +284,6 @@ impl Copy {
     /// What `git <args>` prints in `folder`. No hook that a command left there runs.
     fn git(folder: &Path, args: &[&str]) -> Result<String, CopyError> {
         let own = [
-            "git",
             "-c",
             "core.hooksPath=/dev/null",
             "-c",
@@ -296,10 +295,13 @@ impl Copy {
             "-c",
             "commit.gpgSign=false",
         ];
-        let argv = own.iter().chain(args).map(|word| (*word).to_owned());
         let env = Env::current().real().for_repo();
         let done = System::default()
-            .run(&Command::new(argv, DEADLINE).cwd(folder).env(env))?
+            .run(
+                &Command::git(own.iter().chain(args), DEADLINE)
+                    .cwd(folder)
+                    .env(env),
+            )?
             .checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }

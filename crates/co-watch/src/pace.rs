@@ -27,10 +27,8 @@ use co_core::{
     Refusal,
 };
 use co_messages::messages::record::Wake;
-use co_usage::{
-    Document,
-    stamp::UtcDay as _,
-};
+use co_store::stamp::UtcDay as _;
+use co_usage::Document;
 use jiff::{
     SignedDuration,
     Timestamp,

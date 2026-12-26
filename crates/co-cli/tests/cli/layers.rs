@@ -260,7 +260,11 @@ impl Workspace {
                 lines += fs::read_to_string(file)?.lines().count();
             }
             if lines > most {
-                found.push(format!("{}: {lines} lines, at most {most}", package.name));
+                found.push(format!(
+                    "{}: {lines} lines, at most {most}: move what only some crates use to a crate above it, or raise \
+                     the bound to the next full thousand",
+                    package.name
+                ));
             }
         }
         Ok(found)

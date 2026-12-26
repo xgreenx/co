@@ -53,6 +53,7 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
+    stamp::UtcDay as _,
     store::{
         ReadStore,
         StoreError,
@@ -68,10 +69,7 @@ use co_store::{
     unmarked,
 };
 use indexmap::IndexMap;
-use jiff::{
-    Timestamp,
-    tz::TimeZone,
-};
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -377,11 +375,7 @@ impl Serves for OpenTasks {
                 |error| tracing::warn!(%error, "co-page: the page shows no decision"),
             )
             .ok();
-        let moment = Moment::at(
-            &*self.store,
-            self.store.now().to_zoned(TimeZone::UTC).date(),
-        )
-        .knowing(stand);
+        let moment = Moment::at(&*self.store, self.store.now().utc_day()).knowing(stand);
         let standing = ledger
             .as_ref()
             .map(|read| read.ledger.standing_by_task(&moment))

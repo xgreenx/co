@@ -73,7 +73,6 @@ use co_page::{
         TestedRequest,
     },
     stream::{
-        Answer,
         Changes,
         Entry,
         Held,
@@ -84,7 +83,6 @@ use co_page::{
         StreamRoute,
         Streams,
         Topic,
-        TopicChanges,
     },
     table::TableRoute,
     tasks::{
@@ -153,6 +151,33 @@ struct Page {
     clock: Hands,
 }
 
+/// What a caller of some topics hears of them all, side by side.
+#[derive(Debug, Serialize)]
+struct Heard {
+    held: Held,
+    /// Whether each topic in it is whole.
+    whole: bool,
+    set: Vec<Entry>,
+    gone: Vec<Key>,
+}
+
+impl From<Changes> for Heard {
+    fn from(Changes { held, topics }: Changes) -> Heard {
+        let whole = !topics.is_empty() && topics.values().all(|change| change.whole);
+        let (mut set, mut gone) = (Vec::new(), Vec::new());
+        for change in topics.into_values() {
+            set.extend(change.set);
+            gone.extend(change.gone);
+        }
+        Heard {
+            held,
+            whole,
+            set,
+            gone,
+        }
+    }
+}
+
 impl Page {
     /// T-0001 has `rows`, which stand at `stages`.
     fn open(rows: &[&str], stages: Result<Stages, &'static str>) -> Page {
@@ -182,7 +207,7 @@ impl Page {
         self.desk.said.mail.room.moved(Part::Store);
     }
 
-    fn ask(&self, known: Option<&Held>, poll: Duration) -> Result<Changes, String> {
+    fn ask(&self, known: Option<&Held>, poll: Duration) -> Result<Heard, String> {
         self.asks(known, &ALL, poll)
     }
 
@@ -192,36 +217,30 @@ impl Page {
         known: Option<&Held>,
         topics: &[Topic],
         poll: Duration,
-    ) -> Result<Changes, String> {
+    ) -> Result<Heard, String> {
         let answer = self.streams.serve(Stream {
             known: known.cloned(),
             topics: topics.iter().copied().collect(),
             poll,
             anew: false,
-            by_topic: false,
         });
-        match answer.map_err(|refusal| refusal.to_string())? {
-            Answer::Together(changes) => Ok(changes),
-            Answer::ByTopic(changes) => panic!("it asked for all as one: {changes:?}"),
-        }
+        answer
+            .map(Heard::from)
+            .map_err(|refusal| refusal.to_string())
     }
 
-    /// What a caller of `topics` hears now that holds each by itself.
-    fn each(&self, known: Option<&Held>, topics: &[Topic]) -> TopicChanges {
+    /// What a caller of `topics` hears now, each by itself.
+    fn each(&self, known: Option<&Held>, topics: &[Topic]) -> Changes {
         let answer = self.streams.serve(Stream {
             known: known.cloned(),
             topics: topics.iter().copied().collect(),
             poll: Duration::ZERO,
             anew: true,
-            by_topic: true,
         });
-        match answer.expect("the changes") {
-            Answer::ByTopic(changes) => changes,
-            Answer::Together(changes) => panic!("it asked for each topic: {changes:?}"),
-        }
+        answer.expect("the changes")
     }
 
-    fn since(&self, known: Option<&Held>) -> Changes {
+    fn since(&self, known: Option<&Held>) -> Heard {
         self.ask(known, StreamRoute::POLL).expect("the changes")
     }
 }
@@ -230,8 +249,11 @@ fn row(name: &str) -> Key {
     Key::Row(format!("T-0001/{name}").parse().expect("a key"))
 }
 
-fn keys(changes: &Changes) -> Vec<Key> {
-    changes.set.iter().map(Entry::key).collect()
+impl Heard {
+    /// The key of each entry set, in their order.
+    fn keys(&self) -> Vec<Key> {
+        self.set.iter().map(Entry::key).collect()
+    }
 }
 
 /// Breaks: send the whole again after a change; send a row that stayed as it was; or send nothing at first.
@@ -246,21 +268,23 @@ fn a_change_of_one_row_sends_that_row_alone() {
     let epic = |id: &str| Key::Epic(task(id));
     assert!(first.whole);
     assert_eq!(
-        keys(&first),
+        first.keys(),
         [
             Key::Table,
             Key::Order,
             epic("T-0001"),
             row("Menu"),
             row("Oven"),
-            Key::Last(task("T-0001"))
+            Key::Last(task("T-0001")),
+            Key::Decided(task("T-0001")),
+            Key::Requests(task("T-0001"))
         ]
     );
 
     page.write(&[menu, "Oven | dev-1 | any | 8 | | | | open"]);
     let next = page.since(Some(&first.held));
     assert_eq!(
-        (next.whole, keys(&next), &next.gone[..]),
+        (next.whole, next.keys(), &next.gone[..]),
         (false, vec![row("Oven")], &[][..])
     );
     let [Entry::Row(oven)] = &next.set[..] else {
@@ -288,7 +312,7 @@ fn a_row_that_is_done_goes_and_only_the_orders_move() {
     page.write(&["Menu | dev-1 | any | 3 | | | | done", &oven, &lamp]);
     let next = page.since(Some(&first.held));
 
-    assert_eq!(keys(&next), [Key::Order, Key::Epic(task("T-0001"))]);
+    assert_eq!(next.keys(), [Key::Order, Key::Epic(task("T-0001"))]);
     assert_eq!(next.gone, [row("Menu")]);
     let rows =
         ["T-0001/Oven", "T-0001/Lamp"].map(|key| Some(key.parse().expect("a key")));
@@ -319,7 +343,7 @@ fn whoever_was_away_gets_all_it_missed_and_from_another_daemon_the_whole() {
     let missed = page.since(Some(&first.held));
     let epic = Key::Epic(task("T-0001"));
     assert_eq!(missed.held, third.held);
-    assert_eq!(keys(&missed), [Key::Order, epic, row("Menu"), row("Oven")]);
+    assert_eq!(missed.keys(), [Key::Order, epic, row("Menu"), row("Oven")]);
     assert_eq!(
         (missed.whole, &missed.gone[..]),
         (false, &[row("Lamp")][..])
@@ -332,7 +356,7 @@ fn whoever_was_away_gets_all_it_missed_and_from_another_daemon_the_whole() {
     let whole = page.since(Some(&earlier));
     assert_eq!(
         (whole.whole, whole.set.len(), whole.gone),
-        (true, 6, vec![])
+        (true, 8, vec![])
     );
 }
 
@@ -353,7 +377,7 @@ fn whoever_holds_a_state_from_before_a_forgotten_entry_gets_the_whole() {
     let near = page.since(Some(&second.held));
     assert_eq!((near.whole, near.gone.len()), (false, 1000));
     let far = page.since(Some(&first.held));
-    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 5, 0));
+    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 7, 0));
 }
 
 /// An answer that the test changes, and how often it was asked for.
@@ -459,7 +483,7 @@ impl Company {
     }
 
     /// What a caller that holds all hears once `part` moved.
-    fn news(&self, part: Part, change: impl FnOnce(&Company)) -> Changes {
+    fn news(&self, part: Part, change: impl FnOnce(&Company)) -> Heard {
         let first = self.page.since(None);
         change(self);
         self.moved(part);
@@ -549,7 +573,7 @@ fn each_part_the_table_comes_from_ends_a_wait() {
                     }
                     page.desk.said.mail.room.moved(part);
                     assert_eq!(
-                        keys(&waiting.join().expect("an answer")),
+                        waiting.join().expect("an answer").keys(),
                         [Key::Table],
                         "{part:?}"
                     );
@@ -655,6 +679,8 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
         Entry::Epic(epic),
         Entry::Row(till),
         Entry::Last(_),
+        Entry::Decided(_),
+        Entry::Requests(_),
     ] = &first.set[..]
     else {
         panic!("{:?}", first.set)
@@ -697,18 +723,13 @@ fn a_review_that_moves_no_request_on_sends_the_time_of_the_last_event_alone() {
     review(61);
     let first = page.since(None);
     let requests = first.set.iter().find_map(|entry| match entry {
-        Entry::Epic(epic) => epic
-            .more
-            .as_ref()?
-            .lists
-            .as_ref()
-            .map(|lists| lists.prs.len()),
+        Entry::Requests(requests) => Some(requests.prs.len()),
         _ => None,
     });
     assert_eq!(requests, Some(1));
     review(62);
     assert_eq!(
-        keys(&page.since(Some(&first.held))),
+        page.since(Some(&first.held)).keys(),
         [Key::Last(task("T-0001"))]
     );
 }
@@ -818,39 +839,17 @@ fn what_went_and_what_does_not_read_stands_in_its_topic() {
     );
 }
 
-/// Whoever holds all topics as one reads the lists in the task's entry. Breaks: leave them out of it; send nothing where
-/// a list alone changed; or name an entry that such a caller doesn't know.
+/// Break: send nothing where a list alone changed, or its task with it.
 #[test]
-fn a_list_that_changed_comes_in_its_task_for_who_holds_all_as_one() {
+fn a_list_that_changed_comes_alone() {
     let company = decided(&[]);
-    let apart = company.page.each(None, &[Topic::Table]);
-    let first = company.page.since(None);
-    company.tasks(|tasks| tasks[0].lists.decisions.truncate(1));
-    company.moved(Part::Store);
-
-    let next = company.page.since(Some(&first.held));
-    let [Entry::Epic(epic)] = &next.set[..] else {
-        panic!("one task: {:?}", next.set)
-    };
-    let lists = epic.more.as_ref().and_then(|more| more.lists.as_ref());
-    assert_eq!(lists.map(|lists| lists.decisions.len()), Some(1));
-
-    let alone = company.page.each(Some(&apart.held), &[Topic::Table]);
-    let [Entry::Decided(decided)] = &alone.topics[&Topic::Table].set[..] else {
-        panic!("one list: {alone:?}")
+    let news = company.news(Part::Store, |company| {
+        company.tasks(|tasks| tasks[0].lists.decisions.truncate(1));
+    });
+    let [Entry::Decided(decided)] = &news.set[..] else {
+        panic!("one list: {news:?}")
     };
     assert_eq!(decided.decisions.len(), 1);
-
-    company.tasks(Vec::clear);
-    company.moved(Part::Store);
-    let unread = company.page.since(Some(&next.held));
-    assert!(
-        !unread
-            .gone
-            .iter()
-            .any(|key| matches!(key, Key::Decided(_) | Key::Requests(_))),
-        "{unread:?}"
-    );
 }
 
 /// Break: write the fields of the missing half flat beside the others, where a row reads back with an empty one.
@@ -863,8 +862,9 @@ fn a_row_whose_other_half_is_not_read_yet_says_so_to_its_reader() {
     let mut open = company.open.answer.lock().expect("the tasks");
     open.as_mut().expect("the tasks").tasks.clear();
     drop(open);
-    let told = company.page.since(None);
-    let [_, _, Entry::Epic(epic), Entry::Row(menu), ..] = &told.set[..] else {
+    let told = company.page.each(None, &[Topic::Table]);
+    let table = &told.topics[&Topic::Table].set;
+    let [_, _, Entry::Epic(epic), Entry::Row(menu), ..] = &table[..] else {
         panic!("{told:?}");
     };
     assert_eq!((&epic.more, &menu.more), (&None, &None));
@@ -888,7 +888,6 @@ fn a_held_state_reads_back_as_it_was_written() {
         topics: [Topic::Table, Topic::Staff].into(),
         poll: Duration::ZERO,
         anew: true,
-        by_topic: true,
     };
     let text = serde_json::to_string(&ask).expect("JSON");
     assert_eq!(serde_json::from_str::<Stream>(&text).expect("an ask"), ask);
@@ -904,8 +903,8 @@ fn each_part_the_staff_comes_from_ends_a_wait_and_the_member_comes_alone() {
                 let page = &company.page;
                 let first = page.since(None);
                 assert!(
-                    keys(&first).contains(&Key::Staff)
-                        && keys(&first).contains(&member("ada"))
+                    first.keys().contains(&Key::Staff)
+                        && first.keys().contains(&member("ada"))
                 );
                 let held = thread::scope(|scope| {
                     let waiting = scope.spawn(|| page.since(Some(&first.held)));
@@ -915,7 +914,7 @@ fn each_part_the_staff_comes_from_ends_a_wait_and_the_member_comes_alone() {
                     company.moved(part);
                     let next = waiting.join().expect("an answer");
                     assert_eq!(
-                        (keys(&next), next.whole),
+                        (next.keys(), next.whole),
                         (vec![member("bo")], false),
                         "{part:?}"
                     );
@@ -925,7 +924,7 @@ fn each_part_the_staff_comes_from_ends_a_wait_and_the_member_comes_alone() {
                 company.moved(part);
                 let left = page.since(Some(&held));
                 assert_eq!(
-                    (keys(&left), left.gone),
+                    (left.keys(), left.gone),
                     (vec![Key::Staff], vec![member("bo")])
                 );
             });
@@ -942,14 +941,20 @@ fn a_topic_is_worked_out_once_it_moved_and_only_for_those_who_ask() {
         .page
         .asks(None, table, Duration::ZERO)
         .expect("the table");
-    assert!(keys(&first).iter().all(|key| *key != Key::Staff));
+    assert!(first.keys().iter().all(|key| *key != Key::Staff));
     assert_eq!((company.table.asked(), company.staff.asked()), (1, 0));
 
     let all = company.page.since(None);
     assert_eq!((company.table.asked(), company.staff.asked()), (1, 1));
     company.staff.is(Ok(crew(&["ada", "bo"])));
     company.moved(Part::Staff);
-    assert!(keys(&company.page.since(Some(&all.held))).contains(&member("bo")));
+    assert!(
+        company
+            .page
+            .since(Some(&all.held))
+            .keys()
+            .contains(&member("bo"))
+    );
     assert_eq!((company.table.asked(), company.staff.asked()), (1, 2));
 
     let still = company
@@ -966,28 +971,6 @@ fn a_topic_is_worked_out_once_it_moved_and_only_for_those_who_ask() {
     );
 }
 
-/// Break: take the state of one topic for that of others, and what was there before is never sent.
-#[test]
-fn whoever_asks_for_other_topics_gets_the_whole_of_those() {
-    let company = Company::of(&["ada"]);
-    let ask = |known: Option<&Held>, topics: &[Topic]| {
-        let answer = company.page.asks(known, topics, Duration::ZERO);
-        answer.expect("an answer")
-    };
-    let table = ask(None, &[Topic::Table]);
-    let both = ask(Some(&table.held), &[Topic::Table, Topic::Staff]);
-    assert!(
-        both.whole
-            && keys(&both).contains(&Key::Table)
-            && keys(&both).contains(&Key::Staff)
-    );
-    let staff = ask(Some(&both.held), &[Topic::Staff]);
-    assert_eq!(
-        (keys(&staff), staff.whole),
-        (vec![Key::Staff, member("ada")], true)
-    );
-}
-
 /// Breaks: refuse all for one topic that does not read; say nothing of it, and an empty staff passes for the present one;
 /// or drop what was read before.
 #[test]
@@ -997,13 +980,13 @@ fn a_topic_that_does_not_read_is_called_unread_and_the_others_go_on() {
     let unread = Key::Unread(Topic::Staff);
     company.staff.is(Err("no session reads"));
     let first = page.since(None);
-    let of_staff = |changes: &Changes| -> Vec<Key> {
+    let of_staff = |changes: &Heard| -> Vec<Key> {
         let staff =
             |key: &Key| matches!(key, Key::Staff | Key::Member(_) | Key::Unread(_));
-        keys(changes).into_iter().filter(staff).collect()
+        changes.keys().into_iter().filter(staff).collect()
     };
     assert_eq!(of_staff(&first), vec![unread.clone()]);
-    assert!(keys(&first).contains(&Key::Table));
+    assert!(first.keys().contains(&Key::Table));
 
     company.staff.is(Ok(crew(&["ada"])));
     company.moved(Part::Staff);
@@ -1017,7 +1000,7 @@ fn a_topic_that_does_not_read_is_called_unread_and_the_others_go_on() {
     company.moved(Part::Staff);
     let lost = page.since(Some(&read.held));
     assert_eq!(
-        (keys(&lost), lost.gone),
+        (lost.keys(), lost.gone),
         (vec![unread], vec![]),
         "what was read stays"
     );
@@ -1034,8 +1017,8 @@ fn nothing_stays_from_before_the_page_showed_less() {
     let next = company.page.since(Some(&first.held));
     assert!(next.whole, "whatever else the caller holds goes");
     assert!(
-        !keys(&next).contains(&member("ada"))
-            && keys(&next).contains(&Key::Unread(Topic::Staff))
+        !next.keys().contains(&member("ada"))
+            && next.keys().contains(&Key::Unread(Topic::Staff))
     );
 }
 
@@ -1051,7 +1034,7 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
     let mut seen = Vec::new();
     while !seen.contains(&member("di")) {
         let next = company.page.since(Some(&held));
-        seen.extend(keys(&next));
+        seen.extend(next.keys());
         held = next.held;
     }
     assert_eq!(seen, [Key::Staff, member("di")], "the changes come as one");
@@ -1063,26 +1046,14 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
 fn an_ask_for_a_new_look_waits_for_no_rest() {
     let company = Company::of(&["ada"]);
     let first = company.page.since(None);
-    let anew = |topic| {
-        let answer = company.page.streams.serve(Stream {
-            known: None,
-            topics: [topic].into(),
-            poll: Duration::ZERO,
-            anew: true,
-            by_topic: false,
-        });
-        let Ok(Answer::Together(state)) = answer else {
-            panic!("{answer:?}")
-        };
-        keys(&state)
-    };
+    let anew = |topic| Heard::from(company.page.each(None, &[topic])).keys();
     company.staff.is(Ok(crew(&["ada", "bo"])));
     assert!(!anew(Topic::Mail).contains(&member("bo")));
     let old = company
         .page
         .ask(Some(&first.held), Duration::ZERO)
         .expect("no change");
-    assert_eq!(keys(&old), [], "nobody told of a move");
+    assert_eq!(old.keys(), [], "nobody told of a move");
     assert!(anew(Topic::Staff).contains(&member("bo")));
 
     company.staff.is(Ok(crew(&["ada", "cy"])));
@@ -1120,19 +1091,19 @@ fn each_fact_that_the_table_lacks_is_told_alone() {
             let mut open = company.open.answer.lock().expect("the tasks");
             change(&mut open.as_mut().expect("the tasks").tasks[0].more);
         });
-        assert_eq!(keys(&news), [Key::Epic(task("T-0001"))], "{fact}");
+        assert_eq!(news.keys(), [Key::Epic(task("T-0001"))], "{fact}");
     }
     let grown = desk().news(Part::Store, |company| {
         let mut open = company.open.answer.lock().expect("the tasks");
         open.as_mut().expect("the tasks").tasks[0].last = at(500);
     });
-    assert_eq!(keys(&grown), [Key::Last(task("T-0001"))]);
+    assert_eq!(grown.keys(), [Key::Last(task("T-0001"))]);
     for (fact, change) in row_facts {
         let news = desk().news(Part::Store, |company| {
             let mut open = company.open.answer.lock().expect("the tasks");
             change(&mut open.as_mut().expect("the tasks").tasks[0].rows[1].more);
         });
-        assert_eq!(keys(&news), [row("Oven")], "{fact}");
+        assert_eq!(news.keys(), [row("Oven")], "{fact}");
     }
 }
 
@@ -1183,12 +1154,12 @@ fn the_end_of_a_run_and_a_look_at_github_send_one_entry_each() {
     let ended = company.news(Part::Runs, |company| {
         company.runs.is(tests(5, Some(How::Passed)))
     });
-    assert_eq!((keys(&ended), ended.gone), (vec![Key::Run(8)], vec![]));
+    assert_eq!((ended.keys(), ended.gone), (vec![Key::Run(8)], vec![]));
 
     let looked = company.news(Part::Runs, |company| {
         company.runs.is(tests(9, Some(How::Passed)))
     });
-    assert_eq!(keys(&looked), [Key::TestsRead]);
+    assert_eq!(looked.keys(), [Key::TestsRead]);
 }
 
 /// Break: leave the store out of what the tests and the unread counts come from, and a title or a word that it changed
@@ -1206,7 +1177,7 @@ fn a_write_to_the_store_tells_the_tests_and_the_counts_too() {
         };
         company.mail.is(Ok(Mail { tasks: vec![mail] }));
     });
-    assert_eq!(keys(&news), [Key::Run(7), Key::Mail(task("T-0001"))]);
+    assert_eq!(news.keys(), [Key::Run(7), Key::Mail(task("T-0001"))]);
 }
 
 /// Breaks: send the other holds with a new one; take two members' holds of one request for one; or keep one that is over.
@@ -1230,10 +1201,10 @@ fn a_hold_and_its_end_send_one_entry_each() {
     let held = company.news(Part::Store, |company| {
         company.merges.is(holds(&["ada", "bo"]))
     });
-    assert_eq!((keys(&held), held.gone), (vec![key("bo")], vec![]));
+    assert_eq!((held.keys(), held.gone), (vec![key("bo")], vec![]));
 
     let over = company.news(Part::Store, |company| company.merges.is(holds(&["bo"])));
-    assert_eq!((keys(&over), over.gone), (vec![], vec![key("ada")]));
+    assert_eq!((over.keys(), over.gone), (vec![], vec![key("ada")]));
 }
 
 /// Breaks: send the counts of the other tasks with one that moved; or leave the count of a task that is read.
@@ -1254,7 +1225,7 @@ fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
         company.mail.is(unread(&[("T-0001", 2), ("T-0002", 4)]));
     });
     assert_eq!(
-        (keys(&more), more.gone),
+        (more.keys(), more.gone),
         (vec![Key::Mail(task("T-0001"))], vec![])
     );
 
@@ -1262,7 +1233,7 @@ fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
         company.mail.is(unread(&[("T-0002", 4)]))
     });
     assert_eq!(
-        (keys(&read), read.gone),
+        (read.keys(), read.gone),
         (vec![], vec![Key::Mail(task("T-0001"))])
     );
 }
@@ -1289,7 +1260,7 @@ fn each_part_the_waiting_list_comes_from_ends_a_wait_and_the_item_comes_alone() 
                 .is(holds(&[(1, "Pick a name"), (2, "Pick a shop")]));
         });
         assert_eq!(
-            (keys(&other), other.gone),
+            (other.keys(), other.gone),
             (vec![Key::Item(2)], vec![]),
             "{part:?}"
         );
@@ -1297,7 +1268,7 @@ fn each_part_the_waiting_list_comes_from_ends_a_wait_and_the_item_comes_alone() 
             company.waits.is(holds(&[(1, "Pick a name")]))
         });
         assert_eq!(
-            (keys(&off), off.gone),
+            (off.keys(), off.gone),
             (vec![Key::Waits], vec![Key::Item(2)]),
             "{part:?}"
         );
@@ -1317,7 +1288,7 @@ fn an_item_added_to_the_list_ends_a_wait() {
     room.add(vec![Record::Awaited(question())])
         .expect("a question");
     assert_eq!(
-        keys(&company.page.since(Some(&first.held))),
+        company.page.since(Some(&first.held)).keys(),
         [Key::Waits, Key::Item(1)]
     );
 }
@@ -1337,7 +1308,7 @@ fn an_item_put_off_comes_back_though_nothing_moves() {
         .clock
         .set(until - SignedDuration::from_millis(200));
     let first = company.page.since(None);
-    let head = |changes: &Changes| {
+    let head = |changes: &Heard| {
         changes.set.iter().find_map(|entry| match entry {
             Entry::Waits(head) => Some((head.items.clone(), head.later.len())),
             _ => None,
@@ -1348,7 +1319,7 @@ fn an_item_put_off_comes_back_though_nothing_moves() {
     company.waits.is(holds(vec![item(1, "Pick a name").into()]));
     let back = company.page.since(Some(&first.held));
     assert_eq!(
-        (keys(&back), head(&back)),
+        (back.keys(), head(&back)),
         (vec![Key::Waits], Some((vec![1], 0)))
     );
 }
@@ -1380,7 +1351,7 @@ fn a_look_at_the_disk_sends_the_kinds_that_changed() {
     company.disk.is(found(1, 5));
     let looked = company.news(Part::Disk, |company| company.disk.is(found(2, 5)));
     assert_eq!(
-        (keys(&looked), looked.gone),
+        (looked.keys(), looked.gone),
         (vec![Key::DiskKind(KindName::Builds)], vec![])
     );
 }

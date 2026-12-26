@@ -264,6 +264,24 @@ pub enum Kind {
     Public,
 }
 
+/// As a sentence names it, before the entry point's name.
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Kind::Command => "command",
+            Kind::Hook => "hook",
+            Kind::Duty => "duty",
+            Kind::Route => "route",
+            Kind::Button => "button",
+            Kind::FileForm => "file read by",
+            Kind::Task => "task",
+            Kind::Handler => "handler",
+            Kind::Export => "exported function",
+            Kind::Public => "public function",
+        })
+    }
+}
+
 /// A caller on a way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
@@ -288,6 +306,7 @@ pub struct Place {
 
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.file, self.line)
+        // A path may hold a line break: it stays on the line of its place.
+        write!(f, "{}:{}", self.file.escape_debug(), self.line)
     }
 }

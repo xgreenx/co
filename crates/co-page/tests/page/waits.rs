@@ -154,17 +154,24 @@ pub(crate) fn item(n: u32, what: &str) -> Awaited {
     }
 }
 
-/// `item` written anew at the second `second`, asking `what`.
-fn anew(item: &Awaited, second: u32, what: &str) -> Record {
-    Record::AwaitedEdited(AwaitedEdited {
-        n: item.n,
-        by: item.by.clone(),
-        at: at(second),
-        what: what.into(),
-        recommend: item.recommend.clone(),
-        details: details("Close it again."),
-        button: None,
-    })
+/// An item that is written once more.
+trait Anew {
+    /// It written anew at the second `second`, asking `what`.
+    fn anew(&self, second: u32, what: &str) -> Record;
+}
+
+impl Anew for Awaited {
+    fn anew(&self, second: u32, what: &str) -> Record {
+        Record::AwaitedEdited(AwaitedEdited {
+            n: self.n,
+            by: self.by.clone(),
+            at: at(second),
+            what: what.into(),
+            recommend: self.recommend.clone(),
+            details: details("Close it again."),
+            button: None,
+        })
+    }
 }
 
 /// The question `what` to the owner, `id` in its task.
@@ -599,7 +606,7 @@ fn an_item_asked_again_is_open_again() {
     let open = |second, what| {
         let page = Page::open();
         page.answer(&asked, "yes");
-        let records = vec![asked.clone().into(), anew(&asked, second, what)];
+        let records = vec![asked.clone().into(), asked.anew(second, what)];
         let waits = page.waits_with(records, Some(Told::Nothing));
         waits.items[0].answered.is_none()
     };

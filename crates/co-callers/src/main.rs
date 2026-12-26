@@ -76,10 +76,7 @@ fn make(scip: &str, commit: &str, index: &str) -> Result<(), Refusal> {
     let commit = commit
         .parse()
         .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
-    write(
-        &Index::of(Path::new("."), commit, &bytes, &System::default())?,
-        index,
-    )
+    Index::of(Path::new("."), commit, &bytes, &System::default())?.write_to(index)
 }
 
 /// Writes the index of `commit`, compiled in `folder`, to `index`.
@@ -96,15 +93,20 @@ fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
     };
     let runner = System::default();
     let compiled = build.run(&commit, &runner)?;
-    write(
-        &Index::of_compiled(build.clone, commit, &compiled, &runner)?,
-        index,
-    )
+    Index::of_compiled(build.clone, commit, &compiled, &runner)?.write_to(index)
 }
 
-fn write(made: &Index, index: &str) -> Result<(), Refusal> {
-    let text = made
-        .written()
-        .map_err(|error| Refusal::new(format!("{index}: {error}")))?;
-    fs::write(index, text).map_err(|error| Refusal::new(format!("{index}: {error}")))
+/// An index that goes into a file.
+trait WritesTo {
+    /// Writes it to the file `index`.
+    fn write_to(&self, index: &str) -> Result<(), Refusal>;
+}
+
+impl WritesTo for Index {
+    fn write_to(&self, index: &str) -> Result<(), Refusal> {
+        let text = self
+            .written()
+            .map_err(|error| Refusal::new(format!("{index}: {error}")))?;
+        fs::write(index, text).map_err(|error| Refusal::new(format!("{index}: {error}")))
+    }
 }

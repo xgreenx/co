@@ -778,6 +778,28 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
+/// The sample company has no `shell.toml`: the duty follows the folder it would stand in, and the file itself once it is
+/// there. Break: follow a file that is not there, and each start of the daemon warns.
+#[test]
+fn the_locked_sessions_follow_a_table_that_is_still_to_come() {
+    let company = Company::new();
+    let build = company.path("build");
+    let table = build.join("shell.toml");
+    let store = Arc::new(Store::folder(company.path("tasks")));
+    let duty = LockedSessions {
+        build: build.clone(),
+        home: Home::at(company.home.path()),
+        staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+    };
+    assert!(!table.exists());
+    assert_eq!(duty.follows()[0], build);
+    Company::write(
+        &table,
+        "[lock]\non = true\nwho = { only = [] }\nplaces = []\n",
+    );
+    assert_eq!(duty.follows()[0], table);
+}
+
 /// Breaks: rest for a day though no walk looked for a place at any depth, or forget then what was told of.
 #[test]
 fn the_look_through_the_lock_waits_for_the_walk() -> Result<(), Box<dyn Error>> {

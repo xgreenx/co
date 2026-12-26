@@ -8,6 +8,10 @@ use std::{
 use co_core::Build;
 use co_ledger::{
     gripes::Minutes,
+    stages::{
+        TimeParts,
+        TimeUsed,
+    },
     times::{
         TimeGiven,
         Times,
@@ -96,4 +100,26 @@ fn rows_taken_together_add_up_and_one_without_a_time_is_named() -> Outcome {
         assert_eq!(given.to_string(), told, "{points:?}");
     }
     Ok(())
+}
+
+/// A row's time tells what it went to, and the wait after its last merge as none of it. Breaks: count the wait after the
+/// merge as used; name another part than the longest.
+#[test]
+fn a_row_s_time_tells_its_parts() {
+    let parts = TimeParts {
+        work: Minutes(25),
+        reviews: Minutes(40),
+        queue: Minutes(5),
+        since_merge: Some(Minutes(480)),
+    };
+    let time = TimeUsed {
+        given: Minutes(55),
+        used: Minutes(70),
+        parts: Some(parts),
+    };
+    assert_eq!(
+        time.to_string(),
+        "1 h 10 min of 55 min used: 25 min of work, 40 min for reviews, 5 min in queues; 15 min over; merged 8 h ago"
+    );
+    assert_eq!(parts.longest(), "reviews");
 }

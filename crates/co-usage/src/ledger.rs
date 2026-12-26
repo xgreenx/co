@@ -15,6 +15,7 @@ use co_core::{
 };
 use co_store::{
     board::ListedStep,
+    stamp::UtcDay,
     task::Step,
 };
 use indexmap::IndexMap;
@@ -35,7 +36,6 @@ use crate::{
         VERSION,
     },
     job::JobSpend,
-    stamp::UtcDay,
     tokens::{
         Tokens,
         round4,
