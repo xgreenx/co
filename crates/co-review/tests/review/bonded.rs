@@ -531,7 +531,10 @@ fn each_reviewer_says_what_it_compared_of_the_other_side() -> Outcome {
         "{kept:?}"
     );
     assert_eq!(case.verdict("peer", "")?, Ok(String::new()), "it stands");
-    let why = case.verdict("lead", "")?.err().ok_or("the lead is asked")?;
+    let why = case
+        .verdict("team-lead", "")?
+        .err()
+        .ok_or("the lead is asked")?;
     assert_eq!(put_to(&why), [side.as_str()], "{why}");
 
     let mut alone = Case::of_bond()?;

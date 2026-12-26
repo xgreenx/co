@@ -292,9 +292,9 @@ impl Company<'_, Store> {
         Ok(())
     }
 
-    /// The answers of the verdict `asked` to the questions of its reviewer's role and about the other sides and the traces put to it: what the
-    /// reviewer reads of them, the lines that go into the record with the verdict, and why it is refused while one stays
-    /// open. Where they can't be put, the verdict goes through with that said and logged.
+    /// The answers of the verdict `asked` to the questions of its reviewer's role and about the other sides and the traces
+    /// put to it: what the reviewer reads of them, the lines that go into the record with the verdict, and why it is
+    /// refused while one stays open. Where they can't be put, the verdict goes through with that said and logged.
     pub(crate) fn weigh_reviewer(
         &self,
         github: &impl GitHub,
