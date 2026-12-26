@@ -16,6 +16,7 @@ mod run;
 mod said;
 mod sessions;
 mod start;
+mod started;
 
 use std::{
     collections::{
@@ -87,6 +88,7 @@ pub use sessions::{
     Wakes,
 };
 pub use start::ProcessStart;
+pub use started::StartedPrograms;
 
 use jiff::tz::TimeZone;
 

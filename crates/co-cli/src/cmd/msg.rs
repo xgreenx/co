@@ -61,6 +61,7 @@ use co_core::{
     QuestionId,
     Refusal,
     Sha,
+    StartedPrograms,
     daemon::{
         Daemon,
         Socket,
@@ -244,7 +245,8 @@ impl Desk {
             Some(_) => Session::from_env(env, None)?,
             None => {
                 let user = Company::user_home()?;
-                Session::of_process(&user)?
+                let state = user.state_dir(&StoreId::of(&tasks)?);
+                Session::of_process(&user, StartedPrograms::of(&state))?
             }
         };
         let session = session.id.parse::<CompanySession>()?;

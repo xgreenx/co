@@ -241,6 +241,7 @@ pub use process::{
     SessionRecords,
     Sessions,
     SessionsError,
+    StartedPrograms,
     System,
     UNSTARTED,
     Wakes,

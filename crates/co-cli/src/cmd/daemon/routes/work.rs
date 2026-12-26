@@ -54,6 +54,7 @@ use crate::cmd::{
         own_runs::OwnRuns,
         pieces::Pieces,
         rests::Rests,
+        starts::Starts,
         states::{
             FilesAtMerge,
             States,
@@ -184,6 +185,14 @@ impl Common<'_> {
             Arc::new(pieces),
             Arc::new(news),
             Arc::new(tokens),
+            Arc::new(Starts {
+                store: Arc::clone(store),
+                staff: Arc::clone(&self.staff),
+                build: self.daemon.build.clone(),
+                callers: self.callers.clone(),
+                clock: self.clock.clone(),
+                one: Mutex::default(),
+            }),
             Arc::new(sessions),
             Arc::new(reads),
             Arc::new(Writes {

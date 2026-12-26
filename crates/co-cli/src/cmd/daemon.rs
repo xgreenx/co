@@ -35,6 +35,7 @@ pub mod serves;
 pub mod sessions;
 pub mod spent;
 pub mod staffed;
+pub mod starts;
 pub mod states;
 pub mod taking;
 pub mod tokens;
@@ -95,6 +96,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     SessionRecords,
+    StartedPrograms,
     System,
     SystemClock,
     Wakes,
@@ -1097,6 +1099,7 @@ impl Daemon {
             records: SessionRecords(self.home.claude_sessions()),
             wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
+            started: StartedPrograms::of(&self.home.state_dir(&self.id)),
             settings: self.settings.clone(),
         }
     }

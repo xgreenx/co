@@ -10,13 +10,12 @@ use co_core::{
 use jiff::Timestamp;
 
 use super::{
-    CLAUDE,
     Change,
     Roster,
     Session,
 };
 
-/// A Claude Code session to put on the staff.
+/// A session to put on the staff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hire<'h> {
     /// Its session id.
@@ -25,6 +24,8 @@ pub struct Hire<'h> {
     pub name: &'h str,
     /// Its role, one of `roles.toml`'s, by its key or by what the company calls it.
     pub role: &'h str,
+    /// The harness it runs in.
+    pub harness: &'h str,
 }
 
 impl Roster {
@@ -41,6 +42,7 @@ impl Roster {
             session,
             name,
             role,
+            harness,
         } = hire;
         if !Session::is_id(session) {
             return Err(Refusal::new(format!(
@@ -84,7 +86,7 @@ impl Roster {
             session: session.to_owned(),
             name: name.to_owned(),
             role: key.to_owned(),
-            harness: CLAUDE.to_owned(),
+            harness: harness.to_owned(),
         })
     }
 

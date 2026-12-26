@@ -43,6 +43,17 @@ struct UniqueIds {
     reserved: [u64; 2],
 }
 
+// The system's library has it beside `sandbox_init`; its header is not among those that Apple hands out.
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn sandbox_check(
+        pid: libc::pid_t,
+        operation: *const libc::c_char,
+        filter: libc::c_int,
+        ...
+    ) -> libc::c_int;
+}
+
 /// The program that tells the open files and ports of each process. macOS keeps it where the search path of a program that
 /// launchd starts does not look.
 pub const LSOF: &str = if cfg!(target_os = "macos") {
@@ -97,6 +108,20 @@ fn peer_option<T: Copy>(socket: BorrowedFd<'_>, option: libc::c_int) -> io::Resu
 }
 
 impl Process {
+    /// Whether a sandbox of macOS holds this process, or none runs at the pid. Each program that a held one starts is
+    /// held too, also once its parents are gone.
+    #[cfg(target_os = "macos")]
+    pub fn sandboxed(self) -> bool {
+        // SAFETY: with no operation the call reads no further argument; it reads the kernel's answer on the pid alone.
+        unsafe { sandbox_check(self.0, std::ptr::null(), 0) != 0 }
+    }
+
+    /// Whether a sandbox of macOS holds this process: nowhere else.
+    #[cfg(not(target_os = "macos"))]
+    pub fn sandboxed(self) -> bool {
+        false
+    }
+
     /// The pid version of the process at this pid now, as its audit token names it; none when no process runs at
     /// it or it is another user's.
     #[cfg(target_os = "macos")]
