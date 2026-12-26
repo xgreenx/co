@@ -153,8 +153,10 @@ pub struct RowFacts {
     pub free_for: Option<Line>,
     /// What it comes after.
     pub after: Vec<Line>,
-    /// How far it is; none where GitHub did not tell of a request of it.
+    /// How far it is; none where GitHub never told of a request of it.
     pub stage: Option<Stage>,
+    /// Whether that and what follows from it is what was last known, as GitHub has not told of its requests anew yet.
+    pub last_known: bool,
     /// What comes next, and who does it. Where `waits` is some, a sentence that this list ends.
     pub next: Option<Line>,
     /// What it waits for, less what the page never shows; none where it waits for nothing that its plan names.
@@ -342,7 +344,7 @@ where
                 board: lineup.orders.tasks.base,
                 global: lineup.orders.set.base,
             },
-            stages_at: stages.map(|stages| stages.at),
+            stages_at: stages.and_then(|stages| stages.at),
             stages_missing: untold.and_then(|untold| reader.line(&untold, &[])),
             unread_in: missing,
         })
@@ -489,7 +491,8 @@ impl<'t> Open<'t> {
         let key = self.key(row);
         let spot = self.told.lineup.row(&key);
         let label = self.told.reader.label(row, &self.repos);
-        let standing = self.told.stages.and_then(|stages| stages.rows.get(&key));
+        let shown = self.told.stages.and_then(|stages| stages.shown(&key));
+        let standing = shown.map(|shown| shown.standing);
         let place = spot.map(|spot| spot.place);
         let global = self.told.lineup.global(&key);
         let facts = RowFacts {
@@ -502,6 +505,7 @@ impl<'t> Open<'t> {
             free_for: row.free_for().and_then(|role| self.line(role)),
             after: row.needs.iter().filter_map(|need| self.line(&need.text)).collect(),
             stage: standing.map(|standing| standing.stage),
+            last_known: shown.is_some_and(|shown| shown.last_known),
             next: standing.and_then(|standing| self.line(standing.unnamed.as_ref().unwrap_or(&standing.next))),
             waits: standing
                 .and_then(|standing| standing.unnamed.as_ref())
