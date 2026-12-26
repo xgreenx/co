@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    slice,
     sync::Arc,
 };
 
@@ -105,7 +106,9 @@ pub(crate) fn sample() -> Outcome<Griped> {
             else {
                 return Err("a gripe is not said to be a new one".into());
             };
-            store.write::<_, StoreError>(|write| write.add_rows(&[line], "gripe"))?;
+            store.write::<_, StoreError>(|write| {
+                write.add_rows(slice::from_ref(&line), "gripe")
+            })?;
             which = Which::Same(gripe.id);
         }
         if let (Which::Same(id), Some(end)) = (which, end) {
@@ -115,8 +118,9 @@ pub(crate) fn sample() -> Outcome<Griped> {
             };
             let (_, line) =
                 Gripes::of(&**store.reading())?.end(id, end, signature, &approvals)?;
-            store
-                .write::<_, StoreError>(|write| write.add_rows(&[line], "gripe ended"))?;
+            store.write::<_, StoreError>(|write| {
+                write.add_rows(slice::from_ref(&line), "gripe ended")
+            })?;
         }
     }
     let route = GripeList {

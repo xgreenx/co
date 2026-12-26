@@ -162,7 +162,7 @@ impl Case {
         let line = change.line().expect("a line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("a write");
     }
 

@@ -2412,7 +2412,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let line = hold.line().expect("a line");
     desk.folder
         .store()
-        .write(|write| write.add_lines(FOLDER, &[line], "staff"))
+        .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), "staff"))
         .expect("a hold");
 
     let staff = KeptStaff::of(Arc::clone(desk.folder.shared().reading()));

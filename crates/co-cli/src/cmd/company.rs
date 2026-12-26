@@ -8,6 +8,7 @@ mod diff;
 mod finish;
 mod first;
 mod handover;
+mod helped;
 mod hold;
 mod join;
 mod judged_by;
@@ -124,6 +125,7 @@ pub use diff::DiffArgs;
 pub use finish::FinishArgs;
 pub use first::FirstArgs;
 pub use handover::HandoverArgs;
+pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
 pub use join::JoinArgs;
 pub use leave::LeaveArgs;
@@ -228,6 +230,7 @@ handed! {
         Link(LinkArgs),
         Join(JoinArgs),
         Tag(TagArgs),
+        Helped(HelpedArgs),
         Take(SeatArgs),
         First(FirstArgs),
         Hold(HoldArgs),

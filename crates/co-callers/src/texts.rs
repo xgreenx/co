@@ -31,7 +31,7 @@ pub struct Files<'c> {
 
 impl Files<'_> {
     /// The path of each, one a line; a path with a line's end in it is in quotes.
-    pub(crate) fn paths(&self) -> Result<String, RunError> {
+    pub fn paths(&self) -> Result<String, RunError> {
         let command = Command::git(
             ["ls-tree", "-r", "--name-only", &self.commit.to_string()],
             GIT,
@@ -42,27 +42,52 @@ impl Files<'_> {
         Ok(String::from_utf8_lossy(&listed).into_owned())
     }
 
-    /// The text of each of `files` that the commit holds.
-    pub fn texts<'f>(
-        &self,
-        files: impl IntoIterator<Item = &'f str>,
-    ) -> Result<Texts, RunError> {
-        let files: Vec<&str> = files
-            .into_iter()
-            .filter(|file| !file.contains('\n'))
-            .collect();
+    /// What `git cat-file` with `batch` says of each of `files`, in their order.
+    fn asked(&self, batch: &str, files: &[&str]) -> Result<Vec<u8>, RunError> {
         if files.is_empty() {
-            return Ok(Texts::new());
+            return Ok(Vec::new());
         }
         let asks: String = files
             .iter()
             .map(|file| format!("{}:{file}\n", self.commit))
             .collect();
-        let command = Command::git(["cat-file", "--batch"], GIT)
+        let command = Command::git(["cat-file", batch], GIT)
             .cwd(self.clone)
             .env(Env::current().real().for_repo())
             .input(asks);
-        let answered = self.runner.run(&command)?.checked()?.stdout;
+        Ok(self.runner.run(&command)?.checked()?.stdout)
+    }
+
+    /// Those of `files` that git can be asked for: a path with a line's end in it is none.
+    fn askable<'f>(files: impl IntoIterator<Item = &'f str>) -> Vec<&'f str> {
+        let files = files.into_iter();
+        files.filter(|file| !file.contains('\n')).collect()
+    }
+
+    /// The bytes of each of `files` that the commit holds, without their text.
+    pub fn sizes<'f>(
+        &self,
+        files: impl IntoIterator<Item = &'f str>,
+    ) -> Result<BTreeMap<&'f str, u64>, RunError> {
+        let files = Files::askable(files);
+        let told = self.asked("--batch-check=%(objecttype) %(objectsize)", &files)?;
+        let told = String::from_utf8_lossy(&told);
+        // `blob <size>`, or `<what was asked> missing`.
+        let sizes = files.into_iter().zip(told.lines());
+        Ok(sizes
+            .filter_map(|(file, told)| Some((file, told.strip_prefix("blob ")?)))
+            .filter_map(|(file, size)| Some((file, size.parse().ok()?)))
+            .collect())
+    }
+
+    /// The text of each of `files` that the commit holds. Its reader holds them all at once: [`Files::sizes`] tells how
+    /// much that is.
+    pub fn texts<'f>(
+        &self,
+        files: impl IntoIterator<Item = &'f str>,
+    ) -> Result<Texts, RunError> {
+        let files = Files::askable(files);
+        let answered = self.asked("--batch", &files)?;
         let (mut texts, mut rest) = (Texts::new(), answered.as_slice());
         for file in files {
             // `<id> blob <size>`, the bytes and a line's end; or `<what was asked> missing`.

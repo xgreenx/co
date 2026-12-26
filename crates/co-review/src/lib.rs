@@ -33,6 +33,8 @@ pub mod free;
 pub mod fresh;
 pub mod fresh_reviews;
 pub mod handed;
+pub mod hands;
+pub mod helped;
 pub mod hindsight;
 pub mod holds;
 pub mod joined;

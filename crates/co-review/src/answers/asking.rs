@@ -503,7 +503,7 @@ impl Company<'_, Store> {
                 if log.here(at.sha).is_none_or(more) {
                     write.add_answers(
                         at.task_id,
-                        &[self.row(at, RowBody::Asked(asked))],
+                        &[self.row(at, RowBody::Asked(asked.clone()))],
                         "asked",
                     )?;
                 }
@@ -534,7 +534,7 @@ impl Company<'_, Store> {
     ) -> Result<(), CompanyError> {
         let row = self.row(at, body);
         self.store
-            .write(|write| write.add_answers(at.task_id, &[row], kind))
+            .write(|write| write.add_answers(at.task_id, slice::from_ref(&row), kind))
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
@@ -644,12 +644,12 @@ impl Company<'_, Store> {
     /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
     /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
     /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
-    /// live head; `linted` is what the lints say of it.
+    /// live head; `linted` gives what the lints say of it, asked for the one that judges alone.
     pub fn weigh(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
-        linted: Option<&Linted>,
+        linted: impl FnOnce() -> Option<Linted>,
     ) -> Result<Weighed, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         let mut weighed = match questions {
@@ -678,7 +678,7 @@ impl Company<'_, Store> {
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
-        linted: Option<&Linted>,
+        linted: impl FnOnce() -> Option<Linted>,
         questions: &Questions,
     ) -> Result<Weighed, CompanyError> {
         if questions.calls.is_none() && !questions.lints.ask() {
@@ -721,6 +721,8 @@ impl Company<'_, Store> {
                 .into()),
             };
         }
+        let linted = linted();
+        let linted = linted.as_ref();
         let at = AskedAt {
             task_id: asked.task_id,
             pr,

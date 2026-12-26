@@ -55,8 +55,9 @@ impl Scripted {
 impl Answers for Scripted {
     fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {
         self.started.fetch_add(1, Ordering::Relaxed);
-        let Handed { lints, mut files } =
-            serde_json::from_slice(&given).expect("the files");
+        let Handed {
+            lints, mut files, ..
+        } = serde_json::from_slice(&given).expect("the files");
         let ends = |file: &(String, Option<String>, Option<String>)| {
             let after = file.2.as_deref();
             [DEEP, LONG, SHORT]
@@ -66,7 +67,12 @@ impl Answers for Scripted {
         let at = files.iter().position(|file| ends(file).is_some());
         let end = at.and_then(|at| ends(&files[at]));
         files.truncate(at.unwrap_or(files.len()));
-        let read = Handed { lints, files };
+        let read = Handed {
+            lints,
+            files,
+            tree: None,
+            entries: None,
+        };
         if end == Some(LONG) {
             return Err(RunError::Timeout {
                 program: "scripted".to_owned(),

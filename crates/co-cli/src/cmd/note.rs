@@ -124,7 +124,7 @@ impl NoteCommand {
             let notes = Notes::of(write)?;
             let (standing, line) = {
                 let moving = Moving {
-                    to,
+                    to: to.clone(),
                     because: &because,
                 };
                 notes.move_to(
@@ -178,7 +178,7 @@ impl NoteMomentArgs {
             let what = event.on.what();
             let (_, line) = Notes::of(write)?.give_moment(
                 id,
-                event,
+                event.clone(),
                 signature,
                 &office.config.approvals,
             )?;

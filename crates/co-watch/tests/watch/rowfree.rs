@@ -171,7 +171,12 @@ impl TakesBack for Gives {
             carry: &mut NoCarry,
         };
         self.store
-            .append(&id, |_| Ok::<_, LoadError>(left.into()), writer, None)
+            .append(
+                &id,
+                |_| Ok::<_, LoadError>(left.clone().into()),
+                writer,
+                None,
+            )
             .unwrap();
         Ok(())
     }
@@ -352,6 +357,7 @@ impl Case {
             server: None,
             public: false,
             part: None,
+            in_turn: None,
         };
         let runs = Runs::at(self.queue.path()).unwrap();
         let place = runs.add(what, added.parse().unwrap()).unwrap();

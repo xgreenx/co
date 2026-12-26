@@ -143,7 +143,8 @@ use crate::{
 };
 
 /// A PR no task links yet.
-const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
+pub(crate) const NEW: &str =
+    concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
 /// Another PR a merge line names.
 const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/30");
 /// A PR from the same branch, linked after PR 31.
@@ -151,7 +152,7 @@ const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/p
 /// A PR of the repository whose list of licences the build's `consents.toml` names.
 const SHOP: &str = "https://github.com/ada/shop/pull/4";
 /// The branch the checkout and PR 31 share.
-const BRANCH: &str = "t-link";
+pub(crate) const BRANCH: &str = "t-link";
 
 /// What `gh pr view` prints of a PR.
 #[derive(Serialize)]
@@ -172,19 +173,21 @@ struct Viewed<'a> {
 
 /// A PR's author in it.
 #[derive(Serialize)]
-struct Author<'a> {
-    login: &'a str,
+pub(crate) struct Author<'a> {
+    pub(crate) login: &'a str,
     /// Whether it is an app.
-    is_bot: bool,
+    pub(crate) is_bot: bool,
 }
 
 /// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
 /// the messages its daemon took.
-struct Case {
-    folder: TaskFolder,
-    home: TempDir,
-    task: String,
-    tools: TempDir,
+pub(crate) struct Case {
+    pub(crate) folder: TaskFolder,
+    pub(crate) home: TempDir,
+    pub(crate) task: String,
+    pub(crate) tools: TempDir,
+    /// The `co` that its members start.
+    pub(crate) program: PathBuf,
     /// Each message the daemon took, in order.
     sent: Arc<Mutex<Vec<Outgoing>>>,
     /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
@@ -199,7 +202,7 @@ impl Case {
     }
 
     /// The same with no daemon.
-    fn alone() -> Case {
+    pub(crate) fn alone() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let home = short_home();
@@ -208,6 +211,7 @@ impl Case {
             home,
             task,
             tools: TempDir::new().expect("a tools folder"),
+            program: env!("CARGO_BIN_EXE_co").into(),
             sent: Arc::default(),
             hands: Arc::default(),
         }
@@ -285,7 +289,7 @@ impl Case {
         let line = held.line().expect("a roster line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("the staff's log");
     }
 
@@ -308,12 +312,12 @@ impl Case {
     }
 
     /// `co <args>` run by the member `local_<key>` from the folder `cwd`, with the stand-in tools first on PATH.
-    fn co(&self, key: &str, args: &[&str], cwd: &Path) -> Ran {
+    pub(crate) fn co(&self, key: &str, args: &[&str], cwd: &Path) -> Ran {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.tools.path().to_path_buf()];
         paths.extend(std::env::split_paths(&path));
         Ran::of(
-            Command::new(env!("CARGO_BIN_EXE_co"))
+            Command::new(&self.program)
                 .args(args)
                 .current_dir(cwd)
                 .env_clear()
@@ -352,7 +356,7 @@ impl Case {
     }
 
     /// The same for a request that `author` opened.
-    fn gh_by(&self, head: &str, base: &str, author: &Author<'_>) {
+    pub(crate) fn gh_by(&self, head: &str, base: &str, author: &Author<'_>) {
         let viewed = |url: &str| {
             let viewed = Viewed {
                 url,
@@ -590,7 +594,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
     let case = Case::new();
     let manager = session("local_manager");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: case.folder.routing(),
         carry: &mut NoCarry,
@@ -599,7 +603,12 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
         .folder
         .store()
         .write(|write| {
-            write.create("The shop", &["ada/shop".into()], writer, &Build::compiled())
+            write.create(
+                "The shop",
+                &["ada/shop".into()],
+                writer.again(),
+                &Build::compiled(),
+            )
         })
         .expect("a task");
     let task = case.staffed(opened.id);
@@ -667,7 +676,7 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let line = hired.line().expect("a roster line");
     let store = case.folder.store();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
         .expect("the staff's log");
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
@@ -830,6 +839,26 @@ fn a_tag_and_its_taking_back_print_the_tags_the_pr_carries_after() {
             .unwrap_or_default(),
         0
     );
+}
+
+/// Breaks: take a help without its time, or print another line than the one recorded.
+#[test]
+fn a_help_prints_as_it_stands_and_names_its_time() {
+    let case = Case::new();
+    let words = ["pr", "helped", URL, "merged main in"];
+    let ran = case.co("team-lead", &words, case.home.path());
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    let ran = case.co(
+        "team-lead",
+        &[&words[..], &["--took", "10m"]].concat(),
+        case.home.path(),
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        ran.out,
+        format!("{URL} helped by dry-team-lead, 10 min: merged main in\n")
+    );
+    assert_eq!(case.task().helps.len(), 1);
 }
 
 /// `diff` runs through the same `pr` arm: the PR's change read from its clone. Break: print nothing for `diff`.
