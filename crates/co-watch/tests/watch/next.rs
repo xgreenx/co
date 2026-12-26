@@ -917,7 +917,10 @@ fn a_request_that_github_did_not_tell_of_is_logged_once() {
     let cache = TempDir::new().expect("a folder");
     let standings = Arc::new(OpenRequests::of(room(cache.path())));
     let look = |parents_fail: bool| {
+        // The parents come with the ends of all requests, and by a question of their own where those fail.
+        let failing = parents_fail.then_some(Batch::Tips).into_iter().collect();
         let mut github = FakeGitHub {
+            failing,
             parents_fail,
             parents_of: BTreeMap::from([(MERGED.to_owned(), vec![HEAD.to_owned()])]),
             compare_any: Some(Compare {
