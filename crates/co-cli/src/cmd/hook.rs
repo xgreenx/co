@@ -6,16 +6,15 @@
 //! something and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the
 //! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
 //! failed command's output lost its end.
-//! `hook write` labels the containers that a Bash line starts, and refuses a write into Claude Code's own memory
-//! folders. `hook triggers` prints where the plain trigger
-//! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
-//! them, and `hook clones` git's settings for the clones of the repositories strangers read.
+//! `hook write` refuses a write into Claude Code's own memory folders, and a command that the settings close.
+//! `hook triggers` prints where the plain trigger rules of `build/triggers.toml` fire in a conversation's transcript.
+//! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
+//! repositories strangers read.
 
 pub mod call;
 pub mod closed;
 pub mod failed;
 pub mod heard;
-pub mod labelled;
 pub mod lines;
 pub mod longrun;
 pub mod mac;
@@ -23,9 +22,8 @@ pub mod notes;
 pub mod pastqueue;
 pub mod post;
 pub mod refused;
-pub mod repaired;
 pub mod settings;
-pub mod simple;
+pub mod shelltoml;
 pub mod triggers;
 pub mod unlisted;
 pub mod workplace;
@@ -151,8 +149,7 @@ pub enum Hook {
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
-    /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call that starts a container
-    /// without a label with the one of its member's task, for the members `build/shell.toml` serves. While `build/memory.toml` has `only_way = true`,
+    /// Claude Code's PreToolUse hook: reads its input on standard input. While `build/memory.toml` has `only_way = true`,
     /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
     /// a command that names a path `.claude/settings.json` closes. Else nothing.
     Write(WriteHook),
