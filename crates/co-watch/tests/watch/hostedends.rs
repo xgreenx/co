@@ -155,6 +155,32 @@ fn a_run_that_waits_hears_its_end_from_a_daemon_that_came_later() {
     desk.runs.leaves(place);
 }
 
+/// Each of the two is unreadable once, as the runs come in no order of their own.
+/// Break: end the pass at the first run whose answer does not read.
+#[test]
+fn a_run_whose_answer_does_not_read_keeps_no_other_waiting() {
+    let commits = [Case::new().commit, OTHER.parse().expect("a commit")];
+    for readable in 0..commits.len() {
+        let desk = Desk::new();
+        let pushed = commits.each_ref().map(|commit| desk.pushed(commit));
+        let mut case = Case::new();
+        for (id, commit) in (7..).zip(&commits) {
+            case.commit = commit.clone();
+            case.run(id, RunEvent::Other, &[(FIRST, 1, Some(Conclusion::Failure))]);
+            if *commit == commits[readable] {
+                case.log(id, LOG);
+            }
+        }
+        let error = desk.pass(case).expect_err("a log is missing");
+        assert!(error.contains("no log of job"), "{error}");
+        for (at, (place, news)) in pushed.into_iter().enumerate() {
+            let end = HostedEnd::told(&news).expect("its text");
+            assert_eq!(end.is_some(), at == readable);
+            desk.runs.leaves(place);
+        }
+    }
+}
+
 /// Break: take a run of tests that nobody can list for one that goes on, and it waits till its time is over.
 #[test]
 fn tests_that_gave_no_result_end_their_run() {

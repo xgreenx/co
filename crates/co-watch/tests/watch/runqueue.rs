@@ -70,7 +70,7 @@ impl Case {
         let runs = self
             .github
             .head_runs_at
-            .entry((REPO.to_owned(), COMMIT.to_owned()))
+            .entry((REPO.to_owned(), self.commit.to_string()))
             .or_default();
         runs.insert(
             0,
