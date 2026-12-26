@@ -251,7 +251,8 @@ const WRANGLER: &str = r#"{
 }
 "#;
 
-/// The ways up from the one name that the change of `old` to `new` in `file` changes.
+/// The ways up from the innermost name that the change of `old` to `new` in `file` changes: a class changes with its
+/// functions.
 fn ways(file: &str, old: &str, new: &str) -> Vec<String> {
     let mut scripts = [
         ("src/main.tsx", MAIN, MAIN_NAMES),
@@ -263,8 +264,8 @@ fn ways(file: &str, old: &str, new: &str) -> Vec<String> {
     scripts.swap(0, at.expect("a script"));
     let more = [("index.html", HTML), ("wrangler.jsonc", WRANGLER)];
     let changed = Post::page(&scripts, "", &more).changed(&[(old, new)]);
-    assert_eq!(changed.len(), 1, "{changed:?}");
-    changed[0].ways.iter().map(|way| way.told()).collect()
+    let innermost = changed.last().expect("a changed name");
+    innermost.ways.iter().map(|way| way.told()).collect()
 }
 
 const LOAD: &str = "Handler load of src/main.tsx, untested: ";
