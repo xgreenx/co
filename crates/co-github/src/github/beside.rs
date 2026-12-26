@@ -13,6 +13,6 @@ pub trait Beside<'scope> {
 impl<'scope> Beside<'scope> for Scope<'scope, '_> {
     fn beside<T: Send + 'scope>(&'scope self, work: impl FnOnce() -> T + Send + 'scope) -> ScopedJoinHandle<'scope, T> {
         let part = Part::here();
-        self.spawn(move || part.does(work))
+        self.spawn(move || part.goes_on(work))
     }
 }

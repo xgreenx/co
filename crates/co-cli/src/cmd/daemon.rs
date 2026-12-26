@@ -77,7 +77,7 @@ use co_store::publish::{LOG, Spawn};
 use co_store::roster::Session;
 use co_store::store::{ReadStore, Store, Writers};
 use co_store::task::Task;
-use co_sys::ThisThread;
+use co_sys::{ThisThread, Used};
 use co_usage::Tally;
 use co_watch::dockerkeep::{self, DockerKeep, Keeping};
 use co_watch::duty::Running;
@@ -518,6 +518,7 @@ impl Daemon {
         if let Err(error) = OpenFiles::raise() {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
+        System::tell_ended(Used::ended);
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;

@@ -301,7 +301,7 @@ impl crate::Company<'_> {
     }
 
     /// The same, as the daemon knows it: `github` is asked only for what the daemon doesn't answer. For a record whose
-    /// weight a merge reads again from GitHub itself.
+    /// weight a merge judges again by itself.
     pub(crate) fn lent_carry<'g>(&'g self, github: &'g impl GitHub) -> Result<Option<Lent<'g>>, Refusal> {
         let daemon = self.daemon().ok();
         Ok(self.carry(github)?.map(|own| Lent::new(daemon, own)))

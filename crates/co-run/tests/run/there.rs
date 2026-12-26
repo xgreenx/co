@@ -232,27 +232,45 @@ fn a_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outc
     Ok(())
 }
 
-/// Break: let git put the files through a program of the clone on their way.
-#[cfg(target_os = "macos")]
+/// All files or a difference go, and neither through a program that the clone's settings name. Breaks: pack in the clone
+/// itself; or in a sandbox, which a caller that runs in one gets none of.
 #[test]
 fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
-    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let bench = Bench::open()?;
+    let base = bench.head()?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
     let mark = bench.folder().join("mark");
     let program = bench.folder().join("program");
     program.script(&format!("#!/bin/sh\ntouch '{}'\nexec cat\n", mark.display()))?;
+    let program = program.display().to_string();
     let git = bench.git(&["rev-parse", "--absolute-git-dir"])?;
+    let names = [
+        "filter.late.smudge",
+        "diff.late.command",
+        "diff.late.textconv",
+        "diff.external",
+    ];
     // The run was looked over by then, and its files go next.
-    let named = format!(
-        "mkdir -p '{git}/info'\necho '* filter=late' > '{git}/info/attributes'\ngit --git-dir='{git}' config filter.late.smudge '{program}'",
-        program = program.display()
-    );
-    let call = format!("{named}\n{}\n{STARTED}\n{PASSED}\n{}", hears(&bench, "none"), ends(0));
-    let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
-    assert_eq!(queue.ended(id), State::Ended(End::Passed), "{}", queue.output(id));
-    assert_eq!(
-        bench.git(&["config", "filter.late.smudge"])?,
-        program.display().to_string()
-    );
-    assert!(!mark.exists(), "a program of the clone started");
+    let mut named = format!("mkdir -p '{git}/info'\necho '* filter=late diff=late' > '{git}/info/attributes'\n");
+    for name in names {
+        named.push_str(&format!("git --git-dir='{git}' config {name} '{program}'\n"));
+    }
+    for (held, form) in [("none", "tar\n"), (base.as_str(), "diff\n")] {
+        let queue = Queue::new();
+        let call = format!("{named}{}\n{STARTED}\n{PASSED}\n{}", hears(&bench, held), ends(0));
+        let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
+        assert_eq!(queue.ended(id), State::Ended(End::Passed), "{}", queue.output(id));
+        for name in names {
+            assert_eq!(bench.git(&["config", name])?, program);
+        }
+        let sent = fs::read(bench.folder().join("sent"))?;
+        let sent = String::from_utf8_lossy(&sent);
+        let (_, files) = sent.split_once('\n').ok_or("no order")?;
+        assert!(files.starts_with(form), "{files}");
+        assert!(files.contains("changed"), "{files}");
+        assert!(!mark.exists(), "a program of the clone started");
+        fs::remove_file(format!("{git}/info/attributes"))?;
+    }
     Ok(())
 }

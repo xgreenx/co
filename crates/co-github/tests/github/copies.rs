@@ -1,12 +1,12 @@
 //! What two commits differ by, as the daemon's copy of their repository tells it, and which reviews count by that.
 
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use co_core::{Decision, Repo as Name, Sha, Verdict};
+use co_core::{Decision, IfThere as _, Repo as Name, Sha, Verdict};
 use co_fixtures::github::{FakeGitHub, REPO, Repo as _, TRUNK};
 use co_fixtures::tasks::{URL, commit_id, pull, verdict_of};
 use co_github::carry::KEPT_PATCHES;
@@ -65,6 +65,45 @@ impl Shelf {
     fn compared(&self, base: &Sha, head: &Sha) -> Result<Compare, GitHubError> {
         self.copies().compared(&repo(REPO), (base, head))
     }
+}
+
+/// A copy whose removal broke off is made again. Break: remove the folder whole, and the next compare takes what is left of
+/// it for a copy.
+#[test]
+fn a_copy_half_removed_is_made_again() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let base = shelf.commit("start");
+    shelf.write("a.txt", "two\n");
+    let head = shelf.commit("the change");
+    shelf.compared(&base, &head).expect("the copy tells");
+    let copy = shelf.copy();
+    let grown = File::create(copy.join("objects/pack/left")).expect("a file");
+    grown.set_len(2 << 30).expect("it grows");
+    // One of these comes before the file that says that the copy stands, in whatever order the folder is read.
+    let held: Vec<PathBuf> = (0..32).map(|n| copy.join(format!("info/held-{n}"))).collect();
+    let may = |mode| {
+        for folder in &held {
+            fs::set_permissions(folder, Permissions::from_mode(mode)).expect("its owner sets it");
+        }
+    };
+    for folder in &held {
+        fs::create_dir(folder).expect("a folder");
+        fs::write(folder.join("file"), "").expect("a file");
+    }
+    may(0o500);
+    shelf.write("b.txt", "one\n");
+    let next = shelf.commit("one more");
+    shelf.compared(&head, &next).expect_err("the folder does not go");
+
+    may(0o700);
+    assert!(
+        !copy.join("info/attributes").exists(),
+        "what is left says that it stands"
+    );
+    fs::remove_file(copy.join("HEAD")).if_there().expect("it goes");
+    let compare = shelf.compared(&head, &next).expect("the copy tells again");
+    assert_eq!(compare.files.len(), 1, "{compare:?}");
 }
 
 /// `text` numbered from one, `lines` lines of it.
@@ -180,6 +219,44 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     fs::write(shelf.copy().join("objects/info/alternates"), "/elsewhere/objects\n").expect("a line");
     let borrowed = shelf.compared(&base, &head).expect_err("it borrows");
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
+}
+
+/// Whether the base holds the one that an approve was given on. A no counts nothing, and a commit that comes later is
+/// fetched for it.
+///
+/// Breaks: ask GitHub for it again in each look; or take the copy's word where a merge is judged.
+#[test]
+fn a_look_asks_the_copy_whether_the_base_holds_a_commit_and_a_merge_asks_github() {
+    let shelf = Shelf::open();
+    let at = shelf.origin();
+    shelf.write("README.md", "one\n");
+    let tip = shelf.commit("start");
+    shelf.write("README.md", "two\n");
+    let moved = shelf.commit("main moved");
+    at.run(&["checkout", "-q", "-b", "feature", tip.as_str()]);
+    shelf.write("a.txt", "one\n");
+    let head = shelf.commit("the change");
+    let mut github = FakeGitHub::cloned(&at);
+    github.add(URL, head.as_str(), &["a.txt"]);
+    github.prs.get_mut(URL).expect("the request").base_sha = Some(moved.clone());
+    // GitHub says of both the contrary, which tells whose answer it is.
+    let of = |base: &Sha| (REPO.to_owned(), base.to_string(), moved.to_string());
+    github.lacks.insert(of(&tip));
+    github.holds.insert(of(&head));
+    let cache = TempDir::new().expect("a folder");
+    let look = Known::new(cache.path()).compared_by(Arc::new(shelf.copies()));
+    for (known, by_copy) in [(look.clone(), true), (look.for_merges(), false)] {
+        let mut carry = Carry::new(&github, known, Carry::monotonic());
+        for (base, held) in [(&tip, true), (&head, false)] {
+            let approve = Verdict {
+                sha: Some(head.clone()),
+                base_sha: Some(base.clone()),
+                ..verdict_of("reviewer", Decision::Approve)
+            };
+            let on_base = carry.on_base(&pull(URL), &approve).expect("an answer");
+            assert_eq!(on_base, held == by_copy, "{base}, by the copy: {by_copy}");
+        }
+    }
 }
 
 /// An approve on a request of more files than GitHub lists counts at the merge of the base after it, and at none that
