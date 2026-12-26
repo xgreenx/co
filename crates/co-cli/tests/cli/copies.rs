@@ -38,6 +38,17 @@ fn each_old_folder_goes_to_its_use_with_what_it_holds() -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// Break: take a folder for an older version's that none of them made.
+#[test]
+fn a_use_that_no_older_version_has_takes_no_folder() -> Result<(), Box<dyn Error>> {
+    let state = TempDir::new()?;
+    fs::create_dir(state.path().join("names"))?;
+    let copies = StateCopies::of(state.path().to_owned());
+    assert!(copies.take_over().is_empty());
+    assert!(!copies.at(CopyUse::Names).exists());
+    Ok(())
+}
+
 /// Break: make the folder before there is anything to move.
 #[test]
 fn a_new_state_stays_as_it_is() -> Result<(), Box<dyn Error>> {

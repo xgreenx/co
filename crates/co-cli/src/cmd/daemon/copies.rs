@@ -41,17 +41,18 @@ impl CopyUse {
         CopyUse::Reverts,
     ];
 
-    /// Its folder in `copies`, and the folder of the state that versions up to 0.8 keep it in.
-    fn names(self) -> (&'static str, &'static str) {
+    /// Its folder in `copies`, and the folder of the state that versions up to 0.8 keep it in; none for a use that they
+    /// do not have.
+    fn names(self) -> (&'static str, Option<&'static str>) {
         match self {
-            CopyUse::Conflicts => ("conflicts", "mirrors"),
-            CopyUse::Programs => ("programs", "program-mirrors"),
-            CopyUse::Presses => ("presses", "pressed-mirrors"),
-            CopyUse::Callers => ("callers", "traced-mirrors"),
-            CopyUse::Compares => ("compares", "compared"),
-            CopyUse::Names => ("names", "names"),
-            CopyUse::Runs => ("runs", "run-heads"),
-            CopyUse::Reverts => ("reverts", "reverts"),
+            CopyUse::Conflicts => ("conflicts", Some("mirrors")),
+            CopyUse::Programs => ("programs", Some("program-mirrors")),
+            CopyUse::Presses => ("presses", Some("pressed-mirrors")),
+            CopyUse::Callers => ("callers", Some("traced-mirrors")),
+            CopyUse::Compares => ("compares", Some("compared")),
+            CopyUse::Names => ("names", None),
+            CopyUse::Runs => ("runs", Some("run-heads")),
+            CopyUse::Reverts => ("reverts", Some("reverts")),
         }
     }
 }
@@ -109,7 +110,10 @@ impl StateCopies {
     }
 
     fn takes(&self, used: CopyUse) -> Result<(), Unmoved> {
-        let (old, new) = (self.state.join(used.names().1), self.at(used));
+        let Some(old) = used.names().1 else {
+            return Ok(());
+        };
+        let (old, new) = (self.state.join(old), self.at(used));
         if !StateCopies::stands(&old)? {
             return Ok(());
         }
