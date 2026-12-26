@@ -13,14 +13,19 @@
 mod apart;
 mod branches;
 mod change;
+mod copies;
 mod find;
 mod foreign;
 mod free;
+mod growth;
 mod lints;
 mod project;
 mod script;
 mod standing;
 mod taken;
+mod tree;
+mod untested;
+mod words;
 
 pub use apart::{
     Answers,
@@ -49,6 +54,7 @@ pub use lints::{
     LintMode,
     LintRules,
     LintsError,
+    OverTree,
 };
 pub use project::Project;
 pub use script::{
@@ -61,3 +67,4 @@ pub use standing::{
     Standing,
     Unread,
 };
+pub use tree::Tree;

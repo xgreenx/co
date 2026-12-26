@@ -720,7 +720,11 @@ impl Daemon {
             .looking(second_look);
         Ok(Daemon {
             known,
-            linter: Linter { copies, reader },
+            linter: Linter {
+                copies,
+                reader,
+                build: build.clone(),
+            },
             refused,
             asked,
             carry: Arc::new(carry),

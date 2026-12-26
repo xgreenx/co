@@ -12,7 +12,9 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Build,
     Refusal,
+    Repo,
     Sha,
     daemon::ask,
 };
@@ -68,22 +70,23 @@ pub(crate) trait LintsHere {
     /// The lines for the end of `co pr diff`: each place that a lint finds, and
     /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a time limit, so a text that ends it
     /// stops nothing; nothing of the change is built or run.
-    fn linted_here(&self, clone: &Path) -> String;
+    fn linted_here(&self, build: &Build, repo: &Repo, clone: &Path) -> String;
 }
 
 impl LintsHere for Whole {
-    fn linted_here(&self, clone: &Path) -> String {
+    fn linted_here(&self, build: &Build, repo: &Repo, clone: &Path) -> String {
         if !self.paths().any(Lint::any_reads) {
             return String::new();
         }
         let read = (|| {
             let reader = FreeFunctionsArgs::reader()
                 .map_err(|e| format!("this binary's path: {e}"))?;
+            let rules = LintRules::of(build).map_err(|e| e.to_string())?;
             let (start, head) = self.sides();
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            Linter::read(&reader, clone, (&start, &head), sides)
+            Linter::read((&rules, &reader), (repo, clone), (&start, &head), sides)
                 .map_err(|e| e.to_string())
         })();
         match read {

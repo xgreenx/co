@@ -420,7 +420,7 @@ dependencies = [
  "co-fixtures",
  "co-sys",
  "httparse",
- "jiff",
+ "jiff 0.2.46",
  "regex",
  "serde",
  "serde_json",
@@ -483,7 +483,7 @@ dependencies = [
  "co-watch",
  "co-web",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "nix",
  "regex",
  "rustix",
@@ -510,7 +510,7 @@ dependencies = [
  "co-shlex",
  "co-store",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "nix",
  "percent-encoding",
  "regex",
@@ -535,7 +535,7 @@ dependencies = [
  "globset",
  "hex",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "kqueue",
  "nix",
  "percent-encoding",
@@ -574,7 +574,7 @@ name = "co-docker"
 version = "0.1.0"
 dependencies = [
  "co-core",
- "jiff",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "tempfile",
@@ -595,7 +595,7 @@ dependencies = [
  "co-store",
  "co-sys",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "nix",
  "rustix",
  "serde",
@@ -616,7 +616,7 @@ dependencies = [
  "hex",
  "httparse",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "lru",
  "regex",
  "rustix",
@@ -648,7 +648,7 @@ dependencies = [
  "co-github",
  "co-store",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "regex",
  "serde",
  "serde_json",
@@ -664,9 +664,11 @@ name = "co-lints"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "cpd-core",
  "proc-macro2",
  "serde",
  "serde_json",
+ "similar",
  "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
@@ -708,7 +710,7 @@ dependencies = [
  "co-sys",
  "hex",
  "hmac",
- "jiff",
+ "jiff 0.2.46",
  "memchr",
  "nix",
  "p256",
@@ -739,7 +741,7 @@ dependencies = [
  "co-store",
  "co-sys",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "tempfile",
@@ -757,7 +759,7 @@ dependencies = [
  "co-ledger",
  "co-store",
  "co-usage",
- "jiff",
+ "jiff 0.2.46",
  "regex",
  "serde",
  "serde_json",
@@ -783,7 +785,7 @@ dependencies = [
  "co-sys",
  "hex",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "regex",
  "serde",
  "serde_json",
@@ -810,7 +812,7 @@ dependencies = [
  "globset",
  "hex",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "percent-encoding",
  "regex",
  "serde",
@@ -830,7 +832,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-sys",
- "jiff",
+ "jiff 0.2.46",
  "nix",
  "regex",
  "rustix",
@@ -850,7 +852,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "memchr",
  "regex",
  "serde",
@@ -872,7 +874,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
- "jiff",
+ "jiff 0.2.46",
  "regex",
  "serde",
  "serde_json",
@@ -891,7 +893,7 @@ dependencies = [
  "co-reader",
  "co-slack",
  "co-sys",
- "jiff",
+ "jiff 0.2.46",
  "percent-encoding",
  "regex",
  "rustls",
@@ -918,7 +920,7 @@ dependencies = [
  "co-store",
  "co-sys",
  "co-usage",
- "jiff",
+ "jiff 0.2.46",
  "nix",
  "rustix",
  "serde",
@@ -939,7 +941,7 @@ dependencies = [
  "co-sys",
  "hex",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "libc",
  "percent-encoding",
  "regex",
@@ -971,7 +973,7 @@ dependencies = [
  "co-usage",
  "hex",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "memchr",
  "memmap2",
  "regex",
@@ -1008,7 +1010,7 @@ dependencies = [
  "hmac",
  "httparse",
  "indexmap",
- "jiff",
+ "jiff 0.2.46",
  "kqueue",
  "libc",
  "lru",
@@ -1042,7 +1044,7 @@ dependencies = [
  "co-watch",
  "flate2",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -1113,6 +1115,19 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "cpd-core"
+version = "0.1.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "841a4b2e280a1b016082072a6d66a43db5139912e3cf1b2f1bf9ca31534482b2"
+dependencies = [
+ "jiff 1.1.1",
+ "rayon",
+ "rustc-hash",
+ "serde",
+ "xxhash-rust",
+]
 
 [[package]]
 name = "cpubits"
@@ -1815,14 +1830,28 @@ version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
- "jiff-core",
- "jiff-static",
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
 ]
 
 [[package]]
@@ -1835,15 +1864,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.8",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core 1.1.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2504,6 +2554,12 @@ dependencies = [
  "untrusted",
  "windows-sys 0.52.0",
 ]
+
+[[package]]
+name = "rustc-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustix"
@@ -3591,6 +3647,12 @@ dependencies = [
  "hybrid-array",
  "primefield",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yaml-rust2"

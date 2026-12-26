@@ -5,13 +5,17 @@ use std::{
     sync::Arc,
 };
 
-use co_core::Sha;
+use co_core::{
+    Build,
+    Sha,
+};
 use co_fixtures::store::{
     git,
     repository,
 };
 use co_lints::{
     Edited,
+    LintRules,
     Program,
     Reader,
 };
@@ -77,8 +81,10 @@ fn a_change_in_a_clone_tells_what_it_adds_and_what_did_not_read() {
     let words = [env!("CARGO_BIN_EXE_co"), "free-functions"].map(str::to_owned);
     let reader = Reader(Arc::new(Program(words.to_vec())));
     let paths = ["deep.rs", "notes.md", "old.rs"].map(|path| (path, path));
-    let told =
-        Linter::read(&reader, clone, (&start, &head), paths).expect("the change is read");
+    let none = LintRules::of(&Build::at(clone)).expect("no settings");
+    let repo = "acme/site".parse().expect("a repository");
+    let told = Linter::read((&none, &reader), (&repo, clone), (&start, &head), paths)
+        .expect("the change is read");
     let finds = told.finds.iter().map(|found| format!("- {found}\n"));
     let told: String = finds.chain(told.unread()).collect();
     assert!(

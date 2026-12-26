@@ -2,6 +2,7 @@
 //! that process can stop this.
 
 use std::{
+    collections::BTreeMap,
     io::{
         self,
         Read,
@@ -15,6 +16,7 @@ use co_core::{
     Command,
     CommandRunner as _,
     Done,
+    Globs,
     RunError,
     System,
 };
@@ -29,10 +31,37 @@ use crate::{
         Added,
         Edited,
     },
-    find::Found,
+    find::{
+        Found,
+        LintName,
+    },
     free::Free,
-    lints::Lint,
+    lints::{
+        Lint,
+        OverTree,
+    },
+    tree::Tree,
 };
+
+/// What such a process is handed.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Handed {
+    /// Files, to read each by itself: its path and its text before and after.
+    Files(Vec<Texts>),
+    /// A repository, to compare a change with the rest of it.
+    Tree {
+        /// The lints that read it.
+        lints: Vec<LintName>,
+        changed: Vec<Texts>,
+        files: BTreeMap<String, String>,
+        /// The patterns of the files where its programs start; none where nobody named them.
+        entries: Option<Vec<String>>,
+    },
+}
+
+/// A file's path, and its text before and after a change.
+type Texts = (String, Option<String>, Option<String>);
 
 /// How a Rust file's name ends.
 const RUST: &str = ".rs";
@@ -92,18 +121,37 @@ pub struct Reader(pub Arc<dyn Answers>);
 
 impl Sides {
     /// Reads the files on `input`, each with its path and its text before and after, and writes the [`Sides`] of each on a line of
-    /// `output` before it reads the next: whoever waits knows at which file it ended.
+    /// `output` before it reads the next: whoever waits knows at which file it ended. Of a repository it writes the
+    /// [`Found`] places on one line.
     pub fn answer(input: impl Read, mut output: impl Write) -> io::Result<()> {
-        let files: Vec<(String, Option<String>, Option<String>)> =
-            serde_json::from_reader(input)?;
-        for (path, before, after) in files {
-            let edited = Edited {
-                path: &path,
-                before: before.as_deref(),
-                after: after.as_deref(),
-            };
+        let files = match serde_json::from_reader(input)? {
+            Handed::Files(files) => files,
+            Handed::Tree {
+                lints,
+                changed,
+                files,
+                entries,
+            } => {
+                let entries = entries
+                    .map(Globs::new)
+                    .transpose()
+                    .map_err(io::Error::other)?;
+                let changed: Vec<Edited<'_>> = changed.iter().map(Edited::of).collect();
+                let tree = Tree {
+                    changed: &changed,
+                    files: &files,
+                    entries: entries.as_ref(),
+                };
+                let finds = lints.iter().flat_map(|lint| Lint::in_tree(lint, &tree));
+                let finds: Vec<Found> = finds.collect();
+                serde_json::to_writer(&mut output, &finds)?;
+                return output.flush();
+            }
+        };
+        for texts in &files {
+            let edited = Edited::of(texts);
             let free = |text: Option<&str>| {
-                text.filter(|_| path.ends_with(RUST))
+                text.filter(|_| edited.path.ends_with(RUST))
                     .map_or_else(|| Ok(Vec::new()), Free::of)
             };
             let (found, unread) = Lint::in_file(Lint::ALL, &edited);
@@ -121,17 +169,46 @@ impl Sides {
     }
 }
 
+impl Edited<'_> {
+    fn of((path, before, after): &Texts) -> Edited<'_> {
+        Edited {
+            path,
+            before: before.as_deref(),
+            after: after.as_deref(),
+        }
+    }
+
+    fn texts(&self) -> Texts {
+        let owned = |text: Option<&str>| text.map(str::to_owned);
+        (self.path.to_owned(), owned(self.before), owned(self.after))
+    }
+}
+
 impl Reader {
+    /// What the lints of `over` find in the repository `files`, of which the change touches `changed`.
+    pub fn over_tree(
+        &self,
+        over: &OverTree,
+        changed: &[Edited<'_>],
+        files: BTreeMap<String, String>,
+    ) -> Result<Vec<Found>, ReadError> {
+        let handed = Handed::Tree {
+            lints: over.lints.clone(),
+            changed: changed.iter().map(Edited::texts).collect(),
+            files,
+            entries: over.entries.as_ref().map(|entries| entries.globs.clone()),
+        };
+        let done = self.0.answer(serde_json::to_vec(&handed)?)?.checked()?;
+        Ok(serde_json::from_slice(&done.stdout)?)
+    }
+
     /// What the change of `files` adds. A file that ends the process counts as one that does not read, and another
     /// process reads those after it. Those left when the time is over do not read either.
     pub fn added(&self, files: &[Edited<'_>]) -> Result<Added, ReadError> {
         let mut read: Vec<Option<Sides>> = Vec::with_capacity(files.len());
         while let Some(left) = files.get(read.len()..).filter(|left| !left.is_empty()) {
-            let texts: Vec<_> = left
-                .iter()
-                .map(|file| (file.path, file.before, file.after))
-                .collect();
-            let done = match self.0.answer(serde_json::to_vec(&texts)?) {
+            let handed = Handed::Files(left.iter().map(Edited::texts).collect());
+            let done = match self.0.answer(serde_json::to_vec(&handed)?) {
                 Err(RunError::Timeout { .. }) => {
                     read.resize(files.len(), None);
                     break;
