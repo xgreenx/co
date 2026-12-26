@@ -5,7 +5,8 @@ name: Joined
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Once, as it is made ready, and not at each push: a red run here holds no merge.
+    types: [opened, reopened, ready_for_review]
 
 concurrency:
   group: joined-${{ github.event.pull_request.number }}
