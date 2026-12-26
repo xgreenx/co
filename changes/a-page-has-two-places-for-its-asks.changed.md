@@ -1,1 +1,0 @@
-- **24 asks of `page.stream` may wait at once**, not 8. A page keeps two, and one that it broke off keeps its place for up to a minute, so a page hidden and shown a few times in a row was refused.

@@ -1,1 +1,0 @@
-- **`co disk --stays` names the container** that keeps an image or a folder. One that `co docker` started has its member and task in the name.

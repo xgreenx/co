@@ -1,2 +1,0 @@
-- **The daemon goes through the verdicts on a request once for each look at it.** It did so up to five times to learn whether the request waits for its lead alone.
-- **A look for rows that nobody works on reads the queue's runs from the newest back to the row's take,** and none where every row shows work. It read each run that the queue holds. A run from before the take is no sign of work on the row.
