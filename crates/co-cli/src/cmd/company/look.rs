@@ -36,7 +36,7 @@ pub struct LookArgs {
 enum What {
     /// Take the look at a row: it is yours until you say what you saw.
     Take(LookedRow),
-    /// It works: the row is over, and what waits for it starts.
+    /// It works: the row is over.
     Works(Saying),
     /// It does not work: the row is free again, with what you saw for whoever takes it.
     Fails(Saying),
