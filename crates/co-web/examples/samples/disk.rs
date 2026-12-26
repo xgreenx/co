@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
-use co_core::{Command, CommandRunner, Done, RunError, System};
+use co_core::{Command, CommandRunner, Done, RunError};
+use co_fixtures::AnySystem;
 use co_fixtures::github::Repo as _;
 use co_page::disk::{AskDisk, DiskLooker, DiskLooks, DiskStands};
 
@@ -41,7 +42,7 @@ impl CommandRunner for Quiet {
         let stdout = match program.as_str() {
             "lsof" => "p1\ncinit\nn/\n",
             "docker" => "",
-            _ => return System::default().run(command),
+            _ => return AnySystem.run(command),
         };
         Ok(Done {
             program,
