@@ -1042,16 +1042,17 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
         ("C", joiner.as_str(), "", "open"),
     );
     desk.plan(&[a, b])?;
+    let of_task = |rows: &[&str]| JoinedRows {
+        task: desk.task.clone(),
+        rows: rows.iter().map(ToString::to_string).collect(),
+    };
     let into = pull(URL);
     let rows = desk.co("team-lead").rows_to_join(&into, &[])?;
-    assert_eq!(rows, ["B"]);
+    let rows: Vec<JoinedRows> = rows.into_iter().collect();
+    assert_eq!(rows, [of_task(&["B"])]);
     let why = desk.co("team-lead").rows_to_join(&into, &["A".to_owned()]);
     assert!(why.is_err_and(|why| why.to_string().contains("A is no open row of yours")));
-    assert_eq!(
-        desk.co("team-lead")
-            .rows_go_along(JoinedRows::Named(&rows), &into)?,
-        ["B"]
-    );
+    assert_eq!(desk.co("team-lead").rows_go_along(&rows, &into)?, ["B"]);
 
     let task: TaskId = desk.task.parse()?;
     let mut co = desk.co("developer");
@@ -1065,7 +1066,10 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     let why = desk.co("team-lead").rows_to_join(&into, &[]);
     assert!(why.is_err_and(|why| why.to_string().ends_with("of B, C")));
     let both = ["B".to_owned(), "C".to_owned()];
-    assert_eq!(desk.co("team-lead").rows_to_join(&into, &both)?, both);
+    assert_eq!(
+        desk.co("team-lead").rows_to_join(&into, &both)?,
+        Some(of_task(&["B", "C"]))
+    );
     Ok(())
 }
 

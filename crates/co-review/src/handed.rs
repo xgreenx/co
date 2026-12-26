@@ -2,9 +2,12 @@
 //! for, what the owner decided about that, and what others found. None of the request's own title, description or thread:
 //! a reviewer judges the change and not its author's account of it.
 
-use std::fmt::{
-    self,
-    Write as _,
+use std::{
+    fmt::{
+        self,
+        Write as _,
+    },
+    iter,
 };
 
 use co_core::{
@@ -25,6 +28,7 @@ use co_store::{
     goal::Goal,
     store::ReadStore,
     task::{
+        Named as _,
         Task,
         TaskFile,
         Tasks as _,
@@ -224,25 +228,35 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task.title,
             aim.unwrap_or_default()
         );
-        let plan = store.plan(&task.id)?;
         let named = task.rows_of(pr);
         let mut owned = Vec::new();
-        for id in named {
-            let row = plan.one_row(id);
-            owned.extend(row.iter().flat_map(|row| Owned::of(row, task)));
-            let _ = match row {
-                Ok(Row { label, files, .. }) => {
-                    let files = Some(files).filter(|files| !files.trim().is_empty());
-                    let files = files.map(|files| format!(" Files: {}.", files.trim()));
-                    writeln!(
-                        lines,
-                        "row {}{}",
-                        unmarked(&label),
-                        files.unwrap_or_default()
-                    )
-                }
-                Err(why) => writeln!(lines, "row {id}: {why}"),
+        let listing = store.tasks()?;
+        let others = listing.iter().rows_for(pr);
+        let others = others.filter(|(other, _)| other.id != task.id);
+        for (one, rows) in iter::once((task, named)).chain(others) {
+            let plan = store.plan(&one.id)?;
+            let of = match one.id == task.id {
+                true => String::new(),
+                false => format!(" of {} \"{}\"", one.id, one.title),
             };
+            for id in rows {
+                let row = plan.one_row(id);
+                owned.extend(row.iter().flat_map(|row| Owned::of(row, one)));
+                let _ = match row {
+                    Ok(Row { label, files, .. }) => {
+                        let files = Some(files).filter(|files| !files.trim().is_empty());
+                        let files =
+                            files.map(|files| format!(" Files: {}.", files.trim()));
+                        writeln!(
+                            lines,
+                            "row {}{of}{}",
+                            unmarked(&label),
+                            files.unwrap_or_default()
+                        )
+                    }
+                    Err(why) => writeln!(lines, "row {id}{of}: {why}"),
+                };
+            }
         }
         let beside: Vec<&str> = files
             .iter()

@@ -899,10 +899,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     task: task.id.clone(),
                 }));
             }
-            let hold = match listing.task_of(&(&part).into()) {
-                Some(task) => staff.hold_of_merge(task, &part),
-                None => staff.hold.as_ref(),
-            };
+            let hold = staff.hold_of_merge(listing.iter(), &part);
             stops.extend(hold.map(|hold| PartStop::Stopped {
                 part: part.clone(),
                 hold: hold.to_string(),
@@ -1303,7 +1300,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, pr)?;
-        if let Some(hold) = staff.hold_of_merge(task, pr) {
+        if let Some(hold) = staff.hold_of_merge(listing.iter(), pr) {
             return Err(
                 Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into(),
             );

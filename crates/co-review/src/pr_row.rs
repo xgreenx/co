@@ -18,6 +18,7 @@ use co_store::{
     Waits,
     roster::Roster,
     task::{
+        Named as _,
         Recorded,
         Task,
         TaskFile,
@@ -164,13 +165,13 @@ pub struct Mended {
     pub author: String,
 }
 
-/// Whose rows go along with a change that another request took in.
-#[derive(Clone, Copy, Debug)]
-pub enum JoinedRows<'a> {
-    /// Those of the request it had.
-    OfRequest(&'a PullRequestRef),
-    /// These, of the caller, which [`Company::rows_to_join`] told.
-    Named(&'a [String]),
+/// Rows of one task whose work goes into a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinedRows {
+    /// The task's id.
+    pub task: String,
+    /// The rows' ids.
+    pub rows: Vec<String>,
 }
 
 impl Company<'_> {
@@ -283,61 +284,76 @@ impl Company<'_> {
     }
 
     /// Records that `into`, which any member linked, is for the rows of `joined` too, whose work stands on its branch now:
-    /// those rows, none where it has none. What is recorded already is written no second time. Refused where the task of
-    /// those rows does not link `into`.
+    /// those rows. What is recorded already is written no second time. Refused where the task of those rows does not link
+    /// `into`.
     pub fn rows_go_along(
         &mut self,
-        joined: JoinedRows<'_>,
+        joined: &[JoinedRows],
         into: &PullRequestRef,
     ) -> Result<Vec<String>, CompanyError> {
         let store = self.store;
-        let tasks = store.tasks()?.tasks;
-        let mut open = tasks.iter().filter(|task| task.open());
-        let task = match joined {
-            JoinedRows::OfRequest(own) => open.find(|task| task.prs.contains_key(own)),
-            JoinedRows::Named(_) => open.find(|task| {
-                task.prs.contains_key(into) && task.member_of(&self.session).is_some()
-            }),
-        };
-        let Some(id) = task.map(|task| &task.id) else {
-            return Ok(Vec::new());
-        };
         store.write(|write| {
-            let task = write.load(id)?;
-            let rows = match joined {
-                JoinedRows::OfRequest(own) => task.rows_of(own).to_vec(),
-                JoinedRows::Named(named) => named.to_vec(),
-            };
-            let mut all = task.rows_of(into).to_vec();
-            let mut new: Vec<String> = rows.iter().filter(|row| !all.contains(row)).cloned().collect();
-            let Some(row) = new.pop() else {
-                return Ok(rows);
-            };
-            if !task.prs.contains_key(into) {
-                return Err(Refusal::new(format!(
-                    "{id} does not link {into}: end each of its rows, {}, with `co finish {id} <row> --result {into}`",
-                    rows.join(", ")
-                ))
-                .into());
+            for JoinedRows { task: id, rows } in joined {
+                let task = write.load(id)?;
+                let mut all = task.rows_of(into).to_vec();
+                let mut new: Vec<String> =
+                    rows.iter().filter(|row| !all.contains(row)).cloned().collect();
+                let Some(row) = new.pop() else {
+                    continue;
+                };
+                if !task.prs.contains_key(into) {
+                    return Err(Refusal::new(format!(
+                        "{id} does not link {into}: end each of its rows, {}, with `co finish {id} <row> --result {into}`",
+                        rows.join(", ")
+                    ))
+                    .into());
+                }
+                all.append(&mut new);
+                let named = PrRow {
+                    url: into.clone(),
+                    row,
+                    beside: all,
+                };
+                self.append(write, id, named.into(), None)?;
             }
-            all.append(&mut new);
-            let named = PrRow {
-                url: into.clone(),
-                row,
-                beside: all,
-            };
-            self.append(write, id, named.into(), None)?;
-            Ok(rows)
+            Ok(joined.iter().flat_map(|one| &one.rows).cloned().collect())
         })
     }
 
-    /// The rows that `pr` is for, as the open task that links it records them.
-    pub fn rows_of(&self, pr: &PullRequestRef) -> Result<Vec<String>, CompanyError> {
-        let tasks = self.store.tasks()?.tasks;
-        let task = tasks
+    /// The rows that `pr` is for, by the task that names them; none where it names none.
+    pub fn rows_of(&self, pr: &PullRequestRef) -> Result<Vec<JoinedRows>, CompanyError> {
+        let listing = self.store.tasks()?;
+        let named = listing.iter().rows_for(pr);
+        Ok(named
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(task, rows)| JoinedRows {
+                task: task.id.clone(),
+                rows: rows.to_vec(),
+            })
+            .collect())
+    }
+
+    /// Refused where the owner's stop holds one of the rows of `joined`, whose work is to go into `into`: that would merge
+    /// with it.
+    pub fn may_go_along(
+        &self,
+        joined: &[JoinedRows],
+        into: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        let staff = self.staff()?;
+        let Some(hold) = &staff.hold else {
+            return Ok(());
+        };
+        let mut rows = joined
             .iter()
-            .find(|task| task.open() && task.prs.contains_key(pr));
-        Ok(task.map_or_else(Vec::new, |task| task.rows_of(pr).to_vec()))
+            .flat_map(|one| one.rows.iter().map(move |row| (&one.task, row)));
+        match rows.find(|(task, row)| hold.holds(task, row)) {
+            Some((task, row)) => Err(Refusal::new(format!(
+                "row {row} of {task} does not go into {into}, since all work is {hold}."
+            ))
+            .into()),
+            None => Ok(()),
+        }
     }
 
     /// The rows that a change of the caller without a request of its own is for, which is to go into `into`: `named`, or
@@ -347,13 +363,13 @@ impl Company<'_> {
         &self,
         into: &PullRequestRef,
         named: &[String],
-    ) -> Result<Vec<String>, CompanyError> {
+    ) -> Result<Option<JoinedRows>, CompanyError> {
         let tasks = self.store.tasks()?.tasks;
         let mut open = tasks.iter().filter(|task| task.open());
         let Some(task) = open.find(|task| {
             task.prs.contains_key(into) && task.member_of(&self.session).is_some()
         }) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
         let repo = &into.repo;
@@ -378,12 +394,18 @@ impl Company<'_> {
             ))
             .into());
         }
+        let joined = |rows: Vec<String>| {
+            (!rows.is_empty()).then(|| JoinedRows {
+                task: task.id.clone(),
+                rows,
+            })
+        };
         if !named.is_empty() {
-            return Ok(named.to_vec());
+            return Ok(joined(named.to_vec()));
         }
         own.retain(there);
         match own.as_slice() {
-            [] | [_] => Ok(ids(&own)),
+            [] | [_] => Ok(joined(ids(&own))),
             _ => Err(Refusal::new(format!(
                 "several open rows of yours work in {repo}: run it again with `--row` for each it is for, of {}",
                 ids(&own).join(", ")

@@ -7,6 +7,7 @@ mod file;
 mod judge;
 mod judged;
 mod missing;
+mod named;
 mod owners;
 mod pins;
 mod read;
@@ -110,6 +111,7 @@ pub use missing::{
     MissingError,
     OwnChecks,
 };
+pub use named::Named;
 pub use owners::{
     Merger,
     Merges,

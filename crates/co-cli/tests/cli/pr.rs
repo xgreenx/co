@@ -2,6 +2,7 @@
 //! writes.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         Permissions,
@@ -258,6 +259,21 @@ impl Case {
     fn unrouted(&self) -> String {
         let manager = session("local_manager");
         self.staffed(self.folder.create("Unrouted", &manager).id)
+    }
+
+    /// The owner stops all work but the row `except`.
+    fn holds_but(&self, except: &str) {
+        let held = Change::Held {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            entry: "0a1b2c3d-0000-4000-8000-000000000003".to_owned(),
+            words: "stop all work but this".to_owned(),
+            except: BTreeSet::from([except.to_owned()]).into(),
+        };
+        let line = held.line().expect("a roster line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("the staff's log");
     }
 
     /// `task` with a developer and a team lead: its id.
@@ -1587,6 +1603,33 @@ fn a_branch_without_a_request_brings_its_row_along() {
         !calls.iter().any(|call| call.starts_with("pr close")),
         "{calls:?}"
     );
+}
+
+/// Breaks: join the change of a row that the owner's stop holds, with a request or without, and it merges with another's;
+/// or refuse one that goes on.
+#[test]
+fn a_change_of_a_held_row_joins_nothing() {
+    for own in [true, false] {
+        let mut listed = vec![Listed::of(9, Joining::THEIRS, "b.txt")];
+        listed.extend(own.then(|| Listed::of(31, BRANCH, "c.txt")));
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        if own {
+            joining.links_for_a_row(NEW);
+        }
+        let task = &joining.case.task;
+        joining.case.holds_but(&format!("{task}/Butter"));
+        let ran = joining.joins();
+        assert_ne!(ran.code, Some(0), "{}", ran.out);
+        let says =
+            format!("row Bread of {task} does not go into {URL}, since all work is held");
+        assert!(ran.err.contains(&says), "{}", ran.err);
+        assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+
+        joining.case.holds_but(&format!("{task}/Bread"));
+        let ran = joining.joins();
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    }
 }
 
 /// Break: pass over `--row` where the branch has a request, and its caller believes that the row went along.
