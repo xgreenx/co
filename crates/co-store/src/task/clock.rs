@@ -177,12 +177,12 @@ impl Task {
     }
 
     /// The rows of the take that gave `row` last: one member's takes that stand side by side in the log, itself among them.
-    pub fn taken_with(&self, row: &str) -> Vec<&str> {
+    pub fn taken_with<'t>(&'t self, row: &str) -> Vec<&'t str> {
         let mut takes = self.events_of(row).rev();
         let Some((last, take)) = takes.find(|(_, event)| matches!(event.body, Body::Taken(_))) else {
             return Vec::new();
         };
-        let beside = |event: &Event| match &event.body {
+        let beside = |event: &'t Event| match &event.body {
             Body::Taken(taken) if event.session == take.session => Some(taken.row.as_str()),
             _ => None,
         };

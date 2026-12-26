@@ -7,15 +7,15 @@ use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{At, Body, Event, PrSettled, PrState, PullRequestRef, checked_text};
+use co_core::{At, Body, Event, PrState, PullRequestRef, checked_text};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::Points;
 use crate::log::TaskRow;
 use crate::order::Subtask;
 use crate::store::StoreError;
-use crate::task::{LoadError, Recorded, Task, TaskFile, Tasks};
-use crate::{Points, Row};
+use crate::task::{LoadError, Task, TaskFile, Tasks};
 
 /// How many characters a step has at most where it is written: one line of a list. A stored one reads at any length.
 const LONGEST: usize = 200;

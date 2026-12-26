@@ -711,7 +711,7 @@ impl Task {
 
     /// The takes, the returns and the ends of the plan row with the id `row`, in order, each with its place among all
     /// events.
-    pub(crate) fn events_of(&self, row: &str) -> impl DoubleEndedIterator<Item = (usize, &Event)> {
+    pub(crate) fn events_of<'t>(&'t self, row: &str) -> impl DoubleEndedIterator<Item = (usize, &'t Event)> + use<'t> {
         let places = self.row_events.get(row).into_iter().flatten();
         places.filter_map(|&at| Some((at, self.events.get(at)?)))
     }
