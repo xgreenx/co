@@ -17,7 +17,7 @@ use co_github::{GitHub, GitHubError};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_store::steps::{RowSteps, Sight};
+use co_store::steps::RowSteps;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Take, Task, TaskFile, Tasks as _};
 use co_store::{Label, Plan, Row};
@@ -353,13 +353,10 @@ impl<G: GitHub> LastMerge<G> {
         }
     }
 
-    /// Whether nothing is left of `row` of `task` but the look at it live: no other step of it is open.
+    /// Whether nothing is left of `row` of `task` but the look at it live: no step of it that builds something is open.
     fn all_but_live(&self, task: &str, row: &str) -> bool {
         match RowSteps::of(&*self.store, task) {
-            Ok(steps) => steps.of_row(row).is_none_or(|steps| {
-                let mut open = steps.iter().filter(|step| step.mark.is_none());
-                open.all(|step| step.text.sight() == Some(Sight::Live))
-            }),
+            Ok(steps) => steps.of_row(row).is_none_or(|steps| steps.to_build().is_none()),
             Err(error) => {
                 tracing::warn!(%task, %error, "co_watch::lastmerge: the steps did not read");
                 false

@@ -348,7 +348,8 @@ impl Case {
     }
 }
 
-/// Breaks: ask for the look once and no more; ask at each pass; or ask again while another step of the row is open.
+/// Breaks: ask for the look once and no more; ask at each pass; ask again while another step of the row is open; or take
+/// a last step without the word `live` for one that is still to be built.
 #[test]
 fn the_look_at_a_live_row_is_asked_for_each_hour_until_the_row_ends() {
     let mut case = Case::live(TAKEN);
@@ -366,6 +367,9 @@ fn the_look_at_a_live_row_is_asked_for_each_hour_until_the_row_ends() {
     assert_eq!(case.told(), [], "a step is open");
     case.steps(&["Write the page", "Print it", "live: the page is seen"], 2);
     assert_eq!(case.told().len(), 1);
+    case.desk.at("2026-12-17T14:00:00Z");
+    case.steps(&["Write the page", "Print it"], 1);
+    assert_eq!(case.told().len(), 1, "the last step is the look, whatever its name");
     case.plan("| Menu: the page | dry-peer (took; was free (developer)) | | done |");
     case.desk.at("2026-12-17T15:00:00Z");
     assert_eq!((case.told(), case.open()), (vec![], 0));
