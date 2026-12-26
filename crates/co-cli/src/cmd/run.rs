@@ -702,20 +702,27 @@ impl TurnArgs {
             serde_json::from_str(&self.entry).map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
-        let (places, least, quiet) = if what.command.is_empty() {
-            (Places::default(), None, Quiet::default())
+        let (places, least, quiet, silence) = if what.command.is_empty() {
+            (Places::default(), None, Quiet::default(), None)
         } else {
             let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
             let quiet = lanes.quiet(PageFile::quiet(queue.company.build())?);
-            (lanes.places(), lanes.programs_need_gb(), quiet)
+            (
+                lanes.places(),
+                lanes.programs_need_gb(),
+                quiet,
+                lanes.silence(&what.command),
+            )
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
             what: what.clone(),
             said: Cell::new(false),
         };
-        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?.heeding(quiet);
+        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
+            .heeding(quiet)
+            .ended_after(silence);
         while turn.wait(places, &stop, &Changes, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {

@@ -73,7 +73,7 @@ fn a_taken_row_is_as_far_as_its_requests() {
         ),
         (vec![Requested::Merged(Served::Held)], Stage::Live, "looks at it live"),
     ] {
-        let found = Next::of(&taken, &requests(&stands));
+        let found = Next::of(&taken, &requests(&stands), None);
         assert_eq!(found.stage(), stage, "{stands:?}");
         assert!(found.to_string().contains(next), "{stands:?}: {found}");
     }
@@ -98,7 +98,7 @@ fn the_request_furthest_behind_says_the_stage() {
         (vec![ready, open(Checks::Failing, Lacks::Nothing)], Stage::Working),
     ] {
         let taken = RowState::Taken("ada");
-        assert_eq!(Next::of(&taken, &requests(&stands)).stage(), stage, "{stands:?}");
+        assert_eq!(Next::of(&taken, &requests(&stands), None).stage(), stage, "{stands:?}");
     }
 }
 
@@ -126,13 +126,13 @@ fn a_wait_says_whether_co_follows_its_cause() {
             wait: wait.clone(),
             by: None,
         };
-        let found = Next::of(&state, &[]);
+        let found = Next::of(&state, &[], None);
         assert_eq!((found.to_string().as_str(), &found), (next, &Next::Come(wait)));
     }
 }
 
-/// A row that nobody can go on with says so whatever its requests are, and a stop leaves a waiting row waiting. Breaks:
-/// ask the requests first; stop a row that waits.
+/// A row that nobody can go on with says so, but for an open request of one that waits, and a stop says what it stopped. Breaks:
+/// say a stopped row's wait alone; or pass over a request that is open.
 #[test]
 fn a_row_that_stands_still_says_why() {
     let draft = requests(&[Requested::Draft]);
@@ -142,20 +142,25 @@ fn a_row_that_stands_still_says_why() {
     };
     let ready = RowState::Ready(Some(OwnerCell::Free("developer")));
 
-    let waits = Next::of(&wait, &draft);
+    let merged = requests(&[Requested::Merged(Served::Held)]);
+    let waits = Next::of(&wait, &merged, None);
     assert_eq!(
         (waits.stage(), waits.to_string().as_str()),
         (Stage::Waiting, "is held: the key; co cannot follow that")
     );
-    assert_eq!(waits.clone().stopped(), waits);
+    let next = "the owner lifts the stop; it stood at: waiting: is held: the key; co cannot follow that";
+    let stopped = waits.stopped();
+    assert_eq!((stopped.stage(), stopped.to_string().as_str()), (Stage::Stopped, next));
+    assert_eq!(stopped.clone().stopped(), stopped);
+    assert_eq!(Next::of(&wait, &draft, None), Next::Finish);
 
-    let begins = Next::of(&ready, &[]);
+    let begins = Next::of(&ready, &[], None);
     assert_eq!(begins.stage(), Stage::NotStarted);
     assert_eq!(begins.to_string(), "is ready for free (developer)");
-    assert_eq!(Next::of(&ready, &draft).stage(), Stage::Working);
-    assert_eq!(begins.stopped(), Next::Lift(Stage::NotStarted));
+    assert_eq!(Next::of(&ready, &draft, None).stage(), Stage::Working);
+    assert_eq!(begins.clone().stopped(), Next::Lift(Box::new(begins)));
 
-    let held = Next::of(&RowState::Held("held for the key".to_owned()), &draft);
+    let held = Next::of(&RowState::Held("held for the key".to_owned()), &draft, None);
     assert_eq!(
         (held.stage(), held.to_string().as_str()),
         (Stage::Waiting, "is held for the key; co cannot follow that")

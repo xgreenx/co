@@ -1,0 +1,1 @@
+- **A subtask's stage follows its steps, its open requests and the owner's stop.** Once all that merged serves and a step before the last is open, it reads `working` and names that step. One that waits for something else reads what its open request needs. One that the owner's stop holds reads `stopped` even where it also waits, and says both.

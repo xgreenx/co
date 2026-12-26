@@ -451,9 +451,22 @@ impl JobLog<'_> {
         if let Some(place) = under.as_deref().and_then(|line| ERROR_PLACE.captures(line)) {
             error = format!("{} {error}", &place[1]);
         }
-        error.retain(|c| !c.is_control());
-        error.truncate(error.floor_char_boundary(NAME));
-        Some(error)
+        Some(JobLog::short(error))
+    }
+
+    /// The last line that says anything; none of an empty log.
+    pub fn last_line(&self) -> Option<String> {
+        self.lines()
+            .filter(|line| !line.trim().is_empty())
+            .last()
+            .map(JobLog::short)
+    }
+
+    /// `line` as a message has room for it.
+    fn short(mut line: String) -> String {
+        line.retain(|c| !c.is_control());
+        line.truncate(line.floor_char_boundary(NAME));
+        line
     }
 
     /// How many tests ended; none where no runner summed them up.
