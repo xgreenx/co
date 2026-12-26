@@ -563,7 +563,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
             refused.contains("nothing to write") && refused.contains("--mend"),
             "{refused}"
         );
-        assert!(refused.contains("`co pr join <its link> --row A`"), "{refused}");
+        assert!(refused.contains("`co pr join <its link> --row <row>`"), "{refused}");
     }
     assert_eq!(take(&at_work, "B", Some("the oven is cold"))?, "B");
 
