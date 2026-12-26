@@ -15,6 +15,7 @@ use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::duties::{self, DEVELOPER};
+use crate::places::Leaves as _;
 
 const TASK: &str = "T-0001";
 const NOW: &str = "2026-12-22T14:00:00Z";
@@ -101,10 +102,10 @@ fn a_run_that_a_row_waits_for_is_recorded_once_it_is_over() {
     let (first, second) = (desk.run(), desk.run());
     assert_eq!((first.id(), second.id()), (1, 2));
     assert_eq!(desk.pass(), [900]);
-    drop(first);
+    desk.duty.runs.leaves(first);
     assert_eq!(desk.pass(), [1, 900]);
     assert_eq!(desk.pass(), [1, 900]);
-    drop(second);
+    desk.duty.runs.leaves(second);
     assert_eq!(desk.pass(), [1, 2, 900]);
 }
 
@@ -118,10 +119,10 @@ fn an_ask_parked_until_a_run_comes_back_at_its_end() {
         .map(|(id, need)| desk.company.parks(id, need));
     assert!(desk.pass().is_empty(), "no task records it");
     assert_eq!(desk.company.queue(), [unknown]);
-    drop(first);
+    desk.duty.runs.leaves(first);
     assert!(desk.pass().is_empty());
     assert_eq!(desk.company.queue(), [over, unknown]);
-    drop(second);
+    desk.duty.runs.leaves(second);
     let told = |mailroom: &Mailroom| {
         let unread = mailroom.inbox(DEVELOPER).unread();
         unread

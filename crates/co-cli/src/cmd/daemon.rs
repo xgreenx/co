@@ -85,7 +85,6 @@ use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
 use co_watch::drillwatch::DrillWatch;
-use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::gripes::TopGripes;
 use co_watch::headchecks::HeadChecks;
@@ -95,6 +94,7 @@ use co_watch::hook::{
 use co_watch::lastmerge::LastMerge;
 use co_watch::leadlast::{LeadLast, Looked};
 use co_watch::leadless::Leadless;
+use co_watch::leftrows::LeftRows;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
@@ -926,7 +926,7 @@ impl Daemon {
 
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon and a rehearsal alone: a
     /// test's copy of a store must reach no cluster. A message waits for the room's log to open. A duty whose settings
-    /// do not read does not start: the log says why, and a team lead hears of it. The safeguard stops, the due rows, the
+    /// do not read does not start: the log says why, and a team lead hears of it. The safeguard stops, the rows that closed tasks left, the
     /// weekly runs and the approved PRs read the members and their plans through what the routes hold too, `shared`.
     fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
         if self.is_copy() {
@@ -1298,7 +1298,7 @@ impl Daemon {
         running
             .start(
                 &duties,
-                DueRows {
+                LeftRows {
                     staff: kept,
                     store: Arc::clone(store.reading()),
                     tried: Vec::new(),
