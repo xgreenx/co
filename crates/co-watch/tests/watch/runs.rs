@@ -881,11 +881,21 @@ mod held {
                 "the time limit cut it off",
                 "cancelled",
                 &[
-                    (TESTS, true, "cancelled"),
+                    (TESTS, true, "timed_out"),
                     (AGAIN, false, "skipped"),
                     ("macos", true, "failure"),
                 ],
                 Some(head(" failed")),
+            ),
+            (
+                "a person stopped it",
+                "cancelled",
+                &[
+                    (TESTS, true, "cancelled"),
+                    (AGAIN, false, "skipped"),
+                    ("macos", true, "failure"),
+                ],
+                None,
             ),
             ("a newer push cancelled it", "cancelled", &[], None),
             (
