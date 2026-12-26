@@ -41,7 +41,7 @@ use co_command::ghapp::AppConfig;
 use co_command::ghapp::handed::ByDaemon;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{Carry, DaemonReads, Gh, Git, Lent, LoginFile as _, MainRow};
+use co_github::{Carry, DaemonReads, Gh, Git, Lent, LoginFile as _, MainRow, PullRequest};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
@@ -689,6 +689,24 @@ impl Post<'_, '_> {
             Err(error) => self.out.print(format_args!(
                 "whether something in it needs a yes before it merges is not known: {error}\n"
             )),
+        }
+    }
+
+    /// Prints the free functions that `pr` adds and that belong on a type, which keep it a draft. The link has landed, so
+    /// a daemon that doesn't tell is only said.
+    fn added(&mut self, pr: &PullRequest) -> Result<(), Refusal> {
+        match self.place.linted(pr) {
+            Ok(None) => Ok(()),
+            Ok(Some(linted)) => {
+                let what = match linted.refused {
+                    true => format!("{} stays a draft until each of these is a method:", pr.reference),
+                    false => format!("the lint did not read all of {}:", pr.reference),
+                };
+                self.out.print(format_args!("{what}\n{}", linted.says))
+            }
+            Err(why) => self
+                .out
+                .print(format_args!("the free functions it adds were not looked at: {why}\n")),
         }
     }
 

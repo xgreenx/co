@@ -217,18 +217,10 @@ impl Next {
     pub fn for_owner(&self) -> OwnerWords {
         let whole = |says| OwnerWords { says, lists: false };
         match self {
-            Next::Lift(next) => {
-                let OwnerWords { says, lists } = next.for_owner();
-                let before = match &**next {
-                    Next::Come(Wait::For(_)) => " it waited for".to_owned(),
-                    Next::Come(Wait::State(state)) => format!(" it was {state}"),
-                    _ => format!(": {says}"),
-                };
-                OwnerWords {
-                    says: format!("Stopped by you. Before that{before}"),
-                    lists,
-                }
-            }
+            Next::Lift(next) => OwnerWords {
+                says: format!("Stopped by you. Before that {}", next.stood()),
+                lists: matches!(**next, Next::Come(Wait::For(_))),
+            },
             Next::Come(Wait::For(_)) => OwnerWords {
                 says: "waits for".to_owned(),
                 lists: true,
@@ -237,6 +229,33 @@ impl Next {
             Next::Build(step) => whole(format!("is being written, step {} of {}", step.number, step.all)),
             next => whole(next.to_string()),
         }
+    }
+
+    /// How the row stood before the owner's stop, in words for the owner.
+    fn stood(&self) -> String {
+        let words = match self {
+            Next::Lift(next) => return next.stood(),
+            Next::Come(Wait::State(state)) => return format!("it was {state}"),
+            Next::Build(step) => return format!("it was being written, step {} of {}", step.number, step.all),
+            Next::Approve(groups) if !groups.is_empty() => {
+                return format!("it waited for the approval of {}", Next::approvers(groups));
+            }
+            Next::Come(Wait::For(_)) => "it waited for",
+            Next::Begin(_) => "nobody had begun it",
+            Next::Write => "it was being written",
+            Next::Finish => "it was a draft, not finished yet",
+            Next::Place => "it was finished and waited for a place among the requests in review",
+            Next::Theirs => "it was finished and went on with the request that took it in",
+            Next::Mend => "a check had failed, and it was being mended",
+            Next::Answer => "a reviewer had asked for changes, and they were being made",
+            Next::Approve(_) => "it waited for a reviewer to approve its newest version",
+            Next::Check => "it was approved, and its checks still ran",
+            Next::Merge => "it was approved, to be merged next",
+            Next::Serve => "it was merged and waited for the next version of co",
+            Next::Confirm => "it was merged, and nobody had looked yet whether it serves",
+            Next::Look => "it was live, and waited for a last look",
+        };
+        words.to_owned()
     }
 
     /// Who approves for `groups`: `a developer and an architect or a team lead`.

@@ -403,9 +403,9 @@ impl RealGh<'_> {
         })
     }
 
-    /// Why a member's call that opens a pull request with `text` does not run: its repository has as many ready or
-    /// finished as it may have, and it goes into the nearest one. It runs where that does not read, which standard
-    /// error says.
+    /// Why a member's call that opens a pull request with `text` does not run: it adds a free function that belongs on a
+    /// type, or its repository has as many ready or finished as it may have, and it goes into the nearest one. It runs
+    /// where that does not read, which standard error says.
     fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
         self.crowded(opening, text).unwrap_or_else(|why| {
             // Standard error may be closed; gh still runs.
@@ -433,6 +433,9 @@ impl RealGh<'_> {
         let (own, tip) = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let own = self.opened(&self.company.github()?, opening, named.as_deref(), &cwd)?;
+                if let Some(why) = self.added(&own) {
+                    return Ok(Some(format!("{} stays a draft: {why}", own.reference)));
+                }
                 let tip = Tip {
                     branch: own.head_branch,
                     head: own.head_sha,
@@ -507,6 +510,28 @@ impl RealGh<'_> {
             .lines()
             .map(str::to_owned)
             .collect())
+    }
+
+    /// The free functions of `pr` that belong on a type; none where the daemon does not tell, which standard error says.
+    fn added(&self, pr: &PullRequest) -> Option<String> {
+        match self.company.linted(pr) {
+            Ok(linted) => {
+                let refused = linted.filter(|linted| linted.refused)?;
+                Some(format!(
+                    "it adds free functions that belong on a type.\n{}",
+                    refused.says
+                ))
+            }
+            Err(why) => {
+                // Standard error may be closed; gh still runs.
+                writeln!(
+                    io::stderr(),
+                    "gh-app: the free functions it adds were not looked at: {why}"
+                )
+                .ok();
+                None
+            }
+        }
     }
 
     /// The same for `opening`, of a member's call.

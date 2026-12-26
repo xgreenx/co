@@ -99,7 +99,7 @@ impl Standing {
 }
 
 /// What to do with a function that belongs on a type.
-const MEND: &str = "make it a method, or a trait's where the type is another crate's";
+pub(crate) const MEND: &str = "make it a method, or a trait's where the type is another crate's";
 
 impl Judged {
     /// The same where every file reads as Rust, else the first that doesn't.

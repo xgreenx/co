@@ -121,6 +121,7 @@ impl Common<'_> {
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
+            Arc::new(self.daemon.linter.clone()),
             Arc::new(Served::<FirstRoute, _>::of(self.crowd.clone(), identify.clone())),
             Arc::new(rests),
             Arc::new(freshness),

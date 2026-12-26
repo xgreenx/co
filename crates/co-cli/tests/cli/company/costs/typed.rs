@@ -243,7 +243,14 @@ pub(super) const TYPED: &[Typed] = &[
         "git tells what the change does and who uses its names",
     )]),
     typed("developer", "commands"),
+    typed("developer", "free-functions").given("[]"),
     typed("developer", "settings acts ."),
+    // It ends with 3: the sample's settings ask nothing about the ways to a change.
+    typed("developer", "settings project || [ $? = 3 ]").then(&[grows(
+        What::Programs,
+        0,
+        "git tells whether the clone holds Rust, and its main branch",
+    )]),
     typed("developer", "github"),
     typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
     typed(

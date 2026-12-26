@@ -438,6 +438,33 @@ fn a_commit_git_refuses_takes_the_write_back() {
     assert_eq!(fixture.subjects().len(), 1);
 }
 
+/// Break: answer the read that failed, and the caller writes the same again.
+#[test]
+fn a_write_that_stands_is_no_failure_where_the_branch_cannot_be_read() {
+    let fixture = GitStore::opened();
+    let root = fixture.root().to_owned();
+    let landed = AtomicBool::new(false);
+    let store = fixture.store_with(Watched::new(move |call| {
+        if landed.load(Ordering::SeqCst) && call.sub == "rev-parse" {
+            return Err(refused());
+        }
+        let done = call.run()?;
+        if call.sub == "fast-import" {
+            // The branch's own file goes, so git is asked for it.
+            git(&root, &["pack-refs", "--all"]);
+            landed.store(true, Ordering::SeqCst);
+            return Err(given_up());
+        }
+        Ok(done)
+    }));
+    let (written, _) =
+        Warnings::during(|| store.write(|write| write.add_lines(MESSAGES, &[message(&big("a"))], "message")));
+    written.expect("the write stands");
+    assert_eq!(fixture.subjects(), ["messages: message"]);
+    fixture.next_write();
+    assert_eq!(fixture.files(), listed(&[("0001.jsonl", 1)]));
+}
+
 /// Break: take back the file at which the write failed too, which opens for nobody, and the line before it stays.
 #[test]
 fn a_write_that_fails_at_a_closed_log_leaves_nothing_in_the_others() {

@@ -36,8 +36,8 @@ pub struct Write<'s> {
 
 /// What a write that landed leaves for its end.
 pub(crate) struct Landed {
-    /// The branch's last commit.
-    pub(crate) tip: String,
+    /// The branch's last commit; none where the write stands but git does not tell which that is.
+    pub(crate) tip: Option<String>,
     /// The files that it changed.
     pub(crate) paths: Vec<String>,
 }
@@ -333,7 +333,12 @@ impl<'s> Write<'s> {
         })();
         let paths = || after.iter().map(|(path, _)| path.clone()).collect();
         let error = match landed {
-            Ok(tip) => return Ok(Landed { tip, paths: paths() }),
+            Ok(tip) => {
+                return Ok(Landed {
+                    tip: Some(tip),
+                    paths: paths(),
+                });
+            }
             Err(error) => error,
         };
         // git may fail, or be given up on, after it moved the branch. Where that can't be told, the files stay as
@@ -343,7 +348,7 @@ impl<'s> Write<'s> {
             Ok(true) => {
                 tracing::warn!(%error, "git failed after it committed the write, which stands");
                 return Ok(Landed {
-                    tip: store.tip()?,
+                    tip: store.tip().ok(),
                     paths: paths(),
                 });
             }

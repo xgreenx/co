@@ -316,6 +316,11 @@ impl Questions {
         Some(if lines < from { small } else { large })
     }
 
+    /// Whether anybody is asked about the ways that lead to a change.
+    pub fn asks_ways(&self) -> bool {
+        self.ways().or(self.traces()).is_some()
+    }
+
     /// Whether reviewers are asked anything.
     pub(crate) fn asks_reviewers(&self) -> bool {
         self.sets.as_ref().is_some_and(|sets| {
