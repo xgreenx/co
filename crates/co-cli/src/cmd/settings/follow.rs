@@ -91,9 +91,10 @@ impl<C: Comes> Follows for MainCheckout<C> {
             let which = fs::read_to_string(self.versions.join(UNDER_WAY)).unwrap_or_default();
             return Ok(Followed::Waits(format!("`co version {}` is under way.", which.trim())));
         };
+        // Its text names no commit of main: each merge would make it another cause, which never stands at two looks.
         if let Some(faults) = check.new_between(&here, &main).map_err(Refusal::new)? {
             return held(format!(
-                "`co settings check` of {}, which runs here, finds at {main} what the checkout has not:{faults}",
+                "`co settings check` of {}, which runs here, finds on main what the checkout has not:{faults}",
                 Provenance::here()
             ));
         }
