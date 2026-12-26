@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
+use co_core::{PrState, Sha, Subject, Verdict};
 use co_fixtures::Suite;
 use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
 use co_fixtures::github::{Asked, FakeGitHub};
@@ -18,7 +18,7 @@ use co_store::task::{NoReviews, TaskFile, Tasks};
 use serde::Serialize;
 
 use crate::findings::{DROPPED, Doc, Found};
-use crate::fixture::{Desk, LATER, Outcome, approve};
+use crate::fixture::{Desk, LATER, Outcome};
 use crate::merge;
 
 /// One kind of call with two questions; `MODE` is filled in.
