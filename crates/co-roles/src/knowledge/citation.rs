@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use co_core::pattern;
+use co_core::{PullRequestRef, Repo, pattern};
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
@@ -14,8 +14,6 @@ const PATH_CHARS: usize = 200;
 /// How much of a value a refusal quotes, in characters.
 const QUOTED_CHARS: usize = 60;
 
-static PR_LINK: LazyLock<Regex> = pattern!(r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$");
-static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
 static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{7,40}$");
 /// Record text reaches every agent's context, so it may not carry line breaks or other controls that would let it
 /// pose as the printout's own headings.
@@ -126,9 +124,9 @@ impl Citation {
                     kind: "pr",
                     field: "link",
                 })?;
-                match PR_LINK.is_match(&pr) {
-                    true => Ok(Citation::Pr(pr)),
-                    false => Err(CitationError::PrLink(pr)),
+                match pr.parse::<PullRequestRef>() {
+                    Ok(_) => Ok(Citation::Pr(pr)),
+                    Err(_) => Err(CitationError::PrLink(pr)),
                 }
             }
             Some("commit") => {
@@ -192,8 +190,7 @@ impl Quote {
 
 /// `name` lowercased when it is `owner/repo`.
 fn repo(name: &str) -> Result<String, CitationError> {
-    match REPO.is_match(name) {
-        true => Ok(name.to_lowercase()),
-        false => Err(CitationError::Repo(name.to_owned())),
-    }
+    name.parse::<Repo>()
+        .map(String::from)
+        .map_err(|_| CitationError::Repo(name.to_owned()))
 }

@@ -5,9 +5,8 @@ use std::path::Path;
 
 use co_core::Refusal;
 use co_docker::Labels;
-use co_store::Plan;
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 
 use crate::cmd::hook::simple::Simple;
 
@@ -122,8 +121,7 @@ impl Taker<'_> {
             if !task.row_takes.values().any(|take| take.name == self.0) {
                 continue;
             }
-            let text = store.text(&task.id, TaskFile::Plan).map_err(|error| unread(&error))?;
-            let rows = Plan::from(text.as_str()).unfinished();
+            let rows = store.plan(&task.id).map_err(|error| unread(&error))?.unfinished();
             let taken = rows.iter().filter_map(|row| row.taken_in(&task.row_takes));
             let at = taken.filter(|take| take.name == self.0).map(|take| take.at).max();
             last = last.max(at.map(|at| (at, task.id.clone())));

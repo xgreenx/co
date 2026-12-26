@@ -8,18 +8,14 @@ use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
+use co_core::CliTokens;
 use co_core::company::OWNER;
-use co_core::{CliTokens, Command, CommandRunner, Env, System};
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 
 use crate::usage::ReadUsage;
-use crate::{
-    Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor,
-    Written,
-};
+use crate::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, Output, Turn, Vendor, Written};
 
 mod usage;
 
@@ -33,9 +29,6 @@ pub const HOST: &str = "codex-code-mode-host";
 
 /// The folder under the CLI's home Codex reads skills from.
 const SKILLS: &str = ".agents/skills";
-
-/// How long `codex login status` has to answer: it reads Codex's home and calls no service.
-const STATUS_WITHIN: Duration = Duration::from_secs(30);
 
 /// How a turn's error starts when the plan's usage limit refused it, as Codex 0.177.4 prints it, the release
 /// `build/harness.toml` pins: it prints no code for it, and names the reset only in local-time text. A new release is
@@ -271,25 +264,16 @@ impl Adapter for Codex {
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
         let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
         argv.extend(Switch::of(STORE).args());
-        let ran = |source| AdapterError::Run {
-            vendor: Vendor::Codex,
-            source,
-        };
-        let done = System::default()
-            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
-            .map_err(ran)?;
-        if done.code == Some(1) {
-            return Err(AdapterError::SignIn {
-                vendor: Vendor::Codex,
-                why: format!(
+        Vendor::Codex.check_sign_in(argv, home, &self.env(), |done| {
+            (done.code == Some(1)).then(|| {
+                format!(
                     "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
                      runs in a terminal",
                     card.name,
                     self.home.display()
-                ),
-            });
-        }
-        done.checked().map(drop).map_err(ran)
+                )
+            })
+        })
     }
 
     fn skills(&self) -> PathBuf {

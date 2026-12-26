@@ -418,7 +418,8 @@ impl fmt::Display for Listed<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for Picked { question, led } in self.0 {
             let scopes = question.scopes.iter().map(ToString::to_string);
-            let why: Vec<String> = scopes.chain(led.iter().map(ToString::to_string)).collect();
+            let unfit = (!question.fits).then(|| "it does not fit the change: one word answers it".to_owned());
+            let why: Vec<String> = scopes.chain(led.iter().map(ToString::to_string)).chain(unfit).collect();
             write!(f, "- {}", question.name)?;
             if !why.is_empty() {
                 write!(f, " ({})", why.join("; "))?;

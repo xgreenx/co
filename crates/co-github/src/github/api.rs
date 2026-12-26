@@ -6,6 +6,7 @@ use std::thread;
 use co_core::{PullRequestRef, Repo, ScopedAnswer, UrlPath};
 use serde::de::DeserializeOwned;
 
+use crate::github::beside::Beside as _;
 use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, InRepository, Nodes};
@@ -174,7 +175,7 @@ impl Api {
             thread::scope(|scope| {
                 let asked = together
                     .iter()
-                    .map(|&(batch, app)| scope.spawn(move || self.batch(batch, app)));
+                    .map(|&(batch, app)| scope.beside(move || self.batch(batch, app)));
                 let asked: Vec<_> = asked.collect();
                 answers.extend(asked.into_iter().map(ScopedAnswer::joined));
             });

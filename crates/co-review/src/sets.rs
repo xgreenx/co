@@ -67,10 +67,28 @@ struct AtOnce {
     lines: u64,
     /// Of a reviewer, beside the closing one; none for no limit.
     #[serde(default)]
-    review: Option<usize>,
+    review: Option<OfReview>,
     /// How many of them are the first of the role, in its first review of a row of the plan.
     #[serde(default)]
     first: usize,
+}
+
+/// How many questions of its role a review is asked.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged, expecting = "`review` is a number of questions or \"half\"")]
+enum OfReview {
+    /// So many of those that fit the change.
+    Questions(usize),
+    /// A part of the role's list, filled up with questions that do not fit.
+    Part(Part),
+}
+
+/// A part of a role's list.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Part {
+    /// Half of it, the odd one with it.
+    Half,
 }
 
 /// Half of the pull requests, drawn by the names of their branches, are asked one question where the others are asked the
@@ -102,6 +120,9 @@ struct QuestionSet {
     /// The author is asked it in both halves of the lot.
     #[serde(default)]
     both_halves: bool,
+    /// Each review of its role that it fits is asked it, before all others.
+    #[serde(default)]
+    each_review: bool,
     /// Its questions.
     question: Vec<SetQuestion>,
 }
@@ -129,6 +150,8 @@ pub(crate) struct OfRole<'a> {
     pub(crate) first: usize,
     /// How many one review is asked beside the closing one.
     pub(crate) places: usize,
+    /// Whether questions that do not fit the change take the places that are left.
+    pub(crate) filled: bool,
 }
 
 /// A question for the reviewers of a change.
@@ -142,6 +165,8 @@ pub(crate) struct RoleQuestion<'a> {
     pub(crate) scopes: Vec<&'a InScope>,
     /// Whether the change is in one, or it is asked of any.
     pub(crate) fits: bool,
+    /// Whether each review that it fits is asked it.
+    pub(crate) each_review: bool,
 }
 
 /// A line of a file that holds a rule.
@@ -184,6 +209,9 @@ pub enum QuestionsError {
     /// It isn't said, or said twice, which changes a set is asked of.
     #[error("{QUESTIONS}: {0} names either scopes or `any = true`")]
     When(SetName),
+    /// A set that no reviewer is asked is one for each review.
+    #[error("{QUESTIONS}: {0} has `each_review = true` and no role, so no review is asked it")]
+    NoReview(SetName),
     /// A set names a scope that is not there.
     #[error("{QUESTIONS}: {set} names the scope {scope}, which scopes.toml does not hold")]
     NoScope {
@@ -314,19 +342,28 @@ impl Questions {
                 name: &question.name,
                 text: &question.text,
                 fits: set.any || !scopes.is_empty(),
+                each_review: set.each_review,
                 scopes: scopes.clone(),
             })
         });
+        let all: Vec<RoleQuestion<'_>> = all.collect();
+        let (places, filled) = match sets.asked_at_once.review {
+            None => (usize::MAX, false),
+            Some(OfReview::Questions(places)) => (places, false),
+            Some(OfReview::Part(Part::Half)) => (all.len().div_ceil(2), true),
+        };
         Some(OfRole {
-            all: all.collect(),
+            all,
             closing: sets.closing.as_ref().map(|question| RoleQuestion {
                 name: &question.name,
                 text: &question.text,
                 scopes: Vec::new(),
                 fits: true,
+                each_review: true,
             }),
             first: sets.asked_at_once.first,
-            places: sets.asked_at_once.review.unwrap_or(usize::MAX),
+            places,
+            filled,
         })
     }
 
@@ -433,6 +470,9 @@ impl QuestionSets {
             }
             if set.any != set.scopes.is_empty() {
                 return Err(QuestionsError::When(set.name.clone()));
+            }
+            if set.each_review && set.role.is_none() {
+                return Err(QuestionsError::NoReview(set.name.clone()));
             }
             let held = |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {

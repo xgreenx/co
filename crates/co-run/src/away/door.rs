@@ -15,6 +15,50 @@ use co_core::{Exited, Whole as _};
 /// What a caller says first: that it hands in a job.
 pub const JOB: &[u8; 4] = b"job\n";
 
+/// How a caller's side ends where the other machine refused the sign-in: no exit code of a program.
+pub(crate) const REFUSED: i32 = -2;
+/// The exit code of ssh for each end that is not its command's.
+const SSH: i32 = 255;
+/// What ssh says of a key that the machine refuses, and of a machine that is not the one of the host key.
+const REFUSALS: [&str; 2] = ["Permission denied (", "Host key verification failed"];
+/// How much of what the call says beside its output is kept.
+const SAID: u64 = 4096;
+
+/// What a call came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relayed {
+    /// The machine answered.
+    Answered,
+    /// It refused the sign-in.
+    Refused,
+    /// It was closed or did not answer.
+    Closed,
+}
+
+impl Relayed {
+    /// The exit code by which `co run call` tells its daemon of it.
+    pub fn code(self) -> u8 {
+        match self {
+            Relayed::Answered => 0,
+            Relayed::Refused => 20,
+            Relayed::Closed => 21,
+        }
+    }
+
+    /// Of a call that ended with `code`, `answered` or not, and says `beside` its output what ssh says. That is read only of
+    /// a machine that said nothing, since a job's own errors come the same way.
+    fn of(code: Option<i32>, answered: bool, beside: impl FnOnce() -> String) -> Relayed {
+        if answered {
+            return Relayed::Answered;
+        }
+        let refuses = |said: String| REFUSALS.iter().any(|refusal| said.contains(refusal));
+        match code == Some(SSH) && refuses(beside()) {
+            true => Relayed::Refused,
+            false => Relayed::Closed,
+        }
+    }
+}
+
 /// The longest piece.
 const PIECE: usize = 64 * 1024;
 
@@ -100,15 +144,24 @@ impl<R: Read> Read for Side<R> {
 
 /// Makes `call` for the process at the other end of `caller`: its side goes to the call's input, the call's output and
 /// exit code go back. The call ends with the caller.
-pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<()> {
+pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<Relayed> {
     let mut child = call
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
-    let (Some(mut input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
+    let (Some(mut input), Some(mut output), Some(mut errors)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
         return Err(io::Error::other("the call has no input or output"));
     };
+    let beside = thread::spawn(move || {
+        let mut said = Vec::new();
+        errors.by_ref().take(SAID).read_to_end(&mut said)?;
+        // The rest is read too, or a call that says much would stand before a full pipe.
+        io::copy(&mut errors, &mut io::sink())?;
+        Ok::<_, io::Error>(String::from_utf8_lossy(&said).into_owned())
+    });
     let child = Arc::new(Mutex::new(child));
     let ends = Arc::clone(&child);
     let mut hears = caller.try_clone()?;
@@ -136,7 +189,13 @@ pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<()> {
         ended?;
     }
     let status = child.lock().whole().wait()?;
-    told?;
-    says.end(status.code().unwrap_or(-1))?;
-    caller.shutdown(Shutdown::Write)
+    let answered = told? > 0;
+    let said = || beside.join().ok().and_then(Result::ok).unwrap_or_default();
+    let relayed = Relayed::of(status.code(), answered, said);
+    says.end(match relayed {
+        Relayed::Refused => REFUSED,
+        Relayed::Answered | Relayed::Closed => status.code().unwrap_or(-1),
+    })?;
+    caller.shutdown(Shutdown::Write)?;
+    Ok(relayed)
 }

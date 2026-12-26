@@ -224,6 +224,8 @@ impl Asked<'_> {
             "-U0",
             "--no-color",
             "--no-ext-diff",
+            // Else the clone's settings name a program that writes each file anew for the diff.
+            "--no-textconv",
             "--no-renames",
             "--src-prefix=a/",
             "--dst-prefix=b/",

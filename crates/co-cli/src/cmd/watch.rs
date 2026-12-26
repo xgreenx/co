@@ -1,14 +1,20 @@
-//! `next`, what waits on the caller, and `webhook`, the server for GitHub's webhook deliveries.
+//! `next`, what waits on the caller, `costs`, what co itself costs, `github`, what the daemon asked of GitHub, and
+//! `webhook`, the server for GitHub's webhook deliveries.
 
 use clap::Subcommand;
+use co_core::daemon::StoreId;
 use co_core::{Refusal, daemon};
 use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Standing;
 use co_watch::conflicts::ConflictsTold;
+use co_watch::costs::{Hours, Table};
+use co_watch::duty::Records;
+use co_watch::githubcalls::{CallLog, Report};
 use co_watch::hook::{Deadlines, Listener, PORT, Secret};
 use co_watch::next::{Next, NextRoute, Reads};
+use jiff::Timestamp;
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -19,12 +25,23 @@ use crate::{Checked, Command, Company, Context};
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
 
-/// `next` and `webhook`.
+/// `next`, `costs`, `github` and `webhook`.
 #[derive(Debug, Subcommand)]
 pub enum WatchArgs {
     /// What waits on you: your moves on open tasks, the asks you owe an answer, and the PRs of your moves whose CI
     /// failed at their head.
     Next,
+    /// What co itself costs: its daemon by part and its commands by name, in the last full hour, the dearest first, and
+    /// what costs clearly more than in the version before.
+    Costs,
+    /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
+    /// beside what GitHub says is used of its limits.
+    #[command(name = "github")]
+    GitHub {
+        /// the last 24 hours, with the calls of each hour
+        #[arg(long)]
+        day: bool,
+    },
     /// Listen on 127.0.0.1:18795, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
     /// hand each signed one to the co daemon.
     Webhook,
@@ -33,14 +50,16 @@ pub enum WatchArgs {
 impl Command for WatchArgs {
     fn queue(&self) -> QueueCheck {
         match self {
-            // A read, and a server launchd starts, which waits on no one's queue.
-            WatchArgs::Next | WatchArgs::Webhook => QueueCheck::Read,
+            // Reads, and a server launchd starts, which waits on no one's queue.
+            WatchArgs::Next | WatchArgs::Costs | WatchArgs::GitHub { .. } | WatchArgs::Webhook => QueueCheck::Read,
         }
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         match self {
             WatchArgs::Next => ctx.company.print_next(&mut *ctx.out),
+            WatchArgs::Costs => ctx.company.costs(&mut *ctx.out),
+            WatchArgs::GitHub { day } => ctx.company.print_github(day, &mut *ctx.out),
             WatchArgs::Webhook => ctx.company.webhook(),
         }
     }
@@ -56,6 +75,28 @@ impl Company<'_> {
         let daemon = self.socket()?.clone();
         let stopped = Listener::new(secret, daemon, Deadlines::default()).listen();
         Err(Refusal::new(format!("co webhook: 127.0.0.1:{PORT}: {stopped}")))
+    }
+
+    /// Prints the newest version's last full hour, or its first while that goes on.
+    fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+        let hours = Hours::of(self.home()?);
+        let Some(hour) = hours.newest()? else {
+            return Err(Refusal::new("co costs: the daemon wrote no hour down yet"));
+        };
+        let compared = hours.compared(&hour.version)?;
+        let table = Table { hour, compared };
+        out.print(table)?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Prints what the daemon of this store wrote down of its calls.
+    fn print_github(&self, day: bool, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+        let id = StoreId::of(self.reader()?.root())?;
+        let log = CallLog::of(&Records::of(self.home()?, &id));
+        let report = Report::of(&log, day, Timestamp::now())
+            .map_err(|error| Refusal::new(format!("co github: the daemon's calls do not read: {error}")))?;
+        out.print(report)?;
+        Ok(ExitCode::SUCCESS)
     }
 
     /// Prints the owner's hold while one stands, then what waits on the caller.
