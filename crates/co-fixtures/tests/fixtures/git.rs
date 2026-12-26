@@ -2,8 +2,10 @@
 
 use std::error::Error;
 
-use co_fixtures::Suite;
-use co_fixtures::github::Repo;
+use co_fixtures::{
+    Suite,
+    github::Repo,
+};
 
 /// A person who signs their commits and tags runs the suites too. Break: drop either setting of the fixtures' git, and
 /// it asks for a signature `false` never gives.

@@ -1,10 +1,24 @@
 //! The card a standing member reads at start and after each compaction: its role card at main's head, its loop, and
 //! its persona when it has one.
 
-use co_core::{Build, CompanyRoles, ConfigError, MANAGER, Never};
-use co_roles::roles::{Part, Templates};
-use co_store::called::called;
-use co_store::roster::{CLAUDE, Member};
+use co_core::{
+    Build,
+    CompanyRoles,
+    ConfigError,
+    MANAGER,
+    Never,
+};
+use co_roles::roles::{
+    Part,
+    Templates,
+};
+use co_store::{
+    called::called,
+    roster::{
+        CLAUDE,
+        Member,
+    },
+};
 
 /// How a Claude member gets its messages.
 const BROUGHT: &str = "Company messages come with their text, beside a prompt or with a tool result, and count as read";
@@ -29,11 +43,14 @@ impl<'m> Card<'m> {
     pub fn of(member: &'m Member, build: &Build) -> Result<Card<'m>, ConfigError> {
         let position = CompanyRoles::position_of(&member.role);
         let limits = build.limits()?;
-        let seatless = limits.of(&member.name).find(|limit| limit.never == Never::Reviews);
+        let seatless = limits
+            .of(&member.name)
+            .find(|limit| limit.never == Never::Reviews);
         Ok(Card {
             member,
             briefed: build.briefed(&member.role)?,
-            seat: member.harness == CLAUDE && build.seats()?.iter().any(|seat| seat == position),
+            seat: member.harness == CLAUDE
+                && build.seats()?.iter().any(|seat| seat == position),
             seatless: seatless.map(ToString::to_string),
             templates: Templates::of(build),
         })
@@ -124,7 +141,13 @@ impl<'m> Card<'m> {
     }
 
     /// `part`, the card's frame, or its first two steps alone where the frame cannot be read.
-    fn frame(&self, part: Part, values: &[(&str, &str)], read: &str, run: &str) -> String {
+    fn frame(
+        &self,
+        part: Part,
+        values: &[(&str, &str)],
+        read: &str,
+        run: &str,
+    ) -> String {
         match self.line(part, values) {
             frame if frame.is_empty() => format!("{read}2. {run}\n"),
             frame => frame,
@@ -193,7 +216,9 @@ impl<'m> Card<'m> {
     fn waits(&self, co: &str, act: &str, in_wake: bool) -> (String, String) {
         if in_wake {
             return (
-                format!("This run is a wake: run `{co} msg inbox`, {act}, then end your turn."),
+                format!(
+                    "This run is a wake: run `{co} msg inbox`, {act}, then end your turn."
+                ),
                 "end your turn: the watcher wakes you for the next message.".to_owned(),
             );
         }
@@ -205,7 +230,9 @@ impl<'m> Card<'m> {
             true if self.briefed => format!("{BROUGHT}: {act}. {wait}run it again."),
             // What brings a message says beside it how to answer.
             true => format!("{BROUGHT}: do the work each asks. {wait}run it again."),
-            false => format!("{wait}run `{co} msg inbox`, {act}, then run `{co} msg wait` again."),
+            false => format!(
+                "{wait}run `{co} msg inbox`, {act}, then run `{co} msg wait` again."
+            ),
         };
         (
             run,

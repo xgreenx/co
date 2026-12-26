@@ -1,20 +1,36 @@
 //! What a manager reads at start and after each compaction: the two standing lines, what is open, and the owner's
 //! decisions in force on the open tasks, as whole lines within one hook's output.
 
-use co_core::company::OWNER;
-use co_core::{At, HookRoom, MANAGER, OneLine as _, Refusal, TaskId};
-use co_ledger::Day;
-use co_ledger::decisions::Ledger;
-use co_ledger::needs::Question;
+use co_core::{
+    At,
+    HookRoom,
+    MANAGER,
+    OneLine as _,
+    Refusal,
+    TaskId,
+    company::OWNER,
+};
+use co_ledger::{
+    Day,
+    decisions::Ledger,
+    needs::Question,
+};
 use co_messages::queue::Item;
-use co_store::raised::TaskQuestions;
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks};
+use co_store::{
+    raised::TaskQuestions,
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
-use std::cmp::Reverse;
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    cmp::Reverse,
+    collections::BTreeSet,
+    fmt,
+};
 
 use crate::cmd::staff::Stands;
 
@@ -50,21 +66,34 @@ struct LeftOut<'c> {
 
 impl<'c> ManagerCard<'c> {
     /// The card over `store` for a manager of whom the daemon tells `stands`.
-    pub(crate) fn of(store: &ReadStore, stands: &dyn Stands, co: &'c str) -> Result<ManagerCard<'c>, Refusal> {
+    pub(crate) fn of(
+        store: &ReadStore,
+        stands: &dyn Stands,
+        co: &'c str,
+    ) -> Result<ManagerCard<'c>, Refusal> {
         let every = store.tasks()?;
         let tasks: Vec<&Task> = every.iter().filter(|task| task.open()).collect();
         let mut open = match stands.items() {
             Ok(items) => items.iter().map(|item| Queued(item).to_string()).collect(),
             Err(why) => vec![format!("{why}; run `{co} msg inbox`")],
         };
-        let ids: Vec<TaskId> = tasks.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let ids: Vec<TaskId> = tasks
+            .iter()
+            .filter_map(|task| task.id.parse().ok())
+            .collect();
         let questions = stands.questions(&ids).unwrap_or_else(|why| {
-            open.push(format!("whether a question holds a task is not known: {why}"));
+            open.push(format!(
+                "whether a question holds a task is not known: {why}"
+            ));
             TaskQuestions::default()
         });
         let mut blocks: Vec<(At, String)> = Vec::new();
         for task in &tasks {
-            for raised in questions.holding(task).iter().filter(|raised| raised.to == MANAGER) {
+            for raised in questions
+                .holding(task)
+                .iter()
+                .filter(|raised| raised.to == MANAGER)
+            {
                 let what = raised.what().unwrap_or_default();
                 blocks.push((raised.since, format!("{} {}: {what}", task.id, raised.id)));
             }
@@ -84,8 +113,20 @@ impl<'c> ManagerCard<'c> {
         let decisions = Ledger::of(store)?
             .newest()
             .into_iter()
-            .filter(|decision| decision.task.as_deref().is_some_and(|task| ids.contains(task)))
-            .map(|decision| format!("{} {} {}", decision.id, decision.said.day(), decision.settles))
+            .filter(|decision| {
+                decision
+                    .task
+                    .as_deref()
+                    .is_some_and(|task| ids.contains(task))
+            })
+            .map(|decision| {
+                format!(
+                    "{} {} {}",
+                    decision.id,
+                    decision.said.day(),
+                    decision.settles
+                )
+            })
             .collect();
         Ok(ManagerCard {
             co,
@@ -94,7 +135,9 @@ impl<'c> ManagerCard<'c> {
                 lines: open,
             },
             decisions: Section {
-                heading: format!("{OWNER}'s decisions in force on the open tasks, newest first:"),
+                heading: format!(
+                    "{OWNER}'s decisions in force on the open tasks, newest first:"
+                ),
                 lines: decisions,
             },
         })
@@ -152,7 +195,11 @@ impl Section {
 
 impl fmt::Display for LeftOut<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let LeftOut { open, decisions, co } = self;
+        let LeftOut {
+            open,
+            decisions,
+            co,
+        } = self;
         if open + decisions == 0 {
             return Ok(());
         }
@@ -169,8 +216,12 @@ struct Queued<'i>(&'i Item);
 impl fmt::Display for Queued<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Item::Ask { id, from, at, .. } => write!(f, "{id} from {from} at {at} waits on your answer"),
-            Item::Unread { id, from, at, .. } => write!(f, "{id} from {from} at {at} is unread"),
+            Item::Ask { id, from, at, .. } => {
+                write!(f, "{id} from {from} at {at} waits on your answer")
+            }
+            Item::Unread { id, from, at, .. } => {
+                write!(f, "{id} from {from} at {at} is unread")
+            }
             Item::Learned { task } => write!(f, "{task} waits on what you learned"),
         }
     }

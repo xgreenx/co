@@ -1,10 +1,18 @@
 //! How far each open row was when it was last told, on the disk: a new start of the daemon knows it before GitHub is read.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::PathBuf,
+    sync::Mutex,
+};
 
-use co_core::{TaskId, Whole as _};
+use co_core::{
+    TaskId,
+    Whole as _,
+};
 use co_ledger::stages::Standing;
 use co_store::order::Subtask;
 
@@ -32,15 +40,27 @@ impl LastTold {
 
     /// Keeps what an answer about `task`, or about every open task without one, `told`; what was last told of the rows it
     /// `left_out` stays, and is the answer. Any other row of those tasks is not open any more, so it is forgotten.
-    pub(crate) fn keep(&self, task: Option<&TaskId>, told: &Rows, left_out: &BTreeSet<Subtask>) -> Rows {
+    pub(crate) fn keep(
+        &self,
+        task: Option<&TaskId>,
+        told: &Rows,
+        left_out: &BTreeSet<Subtask>,
+    ) -> Rows {
         let mut file = self.0.lock().whole();
-        let before = file.state().iter().filter(|(row, _)| left_out.contains(row));
-        let before: Rows = before.map(|(row, stood)| (row.clone(), stood.clone())).collect();
+        let before = file
+            .state()
+            .iter()
+            .filter(|(row, _)| left_out.contains(row));
+        let before: Rows = before
+            .map(|(row, stood)| (row.clone(), stood.clone()))
+            .collect();
         let elsewhere = file
             .state()
             .iter()
             .filter(|(row, _)| task.is_some_and(|task| row.task != *task));
-        let mut kept: Rows = elsewhere.map(|(row, stood)| (row.clone(), stood.clone())).collect();
+        let mut kept: Rows = elsewhere
+            .map(|(row, stood)| (row.clone(), stood.clone()))
+            .collect();
         kept.extend(before.clone());
         // The time a row used moves with the clock, so it is not known later.
         kept.extend(told.iter().map(|(row, stood)| {

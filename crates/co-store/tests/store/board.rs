@@ -1,33 +1,112 @@
 //! The task store as the company board reads it. Each case writes the events the company's commands write; the cases of
 //! `co task list` itself are co-cli's.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use co_core::{
-    At, Blocker, Body, Build, Command, CommandRunner, Config, Decision, Done, Joined, Limit, Moved, Never, Orbit,
-    PrLinked, PrSettled, PrState, Refusal, Resolved, RouteName, Routing, RunError, StaffLimits, StoreJson, TaskId,
+    At,
+    Blocker,
+    Body,
+    Build,
+    Command,
+    CommandRunner,
+    Config,
+    Decision,
+    Done,
+    Joined,
+    Limit,
+    Moved,
+    Never,
+    Orbit,
+    PrLinked,
+    PrSettled,
+    PrState,
+    Refusal,
+    Resolved,
+    RouteName,
+    Routing,
+    RunError,
+    StaffLimits,
+    StoreJson,
+    TaskId,
 };
-use co_fixtures::orders::Orders as _;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{commit_id, pull};
-use co_fixtures::{Suite, member_name};
-use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
-use co_store::log::LogRow as _;
-use co_store::page::{Page, RowStages};
-use co_store::publish::Logs;
-use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
-use co_store::roster::{Change, Seating, Session, Sitter};
-use co_store::store::{ReadStore, Store, StoreError, Writer};
-use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Tasks as _, Turn, Who};
+use co_fixtures::{
+    Suite,
+    member_name,
+    orders::Orders as _,
+    settings::settings,
+    tasks::{
+        commit_id,
+        pull,
+    },
+};
+use co_store::{
+    board::{
+        Board,
+        BoardError,
+        Boards,
+        Form,
+        Listed,
+        ListedSeat,
+        Member,
+        OpenBlocker,
+        Pr,
+        Table,
+    },
+    log::LogRow as _,
+    page::{
+        Page,
+        RowStages,
+    },
+    publish::Logs,
+    raised::{
+        Raised,
+        RaisedId,
+        Stands,
+        TaskQuestions,
+        TellsQuestions,
+    },
+    roster::{
+        Change,
+        Seating,
+        Session,
+        Sitter,
+    },
+    store::{
+        ReadStore,
+        Store,
+        StoreError,
+        Writer,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        Round,
+        Seated,
+        Step,
+        Tasks as _,
+        Turn,
+        Who,
+    },
+};
 use co_sys::Used;
 use serde::Deserialize;
 
-use crate::turns::{Case, On, id};
+use crate::turns::{
+    Case,
+    On,
+    id,
+};
 
 /// The publishers' logs, as the table names them.
 fn logs() -> Logs {
@@ -49,7 +128,9 @@ const GROUPS: &[&[&str]] = &[&["developer"], &["security-auditor"]];
 
 /// The moment `time` on the tests' day.
 fn at(time: &str) -> At {
-    format!("2026-12-17T{time}:00+00:00").parse().expect("a moment")
+    format!("2026-12-17T{time}:00+00:00")
+        .parse()
+        .expect("a moment")
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -127,7 +208,8 @@ fn seat(group: &str, state: Seated, holders: &[&str]) -> ListedSeat {
 #[test]
 fn a_pr_shows_its_turn_missing_groups_and_rounds() {
     let mut case = Case::new();
-    case.at("10:01").verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
+    case.at("10:01")
+        .verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
     case.at("10:02")
         .verdict("security-auditor", Decision::Changes, On::pr(OLD, GROUPS));
     case.at("10:03")
@@ -209,7 +291,10 @@ fn its_authors_own_position_is_nobodys_seat_unless_another_member_holds_it() {
     let alone = standing(&[("security-auditor", "security-auditor")]);
     let nobody = seat("security-auditor", Seated::Waiting, &[]);
     assert_eq!(case.pr(FIRST, &alone).seats, [peer.clone(), nobody]);
-    let another = standing(&[("security-auditor", "security-auditor"), ("aud-2", "security-auditor")]);
+    let another = standing(&[
+        ("security-auditor", "security-auditor"),
+        ("aud-2", "security-auditor"),
+    ]);
     let held = seat("security-auditor", Seated::Waiting, &["aud-2"]);
     assert_eq!(case.pr(FIRST, &another).seats, [peer, held]);
 }
@@ -222,7 +307,8 @@ const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "exec
 #[test]
 fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     let mut case = Case::new();
-    case.at("10:01").verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
+    case.at("10:01")
+        .verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
     case.at("10:03")
         .verdict("developer", Decision::Approve, On::pr(HEAD, GROUPS));
     case.at("10:05").block("developer", 1, "Which lock?");
@@ -255,7 +341,10 @@ fn members_steps_and_blockers() {
     let listed = case.listed(&Seating::default());
     let steps: Vec<Step> = listed.steps.iter().map(|stepped| stepped.step).collect();
     assert_eq!(steps, [Step::Intake, Step::Triage, Step::Execution]);
-    assert_eq!((listed.step, listed.route), (Step::Execution, Some(RouteName::Direct)));
+    assert_eq!(
+        (listed.step, listed.route),
+        (Step::Execution, Some(RouteName::Direct))
+    );
     let members: BTreeMap<&str, &Member> = listed
         .members
         .iter()
@@ -299,7 +388,11 @@ fn a_member_shows_the_repos_it_works_in() {
         .map(|member| (member.session.as_str(), member.repo.as_deref()))
         .collect();
     assert_eq!(repos[id("developer").as_str()], None);
-    let scoped = case.task().scopes.get(&id("scoped")).map(|repos| repos.join(", "));
+    let scoped = case
+        .task()
+        .scopes
+        .get(&id("scoped"))
+        .map(|repos| repos.join(", "));
     assert_eq!(repos[id("scoped").as_str()], scoped.as_deref());
 }
 
@@ -347,7 +440,13 @@ impl Folder {
     }
 
     /// `body` appended to `task` by `who`, with `text` for its thread.
-    fn append(&self, task: &str, who: &str, body: impl Into<Body>, text: Option<&str>) -> Result<(), Box<dyn Error>> {
+    fn append(
+        &self,
+        task: &str,
+        who: &str,
+        body: impl Into<Body>,
+        text: Option<&str>,
+    ) -> Result<(), Box<dyn Error>> {
         let session = Session {
             id: id(who),
             claude: None,
@@ -358,7 +457,8 @@ impl Folder {
             carry: &mut NoCarry,
         };
         let body = body.into();
-        self.store.append(task, |_| Ok::<_, LoadError>(body), writer, text)?;
+        self.store
+            .append(task, |_| Ok::<_, LoadError>(body), writer, text)?;
         Ok(())
     }
 
@@ -371,7 +471,8 @@ impl Folder {
             harness: "claude".into(),
         };
         let line = hired.line()?;
-        self.store.write(|write| write.add_lines("staff", &[line], "hire"))?;
+        self.store
+            .write(|write| write.add_lines("staff", &[line], "hire"))?;
         Ok(())
     }
 }
@@ -401,7 +502,10 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
     let board = board.with_decisions(&decisions);
     assert_eq!(board.tasks[0].decisions, 2);
     let since = &board.tasks[0].prs[1].turn.since;
-    let error = board.unreadable.get("T-0099").ok_or("T-0099 reads as unreadable")?;
+    let error = board
+        .unreadable
+        .get("T-0099")
+        .ok_or("T-0099 reads as unreadable")?;
     let table = Table::of(&folder.store, &logs(), &decisions)?;
     assert_eq!(
         table.to_string(),
@@ -480,8 +584,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
                 | A the gate | ada | 3 | Gate | open |\n| B the lamp | bea |  | – | done |\n\
                 | C the oven | bea |  | – | open |\n";
     fs::write(folder.store.root().join(&task).join("plan.md"), plan)?;
-    let spec =
-        "## Yard\n\n| name | feature | state |\n|---|---|---|\n| Gate | It opens. |  |\n| Bell | It rings. |  |\n";
+    let spec = "## Yard\n\n| name | feature | state |\n|---|---|---|\n| Gate | It opens. |  |\n| Bell | It rings. |  |\n";
     fs::write(folder.store.root().join(&task).join("spec.md"), spec)?;
     let settled = PrSettled {
         url: pull(URL),
@@ -495,19 +598,36 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         sum: "1 working; 1 not started".to_owned(),
         old: None,
         untold: None,
-        rows: [("A".to_owned(), "working: its member opens a request".to_owned())].into(),
+        rows: [(
+            "A".to_owned(),
+            "working: its member opens a request".to_owned(),
+        )]
+        .into(),
     };
     let index = folder.store.index()?;
-    let page = |stages| Page::of(&folder.store, &index, &loaded, Some(&TaskQuestions::default()), stages);
+    let page = |stages| {
+        Page::of(
+            &folder.store,
+            &index,
+            &loaded,
+            Some(&TaskQuestions::default()),
+            stages,
+        )
+    };
     let untold = page(None)?.to_string();
-    assert!(untold.contains("how far they are is not told yet"), "{untold}");
+    assert!(
+        untold.contains("how far they are is not told yet"),
+        "{untold}"
+    );
     let late = RowStages {
         old: Some("as GitHub stood 3 min ago".to_owned()),
         ..stages.clone()
     };
     let late = page(Some(&late))?.to_string();
     assert!(
-        late.contains("how far they are, as GitHub stood 3 min ago: 1 working; 1 not started\n"),
+        late.contains(
+            "how far they are, as GitHub stood 3 min ago: 1 working; 1 not started\n"
+        ),
         "{late}"
     );
     let before = Used::so_far().looks;
@@ -559,25 +679,28 @@ impl Asked {
             ("Q-0002", false, open("which chair")),
             ("Q-0003", true, Stands::Ended(at("09:00"))),
         ];
-        let raised = asked
-            .into_iter()
-            .map(|(id, blocks, stands)| -> Result<_, Box<dyn Error>> {
-                let raised = Raised {
-                    id: RaisedId::Question(id.parse()?),
-                    to: "team-lead".to_owned(),
-                    since: at("08:00"),
-                    blocks,
-                    stands,
-                };
-                Ok(("T-0001".parse::<TaskId>()?, raised))
-            });
+        let raised =
+            asked
+                .into_iter()
+                .map(|(id, blocks, stands)| -> Result<_, Box<dyn Error>> {
+                    let raised = Raised {
+                        id: RaisedId::Question(id.parse()?),
+                        to: "team-lead".to_owned(),
+                        since: at("08:00"),
+                        blocks,
+                        stands,
+                    };
+                    Ok(("T-0001".parse::<TaskId>()?, raised))
+                });
         Ok(Asked(Some(raised.collect::<Result<_, Box<dyn Error>>>()?)))
     }
 }
 
 impl TellsQuestions for Asked {
     fn of(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        self.0.clone().ok_or_else(|| Refusal::new("nobody tells the questions"))
+        self.0
+            .clone()
+            .ok_or_else(|| Refusal::new("nobody tells the questions"))
     }
 }
 
@@ -623,13 +746,25 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
     let task = folder.create("Gate dry run")?;
     let task = folder.store.load(&task)?;
     let index = folder.store.index()?;
-    let told = Page::of(&folder.store, &index, &task, Asked::open()?.0.as_ref(), None)?.to_string();
+    let told = Page::of(
+        &folder.store,
+        &index,
+        &task,
+        Asked::open()?.0.as_ref(),
+        None,
+    )?
+    .to_string();
     assert!(
-        told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nsubtasks, 0 open"),
+        told.contains(
+            "open blockers\n  Q-0001 to team-lead: which lamp\nsubtasks, 0 open"
+        ),
         "{told}"
     );
     let untold = Page::of(&folder.store, &index, &task, None, None)?.to_string();
-    assert!(untold.contains("whether a question holds it is not known"), "{untold}");
+    assert!(
+        untold.contains("whether a question holds it is not known"),
+        "{untold}"
+    );
     Ok(())
 }
 
@@ -647,12 +782,18 @@ fn the_table_prints_each_pr_as_the_store_recorded_it() -> Outcome {
         folder.append(&task, "manager", linked, None)?;
     }
     for (url, state) in [(URL, PrState::Merged), (FIRST, PrState::Closed)] {
-        let settled = PrSettled { url: pull(url), state };
+        let settled = PrSettled {
+            url: pull(url),
+            state,
+        };
         folder.append(&task, "manager", settled, None)?;
     }
     let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
     let lines: Vec<&str> = table.lines().skip(1).collect();
-    assert_eq!(lines[..2], [format!("  {URL}  merged"), format!("  {FIRST}  closed")]);
+    assert_eq!(
+        lines[..2],
+        [format!("  {URL}  merged"), format!("  {FIRST}  closed")]
+    );
     assert!(
         lines[2].starts_with(&format!("  {open}  waiting on author since ")),
         "{table}"
@@ -681,7 +822,10 @@ fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
     folder.append(&task, "manager", closed, None)?;
     let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
 
-    assert_eq!(table.lines().nth(1), Some(format!("  {URL}  closed").as_str()));
+    assert_eq!(
+        table.lines().nth(1),
+        Some(format!("  {URL}  closed").as_str())
+    );
     Ok(())
 }
 
@@ -692,12 +836,23 @@ fn the_board_lists_every_task_at_its_step() -> Outcome {
     let first = folder.create("Gate dry run")?;
     let second = folder.create("Board")?;
     let board = Board::of(&folder.store, &StaffLimits::default())?;
-    let listed: Vec<(&str, Step)> = board.tasks.iter().map(|task| (task.id.as_str(), task.step)).collect();
+    let listed: Vec<(&str, Step)> = board
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), task.step))
+        .collect();
     assert_eq!(
         listed,
-        [(first.as_str(), Step::Intake), (second.as_str(), Step::Intake)]
+        [
+            (first.as_str(), Step::Intake),
+            (second.as_str(), Step::Intake)
+        ]
     );
-    assert!(board.to_json()?.starts_with(r#"{"v": 1, "tasks": [{"id": ""#));
+    assert!(
+        board
+            .to_json()?
+            .starts_with(r#"{"v": 1, "tasks": [{"id": ""#)
+    );
     Ok(())
 }
 
@@ -719,7 +874,9 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
         .iter()
         .map(|task| (&task.id, task.orbit, task.placed))
         .collect();
-    let since = |id: &String| Ok::<_, LoadError>(folder.store.load(id)?.place().map(|place| place.since));
+    let since = |id: &String| {
+        Ok::<_, LoadError>(folder.store.load(id)?.place().map(|place| place.since))
+    };
     let (later, now) = (since(&ids[0])?, since(&ids[2])?);
     assert!(later.is_some() && now.is_some());
     assert_eq!(
@@ -736,8 +893,13 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
 
     folder.store.order_tasks(&[&ids[1], &ids[0], &ids[2]]);
     let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
-    let lines = table.lines().take(3).map(|line| line.split_whitespace().take(2));
-    let places: Vec<String> = lines.map(|words| words.collect::<Vec<_>>().join(" ")).collect();
+    let lines = table
+        .lines()
+        .take(3)
+        .map(|line| line.split_whitespace().take(2));
+    let places: Vec<String> = lines
+        .map(|words| words.collect::<Vec<_>>().join(" "))
+        .collect();
     assert_eq!(
         places,
         [
@@ -809,14 +971,25 @@ fn a_task_whose_log_does_not_load_shows_as_unreadable() -> Outcome {
     let task = folder.create("Gate dry run")?;
     let broken = folder.store.root().join("T-0009");
     fs::create_dir_all(&broken)?;
-    fs::write(broken.join("events.jsonl"), "{\"v\": 1, \"kind\": \"step\"}\n")?;
+    fs::write(
+        broken.join("events.jsonl"),
+        "{\"v\": 1, \"kind\": \"step\"}\n",
+    )?;
     let board = Board::of(&folder.store, &StaffLimits::default())?;
     assert_eq!(
-        board.tasks.iter().map(|listed| listed.id.as_str()).collect::<Vec<_>>(),
+        board
+            .tasks
+            .iter()
+            .map(|listed| listed.id.as_str())
+            .collect::<Vec<_>>(),
         [task.as_str()]
     );
     assert_eq!(
-        board.unreadable.keys().map(String::as_str).collect::<Vec<_>>(),
+        board
+            .unreadable
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
         ["T-0009"]
     );
     Ok(())
@@ -850,7 +1023,8 @@ fn the_board_reads_while_another_command_holds_the_store_lock() -> Outcome {
 #[test]
 fn the_board_writes_its_document() -> Outcome {
     let mut case = Case::new();
-    case.at("10:01").verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
+    case.at("10:01")
+        .verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
     case.at("10:02").block("developer", 1, "Which lock?");
     case.at("10:06").by(
         "manager",
@@ -862,12 +1036,19 @@ fn the_board_writes_its_document() -> Outcome {
     let listed = Listed::of(&case.task(), &Seating::default());
     let board = Board {
         tasks: vec![listed],
-        unreadable: BTreeMap::from([("T-0009".to_owned(), "event 1: no `created`".to_owned())]),
+        unreadable: BTreeMap::from([(
+            "T-0009".to_owned(),
+            "event 1: no `created`".to_owned(),
+        )]),
     };
     let (ten, one, two, six) = (at("10:00"), at("10:01"), at("10:02"), at("10:06"));
     let step = |name: &str| format!(r#"{{"step": "{name}", "at": "{ten}", "note": ""}}"#);
     let member = |who: &str, role: &str| {
-        let claude = if who == "manager" { r#""claude-manager""# } else { "" };
+        let claude = if who == "manager" {
+            r#""claude-manager""#
+        } else {
+            ""
+        };
         format!(
             r#"{{"session": "local_{who}", "role": "{role}", "name": "dry-{who}", "repo": null, "claude": [{claude}]}}"#
         )
@@ -890,12 +1071,15 @@ fn the_board_writes_its_document() -> Outcome {
     let pr = format!(
         r#"{{"url": "{URL}", "author": "local_developer", "linked": "{ten}", "turn": {turn}, "seats": {seats}, "rounds": {rounds}}}"#
     );
-    let blocker =
-        format!(r#"{{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "{two}"}}"#);
+    let blocker = format!(
+        r#"{{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "{two}"}}"#
+    );
     let task = format!(
         r#"{{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{steps}], "members": [{members}], "prs": [{pr}], "blockers": [{blocker}], "orbit": "next", "placed": "{six}", "decisions": 0}}"#
     );
-    let expected = format!(r#"{{"v": 1, "tasks": [{task}], "unreadable": {{"T-0009": "event 1: no `created`"}}}}"#);
+    let expected = format!(
+        r#"{{"v": 1, "tasks": [{task}], "unreadable": {{"T-0009": "event 1: no `created`"}}}}"#
+    );
     assert_eq!(board.to_json()?, expected);
     Ok(())
 }

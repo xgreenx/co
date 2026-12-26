@@ -2,10 +2,18 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::ids::MemberName;
-use crate::subject::{PullRequestRef, Repo};
+use crate::{
+    ids::MemberName,
+    subject::{
+        PullRequestRef,
+        Repo,
+    },
+};
 
 /// What the members never take, as limits.toml lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -65,7 +73,9 @@ pub struct PassedOver {
 impl StaffLimits {
     /// The limits of the member `name`.
     pub fn of(&self, name: &str) -> impl Iterator<Item = &Limit> {
-        self.limits.iter().filter(move |limit| limit.member.as_str() == name)
+        self.limits
+            .iter()
+            .filter(move |limit| limit.member.as_str() == name)
     }
 
     /// The limit that keeps the member `name` off, taking nothing; none while it works.
@@ -89,13 +99,19 @@ impl Never {
     fn covers(&self, work: Work<'_>) -> bool {
         match (self, work) {
             (Never::Anything, _) | (Never::Reviews, Work::Seat(_)) => true,
-            (Never::Reviews, Work::Message(text)) => PullRequestRef::linked(text).next().is_some(),
+            (Never::Reviews, Work::Message(text)) => {
+                PullRequestRef::linked(text).next().is_some()
+            }
             (Never::Reviews, Work::Row(_)) => false,
-            (Never::Repos(repos), Work::Message(text)) => repos.iter().any(|repo| repo.named_in(text)),
+            (Never::Repos(repos), Work::Message(text)) => {
+                repos.iter().any(|repo| repo.named_in(text))
+            }
             (Never::Repos(repos), Work::Seat(pr)) => repos.contains(&pr.repo),
-            (Never::Repos(repos), Work::Row(works)) => repos
-                .iter()
-                .any(|repo| works.iter().any(|work| work.eq_ignore_ascii_case(repo.as_str()))),
+            (Never::Repos(repos), Work::Row(works)) => repos.iter().any(|repo| {
+                works
+                    .iter()
+                    .any(|work| work.eq_ignore_ascii_case(repo.as_str()))
+            }),
         }
     }
 }

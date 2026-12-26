@@ -1,10 +1,39 @@
 //! Members' reads on the owner's login of GitHub, which the daemon alone holds: gh's, and those of `co`'s own commands.
 
-use co_command::ghapp::AppConfig;
-use co_command::reads::{self, Answered, Of, OwnersGh, ReadError, ReadRoute};
-use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Build, Clock, Command, CommandRunner, Done, Refusal, RunError};
-use co_github::{Counts, Gh, GitHubReadRoute, Part, Read, Told};
+use co_command::{
+    ghapp::AppConfig,
+    reads::{
+        self,
+        Answered,
+        Of,
+        OwnersGh,
+        ReadError,
+        ReadRoute,
+    },
+};
+use co_core::{
+    Build,
+    Clock,
+    Command,
+    CommandRunner,
+    Done,
+    Refusal,
+    RunError,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route as _,
+    },
+};
+use co_github::{
+    Counts,
+    Gh,
+    GitHubReadRoute,
+    Part,
+    Read,
+    Told,
+};
 use serde_json::value::RawValue;
 
 use super::installed::Installed;
@@ -27,7 +56,9 @@ impl<R: CommandRunner> CommandRunner for Counting<R> {
         let words: Vec<_> = words.filter(|word| !word.starts_with("--")).collect();
         // GitHub takes the question what is left from no limit.
         if words != ["api", "rate_limit"] {
-            let said = done.as_ref().map(|done| String::from_utf8_lossy(&done.stderr));
+            let said = done
+                .as_ref()
+                .map(|done| String::from_utf8_lossy(&done.stderr));
             self.counts.ran(&words, &said.unwrap_or_default());
         }
         done
@@ -64,7 +95,8 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
     fn gh(&self, caller: &Caller, read: &reads::Read) -> Result<Answered, Refusal> {
         let Asker { name, member, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
-        let answered = Part::member(&member).does(|| gh.read(read, |account| accounts.contains_key(account)));
+        let answered = Part::member(&member)
+            .does(|| gh.read(read, |account| accounts.contains_key(account)));
         let whose = match read.whose() {
             Of::Repo(repo) => repo.to_string(),
             Of::Account(account) => account.clone(),
@@ -95,7 +127,8 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         let Asker { name, member, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
         let repos = read.repos();
-        let allowed = Part::member(&member).does(|| gh.allow(&repos, |account| accounts.contains_key(account)));
+        let allowed = Part::member(&member)
+            .does(|| gh.allow(&repos, |account| accounts.contains_key(account)));
         let running = match allowed {
             Ok(running) => running,
             Err(ReadError::AtOnce) => return Ok(Told::Full),
@@ -112,9 +145,9 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         drop(running);
         tracing::info!(asker = %name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
         match told {
-            Told::Read(answer) if answer.get().len() > LONGEST => Err(Refusal::new(format!(
-                "the answer is longer than the {LONGEST} bytes the daemon gives"
-            ))),
+            Told::Read(answer) if answer.get().len() > LONGEST => Err(Refusal::new(
+                format!("the answer is longer than the {LONGEST} bytes the daemon gives"),
+            )),
             told => Ok(told),
         }
     }
@@ -123,10 +156,13 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
     fn asker(&self, caller: &Caller) -> Result<Asker<'_, R, C>, Refusal> {
         let name = self.installed.asker(caller)?;
         let Some(gh) = &self.gh else {
-            return Err(Refusal::new("this daemon reads nothing on the owner's login"));
+            return Err(Refusal::new(
+                "this daemon reads nothing on the owner's login",
+            ));
         };
         let member = self.installed.identify.asking(caller);
-        let member = member.map_or_else(|_| NO_SESSION.to_owned(), |asking| asking.name.to_string());
+        let member = member
+            .map_or_else(|_| NO_SESSION.to_owned(), |asking| asking.name.to_string());
         Ok(Asker { name, member, gh })
     }
 }
@@ -140,9 +176,16 @@ where
         &[ReadRoute::NAME, GitHubReadRoute::NAME]
     }
 
-    fn handle(&self, caller: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+    fn handle(
+        &self,
+        caller: &Caller,
+        route: &str,
+        ask: &RawValue,
+    ) -> Reply<Box<RawValue>> {
         match route {
-            GitHubReadRoute::NAME => GitHubReadRoute::reply(ask, |read| self.github(caller, &read)),
+            GitHubReadRoute::NAME => {
+                GitHubReadRoute::reply(ask, |read| self.github(caller, &read))
+            }
             _ => ReadRoute::reply(ask, |read| self.gh(caller, &read)),
         }
     }

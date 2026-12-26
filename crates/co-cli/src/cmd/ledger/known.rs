@@ -3,13 +3,35 @@
 
 use std::fmt;
 
-use co_core::{Home, HookRoom, Refusal, Repo};
-use co_ledger::notes::{Line, Notes, Source, Standing};
-use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
-use co_store::called::called;
-use co_store::log::LogRow as _;
-use co_store::roster::{Directory, Roster, Session};
-use co_store::store::ReadStore;
+use co_core::{
+    Home,
+    HookRoom,
+    Refusal,
+    Repo,
+};
+use co_ledger::notes::{
+    Line,
+    Notes,
+    Source,
+    Standing,
+};
+use co_memory::{
+    Backend,
+    Passage,
+    Search,
+    SearchError,
+    SearchFiles,
+};
+use co_store::{
+    called::called,
+    log::LogRow as _,
+    roster::{
+        Directory,
+        Roster,
+        Session,
+    },
+    store::ReadStore,
+};
 
 /// The folder that keeps the notes' vectors, in the home's cache.
 const VECTORS: &str = "co/notes";
@@ -44,7 +66,11 @@ pub(crate) struct Known<'k> {
 
 impl<'k> Known<'k> {
     /// The store's notes for the member of `session`. A line of the log that does not read is left out, logged.
-    pub(crate) fn of(store: &ReadStore, session: &Session, home: &'k Home) -> Result<Known<'k>, Refusal> {
+    pub(crate) fn of(
+        store: &ReadStore,
+        session: &Session,
+        home: &'k Home,
+    ) -> Result<Known<'k>, Refusal> {
         let (notes, unread) = Notes::readable(&Line::log_text(store)?);
         for error in unread {
             tracing::warn!(%error, "a note did not read");
@@ -53,7 +79,9 @@ impl<'k> Known<'k> {
             Some(member) => vec![member.role.clone()],
             None => {
                 let directory = Directory::load(store)?;
-                let held = directory.member(session).map(|member| directory.held_by(member));
+                let held = directory
+                    .member(session)
+                    .map(|member| directory.held_by(member));
                 held.into_iter().flatten().map(str::to_owned).collect()
             }
         };
@@ -63,13 +91,22 @@ impl<'k> Known<'k> {
     /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
     /// places and its source; with `repo`, those of that repository alone. By words and by meaning; by words where the
     /// model is missing or does not run. One line where none answers, and nothing while no note is shown.
-    pub(crate) fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> Answered {
-        let about =
-            |standing: &&Standing| repo.is_none_or(|repo| standing.note.places().any(|place| place == repo.as_str()));
+    pub(crate) fn answer(
+        &self,
+        question: &str,
+        limit: usize,
+        repo: Option<&Repo>,
+    ) -> Answered {
+        let about = |standing: &&Standing| {
+            repo.is_none_or(|repo| {
+                standing.note.places().any(|place| place == repo.as_str())
+            })
+        };
         let mut seen = self.notes.answering(question);
         seen.retain(about);
         let files = SearchFiles::of(self.home, &self.home.cache(VECTORS));
-        let meant = (!seen.is_empty() && files.model.is_dir()).then(|| Self::meant(&seen, question, limit, &files));
+        let meant = (!seen.is_empty() && files.model.is_dir())
+            .then(|| Self::meant(&seen, question, limit, &files));
         let near = match meant {
             Some(Ok(near)) => near,
             unmeant => {
@@ -83,10 +120,17 @@ impl<'k> Known<'k> {
         let mut answered = Answered::default();
         match near.split_first() {
             Some((nearest, more)) => {
-                answered.nearest = format!("the nearest note of members; it may not answer:\n{}\n", Entry(nearest));
+                answered.nearest = format!(
+                    "the nearest note of members; it may not answer:\n{}\n",
+                    Entry(nearest)
+                );
                 if !more.is_empty() {
-                    let more: String = more.iter().map(|standing| Entry(standing).to_string()).collect();
-                    answered.rest = format!("\nmore notes of members, nearest first:\n{more}");
+                    let more: String = more
+                        .iter()
+                        .map(|standing| Entry(standing).to_string())
+                        .collect();
+                    answered.rest =
+                        format!("\nmore notes of members, nearest first:\n{more}");
                 }
                 answered.rest.push_str(&format!("\n{WRONG}\n"));
             }
@@ -94,7 +138,9 @@ impl<'k> Known<'k> {
                 let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));
                 answered.rest = match Notes::asks_ids(question) {
                     true => format!("\nNo note{on} names it.\n"),
-                    false => format!("\nNo note{on} shares two words with this. {AGAIN}\n"),
+                    false => {
+                        format!("\nNo note{on} shares two words with this. {AGAIN}\n")
+                    }
                 };
             }
             None => {}
@@ -125,7 +171,9 @@ impl<'k> Known<'k> {
         let search = Search::open(&passages, files, backend)?;
         let found = search.search(&[question.to_owned()], limit)?;
         let places = found.iter().flat_map(|ranked| &ranked.0);
-        Ok(places.filter_map(|scored| seen.get(scored.number).copied()).collect())
+        Ok(places
+            .filter_map(|scored| seen.get(scored.number).copied())
+            .collect())
     }
 
     /// The topics the member may ask, as a session's start prints them, within one hook's output; empty when there are
@@ -150,14 +198,24 @@ impl fmt::Display for Entry<'_> {
         let Entry(Standing { note, .. }) = self;
         write!(f, "{} ", note.id)?;
         if !note.form.roles.is_empty() {
-            let roles: Vec<String> = note.form.roles.iter().map(|role| called(role).to_string()).collect();
+            let roles: Vec<String> = note
+                .form
+                .roles
+                .iter()
+                .map(|role| called(role).to_string())
+                .collect();
             write!(f, "({}) ", roles.join(", "))?;
         }
         let places: Vec<&str> = note.places().collect();
         if !places.is_empty() {
             write!(f, "[{}] ", places.join(", "))?;
         }
-        writeln!(f, "{}\n  source: {}", note.form.text, Shown(&note.form.source))
+        writeln!(
+            f,
+            "{}\n  source: {}",
+            note.form.text,
+            Shown(&note.form.source)
+        )
     }
 }
 
@@ -176,7 +234,11 @@ impl fmt::Display for Shown<'_> {
                 quote,
             } => write!(f, "{path} in {repository}: {quote:?}"),
             Source::Pull { link, quote } => write!(f, "{link}: {quote:?}"),
-            Source::Session(place) => write!(f, "session {}, entry {}: {:?}", place.session, place.entry, place.quote),
+            Source::Session(place) => write!(
+                f,
+                "session {}, entry {}: {:?}",
+                place.session, place.entry, place.quote
+            ),
         }
     }
 }

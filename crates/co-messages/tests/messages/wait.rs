@@ -2,26 +2,86 @@
 //! time is up, and the wait's first poll answers at once what is unread when it starts; it wakes on the caller's own
 //! mail, whatever delivered it, and never holds the mailroom while it looks.
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicU32,
+            Ordering,
+        },
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, CompanySession, Refusal, SystemClock};
+use co_core::{
+    At,
+    CompanySession,
+    Refusal,
+    SystemClock,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
 use co_fixtures::member_name;
-use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::envelope::{Arrived, Received, WaitAsk, WaitRoute};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Record, Sent};
-use co_messages::messages::room::Room;
-use co_messages::msg::delivered::{Delivered, Deliveries};
-use co_messages::msg::shown::Shown;
-use co_messages::msg::wait::{GRACE, Heard, Hearing, LOOK, Wait};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+        Identify,
+        Served,
+    },
+    envelope::{
+        Arrived,
+        Received,
+        WaitAsk,
+        WaitRoute,
+    },
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            MessageId,
+            Record,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::{
+        delivered::{
+            Delivered,
+            Deliveries,
+        },
+        shown::Shown,
+        wait::{
+            GRACE,
+            Heard,
+            Hearing,
+            LOOK,
+            Wait,
+        },
+    },
+};
 use co_store::roster::Directory;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
@@ -66,7 +126,10 @@ impl Message {
     }
 
     fn notice(self) -> Message {
-        Message { notice: true, ..self }
+        Message {
+            notice: true,
+            ..self
+        }
     }
 
     fn from(self, from: &'static str) -> Message {
@@ -103,7 +166,8 @@ impl Message {
     }
 
     fn sent(&self) -> Sent {
-        let at = Timestamp::now() - SignedDuration::try_from(self.ago).unwrap_or_else(|e| panic!("{e}"));
+        let at = Timestamp::now()
+            - SignedDuration::try_from(self.ago).unwrap_or_else(|e| panic!("{e}"));
         Sent {
             id: self.id(),
             at: At::exact(at),
@@ -194,7 +258,10 @@ impl Poller {
     /// The developer's poll `ask`, and how long it took.
     fn poll(&self, ask: WaitAsk) -> (Option<Arrived>, Duration) {
         let started = Instant::now();
-        let arrived = self.0.answer(&joined(), ask).unwrap_or_else(|e| panic!("{e}"));
+        let arrived = self
+            .0
+            .answer(&joined(), ask)
+            .unwrap_or_else(|e| panic!("{e}"));
         (arrived, started.elapsed())
     }
 
@@ -240,8 +307,12 @@ impl Desk {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
-        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, At::exact(Timestamp::now()))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let mailroom = Mailroom::start(
+            &folder.path().join("messages"),
+            &history,
+            At::exact(Timestamp::now()),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         let records: Vec<Record> = messages.iter().map(Message::record).collect();
         let room = Arc::new(Room::of(mailroom));
         room.add(records).unwrap_or_else(|e| panic!("{e}"));
@@ -271,7 +342,10 @@ impl Desk {
         let shown = Shown {
             whole: messages
                 .iter()
-                .map(|message| Received::of(&message.sent(), &Directory::default()).unwrap_or_else(|e| panic!("{e}")))
+                .map(|message| {
+                    Received::of(&message.sent(), &Directory::default())
+                        .unwrap_or_else(|e| panic!("{e}"))
+                })
                 .collect(),
             named: Vec::new(),
         };
@@ -302,7 +376,9 @@ impl Desk {
     }
 
     fn append(&self, message: &Message) {
-        self.room.add(vec![message.record()]).unwrap_or_else(|e| panic!("{e}"));
+        self.room
+            .add(vec![message.record()])
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     fn looks(&self) -> u32 {
@@ -316,9 +392,15 @@ impl Desk {
 fn a_due_message_answers_at_once() {
     let first = Message::due(1);
     let second = Message::due(2).from("local_dev-2");
-    let desk = Desk::new(Ear::default(), &[Message::due(1), Message::due(2).from("local_dev-2")]);
+    let desk = Desk::new(
+        Ear::default(),
+        &[Message::due(1), Message::due(2).from("local_dev-2")],
+    );
     let (answer, took) = desk.poll(BOUND);
-    assert_eq!(answer, Message::arrived(&[&first, &second], &["lead", "dev-2"]));
+    assert_eq!(
+        answer,
+        Message::arrived(&[&first, &second], &["lead", "dev-2"])
+    );
     assert!(took < LOOK, "{took:?}");
     assert_eq!(desk.looks(), 1);
 }
@@ -338,7 +420,11 @@ fn a_joined_session_waits_on_its_member_s_inbox() {
         poll: BOUND,
         first: false,
     };
-    let answer = desk.poller.0.answer(&joined, ask).unwrap_or_else(|e| panic!("{e}"));
+    let answer = desk
+        .poller
+        .0
+        .answer(&joined, ask)
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer, Message::arrived(&[&first], &["lead"]));
 }
 
@@ -348,12 +434,21 @@ fn a_message_inside_its_quiet_window_and_grace_answers_once_the_clock_passes_the
     // The message is logged after this moment, so it is due no sooner than `ripe`, however long the desk takes to set.
     let ripe = Timestamp::now() + SignedDuration::try_from(ripe_in).unwrap_or_default();
     let early = Message::due(1).ago(QUIET + GRACE - ripe_in);
-    let desk = Desk::new(Ear::default(), &[Message::due(1).ago(QUIET + GRACE - ripe_in)]);
+    let desk = Desk::new(
+        Ear::default(),
+        &[Message::due(1).ago(QUIET + GRACE - ripe_in)],
+    );
     let (answer, took) = desk.poll(BOUND);
     let answered = Timestamp::now();
     assert_eq!(answer, Message::arrived(&[&early], &["lead"]));
-    assert!(answered >= ripe, "answered at {answered}, before it was due at {ripe}");
-    assert!(took < LOOK, "waited for a look, not the moment it was due: {took:?}");
+    assert!(
+        answered >= ripe,
+        "answered at {answered}, before it was due at {ripe}"
+    );
+    assert!(
+        took < LOOK,
+        "waited for a look, not the moment it was due: {took:?}"
+    );
 }
 
 /// A message unread when the wait starts answers its first poll inside its quiet window and grace, but not
@@ -363,7 +458,11 @@ fn a_message_inside_its_quiet_window_and_grace_answers_once_the_clock_passes_the
 #[test]
 fn a_message_unread_when_the_wait_starts_answers_after_one_look() {
     let message = Message::due(1).ago(Duration::from_secs(1));
-    let desk = Desk::looking(Ear::default(), &[Message::due(1).ago(Duration::from_secs(1))], SOON);
+    let desk = Desk::looking(
+        Ear::default(),
+        &[Message::due(1).ago(Duration::from_secs(1))],
+        SOON,
+    );
     let (answer, took) = desk.start(BOUND);
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
     assert!(took >= SOON && took < BOUND, "{took:?}");
@@ -373,7 +472,10 @@ fn a_message_unread_when_the_wait_starts_answers_after_one_look() {
 /// Break: answer every poll as the first, and each poll of a waiting member skips the window.
 #[test]
 fn a_later_poll_leaves_a_message_to_its_quiet_window() {
-    let desk = Desk::new(Ear::default(), &[Message::due(1).ago(Duration::from_secs(1))]);
+    let desk = Desk::new(
+        Ear::default(),
+        &[Message::due(1).ago(Duration::from_secs(1))],
+    );
     assert_eq!(desk.poll(Duration::ZERO).0, None);
 }
 
@@ -393,7 +495,10 @@ fn a_message_the_hook_delivers_during_the_wait_answers_once_due() {
     let (answer, took) = answer.recv().unwrap_or_else(|e| panic!("{e}"));
     let answered = Timestamp::now();
     assert_eq!(answer, Message::arrived(&[&landed], &["lead"]));
-    assert!(answered >= ripe, "answered at {answered}, before it was due at {ripe}");
+    assert!(
+        answered >= ripe,
+        "answered at {answered}, before it was due at {ripe}"
+    );
     assert!(took < BOUND, "{took:?}");
 }
 
@@ -439,7 +544,10 @@ fn a_notice_alone_never_answers_and_rides_with_a_message_that_does() {
     let answer = desk.poll_aside(BOUND);
     desk.append(&Message::due(2).from("local_dev-2"));
     let (answer, took) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(answer, Message::arrived(&[&notice, &message], &["lead", "dev-2"]));
+    assert_eq!(
+        answer,
+        Message::arrived(&[&notice, &message], &["lead", "dev-2"])
+    );
     assert!(took < LOOK, "slept past the message: {took:?}");
 }
 
@@ -483,7 +591,9 @@ fn the_caller_s_own_message_wakes_the_wait_and_another_s_does_not() {
     let desk = Desk::new(ear, &[Message::due(1)]);
     let poll = Duration::from_millis(1500);
     let answer = desk.poll_aside(poll);
-    looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
+    looks
+        .recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("no look: {e}"));
     desk.append(&Message::due(2).to(LEAD));
     let (answer, took) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer, None);
@@ -495,7 +605,9 @@ fn the_caller_s_own_message_wakes_the_wait_and_another_s_does_not() {
     );
 
     let answer = desk.poll_aside(BOUND);
-    looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
+    looks
+        .recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("no look: {e}"));
     let started = Instant::now();
     let message = Message::due(3).from("local_manager");
     desk.append(&Message::due(3).from("local_manager"));
@@ -517,7 +629,9 @@ fn an_append_lands_while_a_wait_looks() {
     };
     let desk = Desk::new(ear, &[Message::due(1)]);
     let _answer = desk.poll_aside(Duration::from_millis(300));
-    looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
+    looks
+        .recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("no look: {e}"));
     let appending = Instant::now();
     desk.append(&Message::due(2).to(LEAD));
     assert!(appending.elapsed() < BOUND / 2, "{:?}", appending.elapsed());
@@ -556,8 +670,12 @@ fn served_the_wait_answers_its_route_on_the_wire() {
     let ask = to_raw_value(&ask).unwrap_or_else(|e| panic!("{e}"));
     let reply = served.handle(&caller, WaitRoute::NAME, &ask);
     let line = serde_json::to_string(&reply).unwrap_or_else(|e| panic!("{e}"));
-    let reply: Reply<Option<Arrived>> = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
-    assert_eq!(reply, Reply::Answer(Message::arrived(&[&message], &["lead"])));
+    let reply: Reply<Option<Arrived>> =
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+    assert_eq!(
+        reply,
+        Reply::Answer(Message::arrived(&[&message], &["lead"]))
+    );
 }
 
 #[test]

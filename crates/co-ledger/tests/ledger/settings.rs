@@ -3,7 +3,11 @@
 use std::fs;
 
 use co_core::Build;
-use co_ledger::{Guide, ProjectName, Projects};
+use co_ledger::{
+    Guide,
+    ProjectName,
+    Projects,
+};
 
 /// `recall.toml` lists a folder, whose Markdown files read by name, and a file; one that is not there takes only itself
 /// from the search, and a company without the table has no guides. Break: read the folder's other files, or refuse.
@@ -21,7 +25,10 @@ fn the_guides_read_a_folder_and_a_file() {
         ("docs/bikes.md", "# Bikes\n"),
         ("docs/price.csv", "1,2\n"),
         ("KEYS.md", "# Keys\n"),
-        ("build/recall.toml", "guides = [\"docs\", \"GONE.md\", \"KEYS.md\"]\n"),
+        (
+            "build/recall.toml",
+            "guides = [\"docs\", \"GONE.md\", \"KEYS.md\"]\n",
+        ),
     ] {
         fs::write(at(file), text).expect("a file");
     }
@@ -49,8 +56,15 @@ fn a_guide_is_named_by_its_plain_path() {
         fs::create_dir(at(folder)).expect("a folder");
     }
     fs::write(at("docs/keys.md"), "# Keys\n").expect("a file");
-    for spelt in ["docs", "docs/", "./docs", "docs//keys.md", "./docs/./keys.md"] {
-        fs::write(at("build/recall.toml"), format!("guides = [\"{spelt}\"]\n")).expect("a file");
+    for spelt in [
+        "docs",
+        "docs/",
+        "./docs",
+        "docs//keys.md",
+        "./docs/./keys.md",
+    ] {
+        fs::write(at("build/recall.toml"), format!("guides = [\"{spelt}\"]\n"))
+            .expect("a file");
         let guides = Guide::all(&Build::at(at("build"))).expect("recall.toml reads");
         let files: Vec<&str> = guides.iter().map(|one| one.file.as_str()).collect();
         assert_eq!(files, ["docs/keys.md"], "{spelt}");

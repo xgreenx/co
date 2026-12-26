@@ -2,10 +2,17 @@
 
 use std::sync::LazyLock;
 
-use co_core::company::OWNER;
-use co_core::{pattern, regex::Regex};
+use co_core::{
+    company::OWNER,
+    pattern,
+    regex::Regex,
+};
 
-use super::{Decision, Said, first};
+use super::{
+    Decision,
+    Said,
+    first,
+};
 use crate::text::Words;
 
 /// One line of an `intake.md` that quotes the owner: `- **<owner>, 2026-12-17T09:30Z, chat** (dev-1): "Yes, red."`.
@@ -24,7 +31,8 @@ pub struct Saying {
 }
 
 /// The first day of a line's head, with its time where one stands there: `2026-12-17T09:30Z` or `2026-12-17 ~09:30Z`.
-static SAID: LazyLock<Regex> = pattern!(r"\b(\d{4}-\d{2}-\d{2})(?:(?:T| ~?)(\d{2}:\d{2}(?::\d{2})?)Z?)?\b");
+static SAID: LazyLock<Regex> =
+    pattern!(r"\b(\d{4}-\d{2}-\d{2})(?:(?:T| ~?)(\d{2}:\d{2}(?::\d{2})?)Z?)?\b");
 
 /// The brackets that may follow a line's head, whose quotes are none of the owner's words.
 static BRACKETS: LazyLock<Regex> = pattern!(r"^\s*\((?:[^()]|\([^()]*\))*\)");
@@ -35,7 +43,9 @@ impl Saying {
         let start = format!("- **{OWNER}");
         let lines = intake.lines().zip(1..);
         lines
-            .filter_map(|(line, number)| Saying::of(line, number, line.strip_prefix(&start)?))
+            .filter_map(|(line, number)| {
+                Saying::of(line, number, line.strip_prefix(&start)?)
+            })
             .collect()
     }
 
@@ -49,7 +59,9 @@ impl Saying {
         let brackets = BRACKETS.find(behind).map_or(0, |found| found.end());
         let open = brackets + behind[brackets..].find('"')?;
         let close = behind.rfind('"').filter(|&close| close > open)?;
-        let found = SAID.captures(head).or_else(|| SAID.captures(&behind[..open]))?;
+        let found = SAID
+            .captures(head)
+            .or_else(|| SAID.captures(&behind[..open]))?;
         let said = match found.get(2) {
             Some(time) => format!("{}T{}Z", &found[1], time.as_str()),
             None => found[1].to_owned(),
@@ -74,7 +86,9 @@ impl Saying {
     /// the words alone a short answer stands in many.
     pub fn of_decision(sayings: &[Saying], decision: &Decision) -> Option<usize> {
         let words = first(&decision.words).folded();
-        let holds = |saying: &Saying| saying.said.day() == decision.said.day() && saying.folded.contains(&words);
+        let holds = |saying: &Saying| {
+            saying.said.day() == decision.said.day() && saying.folded.contains(&words)
+        };
         let mut held = (0..sayings.len()).filter(|&at| holds(&sayings[at]));
         let earliest = held.clone().next();
         held.find(|&at| sayings[at].said.moment() == decision.said.moment())

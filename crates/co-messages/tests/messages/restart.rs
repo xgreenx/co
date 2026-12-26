@@ -1,17 +1,39 @@
 //! A route that only reads, cut after its ask by a daemon restart (`co update` restarts the daemon under every
 //! member's commands), is asked again once the daemon is back.
 
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::{
+    thread::{
+        self,
+        JoinHandle,
+    },
+    time::Duration,
+};
 
-use co_core::At;
-use co_core::company::OWNER;
-use co_core::daemon::{Route, Socket, ask};
-use co_fixtures::daemon::Played;
-use co_fixtures::member_name;
-use co_messages::envelope::{Received, ShowRoute, StandsRoute};
-use co_messages::messages::record::Sent;
-use co_messages::queue::{Item, OpenRoute};
+use co_core::{
+    At,
+    company::OWNER,
+    daemon::{
+        Route,
+        Socket,
+        ask,
+    },
+};
+use co_fixtures::{
+    daemon::Played,
+    member_name,
+};
+use co_messages::{
+    envelope::{
+        Received,
+        ShowRoute,
+        StandsRoute,
+    },
+    messages::record::Sent,
+    queue::{
+        Item,
+        OpenRoute,
+    },
+};
 use co_store::roster::Directory;
 use serde::Serialize;
 
@@ -55,7 +77,9 @@ fn at() -> At {
 /// Break: `OpenRoute::WRITES` true; every forward command's queue check refuses as lost.
 #[test]
 fn a_queue_read_a_restart_cuts_after_its_ask_is_asked_again() {
-    let daemon = Restarting { played: Played::new() };
+    let daemon = Restarting {
+        played: Played::new(),
+    };
     let open = vec![Item::Ask {
         id: id("M-202131"),
         from: member_name("lead-2"),
@@ -63,7 +87,8 @@ fn a_queue_read_a_restart_cuts_after_its_ask_is_asked_again() {
         review: None,
     }];
     let restart = daemon.serve(open.clone());
-    let answer = ask::<OpenRoute>(&daemon.socket(), &(), DEADLINE).expect("the restarted daemon answers");
+    let answer = ask::<OpenRoute>(&daemon.socket(), &(), DEADLINE)
+        .expect("the restarted daemon answers");
     assert_eq!(answer, open);
     assert_eq!(
         restart.join().expect("the daemon ran"),
@@ -74,7 +99,9 @@ fn a_queue_read_a_restart_cuts_after_its_ask_is_asked_again() {
 /// Break: `ShowRoute::WRITES` true; `co msg show` refuses as lost.
 #[test]
 fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
-    let daemon = Restarting { played: Played::new() };
+    let daemon = Restarting {
+        played: Played::new(),
+    };
     let sent = Sent {
         id: id("M-202131"),
         at: at(),
@@ -95,9 +122,11 @@ fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
         offer: false,
         wake: None,
     };
-    let shown = Received::of(&sent, &Directory::default()).expect("a message a session receives");
+    let shown =
+        Received::of(&sent, &Directory::default()).expect("a message a session receives");
     let restart = daemon.serve(shown.clone());
-    let answer = ask::<ShowRoute>(&daemon.socket(), &sent.id, DEADLINE).expect("the restarted daemon answers");
+    let answer = ask::<ShowRoute>(&daemon.socket(), &sent.id, DEADLINE)
+        .expect("the restarted daemon answers");
     assert_eq!(answer, shown);
     assert_eq!(
         restart.join().expect("the daemon ran"),
@@ -108,10 +137,13 @@ fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
 /// Break: `StandsRoute::WRITES` true; `co msg inbox` and `co msg wait` refuse as lost before their own output.
 #[test]
 fn a_stands_read_a_restart_cuts_after_its_ask_is_asked_again() {
-    let daemon = Restarting { played: Played::new() };
+    let daemon = Restarting {
+        played: Played::new(),
+    };
     let hold = Some(format!("{OWNER} holds the staff until 19:00"));
     let restart = daemon.serve(hold.clone());
-    let answer = ask::<StandsRoute>(&daemon.socket(), &(), DEADLINE).expect("the restarted daemon answers");
+    let answer = ask::<StandsRoute>(&daemon.socket(), &(), DEADLINE)
+        .expect("the restarted daemon answers");
     assert_eq!(answer, hold);
     assert_eq!(
         restart.join().expect("the daemon ran"),

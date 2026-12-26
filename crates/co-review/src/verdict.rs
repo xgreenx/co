@@ -1,28 +1,81 @@
 //! `co verdict`: a review of a PR or its author's self-review, a push's or a release's verdict, and a route agreement;
 //! a seat's review is typed fields (`co verdict --findings`), with a read since its own last one measured and capped.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::path::Path;
-use std::slice;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    path::Path,
+    slice,
+};
 
 use co_core::{
-    At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses, RoleKey,
-    SECURITY_AUDITOR, Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict, Work,
+    At,
+    CompanyRoles,
+    CompanySession,
+    DEVELOPER,
+    Decision,
+    MANAGER,
+    PullRequestRef,
+    PushRef,
+    Refusal,
+    Refuses,
+    RoleKey,
+    SECURITY_AUDITOR,
+    Scope,
+    Sha,
+    Subject,
+    System,
+    TEAM_LEAD,
+    Tags,
+    TaskId,
+    Verdict,
+    Work,
 };
-use co_store::called::{Called, called};
-use co_store::store::{ReadStore, Write};
-use co_store::task::{SinceSize, Task, Tasks};
+use co_store::{
+    called::{
+        Called,
+        called,
+    },
+    store::{
+        ReadStore,
+        Write,
+    },
+    task::{
+        SinceSize,
+        Task,
+        Tasks,
+    },
+};
 use thiserror::Error;
 
-use crate::answers::{AddAnswers, AnswerRow};
-use crate::back::Approver;
-use crate::change::{Checkout, SinceError, SinceRead, Step};
-use crate::company::{Company, CompanyError};
-use crate::findings::Findings;
-use crate::lifts::Lifter;
-use crate::live::{Live, OnPr, ReadFirst};
-use crate::step::Seen;
+use crate::{
+    answers::{
+        AddAnswers,
+        AnswerRow,
+    },
+    back::Approver,
+    change::{
+        Checkout,
+        SinceError,
+        SinceRead,
+        Step,
+    },
+    company::{
+        Company,
+        CompanyError,
+    },
+    findings::Findings,
+    lifts::Lifter,
+    live::{
+        Live,
+        OnPr,
+        ReadFirst,
+    },
+    step::Seen,
+};
 
 /// A verdict as a member asks to record it.
 #[derive(Clone, Copy, Debug)]
@@ -114,7 +167,13 @@ impl fmt::Display for Said<'_> {
 impl Word {
     /// The word of `lead`, the role that has the team lead's part, as it stands beside a finding on `pr`, made at
     /// `found`.
-    pub fn said<'w>(&'w self, task: &Task, lead: &'w str, pr: &PullRequestRef, found: At) -> Said<'w> {
+    pub fn said<'w>(
+        &'w self,
+        task: &Task,
+        lead: &'w str,
+        pr: &PullRequestRef,
+        found: At,
+    ) -> Said<'w> {
         let named = PullRequestRef::linked(&self.text).any(|named| named == *pr)
             || TaskId::named_in(&self.text).any(|id| id.to_string() == task.id);
         let mut doubts = Vec::new();
@@ -226,10 +285,15 @@ impl Since<'_> {
     /// The head of the reviewer's own last typed verdict and the change from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
     /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
-    pub fn measure(&self, task: &Task, clone: &Checkout) -> Result<SinceBase, Unmeasured> {
+    pub fn measure(
+        &self,
+        task: &Task,
+        clone: &Checkout,
+    ) -> Result<SinceBase, Unmeasured> {
         let mine = task.verdicts_of(self.pr, self.member, self.role);
         let last = mine.into_iter().rev().find(|v| v.read.is_some());
-        let Some((last, since)) = last.and_then(|last| Some((last, last.sha.clone()?))) else {
+        let Some((last, since)) = last.and_then(|last| Some((last, last.sha.clone()?)))
+        else {
             return Err(Unmeasured::NoVerdict {
                 role: self.role.clone(),
                 url: self.pr.to_string(),
@@ -292,9 +356,16 @@ impl Company<'_> {
     /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn.
     pub fn verdict(&mut self, asked: &Judgment<'_>) -> Result<Task, CompanyError> {
         let covers = Verdict::COVERS;
-        let misnamed =
-            |check: &&String| check.starts_with(covers) && Verdict::covers(slice::from_ref(*check)).is_none();
-        let bad: Vec<&str> = asked.checks.iter().filter(misnamed).map(String::as_str).collect();
+        let misnamed = |check: &&String| {
+            check.starts_with(covers)
+                && Verdict::covers(slice::from_ref(*check)).is_none()
+        };
+        let bad: Vec<&str> = asked
+            .checks
+            .iter()
+            .filter(misnamed)
+            .map(String::as_str)
+            .collect();
         if !bad.is_empty() {
             return Err(Refusal::new(format!(
                 "--checks {}: {covers} names one decision id, as {covers}P-0001.",
@@ -302,7 +373,11 @@ impl Company<'_> {
             ))
             .into());
         }
-        if asked.typed.is_some() && (asked.decision.is_some() || asked.text.is_some() || !asked.note.is_empty()) {
+        if asked.typed.is_some()
+            && (asked.decision.is_some()
+                || asked.text.is_some()
+                || !asked.note.is_empty())
+        {
             return Err(Refusal::new(
                 "--findings holds the decision and the findings: name no decision, --body-file or --note beside it.",
             )
@@ -332,7 +407,9 @@ impl Company<'_> {
                     .zip(asked.live)
                     .and_then(|(pr, live)| live.unrecorded_settle(&task, pr));
                 match (subject, settled) {
-                    (Subject::Route, _) => company.advanced(write, asked.task_id, &Seen::default()),
+                    (Subject::Route, _) => {
+                        company.advanced(write, asked.task_id, &Seen::default())
+                    }
                     (Subject::PullRequest(_), Some(settled)) => {
                         company.append(write, asked.task_id, settled.into(), None)
                     }
@@ -362,7 +439,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let mut turns = task.turns(self.carry.as_mut());
         // Each is asked though the other failed, or the write would ask it under the lock.
-        let read = [turns.turn(pr).map(drop), turns.ballots(&pr.into(), sha, None).map(drop)];
+        let read = [
+            turns.turn(pr).map(drop),
+            turns.ballots(&pr.into(), sha, None).map(drop),
+        ];
         for error in read.into_iter().filter_map(Result::err) {
             tracing::warn!(%error, "co_review::Company::warm: the verdict is written without the PR's turn");
         }
@@ -385,7 +465,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Subject::Release(_) | Subject::Route => {
                 let task = write.load(task_id)?;
                 let role = self.member(&task, &[])?;
-                let role = RoleKey::from(self.position(role, asked.on_behalf, asked.name)?);
+                let role =
+                    RoleKey::from(self.position(role, asked.on_behalf, asked.name)?);
                 Writer {
                     task,
                     role,
@@ -415,12 +496,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .into());
             }
             Subject::Release(_) | Subject::Push(_)
-                if subject
-                    .repo()
-                    .is_some_and(|repo| !task.repos.iter().any(|r| r == repo.as_str())) =>
+                if subject.repo().is_some_and(|repo| {
+                    !task.repos.iter().any(|r| r == repo.as_str())
+                }) =>
             {
                 let repo = subject.repo().map(ToString::to_string).unwrap_or_default();
-                return Err(Refusal::new(format!("{repo} is not a repo of {task_id}.")).into());
+                return Err(
+                    Refusal::new(format!("{repo} is not a repo of {task_id}.")).into()
+                );
             }
             Subject::Push(push) => {
                 push.refusal(&System::default())?;
@@ -438,7 +521,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     .into());
                 }
             }
-            Subject::Route if task.route.as_ref().is_none_or(|route| !role.is_in(&route.agree)) => {
+            Subject::Route
+                if task
+                    .route
+                    .as_ref()
+                    .is_none_or(|route| !role.is_in(&route.agree)) =>
+            {
                 return Err(Refusal::new(format!(
                     "the route of {task_id} asks no agreement from {}.",
                     called(role.as_str())
@@ -451,10 +539,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             (Subject::Route, _) => None,
             (_, Some(sha)) => Some(sha),
             (_, None) => {
-                return Err(Refusal::new("name the judged commit as a full 40-character sha: --sha <sha>").into());
+                return Err(Refusal::new(
+                    "name the judged commit as a full 40-character sha: --sha <sha>",
+                )
+                .into());
             }
         };
-        let pr = subject.pull_request().map(|url| OnPr { url, live: asked.live });
+        let pr = subject.pull_request().map(|url| OnPr {
+            url,
+            live: asked.live,
+        });
         let task = match pr {
             Some(on_pr) => self.inherited(write, task, on_pr.url)?,
             None => task,
@@ -493,7 +587,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut text = asked.text.map(str::to_owned);
         let mut back = Vec::new();
         let mut lifts = BTreeMap::new();
-        let (mut tags, mut read, mut since): (Vec<Tags>, Option<Scope>, Option<SinceBase>) = (Vec::new(), None, None);
+        let (mut tags, mut read, mut since): (
+            Vec<Tags>,
+            Option<Scope>,
+            Option<SinceBase>,
+        ) = (Vec::new(), None, None);
         if asked.typed.is_some() || seated {
             let Some((on_pr, sha)) = pr.zip(sha) else {
                 return Err(Refusal::new("--findings names a review of a PR.").into());
@@ -507,15 +605,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .into());
             };
             let head = on_pr.at_head(sha, typed.decision())?;
-            if let Some(why) = typed.refusal(&head.files, task.prior(on_pr.url, &member, &role)) {
+            if let Some(why) =
+                typed.refusal(&head.files, task.prior(on_pr.url, &member, &role))
+            {
                 return Err(why.into());
             }
-            let found = task.verdict_times(on_pr.url, &member, &role).last().copied();
+            let found = task
+                .verdict_times(on_pr.url, &member, &role)
+                .last()
+                .copied();
             let lead = self.config.roles.holder(TEAM_LEAD);
             let plan = write.plan(task_id)?;
             let staff = self.store.as_ref().roster()?;
             let own_name = staff.by_session(&member).map(|own| own.name.as_str());
-            let own_name = own_name.or_else(|| task.names.get(&member).map(String::as_str));
+            let own_name =
+                own_name.or_else(|| task.names.get(&member).map(String::as_str));
             let lifter = Lifter {
                 task: &task,
                 plan: &plan,
@@ -541,7 +645,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     .into());
                 }
                 let Some(word) = asked.words.iter().find(|word| word.id == id) else {
-                    return Err(Refusal::new(format!("{id} was not read: name a message you sent or received")).into());
+                    return Err(Refusal::new(format!(
+                        "{id} was not read: name a message you sent or received"
+                    ))
+                    .into());
                 };
                 if let Some(why) = word.refusal(&task, lead, on_pr.url) {
                     return Err(why.into());
@@ -589,13 +696,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 role: &role,
                 files: &head.files,
             };
-            if seated && decision == Decision::Approve && typed.back().is_none() && approver.asked() {
+            if seated
+                && decision == Decision::Approve
+                && typed.back().is_none()
+                && approver.asked()
+            {
                 let offer = approver.offer();
                 if offer.any() {
-                    return Err(Refusal::new(format!("no verdict is recorded. {offer}")).into());
+                    return Err(
+                        Refusal::new(format!("no verdict is recorded. {offer}")).into()
+                    );
                 }
             }
-            lifts = ended.iter().map(|(_, one)| (one.member.to_owned(), one.at)).collect();
+            lifts = ended
+                .iter()
+                .map(|(_, one)| (one.member.to_owned(), one.at))
+                .collect();
             back = typed.back().unwrap_or_default().to_vec();
             tags = typed.tags();
             read = Some(typed.read());
@@ -608,12 +724,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if decision == Decision::Approve {
                 on_pr.at_head(sha, decision)?;
             }
-            let in_thread = task.thread(subject).iter().any(|entry| entry.sha() == Some(sha));
+            let in_thread = task
+                .thread(subject)
+                .iter()
+                .any(|entry| entry.sha() == Some(sha));
             required = on_pr.groups(sha, in_thread)?;
             // The base a verdict at the live head was given on; GitHub's answer for another commit does not say.
             base_sha = on_pr.base_at(sha).cloned();
         }
-        let (since_base, since_bytes) = since.map_or((None, 0), |base| (Some(base.sha), base.step.diff.len() as u64));
+        let (since_base, since_bytes) = since.map_or((None, 0), |base| {
+            (Some(base.sha), base.step.diff.len() as u64)
+        });
         let body = Verdict {
             subject: subject.clone(),
             sha: sha.cloned(),
@@ -640,15 +761,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The task linking a PR, and this session's member id and the position its verdict there is recorded in: its own,
     /// or with `on_behalf` the manager's subagent's, as `co verdict --for` records it.
-    pub fn reviewer(&self, pr: &PullRequestRef, on_behalf: Option<&str>) -> Result<Reviewer, CompanyError> {
+    pub fn reviewer(
+        &self,
+        pr: &PullRequestRef,
+        on_behalf: Option<&str>,
+    ) -> Result<Reviewer, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
-        let holders: Vec<&Task> = listing.iter().filter(|task| task.holds(&subject)).collect();
+        let holders: Vec<&Task> =
+            listing.iter().filter(|task| task.holds(&subject)).collect();
         // An open task before a closed one, since a PR only closed tasks hold may link to a new task.
-        let Some(task) = holders.iter().find(|task| task.open()).or(holders.first()) else {
+        let Some(task) = holders.iter().find(|task| task.open()).or(holders.first())
+        else {
             return Err(Refusal::new(format!("{pr} belongs to no task.")).into());
         };
-        let Writer { task, role, .. } = self.pr_writer(self.store.as_ref(), &task.id, on_behalf, "")?;
+        let Writer { task, role, .. } =
+            self.pr_writer(self.store.as_ref(), &task.id, on_behalf, "")?;
         let member = task.member_id(&self.session.id).to_owned();
         Ok(Reviewer { task, member, role })
     }
@@ -656,7 +784,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether this review of a PR is a seat's, recorded as typed fields: a role `reviews.toml` lists, reviewed in
     /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
     /// itself, as the author of a PR it took from a member that left.
-    pub(crate) fn seated(&self, task: &Task, pr: &PullRequestRef, role: &str) -> Result<bool, CompanyError> {
+    pub(crate) fn seated(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        role: &str,
+    ) -> Result<bool, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
@@ -689,7 +822,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
     /// author, whose self-review takes no seat.
-    fn beside(&self, task: &Task, pr: &PullRequestRef) -> Result<Option<String>, CompanyError> {
+    fn beside(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<Option<String>, CompanyError> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
@@ -705,7 +842,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether this session may record a push's self-review: a member of the task that reviews no author, as its
     /// developer or, whatever its role, as an owner the gate may take as the author: of an open row working in the
     /// repo, or, with none, the first owner of a row naming only paths (`Task::author_rows`).
-    fn authors(&self, tasks: &impl Tasks, task: &Task, push: &PushRef, role: &str) -> Result<bool, CompanyError> {
+    fn authors(
+        &self,
+        tasks: &impl Tasks,
+        task: &Task,
+        push: &PushRef,
+        role: &str,
+    ) -> Result<bool, CompanyError> {
         let Some(member) = self.member_of(task, &*self.store.as_ref().roster()?) else {
             return Ok(false);
         };
@@ -717,11 +860,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let name = task.names.get(member).map_or("", String::as_str);
         let rows = tasks.plan(&task.id)?.open_rows();
-        let (rows, paths_only) = task.author_rows(&rows, push.repo.as_str(), &push.branch);
+        let (rows, paths_only) =
+            task.author_rows(&rows, push.repo.as_str(), &push.branch);
         // Rows of several first owners leave the push's author open, which the gate refuses until a row names its
         // branch.
         let names: Vec<&str> = task.names.values().map(String::as_str).collect();
-        let firsts: BTreeSet<Option<&str>> = rows.iter().map(|row| row.first_owner(names.iter().copied())).collect();
+        let firsts: BTreeSet<Option<&str>> = rows
+            .iter()
+            .map(|row| row.first_owner(names.iter().copied()))
+            .collect();
         let owns = match paths_only {
             true => firsts.contains(&Some(name)),
             false => rows.iter().any(|row| row.owned_by(name)),

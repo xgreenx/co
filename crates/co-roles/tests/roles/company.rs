@@ -1,18 +1,26 @@
 //! A written company's catalog: `build/roles.toml` and `docs/org.md` in a temporary folder.
 
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::PathBuf,
+};
 
 use co_core::Build;
-use co_fixtures::roles::{ORG, REVIEWER, ROLES};
-use co_roles::roles::{Catalog, CatalogError};
+use co_fixtures::roles::{
+    ORG,
+    REVIEWER,
+    ROLES,
+};
+use co_roles::roles::{
+    Catalog,
+    CatalogError,
+};
 use tempfile::TempDir;
 
 use super::fixture::Outcome;
 
 /// The process contractor's row, a position whose card is a company brief.
-const CONTRACTOR: &str =
-    "| **Process contractor** | `process-contractor`, a company brief | manager | none | nothing |\n";
+const CONTRACTOR: &str = "| **Process contractor** | `process-contractor`, a company brief | manager | none | nothing |\n";
 
 /// A company folder holding a build folder and its `docs/org.md`.
 struct Company {
@@ -64,7 +72,10 @@ impl Company {
         let role = format!(
             "\n[role.process-contractor]\n{entry}\nmodel = \"opus\"\ntools = [\"Read\"]\ndescription = \"Finds delays.\"\n"
         );
-        Ok(fs::write(&roles, format!("{}{role}", fs::read_to_string(&roles)?))?)
+        Ok(fs::write(
+            &roles,
+            format!("{}{role}", fs::read_to_string(&roles)?),
+        )?)
     }
 
     /// Its catalog, or why it does not load.
@@ -89,7 +100,10 @@ fn a_role_with_a_company_brief_carries_its_brief_card_and_title() -> Outcome {
         )
     );
     let reviewer = catalog.role("reviewer")?;
-    assert_eq!((reviewer.brief.as_str(), reviewer.title.as_str()), ("", "Reviewer"));
+    assert_eq!(
+        (reviewer.brief.as_str(), reviewer.title.as_str()),
+        ("", "Reviewer")
+    );
     Ok(())
 }
 
@@ -101,9 +115,15 @@ fn a_role_with_both_a_card_and_a_brief_or_neither_fails() -> Outcome {
     ] {
         let company = Company::open()?;
         company.contract(entry)?;
-        let refused = company.catalog().err().map(|e| e.to_string()).unwrap_or_default();
+        let refused = company
+            .catalog()
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
         assert!(
-            refused.contains("a personality `card` or a company `brief`, not both or neither"),
+            refused.contains(
+                "a personality `card` or a company `brief`, not both or neither"
+            ),
             "{entry:?}: {refused:?}"
         );
     }
@@ -116,8 +136,15 @@ fn a_card_in_two_org_rows_fails() -> Outcome {
     company.org(&format!(
         "{ORG}| **Peer** | `reviewer` | team lead | 8 review | verdicts |\n"
     ))?;
-    let refused = company.catalog().err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(refused.contains("card \"reviewer\" is in 2 rows"), "{refused:?}");
+    let refused = company
+        .catalog()
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(
+        refused.contains("card \"reviewer\" is in 2 rows"),
+        "{refused:?}"
+    );
     Ok(())
 }
 
@@ -125,7 +152,11 @@ fn a_card_in_two_org_rows_fails() -> Outcome {
 fn a_card_in_org_without_a_role_fails() -> Outcome {
     let company = Company::open()?;
     company.roles(false)?;
-    let refused = company.catalog().err().map(|e| e.to_string()).unwrap_or_default();
+    let refused = company
+        .catalog()
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
     assert!(refused.contains("Developer: reviewer"), "{refused:?}");
     Ok(())
 }
@@ -142,7 +173,9 @@ fn a_role_on_an_unknown_model_names_the_models_in_order() -> Outcome {
     let refused = company.catalog().err().map(|e| e.to_string());
     assert_eq!(
         refused.as_deref(),
-        Some(r#"role developer: model "gpt" is not one of ["fable", "haiku", "inherit", "opus", "sonnet"]"#)
+        Some(
+            r#"role developer: model "gpt" is not one of ["fable", "haiku", "inherit", "opus", "sonnet"]"#
+        )
     );
     Ok(())
 }
@@ -159,11 +192,17 @@ fn a_role_with_a_key_nobody_reads_is_refused() -> Outcome {
             text.replacen("model = \"opus\"", &format!("model = \"opus\"\n{line}"), 1),
         )
     };
-    with("effort = \"high\"\nuser_servers = true\nrecords = true\nevery = \"monday 09:30\"")?;
+    with(
+        "effort = \"high\"\nuser_servers = true\nrecords = true\nevery = \"monday 09:30\"",
+    )?;
     company.catalog()?;
     for (line, named) in [("efort = \"high\"", "efort"), ("effort = \"hgih\"", "hgih")] {
         with(line)?;
-        let refused = company.catalog().err().map(|e| e.to_string()).unwrap_or_default();
+        let refused = company
+            .catalog()
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
         assert!(refused.contains(named), "{refused:?}");
     }
     Ok(())
@@ -181,7 +220,10 @@ fn only_a_role_that_reviews_in_org_takes_a_lens() -> Outcome {
     let architect = REVIEWER
         .replace("reviewer", "architect")
         .replace("Reviewer", "Architect");
-    fs::write(&roles, format!("{}\n{architect}", fs::read_to_string(&roles)?))?;
+    fs::write(
+        &roles,
+        format!("{}\n{architect}", fs::read_to_string(&roles)?),
+    )?;
     let catalog = Catalog::load(&Build::at(company.build()))?;
     assert_eq!(catalog.reviewer("architect")?.key, "architect");
     let refused = catalog.reviewer("developer").err().map(|e| e.to_string());

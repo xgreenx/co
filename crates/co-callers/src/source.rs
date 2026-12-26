@@ -1,15 +1,39 @@
 //! The items of a crate's source, as they stand there: what each is, on which lines, and what the names around it mean.
 
 use crate::Place;
-use proc_macro2::{Span, TokenStream, TokenTree};
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::RangeInclusive;
-use std::slice;
-use syn::parse::ParseStream;
-use syn::punctuated::Punctuated;
-use syn::spanned::Spanned;
-use syn::visit::{self, Visit};
-use syn::{Attribute, Ident, ImplItem, Item, Meta, Pat, Path, Token, TraitItem, Type, UseTree};
+use proc_macro2::{
+    Span,
+    TokenStream,
+    TokenTree,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ops::RangeInclusive,
+    slice,
+};
+use syn::{
+    Attribute,
+    Ident,
+    ImplItem,
+    Item,
+    Meta,
+    Pat,
+    Path,
+    Token,
+    TraitItem,
+    Type,
+    UseTree,
+    parse::ParseStream,
+    punctuated::Punctuated,
+    spanned::Spanned,
+    visit::{
+        self,
+        Visit,
+    },
+};
 
 use crate::texts::Texts;
 
@@ -194,12 +218,22 @@ impl Walk<'_> {
 
     /// The symbol of `name`, which ends with what kind of name it is.
     fn symbol(&self, name: &str) -> String {
-        let modules: String = self.module.iter().map(|module| format!("{module}/")).collect();
+        let modules: String = self
+            .module
+            .iter()
+            .map(|module| format!("{module}/"))
+            .collect();
         format!("{}{modules}{name}", self.before)
     }
 
     /// Takes in the item `symbol`.
-    fn define(&mut self, symbol: String, ident: &Ident, whole: &impl Spanned, body: bool) {
+    fn define(
+        &mut self,
+        symbol: String,
+        ident: &Ident,
+        whole: &impl Spanned,
+        body: bool,
+    ) {
         let whole = whole.span();
         self.source.defined.push(Defined {
             symbol,
@@ -214,11 +248,21 @@ impl Walk<'_> {
     }
 
     fn mean(&mut self, name: &Ident, meant: Meant) {
-        self.names().names.entry(name.to_string()).or_default().push(meant);
+        self.names()
+            .names
+            .entry(name.to_string())
+            .or_default()
+            .push(meant);
     }
 
     /// An item that stands in the module by its own name.
-    fn own(&mut self, ident: &Ident, ends: &str, whole: &impl Spanned, body: bool) -> String {
+    fn own(
+        &mut self,
+        ident: &Ident,
+        ends: &str,
+        whole: &impl Spanned,
+        body: bool,
+    ) -> String {
         let symbol = self.symbol(&format!("{ident}{ends}"));
         self.define(symbol.clone(), ident, whole, body);
         self.mean(ident, Meant::Item(symbol.clone()));
@@ -267,7 +311,12 @@ impl Walk<'_> {
                 let symbol = self.own(&whole.ident, "#", whole, false);
                 self.derives(&whole.attrs);
                 for variant in &whole.variants {
-                    self.define(format!("{symbol}{}#", variant.ident), &variant.ident, variant, false);
+                    self.define(
+                        format!("{symbol}{}#", variant.ident),
+                        &variant.ident,
+                        variant,
+                        false,
+                    );
                     self.write(|paths| paths.visit_fields(&variant.fields));
                 }
             }
@@ -304,7 +353,9 @@ impl Walk<'_> {
                         self.items(&file.items);
                     }
                     let types = self.source.defined.iter().skip(known);
-                    let types = types.filter(|one| one.symbol.ends_with('#')).map(|one| one.at.clone());
+                    let types = types
+                        .filter(|one| one.symbol.ends_with('#'))
+                        .map(|one| one.at.clone());
                     let types = types.collect();
                     self.source.made.push(Made {
                         types,
@@ -312,7 +363,8 @@ impl Walk<'_> {
                         module: self.module.clone(),
                         words,
                         at: self.at(called.mac.path.span()),
-                        lines: line(called.span().start().line)..=line(called.span().end().line),
+                        lines: line(called.span().start().line)
+                            ..=line(called.span().end().line),
                     });
                 }
             },
@@ -325,8 +377,12 @@ impl Walk<'_> {
         let mut items = BTreeMap::new();
         for item in &whole.items {
             let (ident, ends, body) = match item {
-                TraitItem::Fn(function) => (&function.sig.ident, "().", function.default.is_some()),
-                TraitItem::Const(constant) => (&constant.ident, ".", constant.default.is_some()),
+                TraitItem::Fn(function) => {
+                    (&function.sig.ident, "().", function.default.is_some())
+                }
+                TraitItem::Const(constant) => {
+                    (&constant.ident, ".", constant.default.is_some())
+                }
                 _ => continue,
             };
             let symbol = format!("{symbol}{ident}{ends}");
@@ -345,7 +401,9 @@ impl Walk<'_> {
     fn whole_impl(&mut self, whole: &syn::ItemImpl) {
         let written = |tokens: &str| {
             let text = tokens.split_whitespace().collect::<String>();
-            let plain = text.chars().all(|letter| letter.is_alphanumeric() || letter == '_');
+            let plain = text
+                .chars()
+                .all(|letter| letter.is_alphanumeric() || letter == '_');
             if plain { text } else { format!("`{text}`") }
         };
         let of = written(&text(&whole.self_ty));
@@ -365,7 +423,9 @@ impl Walk<'_> {
             let symbol = format!("{head}{ident}{ends}");
             self.define(symbol.clone(), ident, item, body);
             match item {
-                ImplItem::Fn(function) => self.write(|paths| paths.visit_block(&function.block)),
+                ImplItem::Fn(function) => {
+                    self.write(|paths| paths.visit_block(&function.block))
+                }
                 ImplItem::Type(kind) => self.write(|paths| paths.visit_type(&kind.ty)),
                 _ => {}
             }
@@ -373,7 +433,9 @@ impl Walk<'_> {
         }
         let of = path_of(&whole.self_ty);
         for written in self.source.written.iter_mut().skip(known) {
-            if let (Some("Self"), Some(of)) = (written.path.first().map(String::as_str), &of) {
+            if let (Some("Self"), Some(of)) =
+                (written.path.first().map(String::as_str), &of)
+            {
                 written.path.splice(..1, of.iter().cloned());
             }
         }
@@ -385,7 +447,9 @@ impl Walk<'_> {
                 let syn::PathArguments::AngleBracketed(over) = &last.arguments else {
                     return Some((last.ident.to_string(), Vec::new()));
                 };
-                let own = |name: &String| whole.generics.type_params().any(|own| own.ident == *name);
+                let own = |name: &String| {
+                    whole.generics.type_params().any(|own| own.ident == *name)
+                };
                 let over = over.args.iter().filter_map(|over| match over {
                     syn::GenericArgument::Type(of) => {
                         let name = path_of(of).and_then(|mut path| path.pop());
@@ -402,12 +466,16 @@ impl Walk<'_> {
     /// Notes clap's traits among those that `attrs` derive.
     fn derives(&mut self, attrs: &[Attribute]) {
         for attr in attrs.iter().filter(|attr| attr.path().is_ident("derive")) {
-            let derived = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated);
+            let derived =
+                attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated);
             for path in derived.into_iter().flatten() {
                 self.source.written.push(Written {
                     module: self.module.clone(),
                     at: self.at(path.span()),
-                    path: ["derive".to_owned()].into_iter().chain(parts(&path)).collect(),
+                    path: ["derive".to_owned()]
+                        .into_iter()
+                        .chain(parts(&path))
+                        .collect(),
                     called: false,
                 });
             }
@@ -521,7 +589,10 @@ fn line(line: usize) -> u32 {
 
 /// The names in `path`.
 fn parts(path: &Path) -> Vec<String> {
-    path.segments.iter().map(|part| part.ident.to_string()).collect()
+    path.segments
+        .iter()
+        .map(|part| part.ident.to_string())
+        .collect()
 }
 
 /// The path of a type, behind its borrows; none for one that is no path.
@@ -615,7 +686,11 @@ impl<'a> Visit<'a> for Patterns<'_> {
                 }
             }
             // A bare name is a new one, or a constant.
-            Pat::Ident(name) if name.subpat.is_none() && name.by_ref.is_none() && name.mutability.is_none() => {
+            Pat::Ident(name)
+                if name.subpat.is_none()
+                    && name.by_ref.is_none()
+                    && name.mutability.is_none() =>
+            {
                 self.0.take(&Path::from(name.ident.clone()));
             }
             _ => {}
@@ -636,7 +711,9 @@ impl<'a> Visit<'a> for Patterns<'_> {
             if let Ok(pattern) = pattern {
                 Patterns(self.0).visit_pat(&pattern);
             }
-        } else if let Ok(held) = called.parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated) {
+        } else if let Ok(held) =
+            called.parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated)
+        {
             for held in &held {
                 Patterns(self.0).visit_expr(held);
             }

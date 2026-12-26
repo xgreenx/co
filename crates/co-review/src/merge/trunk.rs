@@ -1,15 +1,30 @@
 //! Whether the main branch a request goes into is red, which stops its merge where a `[[main]]` row of `runs.toml` says
 //! so: a merge on top starts the branch's checks anew, and a mend below it never shows that it passed.
 
-use co_core::{Message, PullRequestRef, Refusal, RoleKey};
-use co_github::{GitHub, MainRow};
-use co_store::store::Store;
-use co_store::task::Tasks as _;
+use co_core::{
+    Message,
+    PullRequestRef,
+    Refusal,
+    RoleKey,
+};
+use co_github::{
+    GitHub,
+    MainRow,
+};
+use co_store::{
+    store::Store,
+    task::Tasks as _,
+};
 
-use crate::ahead::Ahead;
-use crate::by_itself::Leaves;
-use crate::company::{Company, CompanyError};
-use crate::merge::MergeRequest;
+use crate::{
+    ahead::Ahead,
+    by_itself::Leaves,
+    company::{
+        Company,
+        CompanyError,
+    },
+    merge::MergeRequest,
+};
 
 /// The main branches whose checks are watched, and what the merge asked for mends on a red one.
 #[derive(Clone, Copy, Debug, Default)]
@@ -24,24 +39,43 @@ impl Trunk<'_> {
     /// Refuses `request` while the newest run that says how its main branch stands is red, but for a mend. What there is
     /// to tell beside the merge otherwise: the red run it mends, that nothing there needs a mend, or that GitHub doesn't
     /// say how the branch stands.
-    pub(crate) fn lets(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Option<String>, Refusal> {
+    pub(crate) fn lets(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+    ) -> Result<Option<String>, Refusal> {
         let pr = &request.pr;
-        let stopping = self.mains.iter().filter(|row| row.stops_merges && row.repo == pr.repo);
+        let stopping = self
+            .mains
+            .iter()
+            .filter(|row| row.stops_merges && row.repo == pr.repo);
         let rows: Vec<MainRow> = stopping.cloned().collect();
         if rows.is_empty() {
             return Ok(None);
         }
-        let stands = match Leaves::red(github, &Ahead::default(), (&pr.repo, &rows), |_| false) {
-            Ok(found) => match found.iter().find(|found| matches!(found, Leaves::Red { .. })) {
-                Some(red) => return self.mended(pr, red).map(Some),
-                None => found.first().map(Leaves::to_string),
-            },
-            Err(why) => Some(format!("whether {}'s main branch is red is not known: {why}", pr.repo)),
-        };
+        let stands =
+            match Leaves::red(github, &Ahead::default(), (&pr.repo, &rows), |_| false) {
+                Ok(found) => match found
+                    .iter()
+                    .find(|found| matches!(found, Leaves::Red { .. }))
+                {
+                    Some(red) => return self.mended(pr, red).map(Some),
+                    None => found.first().map(Leaves::to_string),
+                },
+                Err(why) => Some(format!(
+                    "whether {}'s main branch is red is not known: {why}",
+                    pr.repo
+                )),
+            };
         let Some(what) = self.mends else {
             return Ok(stands);
         };
-        let stands = stands.unwrap_or_else(|| format!("the newest run that tells on {}'s main branch passed", pr.repo));
+        let stands = stands.unwrap_or_else(|| {
+            format!(
+                "the newest run that tells on {}'s main branch passed",
+                pr.repo
+            )
+        });
         Ok(Some(format!("{stands}; {pr} was merged to mend: {what}")))
     }
 
@@ -62,7 +96,10 @@ impl Company<'_, Store> {
     pub(crate) fn noted(&mut self, request: &MergeRequest, told: String) -> String {
         match self.notes(request, &told) {
             Ok(()) => told,
-            Err(why) => format!("{told}\nIts thread can't be written: {}", Refusal::from(why).reason()),
+            Err(why) => format!(
+                "{told}\nIts thread can't be written: {}",
+                Refusal::from(why).reason()
+            ),
         }
     }
 

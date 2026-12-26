@@ -2,18 +2,40 @@
 
 use std::fmt;
 
-use co_core::company::OWNER;
-use co_core::{MANAGER, Refusal, ReminderId};
-use co_ledger::Reminders;
-use co_ledger::gripes::Mend;
-use co_ledger::reminders::{Found, Line, Look, Reminder};
+use co_core::{
+    MANAGER,
+    Refusal,
+    ReminderId,
+    company::OWNER,
+};
+use co_ledger::{
+    Reminders,
+    gripes::Mend,
+    reminders::{
+        Found,
+        Line,
+        Look,
+        Reminder,
+    },
+};
 use co_messages::envelope::Kind;
-use co_store::called::called;
-use co_store::order::Subtask;
-use co_store::roster::{Directory, Roster};
-use co_store::task::Tasks as _;
+use co_store::{
+    called::called,
+    order::Subtask,
+    roster::{
+        Directory,
+        Roster,
+    },
+    task::Tasks as _,
+};
 
-use super::{Pen, RemindAdd, RemindCommand, RemindDone, RemindMove};
+use super::{
+    Pen,
+    RemindAdd,
+    RemindCommand,
+    RemindDone,
+    RemindMove,
+};
 
 /// What `co remind` recorded. It reads as the line it prints.
 pub struct Reminded {
@@ -62,7 +84,10 @@ impl Caller {
         let Some(member) = directory.member(office.session) else {
             return Ok(None);
         };
-        let role = directory.roles.iter().find(|(_, held)| held.contains(member));
+        let role = directory
+            .roles
+            .iter()
+            .find(|(_, held)| held.contains(member));
         Ok(role.map(|(role, _)| Caller {
             name: directory.label(member).to_owned(),
             role: role.clone(),
@@ -86,12 +111,18 @@ impl RemindCommand {
             let roster = Roster::of(write)?;
             let caller = Caller::of(office)?;
             let member = caller.as_ref();
-            let Change { line, kind, reminded } = match self {
+            let Change {
+                line,
+                kind,
+                reminded,
+            } = match self {
                 RemindCommand::Add(add) => {
                     if let Some(row) = &add.row
                         && Mend::of(write, row)? == Mend::Dropped
                     {
-                        return Err(Refusal::new(format!("{row} is no row of its task's plan")));
+                        return Err(Refusal::new(format!(
+                            "{row} is no row of its task's plan"
+                        )));
                     }
                     add.change(office, &open, member)?
                 }
@@ -120,12 +151,24 @@ impl RemindCommand {
 /// Whose a reminder is.
 trait Ends {
     /// The open reminder `id`, where `member`, who asks, may move and end it.
-    fn may_end(&self, id: ReminderId, office: &Pen<'_>, member: Option<&Caller>) -> Result<&Reminder, Refusal>;
+    fn may_end(
+        &self,
+        id: ReminderId,
+        office: &Pen<'_>,
+        member: Option<&Caller>,
+    ) -> Result<&Reminder, Refusal>;
 }
 
 impl Ends for Reminders {
-    fn may_end(&self, id: ReminderId, office: &Pen<'_>, member: Option<&Caller>) -> Result<&Reminder, Refusal> {
-        let own = |look: &Look| member.is_some_and(|me| me.name == look.by || me.role == look.role);
+    fn may_end(
+        &self,
+        id: ReminderId,
+        office: &Pen<'_>,
+        member: Option<&Caller>,
+    ) -> Result<&Reminder, Refusal> {
+        let own = |look: &Look| {
+            member.is_some_and(|me| me.name == look.by || me.role == look.role)
+        };
         let of_the_owner = format!("reminders for {OWNER} belong");
         match self.open(id) {
             Ok(reminder) => match &reminder.look {
@@ -146,8 +189,18 @@ impl Ends for Reminders {
 }
 
 impl RemindAdd {
-    fn change(self, office: &Pen<'_>, open: &Reminders, member: Option<&Caller>) -> Result<Change, Refusal> {
-        let RemindAdd { due, text, link, row } = self;
+    fn change(
+        self,
+        office: &Pen<'_>,
+        open: &Reminders,
+        member: Option<&Caller>,
+    ) -> Result<Change, Refusal> {
+        let RemindAdd {
+            due,
+            text,
+            link,
+            row,
+        } = self;
         let (reminder, line) = match row {
             Some(row) => {
                 let Some(member) = member else {
@@ -168,7 +221,11 @@ impl RemindAdd {
             }
         };
         let Reminder {
-            id, due, text, look, ..
+            id,
+            due,
+            text,
+            look,
+            ..
         } = &reminder;
         let at = look
             .as_ref()
@@ -188,7 +245,9 @@ impl RemindAdd {
 impl RemindMove {
     fn change(self, office: &Pen<'_>, open: &Reminders) -> Result<Change, Refusal> {
         let (reminder, line) = open.postpone(self.id, self.due, office.now)?;
-        let Reminder { id, due, postponed, .. } = reminder;
+        let Reminder {
+            id, due, postponed, ..
+        } = reminder;
         Ok(Change {
             line,
             kind: "reminder moved",
@@ -201,7 +260,12 @@ impl RemindMove {
 }
 
 impl RemindDone {
-    fn change(self, office: &Pen<'_>, open: &Reminders, lead: String) -> Result<Change, Refusal> {
+    fn change(
+        self,
+        office: &Pen<'_>,
+        open: &Reminders,
+        lead: String,
+    ) -> Result<Change, Refusal> {
         let found = match (self.seen, self.fails) {
             (Some(seen), _) => Some(Found::Works(seen)),
             (None, fails) => fails.map(Found::Fails),

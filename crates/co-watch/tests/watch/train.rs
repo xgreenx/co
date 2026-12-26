@@ -1,15 +1,39 @@
 //! The duty that keeps the versions of `co` coming.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::{fs, io, mem};
+use std::{
+    fs,
+    io,
+    mem,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Refusal, Repo, Whole as _};
-use co_watch::duty::{Duty as _, Tell};
-use co_watch::event::GitHubEvent;
-use co_watch::hook::Kind;
-use co_watch::prs::Hears as _;
-use co_watch::train::{Drives, End, LastCall, Opened, Train, TrainNews, TrainTold};
+use co_core::{
+    Refusal,
+    Repo,
+    Whole as _,
+};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Tell,
+    },
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears as _,
+    train::{
+        Drives,
+        End,
+        LastCall,
+        Opened,
+        Train,
+        TrainNews,
+        TrainTold,
+    },
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -51,7 +75,8 @@ impl Line {
     fn open() -> Line {
         let folder = TempDir::new().expect("a folder");
         let file = folder.path().join("next.json");
-        let (news, bell) = TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
+        let (news, bell) =
+            TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
         let did = Did::default();
         Line {
             train: Train::of(did.clone(), file.clone(), bell).expect("the duty"),
@@ -66,7 +91,10 @@ impl Line {
 
     /// What a pass does and tells.
     fn pass(&mut self) -> (Vec<String>, Vec<Tell>) {
-        let tells = self.train.pass(&mut self.told, Timestamp::UNIX_EPOCH).expect("a pass");
+        let tells = self
+            .train
+            .pass(&mut self.told, Timestamp::UNIX_EPOCH)
+            .expect("a pass");
         (mem::take(&mut *self.did.0.lock().whole()), tells)
     }
 
@@ -86,7 +114,11 @@ fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
 
     assert_eq!(line.pass().0, ["start"]);
     assert_eq!(line.after(End::Live).0, ["start"]);
-    for end in [End::Newest, End::Waits, End::Stopped("the trial failed".to_owned())] {
+    for end in [
+        End::Newest,
+        End::Waits,
+        End::Stopped("the trial failed".to_owned()),
+    ] {
         assert_eq!(line.after(end.clone()).0, [""; 0], "{end:?}");
     }
     // What rang, or the hour.
@@ -126,7 +158,10 @@ fn a_lead_hears_of_a_missed_step_once_the_next_call_misses_one_too() {
     let twice = line.after(missed("no route")).1;
     let again = line.after(missed("no route")).1;
 
-    assert_eq!((once.len(), anew.len(), twice.len(), again.len()), (0, 0, 1, 0));
+    assert_eq!(
+        (once.len(), anew.len(), twice.len(), again.len()),
+        (0, 0, 1, 0)
+    );
     assert!(twice[0].text.contains("no route"), "{twice:?}");
 }
 
@@ -166,7 +201,11 @@ fn a_request_that_was_opened_is_offered_once() {
 #[test]
 fn the_end_of_a_release_and_a_push_to_the_company_s_main_ring() {
     let line = Line::open();
-    let mut bell = line.train.news().expect("a bell").expect("the first call takes it");
+    let mut bell = line
+        .train
+        .news()
+        .expect("a bell")
+        .expect("the first call takes it");
     let ended = |repo, workflow: &str| GitHubEvent {
         going: false,
         workflow: Some(workflow.to_owned()),

@@ -1,20 +1,46 @@
 //! Short sessions of AWS accounts, cut to what `aws.toml` allows. The daemon signs in and hands each to a member's `aws`;
 //! the session it signs in with, and the key behind that, stay with it.
 
-use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsString;
-use std::fmt;
-use std::str::FromStr;
-use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    ffi::OsString,
+    fmt,
+    str::FromStr,
+    sync::{
+        Mutex,
+        MutexGuard,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::Route;
-use co_core::{Build, Clock, Command, CommandRunner, ConfigError, Env, Refuses, RunError, Whole as _};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Build,
+    Clock,
+    Command,
+    CommandRunner,
+    ConfigError,
+    Env,
+    Refuses,
+    RunError,
+    Whole as _,
+    daemon::Route,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::ghapp::CurlQuoted;
-use crate::ghapp::handed::Secret;
+use crate::ghapp::{
+    CurlQuoted,
+    handed::Secret,
+};
 
 /// The file's name in the build folder.
 pub const FILE: &str = "aws.toml";
@@ -117,7 +143,9 @@ impl FromStr for Role {
             ["arn", PARTITION, "iam", "", account, role]
                 if account.len() == 12
                     && account.bytes().all(|digit| digit.is_ascii_digit())
-                    && role.strip_prefix("role/").is_some_and(|name| !name.is_empty()) =>
+                    && role
+                        .strip_prefix("role/")
+                        .is_some_and(|name| !name.is_empty()) =>
             {
                 Ok(Role(text.to_owned()))
             }
@@ -360,22 +388,35 @@ impl<R: CommandRunner, C: Clock> Sessions<R, C> {
     }
 
     /// The session of `profile` that `member` got before and that still serves.
-    pub fn handed(&self, accounts: &AwsAccounts, member: &str, profile: &str) -> Option<Session> {
+    pub fn handed(
+        &self,
+        accounts: &AwsAccounts,
+        member: &str,
+        profile: &str,
+    ) -> Option<Session> {
         let key = (member.to_owned(), accounts.profile(profile).ok()?.clone());
         self.kept().handed.get(&key).cloned()
     }
 
     /// The session of `profile` for `member`, whose name AWS's own log then holds.
-    pub fn session(&self, accounts: &AwsAccounts, member: &str, profile: &str) -> Result<Session, AwsError> {
+    pub fn session(
+        &self,
+        accounts: &AwsAccounts,
+        member: &str,
+        profile: &str,
+    ) -> Result<Session, AwsError> {
         if let Some(session) = self.handed(accounts, member, profile) {
             return Ok(session);
         }
         let profile = accounts.profile(profile)?;
         let program = accounts.signs_in(profile)?;
-        let assumed = |own: &Session| self.assumed(own, &accounts.region, member, profile);
+        let assumed =
+            |own: &Session| self.assumed(own, &accounts.region, member, profile);
         let own = self.kept().own.get(program).cloned();
         let session = match own.map(|own| assumed(&own)) {
-            Some(Err(error)) if error.refuses_asker() => assumed(&self.sign_in(program)?)?,
+            Some(Err(error)) if error.refuses_asker() => {
+                assumed(&self.sign_in(program)?)?
+            }
             Some(answer) => answer?,
             None => assumed(&self.sign_in(program)?)?,
         };
@@ -395,15 +436,24 @@ impl<R: CommandRunner, C: Clock> Sessions<R, C> {
 
     /// The session that `program` prints now, read from a pipe, which takes the place of the one before.
     fn sign_in(&self, program: &SignIn) -> Result<Session, AwsError> {
-        let done = self.runner.run(&Command::new(program.argv()?, SIGN_IN))?.checked()?;
-        let session: Session =
-            serde_json::from_slice(&done.stdout).map_err(|_| AwsError::NoSession(done.program.clone()))?;
+        let done = self
+            .runner
+            .run(&Command::new(program.argv()?, SIGN_IN))?
+            .checked()?;
+        let session: Session = serde_json::from_slice(&done.stdout)
+            .map_err(|_| AwsError::NoSession(done.program.clone()))?;
         self.kept().own.insert(program.clone(), session.clone());
         Ok(session)
     }
 
     /// A session of `profile`'s role, asked for with `own`.
-    fn assumed(&self, own: &Session, region: &str, member: &str, profile: &Profile) -> Result<Session, AwsError> {
+    fn assumed(
+        &self,
+        own: &Session,
+        region: &str,
+        member: &str,
+        profile: &Profile,
+    ) -> Result<Session, AwsError> {
         let asked = AssumeRole {
             own,
             region,
@@ -460,22 +510,32 @@ impl AssumeRole<'_> {
         } = self.own;
         let region = self.region;
         let mut lines = vec![
-            format!("url = {}", CurlQuoted(&format!("https://sts.{region}.amazonaws.com/"))),
+            format!(
+                "url = {}",
+                CurlQuoted(&format!("https://sts.{region}.amazonaws.com/"))
+            ),
             "silent".to_owned(),
             "show-error".to_owned(),
             "fail-with-body".to_owned(),
             format!("max-time = {}", TIMEOUT.as_secs()),
-            format!("aws-sigv4 = {}", CurlQuoted(&format!("aws:amz:{region}:sts"))),
+            format!(
+                "aws-sigv4 = {}",
+                CurlQuoted(&format!("aws:amz:{region}:sts"))
+            ),
             format!("user = {}", CurlQuoted(&format!("{access_key_id}:{key}"))),
-            format!("header = {}", CurlQuoted(&format!("X-Amz-Security-Token: {token}"))),
+            format!(
+                "header = {}",
+                CurlQuoted(&format!("X-Amz-Security-Token: {token}"))
+            ),
             format!("header = {}", CurlQuoted("Accept: application/json")),
         ];
         let fields = self.fields();
-        lines.extend(
-            fields
-                .iter()
-                .map(|(name, value)| format!("data-urlencode = {}", CurlQuoted(&format!("{name}={value}")))),
-        );
+        lines.extend(fields.iter().map(|(name, value)| {
+            format!(
+                "data-urlencode = {}",
+                CurlQuoted(&format!("{name}={value}"))
+            )
+        }));
         lines
     }
 
@@ -496,7 +556,11 @@ impl AssumeRole<'_> {
             ("DurationSeconds".to_owned(), LASTS.as_secs().to_string()),
         ];
         let numbered = (1..).zip(policies);
-        fields.extend(numbered.map(|(n, policy)| (format!("PolicyArns.member.{n}.arn"), policy.clone())));
+        fields.extend(
+            numbered.map(|(n, policy)| {
+                (format!("PolicyArns.member.{n}.arn"), policy.clone())
+            }),
+        );
         if !closed_buckets.is_empty() || !closed_actions.is_empty() {
             let policy = Policy::closing(closed_buckets, closed_actions);
             fields.push(("Policy".to_owned(), policy.to_string()));
@@ -525,7 +589,9 @@ struct Statement {
 impl Policy {
     /// No object of `buckets` is read, and none of `actions` is done anywhere.
     fn closing(buckets: &[String], actions: &[String]) -> Policy {
-        let objects = buckets.iter().map(|bucket| format!("arn:{PARTITION}:s3:::{bucket}/*"));
+        let objects = buckets
+            .iter()
+            .map(|bucket| format!("arn:{PARTITION}:s3:::{bucket}/*"));
         let closed = [
             (vec!["s3:GetObject*".to_owned()], objects.collect()),
             (actions.to_owned(), vec!["*".to_owned()]),
@@ -536,7 +602,8 @@ impl Policy {
             resource,
         });
         // AWS refuses a statement without an action or a place.
-        let whole = |closed: &Statement| !closed.action.is_empty() && !closed.resource.is_empty();
+        let whole =
+            |closed: &Statement| !closed.action.is_empty() && !closed.resource.is_empty();
         Policy {
             version: POLICY_VERSION,
             statement: statements.into_iter().filter(whole).collect(),

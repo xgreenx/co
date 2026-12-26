@@ -1,13 +1,20 @@
 //! A calendar day as the ledger writes one.
 
 use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::str::FromStr;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    fmt,
+    str::FromStr,
+};
 use thiserror::Error;
 
 /// A calendar day as the ledger writes one, `2026-11-05`; only that form reads, so a day writes back as it was read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct Day(Date);
 

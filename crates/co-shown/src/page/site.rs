@@ -2,10 +2,21 @@
 
 use std::ops::Deref;
 
-use co_core::{Build, CommandRunner, ConfigError, EachWay, Refusal, checked_text};
+use co_core::{
+    Build,
+    CommandRunner,
+    ConfigError,
+    EachWay,
+    Refusal,
+    checked_text,
+};
 use serde::Deserialize;
 
-use crate::page::{FILE, PageFile, SignIn};
+use crate::page::{
+    FILE,
+    PageFile,
+    SignIn,
+};
 
 /// Where the owner's page stands, and the headers by which its proxy says who asks for what address.
 ///
@@ -35,7 +46,10 @@ impl Site {
 
     /// [`Site::of`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
     /// for the owner.
-    pub fn on_main(build: &Build, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
+    pub fn on_main(
+        build: &Build,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Site>, Refusal> {
         Ok(build.read_on_main::<PageFile>(FILE, runner)?.site)
     }
 
@@ -43,7 +57,10 @@ impl Site {
     pub fn hosts(&self) -> EachWay<SiteName> {
         EachWay {
             inside: self.host.clone(),
-            internet: self.sign_in.as_ref().and_then(|sign_in| sign_in.internet.clone()),
+            internet: self
+                .sign_in
+                .as_ref()
+                .and_then(|sign_in| sign_in.internet.clone()),
         }
     }
 }
@@ -89,7 +106,9 @@ pub enum SiteError {
     #[error("{0:?} is no header's name")]
     Header(String),
     /// It is no address of a provider.
-    #[error("{0:?} is no address: write https://, the host and the path, without a login, a query or a fragment")]
+    #[error(
+        "{0:?} is no address: write https://, the host and the path, without a login, a query or a fragment"
+    )]
     Address(String),
     /// The numbers of proofs let everybody in, or nobody.
     #[error(
@@ -108,7 +127,10 @@ pub enum SiteError {
 
 checked_text!(
     SiteName,
-    |text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'/'),
+    |text| !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'/'),
     SiteError,
     SiteError::Name
 );
@@ -116,7 +138,8 @@ checked_text!(
 checked_text!(
     HeaderName,
     |text| {
-        let token = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);
+        let token =
+            |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);
         !text.is_empty() && text.bytes().all(token)
     },
     SiteError,

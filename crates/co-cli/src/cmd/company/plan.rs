@@ -1,23 +1,46 @@
 //! `co plan`: a hand file of a task written whole, one row of its plan, or the steps of one.
 
-use std::convert::Infallible;
-use std::fs;
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::str::FromStr;
+use std::{
+    convert::Infallible,
+    fs,
+    path::PathBuf,
+    process::ExitCode,
+    str::FromStr,
+};
 
 use clap::Args;
-use co_core::{Refusal, TaskId};
+use co_core::{
+    Refusal,
+    TaskId,
+};
 use co_messages::queue::QueueCheck;
-use co_review::new_features::NewFeatures;
-use co_review::plan::{HandFile, Rewrite};
-use co_review::split::SplitAnswer;
+use co_review::{
+    new_features::NewFeatures,
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+    split::SplitAnswer,
+};
 use co_store::steps::RowLists;
 
-use crate::about::About;
-use crate::cmd::msg::{BodyFile, Print};
-use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::{
+        msg::{
+            BodyFile,
+            Print,
+        },
+        plan_row::{
+            PlanPart,
+            PlanRowArgs,
+            PlanStepsArgs,
+        },
+    },
+};
 
 /// Write a task's plan.md, discovery.md, threat-model.md or spec.md whole (its manager or team lead), or its intake.md, the
 /// owner's words (its manager). `co plan row` writes one row of plan.md without the rest, and `co plan steps` the steps
@@ -64,14 +87,19 @@ impl Command for PlanArgs {
 
     fn about(&self) -> Option<About> {
         match &self.part {
-            Some(PlanPart::Row(PlanRowArgs { row, .. }) | PlanPart::Steps(PlanStepsArgs { row, .. })) => {
-                Some(About::default().rows([&row.row]).within(&row.task))
-            }
+            Some(
+                PlanPart::Row(PlanRowArgs { row, .. })
+                | PlanPart::Steps(PlanStepsArgs { row, .. }),
+            ) => Some(About::default().rows([&row.row]).within(&row.task)),
             None => None,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let PlanArgs {
             id,
             file,
@@ -103,7 +131,9 @@ impl Command for PlanArgs {
             return Err(Refusal::new("name the task and the file"));
         };
         let split = split_file.map(|file| file.read()).transpose()?;
-        let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+        let split = split
+            .as_deref()
+            .map_or(SplitAnswer::Missing, SplitAnswer::Given);
         let RowLists(steps) = steps_file
             .as_ref()
             .map(BodyFile::parsed)
@@ -156,8 +186,9 @@ impl BaseFile {
             BodyFile::Stdin => Err(Refusal::new(
                 "--base-file names a file, not standard input: save a copy of `.tasks/<task>/<file>` to one first.",
             )),
-            BodyFile::Path(path) => fs::read_to_string(path)
-                .map_err(|e| Refusal::new(format!("cannot read --base-file {}: {e}.", path.display()))),
+            BodyFile::Path(path) => fs::read_to_string(path).map_err(|e| {
+                Refusal::new(format!("cannot read --base-file {}: {e}.", path.display()))
+            }),
         }
     }
 }

@@ -2,17 +2,30 @@
 
 use std::fs;
 
-use co_core::{Build, Config};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL, pull};
-use co_ledger::{Consent, ConsentError};
+use co_core::{
+    Build,
+    Config,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        HEAD,
+        URL,
+        pull,
+    },
+};
+use co_ledger::{
+    Consent,
+    ConsentError,
+};
 
 /// The pull request of the shop.
 const SHOP: &str = "https://github.com/ada/shop/pull/4";
 /// The file whose list `accepted` needs a yes for each new entry.
 const LICENCES: &str = "licences.toml";
 /// That file where the pull request merges into.
-const AGREED: &str = "accepted = [\n    \"ISC\",\n    \"MIT\",\n]\n\n[mit]\ncrates = [\"till 0.1.0\"]\n";
+const AGREED: &str =
+    "accepted = [\n    \"ISC\",\n    \"MIT\",\n]\n\n[mit]\ncrates = [\"till 0.1.0\"]\n";
 
 /// What the author of `url` is told, where the shop's file is `text` at the head of its pull request.
 fn told(url: &str, text: &str) -> Result<Vec<String>, ConsentError> {
@@ -71,10 +84,16 @@ fn a_topic_the_routing_has_no_owner_for_is_refused() {
     let routing = Config::load(&shipped).expect("the build's tables").routing;
     Consent::check(&shipped, &routing).expect("the shipped table");
     let build = tempfile::tempdir().expect("a build folder");
-    let table = fs::read_to_string(shipped.path().join("consents.toml")).expect("the shipped table");
-    fs::write(build.path().join("consents.toml"), table.replace("product", "weather")).expect("the table");
+    let table = fs::read_to_string(shipped.path().join("consents.toml"))
+        .expect("the shipped table");
+    fs::write(
+        build.path().join("consents.toml"),
+        table.replace("product", "weather"),
+    )
+    .expect("the table");
 
-    let refused = Consent::check(&Build::at(build.path()), &routing).expect_err("no such topic");
+    let refused =
+        Consent::check(&Build::at(build.path()), &routing).expect_err("no such topic");
 
     assert!(refused.to_string().contains("weather"), "{refused}");
 }

@@ -1,21 +1,60 @@
 //! Who does the company's acts on GitHub, for the page's buttons and for a member's command alike: both hold the same
 //! lock on a page while they start one.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::{env, fs};
+use std::{
+    env,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+};
 
-use co_command::ghapp::{AppConfig, AppError, Mint, Scope};
-use co_command::git::GitValue;
-use co_core::{Acts, ActsError, Build, Doer, Home, PullRequestRef, Repo, Sha, SystemClock};
+use co_command::{
+    ghapp::{
+        AppConfig,
+        AppError,
+        Mint,
+        Scope,
+    },
+    git::GitValue,
+};
+use co_core::{
+    Acts,
+    ActsError,
+    Build,
+    Doer,
+    Home,
+    PullRequestRef,
+    Repo,
+    Sha,
+    SystemClock,
+};
 use co_github::{
-    Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, FetchLogin, Gh, HeldBack, Mirrors, Programs, Seen,
-    Source, TakenBack,
+    Act,
+    ActError,
+    Acting,
+    AppSignIn,
+    AskAgain,
+    Before,
+    Doers,
+    FetchLogin,
+    Gh,
+    HeldBack,
+    Mirrors,
+    Programs,
+    Seen,
+    Source,
+    TakenBack,
 };
 use co_store::settings::Settings;
 use co_sys::FileLock;
 
-use crate::cmd::daemon::copies::{CopyUse, StateCopies};
+use crate::cmd::daemon::copies::{
+    CopyUse,
+    StateCopies,
+};
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
@@ -122,7 +161,10 @@ impl Acting for CompanyDoers {
         let Act::Merge { pr, head, base, .. } = act else {
             return Err(ActError::NoStart);
         };
-        match self.copies.takes_back(&self.github, (pr, head), base, *back)? {
+        match self
+            .copies
+            .takes_back(&self.github, (pr, head), base, *back)?
+        {
             None => Ok(()),
             Some(why) => Err(ActError::Stands(why)),
         }

@@ -1,11 +1,23 @@
 //! For whom a decision holds, what ends it and what it replaces, in the words the flags of `co decision` take.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
 use clap::Args;
-use co_core::{DecisionId, Refusal, TaskId};
-use co_ledger::decisions::{Ends, EndsError, Level, Reach, RowName};
+use co_core::{
+    DecisionId,
+    Refusal,
+    TaskId,
+};
+use co_ledger::decisions::{
+    Ends,
+    EndsError,
+    Level,
+    Reach,
+    RowName,
+};
 use thiserror::Error;
 
 /// For whom a decision holds, how long, and for which rows.
@@ -74,25 +86,31 @@ impl ReachFlags {
         };
         let of_task = |task: TaskId| match &self.rows {
             None => None,
-            Some(ForRows::All) => Some(Level::Task { task, rows: Vec::new() }),
+            Some(ForRows::All) => Some(Level::Task {
+                task,
+                rows: Vec::new(),
+            }),
             Some(ForRows::Named(rows)) => Some(Level::Task {
                 task,
                 rows: rows.clone(),
             }),
         };
         let level = match whom {
-            Whom::TheTask => of_task(
-                task.cloned()
-                    .ok_or_else(|| Refusal::new("--for task needs the task: --task T-…, or --for T-…"))?,
-            ),
+            Whom::TheTask => of_task(task.cloned().ok_or_else(|| {
+                Refusal::new("--for task needs the task: --task T-…, or --for T-…")
+            })?),
             Whom::Task(task) => of_task(task.clone()),
             Whom::Wider(_) if self.rows.is_some() => {
-                return Err(Refusal::new(format!("--rows is for a task alone; {whom} has none")));
+                return Err(Refusal::new(format!(
+                    "--rows is for a task alone; {whom} has none"
+                )));
             }
             Whom::Wider(level) => Some(level.clone()),
         };
         match level.zip(self.ends.clone()) {
-            Some((level, Until(ends))) => Reach::of(level, ends).map(Some).map_err(Refusal::from),
+            Some((level, Until(ends))) => {
+                Reach::of(level, ends).map(Some).map_err(Refusal::from)
+            }
             None => Ok(None),
         }
     }
@@ -107,7 +125,12 @@ impl FromStr for Whom {
         }
         let task = text.parse().map(Whom::Task);
         task.or_else(|_| text.parse().map(Whom::Wider))
-            .map_err(|_| FlagError(text.to_owned(), "task, T-…, owner/repository, project:<name>, company"))
+            .map_err(|_| {
+                FlagError(
+                    text.to_owned(),
+                    "task, T-…, owner/repository, project:<name>, company",
+                )
+            })
     }
 }
 
@@ -134,7 +157,12 @@ impl FromStr for ForRows {
             .map(|name| name.trim().parse())
             .collect::<Result<Vec<RowName>, _>>()
             .map(ForRows::Named)
-            .map_err(|_| FlagError(text.to_owned(), "all, or the rows' names with commas: N1,N2"))
+            .map_err(|_| {
+                FlagError(
+                    text.to_owned(),
+                    "all, or the rows' names with commas: N1,N2",
+                )
+            })
     }
 }
 

@@ -2,8 +2,20 @@
 
 use std::path::Path;
 
-use co_callers::{Beside, Found, Place, TooManyNames, Use, Used, Uses};
-use co_core::{Globs, Sha, System};
+use co_callers::{
+    Beside,
+    Found,
+    Place,
+    TooManyNames,
+    Use,
+    Used,
+    Uses,
+};
+use co_core::{
+    Globs,
+    Sha,
+    System,
+};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
@@ -131,7 +143,10 @@ impl Shop {
         let base = commit(shop.own.path());
         let shop = Shop { base, ..shop };
         write(shop.own.path(), "crates/shop/src/more.rs", new);
-        shop.found(&commit(shop.own.path())).iter().map(Shop::line).collect()
+        shop.found(&commit(shop.own.path()))
+            .iter()
+            .map(Shop::line)
+            .collect()
     }
 
     /// `used` in one line: whether it is gone, and where it is used.
@@ -141,7 +156,11 @@ impl Shop {
             None => one.at.to_string(),
         });
         let is = if used.gone { "gone" } else { "altered" };
-        format!("{} {is}: {}", used.name, uses.collect::<Vec<_>>().join(", "))
+        format!(
+            "{} {is}: {}",
+            used.name,
+            uses.collect::<Vec<_>>().join(", ")
+        )
     }
 
     /// The same, a line each.
@@ -174,8 +193,14 @@ fn a_name_taken_away_tells_who_uses_it_in_both_repositories() {
     assert_eq!(Shop::line(&used[0]), both("--parcel-size gone", 1));
     assert_eq!(used.len(), 1);
     assert_eq!(used[0].at.to_string(), format!("{ARGS}:30"));
-    assert_eq!(used[0].uses[0].text, "shop order send --parcel-size 3 --now noon \\");
-    assert_eq!(shop.told(&[("top_row", "first_row")]), [both_set("top-row gone", 5, 1)]);
+    assert_eq!(
+        used[0].uses[0].text,
+        "shop order send --parcel-size 3 --now noon \\"
+    );
+    assert_eq!(
+        shop.told(&[("top_row", "first_row")]),
+        [both_set("top-row gone", 5, 1)]
+    );
 }
 
 /// Breaks: leave the mark off a repository that strangers do not read; or put it on one that they do, or on the change's
@@ -190,7 +215,8 @@ fn a_place_in_a_repository_not_listed_as_public_says_so() {
         },
         text: String::new(),
     };
-    let told = [None, Some("ada/co-page"), Some("ada/scripts")].map(|repo| place(repo).to_string());
+    let told = [None, Some("ada/co-page"), Some("ada/scripts")]
+        .map(|repo| place(repo).to_string());
     let marked = "ada/scripts run.sh:3 (not listed as public: tell the name alone)";
     assert_eq!(told, ["run.sh:3", "ada/co-page run.sh:3", marked]);
 }
@@ -203,7 +229,10 @@ fn a_name_goes_by_what_is_written_outside() {
         shop.told(&[("\"row_below\"", "\"low\"")]),
         [both_set("row_below gone", 6, 2)]
     );
-    assert_eq!(shop.told(&[("\"ink\"", "\"paint\"")]), [both("--ink gone", 2)]);
+    assert_eq!(
+        shop.told(&[("\"ink\"", "\"paint\"")]),
+        [both("--ink gone", 2)]
+    );
     assert_eq!(
         shop.told(&[("second: u32", "third: u32"), ("colour", "color")]),
         [""; 0]
@@ -241,7 +270,9 @@ fn what_is_read_another_way_is_told_and_a_text_is_not() {
 #[test]
 fn a_command_whose_type_has_another_name_is_the_same_one() {
     let shop = Shop::new();
-    let text = CODE.replace("OrderArgs", "Orders").replace("SendArgs", "Send");
+    let text = CODE
+        .replace("OrderArgs", "Orders")
+        .replace("SendArgs", "Send");
     write(shop.own.path(), ARGS, &text);
     assert_eq!(shop.found(&commit(shop.own.path())), []);
     let without = text.replace(
@@ -251,14 +282,19 @@ fn a_command_whose_type_has_another_name_is_the_same_one() {
     assert_ne!(text, without);
     write(shop.own.path(), ARGS, &without);
     let used = shop.found(&commit(shop.own.path()));
-    assert_eq!(used.iter().map(Shop::line).collect::<Vec<_>>(), [both("--now gone", 1)]);
+    assert_eq!(
+        used.iter().map(Shop::line).collect::<Vec<_>>(),
+        [both("--now gone", 1)]
+    );
 }
 
 /// Breaks: take the commands for gone that a macro lists, whose derive stands in the macro; or miss one that goes there.
 #[test]
 fn a_macro_may_list_the_commands() {
     let shop = Shop::new();
-    let at = CODE.find("#[derive(Subcommand)]\npub enum Area").expect("the commands");
+    let at = CODE
+        .find("#[derive(Subcommand)]\npub enum Area")
+        .expect("the commands");
     let end = CODE.find("/// `shop order send`").expect("the arguments");
     let lists = CODE[at..end].replace("#[derive(Subcommand)]\n", "");
     let text = format!("{}listed! {{\n{lists}}}\n{}", &CODE[..at], &CODE[end..]);
@@ -279,8 +315,9 @@ fn a_macro_may_list_the_commands() {
 fn an_option_goes_from_one_of_two_types_that_have_one_name() {
     let shop = Shop::new();
     let of = |name: &str, option: &str| {
-        let cli =
-            format!("#[derive(Parser)]\n#[command(name = \"{name}\")]\npub struct Cli {{\n    #[command(flatten)]\n");
+        let cli = format!(
+            "#[derive(Parser)]\n#[command(name = \"{name}\")]\npub struct Cli {{\n    #[command(flatten)]\n"
+        );
         format!(
             "{cli}    list: ListArgs,\n}}\n#[derive(Args)]\npub struct ListArgs {{\n    #[arg(long)]\n    {option}: bool,\n}}\n"
         )
@@ -288,7 +325,11 @@ fn an_option_goes_from_one_of_two_types_that_have_one_name() {
     let [day, night] = ["day", "night"].map(|name| format!("crates/{name}/src/lib.rs"));
     write(shop.own.path(), &day, &of("day", "all_rows"));
     write(shop.own.path(), &night, &of("night", "all_rows"));
-    write(shop.own.path(), "run.sh", "day --all-rows\nnight --all-rows\n");
+    write(
+        shop.own.path(),
+        "run.sh",
+        "day --all-rows\nnight --all-rows\n",
+    );
     let base = commit(shop.own.path());
     write(shop.own.path(), &day, &of("day", "whole"));
     let shop = Shop { base, ..shop };
@@ -308,7 +349,11 @@ fn a_plain_name_a_moved_type_and_a_mended_use_tell_nothing() {
     write(shop.own.path(), ARGS, &CODE[..at]);
     write(shop.own.path(), "crates/shop/src/shelf.rs", &CODE[at..]);
     assert_eq!(shop.found(&commit(shop.own.path())), []);
-    write(shop.own.path(), "run.sh", &SCRIPT.replace("--parcel-size", "--weight"));
+    write(
+        shop.own.path(),
+        "run.sh",
+        &SCRIPT.replace("--parcel-size", "--weight"),
+    );
     assert_eq!(
         shop.told(&[("parcel_size", "weight")]),
         ["--parcel-size gone: ada/scripts run.sh:1"]
@@ -345,9 +390,17 @@ fn the_fields_of_a_variant_and_each_alias_are_names_too() {
 fn a_type_with_another_name_keeps_its_fields() {
     let old = "#[derive(Deserialize)]\nstruct Rule {\n    new_one: u32,\n    old_one: u32,\n}\n";
     let script = "jq .new_one x\njq .old_one x\n";
-    assert_eq!(Shop::told_of_more(old, &old.replace("Rule", "Law"), script), [""; 0]);
-    let without = old.replace("Rule", "Law").replace("    old_one: u32,\n", "");
-    assert_eq!(Shop::told_of_more(old, &without, script), ["old_one gone: run.sh:2"]);
+    assert_eq!(
+        Shop::told_of_more(old, &old.replace("Rule", "Law"), script),
+        [""; 0]
+    );
+    let without = old
+        .replace("Rule", "Law")
+        .replace("    old_one: u32,\n", "");
+    assert_eq!(
+        Shop::told_of_more(old, &without, script),
+        ["old_one gone: run.sh:2"]
+    );
 }
 
 /// Breaks: tell a name that a module of tests alone declares; or pass over every module.
@@ -355,7 +408,8 @@ fn a_type_with_another_name_keeps_its_fields() {
 fn a_module_of_tests_declares_no_name() {
     let old = "mod rows {\n    #[derive(Deserialize)]\n    struct Row {\n        old_one: u32,\n    }\n}\n";
     let script = "jq .old_one row.json\n";
-    let told = |old: &str| Shop::told_of_more(old, &old.replace("old_one", "new_one"), script);
+    let told =
+        |old: &str| Shop::told_of_more(old, &old.replace("old_one", "new_one"), script);
     assert_eq!(told(old), ["old_one gone: run.sh:1"]);
     assert_eq!(told(&format!("#[cfg(test)]\n{old}")), [""; 0]);
 }
@@ -393,9 +447,13 @@ fn nested(deep: usize, wide: usize, last: &str, count: usize) -> String {
         .to_owned();
     for at in 0..=deep {
         let commands: String = if at < deep {
-            (0..wide).map(|one| format!("    Go{one}(List{}),\n", at + 1)).collect()
+            (0..wide)
+                .map(|one| format!("    Go{one}(List{}),\n", at + 1))
+                .collect()
         } else {
-            (0..count).map(|one| format!("    {last}{one},\n")).collect()
+            (0..count)
+                .map(|one| format!("    {last}{one},\n"))
+                .collect()
         };
         code += &format!("#[derive(Subcommand)]\nenum List{at} {{\n{commands}}}\n");
     }
@@ -406,11 +464,14 @@ fn nested(deep: usize, wide: usize, last: &str, count: usize) -> String {
 /// name that goes; or tell no field where the commands are too many.
 #[test]
 fn commands_that_are_too_many_are_told_as_not_looked_for() {
-    let field = |name: &str| format!("#[derive(Deserialize)]\nstruct Shelf {{\n    {name}: u32,\n}}\n");
+    let field = |name: &str| {
+        format!("#[derive(Deserialize)]\nstruct Shelf {{\n    {name}: u32,\n}}\n")
+    };
     // A quarter of a million ways, one deep way, and more text than one git takes.
     for (deep, wide, count) in [(5, 12, 1), (100, 1, 1), (1, 200, 200)] {
         let shop = Shop::new();
-        let code = |last: &str, name: &str| nested(deep, wide, last, count) + &field(name);
+        let code =
+            |last: &str, name: &str| nested(deep, wide, last, count) + &field(name);
         let file = "crates/till/src/main.rs";
         write(shop.own.path(), file, &code("Old", "row_below"));
         let base = commit(shop.own.path());
@@ -431,7 +492,9 @@ fn commands_that_are_too_many_are_told_as_not_looked_for() {
 #[test]
 fn options_of_too_many_commands_are_told_as_not_looked_for() {
     let count = 800;
-    let commands: String = (0..count).map(|one| format!("    Go{one}(Options),\n")).collect();
+    let commands: String = (0..count)
+        .map(|one| format!("    Go{one}(Options),\n"))
+        .collect();
     let options: String = (0..count)
         .map(|one| format!("    #[arg(long)]\n    ink_{one}: bool,\n"))
         .collect();
@@ -458,10 +521,18 @@ fn fields_that_are_too_many_are_told_as_not_looked_for() {
     let every = named(150).collect::<Vec<_>>().join(" ") + "\n";
     let long = format!("row_0 {}\n", " ".repeat(300_000));
     let many = every.repeat(150);
-    for (count, script) in [(8_000, SCRIPT), (5_000, long.as_str()), (150, many.as_str())] {
+    for (count, script) in [
+        (8_000, SCRIPT),
+        (5_000, long.as_str()),
+        (150, many.as_str()),
+    ] {
         let shop = Shop::new();
-        let fields: String = named(count).map(|name| format!("    {name}: u32,\n")).collect();
-        let code = |fields: &str| format!("#[derive(Deserialize)]\nstruct Rows {{\n{fields}}}\n");
+        let fields: String = named(count)
+            .map(|name| format!("    {name}: u32,\n"))
+            .collect();
+        let code = |fields: &str| {
+            format!("#[derive(Deserialize)]\nstruct Rows {{\n{fields}}}\n")
+        };
         let file = "crates/shop/src/rows.rs";
         write(shop.own.path(), file, &code(&fields));
         write(shop.own.path(), "run.sh", script);
@@ -547,7 +618,10 @@ fn a_command_is_written_in_each_case_of_clap() {
         )
     };
     let old: String = cases.iter().enumerate().map(program).collect();
-    let script: String = cases.iter().map(|(_, name)| format!("till {name}\n")).collect();
+    let script: String = cases
+        .iter()
+        .map(|(_, name)| format!("till {name}\n"))
+        .collect();
     let mut told = Shop::told_of_more(&old, &old.replace("HTTPSend2Go", "Left"), &script);
     told.sort();
     let mut all: Vec<_> = (1..)
@@ -572,11 +646,19 @@ fn a_field_and_a_variant_are_written_in_each_case_of_serde() {
     ];
     let types = |(at, (case, ..)): (usize, &(&str, &str, &str))| {
         let head = format!("#[derive(Deserialize)]\n#[serde(rename_all = \"{case}\")]\n");
-        format!("{head}enum Way{at} {{\n    HTTPSend2Go,\n}}\n{head}struct Order{at} {{\n    send_2go_now: bool,\n}}\n")
+        format!(
+            "{head}enum Way{at} {{\n    HTTPSend2Go,\n}}\n{head}struct Order{at} {{\n    send_2go_now: bool,\n}}\n"
+        )
     };
     let old: String = cases.iter().enumerate().map(types).collect();
-    let new = old.replace("HTTPSend2Go", "Left").replace("send_2go_now", "left");
-    let names = || cases.iter().flat_map(|(_, variant, field)| [variant, field]);
+    let new = old
+        .replace("HTTPSend2Go", "Left")
+        .replace("send_2go_now", "left");
+    let names = || {
+        cases
+            .iter()
+            .flat_map(|(_, variant, field)| [variant, field])
+    };
     let script: String = names().map(|name| format!("till {name}\n")).collect();
     let mut told = Shop::told_of_more(&old, &new, &script);
     told.sort();

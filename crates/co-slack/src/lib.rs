@@ -32,26 +32,92 @@ mod team;
 mod thread;
 mod words;
 
-pub use attendant::{Attendant, Unsettled};
-pub use book::{Book, BookError, Noted};
-pub use call::{APP_TOKEN, BOT_TOKEN, Slack, SlackCallError, SlackHost, SlackSelf, SlackToken};
-pub use door::{
-    CancelRoute, Cancels, Door, Doorkeeper, HandRoute, NEWS_WAIT, NewsRoute, RulesRoute, SettingsRoute, ShelfRoute,
+pub use attendant::{
+    Attendant,
+    Unsettled,
 };
-pub use event::{Heard, Ignored};
+pub use book::{
+    Book,
+    BookError,
+    Noted,
+};
+pub use call::{
+    APP_TOKEN,
+    BOT_TOKEN,
+    Slack,
+    SlackCallError,
+    SlackHost,
+    SlackSelf,
+    SlackToken,
+};
+pub use door::{
+    CancelRoute,
+    Cancels,
+    Door,
+    Doorkeeper,
+    HandRoute,
+    NEWS_WAIT,
+    NewsRoute,
+    RulesRoute,
+    SettingsRoute,
+    ShelfRoute,
+};
+pub use event::{
+    Heard,
+    Ignored,
+};
 pub use link::SlackLink;
-pub use mind::{ChatQuestion, Mind};
+pub use mind::{
+    ChatQuestion,
+    Mind,
+};
 pub use missed::MISSED;
 pub use news::NEWS;
-pub use place::{SlackChannel, SlackPlace};
-pub use record::{ChatRecord, ChatRecordError, ChatStep};
+pub use place::{
+    SlackChannel,
+    SlackPlace,
+};
+pub use record::{
+    ChatRecord,
+    ChatRecordError,
+    ChatStep,
+};
 pub use room::Room;
 pub use run::Patience;
-pub use say::{Spot, Unsaid, Utterance};
-pub use settings::{SlackAnswers, SlackGrant, SlackLimits, SlackRight, SlackSettings, SlackStanding};
-pub use socket::{Connection, ConnectionError, Delivery, Pushed};
-pub use team::{
-    Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind, Team, TeamShut,
+pub use say::{
+    Spot,
+    Unsaid,
+    Utterance,
 };
-pub use thread::{Remark, Speaker};
+pub use settings::{
+    SlackAnswers,
+    SlackGrant,
+    SlackLimits,
+    SlackRight,
+    SlackSettings,
+    SlackStanding,
+};
+pub use socket::{
+    Connection,
+    ConnectionError,
+    Delivery,
+    Pushed,
+};
+pub use team::{
+    Cancelled,
+    ChatAsker,
+    ChatTask,
+    Handover,
+    News,
+    NewsId,
+    NewsKind,
+    TaskNews,
+    TaskNewsKind,
+    Team,
+    TeamShut,
+};
+pub use thread::{
+    Remark,
+    Speaker,
+};
 pub use words::ChatWords;

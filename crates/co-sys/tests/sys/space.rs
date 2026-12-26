@@ -1,6 +1,9 @@
 //! What a disk has free, and how a person is told of bytes.
 
-use co_sys::{Bytes, FreeSpace as _};
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
+};
 use rustix::fs::statvfs;
 use tempfile::TempDir;
 

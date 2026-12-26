@@ -1,13 +1,28 @@
 //! bge-small-en-v1.5 on candle: the last layer's first token, L2-normalised, from at most 512 word pieces.
 
-use std::fmt;
-use std::fs;
-use std::path::Path;
+use std::{
+    fmt,
+    fs,
+    path::Path,
+};
 
-use candle_core::{DType, Device, IndexOp, Tensor};
+use candle_core::{
+    DType,
+    Device,
+    IndexOp,
+    Tensor,
+};
 use candle_nn::VarBuilder;
-use candle_transformers::models::bert::{BertModel, Config};
-use tokenizers::{Encoding, PaddingParams, Tokenizer, TruncationParams};
+use candle_transformers::models::bert::{
+    BertModel,
+    Config,
+};
+use tokenizers::{
+    Encoding,
+    PaddingParams,
+    Tokenizer,
+    TruncationParams,
+};
 
 use super::TOKENIZER;
 use crate::rank::SearchError;
@@ -52,10 +67,13 @@ impl Encoder {
             Backend::Cpu => Device::Cpu,
         };
         let path = folder.join("config.json");
-        let text = fs::read_to_string(&path).map_err(|source| SearchError::file(&path, source))?;
-        let config = serde_json::from_str::<Config>(&text).map_err(|source| SearchError::line(&path, 1, source))?;
+        let text = fs::read_to_string(&path)
+            .map_err(|source| SearchError::file(&path, source))?;
+        let config = serde_json::from_str::<Config>(&text)
+            .map_err(|source| SearchError::line(&path, 1, source))?;
         let path = folder.join("model.safetensors");
-        let weights = fs::read(&path).map_err(|source| SearchError::file(&path, source))?;
+        let weights =
+            fs::read(&path).map_err(|source| SearchError::file(&path, source))?;
         let model = BertModel::load(
             VarBuilder::from_buffered_safetensors(weights, DType::F32, &device)?,
             &config,
@@ -88,7 +106,8 @@ impl Encoder {
             let batch = part.iter().map(|&index| texts[index]).collect::<Vec<_>>();
             let found = self.forward(batch)?;
             for (row, &index) in found.chunks(self.width).zip(part) {
-                vectors[index * self.width..(index + 1) * self.width].copy_from_slice(row);
+                vectors[index * self.width..(index + 1) * self.width]
+                    .copy_from_slice(row);
             }
         }
         Ok(vectors)
@@ -98,7 +117,9 @@ impl Encoder {
     fn forward(&self, texts: Vec<&str>) -> Result<Vec<f32>, SearchError> {
         let rows = texts.len();
         let encodings = self.tokenizer.encode_batch(texts, true)?;
-        let pieces = encodings.first().map_or(0, |encoding| encoding.get_ids().len());
+        let pieces = encodings
+            .first()
+            .map_or(0, |encoding| encoding.get_ids().len());
         let column = |get: fn(&Encoding) -> &[u32]| {
             let flat = encodings
                 .iter()
@@ -110,7 +131,10 @@ impl Encoder {
         let types = column(Encoding::get_type_ids)?;
         let mask = column(Encoding::get_attention_mask)?;
         let first = self.model.forward(&ids, &types, Some(&mask))?.i((.., 0))?;
-        let mut flat = first.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?;
+        let mut flat = first
+            .to_dtype(DType::F32)?
+            .flatten_all()?
+            .to_vec1::<f32>()?;
         for row in flat.chunks_mut(self.width) {
             let norm = row.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
             row.iter_mut().for_each(|x| *x /= norm);

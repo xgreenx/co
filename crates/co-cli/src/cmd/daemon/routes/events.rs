@@ -1,46 +1,101 @@
 //! GitHub's events, and the views that hear of them.
 
-use std::collections::BTreeMap;
-use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::SyncSender,
+    },
+};
 
-use co_core::{At, Clock, PullRequestRef, Refusal};
+use co_core::{
+    At,
+    Clock,
+    PullRequestRef,
+    Refusal,
+};
 use co_github::Gh;
-use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::notices::WakeNotices;
-use co_messages::msg::traffic::Carried;
-use co_page::mail::Unread;
-use co_page::members::Crews;
-use co_page::merges::{ListedTitles, RequestMerges, Titles};
-use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
-use co_page::stream::{OpenWork, Source, Streams};
-use co_page::table::WorkTable;
+use co_messages::msg::{
+    buttons::KeptButtons,
+    notices::WakeNotices,
+    traffic::Carried,
+};
+use co_page::{
+    mail::Unread,
+    members::Crews,
+    merges::{
+        ListedTitles,
+        RequestMerges,
+        Titles,
+    },
+    runs::{
+        KnownChecks,
+        RecentRuns,
+        RunQueue,
+        ToldChecks,
+    },
+    stream::{
+        OpenWork,
+        Source,
+        Streams,
+    },
+    table::WorkTable,
+};
 use co_run::Runs;
 use co_shown::Line;
 use co_staff::staff::Standings;
 use co_store::publish::Logs;
-use co_watch::headchecks::HeadChecks;
-use co_watch::hook::Arrivals;
-use co_watch::prs::{Hears, Prs};
-use co_watch::stages::{LastTold, StageReads};
-use co_watch::standings::RequestSources;
-use co_watch::waiting::WaitingSources;
+use co_watch::{
+    headchecks::HeadChecks,
+    hook::Arrivals,
+    prs::{
+        Hears,
+        Prs,
+    },
+    stages::{
+        LastTold,
+        StageReads,
+    },
+    standings::RequestSources,
+    waiting::WaitingSources,
+};
 
 use super::Handlers;
-use crate::cmd::daemon::Daemon;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
-use crate::cmd::daemon::pressing::PressNews;
-use crate::cmd::ledger::{KeptNeeds, TellsNeeds};
-use crate::cmd::msg::ring::Machine;
-use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
-use crate::main_head::MainSettings;
+use crate::{
+    cmd::{
+        daemon::{
+            Daemon,
+            common::Common,
+            present::{
+                AtLimits,
+                Present,
+                RestingAtLimits,
+            },
+            pressing::PressNews,
+        },
+        ledger::{
+            KeptNeeds,
+            TellsNeeds,
+        },
+        msg::ring::Machine,
+        pages::{
+            KeptPages,
+            TellsOrders,
+            TellsPages,
+        },
+    },
+    main_head::MainSettings,
+};
 
 /// The titles that the board's kept requests hold.
 struct OwnTitles(Arc<Prs<Gh>>);
 
 impl Titles for OwnTitles {
-    fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+    fn titles(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
         self.0.own_titles(prs)
     }
 }
@@ -71,7 +126,9 @@ impl Common<'_> {
         buttons: Option<Arc<KeptButtons>>,
         beside: Vec<Arc<dyn Source>>,
     ) -> Result<Handlers, Refusal> {
-        let Daemon { home, store, id, .. } = self.daemon;
+        let Daemon {
+            home, store, id, ..
+        } = self.daemon;
         let staff = self.staff.clone();
         let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
         self.follow_requests(checks.clone(), presses.clone())?;
@@ -106,8 +163,11 @@ impl Common<'_> {
         let stages = Arc::new(stages);
         self.daemon.stages.follow(Arc::clone(&stages));
         let followed = Arc::clone(&stages).follow();
-        followed
-            .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
+        followed.map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: the thread of the stages did not start: {error}"
+            ))
+        })?;
         let pages = Arc::new(KeptPages {
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
@@ -160,7 +220,11 @@ impl Common<'_> {
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let approves = route.approves();
-        let arrivals = Arrivals { route, hears, arrived };
+        let arrivals = Arrivals {
+            route,
+            hears,
+            arrived,
+        };
         let titles = ListedTitles {
             merges: Arc::new(self.request_merges()),
             titles: Arc::new(OwnTitles(prs.clone())),
@@ -213,7 +277,11 @@ impl Common<'_> {
 
     /// Has the thread of the open requests' standings read them from now on, their checks through `checks`, and tell
     /// `presses` of each look.
-    fn follow_requests(&self, checks: Arc<HeadChecks<Gh>>, presses: Arc<PressNews>) -> Result<(), Refusal> {
+    fn follow_requests(
+        &self,
+        checks: Arc<HeadChecks<Gh>>,
+        presses: Arc<PressNews>,
+    ) -> Result<(), Refusal> {
         let clock = self.clock.clone();
         let looks = RequestSources {
             store: Arc::clone(self.daemon.store.reading()),
@@ -250,7 +318,11 @@ impl Common<'_> {
         let standings = || self.daemon.standings(&self.room);
         let limits = AtLimits {
             present: Present(standings()),
-            machine: Machine::of(self.daemon.home.clone(), Arc::clone(&self.staff), self.clock.clone()),
+            machine: Machine::of(
+                self.daemon.home.clone(),
+                Arc::clone(&self.staff),
+                self.clock.clone(),
+            ),
         };
         Crews {
             staff: standings(),

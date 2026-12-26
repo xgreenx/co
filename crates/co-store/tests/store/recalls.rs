@@ -1,21 +1,47 @@
 //! Who reads a request again after a push, by the files that each approve names.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    time::Duration,
+};
 
-use co_core::{Decision, PullRequestRef, Sha, Verdict};
-use co_fixtures::tasks::{commit_id, pull, subject};
-use co_github::{Step, Tips};
+use co_core::{
+    Decision,
+    PullRequestRef,
+    Sha,
+    Verdict,
+};
+use co_fixtures::tasks::{
+    commit_id,
+    pull,
+    subject,
+};
+use co_github::{
+    Step,
+    Tips,
+};
 use co_store::task::Carries;
 
-use crate::turns::{Case, On, id};
+use crate::turns::{
+    Case,
+    On,
+    id,
+};
 
 const URL: &str = "https://github.com/ada/company/pull/9";
 const FIRST: &str = "0123456789abcdef0123456789abcdef01234567";
 const SECOND: &str = "89abcdef0123456789abcdef0123456789abcdef";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const SEATS: &[&[&str]] = &[&["developer"], &["security-auditor"], &["architect"], &["team-lead"]];
+const SEATS: &[&[&str]] = &[
+    &["developer"],
+    &["security-auditor"],
+    &["architect"],
+    &["team-lead"],
+];
 
 /// A push that changed `files` since each earlier commit; those in `new` are new, and every reviewer reads `all_read`.
 #[derive(Clone, Copy, Default)]
@@ -32,12 +58,27 @@ impl Carries for Pushed {
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, _: &PullRequestRef, _: &Sha, _: &Verdict) -> Result<bool, Infallible> {
+    fn kept(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Sha,
+        _: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(false)
     }
 
-    fn step(&mut self, _: &PullRequestRef, _: &Sha, _: &Verdict) -> Result<Option<Step>, Infallible> {
-        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>();
+    fn step(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Sha,
+        _: &Verdict,
+    ) -> Result<Option<Step>, Infallible> {
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<BTreeSet<_>>()
+        };
         Ok(Some(Step {
             changed: names(self.files),
             new: names(self.new),
@@ -49,7 +90,12 @@ impl Carries for Pushed {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _: &PullRequestRef, _: &Verdict, _: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Verdict,
+        _: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -63,7 +109,12 @@ impl Carries for Pushed {
 impl Case {
     /// `who`'s approve at `sha`, which names `back`.
     fn approves(&mut self, who: &str, sha: &str, back: &[&str]) -> &mut Case {
-        let role = self.task().members.get(&id(who)).cloned().unwrap_or_default();
+        let role = self
+            .task()
+            .members
+            .get(&id(who))
+            .cloned()
+            .unwrap_or_default();
         let verdict = Verdict {
             back: back.iter().map(|glob| (*glob).to_owned()).collect(),
             ..On::pr(sha, SEATS).ballot(&role, Decision::Approve)
@@ -78,7 +129,9 @@ impl Case {
     /// Whom `pushed` calls again at [`HEAD`], and why.
     fn called(&self, mut pushed: Pushed) -> BTreeMap<String, String> {
         let task = self.task();
-        let Ok(looks) = task.turns(&mut pushed).looks(&pull(URL), &commit_id(HEAD), None);
+        let Ok(looks) = task
+            .turns(&mut pushed)
+            .looks(&pull(URL), &commit_id(HEAD), None);
         let called = looks.iter().filter_map(|look| {
             let member = look.member.strip_prefix("local_").unwrap_or(look.member);
             Some((member.to_owned(), look.recall.as_ref()?.to_string()))
@@ -89,10 +142,13 @@ impl Case {
     /// The members whose verdict counts at [`HEAD`] after `pushed`.
     fn counted(&self, mut pushed: Pushed) -> BTreeSet<String> {
         let task = self.task();
-        let Ok(ballots) = task
-            .turns(&mut pushed)
-            .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
-        ballots.keys().map(|(member, _)| member.replace("local_", "")).collect()
+        let Ok(ballots) =
+            task.turns(&mut pushed)
+                .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
+        ballots
+            .keys()
+            .map(|(member, _)| member.replace("local_", ""))
+            .collect()
     }
 }
 
@@ -124,7 +180,9 @@ fn whose_files_changed_reads_again_and_the_others_stand() {
     let counted = case.counted(pushed);
     assert_eq!(
         counted,
-        ["architect", "security-auditor", "team-lead"].map(str::to_owned).into()
+        ["architect", "security-auditor", "team-lead"]
+            .map(str::to_owned)
+            .into()
     );
 }
 
@@ -202,7 +260,10 @@ fn the_author_s_own_list_names_nothing() {
         files: &["web/page.ts"],
         ..Pushed::default()
     };
-    assert_eq!(case.called(pushed), whys(&[("team-lead", "nobody named web/page.ts")]));
+    assert_eq!(
+        case.called(pushed),
+        whys(&[("team-lead", "nobody named web/page.ts")])
+    );
     assert!(!case.counted(pushed).contains("team-lead"));
 }
 
@@ -217,9 +278,17 @@ fn an_approve_without_a_list_and_one_beside_a_refusal_do_not_stand() {
         ..Pushed::default()
     };
     let lead = ("team-lead", "named docs/plan.md");
-    assert_eq!(case.called(pushed), whys(&[("peer", "named no file"), lead]));
+    assert_eq!(
+        case.called(pushed),
+        whys(&[("peer", "named no file"), lead])
+    );
     case.approves("peer", FIRST, &["src/**"]);
-    case.verdict_as("other", "developer", Decision::Changes, On::pr(FIRST, SEATS));
+    case.verdict_as(
+        "other",
+        "developer",
+        Decision::Changes,
+        On::pr(FIRST, SEATS),
+    );
     let refused = ("peer", "its position asks for a change");
     assert_eq!(
         case.called(pushed),
@@ -245,8 +314,8 @@ fn an_approve_that_stands_says_none_of_its_checks() {
     };
     assert!(case.counted(pushed).contains("security-auditor"));
     let task = case.task();
-    let Ok(said) = task
-        .turns(&mut pushed)
-        .said(&pull(URL), Some(&commit_id(HEAD)), [&task]);
+    let Ok(said) =
+        task.turns(&mut pushed)
+            .said(&pull(URL), Some(&commit_id(HEAD)), [&task]);
     assert!(!said.holds("security-auditor", "not-critical"));
 }

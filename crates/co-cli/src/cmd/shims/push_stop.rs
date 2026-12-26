@@ -5,19 +5,39 @@
 //! repository or the pusher's one row. Where that ends with an error, the push is refused if what is held is the pusher's
 //! own; one whose answer only takes too long goes.
 
-use std::env;
-use std::ffi::OsStr;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::{
+    env,
+    ffi::OsStr,
+    io::{
+        self,
+        Write as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_command::git::GitCall;
-use co_core::{PullRequestRef, Refusal, Repo};
-use co_github::{GitHub as _, GitHubError, GitReads as _};
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Repo,
+};
+use co_github::{
+    GitHub as _,
+    GitHubError,
+    GitReads as _,
+};
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 
-use crate::Company;
-use crate::cmd::run::stopped::Stopped;
+use crate::{
+    Company,
+    cmd::run::stopped::Stopped,
+};
 
 /// The options of `git push` that take the next word as their value.
 const VALUED_PUSH: [&str; 4] = ["-o", "--push-option", "--receive-pack", "--exec"];
@@ -84,7 +104,10 @@ impl Words {
         let refspecs: Vec<String> = named.collect();
         let branches = match refspecs.is_empty() {
             true => vec![None],
-            false => refspecs.iter().filter_map(|refspec| Words::branch(refspec)).collect(),
+            false => refspecs
+                .iter()
+                .filter_map(|refspec| Words::branch(refspec))
+                .collect(),
         };
         match branches.is_empty() {
             true => Words::Other,
@@ -99,12 +122,12 @@ impl Words {
     /// The branch `refspec` sends to: the folder's own for `HEAD`; nothing for a tag or a deletion.
     fn branch(refspec: &str) -> Option<Option<String>> {
         let refspec = refspec.trim_start_matches('+');
-        let to = refspec
-            .rsplit_once(':')
-            .map_or(refspec, |(from, to)| match from.is_empty() {
+        let to = refspec.rsplit_once(':').map_or(refspec, |(from, to)| {
+            match from.is_empty() {
                 true => "",
                 false => to,
-            });
+            }
+        });
         if to.is_empty() || to.starts_with("refs/tags/") {
             return None;
         }
@@ -132,8 +155,14 @@ struct InReach {
 impl InReach {
     /// What `stopped` holds of the open requests in `repo` and of the one row of the session `pusher`; none where it
     /// holds nothing of either.
-    fn of(store: &ReadStore, stopped: &Stopped, (repo, pusher): (&Repo, &str)) -> Result<Option<InReach>, Refusal> {
-        let row = stopped.only_row().filter(|(task, row)| stopped.holds_row(task, row));
+    fn of(
+        store: &ReadStore,
+        stopped: &Stopped,
+        (repo, pusher): (&Repo, &str),
+    ) -> Result<Option<InReach>, Refusal> {
+        let row = stopped
+            .only_row()
+            .filter(|(task, row)| stopped.holds_row(task, row));
         let row = row.map(|(task, row)| format!("your one open row, {row} of {task},"));
         let (mut any, mut own) = (row.is_some(), None);
         for task in store.tasks()?.tasks.iter().filter(|task| task.open()) {
@@ -143,7 +172,10 @@ impl InReach {
                     continue;
                 }
                 any = true;
-                let wrote = task.wrote.get(pr).is_some_and(|wrote| wrote.contains(pusher));
+                let wrote = task
+                    .wrote
+                    .get(pr)
+                    .is_some_and(|wrote| wrote.contains(pusher));
                 if own.is_none() && (by == pusher || wrote) {
                     own = Some(format!("your {pr}"));
                 }
@@ -179,8 +211,12 @@ impl From<Refusal> for Unasked {
 impl Held {
     /// Why `call` is refused; none where it is no push, or one the stop lets go. One it cannot place goes, and standard
     /// error says so.
-    pub(crate) fn by_the_stop(company: &Company<'_>, call: &GitCall) -> Result<Option<Refusal>, Refusal> {
-        let cwd = env::current_dir().map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
+    pub(crate) fn by_the_stop(
+        company: &Company<'_>,
+        call: &GitCall,
+    ) -> Result<Option<Refusal>, Refusal> {
+        let cwd = env::current_dir()
+            .map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
         let held = match Words::of(call, &cwd) {
             Words::Other => None,
             Words::Unplaced(why) => Some(Held::Unplaced(why.to_owned())),
@@ -200,7 +236,11 @@ impl Held {
             ))),
             Some(Held::Unplaced(why)) => {
                 // Standard error may be closed; the push goes all the same.
-                writeln!(io::stderr(), "co: the stop could not place this push ({why}); it goes").ok();
+                writeln!(
+                    io::stderr(),
+                    "co: the stop could not place this push ({why}); it goes"
+                )
+                .ok();
                 None
             }
         })
@@ -212,17 +252,22 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &company.caller(store)?)? else {
             return Ok(None);
         };
-        let addresses = company.git()?.push_addresses(&push.folder, push.remote.as_deref())?;
+        let addresses = company
+            .git()?
+            .push_addresses(&push.folder, push.remote.as_deref())?;
         let repos: Vec<Repo> = addresses
             .iter()
             .filter_map(|address| Repo::of_remote(address))
             .collect();
         let known = repos.len() == addresses.len();
-        let unknown = || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
+        let unknown =
+            || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);
         for repo in &repos {
             match Held::to(company, store, &stopped, (repo, push)) {
-                Ok(Some(refused @ (Held::Refused(_) | Held::Unread(_)))) => return Ok(Some(refused)),
+                Ok(Some(refused @ (Held::Refused(_) | Held::Unread(_)))) => {
+                    return Ok(Some(refused))
+                }
                 Ok(held) => told = told.or(held),
                 Err(why) => failed = failed.or(Some(why)),
             }
@@ -237,10 +282,14 @@ impl Held {
         stopped: &Stopped,
         (repo, push): (&Repo, &Push),
     ) -> Result<Option<Held>, Refusal> {
-        let Some(held) = InReach::of(store, stopped, (repo, &company.session()?.id))? else {
+        let Some(held) = InReach::of(store, stopped, (repo, &company.session()?.id))?
+        else {
             return Ok(None);
         };
-        match (Held::placed(company, store, stopped, (repo, push)), held.own) {
+        match (
+            Held::placed(company, store, stopped, (repo, push)),
+            held.own,
+        ) {
             (Ok(held), _) => Ok(held),
             (Err(Unasked::Late(error)), _) => Err(error.into()),
             (Err(Unasked::Failed(why)), None) => Err(why),
@@ -271,7 +320,9 @@ impl Held {
                 continue;
             }
             let linked = github.open_pr(repo, &branch)?.and_then(|pr| {
-                let task = tasks.iter().find(|task| task.open() && task.prs.contains_key(&pr))?;
+                let task = tasks
+                    .iter()
+                    .find(|task| task.open() && task.prs.contains_key(&pr))?;
                 Some((pr, task))
             });
             let refused = match linked {
@@ -282,12 +333,16 @@ impl Held {
                         .then(|| Held::request(&pr, &task.id, rows, stopped))
                 }
                 None => match stopped.only_row() {
-                    Some((task, row)) if stopped.holds_row(task, row) => Some(Held::Refused(format!(
-                        "{branch} is for your one open row, {row} of {task}, and all work is {}",
-                        stopped.hold()
-                    ))),
+                    Some((task, row)) if stopped.holds_row(task, row) => {
+                        Some(Held::Refused(format!(
+                            "{branch} is for your one open row, {row} of {task}, and all work is {}",
+                            stopped.hold()
+                        )))
+                    }
                     Some(_) => None,
-                    None => Some(Held::Unplaced(format!("no open pull request of a task has {branch}"))),
+                    None => Some(Held::Unplaced(format!(
+                        "no open pull request of a task has {branch}"
+                    ))),
                 },
             };
             match refused {
@@ -300,11 +355,18 @@ impl Held {
     }
 
     /// Refused for `pr`, the pull request of `task` for `rows`.
-    fn request(pr: &PullRequestRef, task: &str, rows: &[String], stopped: &Stopped) -> Held {
+    fn request(
+        pr: &PullRequestRef,
+        task: &str,
+        rows: &[String],
+        stopped: &Stopped,
+    ) -> Held {
         let (rows, way_out) = match (rows.is_empty(), stopped.going(task).next()) {
             (true, Some(row)) => (
                 "no row".to_owned(),
-                format!("; a request for a row that goes on is linked for it: `co pr link {task} {pr} --row {row}`"),
+                format!(
+                    "; a request for a row that goes on is linked for it: `co pr link {task} {pr} --row {row}`"
+                ),
             ),
             (true, None) => ("no row".to_owned(), String::new()),
             (false, _) => {
@@ -316,7 +378,8 @@ impl Held {
                 } else {
                     let held: Vec<&str> = held.iter().map(|row| row.as_str()).collect();
                     let names: Vec<&str> = going.iter().map(|row| row.as_str()).collect();
-                    let flags: String = going.iter().map(|row| format!(" --row {row}")).collect();
+                    let flags: String =
+                        going.iter().map(|row| format!(" --row {row}")).collect();
                     format!(
                         "; {} waits, and this request with it: push the work of {} on a branch of its own and link its \
                          request for it alone: `co pr link {task} <its request>{flags}`",

@@ -1,12 +1,21 @@
 //! The store's journal of writes, which tells a reader that keeps the tasks when to read again.
 
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::PathBuf,
+};
 
 use co_core::FileStamp;
 use co_fixtures::store::GitStore;
-use co_store::store::{JOURNAL, JOURNAL_LIMIT, Store, StoreError};
-use co_store::task::TaskFile;
+use co_store::{
+    store::{
+        JOURNAL,
+        JOURNAL_LIMIT,
+        Store,
+        StoreError,
+    },
+    task::TaskFile,
+};
 
 /// A store's git work tree and the store over it.
 struct Journal {
@@ -45,7 +54,12 @@ impl Journal {
 
     /// The journal's file, in the store's git folder.
     fn file(&self) -> PathBuf {
-        PathBuf::from(self.fixture.git(&["rev-parse", "--absolute-git-dir"]).trim()).join(JOURNAL)
+        PathBuf::from(
+            self.fixture
+                .git(&["rev-parse", "--absolute-git-dir"])
+                .trim(),
+        )
+        .join(JOURNAL)
     }
 }
 
@@ -56,7 +70,11 @@ fn every_write_changes_the_journal() {
     let journal = Journal::open();
     assert_eq!(journal.written(), None);
     let mut before = None;
-    for folders in [&["T-0001"][..], &["T-0002", "T-0003"], &["staff", "decisions"]] {
+    for folders in [
+        &["T-0001"][..],
+        &["T-0002", "T-0003"],
+        &["staff", "decisions"],
+    ] {
         journal.write(folders);
         let after = journal.written();
         assert_ne!(after, before, "{folders:?}");
@@ -109,7 +127,8 @@ fn an_edit_made_by_hand_is_journaled_once_it_is_committed() {
     journal.write(&["T-0001"]);
     let before = journal.written();
 
-    fs::write(journal.fixture.root().join("T-0001/plan.md"), "an edit\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(journal.fixture.root().join("T-0001/plan.md"), "an edit\n")
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(journal.written(), before);
     journal.write(&[]);
     assert_ne!(journal.written(), before);

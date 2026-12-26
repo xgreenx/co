@@ -1,18 +1,29 @@
 //! What was said in a session: a person's prompts and the model's answers, their words as they stand in the transcript.
 
-use std::collections::HashSet;
-use std::fs::File;
-use std::io;
+use std::{
+    collections::HashSet,
+    fs::File,
+    io,
+};
 
 use co_core::IfThere as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::backwards::Backwards;
-use crate::prompt::Line;
-use crate::transcript::Transcript;
+use crate::{
+    backwards::Backwards,
+    prompt::Line,
+    transcript::Transcript,
+};
 
 /// The lines that may be a turn.
-const KINDS: &[&[u8]] = &[br#""type":"user""#, br#""type":"assistant""#, br#""queued_command""#];
+const KINDS: &[&[u8]] = &[
+    br#""type":"user""#,
+    br#""type":"assistant""#,
+    br#""queued_command""#,
+];
 /// How much older than asked for a line has to be before the read stops: a transcript is not quite in the order of time.
 const APART: SignedDuration = SignedDuration::from_hours(1);
 

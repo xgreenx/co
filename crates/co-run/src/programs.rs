@@ -1,19 +1,42 @@
 //! The programs that a `cargo build` of the queue makes. The next run may build over them, so each is kept beside the
 //! run's output.
 
-use std::fs;
-use std::io::{self, BufReader, ErrorKind, Read, Write as _};
-use std::os::unix::ffi::OsStrExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::{
+        self,
+        BufReader,
+        ErrorKind,
+        Read,
+        Write as _,
+    },
+    os::unix::ffi::OsStrExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use cargo_metadata::Message;
-use co_core::company::Settings;
-use co_core::{At, IfThere as _};
+use co_core::{
+    At,
+    IfThere as _,
+    company::Settings,
+};
 use co_sys::FreeSpace as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::entry::Entry;
-use crate::runs::{Listed, Runs, RunsError};
+use crate::{
+    entry::Entry,
+    runs::{
+        Listed,
+        Runs,
+        RunsError,
+    },
+};
 
 /// Has cargo name each program it made on its standard output, with the compiler's words on the other one.
 pub(crate) const NAMED: &str = "--message-format=json-render-diagnostics";
@@ -36,12 +59,17 @@ impl Runs {
         let folder = self.file(id, KIND);
         let mut programs = Vec::new();
         for folder in [folder.join(EXAMPLES), folder] {
-            let found = fs::read_dir(&folder).if_there().map_err(RunsError::io(&folder))?;
+            let found = fs::read_dir(&folder)
+                .if_there()
+                .map_err(RunsError::io(&folder))?;
             for program in found.into_iter().flatten() {
                 programs.push(program.map_err(RunsError::io(&folder))?.path());
             }
         }
-        let notes: Vec<PathBuf> = programs.iter().map(|program| Settings::made_note(program)).collect();
+        let notes: Vec<PathBuf> = programs
+            .iter()
+            .map(|program| Settings::made_note(program))
+            .collect();
         programs.retain(|program| program.is_file() && !notes.contains(program));
         programs.sort();
         Ok(programs)
@@ -57,12 +85,12 @@ impl Runs {
                         true => EXAMPLES,
                         false => "",
                     };
-                    made.executable
-                        .map_or(Ok(()), |program| self.keep(entry, program.as_std_path(), within))
+                    made.executable.map_or(Ok(()), |program| {
+                        self.keep(entry, program.as_std_path(), within)
+                    })
                 }
-                Ok(Message::TextLine(line)) => {
-                    writeln!(io::stdout(), "{line}").map_err(RunsError::io(&self.log(entry.id)))
-                }
+                Ok(Message::TextLine(line)) => writeln!(io::stdout(), "{line}")
+                    .map_err(RunsError::io(&self.log(entry.id))),
                 Ok(_) => Ok(()),
                 // A line that is no text. Cargo ends with its reader, so the rest is read all the same.
                 Err(source) if source.kind() == ErrorKind::InvalidData => {
@@ -103,7 +131,9 @@ impl Runs {
             if other.what.clone == entry.what.clone {
                 let before = self.file(other.id, KIND).join(name);
                 for before in [Settings::made_note(&before), before] {
-                    fs::remove_file(&before).if_there().map_err(RunsError::io(&before))?;
+                    fs::remove_file(&before)
+                        .if_there()
+                        .map_err(RunsError::io(&before))?;
                 }
             }
         }
@@ -111,7 +141,11 @@ impl Runs {
     }
 
     /// Removes the programs of each run of `listed` that has been over for [`STAY`] at `now`.
-    pub(crate) fn drop_old_programs(&self, listed: &Listed, now: At) -> Result<(), RunsError> {
+    pub(crate) fn drop_old_programs(
+        &self,
+        listed: &Listed,
+        now: At,
+    ) -> Result<(), RunsError> {
         for run in self.with_programs(listed) {
             // One that died has no end.
             let over = run.ended.or(run.started).unwrap_or(run.added);
@@ -124,7 +158,11 @@ impl Runs {
 
     /// Removes the programs of runs that have been over for [`FRESH`] at `now`, the oldest first, for as long as the disk is
     /// `short` of room.
-    pub fn spare_programs(&self, now: At, short: impl Fn() -> Result<bool, RunsError>) -> Result<(), RunsError> {
+    pub fn spare_programs(
+        &self,
+        now: At,
+        short: impl Fn() -> Result<bool, RunsError>,
+    ) -> Result<(), RunsError> {
         let mut over: Vec<(Timestamp, u64)> = self
             .with_programs(&self.listed()?)
             .into_iter()
@@ -154,7 +192,9 @@ impl Runs {
         for &id in &listed.programs {
             match self.one(id) {
                 Ok(seen) => runs.push(seen.entry),
-                Err(error) => tracing::warn!(id, %error, "co run: the programs of a run stay"),
+                Err(error) => {
+                    tracing::warn!(id, %error, "co run: the programs of a run stay")
+                }
             }
         }
         runs
@@ -163,7 +203,9 @@ impl Runs {
     /// Removes the programs of run `id`.
     pub(crate) fn drop_programs(&self, id: u64) -> Result<(), RunsError> {
         let folder = self.file(id, KIND);
-        fs::remove_dir_all(&folder).if_there().map_err(RunsError::io(&folder))?;
+        fs::remove_dir_all(&folder)
+            .if_there()
+            .map_err(RunsError::io(&folder))?;
         Ok(())
     }
 }

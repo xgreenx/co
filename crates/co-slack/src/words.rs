@@ -2,8 +2,15 @@
 
 use std::fmt;
 
-use co_core::{Approvals, EveryLine as _, WrittenOut};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Approvals,
+    EveryLine as _,
+    WrittenOut,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The words of a task as somebody wrote them in a chat. They read only as a quote: nothing hands them out bare, so
 /// no decision, answer or lifted hold can be made of them.

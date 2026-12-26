@@ -1,14 +1,39 @@
 //! The containers that tests of closed tasks left in Docker, removed one by one. One without the label stays, as do one
 //! that is kept by a label, one that runs, one of a task that is open or unknown, and every volume.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{CommandRunner, ConfigError, Home, TaskId};
-use co_docker::{ContainerId, Label, Labels, Leftovers, LeftoversError, Machine};
-use co_store::store::ReadStore;
-use co_store::task::{LoadError, Tasks as _};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    CommandRunner,
+    ConfigError,
+    Home,
+    TaskId,
+};
+use co_docker::{
+    ContainerId,
+    Label,
+    Labels,
+    Leftovers,
+    LeftoversError,
+    Machine,
+};
+use co_store::{
+    store::ReadStore,
+    task::{
+        LoadError,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::Deserialize;
 
 /// Which containers go, and whether they do.
@@ -53,7 +78,12 @@ pub enum TestsError {
 
 impl TestsOf {
     /// Whether the task that a label names was closed for `long` at `now`; not for one that nobody knows.
-    fn closed(&self, task: &str, long: SignedDuration, now: Timestamp) -> Result<bool, LoadError> {
+    fn closed(
+        &self,
+        task: &str,
+        long: SignedDuration,
+        now: Timestamp,
+    ) -> Result<bool, LoadError> {
         let Ok(id) = task.parse::<TaskId>() else {
             return Ok(false);
         };
@@ -63,7 +93,8 @@ impl TestsOf {
             Err(error) => return Err(error),
         };
         let closed = task.steps.last().filter(|_| !task.open());
-        Ok(closed.is_some_and(|step| now.duration_since(Timestamp::from(step.at)) >= long))
+        Ok(closed
+            .is_some_and(|step| now.duration_since(Timestamp::from(step.at)) >= long))
     }
 }
 
@@ -78,7 +109,10 @@ impl DockerTests {
         now: Timestamp,
     ) -> Result<String, TestsError> {
         let labels = (of.labels)()?.ok_or(TestsError::NoLabels)?;
-        let machine = Machine { runner, home: &of.home };
+        let machine = Machine {
+            runner,
+            home: &of.home,
+        };
         let leftovers = Leftovers::of_machine(&machine, &labels);
         let began = Instant::now();
         let mut lines = Vec::new();
@@ -117,7 +151,9 @@ impl DockerTests {
         Ok(Some(match (left.label, self.removes) {
             (Label::OfImage, _) => format!("Kept {left}: the label came with its image."),
             (Label::Untold, _) => {
-                format!("Kept {left}: its image is gone, so nobody can tell whether the label is its own.")
+                format!(
+                    "Kept {left}: its image is gone, so nobody can tell whether the label is its own."
+                )
             }
             (Label::Own, false) => format!("Would remove {left}."),
             (Label::Own, true) => match leftovers.remove(id) {

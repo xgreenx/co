@@ -1,33 +1,111 @@
 //! A press on several buttons of the owner's list: they run one after the other, a stop waits for the owner, and what
 //! was started is never started again.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs;
-use std::path::Path;
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        VecDeque,
+    },
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        Condvar,
+        LazyLock,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
+};
 
-use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
-use co_fixtures::github::nothing_before;
-use co_fixtures::staff::{held, lifted};
-use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, Seen};
-use co_messages::button::fixed::Look;
-use co_messages::button::list::{ListPress, ListStand, NotNow, Pick, PressedList};
-use co_messages::button::{Grade, Mark, Meaning, Press, Shown, Stand};
-use co_messages::door::Browser;
-use co_messages::doubles::Password;
-use co_messages::messages::lists::ListLine;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
-use co_messages::messages::room::Room;
-use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
-use co_messages::msg::requests::{Asked, KeptRequests, Stood};
+use co_core::{
+    Acts,
+    Clock,
+    Doer,
+    PullRequestRef,
+    Refusal,
+    Sha,
+};
+use co_fixtures::{
+    github::nothing_before,
+    staff::{
+        held,
+        lifted,
+    },
+};
+use co_github::{
+    Act,
+    ActError,
+    Acting,
+    Before,
+    HeldBack,
+    MergeMethod,
+    Seen,
+};
+use co_messages::{
+    button::{
+        Grade,
+        Mark,
+        Meaning,
+        Press,
+        Shown,
+        Stand,
+        fixed::Look,
+        list::{
+            ListPress,
+            ListStand,
+            NotNow,
+            Pick,
+            PressedList,
+        },
+    },
+    door::Browser,
+    doubles::Password,
+    messages::{
+        lists::ListLine,
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Awaited,
+            AwaitedDone,
+            AwaitedEdited,
+            Ending,
+            Record,
+        },
+        room::Room,
+    },
+    msg::{
+        press::{
+            Busy,
+            Looks,
+            NotPressed,
+            Pressing,
+            Waiting,
+        },
+        requests::{
+            Asked,
+            KeptRequests,
+            Stood,
+        },
+    },
+};
 use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use crate::press::{Crew, Noon, done, hold, not_done, warned};
+use crate::press::{
+    Crew,
+    Noon,
+    done,
+    hold,
+    not_done,
+    warned,
+};
 
 /// An hour after [`Noon`].
 struct Hour;
@@ -53,10 +131,13 @@ pub(crate) fn laptop() -> Browser {
 
 const BOSS: &str = "local_boss";
 /// The owner's stop of all work an hour before [`Noon`], and half an hour after it.
-static STOP_BEFORE: LazyLock<String> = LazyLock::new(|| held("2026-05-04T11:00:00+00:00", "u-1", "stop all"));
-pub(crate) static STOP_AFTER: LazyLock<String> = LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
+static STOP_BEFORE: LazyLock<String> =
+    LazyLock::new(|| held("2026-05-04T11:00:00+00:00", "u-1", "stop all"));
+pub(crate) static STOP_AFTER: LazyLock<String> =
+    LazyLock::new(|| held("2026-05-04T12:30:00+00:00", "u-1", "stop all"));
 /// The end of [`STOP_AFTER`], ten minutes later.
-pub(crate) static GO_ON: LazyLock<String> = LazyLock::new(|| lifted("2026-05-04T12:40:00+00:00", "u-2", "go on"));
+pub(crate) static GO_ON: LazyLock<String> =
+    LazyLock::new(|| lifted("2026-05-04T12:40:00+00:00", "u-2", "go on"));
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 
 /// The page of the pull request that the button of `item` merges.
@@ -115,7 +196,10 @@ impl World {
     pub(crate) fn await_started(&self, many: usize) -> Vec<String> {
         let started = self.started.lock().expect("the starts");
         let few = |started: &mut Vec<String>| started.len() < many;
-        self.begins.wait_while(started, few).expect("the starts").clone()
+        self.begins
+            .wait_while(started, few)
+            .expect("the starts")
+            .clone()
     }
 
     /// `happens` while the next act starts.
@@ -132,7 +216,11 @@ impl World {
         match self.stops.lock().expect("the stops").get(&act.page()) {
             Some(why) => Look::Stopped(vec![why.clone()]),
             None => {
-                let click = self.clicks.lock().expect("the clicks").contains(&act.page());
+                let click = self
+                    .clicks
+                    .lock()
+                    .expect("the clicks")
+                    .contains(&act.page());
                 let meaning = click.then(|| Meaning {
                     says: "The site gets it.".to_owned(),
                     passkey: false,
@@ -223,7 +311,8 @@ impl Page {
             log: Vec::new(),
         };
         let at = Noon.now().into();
-        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at).expect("a start");
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at)
+            .expect("a start");
         let items = (1..=4).map(|n| {
             Record::from(Awaited {
                 n,
@@ -248,7 +337,8 @@ impl Page {
     }
 
     fn pressing(folder: &TempDir, room: Room, world: &Arc<World>) -> Pressing {
-        let acts = Acts::read(&folder.path().join("none"), false).expect("the owner does each");
+        let acts =
+            Acts::read(&folder.path().join("none"), false).expect("the owner does each");
         Pressing {
             room: Arc::new(room),
             staff: Arc::new(Crew),
@@ -273,7 +363,8 @@ impl Page {
             folder,
         } = self;
         drop(pressing);
-        let mailroom = Mailroom::open(&folder.path().join("messages")).expect("the log reads");
+        let mailroom =
+            Mailroom::open(&folder.path().join("messages")).expect("the log reads");
         Page {
             pressing: Page::pressing(&folder, Room::of(mailroom), &world),
             world,
@@ -289,12 +380,20 @@ impl Page {
 
     /// A later read of `item` shows `seen`.
     pub(crate) fn reads(&self, item: u32, seen: Seen) {
-        self.world.reads.lock().expect("the answers").insert(page(item), seen);
+        self.world
+            .reads
+            .lock()
+            .expect("the answers")
+            .insert(page(item), seen);
     }
 
     /// The settings say what `item` does, and that it takes no passkey.
     pub(crate) fn is_a_click(&self, item: u32) {
-        self.world.clicks.lock().expect("the clicks").insert(page(item));
+        self.world
+            .clicks
+            .lock()
+            .expect("the clicks")
+            .insert(page(item));
     }
 
     fn stops(&self, item: u32, why: &str) {
@@ -308,12 +407,16 @@ impl Page {
             item,
             mark: self.mark(item),
         });
-        ListPress { items: picks.collect() }
+        ListPress {
+            items: picks.collect(),
+        }
     }
 
     /// Presses `items` as the owner reads them now.
     fn takes(&self, items: &[u32]) {
-        let taken = self.pressing.press_list(&self.press(items), &laptop(), Grade::Full);
+        let taken = self
+            .pressing
+            .press_list(&self.press(items), &laptop(), Grade::Full);
         taken.expect("a press");
     }
 
@@ -336,7 +439,10 @@ impl Page {
 
     /// The list pressed last.
     pub(crate) fn list(&self) -> PressedList {
-        let kept = self.pressing.room.read(|mailroom| mailroom.lists().last().cloned());
+        let kept = self
+            .pressing
+            .room
+            .read(|mailroom| mailroom.lists().last().cloned());
         kept.expect("a pressed list").list
     }
 
@@ -357,7 +463,10 @@ impl Page {
 
     /// A member holds what the button of `item` merges.
     fn is_held(&self, item: u32) {
-        self.pressing.room.add(vec![hold(&page(item))]).expect("the hold");
+        self.pressing
+            .room
+            .add(vec![hold(&page(item))])
+            .expect("the hold");
     }
 
     /// The roster's log holds `lines`.
@@ -375,7 +484,11 @@ impl Page {
 
     /// Where the item stands in the list.
     fn in_list(&self, item: u32) -> Stand {
-        self.list().item(item).expect("it is in the list").stand.clone()
+        self.list()
+            .item(item)
+            .expect("it is in the list")
+            .stand
+            .clone()
     }
 
     fn is_stopped_at(&self, item: u32) -> bool {
@@ -401,7 +514,11 @@ impl Page {
 
     /// The mark that the button of `item` has now.
     fn mark(&self, item: u32) -> Mark {
-        let (Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. }) = self.stand(item) else {
+        let (Stand::Ready(ready)
+        | Stand::Failed {
+            next: Some(ready), ..
+        }) = self.stand(item)
+        else {
             panic!("item {item} can't be pressed: {:?}", self.stand(item));
         };
         ready.mark
@@ -424,7 +541,10 @@ impl Page {
             at: Noon.now().into(),
             ending: Ending::Removed(BOSS.to_owned()),
         };
-        self.pressing.room.add(vec![Record::AwaitedDone(off)]).expect("the end");
+        self.pressing
+            .room
+            .add(vec![Record::AwaitedDone(off)])
+            .expect("the end");
     }
 }
 
@@ -441,7 +561,10 @@ fn a_list_runs_in_its_order_and_its_manager_hears_of_it_twice() {
     assert!(matches!(list.list().stand, ListStand::Ended { .. }));
     let told = list.told();
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[0].contains("the laptop") && told[0].contains("item 2: Merge part 2\nitem 4: Merge part 4\nitem 3:"));
+    assert!(
+        told[0].contains("the laptop")
+            && told[0].contains("item 2: Merge part 2\nitem 4: Merge part 4\nitem 3:")
+    );
     assert!(told[1].contains("list 1 ended") && told[1].contains(&page(3)));
 }
 
@@ -470,7 +593,10 @@ fn one_button_that_changed_refuses_the_whole_list() {
     let press = list.press(&[1, 2]);
     list.is_edited(2, merge_at("5d", 2));
     let refused = list.pressing.press_list(&press, &laptop(), Grade::Full);
-    assert!(matches!(refused, Err(NotPressed::Changed(2))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(NotPressed::Changed(2))),
+        "{refused:?}"
+    );
     list.runs();
     assert_eq!((list.started(), list.told()), (Vec::new(), Vec::new()));
 }
@@ -507,7 +633,10 @@ fn a_hold_refuses_a_list_pressed_after_it_and_stops_none_pressed_before() {
     let press = list.press(&[1, 2]);
     list.is_held(2);
     let refused = list.pressing.press_list(&press, &laptop(), Grade::Full);
-    assert!(matches!(refused, Err(NotPressed::OnHold(2, _))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(NotPressed::OnHold(2, _))),
+        "{refused:?}"
+    );
 
     let list = Page::new();
     list.starts(1, runs(false));
@@ -529,7 +658,10 @@ fn a_hold_refuses_the_item_a_list_stopped_at() {
     let next = list.alone(1);
     list.is_held(1);
     let refused = list.pressing.go_on(1, &next, &laptop(), Grade::Full).err();
-    assert!(matches!(refused, Some(NotPressed::OnHold(1, _))), "{refused:?}");
+    assert!(
+        matches!(refused, Some(NotPressed::OnHold(1, _))),
+        "{refused:?}"
+    );
     assert_eq!(list.started(), pages(&[1]));
 }
 
@@ -544,7 +676,10 @@ fn a_failure_stops_the_list_until_the_owner_presses_it_again() {
     assert_eq!(list.started(), pages(&[1]));
     let told = list.told();
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[1].contains("stopped at item 1") && told[1].contains("failed: A check is red."));
+    assert!(
+        told[1].contains("stopped at item 1")
+            && told[1].contains("failed: A check is red.")
+    );
 
     let refused = list.pressing.go_on(1, &first, &laptop(), Grade::Full).err();
     assert!(
@@ -568,7 +703,9 @@ fn a_run_that_waits_for_an_approval_stops_the_list_until_it_is_done() {
     list.starts(1, runs(true));
     list.pressed(&[1, 2]);
     assert!(list.is_stopped_at(1));
-    assert!(matches!(list.in_list(1), Stand::Pressed { link: Some(link), .. } if link == RUN));
+    assert!(
+        matches!(list.in_list(1), Stand::Pressed { link: Some(link), .. } if link == RUN)
+    );
     list.reads(1, done());
     list.pressing.read_again(signed_in);
     list.runs();
@@ -605,11 +742,17 @@ fn an_item_is_read_anew_at_its_turn() {
     assert!(list.is_stopped_at(1) && matches!(list.in_list(1), Stand::Ready(_)));
     list.pressing.skip(1, 1).expect("it stopped there");
     list.runs();
-    assert!(list.is_stopped_at(2) && matches!(list.in_list(2), Stand::Stopped { why } if why == ["It is closed."]));
+    assert!(
+        list.is_stopped_at(2)
+            && matches!(list.in_list(2), Stand::Stopped { why } if why == ["It is closed."])
+    );
     list.leaves(3);
     list.pressing.skip(1, 2).expect("it stopped there");
     list.runs();
-    assert!(list.is_stopped_at(3), "an item off the owner's list is not started");
+    assert!(
+        list.is_stopped_at(3),
+        "an item off the owner's list is not started"
+    );
     list.pressing.skip(1, 3).expect("it stopped there");
     list.runs();
     assert_eq!(list.started(), pages(&[4]));
@@ -658,7 +801,11 @@ fn an_item_nobody_can_tell_the_end_of_is_never_started_again() {
         mark: list.list().item(1).expect("it is in the list").mark.clone(),
         again: true,
     };
-    assert!(list.pressing.go_on(1, &press, &laptop(), Grade::Full).is_err());
+    assert!(
+        list.pressing
+            .go_on(1, &press, &laptop(), Grade::Full)
+            .is_err()
+    );
     list.pressing.skip(1, 1).expect("it stopped there");
     list.runs();
     assert_eq!(list.started(), pages(&[1, 2]));
@@ -709,7 +856,10 @@ fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
         .press(&list.alone(3), &laptop(), Grade::Full)
         .expect("a press")
         .finish();
-    assert_eq!(list.pressing.room.read(|mailroom| mailroom.lists().count()), 0);
+    assert_eq!(
+        list.pressing.room.read(|mailroom| mailroom.lists().count()),
+        0
+    );
 }
 
 /// Break: take a step for whichever list there is, and a page left open ends a list its owner never meant.
@@ -720,10 +870,16 @@ fn a_step_on_an_older_list_leaves_the_one_that_runs() {
     list.starts(2, not_done("A check is red."));
     list.pressed(&[2, 3]);
     let press = list.alone(2);
-    let ended = |step: Result<(), NotPressed>| matches!(step, Err(NotPressed::NotNow(NotNow::Ended)));
+    let ended = |step: Result<(), NotPressed>| {
+        matches!(step, Err(NotPressed::NotNow(NotNow::Ended)))
+    };
     assert!(ended(list.pressing.end_list(1)));
     assert!(ended(list.pressing.skip(1, 2)));
-    assert!(ended(list.pressing.go_on(1, &press, &laptop(), Grade::Full).map(drop)));
+    assert!(ended(
+        list.pressing
+            .go_on(1, &press, &laptop(), Grade::Full)
+            .map(drop)
+    ));
     assert!(list.is_stopped_at(2));
 }
 
@@ -732,7 +888,10 @@ fn a_step_on_an_older_list_leaves_the_one_that_runs() {
 /// list go on, and his newer word does nothing.
 #[test]
 fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
-    for words in [&[STOP_AFTER.as_str()][..], &[STOP_AFTER.as_str(), GO_ON.as_str()]] {
+    for words in [
+        &[STOP_AFTER.as_str()][..],
+        &[STOP_AFTER.as_str(), GO_ON.as_str()],
+    ] {
         let list = Page::new();
         list.starts(1, runs(true));
         list.pressed(&[1, 2, 3]);
@@ -742,13 +901,17 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
         list.runs();
         assert_eq!(list.started(), pages(&[1]));
         assert!(list.is_stopped_at(2));
-        assert!(matches!(list.in_list(2), Stand::Stopped { why } if why == ["all work was stopped"]));
+        assert!(
+            matches!(list.in_list(2), Stand::Stopped { why } if why == ["all work was stopped"])
+        );
 
         let later = Pressing {
             clock: Arc::new(Hour),
             ..list.pressing.clone()
         };
-        let begun = later.go_on(1, &list.alone(2), &laptop(), Grade::Full).expect("a press");
+        let begun = later
+            .go_on(1, &list.alone(2), &laptop(), Grade::Full)
+            .expect("a press");
         begun.finish();
         later.run_list(1, || true);
         assert_eq!(list.started(), pages(&[1, 2, 3]));
@@ -760,11 +923,14 @@ fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
 fn a_stop_of_all_work_while_github_is_read_starts_nothing_more() {
     let list = Page::new();
     let folder = list.folder.path().to_owned();
-    list.world.while_read(move || Page::roster_in(&folder, &[&STOP_AFTER]));
+    list.world
+        .while_read(move || Page::roster_in(&folder, &[&STOP_AFTER]));
     list.pressed(&[1, 2]);
     assert_eq!(list.started(), pages(&[]));
     assert!(list.is_stopped_at(1));
-    assert!(matches!(list.in_list(1), Stand::Stopped { why } if why == ["all work was stopped"]));
+    assert!(
+        matches!(list.in_list(1), Stand::Stopped { why } if why == ["all work was stopped"])
+    );
 }
 
 /// Breaks, each in turn: ask whether the list may run only before GitHub is read, and its next item starts; or stop the
@@ -775,7 +941,8 @@ fn a_list_that_may_run_no_longer_once_github_is_read_keeps_its_turn() {
     list.takes(&[1, 2]);
     let may = Arc::new(AtomicBool::new(true));
     let read = Arc::clone(&may);
-    list.world.while_read(move || read.store(false, Ordering::SeqCst));
+    list.world
+        .while_read(move || read.store(false, Ordering::SeqCst));
     list.pressing.run_list(1, || may.load(Ordering::SeqCst));
     assert_eq!(list.started(), pages(&[]));
     list.runs();
@@ -807,7 +974,14 @@ fn a_list_of_a_later_release_reads_as_none() {
     let line = r#"{"kind":"pressed_list","n":3,"at":"2026-05-04T12:00:00+00:00","kept":{"list":"in another shape"}}"#;
     let read: Record = serde_json::from_str(line).expect("the line reads");
     assert!(
-        matches!(read, Record::PressedList(ListLine { n: 3, kept: None, .. })),
+        matches!(
+            read,
+            Record::PressedList(ListLine {
+                n: 3,
+                kept: None,
+                ..
+            })
+        ),
         "{read:?}"
     );
 }

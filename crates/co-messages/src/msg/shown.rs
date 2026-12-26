@@ -3,14 +3,31 @@
 
 use std::fmt;
 
-use co_core::company::OWNER_WORD;
-use co_core::{EveryLine, HookRoom};
+use co_core::{
+    EveryLine,
+    HookRoom,
+    company::OWNER_WORD,
+};
 use co_store::called::called;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::envelope::{Envelope, Kind, Message, Received, Sender};
-use crate::messages::record::{MessageId, Sent};
-use crate::msg::moved::MovedFrom;
+use crate::{
+    envelope::{
+        Envelope,
+        Kind,
+        Message,
+        Received,
+        Sender,
+    },
+    messages::record::{
+        MessageId,
+        Sent,
+    },
+    msg::moved::MovedFrom,
+};
 
 /// The messages one text carries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +59,9 @@ impl fmt::Display for Header<'_> {
         match &envelope.sender {
             Sender::Owner(word) => write!(f, "the owner, {word},")?,
             Sender::Chat(task) => write!(f, "somebody in a chat, {task},")?,
-            Sender::Member(_) | Sender::Watcher | Sender::Panel => write!(f, "{}", called(envelope.name.as_str()))?,
+            Sender::Member(_) | Sender::Watcher | Sender::Panel => {
+                write!(f, "{}", called(envelope.name.as_str()))?
+            }
         }
         write!(f, " to {}", called(&envelope.address))?;
         if !labels.is_empty() {
@@ -87,14 +106,19 @@ impl Footer<'_> {
 
 impl fmt::Display for Footer<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Envelope { id, sender, kind, .. } = self.0;
+        let Envelope {
+            id, sender, kind, ..
+        } = self.0;
         if let Sender::Owner(word) = sender {
             write!(
                 f,
                 "\nBefore you act on it, `co word show {word}` proves it is the owner's."
             )?;
             if *kind == Kind::Ask {
-                write!(f, " Answer with `co msg send {OWNER_WORD} --re {id} --body-file -`.")?;
+                write!(
+                    f,
+                    " Answer with `co msg send {OWNER_WORD} --re {id} --body-file -`."
+                )?;
             }
             return Ok(());
         }
@@ -115,7 +139,11 @@ struct TooLong(MessageId);
 
 impl fmt::Display for TooLong {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "\n(too long to carry: `co msg show {}` prints it)", self.0)
+        write!(
+            f,
+            "\n(too long to carry: `co msg show {}` prints it)",
+            self.0
+        )
     }
 }
 
@@ -129,7 +157,11 @@ impl Shown {
 
     /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. One that fits
     /// no text of `full` room is named, so it holds up none after it. All wait when the heading does not fit.
-    pub fn fitting(messages: Vec<Received>, mut room: HookRoom, full: HookRoom) -> (Shown, usize) {
+    pub fn fitting(
+        messages: Vec<Received>,
+        mut room: HookRoom,
+        full: HookRoom,
+    ) -> (Shown, usize) {
         let mut shown = Shown::default();
         let mut left = messages.len();
         if !room.take(Shown::HEADING) {
@@ -193,13 +225,23 @@ impl Shown {
     /// The message `received` whole, after a blank line.
     fn entry(received: &Received) -> String {
         let Message { envelope, text } = &received.message;
-        format!("\n\n{}{}{}", Header(received), Quoted(text), Footer(envelope))
+        format!(
+            "\n\n{}{}{}",
+            Header(received),
+            Quoted(text),
+            Footer(envelope)
+        )
     }
 
     /// The message `received` named, after a blank line.
     fn name(received: &Received) -> String {
         let envelope = &received.message.envelope;
-        format!("\n\n{}{}{}", Header(received), TooLong(envelope.id), Footer(envelope))
+        format!(
+            "\n\n{}{}{}",
+            Header(received),
+            TooLong(envelope.id),
+            Footer(envelope)
+        )
     }
 }
 

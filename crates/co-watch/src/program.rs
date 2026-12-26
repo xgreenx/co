@@ -1,10 +1,23 @@
 //! Which commits of co's code the program that runs holds.
 
-use std::collections::{BTreeSet, HashSet};
-use std::sync::Mutex;
+use std::{
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
+    sync::Mutex,
+};
 
-use co_core::{Repo, Sha, Whole as _};
-use co_github::{Brought, GitHubError, Mirrors};
+use co_core::{
+    Repo,
+    Sha,
+    Whole as _,
+};
+use co_github::{
+    Brought,
+    GitHubError,
+    Mirrors,
+};
 
 /// The branch that a program is built from.
 const MAIN: &str = "main";
@@ -52,7 +65,10 @@ impl Built {
 
 impl Built {
     /// What `ask` takes from the copy and the history, once the copy has the program's commit.
-    fn known<T>(&self, ask: impl FnOnce(&HashSet<Sha>) -> Result<T, GitHubError>) -> Result<T, GitHubError> {
+    fn known<T>(
+        &self,
+        ask: impl FnOnce(&HashSet<Sha>) -> Result<T, GitHubError>,
+    ) -> Result<T, GitHubError> {
         let mut history = self.history.lock().whole();
         let held = match history.take() {
             Some(held) => held,

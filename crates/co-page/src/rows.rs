@@ -3,18 +3,55 @@
 use crate::OneTask;
 use std::sync::Arc;
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, Orbit, Refusal, Repo, TaskId};
+use co_core::{
+    At,
+    MemberName,
+    Orbit,
+    Refusal,
+    Repo,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_messages::members::KeptStaff;
-use co_shown::{Line, Passage, Screens};
-use co_store::raised::TellsQuestions;
-use co_store::store::ReadStore;
-use co_store::{Need, Points, Row, What};
-use serde::{Deserialize, Serialize};
+use co_shown::{
+    Line,
+    Passage,
+    Screens,
+};
+use co_store::{
+    Need,
+    Points,
+    Row,
+    What,
+    raised::TellsQuestions,
+    store::ReadStore,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::features::{Specs, TaskFeature, Told, Unread};
-use crate::plans::{Places, Planned, Plans, Progress, RowsNow, TaskRow, ids};
-use crate::reader::Reader;
+use crate::{
+    features::{
+        Specs,
+        TaskFeature,
+        Told,
+        Unread,
+    },
+    plans::{
+        Places,
+        Planned,
+        Plans,
+        Progress,
+        RowsNow,
+        TaskRow,
+        ids,
+    },
+    reader::Reader,
+};
 
 /// `page.rows`: the plan of a task, open or closed.
 pub struct RowsRoute;
@@ -89,17 +126,24 @@ impl Serves for TaskPlan {
             let known = index.task(&task);
             (known.map(|known| known.title.clone()), Places::of(index))
         })?;
-        reader.may_show(RowsRoute::NAME, &task, title.as_deref(), &places.repos(task.as_str()))?;
+        reader.may_show(
+            RowsRoute::NAME,
+            &task,
+            title.as_deref(),
+            &places.repos(task.as_str()),
+        )?;
         let own = Plans::of(&self.store, [task.clone()].into_iter());
-        let plan = own
-            .get(&task)
-            .ok_or_else(|| Refusal::new(format!("page.rows: the plan of {task} cannot be read")))?;
+        let plan = own.get(&task).ok_or_else(|| {
+            Refusal::new(format!("page.rows: the plan of {task} cannot be read"))
+        })?;
         let needs = plan.rows.iter().flat_map(|row| &row.needs);
         let plans = Plans::of(&self.store, needs.filter_map(Need::task).cloned());
         let log = self.staff.read(|index, _| {
             let known = index.task(&task);
             let of = |row| {
-                let taken = known.and_then(|known| known.take_of(row)).map(|take| take.at);
+                let taken = known
+                    .and_then(|known| known.take_of(row))
+                    .map(|take| take.at);
                 let place = known.and_then(|known| known.row_place(row));
                 (taken, place.map(|place| place.orbit))
             };
@@ -154,7 +198,9 @@ impl Reader {
     fn plan_rows(&self, sources: &Sources<'_>) -> Vec<PlanRow> {
         let shown = |((row, id), (taken, orbit)): ((_, String), &_)| {
             let repos = sources.repos(row);
-            let names = self.screen.names([sources.task.as_str(), &row.line], &repos);
+            let names = self
+                .screen
+                .names([sources.task.as_str(), &row.line], &repos);
             (!names).then_some(Shown {
                 row,
                 id,
@@ -165,7 +211,12 @@ impl Reader {
         };
         let rows = &sources.plan.rows;
         let log = &sources.log;
-        let shown: Vec<Shown<'_>> = rows.iter().zip(ids(rows)).zip(log).filter_map(shown).collect();
+        let shown: Vec<Shown<'_>> = rows
+            .iter()
+            .zip(ids(rows))
+            .zip(log)
+            .filter_map(shown)
+            .collect();
         let row = |Shown {
                        row,
                        id,
@@ -177,8 +228,12 @@ impl Reader {
             let label = self.label(row, repos);
             PlanRow {
                 id: self.line(id, repos),
-                label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
-                text: label.and_then(|label| Passage::of(&label.text, &[], &self.screen, repos).ok()),
+                label: label
+                    .as_ref()
+                    .and_then(|label| self.line(&label.name, repos)),
+                text: label.and_then(|label| {
+                    Passage::of(&label.text, &[], &self.screen, repos).ok()
+                }),
                 owners: self.owners(row),
                 taken: *taken,
                 state: sources.now.progress(sources.task, row),
@@ -189,7 +244,9 @@ impl Reader {
                     .filter_map(|name| self.line(&name.to_string(), repos))
                     .collect(),
                 orbit: *orbit,
-                after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
+                after: first
+                    .filter_map(|first| self.line(&first.id, &first.repos))
+                    .collect(),
                 elsewhere: self.elsewhere(row, sources),
                 words: row
                     .needs
@@ -205,15 +262,21 @@ impl Reader {
     fn elsewhere(&self, row: &Row, sources: &Sources<'_>) -> Vec<TaskRow> {
         let mut found: Vec<TaskRow> = Vec::new();
         for need in &row.needs {
-            let What::Row { task: Some(task), id } = &need.what else {
+            let What::Row {
+                task: Some(task),
+                id,
+            } = &need.what
+            else {
                 continue;
             };
-            let Some(plan) = sources.plans.get(task).filter(|_| task != sources.task) else {
+            let Some(plan) = sources.plans.get(task).filter(|_| task != sources.task)
+            else {
                 continue;
             };
             let repos = sources.places.repos(task.as_str());
             let written = plan.row(id);
-            let shown = written.filter(|row| !self.screen.names([task.as_str(), &row.line], &repos));
+            let shown = written
+                .filter(|row| !self.screen.names([task.as_str(), &row.line], &repos));
             let first = shown.and_then(|written| {
                 Some(TaskRow {
                     row: self.line(id, &repos)?,
@@ -235,6 +298,8 @@ impl Sources<'_> {
             .iter()
             .filter_map(Need::task)
             .flat_map(|task| self.places.repos(task.as_str()));
-        theirs.chain(self.places.repos(self.task.as_str())).collect()
+        theirs
+            .chain(self.places.repos(self.task.as_str()))
+            .collect()
     }
 }

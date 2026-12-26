@@ -1,17 +1,40 @@
 //! `co hook write`: with `build/memory.toml`'s `only_way` on, a call that writes into a Claude project's memory folder is
 //! refused with the command that takes a note; every other call goes on.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+};
 
-use co_cli::cmd::hook::call::{ToolCall, ToolInput};
-use co_cli::cmd::hook::write::{LINE, WriteHook};
-use co_cli::{Company, Context};
-use co_core::{Build, Env, SystemClock};
-use serde::{Deserialize, Serialize};
+use co_cli::{
+    Company,
+    Context,
+    cmd::hook::{
+        call::{
+            ToolCall,
+            ToolInput,
+        },
+        write::{
+            LINE,
+            WriteHook,
+        },
+    },
+};
+use co_core::{
+    Build,
+    Env,
+    SystemClock,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::TempDir;
 
 /// The home the hook's calls are read under.
@@ -59,7 +82,10 @@ impl Switch {
 
     /// What the hook prints for `text`.
     fn answer(&self, text: &str) -> String {
-        let env = Env(BTreeMap::from([(OsString::from("HOME"), OsString::from(HOME))]));
+        let env = Env(BTreeMap::from([(
+            OsString::from("HOME"),
+            OsString::from(HOME),
+        )]));
         let mut out = Vec::new();
         let mut ctx = Context {
             company: Company::new(&env, Build::at(self.0.path()), SystemClock),
@@ -80,7 +106,8 @@ impl Switch {
             call,
             cwd: cwd.to_owned(),
         };
-        let printed = self.answer(&serde_json::to_string(&input).expect("the hook's input"));
+        let printed =
+            self.answer(&serde_json::to_string(&input).expect("the hook's input"));
         if printed.is_empty() {
             return false;
         }
@@ -91,7 +118,10 @@ impl Switch {
                 permission_decision_reason: LINE.to_owned(),
             },
         };
-        assert_eq!(serde_json::from_str::<Answer>(&printed).expect("an answer"), expected);
+        assert_eq!(
+            serde_json::from_str::<Answer>(&printed).expect("an answer"),
+            expected
+        );
         true
     }
 
@@ -163,7 +193,10 @@ fn a_shell_write_into_a_memory_folder_is_refused() {
         assert!(on.refuses_line(line), "{line}");
     }
     let folder = Path::new(HOME).join(FOLDER);
-    assert!(on.refuses_line_in("echo x > a.md", &folder), "the session's own folder");
+    assert!(
+        on.refuses_line_in("echo x > a.md", &folder),
+        "the session's own folder"
+    );
 }
 
 /// Break: each file a line names taken as written, a heredoc's text among them.

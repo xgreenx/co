@@ -1,14 +1,30 @@
 //! What Slack pushes, read as somebody's message to the application.
 
-use co_core::{ChatMessage, ChatPerson, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    ChatMessage,
+    ChatPerson,
+    SlackConversation,
+    SlackIdError,
+    SlackPerson,
+    SlackTime,
+    SlackWorkspace,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
 
-use crate::book::Noted;
-use crate::call::SlackSelf;
-use crate::place::SlackPlace;
-use crate::record::{ChatRecord, ChatStep};
-use crate::say::Spot;
+use crate::{
+    book::Noted,
+    call::SlackSelf,
+    place::SlackPlace,
+    record::{
+        ChatRecord,
+        ChatStep,
+    },
+    say::Spot,
+};
 
 /// Somebody's message to the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,7 +177,9 @@ impl Mark {
     pub(crate) fn of(mark: &str) -> Mark {
         Mark {
             event_type: "company_answer".to_owned(),
-            event_payload: Marked { mark: mark.to_owned() },
+            event_payload: Marked {
+                mark: mark.to_owned(),
+            },
         }
     }
 }
@@ -190,9 +208,14 @@ impl Heard {
 
 impl Event {
     /// Whether it is a message to the application that is `own`, in `conversation`.
-    pub(crate) fn is_to(&self, own: &SlackSelf, conversation: &SlackConversation) -> bool {
+    pub(crate) fn is_to(
+        &self,
+        own: &SlackSelf,
+        conversation: &SlackConversation,
+    ) -> bool {
         let mentions = |text: &String| text.contains(&own.mention());
-        SlackPlace::from(conversation.clone()) == SlackPlace::Direct || self.text.as_ref().is_some_and(mentions)
+        SlackPlace::from(conversation.clone()) == SlackPlace::Direct
+            || self.text.as_ref().is_some_and(mentions)
     }
 
     /// Whether the application that is `own` posted it with `mark`.
@@ -202,7 +225,11 @@ impl Event {
     }
 
     /// What a person says in it, in `conversation`.
-    pub(crate) fn heard(self, conversation: &SlackConversation, own: &SlackSelf) -> Result<Heard, Ignored> {
+    pub(crate) fn heard(
+        self,
+        conversation: &SlackConversation,
+        own: &SlackSelf,
+    ) -> Result<Heard, Ignored> {
         if self.bot_id.is_some() || self.bot_profile.is_some() || self.app_id.is_some() {
             return Err(Ignored::Program);
         }

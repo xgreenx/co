@@ -1,26 +1,81 @@
 //! The questions a change is asked about its calls to other services: the author's answers, the reviewer's judgements
 //! and what an approve and a merge wait for.
 
-use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::{
+    path::Path,
+    sync::atomic::Ordering,
+};
 
-use co_core::{PrOutside, PrState, Sha, Subject, Verdict};
-use co_fixtures::Suite;
-use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
-use co_fixtures::github::{Asked, FakeGitHub};
-use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
-use co_github::{PR_FILES, RollupState};
-use co_review::answers::{AskedAt, AskedTask, Callers, GivenAnswers, NoCallers, Weighed};
-use co_review::findings::Findings;
-use co_review::live::{Live, Reads};
-use co_review::merge::MergeRequest;
-use co_review::verdict::Judgment;
-use co_store::task::{NoReviews, TaskFile, Tasks};
+use co_core::{
+    PrOutside,
+    PrState,
+    Sha,
+    Subject,
+    Verdict,
+};
+use co_fixtures::{
+    Suite,
+    cost::{
+        Cost,
+        FEW,
+        HoldsCosts as _,
+        MANY,
+        line,
+    },
+    github::{
+        Asked,
+        FakeGitHub,
+    },
+    tasks::{
+        HEAD,
+        REPO,
+        URL,
+        commit_id,
+        pull,
+        subject,
+    },
+};
+use co_github::{
+    PR_FILES,
+    RollupState,
+};
+use co_review::{
+    answers::{
+        AskedAt,
+        AskedTask,
+        Callers,
+        GivenAnswers,
+        NoCallers,
+        Weighed,
+    },
+    findings::Findings,
+    live::{
+        Live,
+        Reads,
+    },
+    merge::MergeRequest,
+    verdict::Judgment,
+};
+use co_store::task::{
+    NoReviews,
+    TaskFile,
+    Tasks,
+};
 use serde::Serialize;
 
-use crate::findings::{DROPPED, Doc, Found};
-use crate::fixture::{Desk, LATER, Outcome};
-use crate::merge;
+use crate::{
+    findings::{
+        DROPPED,
+        Doc,
+        Found,
+    },
+    fixture::{
+        Desk,
+        LATER,
+        Outcome,
+    },
+    merge,
+};
 
 /// One kind of call with two questions; `MODE` is filled in.
 const SETTINGS: &str = r#"
@@ -113,7 +168,12 @@ text = "The guard is empty?"
 card = "cards/auditor.md:4"
 "#;
 /// The file the change adds, with one call and the line that bounds it.
-const ONE: &[&str] = &["fn go() {", "    http.get(first);", "    within(LIMIT);", "}"];
+const ONE: &[&str] = &[
+    "fn go() {",
+    "    http.get(first);",
+    "    within(LIMIT);",
+    "}",
+];
 /// The file with a second call.
 const TWO: &[&str] = &[
     "fn go() {",
@@ -123,7 +183,12 @@ const TWO: &[&str] = &[
     "}",
 ];
 /// The file without the line that bounds the first call.
-const UNBOUND: &[&str] = &["fn go() {", "    http.get(first);", "    http.get(second);", "}"];
+const UNBOUND: &[&str] = &[
+    "fn go() {",
+    "    http.get(first);",
+    "    http.get(second);",
+    "}",
+];
 
 /// An entry of the list, as each side writes it.
 #[derive(Clone, Copy, Serialize)]
@@ -295,7 +360,11 @@ impl Case {
     }
 
     /// The same where `callers` follows the change.
-    pub(crate) fn before_by(&self, key: &str, callers: &dyn Callers) -> Outcome<Option<String>> {
+    pub(crate) fn before_by(
+        &self,
+        key: &str,
+        callers: &dyn Callers,
+    ) -> Outcome<Option<String>> {
         let at = AskedAt {
             task_id: &self.desk.task,
             pr: &pull(URL),
@@ -306,7 +375,12 @@ impl Case {
     }
 
     /// What the approve of `key` with `findings` prints of `own`, once it is recorded.
-    pub(crate) fn own(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<String> {
+    pub(crate) fn own(
+        &self,
+        key: &str,
+        findings: &[Found<'_>],
+        own: &[OwnEntry<'_>],
+    ) -> Outcome<String> {
         let weighed = self.own_weighed(key, findings, own)?;
         if let Some(refused) = weighed.refused {
             return Err(format!("refused: {refused}").into());
@@ -315,12 +389,25 @@ impl Case {
     }
 
     /// Why the approve with `findings` and the answers `own` is refused.
-    pub(crate) fn own_refused(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<String> {
+    pub(crate) fn own_refused(
+        &self,
+        key: &str,
+        findings: &[Found<'_>],
+        own: &[OwnEntry<'_>],
+    ) -> Outcome<String> {
         let weighed = self.own_weighed(key, findings, own)?;
-        Ok(weighed.refused.ok_or("the verdict went through")?.to_string())
+        Ok(weighed
+            .refused
+            .ok_or("the verdict went through")?
+            .to_string())
     }
 
-    fn own_weighed(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<Weighed> {
+    fn own_weighed(
+        &self,
+        key: &str,
+        findings: &[Found<'_>],
+        own: &[OwnEntry<'_>],
+    ) -> Outcome<Weighed> {
         self.traces_weighed(key, findings, own, &[])
     }
 
@@ -388,8 +475,11 @@ impl Case {
     fn push_files(&mut self, head: &str, count: usize) {
         self.head = commit_id(head);
         let names: Vec<String> = (0..count).map(|n| format!("src/part{n}.rs")).collect();
-        self.github
-            .add(URL, head, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        self.github.add(
+            URL,
+            head,
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
         for name in names {
             let key = (REPO.to_owned(), name.clone(), head.to_owned());
             self.github.texts.insert(key, "struct Part;".to_owned());
@@ -405,7 +495,12 @@ impl Case {
     }
 
     /// The same, with the questions past the limit where `all`.
-    pub(crate) fn linked(&self, key: &str, answers: Option<&[Entry]>, all: bool) -> Outcome<String> {
+    pub(crate) fn linked(
+        &self,
+        key: &str,
+        answers: Option<&[Entry]>,
+        all: bool,
+    ) -> Outcome<String> {
         let answers = answers
             .map(|answers| serde_json::to_string(&List { answers }))
             .transpose()?;
@@ -416,11 +511,19 @@ impl Case {
             sha: &self.head,
             callers: &NoCallers,
         };
-        Ok(self.desk.co(key).ask_author(&self.github, at, given.as_ref(), all)?)
+        Ok(self
+            .desk
+            .co(key)
+            .ask_author(&self.github, at, given.as_ref(), all)?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
-    pub(crate) fn weigh(&self, key: &str, findings: &[Found<'_>], answers: &[Entry]) -> Outcome<Weighed> {
+    pub(crate) fn weigh(
+        &self,
+        key: &str,
+        findings: &[Found<'_>],
+        answers: &[Entry],
+    ) -> Outcome<Weighed> {
         let review = Review {
             doc: Doc::of("approve", findings),
             answers,
@@ -468,13 +571,19 @@ impl Case {
     /// Why the peer's approve with `answers` is refused; empty where it goes through.
     fn refused(&self, answers: &[Entry]) -> Outcome<String> {
         let weighed = self.weigh("peer", &[], answers)?;
-        Ok(weighed.refused.map(|why| why.to_string()).unwrap_or_default())
+        Ok(weighed
+            .refused
+            .map(|why| why.to_string())
+            .unwrap_or_default())
     }
 }
 
 /// The lines of `text` that number a place.
 fn places(text: &str) -> Vec<&str> {
-    let numbered = |line: &&str| line.split_once(". ").is_some_and(|(n, _)| n.parse::<usize>().is_ok());
+    let numbered = |line: &&str| {
+        line.split_once(". ")
+            .is_some_and(|(n, _)| n.parse::<usize>().is_ok())
+    };
     text.lines().filter(numbered).collect()
 }
 
@@ -489,7 +598,10 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
     assert!(asked.contains("silent: It never answers?"), "{asked}");
 
     let waits = case.weigh("peer", &[], &[])?;
-    let why = waits.refused.ok_or("an approve without answers")?.to_string();
+    let why = waits
+        .refused
+        .ok_or("an approve without answers")?
+        .to_string();
     assert_eq!(places(&why), [first], "{why}");
     let rung = waits.rings.ok_or("nobody is rung")?;
     assert_eq!(rung.member, "local_developer");
@@ -507,7 +619,10 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
     );
     assert!(why.contains("silent: It never answers?"), "{why}");
     let entry = serde_json::to_string(&HELD[0])?;
-    assert!(why.contains(&format!("An entry of \"answers\": {entry}")), "{why}");
+    assert!(
+        why.contains(&format!("An entry of \"answers\": {entry}")),
+        "{why}"
+    );
     assert_eq!(case.refused(&HELD)?, "");
     assert_eq!(case.refused(&[])?, "", "the judgements stand");
 
@@ -536,12 +651,19 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
     let mut case = Case::open("told")?;
     let stays = |case: &Case, key: &str| -> Outcome<String> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
-        Ok(case.desk.co(key).stays_draft(&case.github, pr)?.unwrap_or_default())
+        Ok(case
+            .desk
+            .co(key)
+            .stays_draft(&case.github, pr)?
+            .unwrap_or_default())
     };
     let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
     for key in ["developer", "team-lead"] {
         let why = stays(&case, key)?;
-        assert!(why.starts_with("its author answers these first.\n"), "{why}");
+        assert!(
+            why.starts_with("its author answers these first.\n"),
+            "{why}"
+        );
         assert_eq!(places(&why), [first], "{why}");
     }
     assert_eq!(case.recorded("asked")?, [""; 0], "a look records nothing");
@@ -554,7 +676,10 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
 
     let mut other = case.github.prs.get(URL).ok_or("the request")?.clone();
     other.reference = format!("https://github.com/{REPO}/pull/71").parse()?;
-    let why = case.desk.co("developer").stays_draft(&case.github, &other)?;
+    let why = case
+        .desk
+        .co("developer")
+        .stays_draft(&case.github, &other)?;
     let why = why.ok_or("a request of no task is held back")?;
     assert!(why.starts_with("no open task links https://"), "{why}");
 
@@ -579,8 +704,12 @@ fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcom
     assert_eq!(asked(Some(REPO))?, Some(AskedTask::OneOf));
     assert_eq!(AskedTask::OneOf.to_string(), "<task>");
     let plan = |state: &str| {
-        let row = format!("| A. work | dry-developer (took; was free (developer)) | {REPO} | {state} |");
-        let text = format!("| task | owner | files it owns | state |\n|---|---|---|---|\n{row}\n");
+        let row = format!(
+            "| A. work | dry-developer (took; was free (developer)) | {REPO} | {state} |"
+        );
+        let text = format!(
+            "| task | owner | files it owns | state |\n|---|---|---|---|\n{row}\n"
+        );
         std::fs::write(case.desk.store().root().join(&second).join("plan.md"), text)
     };
     plan("open")?;
@@ -633,7 +762,10 @@ fn a_judgement_ends_with_its_answer_and_a_finding_with_its_head() -> Outcome {
 fn a_mode_that_tells_refuses_nothing_and_off_asks_nothing() -> Outcome {
     let told = Case::open("told")?;
     let weighed = told.weigh("peer", &[], &[])?;
-    assert!(weighed.refused.is_none() && weighed.rings.is_none(), "{weighed:?}");
+    assert!(
+        weighed.refused.is_none() && weighed.rings.is_none(),
+        "{weighed:?}"
+    );
     assert_eq!(places(&weighed.said).len(), 1, "{}", weighed.said);
     let off = Case::open("off")?;
     assert_eq!(off.link("developer", None)?, "");
@@ -653,7 +785,10 @@ fn a_refused_verdict_leaves_no_judgement() -> Outcome {
     let path = case.suite.root().join("review.json");
     std::fs::write(&path, serde_json::to_string(&review)?)?;
     let misnamed = [format!("{}none", Verdict::COVERS)];
-    let refused = case.weighed("peer", &path, &misnamed).err().map(|e| e.to_string());
+    let refused = case
+        .weighed("peer", &path, &misnamed)
+        .err()
+        .map(|e| e.to_string());
     assert!(refused.is_some_and(|why| why.contains("--checks")));
     assert!(case.refused(&[])?.contains("silent of calls"));
     assert_eq!(case.refused(&HELD)?, "");
@@ -678,13 +813,19 @@ fn a_mode_that_tells_goes_on_where_nobody_answers() -> Outcome {
         case.push(HEAD, ONE);
         let weighed = case.weigh("peer", &[], &[]).map_err(|e| e.to_string());
         if mode == "held" {
-            assert!(linked.is_err() && weighed.is_err(), "{linked:?} {weighed:?}");
+            assert!(
+                linked.is_err() && weighed.is_err(),
+                "{linked:?} {weighed:?}"
+            );
             continue;
         }
         let weighed = weighed?;
         assert!(weighed.refused.is_none(), "{weighed:?}");
         for said in [linked?, weighed.said] {
-            assert!(said.starts_with("no question about this change is asked"), "{said}");
+            assert!(
+                said.starts_with("no question about this change is asked"),
+                "{said}"
+            );
         }
     }
     Ok(())
@@ -707,7 +848,10 @@ fn lines_of_the_tasks_one_file_count_and_move_with_the_first_new_line() -> Outco
 
     case.link("developer", Some(&ANSWERS))?;
     let record = case.record()?;
-    assert!(record.starts_with(&older) && record.len() > older.len(), "{record}");
+    assert!(
+        record.starts_with(&older) && record.len() > older.len(),
+        "{record}"
+    );
     assert_eq!(
         record.matches(r#""kind": "asked""#).count(),
         1,
@@ -723,11 +867,15 @@ fn lines_of_the_tasks_one_file_count_and_move_with_the_first_new_line() -> Outco
 #[test]
 fn the_author_answers_and_one_reviewer_judges() -> Outcome {
     let case = Case::open("held")?;
-    let refused = |done: Outcome<String>| done.err().map(|e| e.to_string()).unwrap_or_default();
+    let refused =
+        |done: Outcome<String>| done.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(refused(case.link("peer", Some(&ANSWERS))).contains("only the author"));
     assert!(case.weigh("team-lead", &[], &[])?.refused.is_none());
     case.link("developer", Some(&ANSWERS))?;
-    let by_lead = case.weigh("team-lead", &[], &HELD).err().map(|e| e.to_string());
+    let by_lead = case
+        .weigh("team-lead", &[], &HELD)
+        .err()
+        .map(|e| e.to_string());
     assert!(by_lead.is_some_and(|why| why.contains("judges the author's answers")));
     Ok(())
 }
@@ -783,8 +931,14 @@ fn an_entry_that_fits_no_question_is_refused_with_why() -> Outcome {
         (HELD[0], "the reviewer judges"),
     ];
     for (entry, why) in cases {
-        let said = case.link("developer", Some(&[entry])).err().map(|e| e.to_string());
-        assert!(said.as_ref().is_some_and(|said| said.contains(why)), "{why}: {said:?}");
+        let said = case
+            .link("developer", Some(&[entry]))
+            .err()
+            .map(|e| e.to_string());
+        assert!(
+            said.as_ref().is_some_and(|said| said.contains(why)),
+            "{why}: {said:?}"
+        );
     }
     let open = case.weigh("peer", &[], &HELD).err().map(|e| e.to_string());
     assert!(open.is_some_and(|why| why.contains("the author has not answered it")));
@@ -793,7 +947,10 @@ fn an_entry_that_fits_no_question_is_refused_with_why() -> Outcome {
         finding: Some(1),
         ..SILENT
     };
-    let stray = case.weigh("peer", &[], &[nothing]).err().map(|e| e.to_string());
+    let stray = case
+        .weigh("peer", &[], &[nothing])
+        .err()
+        .map(|e| e.to_string());
     assert!(stray.is_some_and(|why| why.contains("this review has no finding 1")));
     Ok(())
 }
@@ -820,7 +977,11 @@ fn one_entry_speaks_for_several_calls_and_names_its_commit() -> Outcome {
     };
     case.link("developer", Some(&[silent, both(ANSWERS[1])]))?;
     let record = case.record()?;
-    assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
+    assert_eq!(
+        record.matches(&format!(r#""mended": "{HEAD}""#)).count(),
+        2,
+        "{record}"
+    );
     assert_eq!(case.refused(&HELD.map(both))?, "");
     Ok(())
 }
@@ -847,15 +1008,25 @@ fn an_answer_names_its_commit_by_the_first_digits() -> Outcome {
         none.contains("no commit of") && none.contains("begins with 0123456"),
         "{none}"
     );
-    assert!(refused(&case, &HEAD[..6]).is_some_and(|why| why.contains("7 to 40 hex digits")));
+    assert!(
+        refused(&case, &HEAD[..6]).is_some_and(|why| why.contains("7 to 40 hex digits"))
+    );
     let twin = format!("{}{}", &HEAD[..7], "0".repeat(33));
-    case.github.older.insert(URL.to_owned(), vec![commit_id(&twin)]);
-    assert!(refused(&case, &HEAD[..7]).is_some_and(|why| why.contains("several commits")));
+    case.github
+        .older
+        .insert(URL.to_owned(), vec![commit_id(&twin)]);
+    assert!(
+        refused(&case, &HEAD[..7]).is_some_and(|why| why.contains("several commits"))
+    );
 
     case.github.older.clear();
     case.link("developer", Some(&[named(&HEAD[..7])]))?;
     let record = case.record()?;
-    assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
+    assert_eq!(
+        record.matches(&format!(r#""mended": "{HEAD}""#)).count(),
+        2,
+        "{record}"
+    );
     Ok(())
 }
 
@@ -918,14 +1089,28 @@ fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
 
     assert_eq!(case.link("developer", None)?, "");
     let pr = case.github.prs.get(URL).ok_or("the request")?;
-    assert_eq!(case.desk.co("developer").stays_draft(&case.github, pr)?, None);
-    let answered = case.link("developer", Some(&ANSWERS)).expect_err("an answer");
-    assert!(answered.to_string().contains("no answer is recorded"), "{answered}");
+    assert_eq!(
+        case.desk.co("developer").stays_draft(&case.github, pr)?,
+        None
+    );
+    let answered = case
+        .link("developer", Some(&ANSWERS))
+        .expect_err("an answer");
+    assert!(
+        answered.to_string().contains("no answer is recorded"),
+        "{answered}"
+    );
 
     let weighed = case.weigh("peer", &[], &[])?;
-    assert!(weighed.refused.is_none() && weighed.rings.is_none(), "{weighed:?}");
+    assert!(
+        weighed.refused.is_none() && weighed.rings.is_none(),
+        "{weighed:?}"
+    );
     let judged = case.weigh("peer", &[], &HELD).expect_err("a judgement");
-    assert!(judged.to_string().contains("gave none to judge"), "{judged}");
+    assert!(
+        judged.to_string().contains("gave none to judge"),
+        "{judged}"
+    );
 
     let request = MergeRequest {
         pr: pull(URL),
@@ -958,12 +1143,20 @@ fn the_calls_of_a_change_from_outside_stand_before_the_auditor() -> Outcome {
     let point = "- src/net.rs:2 `http.get(first);` (site-read): silent, refusing\n";
     let read = |case: &Case, key: &str| -> Outcome<String> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
-        let put = case.desk.co(key).ask_reader(&case.github, pr, &NoCallers, None)?;
+        let put = case
+            .desk
+            .co(key)
+            .ask_reader(&case.github, pr, &NoCallers, None)?;
         Ok(put.unwrap_or_default())
     };
-    let before = |case: &Case, key: &str| -> Outcome<String> { Ok(case.before(key)?.unwrap_or_default()) };
+    let before = |case: &Case, key: &str| -> Outcome<String> {
+        Ok(case.before(key)?.unwrap_or_default())
+    };
 
-    for said in [before(&case, "security-auditor")?, read(&case, "security-auditor")?] {
+    for said in [
+        before(&case, "security-auditor")?,
+        read(&case, "security-auditor")?,
+    ] {
         assert!(
             said.contains("- blank: ") && !said.contains(point),
             "a member's change: {said}"
@@ -975,8 +1168,14 @@ fn the_calls_of_a_change_from_outside_stand_before_the_auditor() -> Outcome {
     let earlier = reads();
     before(&case, "security-auditor")?;
     assert_eq!(reads() - earlier, 1, "the list of files is read once");
-    for said in [before(&case, "security-auditor")?, read(&case, "security-auditor")?] {
-        assert!(said.starts_with("This change calls other services"), "{said}");
+    for said in [
+        before(&case, "security-auditor")?,
+        read(&case, "security-auditor")?,
+    ] {
+        assert!(
+            said.starts_with("This change calls other services"),
+            "{said}"
+        );
         assert!(said.contains("silent: It never answers?\n"), "{said}");
         assert!(said.contains(point) && said.contains("- blank: "), "{said}");
     }
@@ -1030,7 +1229,10 @@ fn sets_that_do_not_read_are_told_of_and_the_calls_still_hold() -> Outcome {
     case.set("scopes.toml", "no scope")?;
     let weighed = case.weigh("peer", &[], &HELD)?;
     assert!(weighed.refused.is_none(), "{weighed:?}");
-    assert!(weighed.said.starts_with("no set of questions is read: "), "{weighed:?}");
+    assert!(
+        weighed.said.starts_with("no set of questions is read: "),
+        "{weighed:?}"
+    );
     Ok(())
 }
 
@@ -1054,7 +1256,10 @@ fn a_file_github_gives_no_patch_of_is_named() -> Outcome {
     let mut case = Case::open("told")?;
     case.github.patches.clear();
     let said = case.weigh("peer", &[], &[])?.said;
-    assert_eq!(said, "not read for the questions: src/net.rs, GitHub gives no patch\n");
+    assert_eq!(
+        said,
+        "not read for the questions: src/net.rs, GitHub gives no patch\n"
+    );
     Ok(())
 }
 
@@ -1078,7 +1283,8 @@ fn a_change_is_asked_a_few_questions_at_one_time_and_told_of_the_rest() -> Outco
     ];
     assert_eq!(places(&asked), expected, "{asked}");
     assert!(
-        asked.contains("Show each.") && asked.contains("old-reader: Who reads the old shape?"),
+        asked.contains("Show each.")
+            && asked.contains("old-reader: Who reads the old shape?"),
         "{asked}"
     );
     let rest = format!(
@@ -1094,7 +1300,11 @@ fn a_change_is_asked_a_few_questions_at_one_time_and_told_of_the_rest() -> Outco
         ..SILENT
     };
     let answered = case.link("developer", Some(&[first]))?;
-    assert_eq!(places(&answered), expected[..2], "an answer brings no further question");
+    assert_eq!(
+        places(&answered),
+        expected[..2],
+        "an answer brings no further question"
+    );
     assert!(answered.ends_with(&rest), "{answered}");
     let all = case.linked("developer", None, true)?;
     let expected = [
@@ -1129,7 +1339,10 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
     );
     assert_eq!(case.refused(&[])?, "", "no approve waits for a set");
 
-    case.push(&"c".repeat(40), &["// A row.", "#[derive(Serialize)]", "struct Row;"]);
+    case.push(
+        &"c".repeat(40),
+        &["// A row.", "#[derive(Serialize)]", "struct Row;"],
+    );
     let same = case.link("developer", None)?;
     assert_eq!(
         places(&same),
@@ -1155,13 +1368,18 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
         ],
     );
     let again = case.link("developer", None)?;
-    let expected = "1. the change (stored-shape: src/net.rs:3 and 1 more): old-reader, old-rows";
+    let expected =
+        "1. the change (stored-shape: src/net.rs:3 and 1 more): old-reader, old-rows";
     assert_eq!(places(&again), [expected, "2. the change: simpler"]);
 
     let both = ["#[derive(Serialize)]", "struct Row;"];
     case.link("developer", Some(&[stored]))?;
     case.push(&"e".repeat(40), &both);
-    let patch = case.github.patches.get_mut("src/net.rs").expect("the patch");
+    let patch = case
+        .github
+        .patches
+        .get_mut("src/net.rs")
+        .expect("the patch");
     patch.push_str("-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Serialize)]\n-struct Gone;\n");
     let gone = case.link("developer", None)?;
     let expected = "1. the change (stored-shape: src/net.rs without `#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash,…` and 1 more): \
@@ -1175,21 +1393,38 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
 #[test]
 fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
     let mut case = Case::by_role()?;
-    assert_eq!(case.link("developer", None)?, "", "the author is asked none of them");
+    assert_eq!(
+        case.link("developer", None)?,
+        "",
+        "the author is asked none of them"
+    );
     let asked = case.before("peer")?.ok_or("asked nothing")?;
     let two = "Before your verdict.\n- reads (stored-shape: src/net.rs:1): Who reads it?\n- case (stored-shape: \
                src/net.rs:1): Which input is untried?\nAnswer in the findings file";
     assert!(asked.starts_with(two), "{asked}");
     assert!(asked.ends_with("No verdict is recorded yet.\n"), "{asked}");
     let auditor = case.before("security-auditor")?.ok_or("asked nothing")?;
-    assert!(auditor.contains("\n- blank: The guard is empty?\n"), "{auditor}");
+    assert!(
+        auditor.contains("\n- blank: The guard is empty?\n"),
+        "{auditor}"
+    );
     assert!(!auditor.contains("reads"), "{auditor}");
-    let own = case.before("developer").expect_err("the author").to_string();
+    let own = case
+        .before("developer")
+        .expect_err("the author")
+        .to_string();
     assert!(own.starts_with("you wrote "), "{own}");
 
     assert_eq!(case.before("peer")?, Some(asked));
-    assert_eq!(case.recorded("review-asked")?.len(), 2, "once for each reviewer");
-    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    assert_eq!(
+        case.recorded("review-asked")?.len(),
+        2,
+        "once for each reviewer"
+    );
+    case.push(
+        &"c".repeat(40),
+        &["#[derive(Clone, Serialize)]", "struct Row;"],
+    );
     case.before("peer")?;
     assert_eq!(case.recorded("review-asked")?.len(), 3, "and at each head");
 
@@ -1206,12 +1441,19 @@ fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
     case.link("developer", None)?;
     let read = |case: &Case, key: &str| -> Outcome<Option<String>> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
-        Ok(case.desk.co(key).ask_reader(&case.github, pr, &NoCallers, None)?)
+        Ok(case
+            .desk
+            .co(key)
+            .ask_reader(&case.github, pr, &NoCallers, None)?)
     };
     let put = read(&case, "peer")?.ok_or("asked nothing")?;
     let before = case.before("peer")?.ok_or("asked nothing")?;
     assert_eq!(format!("{put}No verdict is recorded yet.\n"), before);
-    assert_eq!(case.recorded("review-asked")?.len(), 1, "both are one asking");
+    assert_eq!(
+        case.recorded("review-asked")?.len(),
+        1,
+        "both are one asking"
+    );
     assert_eq!(read(&case, "developer")?, None, "its author");
     assert_eq!(read(&case, "nobody")?, None, "who has no role there");
 
@@ -1227,7 +1469,10 @@ fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
     case.own("peer", &[found], &[READS, case_answer])?;
     assert_eq!(read(&case, "peer")?, None, "each is answered");
 
-    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    case.push(
+        &"c".repeat(40),
+        &["#[derive(Clone, Serialize)]", "struct Row;"],
+    );
     let pr = case.github.prs.get_mut(URL).ok_or("the request")?;
     pr.state = PrState::Merged;
     assert_eq!(read(&case, "peer")?, None, "it is merged");
@@ -1242,7 +1487,9 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
     let mut case = Case::by_role()?;
     let refused = case.own_refused("peer", &[], &[])?;
     assert!(
-        refused.starts_with("no verdict is recorded: 2 question(s) of your role have no answer."),
+        refused.starts_with(
+            "no verdict is recorded: 2 question(s) of your role have no answer."
+        ),
         "{refused}"
     );
     assert!(
@@ -1254,7 +1501,11 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
         case.desk.task, case.head
     );
     assert!(refused.ends_with(&format!("{again}.")), "{refused}");
-    assert_eq!(case.recorded("review-asked")?.len(), 1, "it is asked by its verdict");
+    assert_eq!(
+        case.recorded("review-asked")?.len(),
+        1,
+        "it is asked by its verdict"
+    );
     assert!(case.recorded("review-answered")?.is_empty());
 
     let found = Found {
@@ -1296,7 +1547,11 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
         "{refused}"
     );
     assert!(!refused.contains("- reads"), "{refused}");
-    assert_eq!(case.recorded("review-answered")?.len(), 1, "the answer it gave is kept");
+    assert_eq!(
+        case.recorded("review-answered")?.len(),
+        1,
+        "the answer it gave is kept"
+    );
 
     let case_answer = OwnEntry {
         question: "case",
@@ -1304,21 +1559,34 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
         cannot: Some("a test holds each"),
         finding: None,
     };
-    assert_eq!(case.own("peer", &[found], &[case_answer])?, "", "nothing is open");
+    assert_eq!(
+        case.own("peer", &[found], &[case_answer])?,
+        "",
+        "nothing is open"
+    );
     assert_eq!(
         case.own("peer", &[], &[])?,
         "",
         "the answers stand for a verdict given anew"
     );
     let asked = case.before("peer")?.ok_or("asked nothing")?;
-    assert!(asked.starts_with("you answered each question of the "), "{asked}");
+    assert!(
+        asked.starts_with("you answered each question of the "),
+        "{asked}"
+    );
     let answered = case.recorded("review-answered")?.join("\n");
     assert!(answered.contains("\"finding\": 1"), "{answered}");
     assert!(answered.contains("a test holds each"), "{answered}");
 
-    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    case.push(
+        &"c".repeat(40),
+        &["#[derive(Clone, Serialize)]", "struct Row;"],
+    );
     let later = case.own_refused("peer", &[], &[])?;
-    assert!(later.starts_with("no verdict is recorded: 1 question(s)"), "{later}");
+    assert!(
+        later.starts_with("no verdict is recorded: 1 question(s)"),
+        "{later}"
+    );
     assert!(later.contains("\n- past: "), "only what is new: {later}");
     let past = OwnEntry {
         question: "past",
@@ -1334,7 +1602,10 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
 
     let none = Case::with_sets("told")?;
     let said = none.own("peer", &[], &[])?;
-    assert!(!said.contains("of your role"), "no set is for a reviewer: {said}");
+    assert!(
+        !said.contains("of your role"),
+        "no set is for a reviewer: {said}"
+    );
     Ok(())
 }
 
@@ -1351,7 +1622,10 @@ fn a_request_that_was_in_a_half_is_asked_the_sets() -> Outcome {
     assert!(halved.contains("once-more"), "{halved}");
     std::fs::write(case.desk.store().root().join(case.record_path()), halved)?;
 
-    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
+    case.push(
+        &"c".repeat(40),
+        &["#[derive(Clone, Serialize)]", "struct Row;"],
+    );
 
     assert_eq!(places(&case.link("developer", None)?), places(&asked));
     Ok(())
@@ -1388,8 +1662,14 @@ fn the_changed_files_are_read_in_one_call() -> Outcome {
     }
     case.link("developer", None)?;
     let asked = case.github.asked.lock().map_err(|_| "a test panicked")?;
-    let texts: Vec<&Asked> = asked.iter().filter(|one| matches!(one, Asked::FileTexts(..))).collect();
+    let texts: Vec<&Asked> = asked
+        .iter()
+        .filter(|one| matches!(one, Asked::FileTexts(..)))
+        .collect();
     let paths = files.map(str::to_owned).to_vec();
-    assert_eq!(texts, [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]);
+    assert_eq!(
+        texts,
+        [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]
+    );
     Ok(())
 }

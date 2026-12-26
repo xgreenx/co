@@ -2,14 +2,29 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Serves;
 use co_core::{
-    Attendance, Limit, Presence, Refuses, SessionRecords, SessionsError, StaffList, StaffRoute, StaffRow, Wakes,
+    Attendance,
+    Limit,
+    Presence,
+    Refuses,
+    SessionRecords,
+    SessionsError,
+    StaffList,
+    StaffRoute,
+    StaffRow,
+    Wakes,
+    daemon::Serves,
 };
 use co_messages::messages::room::Room;
-use co_store::roster::{CLAUDE, Member, RosterError};
-use co_store::settings::Settings;
-use co_store::store::ReadStore;
+use co_store::{
+    roster::{
+        CLAUDE,
+        Member,
+        RosterError,
+    },
+    settings::Settings,
+    store::ReadStore,
+};
 use thiserror::Error;
 
 use crate::harness::Launchers;

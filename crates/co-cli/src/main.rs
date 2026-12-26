@@ -9,10 +9,17 @@
 )]
 
 use co_cli::Cli;
-use std::io::{self, IsTerminal};
-use std::process::ExitCode;
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::filter::LevelFilter;
+use std::{
+    io::{
+        self,
+        IsTerminal,
+    },
+    process::ExitCode,
+};
+use tracing_subscriber::{
+    EnvFilter,
+    filter::LevelFilter,
+};
 
 fn main() -> ExitCode {
     // Hooks and mods read co's standard error, so it carries warnings and errors unless RUST_LOG asks for more, and

@@ -14,7 +14,13 @@ fn a_quotation_stands_where_its_pieces_follow_each_other() {
     ] {
         assert!(Quotation::of(quote).stands_in(text), "{quote}");
     }
-    for quote in ["", " … ", "refusing … rejected", "allows", "lint … lint … lint"] {
+    for quote in [
+        "",
+        " … ",
+        "refusing … rejected",
+        "allows",
+        "lint … lint … lint",
+    ] {
         assert!(!Quotation::of(quote).stands_in(text), "{quote}");
     }
 }

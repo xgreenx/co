@@ -4,21 +4,51 @@
 //! message's; an example has one digit after its zeros, `P-0001`. A credential is what a shape of `approvals.toml` finds.
 //! In a test, an id, a session and a skill count nowhere; a path of a home counts everywhere.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::OsStr;
-use std::fmt;
-use std::fs::{self, FileType};
-use std::io;
-use std::iter;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    borrow::Cow,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashSet,
+    },
+    ffi::OsStr,
+    fmt,
+    fs::{
+        self,
+        FileType,
+    },
+    io,
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
-use co_core::company::{BOT_LOGIN, PUBLIC_REPOSITORIES};
-use co_core::{Build, ConfigError, Env, Home, IfThere as _, Refuses, RunError, pattern};
-use regex::{Match, Regex};
+use co_core::{
+    Build,
+    ConfigError,
+    Env,
+    Home,
+    IfThere as _,
+    Refuses,
+    RunError,
+    company::{
+        BOT_LOGIN,
+        PUBLIC_REPOSITORIES,
+    },
+    pattern,
+};
+use regex::{
+    Match,
+    Regex,
+};
 use serde::Deserialize;
-use sha1::{Digest as _, Sha1};
+use sha1::{
+    Digest as _,
+    Sha1,
+};
 use thiserror::Error;
 
 mod credentials;
@@ -42,9 +72,11 @@ const PRIVATE: &str = "@users.noreply.github.com";
 /// A line's end as JSON and code write it: its last letter is no part of the word after it.
 static ESCAPE: LazyLock<Regex> = pattern!(r"\\(?:[nrt]|u[0-9a-fA-F]{4})");
 /// A line that signs a text.
-static SIGNED: LazyLock<Regex> = pattern!(r"^(?i:[\w-]+-by): (?<name>[^<>]*)<(?<address>[^<>]*)>$");
+static SIGNED: LazyLock<Regex> =
+    pattern!(r"^(?i:[\w-]+-by): (?<name>[^<>]*)<(?<address>[^<>]*)>$");
 /// A test's file, or a sample of the page's answers.
-static TESTS: LazyLock<Regex> = pattern!(r"(?:^|/)(?:tests/|answers/[\p{L}\p{N}_.]+\.json$)");
+static TESTS: LazyLock<Regex> =
+    pattern!(r"(?:^|/)(?:tests/|answers/[\p{L}\p{N}_.]+\.json$)");
 /// The name `co` gives a member, `ada-1`.
 static MEMBER: LazyLock<Regex> = pattern!(r"^[a-z]+-\d+$");
 
@@ -55,7 +87,9 @@ pub enum NamesError {
     #[error("nothing was searched: {0}")]
     Settings(#[from] ConfigError),
     /// No word names the company, or a line would match every text.
-    #[error("nothing was searched: {WORDS} is empty, or holds a line that is blank or matches the empty text")]
+    #[error(
+        "nothing was searched: {WORDS} is empty, or holds a line that is blank or matches the empty text"
+    )]
     NoWords,
     /// The words make no pattern.
     #[error("nothing was searched: {WORDS}: {0}")]
@@ -115,7 +149,10 @@ impl Outside {
         let mut hash = Sha1::new();
         hash.update(format!("blob {}\0", held.len()));
         hash.update(held);
-        hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 }
 
@@ -141,7 +178,9 @@ impl fmt::Display for Found {
             What::Word(word) => f.write_str(word),
             What::WordInPath(word) => write!(f, "{word}, in its name"),
             What::Credential => f.write_str("a credential"),
-            What::Address => f.write_str("a mail address that is neither GitHub's private one nor the owner's"),
+            What::Address => f.write_str(
+                "a mail address that is neither GitHub's private one nor the owner's",
+            ),
         }
     }
 }
@@ -163,8 +202,12 @@ impl Going {
             Going::Pushed => {
                 "nothing was sent: what is pushed there is public. Change the commit itself, a later one does not hide it"
             }
-            Going::Said => "this text would be public. Say it without the word, the id or the credential",
-            Going::Kept => "a word or an id above belongs in the company's own settings or records",
+            Going::Said => {
+                "this text would be public. Say it without the word, the id or the credential"
+            }
+            Going::Kept => {
+                "a word or an id above belongs in the company's own settings or records"
+            }
         }
     }
 }
@@ -268,12 +311,20 @@ impl Names {
     pub fn of(build: &Build, home: &Home, env: Env) -> Result<Names, NamesError> {
         let text = build.text(WORDS)?;
         let words: Vec<String> = text.lines().map(|word| format!("(?:{word})")).collect();
-        let words = format!(r"(?:^|[^\p{{L}}\p{{N}}_])({})(?:[^\p{{L}}\p{{N}}_]|$)", words.join("|"));
-        let every = |word: &str| word.trim().is_empty() || Regex::new(word).is_ok_and(|word| word.is_match(""));
+        let words = format!(
+            r"(?:^|[^\p{{L}}\p{{N}}_])({})(?:[^\p{{L}}\p{{N}}_]|$)",
+            words.join("|")
+        );
+        let every = |word: &str| {
+            word.trim().is_empty() || Regex::new(word).is_ok_and(|word| word.is_match(""))
+        };
         if text.is_empty() || text.lines().any(every) {
             return Err(NamesError::NoWords);
         }
-        let public: Vec<String> = PUBLIC_REPOSITORIES.iter().map(|repo| regex::escape(repo)).collect();
+        let public: Vec<String> = PUBLIC_REPOSITORIES
+            .iter()
+            .map(|repo| regex::escape(repo))
+            .collect();
         let owners: BTreeSet<String> = PUBLIC_REPOSITORIES
             .iter()
             .filter_map(|repo| Some(regex::escape(repo.split_once('/')?.0)))
@@ -370,7 +421,11 @@ impl Names {
     }
 
     /// What the files at `paths` below `root` hold, counted as [`Names::tree`] counts them.
-    pub fn files(&self, root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Result<Finds, NamesError> {
+    pub fn files(
+        &self,
+        root: &Path,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> Result<Finds, NamesError> {
         let mut finds = Finds::default();
         for path in paths {
             let path = root.join(path);
@@ -383,14 +438,22 @@ impl Names {
     }
 
     /// Searches the file of this `kind` at `path` below `root`.
-    fn read_kept(&self, root: &Path, path: &Path, kind: FileType, finds: &mut Finds) -> Result<(), NamesError> {
+    fn read_kept(
+        &self,
+        root: &Path,
+        path: &Path,
+        kind: FileType,
+        finds: &mut Finds,
+    ) -> Result<(), NamesError> {
         // git sends no pipe or socket, and a read of one waits.
         if !kind.is_file() && !kind.is_symlink() {
             return Ok(());
         }
         let held = match kind.is_symlink() {
             // git keeps a link as the path it names.
-            true => fs::read_link(path).map(|to| to.into_os_string().into_encoded_bytes()),
+            true => {
+                fs::read_link(path).map(|to| to.into_os_string().into_encoded_bytes())
+            }
             false => fs::read(path),
         };
         let held = held.map_err(NamesError::read(path))?;
@@ -408,7 +471,11 @@ impl Names {
 
     /// Whether the file at `path`, whose bytes git names `blob`, is one of others.
     fn outside(&self, path: &str, blob: impl FnOnce() -> String) -> bool {
-        let mut listed = self.outside.iter().filter(|file| file.path == path).peekable();
+        let mut listed = self
+            .outside
+            .iter()
+            .filter(|file| file.path == path)
+            .peekable();
         listed.peek().is_some() && {
             let blob = blob();
             listed.any(|file| file.blob == blob)
@@ -431,7 +498,11 @@ impl Names {
             words.extend(Shape::Session.all(line));
         }
         if counts.skills {
-            words.extend(Shape::Token.all(line).filter(|word| self.skills.contains(*word)));
+            words.extend(
+                Shape::Token
+                    .all(line)
+                    .filter(|word| self.skills.contains(*word)),
+            );
         }
         words
     }
@@ -535,7 +606,8 @@ fn taken<'t>(
 ) -> impl Iterator<Item = &'t str> + 't {
     let mut at = 0;
     iter::from_fn(move || {
-        while let Some(found) = pattern.captures_at(text, at).and_then(|read| read.get(1)) {
+        while let Some(found) = pattern.captures_at(text, at).and_then(|read| read.get(1))
+        {
             if counts(found) {
                 at = found.end();
                 return Some(found.as_str());

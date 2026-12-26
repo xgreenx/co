@@ -1,17 +1,27 @@
 //! `co git`: the real git, run in place of this process with the words of a call that the shim did not judge itself.
 
-use std::env;
-use std::ffi::OsString;
-use std::io::{self, Write as _};
-use std::process::ExitCode;
+use std::{
+    env,
+    ffi::OsString,
+    io::{
+        self,
+        Write as _,
+    },
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_command::git::{GitCall, GitShim};
+use co_command::git::{
+    GitCall,
+    GitShim,
+};
 use co_core::Refusal;
 
 use super::push_stop::Held;
-use crate::Company;
-use crate::cmd::roles::CHECKOUT;
+use crate::{
+    Company,
+    cmd::roles::CHECKOUT,
+};
 
 /// What a shell ends with where it finds no program.
 const NOT_FOUND: u8 = 127;
@@ -27,7 +37,8 @@ pub struct GitArgs {
 impl GitArgs {
     /// Runs git in place of this process; returns only where the call is refused or git does not start.
     pub(crate) fn run(self, company: &Company<'_>) -> Result<ExitCode, Refusal> {
-        let cwd = env::current_dir().map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
+        let cwd = env::current_dir()
+            .map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
         let mut env = company.env().clone();
         // `bin/co` set the variable for this call alone: a co that git's hooks run from another checkout serves its own.
         env.0.remove(&OsString::from(CHECKOUT));

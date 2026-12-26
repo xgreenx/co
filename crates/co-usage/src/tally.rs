@@ -4,32 +4,78 @@
 mod attribution;
 mod listing;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::convert::Infallible;
-use std::fs;
-use std::mem;
-use std::path::{Path, PathBuf};
 #[cfg(feature = "test-helpers")]
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    convert::Infallible,
+    fs,
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+    },
+};
 
-use co_core::company::USAGE_HISTORY_TASK;
-use co_core::daemon::Serves;
-use co_core::{Build, Home, SessionRecords, Sessions, Whole as _};
-use co_store::store::Store;
-use co_store::task::TaskFile;
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Build,
+    Home,
+    SessionRecords,
+    Sessions,
+    Whole as _,
+    company::USAGE_HISTORY_TASK,
+    daemon::Serves,
+};
+use co_store::{
+    store::Store,
+    task::TaskFile,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::document::{Ask, Document, UsageRoute};
-use crate::job::Jobs;
-use crate::kept::{Kept, Loaded};
-use crate::lines::Reader;
-use crate::live::Meta;
-use crate::log::{Cursor, Entry, Grown, Kind, Log, PIECE};
-use crate::mail::Mail;
-use crate::refs::Words;
-use crate::reviews::Verdicts;
-use listing::{Folders, Listing};
+use crate::{
+    document::{
+        Ask,
+        Document,
+        UsageRoute,
+    },
+    job::Jobs,
+    kept::{
+        Kept,
+        Loaded,
+    },
+    lines::Reader,
+    live::Meta,
+    log::{
+        Cursor,
+        Entry,
+        Grown,
+        Kind,
+        Log,
+        PIECE,
+    },
+    mail::Mail,
+    refs::Words,
+    reviews::Verdicts,
+};
+use listing::{
+    Folders,
+    Listing,
+};
 
 /// How long one answer serves every ask equal to its own: each session that draws the board asks once a minute.
 const SERVED_FOR: SignedDuration = SignedDuration::from_secs(60);
@@ -65,7 +111,13 @@ pub struct Places {
 impl Places {
     /// The places of a daemon with `home`, its main checkout `main`, its mailroom `messages`, its state folder
     /// and the folder of what `members` keep.
-    pub fn of(home: &Home, main: &Path, messages: PathBuf, state: &Path, members: &Path) -> Places {
+    pub fn of(
+        home: &Home,
+        main: &Path,
+        messages: PathBuf,
+        state: &Path,
+        members: &Path,
+    ) -> Places {
         Places {
             projects: home.claude_projects(),
             sessions: SessionRecords(home.claude_sessions()),
@@ -221,7 +273,12 @@ impl Tally {
         };
         for path in todo {
             loop {
-                let Some(cursor) = self.lock().logs.get(&path).map(|held| held.log.cursor.clone()) else {
+                let Some(cursor) = self
+                    .lock()
+                    .logs
+                    .get(&path)
+                    .map(|held| held.log.cursor.clone())
+                else {
                     break;
                 };
                 let grown = self.grow(&path, &cursor);
@@ -283,7 +340,9 @@ impl Tally {
     pub fn served(&self, ask: &Ask, now: Timestamp) -> Document {
         let mut served = self.served.lock().whole();
         let fresh = |last: &&Served| {
-            ask.answered_by(&last.ask) && (SignedDuration::ZERO..SERVED_FOR).contains(&now.duration_since(last.at))
+            ask.answered_by(&last.ask)
+                && (SignedDuration::ZERO..SERVED_FOR)
+                    .contains(&now.duration_since(last.at))
         };
         if let Some(last) = served.as_ref().filter(fresh) {
             return last.document.clone();
@@ -346,7 +405,10 @@ impl Tally {
         let mut listing = Listing::of(&self.places, &mut inner.folders, at);
         self.count_folders(listing.read);
         for (session, metas) in mem::take(&mut inner.metas) {
-            let stand: Vec<Meta> = metas.into_iter().filter(|meta| listing.missed(&meta.path)).collect();
+            let stand: Vec<Meta> = metas
+                .into_iter()
+                .filter(|meta| listing.missed(&meta.path))
+                .collect();
             if !stand.is_empty() {
                 listing.metas.entry(session).or_default().extend(stand);
             }
@@ -361,7 +423,11 @@ impl Tally {
     /// the new ones.
     fn look(&self, inner: &mut Inner, at: Timestamp) -> Vec<PathBuf> {
         let listing = self.listed(inner, at);
-        let present: BTreeSet<&Path> = listing.found.iter().map(|found| found.path.as_path()).collect();
+        let present: BTreeSet<&Path> = listing
+            .found
+            .iter()
+            .map(|found| found.path.as_path())
+            .collect();
         let gone: Vec<PathBuf> = inner
             .logs
             .keys()
@@ -437,11 +503,19 @@ impl Tally {
     fn see(&self, inner: &mut Inner, records: &Sessions) {
         let mut grew = false;
         for record in records.0.iter().filter(|record| record.alive()) {
-            let Some(host) = record.host_session_id.as_ref().filter(|host| !host.is_empty()) else {
+            let Some(host) = record
+                .host_session_id
+                .as_ref()
+                .filter(|host| !host.is_empty())
+            else {
                 continue;
             };
             for id in record.conversations() {
-                grew |= inner.seen.entry(host.clone()).or_default().insert(id.to_owned());
+                grew |= inner
+                    .seen
+                    .entry(host.clone())
+                    .or_default()
+                    .insert(id.to_owned());
             }
         }
         if grew && let Err(error) = self.kept.keep_seen(&inner.seen) {

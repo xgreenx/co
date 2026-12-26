@@ -1,17 +1,44 @@
 //! The check of what the daemon itself costs: when it is judged, by what, and what is told.
 
-use std::fs;
-use std::io;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::{Build, Env, Home, System};
+use co_core::{
+    Build,
+    Env,
+    Home,
+    System,
+};
 use co_fixtures::github::FakeGitHub;
 use co_store::store::ReadStore;
-use co_watch::checks::{Check, Checks, ChecksTold, Costs, OwnChecks, OwnCosts, TestsOf, Worked};
-use co_watch::costs::{Cost, Hour};
-use co_watch::duty::{Duty as _, RETRY};
+use co_watch::{
+    checks::{
+        Check,
+        Checks,
+        ChecksTold,
+        Costs,
+        OwnChecks,
+        OwnCosts,
+        TestsOf,
+        Worked,
+    },
+    costs::{
+        Cost,
+        Hour,
+    },
+    duty::{
+        Duty as _,
+        RETRY,
+    },
+};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -51,8 +78,10 @@ impl Costs for Daemon {
     }
 
     fn memory(&self) -> io::Result<u64> {
-        let next = self.with(|spent| (!spent.memory.is_empty()).then(|| spent.memory.remove(0)));
-        next.map(|mb| mb * MIB).ok_or_else(|| io::Error::other("no reading"))
+        let next =
+            self.with(|spent| (!spent.memory.is_empty()).then(|| spent.memory.remove(0)));
+        next.map(|mb| mb * MIB)
+            .ok_or_else(|| io::Error::other("no reading"))
     }
 
     fn program(&self) -> String {
@@ -101,7 +130,13 @@ impl Daemon {
     }
 
     /// The same for so many `commands`.
-    fn look_over(&self, now: Timestamp, own: u64, commands: usize, memory: &[u64]) -> Look {
+    fn look_over(
+        &self,
+        now: Timestamp,
+        own: u64,
+        commands: usize,
+        memory: &[u64],
+    ) -> Look {
         self.with(|spent| {
             spent.worked = Worked {
                 own: Duration::from_secs(own),
@@ -161,8 +196,11 @@ fn a_broken_bar_is_told_once_and_once_more_when_it_holds() {
         daemon.look(at(day * 24 + 10), own, &memory).told
     };
     let up = "Program co-0123456789ab, up for 10 h 0 min.";
-    let worked =
-        |each: &str| format!("{each} s of processor time for each thousand of 10000 commands, the bar is 25 s");
+    let worked = |each: &str| {
+        format!(
+            "{each} s of processor time for each thousand of 10000 commands, the bar is 25 s"
+        )
+    };
     assert!(
         day(0, 250, [251, 250, 280]).is_empty(),
         "one reading at the bar holds it"
@@ -176,7 +214,10 @@ fn a_broken_bar_is_told_once_and_once_more_when_it_holds() {
     );
     assert_eq!(
         day(2, 341, [300, 300, 300]),
-        [format!("The co daemon is over its bar: {}. {up}", worked("34.1"))],
+        [format!(
+            "The co daemon is over its bar: {}. {up}",
+            worked("34.1")
+        )],
         "the memory was told"
     );
     assert!(day(3, 341, [300, 300, 300]).is_empty(), "both still broken");
@@ -214,10 +255,16 @@ fn work_that_was_too_little_to_judge_counts_at_the_next_look() {
     let daemon = Daemon::new();
     let mut told = 0;
     for (day, commands) in [(1, 600), (2, 1200), (3, 600)] {
-        told += daemon.look_over(at(day * 24), 60, commands, &[100; 3]).told.len();
+        told += daemon
+            .look_over(at(day * 24), 60, commands, &[100; 3])
+            .told
+            .len();
     }
     assert_eq!(told, 1, "the second look judged both days");
-    assert_eq!(daemon.with(|spent| spent.since.clone()), [at(0), at(0), at(48)]);
+    assert_eq!(
+        daemon.with(|spent| spent.since.clone()),
+        [at(0), at(0), at(48)]
+    );
 }
 
 /// The record of this check as the version before reads it.
@@ -284,7 +331,8 @@ fn the_work_is_that_of_the_hours_that_began_since() {
             ..Hour::default()
         };
         let file = folder.join(format!("{} {version}.json", at(hours).as_second()));
-        fs::write(file, serde_json::to_string(&hour).expect("an hour")).expect("the hour");
+        fs::write(file, serde_json::to_string(&hour).expect("an hour"))
+            .expect("the hour");
     };
     hour(1, "main at a", 1_000_000, 1);
     hour(2, "main at a", 2_000_000, 20);
@@ -303,11 +351,19 @@ fn a_fresh_daemon_is_judged_after_ten_minutes_and_then_once_a_day() {
     let early = daemon.look(at(0) + Duration::from_secs(400), 5, &[700; 3]);
     assert!(early.told.is_empty() && early.failed.is_none());
     assert_eq!(early.next, Duration::from_secs(200));
-    assert_eq!(daemon.with(|spent| spent.waited), Duration::ZERO, "no reading is taken");
+    assert_eq!(
+        daemon.with(|spent| spent.waited),
+        Duration::ZERO,
+        "no reading is taken"
+    );
 
     let ten = Duration::from_secs(600);
     let judged = daemon.look(at(0) + ten, 10, &[700; 3]);
-    assert!(judged.told[0].contains("over its bar: 700 MB"), "{:?}", judged.told);
+    assert!(
+        judged.told[0].contains("over its bar: 700 MB"),
+        "{:?}",
+        judged.told
+    );
     assert_eq!(judged.next, Duration::from_secs(24 * HOUR));
 
     assert!(
@@ -324,7 +380,10 @@ fn a_cost_that_does_not_read_is_a_failed_check_that_stays_due() {
     let daemon = Daemon::new();
     let look = daemon.look(at(2), 60, &[700]);
     assert!(look.told.is_empty());
-    assert_eq!(look.failed.as_deref(), Some("what the daemon costs: no reading"));
+    assert_eq!(
+        look.failed.as_deref(),
+        Some("what the daemon costs: no reading")
+    );
     assert_eq!(look.next, RETRY);
     assert_eq!(daemon.look(at(2), 60, &[700; 3]).told.len(), 1);
 }

@@ -1,9 +1,17 @@
 //! `co staff list`: each standing member's state and queue, whose JSON the board reads.
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::daemon::Route;
-use crate::{At, Presence, RoleNames, StoreJson};
+use crate::{
+    At,
+    Presence,
+    RoleNames,
+    StoreJson,
+    daemon::Route,
+};
 
 /// `staff.list`: the staff list, which the board and each session's title read, so it names no caller.
 pub struct StaffRoute;

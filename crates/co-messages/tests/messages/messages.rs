@@ -1,13 +1,26 @@
 //! The messages log's lines, as the Python co's `json.dumps` writes them, read as records and come out byte-equal;
 //! and what a message says of itself: when it wakes, whom it asks, how it shows, what it repeats.
 
-use std::collections::HashSet;
-use std::mem;
-use std::time::Duration;
+use std::{
+    collections::HashSet,
+    mem,
+    time::Duration,
+};
 
 use co_core::At;
-use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Wake};
-use co_messages::messages::{Prompt, WATCHER};
+use co_messages::messages::{
+    Prompt,
+    WATCHER,
+    record::{
+        Called,
+        Decided,
+        MessageId,
+        Read,
+        Record,
+        Sent,
+        Wake,
+    },
+};
 
 pub(crate) fn id(text: &str) -> MessageId {
     text.parse().unwrap()
@@ -15,9 +28,14 @@ pub(crate) fn id(text: &str) -> MessageId {
 
 /// A moment `s` seconds after 10:00 on the day the tests run in.
 fn at(s: u32) -> At {
-    format!("2026-12-17T{:02}:{:02}:{:02}+00:00", 10 + s / 3600, s / 60 % 60, s % 60)
-        .parse()
-        .unwrap()
+    format!(
+        "2026-12-17T{:02}:{:02}:{:02}+00:00",
+        10 + s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
+    .parse()
+    .unwrap()
 }
 
 /// The id `M-0007` of 7: one the history gave.
@@ -57,7 +75,8 @@ const EACH_KIND: &str = include_str!("../data/each-kind.jsonl");
 fn a_line_of_each_kind_comes_out_byte_equal() {
     let mut kinds = HashSet::new();
     for line in EACH_KIND.lines() {
-        let record: Record = serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+        let record: Record =
+            serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
@@ -142,7 +161,10 @@ fn a_meeting_and_its_decision_come_out_as_written() {
         })
     );
     assert_eq!(
-        (called_record.line().unwrap(), decided_record.line().unwrap()),
+        (
+            called_record.line().unwrap(),
+            decided_record.line().unwrap()
+        ),
         (called.into(), decided.into())
     );
 }
@@ -282,7 +304,11 @@ fn the_same_text_resent_unanswered_within_its_window_is_the_earlier_message() {
         "another text"
     );
     let answered = [first.clone(), sent(2, 30, "local_b", &["local_a"])];
-    assert_eq!(again(60).repeats(&answered), None, "a recipient wrote back since");
+    assert_eq!(
+        again(60).repeats(&answered),
+        None,
+        "a recipient wrote back since"
+    );
 }
 
 #[test]

@@ -1,16 +1,36 @@
 //! The text a gh call writes to a PR, an issue or a release, and what the shim tells its writer: a number that is no
 //! link, and an `@name` that notifies a stranger.
 
-use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Read,
+        Seek,
+        Write,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_github::LoginFile as _;
 
-use super::{Expanded, GhCall, Prose, Shim};
-use crate::args::GhArgs;
-use crate::reads::Shown;
+use super::{
+    Expanded,
+    GhCall,
+    Prose,
+    Shim,
+};
+use crate::{
+    args::GhArgs,
+    reads::Shown,
+};
 
 /// Where a gh call's text stands on GitHub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +121,11 @@ pub struct Written {
 impl Source {
     /// The file `name`, `-` for standard input.
     pub(crate) fn named(name: String) -> Source {
-        if name == "-" { Source::Input } else { Source::File(name) }
+        if name == "-" {
+            Source::Input
+        } else {
+            Source::File(name)
+        }
     }
 }
 
@@ -117,11 +141,15 @@ impl TextFlags {
                     .iter()
                     .filter_map(|flag| Some((*flag, arg.strip_prefix(flag)?)))
                     .find(|(flag, attached)| {
-                        !flag.starts_with("--") || attached.is_empty() || attached.starts_with('=')
+                        !flag.starts_with("--")
+                            || attached.is_empty()
+                            || attached.starts_with('=')
                     })?;
                 match attached {
                     "" => rest.next().cloned(),
-                    _ if flag.starts_with("--") => attached.strip_prefix('=').map(str::to_owned),
+                    _ if flag.starts_with("--") => {
+                        attached.strip_prefix('=').map(str::to_owned)
+                    }
                     _ => Some(attached.strip_prefix('=').unwrap_or(attached).to_owned()),
                 }
             };
@@ -233,7 +261,10 @@ impl Shim<'_> {
     }
 
     /// All of `input`, and `file` with it, read from its start.
-    pub(crate) fn keep(mut file: File, input: &mut impl Read) -> io::Result<(File, Vec<u8>)> {
+    pub(crate) fn keep(
+        mut file: File,
+        input: &mut impl Read,
+    ) -> io::Result<(File, Vec<u8>)> {
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes)?;
         file.write_all(&bytes)?;
@@ -270,10 +301,17 @@ impl Shim<'_> {
         };
         let mut looked = Looked::default();
         for login in logins {
-            let args = ["api", "--silent", &format!("repos/{repo}/assignees/{login}")].map(str::to_owned);
+            let args = [
+                "api",
+                "--silent",
+                &format!("repos/{repo}/assignees/{login}"),
+            ]
+            .map(str::to_owned);
             match daemon(&args).or_else(|| self.own(&args)) {
                 Some(shown) if shown.code == 0 => {}
-                Some(shown) if shown.err.contains("(HTTP 404)") => looked.strangers.push(format!("@{login}")),
+                Some(shown) if shown.err.contains("(HTTP 404)") => {
+                    looked.strangers.push(format!("@{login}"))
+                }
                 _ => looked.untold.push(format!("@{login}")),
             }
         }
@@ -298,12 +336,17 @@ impl Shim<'_> {
         if self.env.login_closed() {
             return None;
         }
-        let argv = [self.real.to_owned()].into_iter().chain(args.iter().cloned());
+        let argv = [self.real.to_owned()]
+            .into_iter()
+            .chain(args.iter().cloned());
         let done = self.run_as_owner(argv).ok()?;
         Some(Shown {
             out: String::from_utf8_lossy(&done.stdout).into_owned(),
             err: String::from_utf8_lossy(&done.stderr).into_owned(),
-            code: done.code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1),
+            code: done
+                .code
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(1),
         })
     }
 }

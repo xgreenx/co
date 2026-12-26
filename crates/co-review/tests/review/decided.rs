@@ -1,26 +1,54 @@
 //! What a member is shown of the owner's decisions: in its brief, on the task's page and as the board's count.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    path::Path,
+};
 
-use co_core::company::OWNER;
-use co_core::{PrSettled, PrState};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::logs::Warnings;
-use co_fixtures::pr;
-use co_fixtures::tasks::{REPO, pull};
-use co_ledger::Projects;
-use co_ledger::decisions::PAGE;
-use co_ledger::decisions::{Decision, Ends, Level, Reach};
-use co_review::decided::Holdings as _;
-use co_review::finish::{Done, How, Proof};
-use co_review::plan::HandFile;
-use co_store::log::LogRow as _;
-use co_store::task::Step;
+use co_core::{
+    PrSettled,
+    PrState,
+    company::OWNER,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    logs::Warnings,
+    pr,
+    tasks::{
+        REPO,
+        pull,
+    },
+};
+use co_ledger::{
+    Projects,
+    decisions::{
+        Decision,
+        Ends,
+        Level,
+        PAGE,
+        Reach,
+    },
+};
+use co_review::{
+    decided::Holdings as _,
+    finish::{
+        Done,
+        How,
+        Proof,
+    },
+    plan::HandFile,
+};
+use co_store::{
+    log::LogRow as _,
+    task::Step,
+};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 const PLAN: &str = "| task | owner | state |\n|---|---|---|\n| A. the lock | dry-developer | open |\n\
 | B. the door | dry-peer | open |\n";
@@ -72,7 +100,10 @@ impl Desk {
     fn reach(&self, rows: &[&str], ends: Ends) -> Outcome<Reach> {
         let level = Level::Task {
             task: self.task.parse()?,
-            rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
+            rows: rows
+                .iter()
+                .map(|row| row.parse())
+                .collect::<Result<_, _>>()?,
         };
         Ok(Reach::of(level, ends)?)
     }
@@ -83,9 +114,21 @@ impl Desk {
         let desk = Desk::open()?;
         fs::write(desk.path("plan.md"), PLAN)?;
         desk.decided(&[
-            ("P-0001", "the lock is brass", Some(desk.reach(&["A"], Ends::Rows)?)),
-            ("P-0002", "the door is open", Some(desk.reach(&["B"], Ends::Rows)?)),
-            ("P-0003", "no key leaves the shop", Some(desk.reach(&[], Ends::Task)?)),
+            (
+                "P-0001",
+                "the lock is brass",
+                Some(desk.reach(&["A"], Ends::Rows)?),
+            ),
+            (
+                "P-0002",
+                "the door is open",
+                Some(desk.reach(&["B"], Ends::Rows)?),
+            ),
+            (
+                "P-0003",
+                "no key leaves the shop",
+                Some(desk.reach(&[], Ends::Task)?),
+            ),
             (
                 "P-0004",
                 "a tag before each release",
@@ -107,7 +150,9 @@ impl Desk {
 #[test]
 fn a_brief_counts_the_wider_decisions() -> Outcome {
     let desk = Desk::with_decisions()?;
-    let brief = desk.co("manager").brief(desk.id(), "local_developer", None)?;
+    let brief = desk
+        .co("manager")
+        .brief(desk.id(), "local_developer", None)?;
     let shown = format!(
         "{ROW_A}\n{OWNER}'s decisions for your open rows come with your next turn. Beside them: 1 for {REPO} \
          (`co decision list --for {REPO}`), 1 for the company (`co decision list --for company`), 1 not sorted yet \
@@ -146,10 +191,16 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
         None::<&FakeGitHub>,
     )?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
-    let counts = || Ok::<_, Box<dyn Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?);
+    let counts = || {
+        Ok::<_, Box<dyn Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?)
+    };
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
-    desk.co("manager").step(&desk.task, Step::Done, "stopped: dry run")?;
-    assert_eq!(over(&desk.file(PAGE.name())), ["P-0001", "P-0002", "P-0003"]);
+    desk.co("manager")
+        .step(&desk.task, Step::Done, "stopped: dry run")?;
+    assert_eq!(
+        over(&desk.file(PAGE.name())),
+        ["P-0001", "P-0002", "P-0003"]
+    );
     assert_eq!(counts()?, BTreeMap::new());
     Ok(())
 }
@@ -179,13 +230,22 @@ fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {
     let dropped = PLAN.replace("| dry-developer | open |", "| dry-developer | dropped |");
     co.plan(&desk.rewrite(HandFile::Plan, &dropped, Some(PLAN)))?;
     let page = desk.file(PAGE.name());
-    fs::write(desk.store().root().join("decisions/events.jsonl"), "{\"v\": 2}\n")?;
-    let (wrote, said) = Warnings::during(|| co.plan(&desk.rewrite(HandFile::Plan, PLAN, Some(&dropped))));
+    fs::write(
+        desk.store().root().join("decisions/events.jsonl"),
+        "{\"v\": 2}\n",
+    )?;
+    let (wrote, said) =
+        Warnings::during(|| co.plan(&desk.rewrite(HandFile::Plan, PLAN, Some(&dropped))));
     wrote?;
     assert!(said.contains("the decision log does not read"), "{said}");
-    assert_eq!((desk.file("plan.md").as_str(), desk.file(PAGE.name())), (PLAN, page));
+    assert_eq!(
+        (desk.file("plan.md").as_str(), desk.file(PAGE.name())),
+        (PLAN, page)
+    );
     let brief = co.brief(desk.id(), "local_developer", None)?;
-    let left_out = format!("{OWNER}'s decisions are not counted here: their log does not read now.\nAnswer in a line");
+    let left_out = format!(
+        "{OWNER}'s decisions are not counted here: their log does not read now.\nAnswer in a line"
+    );
     assert!(brief.contains(&left_out), "{brief}");
     Ok(())
 }

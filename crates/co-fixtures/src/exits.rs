@@ -1,7 +1,12 @@
 //! A wait for a child's end that has a limit.
 
-use std::process::{Child, ExitStatus};
-use std::time::Duration;
+use std::{
+    process::{
+        Child,
+        ExitStatus,
+    },
+    time::Duration,
+};
 
 use co_core::Exited;
 

@@ -1,18 +1,33 @@
 //! What a conversation's transcript gained since its last hook: the calls a permission rule of the settings refused, and
 //! the ends of commands in the background. Claude Code runs no hook after either, so the next hook reads them there.
 
-use std::fs::{self, File};
-use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
-use std::path::PathBuf;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Seek as _,
+        SeekFrom,
+    },
+    path::PathBuf,
+};
 
 use co_core::IfThere as _;
 use co_session::Content;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::longrun::Ended;
-use crate::cmd::hook::post::Kept;
+use crate::cmd::hook::{
+    call::ToolCall,
+    longrun::Ended,
+    post::Kept,
+};
 
 /// How the answer of a refused call opens; its command follows.
 const OPENING: &str = "Permission to use ";
@@ -126,13 +141,17 @@ impl Entry {
         let Ok(entry) = serde_json::from_slice::<Entry>(line) else {
             return Vec::new();
         };
-        let answers = entry.message.content.into_iter().filter_map(|block| match block {
-            Block::ToolResult {
-                content: Some(Content::Text(text)),
-                is_error: true,
-            } => Some(text),
-            _ => None,
-        });
+        let answers = entry
+            .message
+            .content
+            .into_iter()
+            .filter_map(|block| match block {
+                Block::ToolResult {
+                    content: Some(Content::Text(text)),
+                    is_error: true,
+                } => Some(text),
+                _ => None,
+            });
         answers
             .filter(|text| is_refusal(text))
             .map(|text| ToolCall {

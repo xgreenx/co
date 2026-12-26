@@ -3,19 +3,45 @@
 //! threads and its logs in its home, the `codex` folder of the launcher's, and signs itself in and refreshes there;
 //! the adapter reads no file in it.
 
-use std::ffi::OsString;
-use std::fs::{self, Permissions};
-use std::io::{self, ErrorKind};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    fs::{
+        self,
+        Permissions,
+    },
+    io::{
+        self,
+        ErrorKind,
+    },
+    os::unix::fs::PermissionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::CliTokens;
-use co_core::company::OWNER;
+use co_core::{
+    CliTokens,
+    company::OWNER,
+};
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 
-use crate::usage::ReadUsage;
-use crate::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use crate::{
+    Adapter,
+    AdapterError,
+    Card,
+    Conversation,
+    Counted,
+    Ended,
+    Heard,
+    Install,
+    Output,
+    Turn,
+    Vendor,
+    Written,
+    usage::ReadUsage,
+};
 
 mod usage;
 
@@ -42,7 +68,14 @@ const NO_THREAD: &str = "no rollout found for thread id";
 const STORE: (&str, Setting) = ("cli_auth_credentials_store", Setting::Text("file"));
 
 /// The variables no command Codex runs inherits: the names a credential would carry.
-const EXCLUDED: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*", "*PASSWORD*", "*CREDENTIAL*", "*AUTH*"];
+const EXCLUDED: &[&str] = &[
+    "*KEY*",
+    "*SECRET*",
+    "*TOKEN*",
+    "*PASSWORD*",
+    "*CREDENTIAL*",
+    "*AUTH*",
+];
 
 /// Codex's settings at every summon, each a `-c` switch: no sandbox or approval of its own, as the Claude members
 /// run; its sign-in where [`STORE`] keeps it; no instructions from the work folder's `AGENTS.md`; nothing reaching
@@ -165,13 +198,19 @@ impl Event {
     /// What the event, printed as `line`, means to the launcher.
     fn heard(self, line: &str) -> Option<Heard> {
         match self {
-            Event::ThreadStarted { thread_id } => Some(Heard::Started(Conversation(thread_id))),
+            Event::ThreadStarted { thread_id } => {
+                Some(Heard::Started(Conversation(thread_id)))
+            }
             Event::TurnCompleted {} => Some(Heard::Ended(Ended::Done)),
-            Event::TurnFailed { error } if error.message.starts_with(LIMIT) => Some(Heard::Ended(Ended::Limited {
-                error: error.message,
-                refresh: None,
-            })),
-            Event::TurnFailed { error } => Some(Heard::Ended(Ended::Failed(error.message))),
+            Event::TurnFailed { error } if error.message.starts_with(LIMIT) => {
+                Some(Heard::Ended(Ended::Limited {
+                    error: error.message,
+                    refresh: None,
+                }))
+            }
+            Event::TurnFailed { error } => {
+                Some(Heard::Ended(Ended::Failed(error.message)))
+            }
             Event::Error {} => Some(Heard::Unread(line.to_owned())),
             Event::Progress => None,
         }
@@ -194,28 +233,32 @@ impl Codex {
             path: install.executable.clone(),
             source,
         };
-        let executable = install
-            .executable
-            .canonicalize()
-            .map_err(|source| match source.kind() {
-                ErrorKind::NotFound => AdapterError::Missing {
-                    vendor: Vendor::Codex,
-                    path: install.executable.clone(),
-                },
-                _ => unread(source),
-            })?;
+        let executable =
+            install
+                .executable
+                .canonicalize()
+                .map_err(|source| match source.kind() {
+                    ErrorKind::NotFound => AdapterError::Missing {
+                        vendor: Vendor::Codex,
+                        path: install.executable.clone(),
+                    },
+                    _ => unread(source),
+                })?;
         let host = executable.with_file_name(HOST);
-        let runs = fs::metadata(&host).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        let runs = fs::metadata(&host)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
         if !runs {
             return Err(AdapterError::Missing {
                 vendor: Vendor::Codex,
                 path: host,
             });
         }
-        let executable = executable
-            .into_os_string()
-            .into_string()
-            .map_err(|_| unread(io::Error::new(ErrorKind::InvalidData, "its path is not UTF-8")))?;
+        let executable = executable.into_os_string().into_string().map_err(|_| {
+            unread(io::Error::new(
+                ErrorKind::InvalidData,
+                "its path is not UTF-8",
+            ))
+        })?;
         Ok(Codex {
             executable,
             model: install.model,
@@ -262,7 +305,11 @@ impl Adapter for Codex {
 
     /// By `codex login status`, run as the summons run it.
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
-        let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
+        let mut argv = vec![
+            self.executable.clone(),
+            "login".to_owned(),
+            "status".to_owned(),
+        ];
         argv.extend(Switch::of(STORE).args());
         Vendor::Codex.check_sign_in(argv, home, &self.env(), |done| {
             (done.code == Some(1)).then(|| {
@@ -281,7 +328,12 @@ impl Adapter for Codex {
     }
 
     /// A new thread carries the card as Codex's developer instructions; a resumed one keeps the card it started on.
-    fn turn(&mut self, card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError> {
+    fn turn(
+        &mut self,
+        card: &Card,
+        conversation: Option<&Conversation>,
+        prompt: &str,
+    ) -> Result<Turn, AdapterError> {
         let mut argv = vec![
             self.executable.clone(),
             "exec".to_owned(),
@@ -290,10 +342,22 @@ impl Adapter for Codex {
             "-m".to_owned(),
             self.model.clone(),
         ];
-        argv.extend(SWITCHES.iter().flat_map(|switch| Switch::of(*switch).args()));
+        argv.extend(
+            SWITCHES
+                .iter()
+                .flat_map(|switch| Switch::of(*switch).args()),
+        );
         match conversation {
-            None => argv.extend(Switch("developer_instructions", toml::Value::String(card.text.clone())).args()),
-            Some(conversation) => argv.extend(["resume".to_owned(), conversation.0.clone()]),
+            None => argv.extend(
+                Switch(
+                    "developer_instructions",
+                    toml::Value::String(card.text.clone()),
+                )
+                .args(),
+            ),
+            Some(conversation) => {
+                argv.extend(["resume".to_owned(), conversation.0.clone()])
+            }
         }
         argv.push("-".to_owned());
         Ok(Turn {

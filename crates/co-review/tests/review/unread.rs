@@ -1,11 +1,27 @@
 //! The merged pull requests that `co take` offers a member to read.
 
-use co_core::{Decision, PrLinked, PrSettled, PrState, PullRequestRef, Verdict};
-use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, subject, verdict_of};
+use co_core::{
+    Decision,
+    PrLinked,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Verdict,
+};
+use co_fixtures::{
+    pr,
+    tasks::{
+        HEAD,
+        subject,
+        verdict_of,
+    },
+};
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 const ONE: &str = pr!(21);
 const TWO: &str = pr!(22);
@@ -121,7 +137,10 @@ fn the_heaviest_comes_first_then_the_oldest() -> Outcome {
     desk.go_to(NEXT_DAY.parse()?);
     desk.merged(TWO, "dev-a", "dev-b", &["developer"])?;
     desk.merged(THREE, "dev-a", "dev-b", &["developer", "security-auditor"])?;
-    assert_eq!(desk.offered("dev-c")?, [THREE.parse()?, ONE.parse()?, TWO.parse()?]);
+    assert_eq!(
+        desk.offered("dev-c")?,
+        [THREE.parse()?, ONE.parse()?, TWO.parse()?]
+    );
     Ok(())
 }
 

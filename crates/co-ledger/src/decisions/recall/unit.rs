@@ -3,16 +3,27 @@
 
 use std::sync::LazyLock;
 
-use co_core::company::OWNER;
-use co_core::{OneLine as _, TaskId, pattern};
-use co_store::store::MESSAGES;
-use co_store::task::TaskFile;
+use co_core::{
+    OneLine as _,
+    TaskId,
+    company::OWNER,
+    pattern,
+};
+use co_store::{
+    store::MESSAGES,
+    task::TaskFile,
+};
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::guides::Guide;
-use crate::log::{LogError, Rows};
-use crate::text::Words;
+use crate::{
+    guides::Guide,
+    log::{
+        LogError,
+        Rows,
+    },
+    text::Words,
+};
 
 /// The owner's dated quote as the store records it: `<owner>, 2026-01-31 ~10:00 UTC: "keep both shelves"`.
 static OWNER_QUOTE: LazyLock<Regex> = pattern!(&format!(
@@ -114,7 +125,10 @@ impl Place<'_> {
             let fence = line.trim_start().starts_with("```");
             let heading = HEADING.captures(line).filter(|_| !code);
             let row = lines.last().is_some_and(|(_, line)| line.starts_with(ROW));
-            let starts = heading.is_some() || line.trim().is_empty() || ITEM.is_match(line) || (fence && row);
+            let starts = heading.is_some()
+                || line.trim().is_empty()
+                || ITEM.is_match(line)
+                || (fence && row);
             if !code && starts {
                 parts.extend(self.part(&headings, std::mem::take(&mut lines)));
             }
@@ -139,7 +153,10 @@ impl Place<'_> {
         }
         let under = |least: usize| {
             let named = headings.iter().filter(|(level, _)| *level >= least);
-            named.map(|(_, heading)| heading.trim()).collect::<Vec<_>>().join(" / ")
+            named
+                .map(|(_, heading)| heading.trim())
+                .collect::<Vec<_>>()
+                .join(" / ")
         };
         Some(Unit {
             tier: self.tier,
@@ -198,7 +215,9 @@ impl Unit {
     /// Each top-level `- **D-…` entry of `docs/decisions.md`'s text, with its sub-bullets.
     pub fn of_decisions_md(text: &str) -> Vec<Unit> {
         let lines: Vec<&str> = text.lines().collect();
-        let starts: Vec<usize> = (0..lines.len()).filter(|&n| lines[n].starts_with("- **D-")).collect();
+        let starts: Vec<usize> = (0..lines.len())
+            .filter(|&n| lines[n].starts_with("- **D-"))
+            .collect();
         let ends = starts.iter().skip(1).copied().chain([lines.len()]);
         starts
             .iter()
@@ -210,7 +229,10 @@ impl Unit {
                     task: String::new(),
                     title: String::new(),
                     file: DECISIONS_MD.to_owned(),
-                    heading: entry.split_once("**").map_or(entry, |(heading, _)| heading).to_owned(),
+                    heading: entry
+                        .split_once("**")
+                        .map_or(entry, |(heading, _)| heading)
+                        .to_owned(),
                     above: String::new(),
                     lines: (from..to).map(|n| (n + 1, lines[n].to_owned())).collect(),
                 }
@@ -223,7 +245,9 @@ impl Unit {
         Ok(Relayed::rows(log)?
             .into_iter()
             .filter(|m| m.kind == "sent")
-            .flat_map(|m| Unit::of_message(&m.id, &format!("{} to {}", m.name, m.address), &m.text))
+            .flat_map(|m| {
+                Unit::of_message(&m.id, &format!("{} to {}", m.name, m.address), &m.text)
+            })
             .collect())
     }
 
@@ -275,7 +299,10 @@ impl Unit {
 
     /// The owner's dated quotes in it, folded.
     pub(crate) fn quotes(&self) -> Vec<String> {
-        let quoted = self.lines.iter().flat_map(|(_, line)| OWNER_QUOTE.captures_iter(line));
+        let quoted = self
+            .lines
+            .iter()
+            .flat_map(|(_, line)| OWNER_QUOTE.captures_iter(line));
         quoted
             .filter_map(|quote| Some(quote.get(2)?.as_str().folded()))
             .collect()

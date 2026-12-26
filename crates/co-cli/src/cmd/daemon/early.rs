@@ -1,8 +1,16 @@
 //! What a reviewer wrote on a draft, as the daemon keeps it for that reviewer.
 
 use co_core::Refusal;
-use co_messages::answer::{Answer, Asking};
-use co_review::early::{Early, EarlyAsk, EarlyRoute, EarlyWords};
+use co_messages::answer::{
+    Answer,
+    Asking,
+};
+use co_review::early::{
+    Early,
+    EarlyAsk,
+    EarlyRoute,
+    EarlyWords,
+};
 
 /// The words in the daemon's folder.
 pub struct KeptEarly(pub EarlyWords);

@@ -1,21 +1,44 @@
 //! `co pr push`: a reviewed commit that its author cannot push, such as one that changes a workflow, pushed by a manager
 //! from the account gh is signed in as.
 
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::Args;
-use co_core::{DecisionId, Env, PushRef, Refusal, Sha, Subject, System};
+use co_core::{
+    DecisionId,
+    Env,
+    PushRef,
+    Refusal,
+    Sha,
+    Subject,
+    System,
+};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
-use co_review::company::Company as Reviewing;
-use co_review::push::{Next, Shown};
+use co_review::{
+    company::Company as Reviewing,
+    push::{
+        Next,
+        Shown,
+    },
+};
 use tempfile::TempDir;
 
-use crate::cmd::msg::Print;
-use crate::git_in::GitIn;
-use crate::{Checked, Command, Company, Context};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::msg::Print,
+    git_in::GitIn,
+};
 
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(120);
@@ -59,7 +82,11 @@ impl Command for PushArgs {
         QueueCheck::Forward
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?;
         let PushArgs {
@@ -78,8 +105,9 @@ impl Command for PushArgs {
             sha: &sha,
         };
         let Some(shown) = git.show(&landing)? else {
-            ctx.out
-                .print(format!("{push} stands at {sha} already: nothing to push.\n"))?;
+            ctx.out.print(format!(
+                "{push} stands at {sha} already: nothing to push.\n"
+            ))?;
             return Ok(ExitCode::SUCCESS);
         };
         // Who pushes and whose approves it needs, as origin/main holds the gate, like a merge.
@@ -109,8 +137,10 @@ impl Command for PushArgs {
             Next::Push => {}
         }
         git.push(&push.branch, &sha)?;
-        ctx.out
-            .print(format!("Pushed {sha} of {} onto {push}.\n", standing.author))?;
+        ctx.out.print(format!(
+            "Pushed {sha} of {} onto {push}.\n",
+            standing.author
+        ))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -118,7 +148,11 @@ impl Command for PushArgs {
 impl PushArgs {
     /// The default branch of the push's repository, before anything is fetched. Refused on a copy of the store, and
     /// where the push would land on that branch, on one a ruleset or protection guards, or on one git keeps for itself.
-    pub fn trunk(place: &Company<'_>, push: &PushRef, github: &impl GitHub) -> Result<String, Refusal> {
+    pub fn trunk(
+        place: &Company<'_>,
+        push: &PushRef,
+        github: &impl GitHub,
+    ) -> Result<String, Refusal> {
         if place.copy_folder().is_some() {
             return Err(Refusal::new(
                 "a push reads the company's own store, never a CO_STORE folder.",
@@ -169,7 +203,8 @@ pub struct Pushing {
 impl Pushing {
     /// A new one for the repository at `address`.
     pub fn new(address: String) -> Result<Pushing, Refusal> {
-        let folder = TempDir::new().map_err(|e| Refusal::new(format!("no folder for the push: {e}")))?;
+        let folder = TempDir::new()
+            .map_err(|e| Refusal::new(format!("no folder for the push: {e}")))?;
         let pushing = Pushing {
             folder,
             env: Env::current().real().without_tokens().own_git(),
@@ -235,7 +270,8 @@ impl Pushing {
                 (false, None) => {}
             }
         }
-        let changed = self.git(&["diff", "--no-renames", "--name-only", "-z", &from_base, &to])?;
+        let changed =
+            self.git(&["diff", "--no-renames", "--name-only", "-z", &from_base, &to])?;
         let mut names: Vec<String> = each
             .iter()
             .flatten()
@@ -249,7 +285,9 @@ impl Pushing {
             .iter()
             .map(String::as_str)
             .filter(|name| name.starts_with(".github/"))
-            .filter(|name| each.iter().filter(|touched| touched.contains(name)).count() > 1)
+            .filter(|name| {
+                each.iter().filter(|touched| touched.contains(name)).count() > 1
+            })
             .collect();
         let between_diffs = match retouched.is_empty() {
             true => String::new(),
@@ -293,7 +331,12 @@ impl Pushing {
 
     /// Pushes `sha`, which [`Pushing::show`] fetched, onto `branch` without force, then reads the branch back.
     pub fn push(&self, branch: &str, sha: &Sha) -> Result<(), Refusal> {
-        self.git(&["push", "--quiet", &self.address, &format!("{sha}:refs/heads/{branch}")])?;
+        self.git(&[
+            "push",
+            "--quiet",
+            &self.address,
+            &format!("{sha}:refs/heads/{branch}"),
+        ])?;
         match self.here().tip(&self.address, branch)? {
             Some(tip) if tip == *sha => Ok(()),
             tip => Err(Refusal::new(format!(
@@ -328,9 +371,15 @@ impl Pushing {
     /// leaves `trunk` for a new branch.
     fn base(&self, branch: &str, trunk: &str, sha: &Sha) -> Result<Sha, Refusal> {
         if let Some(tip) = self.here().tip(&self.address, branch)? {
-            let ancestor = self
-                .here()
-                .ended(&["merge-base", "--is-ancestor", &tip.to_string(), &sha.to_string()], "")?;
+            let ancestor = self.here().ended(
+                &[
+                    "merge-base",
+                    "--is-ancestor",
+                    &tip.to_string(),
+                    &sha.to_string(),
+                ],
+                "",
+            )?;
             return match ancestor.succeeded() {
                 true => Ok(tip),
                 false => Err(Refusal::new(format!(
@@ -344,7 +393,9 @@ impl Pushing {
             .here()
             .ended(&["merge-base", &main.to_string(), &sha.to_string()], "")?;
         match base.succeeded() {
-            true => self.here().commit(String::from_utf8_lossy(&base.stdout).trim()),
+            true => self
+                .here()
+                .commit(String::from_utf8_lossy(&base.stdout).trim()),
             false => Err(Refusal::new(format!(
                 "{sha} shares no commit with {trunk} of {}.",
                 self.address

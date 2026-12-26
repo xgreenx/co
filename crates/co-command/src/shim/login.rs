@@ -2,18 +2,43 @@
 //! repository, or the owner's own. A read the App sees whole has its reading token, where it is installed; every other
 //! read and a shell alias run on the owner's own.
 
-use std::fs::File;
-use std::io::Read;
-use std::os::unix::process::CommandExt;
-use std::process;
+use std::{
+    fs::File,
+    io::Read,
+    os::unix::process::CommandExt,
+    process,
+};
 
-use co_core::{Account, Acts, Doer, Env, Kind, Repo};
+use co_core::{
+    Account,
+    Acts,
+    Doer,
+    Env,
+    Kind,
+    Repo,
+};
 use co_github::LoginFile as _;
 
-use super::gh::Doing;
-use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
-use crate::ghapp::{Age, Mint, Scope};
-use crate::reads::{NoRead, Read as OwnersRead};
+use super::{
+    Expanded,
+    GhCall,
+    MOST_NESTED,
+    Shim,
+    ShimEnv,
+    ShimError,
+    gh::Doing,
+};
+use crate::{
+    ghapp::{
+        Age,
+        Mint,
+        Scope,
+    },
+    reads::{
+        NoRead,
+        Read as OwnersRead,
+    },
+};
 
 /// What GraphQL calls the merge of a pull request, now or once it can, and of a branch without one.
 const MERGES: [&str; 4] = [
@@ -65,10 +90,12 @@ impl Login {
     /// gh's environment from the shim's own, `env`: with the App's token for the repository, or with none.
     fn env(&self, env: &Env, mint: &impl Mint) -> Result<Env, ShimError> {
         Ok(match self {
-            Login::Write(write) if write.account == Account::App => {
-                env.clone().for_gh(Some(&mint.token(&write.repo, write.scope()?)?))
-            }
-            Login::Read(account, age) => env.clone().for_gh(mint.reads(account, *age).ok().flatten().as_deref()),
+            Login::Write(write) if write.account == Account::App => env
+                .clone()
+                .for_gh(Some(&mint.token(&write.repo, write.scope()?)?)),
+            Login::Read(account, age) => env
+                .clone()
+                .for_gh(mint.reads(account, *age).ok().flatten().as_deref()),
             _ => env.clone().for_gh(None),
         })
     }
@@ -117,8 +144,11 @@ impl Shim<'_> {
         }
         if call.reads() {
             let age = if call.watches() { Age::New } else { Age::Kept };
-            let app = (call.app_reads() || self.env.login_closed()).then(|| self.app_account(call));
-            return Ok(app.flatten().map_or(Login::Owner, |account| Login::Read(account, age)));
+            let app = (call.app_reads() || self.env.login_closed())
+                .then(|| self.app_account(call));
+            return Ok(app
+                .flatten()
+                .map_or(Login::Owner, |account| Login::Read(account, age)));
         }
         // A `-R` after another flag may be its value, and a merge on the owner's login has no token that holds it to
         // one repository: then the repository gh takes without a `-R` counts, beside those the call may name.
@@ -141,12 +171,17 @@ impl Shim<'_> {
     }
 
     /// The read of `args` that runs on the owner's login, or why the daemon runs none such; None for every other call.
-    pub fn owners_read(&self, args: &[String]) -> Result<Option<Result<OwnersRead, NoRead>>, ShimError> {
+    pub fn owners_read(
+        &self,
+        args: &[String],
+    ) -> Result<Option<Result<OwnersRead, NoRead>>, ShimError> {
         let Expanded::Args(args) = self.expand_gh(args)? else {
             return Ok(None);
         };
         let call = GhCall::of(&args)?;
-        let shows = call.command().is_some() && call.reads() && !args.iter().any(|arg| arg == "--help");
+        let shows = call.command().is_some()
+            && call.reads()
+            && !args.iter().any(|arg| arg == "--help");
         let apps = call.app_reads() && self.app_account(call).is_some();
         if !shows || apps || call.credential_form().is_some() {
             return Ok(None);
@@ -161,12 +196,19 @@ impl Shim<'_> {
         if !merges || call.stops_auto_merge() {
             return Ok(());
         }
-        let acts = self.acts.as_ref().map_err(|why| ShimError::Acts(why.to_string()))?;
+        let acts = self
+            .acts
+            .as_ref()
+            .map_err(|why| ShimError::Acts(why.to_string()))?;
         // One that gh fills in, or that is a number, may be any of them.
         let untold = route.is_some_and(|route| route.parse::<Repo>().is_err());
         let named = call.may_name();
         let mut only = acts.only_co_merges().iter();
-        let held = only.find(|only| untold || only.named_in(repo) || named.iter().any(|named| only.named_in(named)));
+        let held = only.find(|only| {
+            untold
+                || only.named_in(repo)
+                || named.iter().any(|named| only.named_in(named))
+        });
         held.map_or(Ok(()), |only| Err(ShimError::OnlyCo(only.clone())))
     }
 
@@ -179,10 +221,14 @@ impl Shim<'_> {
         input: Option<File>,
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
-        let acts = self.acts.as_ref().map_err(|why| ShimError::Acts(why.to_string()))?;
+        let acts = self
+            .acts
+            .as_ref()
+            .map_err(|why| ShimError::Acts(why.to_string()))?;
         // The App's token opens one repository, the owner's login each.
         let mut only = acts.only_co_merges().iter();
-        let held = only.find(|only| write.account == Account::Owner || only.named_in(&write.repo));
+        let held = only
+            .find(|only| write.account == Account::Owner || only.named_in(&write.repo));
         let Some(only) = held.filter(|_| call.graphql()) else {
             return Ok(input);
         };
@@ -197,7 +243,10 @@ impl Shim<'_> {
     /// The account `call`, a write to `repo`, runs on. The owner's login reaches every repository, so it is taken only
     /// where each one the call may name has it; the App's token opens `repo` alone.
     fn account(&self, call: GhCall<'_>, repo: &str) -> Result<Account, ShimError> {
-        let acts = self.acts.as_ref().map_err(|why| ShimError::Acts(why.to_string()))?;
+        let acts = self
+            .acts
+            .as_ref()
+            .map_err(|why| ShimError::Acts(why.to_string()))?;
         let Some(doing) = call.doing() else {
             return Ok(acts.others());
         };
@@ -244,14 +293,20 @@ impl Shim<'_> {
     ) -> Result<process::Command, ShimError> {
         let login = self.login(args)?;
         let input = match &login {
-            Login::Write(write) => self.sends_no_merge(write, GhCall::of(&write.args)?, input, stdin)?,
+            Login::Write(write) => {
+                self.sends_no_merge(write, GhCall::of(&write.args)?, input, stdin)?
+            }
             Login::Owner | Login::Read(..) => input,
         };
         let input = match (&login, self.public) {
             (Login::Write(write), Some(public)) => {
                 let call = GhCall::of(&write.args)?;
                 match &write.extension {
-                    _ if !public.takes(&write.repo, call) && !write.reaches_unread(call) => input,
+                    _ if !public.takes(&write.repo, call)
+                        && !write.reaches_unread(call) =>
+                    {
+                        input
+                    }
                     Some(name) => return Err(ShimError::Extension(name.clone())),
                     None => self.screen(public, call, input, stdin)?,
                 }
@@ -268,7 +323,13 @@ impl Shim<'_> {
     }
 
     /// Runs [`Shim::gh`] in place of this process; returns only why it could not.
-    pub fn exec_gh(&self, args: &[String], input: Option<File>, stdin: &mut impl Read, mint: &impl Mint) -> ShimError {
+    pub fn exec_gh(
+        &self,
+        args: &[String],
+        input: Option<File>,
+        stdin: &mut impl Read,
+        mint: &impl Mint,
+    ) -> ShimError {
         match self.gh(args, input, stdin, mint) {
             Ok(mut gh) => ShimError::Io(gh.exec()),
             Err(e) => e,

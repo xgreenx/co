@@ -2,21 +2,34 @@
 //! since: a hook's text reaches the
 //! model only as a line of the transcript, so a delivery is known to have reached the session once that line is there.
 
-use std::fs::File;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::File,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_core::IfThere as _;
 use memchr::memmem;
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
 
-use crate::backwards::Backwards;
-use crate::content::Content;
-use crate::loose::JsonLine;
-use crate::place::{Forward, Place};
-use crate::refusal::ANSWER;
-use crate::transcript::Transcript;
+use crate::{
+    backwards::Backwards,
+    content::Content,
+    loose::JsonLine,
+    place::{
+        Forward,
+        Place,
+    },
+    refusal::ANSWER,
+    transcript::Transcript,
+};
 
 /// The texts a line that brings the session a text, or a request to answer, holds.
 const BROUGHT: [&[u8]; 2] = [br#""type":"user""#, br#""hook_additional_context""#];

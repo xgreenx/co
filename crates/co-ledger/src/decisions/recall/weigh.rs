@@ -1,12 +1,17 @@
 //! What a text holds of a question: its terms as phrases and its words, less their endings, each word weighed by how
 //! few records of its shelf hold it and how long the record is.
 
-use std::borrow::Cow;
-use std::cmp::Ordering;
-use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::{
+    borrow::Cow,
+    cmp::Ordering,
+    collections::HashMap,
+    sync::LazyLock,
+};
 
-use co_core::{Okapi, STOPWORDS};
+use co_core::{
+    Okapi,
+    STOPWORDS,
+};
 
 use crate::text::Words;
 
@@ -171,7 +176,12 @@ fn stem(word: &str) -> Cow<'_, str> {
 impl Shelf {
     /// The shelf of the records `looked` at.
     pub(crate) fn of(asked: &Asked, looked: &[Looked]) -> Shelf {
-        let holding = |word: usize| looked.iter().filter(|record| record.counts[word] > 0).count();
+        let holding = |word: usize| {
+            looked
+                .iter()
+                .filter(|record| record.counts[word] > 0)
+                .count()
+        };
         Shelf {
             texts: Okapi::of(looked.iter().map(|record| record.length)),
             holding: (0..asked.words.len()).map(holding).collect(),
@@ -180,14 +190,20 @@ impl Shelf {
 
     /// How well the record `looked` at answers the search.
     pub(crate) fn answer(&self, looked: &Looked) -> Answer {
-        let held = looked.counts.iter().zip(&self.holding).filter(|(count, _)| **count > 0);
+        let held = looked
+            .counts
+            .iter()
+            .zip(&self.holding)
+            .filter(|(count, _)| **count > 0);
         Answer {
             matched: Matched {
                 phrases: looked.phrases,
                 words: held.clone().count(),
             },
             weight: held
-                .map(|(&count, &holding)| self.texts.weight(holding, count, looked.length))
+                .map(|(&count, &holding)| {
+                    self.texts.weight(holding, count, looked.length)
+                })
                 .sum(),
         }
     }

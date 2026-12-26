@@ -2,15 +2,39 @@
 
 use std::fmt;
 
-use clap::{ArgGroup, Args, Subcommand};
-use co_core::{DecisionId, Refusal};
-use co_ledger::Signature;
-use co_ledger::decisions::Ledger;
-use co_ledger::gripes::{End, Gripe, GripeId, Gripes, Mend, Minutes, Named, Naming, Shown, Standing, Which};
+use clap::{
+    ArgGroup,
+    Args,
+    Subcommand,
+};
+use co_core::{
+    DecisionId,
+    Refusal,
+};
+use co_ledger::{
+    Signature,
+    decisions::Ledger,
+    gripes::{
+        End,
+        Gripe,
+        GripeId,
+        Gripes,
+        Mend,
+        Minutes,
+        Named,
+        Naming,
+        Shown,
+        Standing,
+        Which,
+    },
+};
 use co_messages::envelope::Kind;
 use co_store::order::Subtask;
 
-use super::{Office, Pen};
+use super::{
+    Office,
+    Pen,
+};
 
 /// How many near gripes are shown.
 const NEAR: usize = 5;
@@ -151,7 +175,9 @@ pub struct Answered {
 impl fmt::Display for Answered {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.end {
-            End::Subtask { subtask } => writeln!(f, "{} ends once {subtask} is done", self.gripe.id),
+            End::Subtask { subtask } => {
+                writeln!(f, "{} ends once {subtask} is done", self.gripe.id)
+            }
             end => writeln!(f, "{} is ended by {end}", self.gripe.id),
         }
     }
@@ -202,7 +228,11 @@ impl Answered {
     }
 
     /// Tells `member` the reason. Answers who got it.
-    pub fn tell(&self, member: &str, company: &crate::Company<'_>) -> Result<String, Refusal> {
+    pub fn tell(
+        &self,
+        member: &str,
+        company: &crate::Company<'_>,
+    ) -> Result<String, Refusal> {
         let Answered { gripe, end, .. } = self;
         let text = format!(
             "Your gripe {id} ({text}) is ended by {end}. Met again? `co gripe \"<what it cost>\" --same {id}` opens it.",

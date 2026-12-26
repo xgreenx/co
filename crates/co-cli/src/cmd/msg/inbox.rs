@@ -1,22 +1,53 @@
 //! `co msg inbox`, `unread`, `prompt`, `show` and `read`: what a session is told, and what it marks read.
 
-use super::{ANSWER, Mail, Print as _};
+use super::{
+    ANSWER,
+    Mail,
+    Print as _,
+};
 use crate::piped::Output;
 use clap::Args;
-use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Home, Refusal};
-use co_messages::envelope::{
-    Delivery, InboxAsk, InboxRoute, MessageId, PromptRoute, ReadRoute, Received, ShowRoute, StandsRoute,
+use co_core::{
+    Home,
+    Refusal,
+    daemon::{
+        Daemon,
+        Unanswered,
+        ask,
+    },
 };
-use co_messages::messages::Prompt as Delivered;
-use co_messages::msg::shown::{Footer, Header, Shown as Carried};
-use co_messages::queue::QueueCheck;
-use co_review::fresh::{Due, FreshAsk, FreshRoute};
+use co_messages::{
+    envelope::{
+        Delivery,
+        InboxAsk,
+        InboxRoute,
+        MessageId,
+        PromptRoute,
+        ReadRoute,
+        Received,
+        ShowRoute,
+        StandsRoute,
+    },
+    messages::Prompt as Delivered,
+    msg::shown::{
+        Footer,
+        Header,
+        Shown as Carried,
+    },
+    queue::QueueCheck,
+};
+use co_review::fresh::{
+    Due,
+    FreshAsk,
+    FreshRoute,
+};
 use co_session::summon::Summon;
-use std::fmt;
-use std::io::Write;
-use std::path::Path;
-use std::process::ExitCode;
+use std::{
+    fmt,
+    io::Write,
+    path::Path,
+    process::ExitCode,
+};
 
 /// What an inbox read through a filter ends with.
 const UNMARKED: &str = "\nNone of these is marked read, since this output goes through a pipe or to /dev/null: they come \
@@ -62,7 +93,10 @@ impl Inbox {
                 mail.out.print(UNMARKED)?;
                 return Ok(ExitCode::SUCCESS);
             }
-            let ids: Vec<MessageId> = messages.into_iter().map(|m| m.message.envelope.id).collect();
+            let ids: Vec<MessageId> = messages
+                .into_iter()
+                .map(|m| m.message.envelope.id)
+                .collect();
             ask::<ReadRoute>(daemon, &ids, ANSWER)?;
         }
         Ok(ExitCode::SUCCESS)
@@ -93,7 +127,10 @@ impl Unread {
                 Some(co) => co,
                 None => mail.home.co().display().to_string(),
             };
-            let ids: Vec<String> = messages.iter().map(|m| m.message.envelope.id.to_string()).collect();
+            let ids: Vec<String> = messages
+                .iter()
+                .map(|m| m.message.envelope.id.to_string())
+                .collect();
             Summon {
                 ids: ids.iter().map(String::as_str).collect(),
                 co: &co,
@@ -120,7 +157,10 @@ pub struct Prompt {
 impl Prompt {
     /// What the member's empty conversation reads first, where nothing needs `conversation` any more and its note stands;
     /// none while the owner's hold or a person's stop does.
-    fn begins(conversation: String, daemon: &dyn Daemon) -> Result<Option<String>, Unanswered> {
+    fn begins(
+        conversation: String,
+        daemon: &dyn Daemon,
+    ) -> Result<Option<String>, Unanswered> {
         if ask::<StandsRoute>(daemon, &(), ANSWER)?.is_some() {
             return Ok(None);
         }
@@ -200,7 +240,12 @@ impl Show {
     }
 
     /// Prints the message to `out` and leaves it unread.
-    pub(crate) fn tell(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Write) -> Result<(), Refusal> {
+    pub(crate) fn tell(
+        &self,
+        daemon: &dyn Daemon,
+        home: &Home,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
         let message = ask::<ShowRoute>(daemon, &self.id, ANSWER)?;
         let co = home.co();
         out.print(Shown {
@@ -210,7 +255,12 @@ impl Show {
     }
 
     /// Prints the message to `out`, then marks it read: whether it did, since one whose reader left stays unread.
-    pub(crate) fn print(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Output) -> Result<bool, Refusal> {
+    pub(crate) fn print(
+        &self,
+        daemon: &dyn Daemon,
+        home: &Home,
+        out: &mut dyn Output,
+    ) -> Result<bool, Refusal> {
         self.tell(daemon, home, out)?;
         if out.left() {
             return Ok(false);
@@ -266,7 +316,8 @@ impl MarkRead {
         let marked = ask::<ReadRoute>(mail.daemon, &self.ids, ANSWER)?;
         if !marked.is_empty() {
             let ids: Vec<String> = marked.iter().map(MessageId::to_string).collect();
-            mail.out.print(format!("marked read: {}\n", ids.join(", ")))?;
+            mail.out
+                .print(format!("marked read: {}\n", ids.join(", ")))?;
         }
         Ok(ExitCode::SUCCESS)
     }

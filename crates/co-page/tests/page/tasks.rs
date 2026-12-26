@@ -1,23 +1,62 @@
 //! `page.tasks`: what it says of each open task, and what it keeps off the page.
 
-use std::fs::{self, File};
-use std::sync::Arc;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
-use co_fixtures::orders::Orders as _;
-use co_fixtures::store::{GitStore, command};
-use co_fixtures::tasks::step;
-use co_page::tasks::{Bases, Filled, OpenRow, OpenTask, OpenTasks, Stand, Work};
+use co_core::{
+    Body,
+    Build,
+    MergesWithoutOwner,
+    Moved,
+    Orbit,
+    Paused,
+    Resumed,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    orders::Orders as _,
+    store::{
+        GitStore,
+        command,
+    },
+    tasks::step,
+};
+use co_page::tasks::{
+    Bases,
+    Filled,
+    OpenRow,
+    OpenTask,
+    OpenTasks,
+    Stand,
+    Work,
+};
 use co_shown::Line;
-use co_store::log::LogRow as _;
-use co_store::order::Base;
-use co_store::roster::{Change, FOLDER as STAFF};
-use co_store::store::{CURRENT, Store};
-use co_store::task::Step;
+use co_store::{
+    log::LogRow as _,
+    order::Base,
+    roster::{
+        Change,
+        FOLDER as STAFF,
+    },
+    store::{
+        CURRENT,
+        Store,
+    },
+    task::Step,
+};
 use jiff::Timestamp;
 
-use crate::day::{Page, at, created, taken};
+use crate::day::{
+    Page,
+    at,
+    created,
+    taken,
+};
 
 /// A plan of `rows`, each `task | owner | state`.
 pub(crate) fn plan(rows: &[&str]) -> String {
@@ -32,7 +71,8 @@ fn moved(to: Orbit) -> Body {
 
 impl Page {
     pub(crate) fn write(&self, task: &str, file: &str, text: &str) {
-        fs::write(self.home.path().join("tasks").join(task).join(file), text).expect("a file of the task");
+        fs::write(self.home.path().join("tasks").join(task).join(file), text)
+            .expect("a file of the task");
     }
 
     /// `session` on the staff as the developer `name`.
@@ -73,7 +113,9 @@ impl Page {
 }
 
 /// The text of each of `lines`, or `-` for none.
-pub(crate) fn texts<'l>(lines: impl IntoIterator<Item = &'l Option<Line>>) -> Vec<&'l str> {
+pub(crate) fn texts<'l>(
+    lines: impl IntoIterator<Item = &'l Option<Line>>,
+) -> Vec<&'l str> {
     let text = |line: &'l Option<Line>| line.as_ref().map_or("-", Line::as_str);
     lines.into_iter().map(text).collect()
 }
@@ -195,7 +237,10 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
         panic!("one task: {tasks:?}");
     };
 
-    assert_eq!(texts([&task.title, &task.more.goal]), ["Shop", "Sell post cards."]);
+    assert_eq!(
+        texts([&task.title, &task.more.goal]),
+        ["Shop", "Sell post cards."]
+    );
     assert_eq!(
         (task.step, task.more.orbit, task.more.placed),
         (Step::Intake, Some(Orbit::Next), Some(at(9)))
@@ -227,7 +272,12 @@ fn the_open_tasks_come_by_orbit() {
     for task in ["T-0002", "T-0003"] {
         page.log(task, 0, "local_manager", created());
     }
-    page.log("T-0002", 1, "local_manager", step(Step::Done, "stopped: test"));
+    page.log(
+        "T-0002",
+        1,
+        "local_manager",
+        step(Step::Done, "stopped: test"),
+    );
     page.log("T-0003", 1, "local_manager", moved(Orbit::Later));
 
     let tasks = page.standing();
@@ -248,7 +298,12 @@ fn the_open_tasks_come_by_orbit() {
 fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner() {
     let word = |id: &str| id.parse().expect("a word");
     let paused = |id| -> Body { Paused { word: word(id) }.into() };
-    let resumed = || -> Body { Resumed { word: word("W-0003") }.into() };
+    let resumed = || -> Body {
+        Resumed {
+            word: word("W-0003"),
+        }
+        .into()
+    };
     let set = |on| -> Body {
         MergesWithoutOwner {
             on,
@@ -279,8 +334,15 @@ fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner()
 fn what_the_list_holds_is_missing_and_uncounted() {
     let page = Page::open();
     page.log("T-0004", 0, "local_manager", created());
-    page.write("T-0001", "intake.md", "- **Goal**: What T-0008 needs. More.\n");
-    let rows = ["Cart | dev-1 | open", "Till | dev-1 | parked (after T-0008)"];
+    page.write(
+        "T-0001",
+        "intake.md",
+        "- **Goal**: What T-0008 needs. More.\n",
+    );
+    let rows = [
+        "Cart | dev-1 | open",
+        "Till | dev-1 | parked (after T-0008)",
+    ];
     page.write("T-0001", "plan.md", &plan(&rows));
     page.write(
         "T-0004",
@@ -323,11 +385,18 @@ fn a_goal_is_read_over_all_its_lines() {
     let page = Page::open();
     page.log("T-0004", 0, "local_manager", created());
     page.log("T-0005", 0, "local_manager", created());
-    let goal =
-        |text: &str| format!("# Shop\n\n- **Goal**: The shop gets\n  a second till. {text}\n- **Repos**: T-0008\n");
+    let goal = |text: &str| {
+        format!(
+            "# Shop\n\n- **Goal**: The shop gets\n  a second till. {text}\n- **Repos**: T-0008\n"
+        )
+    };
     page.write("T-0001", "intake.md", &goal("Then a third."));
     page.write("T-0004", "intake.md", &goal("Its first\n  use is T-0008."));
-    page.write("T-0005", "intake.md", &goal("Then a third.\n\n  After T-0008."));
+    page.write(
+        "T-0005",
+        "intake.md",
+        &goal("Then a third.\n\n  After T-0008."),
+    );
 
     let tasks = page.standing();
 
@@ -352,12 +421,20 @@ fn a_row_says_when_its_line_was_last_written() {
     let file = git.root().join("T-0001/plan.md");
     let written = || {
         let tasks = route.serve(()).expect("an answer").tasks;
-        tasks[0].rows.iter().map(|row| row.more.written).collect::<Vec<_>>()
+        tasks[0]
+            .rows
+            .iter()
+            .map(|row| row.more.written)
+            .collect::<Vec<_>>()
     };
     fs::create_dir_all(git.root().join("T-0001")).expect("the folder");
-    fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | open"])).expect("the plan");
+    fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | open"]))
+        .expect("the plan");
     let days = ["2026-05-01T01:00:00+00:00", "2026-05-02T01:00:00+00:00"];
-    for args in [&["add", "T-0001/plan.md"][..], &["commit", "-q", "-m", "plan"]] {
+    for args in [
+        &["add", "T-0001/plan.md"][..],
+        &["commit", "-q", "-m", "plan"],
+    ] {
         let done = command(git.root())
             .args(args)
             .env("GIT_COMMITTER_DATE", days[0])
@@ -370,7 +447,11 @@ fn a_row_says_when_its_line_was_last_written() {
 
     let first = written();
     fs::rename(git.root().join(".git"), git.root().join("away")).expect("no history");
-    fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | in review"])).expect("the plan");
+    fs::write(
+        &file,
+        plan(&["Cart | dev-1 | open", "Till | dev-1 | in review"]),
+    )
+    .expect("the plan");
     let plan = File::options().write(true).open(&file).expect("the plan");
     let changed: Timestamp = days[1].parse().expect("a moment");
     plan.set_modified(changed.into()).expect("its last change");
@@ -406,7 +487,11 @@ fn each_task_and_each_row_says_where_it_stands() {
         "Attic | dev-1 | any | done",
     ];
     page.write("T-0001", "plan.md", &waiting_plan(&rows));
-    page.write("T-0002", "plan.md", &waiting_plan(&["Core | dev-1 | any | open"]));
+    page.write(
+        "T-0002",
+        "plan.md",
+        &waiting_plan(&["Core | dev-1 | any | open"]),
+    );
 
     let before = page.tasks().serve(()).expect("an answer");
     assert_eq!(before.bases, Bases::default());
@@ -447,12 +532,47 @@ fn each_task_and_each_row_says_where_it_stands() {
     assert_eq!(
         rows.collect::<Vec<_>>(),
         [
-            (key("T-0002/Core"), Some(1), Some(2), false, false, Stand::Open),
-            (key("T-0001/Menu"), Some(2), Some(4), false, false, Stand::Open),
-            (key("T-0001/Till"), Some(1), Some(3), false, false, Stand::Taken),
+            (
+                key("T-0002/Core"),
+                Some(1),
+                Some(2),
+                false,
+                false,
+                Stand::Open
+            ),
+            (
+                key("T-0001/Menu"),
+                Some(2),
+                Some(4),
+                false,
+                false,
+                Stand::Open
+            ),
+            (
+                key("T-0001/Till"),
+                Some(1),
+                Some(3),
+                false,
+                false,
+                Stand::Taken
+            ),
             (None, None, None, false, false, Stand::Open),
-            (key("T-0001/Sign"), Some(3), Some(1), true, false, Stand::Waits),
-            (key("T-0001/Gate"), Some(4), Some(5), false, true, Stand::Held),
+            (
+                key("T-0001/Sign"),
+                Some(3),
+                Some(1),
+                true,
+                false,
+                Stand::Waits
+            ),
+            (
+                key("T-0001/Gate"),
+                Some(4),
+                Some(5),
+                false,
+                true,
+                Stand::Held
+            ),
         ]
     );
 }

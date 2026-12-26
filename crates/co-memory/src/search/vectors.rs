@@ -1,12 +1,20 @@
 //! The passages' vectors kept on disk, keyed by each passage's SHA-256, so a changed graph encodes only its new
 //! passages: one record per passage, its 32-byte digest then its vector as little-endian f32.
 
-use std::collections::HashMap;
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+};
 
-use co_core::{IfThere as _, Replace as _};
-use sha2::{Digest, Sha256};
+use co_core::{
+    IfThere as _,
+    Replace as _,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 
 use crate::rank::SearchError;
 
@@ -57,17 +65,24 @@ impl Vectors {
 
     /// Keeps the passages' vectors, laid end to end, and writes the file again whole: a reader sees the old file or
     /// the new one, never part of one.
-    pub(crate) fn keep(&mut self, passages: &[&str], vectors: &[f32]) -> Result<(), SearchError> {
+    pub(crate) fn keep(
+        &mut self,
+        passages: &[&str],
+        vectors: &[f32],
+    ) -> Result<(), SearchError> {
         for (passage, vector) in passages.iter().zip(vectors.chunks_exact(self.width)) {
             self.known.insert(Self::sum(passage), vector.to_vec());
         }
         let mut bytes = Vec::with_capacity(self.known.len() * (32 + 4 * self.width));
         for (sum, vector) in &self.known {
             bytes.extend_from_slice(sum);
-            vector.iter().for_each(|x| bytes.extend_from_slice(&x.to_le_bytes()));
+            vector
+                .iter()
+                .for_each(|x| bytes.extend_from_slice(&x.to_le_bytes()));
         }
         if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder).map_err(|source| SearchError::file(folder, source))?;
+            fs::create_dir_all(folder)
+                .map_err(|source| SearchError::file(folder, source))?;
         }
         self.path
             .replace_with(&bytes)

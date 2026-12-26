@@ -1,11 +1,20 @@
 //! The process in which the files of a change are parsed, as the daemon starts it.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
 use co_core::Sha;
-use co_fixtures::store::{git, repository};
-use co_lints::{Edited, Program, Reader};
+use co_fixtures::store::{
+    git,
+    repository,
+};
+use co_lints::{
+    Edited,
+    Program,
+    Reader,
+};
 use co_watch::lints::Linter;
 
 /// A text that nests deep enough to end the process that parses it ends that one alone. Break: parse in the caller's.
@@ -15,14 +24,23 @@ fn a_text_that_nests_too_deep_ends_no_caller() {
     let reader = Reader(Arc::new(Program(words.to_vec())));
     let depth = 200_000;
     let deep = format!("fn a() {{ {}1{}; }}", "(".repeat(depth), ")".repeat(depth));
-    let files = [("deep.rs", deep.as_str()), ("next.rs", "fn next(row: &Row) {}")];
+    let files = [
+        ("deep.rs", deep.as_str()),
+        ("next.rs", "fn next(row: &Row) {}"),
+    ];
     let files = files.map(|(path, after)| Edited {
         path,
         before: None,
         after: Some(after),
     });
-    let told = reader.added(&files).expect("the change is read").to_string();
-    assert!(told.contains("- next.rs:1: fn next belongs on Row: "), "{told}");
+    let told = reader
+        .added(&files)
+        .expect("the change is read")
+        .to_string();
+    assert!(
+        told.contains("- next.rs:1: fn next belongs on Row: "),
+        "{told}"
+    );
     assert!(told.contains("- deep.rs does not read, "), "{told}");
 }
 
@@ -37,22 +55,38 @@ fn a_change_in_a_clone_tells_what_it_adds_and_what_did_not_read() {
     fs::write(clone.join("old.rs"), "fn old(row: &Row) {}\n").expect("a file");
     git(clone, &["add", "old.rs"]);
     git(clone, &["commit", "-q", "-m", "base"]);
-    let start: Sha = git(clone, &["rev-parse", "HEAD"]).trim().parse().expect("a commit");
+    let start: Sha = git(clone, &["rev-parse", "HEAD"])
+        .trim()
+        .parse()
+        .expect("a commit");
     let depth = 200_000;
     let deep = format!("fn a() {{ {}1{}; }}", "(".repeat(depth), ")".repeat(depth));
     fs::write(clone.join("deep.rs"), deep).expect("a file");
-    fs::write(clone.join("old.rs"), "fn old(row: &Row) {}\nfn next(row: &Row) {}\n").expect("a file");
+    fs::write(
+        clone.join("old.rs"),
+        "fn old(row: &Row) {}\nfn next(row: &Row) {}\n",
+    )
+    .expect("a file");
     fs::write(clone.join("notes.md"), "fn md(row: &Row) {}\n").expect("a file");
     git(clone, &["add", "deep.rs", "old.rs", "notes.md"]);
     git(clone, &["commit", "-q", "-m", "head"]);
-    let head: Sha = git(clone, &["rev-parse", "HEAD"]).trim().parse().expect("a commit");
+    let head: Sha = git(clone, &["rev-parse", "HEAD"])
+        .trim()
+        .parse()
+        .expect("a commit");
     let words = [env!("CARGO_BIN_EXE_co"), "free-functions"].map(str::to_owned);
     let reader = Reader(Arc::new(Program(words.to_vec())));
     let paths = ["deep.rs", "notes.md", "old.rs"].map(|path| (path, path));
     let told = Linter::read(&reader, clone, (&start, &head), paths)
         .expect("the change is read")
         .to_string();
-    assert!(told.contains("- old.rs:2: fn next belongs on Row: "), "{told}");
+    assert!(
+        told.contains("- old.rs:2: fn next belongs on Row: "),
+        "{told}"
+    );
     assert!(told.contains("- deep.rs does not read, "), "{told}");
-    assert!(!told.contains("fn old ") && !told.contains("notes.md"), "{told}");
+    assert!(
+        !told.contains("fn old ") && !told.contains("notes.md"),
+        "{told}"
+    );
 }

@@ -4,13 +4,32 @@
 
 use std::fs;
 
-use co_core::company::OWNER;
-use co_core::{Assigned, Body, Event, Joined, Learned, LearnedOwed, MANAGER, SessionRecords, StepTaken};
-use co_core::{FormerName, SessionRecord};
+use co_core::{
+    Assigned,
+    Body,
+    Event,
+    FormerName,
+    Joined,
+    Learned,
+    LearnedOwed,
+    MANAGER,
+    SessionRecord,
+    SessionRecords,
+    StepTaken,
+    company::OWNER,
+};
 use co_review::company::CompanyError;
-use co_store::task::{Step, Tasks};
+use co_store::task::{
+    Step,
+    Tasks,
+};
 
-use crate::fixture::{Desk, Outcome, Refused, member};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+    member,
+};
 
 const OLD: &str = "local_manager";
 const NEW: &str = "local_successor";
@@ -49,7 +68,13 @@ impl Moved {
     }
 
     /// Records process `pid` as `member`'s, which runs `conversation` and had a name in each of `before`.
-    fn record(&self, pid: i32, member: &str, conversation: &str, before: Vec<FormerName>) -> Outcome {
+    fn record(
+        &self,
+        pid: i32,
+        member: &str,
+        conversation: &str,
+        before: Vec<FormerName>,
+    ) -> Outcome {
         let record = SessionRecord {
             pid: Some(pid),
             host_session_id: Some(member.to_owned()),
@@ -57,11 +82,19 @@ impl Moved {
             former_names: before,
             ..SessionRecord::default()
         };
-        fs::write(self.records.0.join(format!("{pid}.json")), serde_json::to_vec(&record)?)?;
+        fs::write(
+            self.records.0.join(format!("{pid}.json")),
+            serde_json::to_vec(&record)?,
+        )?;
         Ok(())
     }
 
-    fn handover(&self, old: &str, new: &str, key: &str) -> Result<Vec<String>, CompanyError> {
+    fn handover(
+        &self,
+        old: &str,
+        new: &str,
+        key: &str,
+    ) -> Result<Vec<String>, CompanyError> {
         self.desk.co(key).handover(old, new, &self.records)
     }
 
@@ -133,7 +166,8 @@ fn a_closed_task_keeps_its_old_member() -> Outcome {
 /// new session's line, and the new session owes it, while who answered since is asked no more. Break: hand
 /// over open tasks alone, and a session that is gone stays asked; copy the whole record, and the developer owes again.
 #[test]
-fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -> Outcome {
+fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -> Outcome
+{
     let moved = Moved::open()?;
     let closed = moved.desk.open_task("Owed")?;
     let developer = Assigned {
@@ -153,7 +187,9 @@ fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -
         note: "auto: the work is done".into(),
     };
     moved.desk.write_to(&closed, "manager", done)?;
-    moved.desk.write_to(&closed, "developer", Learned { note: None })?;
+    moved
+        .desk
+        .write_to(&closed, "developer", Learned { note: None })?;
     let refusal = moved.handover(OLD, NEW, "manager").refused();
     let (said, line) = refusal.split_once('\n').ok_or("no line to add")?;
     assert_eq!(
@@ -161,7 +197,13 @@ fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -
         format!(
             "{NEW} does not manage {closed}, and no `co` command makes a manager: {OWNER} first adds this line at the \
              end of {}, and commits it there:",
-            moved.desk.store().root().join(&closed).join("events.jsonl").display()
+            moved
+                .desk
+                .store()
+                .root()
+                .join(&closed)
+                .join("events.jsonl")
+                .display()
         )
     );
     let added = Event::from_json(line)?.ok_or("a kind of event no reader knows")?;
@@ -188,7 +230,8 @@ fn a_second_run_changes_nothing() -> Outcome {
 
 /// A handover others cannot run or of a team member or to a non manager writes nothing.
 #[test]
-fn a_handover_others_cannot_run_or_of_a_team_member_or_to_a_non_manager_writes_nothing() -> Outcome {
+fn a_handover_others_cannot_run_or_of_a_team_member_or_to_a_non_manager_writes_nothing()
+-> Outcome {
     let moved = Moved::open()?;
     let task = moved.desk.task.clone();
     for (old, new, key, refusal) in [
@@ -220,13 +263,17 @@ fn a_handover_others_cannot_run_or_of_a_team_member_or_to_a_non_manager_writes_n
             OLD,
             "local_architect",
             "manager",
-            format!("local_architect does not manage {task}, and no `co` command makes a manager"),
+            format!(
+                "local_architect does not manage {task}, and no `co` command makes a manager"
+            ),
         ),
         (
             OLD,
             "local_stranger",
             "manager",
-            format!("local_stranger does not manage {task}, and no `co` command makes a manager"),
+            format!(
+                "local_stranger does not manage {task}, and no `co` command makes a manager"
+            ),
         ),
     ] {
         let events = moved.events()?;
@@ -327,7 +374,8 @@ fn a_handover_keeps_the_conversations_the_old_manager_ran_before() -> Outcome {
     );
     let aliases = moved.desk.store().load(task)?.aliases;
     let of_the_old = aliases.iter().filter(|(_, member)| *member == NEW);
-    let mut of_the_old: Vec<&str> = of_the_old.map(|(claude, _)| claude.as_str()).collect();
+    let mut of_the_old: Vec<&str> =
+        of_the_old.map(|(claude, _)| claude.as_str()).collect();
     of_the_old.sort_unstable();
     assert_eq!(of_the_old, ["c-before", "c-now"]);
     Ok(())
@@ -350,9 +398,15 @@ fn a_conversation_already_joined_is_not_recorded_twice() -> Outcome {
 fn a_managers_first_write_keeps_its_conversation() -> Outcome {
     let moved = Moved::open()?;
     moved.handover(OLD, NEW, "successor")?;
-    assert_eq!(moved.joined()?, ["c-old", "claude-manager", "claude-successor"]);
+    assert_eq!(
+        moved.joined()?,
+        ["c-old", "claude-manager", "claude-successor"]
+    );
     let task = moved.desk.store().load(&moved.desk.task)?;
-    assert_eq!(task.aliases.get("claude-successor").map(String::as_str), Some(NEW));
+    assert_eq!(
+        task.aliases.get("claude-successor").map(String::as_str),
+        Some(NEW)
+    );
     assert_eq!(
         task.aliases.get("c-old").map(String::as_str),
         Some(OLD),

@@ -1,12 +1,27 @@
 //! `settings.take`: the daemon goes by the settings that stand, as it runs.
 
-use co_core::daemon::Serves;
-use co_core::{Build, Refusal};
-use co_store::settings::{Settings, SettingsSet};
-use co_watch::calls::CallNews;
-use co_watch::watched::{LiveRows, TookRows, WatchedRows};
+use co_core::{
+    Build,
+    Refusal,
+    daemon::Serves,
+};
+use co_store::settings::{
+    Settings,
+    SettingsSet,
+};
+use co_watch::{
+    calls::CallNews,
+    watched::{
+        LiveRows,
+        TookRows,
+        WatchedRows,
+    },
+};
 
-use crate::cmd::update::{TakeSettingsRoute, Took};
+use crate::cmd::update::{
+    TakeSettingsRoute,
+    Took,
+};
 
 /// Takes them, for every part of the daemon at once.
 pub struct Taking {
@@ -35,8 +50,8 @@ impl Serves for Taking {
             return Ok(Took::NeedsStart);
         }
         // Both are read before either is taken: a file that does not read leaves all as it was.
-        let taken =
-            WatchedRows::of(&self.build).and_then(|rows| Ok((self.settings.take(set?)?, self.watched.take(rows))));
+        let taken = WatchedRows::of(&self.build)
+            .and_then(|rows| Ok((self.settings.take(set?)?, self.watched.take(rows))));
         match taken {
             Ok((_, TookRows::NeedsStart)) => Ok(Took::NeedsStart),
             Ok((files, TookRows::Same)) if files.is_empty() => Ok(Took::Nothing),

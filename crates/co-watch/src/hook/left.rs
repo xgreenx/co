@@ -1,12 +1,29 @@
 //! What is left to do for a pull request whose checks passed: its merge line, or whose reviews are still to come.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
-use co_core::{Config, Decision, Group, MANAGER, PullRequestRef, Sha};
-use co_store::index::Index;
-use co_store::roster::Roster;
-use co_store::task::{Carries, ChangedPaths, MissingError, OwnChecks, Task};
+use co_core::{
+    Config,
+    Decision,
+    Group,
+    MANAGER,
+    PullRequestRef,
+    Sha,
+};
+use co_store::{
+    index::Index,
+    roster::Roster,
+    task::{
+        Carries,
+        ChangedPaths,
+        MissingError,
+        OwnChecks,
+        Task,
+    },
+};
 
 /// What a pull request waits for once its checks passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,12 +90,17 @@ impl Reviewed {
         let ballots = turns
             .ballots(&(&self.pr).into(), Some(head), None)
             .map_err(MissingError::Carry)?;
-        if ballots.values().any(|verdict| verdict.decision != Decision::Approve) {
+        if ballots
+            .values()
+            .any(|verdict| verdict.decision != Decision::Approve)
+        {
             return Ok(Left::Changes);
         }
         Ok(match turns.missing(&self.pr, head, &own)? {
             Some(missing) if missing.is_empty() => Left::Line(self.to),
-            Some(missing) => Left::Reviews(own.asked_first(&self.pr, &self.task, missing)?),
+            Some(missing) => {
+                Left::Reviews(own.asked_first(&self.pr, &self.task, missing)?)
+            }
             None => Left::Reviews(Vec::new()),
         })
     }

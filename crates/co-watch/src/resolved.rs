@@ -3,28 +3,87 @@
 //! wait for something that never comes, or are held for something that ended. An ask parked until such a thing comes
 //! back to its member's queue.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::MailroomError;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
-use co_store::order::{OrderError, Orders};
-use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
-use co_store::roster::{Hold, Roster, RosterError};
-use co_store::steps::Listed;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Need, Needed, Points, Row, RowState, Stands, Wait, Waits, What};
+use co_core::{
+    Body,
+    FileStamp,
+    Finished,
+    MANAGER,
+    PrState,
+    Refusal,
+    TaskId,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::MailroomError,
+        record::Wake,
+        room::{
+            Part,
+            Room,
+        },
+    },
+};
+use co_store::{
+    Need,
+    Needed,
+    Points,
+    Row,
+    RowState,
+    Stands,
+    Wait,
+    Waits,
+    What,
+    order::{
+        OrderError,
+        Orders,
+    },
+    raised::{
+        Answer,
+        TaskQuestions,
+        TellsQuestions as _,
+    },
+    roster::{
+        Hold,
+        Roster,
+        RosterError,
+    },
+    steps::Listed,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, STORE_REST, Tell};
+use crate::duty::{
+    Duty,
+    News,
+    STORE_REST,
+    Tell,
+};
 
 /// How long the duty sleeps where nothing it hears of brings a pass.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -212,7 +271,12 @@ struct Look {
 }
 
 impl Look {
-    fn of(store: &ReadStore, staff: &KeptStaff, room: &Room, asks_steps: bool) -> Result<Look, ResolvedError> {
+    fn of(
+        store: &ReadStore,
+        staff: &KeptStaff,
+        room: &Room,
+        asks_steps: bool,
+    ) -> Result<Look, ResolvedError> {
         let tasks = staff.read(|index, _| index.shared())?;
         let open: Vec<TaskId> = tasks
             .iter()
@@ -226,7 +290,8 @@ impl Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
             roster: store.roster()?,
-            listed: asks_steps.then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
+            listed: asks_steps
+                .then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
             waits,
             questions,
@@ -234,12 +299,18 @@ impl Look {
     }
 
     fn open(&self) -> impl Iterator<Item = &Task> {
-        self.tasks.iter().map(|task| &**task).filter(|task| task.open())
+        self.tasks
+            .iter()
+            .map(|task| &**task)
+            .filter(|task| task.open())
     }
 
     /// The unfinished rows of `task`.
     fn rows(&self, task: &Task) -> impl Iterator<Item = &Row> {
-        self.waits.rows(&task.id).iter().filter(|row| row.unfinished())
+        self.waits
+            .rows(&task.id)
+            .iter()
+            .filter(|row| row.unfinished())
     }
 
     /// How each row stands. No row of a paused task can be begun.
@@ -255,9 +326,13 @@ impl Look {
                 true => Mark::Held,
                 false => self.mark(task, row),
             };
-            self.rows(task).map(|row| (row.id().to_owned(), mark(row))).collect()
+            self.rows(task)
+                .map(|row| (row.id().to_owned(), mark(row)))
+                .collect()
         };
-        self.open().map(|task| (task.id.clone(), of(task))).collect()
+        self.open()
+            .map(|task| (task.id.clone(), of(task)))
+            .collect()
     }
 
     /// Leaves each row that the owner's hold stops as `before` has it, so that its change is told once the hold ends.
@@ -288,19 +363,33 @@ impl Look {
             return Mark::Held;
         }
         match self.waits.state(&task.id, row) {
-            RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
-            RowState::Ready(Some(_)) if row.free_for().is_some() && row.points.is_none() => Mark::Unpointed,
-            RowState::Ready(Some(_)) if row.free_for().is_some() && !self.has_steps(task, row) => Mark::Stepless,
-            RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
-            RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
-                Mark::Held
+            RowState::Taken(by) | RowState::InReview { by, .. } => {
+                Mark::Taken(by.to_owned())
             }
+            RowState::Ready(Some(_))
+                if row.free_for().is_some() && row.points.is_none() =>
+            {
+                Mark::Unpointed
+            }
+            RowState::Ready(Some(_))
+                if row.free_for().is_some() && !self.has_steps(task, row) =>
+            {
+                Mark::Stepless
+            }
+            RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
+            RowState::Ready(None)
+            | RowState::Held(_)
+            | RowState::Waits { .. }
+            | RowState::Done
+            | RowState::Dropped => Mark::Held,
         }
     }
 
     /// Whether `row` of `task` has steps, or needs none to be offered.
     fn has_steps(&self, task: &Task, row: &Row) -> bool {
-        self.listed.as_ref().is_none_or(|listed| listed.has(&task.id, row.id()))
+        self.listed
+            .as_ref()
+            .is_none_or(|listed| listed.has(&task.id, row.id()))
     }
 
     /// What rows wait for and never comes.
@@ -329,12 +418,15 @@ impl Look {
         for task in self.open().filter(|task| task.paused.is_none()) {
             for row in self.rows(task) {
                 let named = self.waits.held_for(row);
-                let over = |one: &Needed| !matches!(one.stands, Stands::Open | Stands::Unknown);
+                let over =
+                    |one: &Needed| !matches!(one.stands, Stands::Open | Stands::Unknown);
                 if named.is_empty() || !named.iter().all(over) {
                     continue;
                 }
                 let line = |one: &Needed| match one.stands {
-                    Stands::Dropped => format!("- `{}` was closed without a merge.", one.need.text),
+                    Stands::Dropped => {
+                        format!("- `{}` was closed without a merge.", one.need.text)
+                    }
                     _ => self.ended_so(task, &one.need),
                 };
                 found.insert(Lapsed {
@@ -354,11 +446,16 @@ impl Look {
         let mut found = BTreeSet::new();
         for task in self.open() {
             for row in self.rows(task) {
-                let Some(Wait::State(state)) = self.waits.wait(&task.id, row).filter(|wait| !wait.is_followed()) else {
+                let Some(Wait::State(state)) = self
+                    .waits
+                    .wait(&task.id, row)
+                    .filter(|wait| !wait.is_followed())
+                else {
                     continue;
                 };
                 let hold = self.roster.hold.as_ref();
-                let stopped = task.paused.is_some() || hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+                let stopped = task.paused.is_some()
+                    || hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
                 let one = Stuck {
                     task: task.id.clone(),
                     row: row.id().to_owned(),
@@ -402,7 +499,8 @@ impl Look {
             .open()
             .filter(|task| bare.contains(&task.id) && !told.contains(&task.id))
         {
-            *lists.entry(self.lead(task)).or_default() += &format!("\n- {} {}", task.id, task.title);
+            *lists.entry(self.lead(task)).or_default() +=
+                &format!("\n- {} {}", task.id, task.title);
         }
         let tell = |(lead, tasks)| {
             let text = format!(
@@ -438,7 +536,9 @@ impl Look {
     /// Each end of a row that `task`'s log has, oldest first, with the member who ended it.
     fn ends(task: &Task) -> impl DoubleEndedIterator<Item = (&Finished, &str)> {
         task.events.iter().filter_map(|event| match &event.body {
-            Body::Finished(finished) => Some((&**finished, task.member_id(&event.session))),
+            Body::Finished(finished) => {
+                Some((&**finished, task.member_id(&event.session)))
+            }
             _ => None,
         })
     }
@@ -459,19 +559,28 @@ impl Look {
         if needed.is_empty() {
             return "The plan names nothing more to wait for.\n".to_owned();
         }
-        needed.iter().map(|one| self.ended_so(task, &one.need) + "\n").collect()
+        needed
+            .iter()
+            .map(|one| self.ended_so(task, &one.need) + "\n")
+            .collect()
     }
 
     /// How `need` of a row of `task` ended, with what it left, as a line of a list.
     fn ended_so(&self, task: &Task, need: &Need) -> String {
         let how = match &need.what {
-            What::Question { id, .. } if matches!(self.questions.answer(id), Some(Answer::TakenBack)) => {
+            What::Question { id, .. }
+                if matches!(self.questions.answer(id), Some(Answer::TakenBack)) =>
+            {
                 "was taken back"
             }
             what => what.come(),
         };
         let left = match &need.what {
-            What::Question { id, .. } => self.questions.answer(id).and_then(Answer::words).map(str::to_owned),
+            What::Question { id, .. } => self
+                .questions
+                .answer(id)
+                .and_then(Answer::words)
+                .map(str::to_owned),
             _ => self.end(task, need).map(|end| end.results.join(", ")),
         };
         match left.filter(|left| !left.is_empty()) {
@@ -487,7 +596,11 @@ impl Look {
 
     /// A notice to each member of the staff who owns `row`.
     fn to_owners(&self, row: &Row, text: &str) -> Vec<Tell> {
-        let owners = self.roster.members().iter().filter(|one| row.owned_by(&one.name));
+        let owners = self
+            .roster
+            .members()
+            .iter()
+            .filter(|one| row.owned_by(&one.name));
         owners
             .map(|owner| Tell::notice(&owner.session, text.to_owned(), Wake::Now))
             .collect()
@@ -509,7 +622,9 @@ impl Look {
         );
         match self.to_owners(row, &text) {
             tells if tells.is_empty() => {
-                let text = format!("{id} row `{name}` waits for nothing now, and nobody of the staff owns it.\n{came}");
+                let text = format!(
+                    "{id} row `{name}` waits for nothing now, and nobody of the staff owns it.\n{came}"
+                );
                 self.to_lead(task, text)
             }
             tells => tells,
@@ -558,12 +673,17 @@ impl Look {
                     }
                     (was, Mark::Stepless) if was != Some(&Mark::Stepless) => {
                         let rows = stepless.entry(self.lead(task)).or_default();
-                        rows.push(format!("- `co plan steps {}/{id} --body-file -`", task.id));
+                        rows.push(format!(
+                            "- `co plan steps {}/{id} --body-file -`",
+                            task.id
+                        ));
                     }
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
                     }
-                    (Some(Mark::Held), Mark::Ready(_)) if row.free_for().is_none() && goes_on => {
+                    (Some(Mark::Held), Mark::Ready(_))
+                        if row.free_for().is_none() && goes_on =>
+                    {
                         let text = format!(
                             "{} goes on, and its row `{id}` is yours to begin.\n{}",
                             task.id,
@@ -574,7 +694,9 @@ impl Look {
                         owners.retain(|tell| !task.members.contains_key(&tell.address));
                         tells.extend(owners);
                     }
-                    (Some(Mark::Taken(by)), Mark::Ready(_)) if row.free_for().is_none() => {
+                    (Some(Mark::Taken(by)), Mark::Ready(_))
+                        if row.free_for().is_none() =>
+                    {
                         let text = format!(
                             "{} row `{id}` was let go by {by}: it is yours to begin.\n{}",
                             task.id,
@@ -607,7 +729,9 @@ impl Look {
             return Ok(tells);
         }
         // The first offer is the one that a member at rest reads first.
-        let open = self.open().map(|task| (task, self.rows(task).cloned().collect()));
+        let open = self
+            .open()
+            .map(|task| (task, self.rows(task).cloned().collect()));
         let places = self.orders.places(open);
         free.sort_by_cached_key(|one: &Vacancy<'_>| places.of(&one.task.id, one.row));
         for (one, offer) in free.iter().zip(offers.offers(&free)?) {
@@ -639,7 +763,12 @@ impl Look {
             let need = Need::of(name);
             let request = matches!(need.what, What::Request(_));
             let answer = match &need.what {
-                What::Question { id, .. } => Some(self.questions.answer(id).and_then(Answer::words).unwrap_or("")),
+                What::Question { id, .. } => Some(
+                    self.questions
+                        .answer(id)
+                        .and_then(Answer::words)
+                        .unwrap_or(""),
+                ),
                 _ => None,
             };
             let why = match stands {
@@ -684,10 +813,20 @@ impl Look {
             for (end, by) in Look::ends(task).skip(from).filter(|(_, by)| *by != lead) {
                 let by = task.name_of(by, &self.roster);
                 let text = match &end.dropped {
-                    Some(why) => format!("{} row `{}` was given up by {by}: {why}", task.id, end.row),
+                    Some(why) => format!(
+                        "{} row `{}` was given up by {by}: {why}",
+                        task.id, end.row
+                    ),
                     None => {
-                        let left: String = end.results.iter().map(|result| format!("\n- {result}")).collect();
-                        format!("{} row `{}` is done, says {by}. It leaves:{left}", task.id, end.row)
+                        let left: String = end
+                            .results
+                            .iter()
+                            .map(|result| format!("\n- {result}"))
+                            .collect();
+                        format!(
+                            "{} row `{}` is done, says {by}. It leaves:{left}",
+                            task.id, end.row
+                        )
                     }
                 };
                 tells.push(Tell::notice(lead, text, Wake::Ride));
@@ -707,7 +846,9 @@ impl Look {
                 let still = match needed.iter().any(|one| one.stands.never()) {
                     true => "never comes",
                     false if needed.is_empty() => continue,
-                    false if needed.iter().any(|one| one.stands == Stands::Open) => continue,
+                    false if needed.iter().any(|one| one.stands == Stands::Open) => {
+                        continue
+                    }
                     false => "has come",
                 };
                 *lists.entry(self.lead(task)).or_default() += &format!(
@@ -720,7 +861,8 @@ impl Look {
             }
         }
         let list = |(lead, rows)| {
-            let text = format!("Unfinished rows whose wait is over, or never ends:\n{rows}");
+            let text =
+                format!("Unfinished rows whose wait is over, or never ends:\n{rows}");
             Tell::notice(lead, text, Wake::Now)
         };
         lists.into_iter().map(list).collect()
@@ -744,8 +886,17 @@ impl<O: Offering> Duty for Resolved<O> {
         })))
     }
 
-    fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
-        let look = Look::of(&self.store, &self.staff, &self.room, self.offers.asks_steps())?;
+    fn pass(
+        &mut self,
+        told: &mut ResolvedTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, ResolvedError> {
+        let look = Look::of(
+            &self.store,
+            &self.staff,
+            &self.room,
+            self.offers.asks_steps(),
+        )?;
         self.room.meet(&look.parked, now.into())?;
         let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
         let before = told.before(&marks);
@@ -753,8 +904,11 @@ impl<O: Offering> Duty for Resolved<O> {
         let mut tells = match before {
             None => look.first(),
             Some(before) => {
-                let mut tells = look.turned(&marks, &before, &told.paused, &self.offers)?;
-                tells.extend(look.in_vain(&never.difference(&told.never).cloned().collect()));
+                let mut tells =
+                    look.turned(&marks, &before, &told.paused, &self.offers)?;
+                tells.extend(
+                    look.in_vain(&never.difference(&told.never).cloned().collect()),
+                );
                 tells.extend(look.ended(&told.ended));
                 tells
             }
@@ -764,7 +918,9 @@ impl<O: Offering> Duty for Resolved<O> {
         tells.extend(look.unstick(stuck.difference(&told.stuck)));
         let bare = look.bare(&told.bare);
         tells.extend(look.unfilled(&bare, &told.bare));
-        let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
+        let ends = look
+            .open()
+            .map(|task| (task.id.clone(), Look::ends(task).count()));
         let paused = look.open().filter(|task| task.paused.is_some());
         *told = ResolvedTold {
             rows: Some(marks),
@@ -816,14 +972,21 @@ struct PlanNews {
 impl PlanNews {
     fn look(&self) -> Result<Seen, Refusal> {
         let stands = |task: &Arc<Task>| {
-            let path = self.store.root().join(&task.id).join(TaskFile::Plan.to_string());
-            let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+            let path = self
+                .store
+                .root()
+                .join(&task.id)
+                .join(TaskFile::Plan.to_string());
+            let stamp =
+                FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
             Ok((task.id.clone(), (stamp, task.paused.is_some())))
         };
         let tasks = self.staff.read(|index, _| index.shared())?;
         let plans = tasks.iter().filter(|task| task.open()).map(stands);
         let settled = tasks.iter().flat_map(|task| task.settled.values());
-        let merged = settled.clone().filter(|settled| settled.body.state == PrState::Merged);
+        let merged = settled
+            .clone()
+            .filter(|settled| settled.body.state == PrState::Merged);
         Ok(Seen {
             plans: plans.collect::<Result<_, StoreError>>()?,
             outside: [
@@ -834,7 +997,11 @@ impl PlanNews {
                 tasks.iter().map(|task| task.runs_over.len()).sum(),
                 tasks.iter().map(|task| task.outside.len()).sum(),
             ],
-            hold: self.store.roster().ok().and_then(|roster| roster.hold.clone()),
+            hold: self
+                .store
+                .roster()
+                .ok()
+                .and_then(|roster| roster.hold.clone()),
         })
     }
 }
@@ -854,7 +1021,9 @@ impl News for PlanNews {
             let Some(moves) = moves else {
                 continue;
             };
-            let ended = seen.as_ref().is_some_and(|seen| seen.questions != moves.questions);
+            let ended = seen
+                .as_ref()
+                .is_some_and(|seen| seen.questions != moves.questions);
             let parked = seen.is_some_and(|seen| !moves.parked.is_subset(&seen.parked));
             self.moves = Some(moves);
             let look = self.look().ok();

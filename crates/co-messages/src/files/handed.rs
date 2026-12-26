@@ -1,20 +1,49 @@
 //! The files that members' commands hand to the daemon: each laid whole in a folder of the members, from where the daemon
 //! takes its own copy.
 
-use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write as _};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    fs::{
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Read,
+        Write as _,
+    },
+    os::unix::fs::{
+        MetadataExt as _,
+        OpenOptionsExt as _,
+    },
+    path::PathBuf,
+};
 
-use co_core::daemon::StoreId;
-use co_core::{Hex as _, Home, IfThere as _, checked_text};
-use co_sys::{OwnFolder as _, PlainFolder};
+use co_core::{
+    Hex as _,
+    Home,
+    IfThere as _,
+    checked_text,
+    daemon::StoreId,
+};
+use co_sys::{
+    OwnFolder as _,
+    PlainFolder,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use super::{Files, HALF, LARGEST, Part, Stored};
+use super::{
+    Files,
+    HALF,
+    LARGEST,
+    Part,
+    Stored,
+};
 use crate::door::Random as _;
 
 /// What names a file that was laid: chance alone, so it leads to no other file.
@@ -64,7 +93,10 @@ impl Handing {
     pub fn of(home: &Home, id: &StoreId) -> Handing {
         let (state, members) = (home.state(), home.members_dir(id));
         // The daemon refuses to open a part that is a whole path.
-        let part = members.strip_prefix(&state).unwrap_or(&members).join("files");
+        let part = members
+            .strip_prefix(&state)
+            .unwrap_or(&members)
+            .join("files");
         Handing { state, part }
     }
 
@@ -100,7 +132,9 @@ impl Handing {
     /// The file as it was laid: no link, and no other file's second name.
     fn opened(&self, name: &LaidName) -> io::Result<File> {
         let file = self.held()?.open_plain(name.to_string().as_ref())?;
-        let file = file.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no regular file was laid"))?;
+        let file = file.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "no regular file was laid")
+        })?;
         match file.metadata()?.nlink() {
             0 | 1 => Ok(file),
             _ => Err(io::Error::new(
@@ -115,7 +149,10 @@ impl Handing {
         let Some(folder) = self.held().if_there()? else {
             return Ok(());
         };
-        let laid = |name: &OsString| name.to_str().is_some_and(|name| name.parse::<LaidName>().is_ok());
+        let laid = |name: &OsString| {
+            name.to_str()
+                .is_some_and(|name| name.parse::<LaidName>().is_ok())
+        };
         for name in folder.names()?.into_iter().filter(laid) {
             // A command that ends meanwhile takes its file with it.
             let Some(written) = folder.written(&name).if_there()?.flatten() else {

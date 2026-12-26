@@ -1,19 +1,38 @@
 //! `page.mail`: in which open tasks something was said to the owner that they have not read.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{Refusal, TaskId};
+use co_core::{
+    Refusal,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_ledger::Projects;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::decisions::Places;
-use crate::place::Place;
-use crate::reader::Reader;
-use crate::seen::Seen;
-use crate::talk::pieces::{Logged, Piece};
-use crate::talk::{Judge, TaskTalk};
+use crate::{
+    decisions::Places,
+    place::Place,
+    reader::Reader,
+    seen::Seen,
+    talk::{
+        Judge,
+        TaskTalk,
+        pieces::{
+            Logged,
+            Piece,
+        },
+    },
+};
 
 /// `page.mail`: the open tasks with something unread.
 pub struct MailRoute;
@@ -62,14 +81,28 @@ impl<S: Send + Sync> Serves for Unread<S> {
             let open = index
                 .open()
                 .filter_map(|task| Some((task.id.parse().ok()?, Logged::of(task))));
-            (open.collect::<BTreeMap<TaskId, _>>(), Places::of(index, projects))
+            (
+                open.collect::<BTreeMap<TaskId, _>>(),
+                Places::of(index, projects),
+            )
         })?;
         let words = self.talk.words.all()?;
         let upto = self.seen.upto()?;
         let mut tasks = Vec::new();
-        for (task, Logged { title, merges, notes }) in open {
+        for (
+            task,
+            Logged {
+                title,
+                merges,
+                notes,
+            },
+        ) in open
+        {
             let repos = places.of_task(task.as_str()).unwrap_or_default();
-            if reader.may_show(MailRoute::NAME, &task, Some(&title), repos).is_err() {
+            if reader
+                .may_show(MailRoute::NAME, &task, Some(&title), repos)
+                .is_err()
+            {
                 continue;
             }
             let judge = Judge {
@@ -85,8 +118,9 @@ impl<S: Send + Sync> Serves for Unread<S> {
             all.extend(self.talk.questions(&task));
             all.extend(notes);
             all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
-            let counts =
-                |(place, piece): &(&Place, &Piece<'_>)| upto.leaves(&task, place, piece) && judge.mail(piece).is_some();
+            let counts = |(place, piece): &(&Place, &Piece<'_>)| {
+                upto.leaves(&task, place, piece) && judge.mail(piece).is_some()
+            };
             let unread = all.iter().filter(counts).count();
             if unread > 0 {
                 tasks.push(TaskMail { task, unread });

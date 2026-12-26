@@ -1,16 +1,35 @@
 //! The decisions that a member was not told: those for its own rows, and those that hold wider than for one task.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::mem;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    mem,
+};
 
 use co_core::TaskId;
-use co_store::Row;
-use co_store::task::Tasks;
-use serde::{Deserialize, Serialize};
+use co_store::{
+    Row,
+    task::Tasks,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::asker::Nearness;
-use super::{Decision, Held, Hold, Ledger, Level, Moment, RowName, Work};
+use super::{
+    Decision,
+    Held,
+    Hold,
+    Ledger,
+    Level,
+    Moment,
+    RowName,
+    Work,
+    asker::Nearness,
+};
 
 /// The open plan rows a member owns, by their task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +67,8 @@ impl OwnRows {
     /// Adds those of `rows`, the plan rows of `task`, that are open and `name` owns.
     pub fn add(&mut self, task: &TaskId, rows: &[Row], name: &str) {
         let own = rows.iter().filter(|row| row.open() && row.owned_by(name));
-        let rows: BTreeSet<RowName> = own.filter_map(|row| row.id().parse().ok()).collect();
+        let rows: BTreeSet<RowName> =
+            own.filter_map(|row| row.id().parse().ok()).collect();
         if !rows.is_empty() {
             self.0.entry(task.clone()).or_default().extend(rows);
         }
@@ -77,10 +97,9 @@ impl OwnRows {
     /// Whether what holds for `level` holds for one of them by its task or its name.
     fn under(&self, level: &Level) -> bool {
         match level {
-            Level::Task { task, rows } => self
-                .0
-                .get(task)
-                .is_some_and(|own| rows.is_empty() || rows.iter().any(|row| own.contains(row))),
+            Level::Task { task, rows } => self.0.get(task).is_some_and(|own| {
+                rows.is_empty() || rows.iter().any(|row| own.contains(row))
+            }),
             Level::Repository(_) | Level::Project(_) | Level::Company => false,
         }
     }
@@ -125,7 +144,8 @@ impl Ledger {
         self.current()
             .filter_map(|decision| {
                 let reach = decision.reach.as_ref()?;
-                rows.under(reach.level()).then_some(Held { decision, reach })
+                rows.under(reach.level())
+                    .then_some(Held { decision, reach })
             })
             .filter(|held| !seen(held) && self.hold(held.decision, moment) == Hold::Holds)
             .collect()
@@ -142,14 +162,18 @@ impl Ledger {
         let own = |by: Option<&String>| by.is_some_and(|by| by == heard.name);
         let new = |decision: &Decision| {
             let told = self.told.get(&decision.id);
-            told.is_some_and(|told| told.line > heard.up_to && !own(told.by.as_ref())) && !own(decision.by.as_ref())
+            told.is_some_and(|told| told.line > heard.up_to && !own(told.by.as_ref()))
+                && !own(decision.by.as_ref())
         };
         self.current()
             .filter(|decision| new(decision))
             .filter_map(|decision| {
                 let reach = decision.reach.as_ref()?;
                 let near = work.near(reach.level());
-                let wide = matches!(near, Nearness::Repository | Nearness::Project | Nearness::Company);
+                let wide = matches!(
+                    near,
+                    Nearness::Repository | Nearness::Project | Nearness::Company
+                );
                 wide.then_some(Held { decision, reach })
             })
             .filter(|held| self.hold(held.decision, moment) == Hold::Holds)

@@ -1,16 +1,45 @@
 //! The door to the team: what passes it, and who may knock.
 
-use std::collections::VecDeque;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::{
+    collections::VecDeque,
+    sync::Mutex,
+    time::Duration,
+};
 
-use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
-use co_core::{Command, CommandRunner, Done, RunError};
-use co_slack::{Door, Doorkeeper, News, NewsId, NewsKind, NewsRoute, RulesRoute, SettingsRoute, Team};
-use serde_json::value::{RawValue, to_raw_value};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    daemon::{
+        Caller,
+        Daemon,
+        Handler,
+        Reply,
+        Route,
+        Unanswered,
+    },
+};
+use co_slack::{
+    Door,
+    Doorkeeper,
+    News,
+    NewsId,
+    NewsKind,
+    NewsRoute,
+    RulesRoute,
+    SettingsRoute,
+    Team,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
-use crate::office::SETTINGS;
-use crate::say::posted;
+use crate::{
+    office::SETTINGS,
+    say::posted,
+};
 
 /// A team that gives each ask of one route the next of its answers.
 struct Gives<R: Route>(Mutex<VecDeque<R::Answer>>);
@@ -22,10 +51,19 @@ impl<R: Route> Gives<R> {
 }
 
 impl<R: Route> Daemon for Gives<R> {
-    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         assert_eq!(route, R::NAME);
         let reply = R::reply(ask, |_| {
-            self.0.lock().expect("the answers").pop_front().ok_or("no more")
+            self.0
+                .lock()
+                .expect("the answers")
+                .pop_front()
+                .ok_or("no more")
         });
         Ok(to_raw_value(&reply)?)
     }
@@ -59,7 +97,11 @@ fn news_is_asked_for_again_until_there_is_any() {
             message: posted("T0EXAMPLE/C0SHOP"),
         },
     };
-    let door = Door::at(Gives::<NewsRoute>::these([vec![], vec![], vec![news.clone()]]));
+    let door = Door::at(Gives::<NewsRoute>::these([
+        vec![],
+        vec![],
+        vec![news.clone()],
+    ]));
     assert_eq!(door.news(Some(NewsId(6))).expect("news"), [news]);
 }
 
@@ -98,15 +140,25 @@ fn knocks(pid: i32, launchd: Launchd) -> Reply<Box<RawValue>> {
         runner: launchd,
         handler: Rules,
     };
-    let caller = Caller { pid, pid_version: 1 };
-    keeper.handle(&caller, RulesRoute::NAME, &to_raw_value(&()).expect("an ask"))
+    let caller = Caller {
+        pid,
+        pid_version: 1,
+    };
+    keeper.handle(
+        &caller,
+        RulesRoute::NAME,
+        &to_raw_value(&()).expect("an ask"),
+    )
 }
 
 /// Break: answer without asking launchd.
 #[test]
 fn the_door_opens_for_the_process_launchd_runs_and_for_nobody_else() {
     const RUNNING: &str = "\tpid = 4711\n";
-    assert!(matches!(knocks(4711, Launchd(0, RUNNING)), Reply::Answer(_)));
+    assert!(matches!(
+        knocks(4711, Launchd(0, RUNNING)),
+        Reply::Answer(_)
+    ));
     for (pid, launchd) in [
         (4712, Launchd(0, RUNNING)),
         (4711, Launchd(0, "\tstate = not running\n")),
@@ -115,6 +167,9 @@ fn the_door_opens_for_the_process_launchd_runs_and_for_nobody_else() {
         let Reply::Refused(why) = knocks(pid, launchd) else {
             panic!("{pid} got in")
         };
-        assert!(why.starts_with("this door is for com.acme.slack alone: "), "{why}");
+        assert!(
+            why.starts_with("this door is for com.acme.slack alone: "),
+            "{why}"
+        );
     }
 }

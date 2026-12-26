@@ -2,8 +2,10 @@
 
 use serde::Deserialize;
 
-use crate::github::login::Login;
-use crate::github::pull_request::Association;
+use crate::github::{
+    login::Login,
+    pull_request::Association,
+};
 
 /// What GitHub makes of an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

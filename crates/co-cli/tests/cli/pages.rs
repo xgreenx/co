@@ -1,24 +1,55 @@
 //! What the daemon answers `co task show` and `co order`, asked of its handlers over a store in a folder.
 
-use std::fs::OpenOptions;
-use std::io::Write as _;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::{
+    fs::OpenOptions,
+    io::Write as _,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_cli::cmd::pages::{KeptPages, TellsOrders, TellsPages, Which};
-use co_core::daemon::Serves as _;
-use co_core::{Build, StaffLimits, SystemClock};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{TaskFolder, session};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::Room;
+use co_cli::cmd::pages::{
+    KeptPages,
+    TellsOrders,
+    TellsPages,
+    Which,
+};
+use co_core::{
+    Build,
+    StaffLimits,
+    SystemClock,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    settings::settings,
+    tasks::{
+        TaskFolder,
+        session,
+    },
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+};
 use co_store::task::TaskFile;
 use co_sys::Used;
-use co_watch::placeline::PlaceLine;
-use co_watch::stages::{LastTold, StageReads};
-use co_watch::standings::OpenRequests;
+use co_watch::{
+    placeline::PlaceLine,
+    stages::{
+        LastTold,
+        StageReads,
+    },
+    standings::OpenRequests,
+};
 
 /// The daemon's answers over the tasks of `folder` and an empty mailroom in `mail`, before it read GitHub.
 fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
@@ -29,7 +60,10 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
     };
     let started = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
     let mailroom = Mailroom::start(mail, &history, started).expect("a mailroom");
-    let (store, room) = (Arc::clone(folder.shared().reading()), Arc::new(Room::of(mailroom)));
+    let (store, room) = (
+        Arc::clone(folder.shared().reading()),
+        Arc::new(Room::of(mailroom)),
+    );
     let stages = StageReads {
         staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
         store: Arc::clone(&store),
@@ -41,7 +75,12 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         program: None,
         held: Mutex::default(),
         line: Arc::new(
-            PlaceLine::open(mail.join(PlaceLine::FILE), Arc::clone(&room), Arc::new(SystemClock)).expect("a line"),
+            PlaceLine::open(
+                mail.join(PlaceLine::FILE),
+                Arc::clone(&room),
+                Arc::new(SystemClock),
+            )
+            .expect("a line"),
         ),
         last: LastTold::open(mail.join(LastTold::FILE)),
         clock: Arc::new(SystemClock),
@@ -73,7 +112,10 @@ fn a_page_and_an_order_do_not_wait_for_github() {
 
     let orders = TellsOrders(kept);
     let tasks = orders.serve(Which::Tasks).expect("the tasks");
-    assert!(tasks.text.contains(&task) && tasks.untold.is_none(), "{tasks:?}");
+    assert!(
+        tasks.text.contains(&task) && tasks.untold.is_none(),
+        "{tasks:?}"
+    );
     let rows = orders.serve(Which::AllRows).expect("the rows");
     assert_eq!(
         rows.untold.as_deref(),
@@ -89,8 +131,13 @@ fn a_task_that_stays_with_its_members_has_no_page_there() {
     folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
     let mail = tempfile::tempdir().expect("a folder");
     let pages = TellsPages(kept(&folder, mail.path()));
-    let refused = pages.serve("T-0008".parse().expect("a task")).expect_err("no page");
-    assert_eq!(refused.to_string(), "co task show: T-0008 stays with its members");
+    let refused = pages
+        .serve("T-0008".parse().expect("a task"))
+        .expect_err("no page");
+    assert_eq!(
+        refused.to_string(),
+        "co task show: T-0008 stays with its members"
+    );
 }
 
 /// A page rests on the tasks that the store keeps read, so a line still being written to the log hides nothing. Break:
@@ -103,7 +150,8 @@ fn a_page_stands_while_its_log_is_written() {
     let kept = kept(&folder, mail.path());
     let log = folder.root().join(&task).join(TaskFile::Log.to_string());
     let mut log = OpenOptions::new().append(true).open(log).expect("the log");
-    log.write_all(br#"{"at":"2026-12-"#).expect("the start of a line");
+    log.write_all(br#"{"at":"2026-12-"#)
+        .expect("the start of a line");
 
     let before = Used::so_far().looks;
     let page = TellsPages(kept).serve(task.parse().expect("a task"));

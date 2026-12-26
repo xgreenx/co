@@ -1,24 +1,72 @@
 //! The calls of `gh`, and the App's reads over connections: what a command prints, GitHub's REST answers with all their pages, and GraphQL.
 
-use std::collections::{BTreeMap, HashSet};
-use std::thread;
+use std::{
+    collections::{
+        BTreeMap,
+        HashSet,
+    },
+    thread,
+};
 
-use co_core::{PullRequestRef, Repo, ScopedAnswer, UrlPath};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    ScopedAnswer,
+    UrlPath,
+};
 use serde::de::DeserializeOwned;
 
-use crate::github::answers::{Answers, Unread};
-use crate::github::asks::Asks;
-use crate::github::beside::Beside as _;
-use crate::github::connection::{Connections, Reply};
-use crate::github::counts::{Counts, Payer};
-use crate::github::error::GitHubError;
-use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, InRepository, Nodes};
-use crate::github::pause::{Pauses, Quota};
-use crate::github::process::{Done, Run, Tool};
-use crate::github::rate::{Rate, Rates};
-use crate::github::reader::{AppLogin, Calls, ReadTokens, Reader};
-use crate::github::rest::{Jobs, RunJob};
-use crate::github::{ByPr, Result};
+use crate::github::{
+    ByPr,
+    Result,
+    answers::{
+        Answers,
+        Unread,
+    },
+    asks::Asks,
+    beside::Beside as _,
+    connection::{
+        Connections,
+        Reply,
+    },
+    counts::{
+        Counts,
+        Payer,
+    },
+    error::GitHubError,
+    graphql::{
+        Annotated,
+        Answer,
+        Batch,
+        Failure,
+        Fragment,
+        InRepository,
+        Nodes,
+    },
+    pause::{
+        Pauses,
+        Quota,
+    },
+    process::{
+        Done,
+        Run,
+        Tool,
+    },
+    rate::{
+        Rate,
+        Rates,
+    },
+    reader::{
+        AppLogin,
+        Calls,
+        ReadTokens,
+        Reader,
+    },
+    rest::{
+        Jobs,
+        RunJob,
+    },
+};
 
 /// How many queries go out together: GitHub refuses a login that has too many open at once.
 const AT_ONCE: usize = 8;
@@ -73,9 +121,9 @@ impl Api {
         if answer.repository.is_none() && self.app(repo.owner()).is_some() {
             answer = self.holder().graphql(query, &texts)?;
         }
-        answer
-            .repository
-            .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })
+        answer.repository.ok_or_else(|| GitHubError::Unreadable {
+            repo: repo.to_owned(),
+        })
     }
 
     /// The App on `account`; none where it reads nothing there.
@@ -87,9 +135,15 @@ impl Api {
     }
 
     /// How `gh <args>` ended, run as `app` or on the login `gh` holds; `read` takes what it is asked for from it.
-    fn asked<T>(&self, args: &[&str], app: Option<&AppLogin>, read: impl FnOnce(Done) -> Result<T>) -> Result<T> {
+    fn asked<T>(
+        &self,
+        args: &[&str],
+        app: Option<&AppLogin>,
+        read: impl FnOnce(Done) -> Result<T>,
+    ) -> Result<T> {
         // A list of pages has a head for each, in the middle of its answer.
-        let head = self.heads && matches!(args, ["api", first, ..] if *first != "--paginate");
+        let head =
+            self.heads && matches!(args, ["api", first, ..] if *first != "--paginate");
         let include: &[&str] = if head { &["--include"] } else { &[] };
         let mut command = self.tool.command(&[args, include].concat());
         if let Some(app) = app {
@@ -106,7 +160,12 @@ impl Api {
     }
 
     /// What GitHub answers `asks`, asked as `app` over `connections`.
-    fn reply(&self, connections: &Connections, app: &AppLogin, asks: &Asks<'_>) -> Result<Reply> {
+    fn reply(
+        &self,
+        connections: &Connections,
+        app: &AppLogin,
+        asks: &Asks<'_>,
+    ) -> Result<Reply> {
         let reply = connections.read(asks, &app.token)?;
         self.rates.note(Some(&app.account), reply.rate);
         Ok(reply)
@@ -173,7 +232,11 @@ impl Api {
                 let reply = self.reply(connections, app, &asks)?;
                 let answer = read(&reply.body)?;
                 let Some(data) = answer.data else {
-                    let said: Vec<&str> = answer.errors.iter().map(|error| error.message.as_str()).collect();
+                    let said: Vec<&str> = answer
+                        .errors
+                        .iter()
+                        .map(|error| error.message.as_str())
+                        .collect();
                     let said = said.join("\n");
                     return Err(match answer.errors.iter().any(Failure::limited) {
                         true => reply.rate.limits(asks.to_string(), 200, said),
@@ -187,9 +250,15 @@ impl Api {
             });
         }
         self.asked(&args, app, |done| {
-            let answer = read(if done.stdout.is_empty() { "{}" } else { &done.stdout })?;
+            let answer = read(if done.stdout.is_empty() {
+                "{}"
+            } else {
+                &done.stdout
+            })?;
             Ok(Told {
-                data: answer.data.ok_or_else(|| failed(done.stderr.trim().to_owned()))?,
+                data: answer
+                    .data
+                    .ok_or_else(|| failed(done.stderr.trim().to_owned()))?,
                 errors: answer.errors,
             })
         })
@@ -198,13 +267,19 @@ impl Api {
     /// The fragment `F` of each PR; none of a PR GitHub cannot resolve or refuses a part of. The App is asked first,
     /// each account in queries of its own, and the login `gh` holds for the rest: what [`Fragment::READER`] keeps from
     /// the App, the accounts it is not on, and each PR of which it does not see all.
-    pub(crate) fn pull_requests<F: Fragment>(&self, prs: &[PullRequestRef]) -> Result<Answers<F>> {
+    pub(crate) fn pull_requests<F: Fragment>(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<F>> {
         let mut failed: Vec<(&[PullRequestRef], GitHubError)> = Vec::new();
         let mut left = Vec::new();
         let mut accounts: BTreeMap<&str, Vec<PullRequestRef>> = BTreeMap::new();
         for pr in prs {
             match F::READER {
-                Reader::App => accounts.entry(pr.repo.owner()).or_default().push(pr.clone()),
+                Reader::App => accounts
+                    .entry(pr.repo.owner())
+                    .or_default()
+                    .push(pr.clone()),
                 Reader::Holder => left.push(pr.clone()),
             }
         }
@@ -215,23 +290,26 @@ impl Api {
                 None => left.extend(prs),
             }
         }
-        let batches = installed
-            .iter()
-            .flat_map(|(app, prs)| prs.chunks(F::BATCH).map(move |batch| (batch, Some(app))));
+        let batches = installed.iter().flat_map(|(app, prs)| {
+            prs.chunks(F::BATCH).map(move |batch| (batch, Some(app)))
+        });
         let batches: Vec<_> = batches.collect();
         let mut found = ByPr::new();
         for ((batch, _), read) in batches.iter().zip(self.batches::<F>(&batches)) {
             let read = match read {
                 Ok(read) => read,
-                Err(error) if error.hidden() || (self.reserve && error.limited()) => ByPr::new(),
+                Err(error) if error.hidden() || (self.reserve && error.limited()) => {
+                    ByPr::new()
+                }
                 Err(error) => {
                     failed.push((*batch, error));
                     continue;
                 }
             };
-            let (whole, part): (Vec<_>, Vec<_>) = batch
-                .iter()
-                .partition(|pr| read.get(*pr).is_some_and(|read| read.as_ref().is_none_or(F::whole)));
+            let (whole, part): (Vec<_>, Vec<_>) = batch.iter().partition(|pr| {
+                read.get(*pr)
+                    .is_some_and(|read| read.as_ref().is_none_or(F::whole))
+            });
             left.extend(part.into_iter().cloned());
             found.extend(read.into_iter().filter(|(pr, _)| whole.contains(&pr)));
         }
@@ -257,7 +335,10 @@ impl Api {
     }
 
     /// The answer of [`Api::batch`] to each of `batches`, in their order, [`AT_ONCE`] of them asked together.
-    fn batches<F: Fragment>(&self, batches: &[(&[PullRequestRef], Option<&AppLogin>)]) -> Vec<Result<ByPr<Option<F>>>> {
+    fn batches<F: Fragment>(
+        &self,
+        batches: &[(&[PullRequestRef], Option<&AppLogin>)],
+    ) -> Vec<Result<ByPr<Option<F>>>> {
         let mut answers = Vec::new();
         for together in batches.chunks(AT_ONCE) {
             thread::scope(|scope| {
@@ -272,14 +353,21 @@ impl Api {
     }
 
     /// Each PR of `prs` as the `T` its fragment `F` reads as; none of a PR [`Api::pull_requests`] leaves out.
-    pub(crate) fn each<F: Fragment + Into<T>, T>(&self, prs: &[PullRequestRef]) -> Result<Answers<T>> {
+    pub(crate) fn each<F: Fragment + Into<T>, T>(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<T>> {
         Ok(self.pull_requests::<F>(prs)?.map(|_, raw| Some(raw.into())))
     }
 
     /// The fragment `F` of each PR of `batch` in one query, one aliased `repository` per PR, asked as `app` or on the
     /// login `gh` holds. A PR it does not show is left out; one it refuses a part of stands with none, since the part
     /// would read as empty.
-    fn batch<F: Fragment>(&self, batch: &[PullRequestRef], app: Option<&AppLogin>) -> Result<ByPr<Option<F>>> {
+    fn batch<F: Fragment>(
+        &self,
+        batch: &[PullRequestRef],
+        app: Option<&AppLogin>,
+    ) -> Result<ByPr<Option<F>>> {
         let fields: Vec<String> = batch
             .iter()
             .enumerate()
@@ -302,7 +390,10 @@ impl Api {
             let Some(read) = node.and_then(|node| node.pull_request) else {
                 continue;
             };
-            let refused = told.errors.iter().find(|error| error.refuses_a_part_of(&alias));
+            let refused = told
+                .errors
+                .iter()
+                .find(|error| error.refuses_a_part_of(&alias));
             if let Some(refused) = refused {
                 tracing::warn!(url = %pr, query = F::NAME, error = %refused.message, "GitHub refused a part of a PR");
             }
@@ -347,7 +438,9 @@ impl Calls<'_> {
     /// Every page of GitHub's REST answer at `route`: `gh` prints them one after the other, or a list's as one list.
     pub(crate) fn pages<T: DeserializeOwned>(&self, route: &str) -> Result<Vec<T>> {
         let out = self.ask(|app| self.api.text(&Asks::Pages(route), app))?;
-        let pages: serde_json::Result<Vec<T>> = serde_json::Deserializer::from_str(&out).into_iter().collect();
+        let pages: serde_json::Result<Vec<T>> = serde_json::Deserializer::from_str(&out)
+            .into_iter()
+            .collect();
         pages
             .ok()
             .filter(|pages| !pages.is_empty())
@@ -372,13 +465,22 @@ impl Calls<'_> {
     }
 
     /// GitHub's compare of `base...head`, read as a `T`.
-    pub(crate) fn compared<T: DeserializeOwned>(&self, repo: &Repo, base: &str, head: &str) -> Result<T> {
+    pub(crate) fn compared<T: DeserializeOwned>(
+        &self,
+        repo: &Repo,
+        base: &str,
+        head: &str,
+    ) -> Result<T> {
         let (base, head) = (UrlPath(base), UrlPath(head));
         self.rest(&format!("repos/{repo}/compare/{base}...{head}"))
     }
 
     /// A GraphQL query's data, null where GitHub resolves nothing.
-    pub(crate) fn graphql<T: DeserializeOwned>(&self, query: &str, texts: &[(&str, &str)]) -> Result<T> {
+    pub(crate) fn graphql<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        texts: &[(&str, &str)],
+    ) -> Result<T> {
         self.ask(|app| Ok(self.api.answer(query, texts, app)?.data))
     }
 
@@ -389,9 +491,18 @@ impl Calls<'_> {
         for batch in runs.chunks(Annotated::BATCH) {
             let ids: Vec<String> = batch.iter().map(|id| literal(id)).collect();
             let (text, name) = (Annotated::TEXT, Annotated::NAME);
-            let query = format!("{text}query {{ nodes(ids: [{}]) {{ ...{name} }} }}", ids.join(", "));
+            let query = format!(
+                "{text}query {{ nodes(ids: [{}]) {{ ...{name} }} }}",
+                ids.join(", ")
+            );
             let answer: Nodes<Option<Annotated>> = self.graphql(&query, &[])?;
-            refused.extend(answer.nodes.into_iter().flatten().filter_map(Annotated::refused));
+            refused.extend(
+                answer
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Annotated::refused),
+            );
         }
         Ok(refused)
     }

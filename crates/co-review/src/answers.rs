@@ -4,20 +4,49 @@
 //! co wrote for all pull requests of the task; it is read for a pull request without a file of its own, and the first
 //! line written for one brings its older lines into its own file.
 
-use std::collections::{HashMap, HashSet};
-use std::fmt;
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    fmt,
+};
 
-use co_core::{At, PullRequestRef, RoleKey, Sha, checked_text};
+use co_core::{
+    At,
+    PullRequestRef,
+    RoleKey,
+    Sha,
+    checked_text,
+};
 use co_ledger::LogError;
-use co_store::log::TaskRow;
-use co_store::store::Write;
-use co_store::task::{TaskFile, Tasks};
+use co_store::{
+    log::TaskRow,
+    store::Write,
+    task::{
+        TaskFile,
+        Tasks,
+    },
+};
 use indexmap::IndexSet;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::CompanyError;
-use crate::outside::{CallId, CallKind, OutsideCall, QuestionName};
-use crate::scope::{InScope, ScopeName};
+use crate::{
+    company::CompanyError,
+    outside::{
+        CallId,
+        CallKind,
+        OutsideCall,
+        QuestionName,
+    },
+    scope::{
+        InScope,
+        ScopeName,
+    },
+};
 
 mod asking;
 mod given;
@@ -25,13 +54,32 @@ mod traces;
 mod uses;
 mod ways;
 
-pub use asking::{AskedAt, AskedTask, Ring, Weighed};
+pub use asking::{
+    AskedAt,
+    AskedTask,
+    Ring,
+    Weighed,
+};
 pub(crate) use given::Entry;
-pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, GivenTrace, Own};
-use traces::{TraceAnswered, Traced};
+pub use given::{
+    Given,
+    GivenAnswers,
+    GivenAnswersError,
+    GivenGrounds,
+    GivenTrace,
+    Own,
+};
+use traces::{
+    TraceAnswered,
+    Traced,
+};
 use uses::ToldUses;
 use ways::Followed;
-pub use ways::{AskedWay, Callers, NoCallers};
+pub use ways::{
+    AskedWay,
+    Callers,
+    NoCallers,
+};
 
 /// How many of the lines that put a change in a scope stand beside its questions.
 const SHOWN: usize = 3;
@@ -98,11 +146,21 @@ const OWN_FILES: &str = "answers/";
 pub(crate) trait AddAnswers {
     /// Appends `rows` to their pull requests' files; `kind` names the part in the commit. The first line into the file of
     /// a pull request brings that pull request's lines of `answers.jsonl` there before it.
-    fn add_answers(&mut self, task_id: &str, rows: &[AnswerRow], kind: &str) -> Result<(), CompanyError>;
+    fn add_answers(
+        &mut self,
+        task_id: &str,
+        rows: &[AnswerRow],
+        kind: &str,
+    ) -> Result<(), CompanyError>;
 }
 
 impl AddAnswers for Write<'_> {
-    fn add_answers(&mut self, task_id: &str, rows: &[AnswerRow], kind: &str) -> Result<(), CompanyError> {
+    fn add_answers(
+        &mut self,
+        task_id: &str,
+        rows: &[AnswerRow],
+        kind: &str,
+    ) -> Result<(), CompanyError> {
         let urls: IndexSet<&PullRequestRef> = rows.iter().map(|row| &row.url).collect();
         for url in urls {
             if self.listed(&format!("{task_id}/{}", AnswerLog::file(url)))? {
@@ -136,7 +194,10 @@ enum RowBody {
     },
     /// The reviewer's answers to them, given with its verdict.
     #[serde(rename = "review-answered")]
-    ReviewAnswered { role: RoleKey, answers: Vec<OwnAnswered> },
+    ReviewAnswered {
+        role: RoleKey,
+        answers: Vec<OwnAnswered>,
+    },
     /// The changed functions whose rule got stricter or whose answer is another one, by their author's word.
     Stricter { functions: Vec<String> },
     /// The traces of the change put to a reviewer, once per head.
@@ -148,7 +209,10 @@ enum RowBody {
     },
     /// The reviewer's answers about them, given with its verdict.
     #[serde(rename = "traces-answered")]
-    TracesAnswered { role: RoleKey, answers: Vec<TraceAnswered> },
+    TracesAnswered {
+        role: RoleKey,
+        answers: Vec<TraceAnswered>,
+    },
     /// A kind of a later version.
     #[serde(other)]
     Unknown,
@@ -265,19 +329,28 @@ impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AskedPlace::Way(way) => way.fmt(f),
-            AskedPlace::Line(AskedLine { id, of, line }) => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
-            AskedPlace::Change { scopes, touched, lines } => {
+            AskedPlace::Line(AskedLine { id, of, line }) => {
+                write!(f, "{}:{line} `{}` ({of})", id.file, id.text)
+            }
+            AskedPlace::Change {
+                scopes,
+                touched,
+                lines,
+            } => {
                 f.write_str("the change")?;
                 if scopes.is_empty() {
                     return Ok(());
                 }
-                let scopes: Vec<String> = scopes.iter().map(ScopeName::to_string).collect();
+                let scopes: Vec<String> =
+                    scopes.iter().map(ScopeName::to_string).collect();
                 write!(f, " ({}", scopes.join(", "))?;
                 if touched.is_empty() {
                     return write!(f, ": {lines} line(s), none new)");
                 }
                 let shown = touched.len().min(SHOWN);
-                for (at, TouchedLine { id, line }) in touched.iter().take(shown).enumerate() {
+                for (at, TouchedLine { id, line }) in
+                    touched.iter().take(shown).enumerate()
+                {
                     write!(f, "{} {}", if at == 0 { ":" } else { "," }, id.file)?;
                     match line {
                         Some(line) => write!(f, ":{line}")?,
@@ -357,7 +430,9 @@ pub enum Grounds {
 impl fmt::Display for Grounds {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Grounds::Shown { at, line } => write!(f, "shown at {}:{line} `{}`", at.file, at.text),
+            Grounds::Shown { at, line } => {
+                write!(f, "shown at {}:{line} `{}`", at.file, at.text)
+            }
             Grounds::Cannot(why) => write!(f, "cannot: {why:?}"),
         }
     }
@@ -406,12 +481,20 @@ struct AnswerLog(Vec<AnswerRow>);
 impl AnswerLog {
     /// The file of the lines on `pr` in its task's folder.
     fn file(pr: &PullRequestRef) -> String {
-        format!("answers/{}-{}.jsonl", pr.repo.as_str().replace('/', "-"), pr.number)
+        format!(
+            "answers/{}-{}.jsonl",
+            pr.repo.as_str().replace('/', "-"),
+            pr.number
+        )
     }
 
     /// The lines on `pr` in the folder of `task_id`, without a last line cut short: its own file's, else those of
     /// `answers.jsonl`.
-    fn of(tasks: &(impl Tasks + ?Sized), task_id: &str, pr: &PullRequestRef) -> Result<AnswerLog, LogError> {
+    fn of(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+        pr: &PullRequestRef,
+    ) -> Result<AnswerLog, LogError> {
         let mut rows = AnswerLog::rows(tasks, task_id, [pr])?;
         rows.retain(|row| row.url == *pr);
         Ok(AnswerLog(rows))
@@ -424,18 +507,31 @@ impl AnswerLog {
         task_id: &str,
         prs: impl IntoIterator<Item = &'p PullRequestRef>,
     ) -> Result<Vec<AnswerRow>, LogError> {
-        let prs: Vec<&PullRequestRef> = prs.into_iter().collect::<IndexSet<_>>().into_iter().collect();
+        let prs: Vec<&PullRequestRef> = prs
+            .into_iter()
+            .collect::<IndexSet<_>>()
+            .into_iter()
+            .collect();
         let mut paths = vec![format!("{task_id}/{}", TaskFile::Answers.name())];
-        paths.extend(prs.iter().map(|pr| format!("{task_id}/{}", AnswerLog::file(pr))));
+        paths.extend(
+            prs.iter()
+                .map(|pr| format!("{task_id}/{}", AnswerLog::file(pr))),
+        );
         let mut files = tasks.read_many(&paths)?.into_iter();
         let shared = files.next().flatten().unwrap_or_default();
-        let mut rows = AnswerLog::parse(&String::from_utf8_lossy(&shared), TaskFile::Answers.name())?;
+        let mut rows = AnswerLog::parse(
+            &String::from_utf8_lossy(&shared),
+            TaskFile::Answers.name(),
+        )?;
         let mut owned = HashSet::new();
         let mut own = Vec::new();
         for (pr, file) in prs.into_iter().zip(files) {
             let Some(file) = file else { continue };
             owned.insert(pr);
-            own.extend(AnswerLog::parse(&String::from_utf8_lossy(&file), OWN_FILES)?);
+            own.extend(AnswerLog::parse(
+                &String::from_utf8_lossy(&file),
+                OWN_FILES,
+            )?);
         }
         rows.retain(|row| !owned.contains(&row.url));
         rows.extend(own);
@@ -444,8 +540,14 @@ impl AnswerLog {
     }
 
     /// The lines of `answers.jsonl`, which an older co wrote for every pull request of the task.
-    fn shared(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<Vec<AnswerRow>, LogError> {
-        AnswerLog::parse(&tasks.text(task_id, TaskFile::Answers)?, TaskFile::Answers.name())
+    fn shared(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<Vec<AnswerRow>, LogError> {
+        AnswerLog::parse(
+            &tasks.text(task_id, TaskFile::Answers)?,
+            TaskFile::Answers.name(),
+        )
     }
 
     /// The rows of `text`, without a last line cut short; `folder` names it in an error.
@@ -453,11 +555,13 @@ impl AnswerLog {
         let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let mut rows = Vec::new();
         for (number, line) in (1..).zip(whole.lines()) {
-            rows.push(serde_json::from_str(line).map_err(|source| LogError::Unread {
-                folder,
-                line: number,
-                source,
-            })?);
+            rows.push(
+                serde_json::from_str(line).map_err(|source| LogError::Unread {
+                    folder,
+                    line: number,
+                    source,
+                })?,
+            );
         }
         Ok(rows)
     }
@@ -472,12 +576,17 @@ impl AnswerLog {
                     answers.remove(lost);
                 }),
                 RowBody::Answered { answers: given } => {
-                    answers.extend(given.iter().map(|answer| (&answer.to, (&answer.grounds, false))));
+                    answers.extend(
+                        given
+                            .iter()
+                            .map(|answer| (&answer.to, (&answer.grounds, false))),
+                    );
                 }
                 RowBody::Judged { judgements } => {
                     for judged in judgements {
                         if let Some((_, settled)) = answers.get_mut(&judged.of) {
-                            *settled = judged.judgement == Judgement::Held || row.sha == *sha;
+                            *settled =
+                                judged.judgement == Judgement::Held || row.sha == *sha;
                         }
                     }
                 }
@@ -511,14 +620,23 @@ impl AnswerLog {
                 match answers.get(&question) {
                     None => (question, Standing::Open),
                     Some((_, true)) => (question, Standing::Judged),
-                    Some((grounds, false)) => (question, Standing::Answered((*grounds).clone())),
+                    Some((grounds, false)) => {
+                        (question, Standing::Answered((*grounds).clone()))
+                    }
                 }
             };
-            (point.place.clone(), point.questions.iter().map(stands).collect())
+            (
+                point.place.clone(),
+                point.questions.iter().map(stands).collect(),
+            )
         });
         // The ways have a number of their own.
-        let limited = asked.points.iter().filter(|point| point.set != SetName::ways());
-        let names: IndexSet<&QuestionName> = limited.flat_map(|point| &point.questions).collect();
+        let limited = asked
+            .points
+            .iter()
+            .filter(|point| point.set != SetName::ways());
+        let names: IndexSet<&QuestionName> =
+            limited.flat_map(|point| &point.questions).collect();
         let later = names.into_iter().skip(asked.limit.unwrap_or(usize::MAX));
         Some(AskedHead {
             points: points.collect(),
@@ -537,7 +655,10 @@ impl AnswerLog {
             RowBody::ReviewAnswered { answers, .. } => Some(answers),
             _ => None,
         });
-        answers.flatten().map(|answer| (&answer.question, answer)).collect()
+        answers
+            .flatten()
+            .map(|answer| (&answer.question, answer))
+            .collect()
     }
 
     /// The functions its author named as stricter, by its newest word; none where it said nothing.
@@ -551,7 +672,11 @@ impl AnswerLog {
     /// The traces put to `session` at `sha`; none where nobody put them yet.
     fn traced(&self, session: &str, sha: &Sha) -> Option<&Traced> {
         self.0.iter().rev().find_map(|row| match &row.body {
-            RowBody::TracesPut { traced, .. } if row.session == session && row.sha == *sha => Some(traced),
+            RowBody::TracesPut { traced, .. }
+                if row.session == session && row.sha == *sha =>
+            {
+                Some(traced)
+            }
             _ => None,
         })
     }
@@ -610,7 +735,9 @@ impl AskedHead {
     /// The open questions about calls that are past the limit: no approve waits for them.
     fn unasked(&self) -> IndexSet<QuestionName> {
         let mut open = self.questions(|standing| *standing == Standing::Open);
-        open.retain(|question| question.set == SetName::calls() && self.is_later(question));
+        open.retain(|question| {
+            question.set == SetName::calls() && self.is_later(question)
+        });
         open.into_iter().map(|question| question.question).collect()
     }
 
@@ -637,16 +764,26 @@ impl AskedHead {
             .place
             .checked_sub(1)
             .and_then(|at| self.points.get(at))
-            .ok_or_else(|| format!("{given}: the places are 1 to {}", self.points.len()))?;
+            .ok_or_else(|| {
+                format!("{given}: the places are 1 to {}", self.points.len())
+            })?;
         questions
             .iter()
-            .find(|(question, _)| question.set == given.set && question.question == given.question)
+            .find(|(question, _)| {
+                question.set == given.set && question.question == given.question
+            })
             .ok_or_else(|| {
                 let asked: Vec<String> = questions
                     .iter()
-                    .map(|(question, _)| format!("{} of {}", question.question, question.set))
+                    .map(|(question, _)| {
+                        format!("{} of {}", question.question, question.set)
+                    })
                     .collect();
-                format!("{given}: place {} is asked {}", given.place, asked.join(", "))
+                format!(
+                    "{given}: place {} is asked {}",
+                    given.place,
+                    asked.join(", ")
+                )
             })
     }
 }

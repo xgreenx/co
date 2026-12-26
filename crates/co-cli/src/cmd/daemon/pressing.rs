@@ -1,61 +1,160 @@
 //! What a press of the owner's page reads on GitHub and starts there, as the daemon does both.
 
-use std::cell::OnceCell;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-use std::{io, slice, thread};
+use std::{
+    cell::OnceCell,
+    io,
+    path::PathBuf,
+    slice,
+    sync::{
+        Arc,
+        OnceLock,
+        mpsc::{
+            self,
+            Receiver,
+            SyncSender,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::company::REPOSITORY;
-use co_core::daemon::{Handler, Serves as _};
-use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
-use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, MainRow, Mirrors, Part, SecondLook};
-use co_ledger::stages::{Ask, Stages};
-use co_messages::button::Buttons;
-use co_messages::button::fixed::Look;
-use co_messages::members::{KeptStaff, Staff};
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::MergeLine;
-use co_messages::messages::room::Room;
-use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::merge::Whose;
-use co_messages::msg::press::routes::Presses;
-use co_messages::msg::press::words_alone::WordsAlone;
-use co_messages::msg::press::{Busy, Looks, Pressing, Waiting};
-use co_messages::msg::requests::{Asked, KeptRequests, Stood};
-use co_messages::msg::self_merge::{Complete, Standing};
-use co_messages::queue::HeldPr;
-use co_messages::send::Sending;
-use co_messages::word::{FileRooms, Speakers};
-use co_review::ahead::Ahead;
-use co_review::by_itself::{Judging, MergeLines};
-use co_review::company::Company;
-use co_review::holds::{Holds, TellsStages};
-use co_review::state::Kept;
-use co_store::roster::Session;
-use co_store::settings::{Settings, SettingsSet};
-use co_store::store::Store;
-use co_store::task::Tasks as _;
-use co_watch::event::GitHubEvent;
-use co_watch::leftapprovals::LeftApprovalsDuty;
-use co_watch::mergelooks::{LooksAtMerges, MergeLooks};
-use co_watch::offers::{Judges, OfferNews};
-use co_watch::ownmerges::Reviewed;
-use co_watch::prs::Hears;
-use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
-use co_watch::stages::StageReads;
-use co_watch::standings::OpenRequests;
+use co_core::{
+    Acts,
+    ActsError,
+    Build,
+    Config,
+    Env,
+    Home,
+    PullRequestRef,
+    Refusal,
+    Sha,
+    SystemClock,
+    WATCHER,
+    company::REPOSITORY,
+    daemon::{
+        Handler,
+        Serves as _,
+    },
+};
+use co_github::{
+    Act,
+    AskAgain,
+    Carry,
+    FileDiff,
+    Gh,
+    Known,
+    MainRow,
+    Mirrors,
+    Part,
+    SecondLook,
+};
+use co_ledger::stages::{
+    Ask,
+    Stages,
+};
+use co_messages::{
+    button::{
+        Buttons,
+        fixed::Look,
+    },
+    members::{
+        KeptStaff,
+        Staff,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::MergeLine,
+        room::Room,
+    },
+    msg::{
+        buttons::KeptButtons,
+        merge::Whose,
+        press::{
+            Busy,
+            Looks,
+            Pressing,
+            Waiting,
+            routes::Presses,
+            words_alone::WordsAlone,
+        },
+        requests::{
+            Asked,
+            KeptRequests,
+            Stood,
+        },
+        self_merge::{
+            Complete,
+            Standing,
+        },
+    },
+    queue::HeldPr,
+    send::Sending,
+    word::{
+        FileRooms,
+        Speakers,
+    },
+};
+use co_review::{
+    ahead::Ahead,
+    by_itself::{
+        Judging,
+        MergeLines,
+    },
+    company::Company,
+    holds::{
+        Holds,
+        TellsStages,
+    },
+    state::Kept,
+};
+use co_store::{
+    roster::Session,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
+    store::Store,
+    task::Tasks as _,
+};
+use co_watch::{
+    event::GitHubEvent,
+    leftapprovals::LeftApprovalsDuty,
+    mergelooks::{
+        LooksAtMerges,
+        MergeLooks,
+    },
+    offers::{
+        Judges,
+        OfferNews,
+    },
+    ownmerges::Reviewed,
+    prs::Hears,
+    selfmerge::{
+        Judged,
+        Judges as LineJudges,
+        SelfMerging,
+    },
+    stages::StageReads,
+    standings::OpenRequests,
+};
 
-use super::Daemon;
-use super::copies::CopyUse;
-use super::serves::Serves;
-use crate::cmd::doers::CompanyDoers;
-use crate::cmd::self_merge::Tried;
-use crate::cmd::settings::head::HeadCheck;
-use crate::cmd::update::BUILDS;
-use crate::cmd::update::proofs::Proofs;
-use crate::main_head::MainHead;
+use super::{
+    Daemon,
+    copies::CopyUse,
+    serves::Serves,
+};
+use crate::{
+    cmd::{
+        doers::CompanyDoers,
+        self_merge::Tried,
+        settings::head::HeadCheck,
+        update::{
+            BUILDS,
+            proofs::Proofs,
+        },
+    },
+    main_head::MainHead,
+};
 
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
 pub struct LiveLooks {
@@ -145,7 +244,8 @@ impl LiveLooks {
 
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
-        Carry::new(&*self.github, self.known.clone(), Carry::monotonic()).looking(self.second_look.clone())
+        Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
+            .looking(self.second_look.clone())
     }
 
     /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
@@ -168,7 +268,9 @@ impl Judges for LiveLooks {
             staff: &*self.store,
         };
         let set = self.settings.now();
-        Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
+        Ok(self
+            .company(&set)
+            .whose(&*self.github, &self.buttons(), &files, line)?)
     }
 }
 
@@ -202,12 +304,19 @@ impl LiveLines {
         &self,
         pr: &PullRequestRef,
         ahead: &LinesAhead,
-        judge: impl FnOnce(&mut Company<'_>, &Judging<'_, RoomLines<'_>, HeadCheck<'_>>) -> Result<T, Refusal>,
+        judge: impl FnOnce(
+            &mut Company<'_>,
+            &Judging<'_, RoomLines<'_>, HeadCheck<'_>>,
+        ) -> Result<T, Refusal>,
     ) -> Result<T, Refusal> {
         let env = Env::current();
         let main = MainHead::of(&env, &self.looks.main);
         let set = self.looks.settings();
-        let Newest { head, config, mains } = ahead.newest(&main, &set)?;
+        let Newest {
+            head,
+            config,
+            mains,
+        } = ahead.newest(&main, &set)?;
         let mut company = Company {
             config,
             ..self.looks.company(&set)
@@ -231,10 +340,18 @@ impl LiveLines {
 
     /// Whether the daemon itself linked `pr` as the request of a version, and brings the versions still, as `newest` of
     /// the main branch says.
-    fn brings(&self, pr: &PullRequestRef, main: &MainHead<'_>, newest: &str) -> Result<bool, Refusal> {
+    fn brings(
+        &self,
+        pr: &PullRequestRef,
+        main: &MainHead<'_>,
+        newest: &str,
+    ) -> Result<bool, Refusal> {
         let listing = self.looks.store.tasks()?;
         let task = listing.task_of(&pr.into());
-        main.brings(newest, task.and_then(|task| task.prs.get(pr)).map(String::as_str))
+        main.brings(
+            newest,
+            task.and_then(|task| task.prs.get(pr)).map(String::as_str),
+        )
     }
 }
 
@@ -243,7 +360,9 @@ struct RoomLines<'l>(&'l Room);
 
 impl MergeLines for RoomLines<'_> {
     fn last(&self, pr: &PullRequestRef) -> Result<Vec<MergeLine>, Refusal> {
-        Ok(self.0.read(|mailroom| mailroom.last_merge_lines(pr).cloned().collect()))
+        Ok(self
+            .0
+            .read(|mailroom| mailroom.last_merge_lines(pr).cloned().collect()))
     }
 }
 
@@ -287,14 +406,29 @@ impl LineJudges for LiveLines {
         }
     }
 
-    fn standing(&self, pr: &PullRequestRef, ahead: &LinesAhead) -> Result<Standing, Refusal> {
+    fn standing(
+        &self,
+        pr: &PullRequestRef,
+        ahead: &LinesAhead,
+    ) -> Result<Standing, Refusal> {
         self.judging(pr, ahead, |company, by| {
-            if !by.own && !company.config.approvals.merge.by_itself().contains(&pr.repo) {
+            if !by.own
+                && !company
+                    .config
+                    .approvals
+                    .merge
+                    .by_itself()
+                    .contains(&pr.repo)
+            {
                 return Ok(Standing::ByHand);
             }
             let mut found = || {
                 let found = company.by_itself(&*self.looks.github, by, pr)?;
-                let words = Tried { url: pr, found: &found }.to_string();
+                let words = Tried {
+                    url: pr,
+                    found: &found,
+                }
+                .to_string();
                 Ok((found, words))
             };
             let found = match &self.kept {
@@ -310,8 +444,11 @@ impl LineJudges for LiveLines {
         let company = self.looks.company(&set);
         if complete.line.by == WATCHER {
             let env = Env::current();
-            let LiveLooks { main, home, github, .. } = &self.looks;
-            Proofs::of(main, &env, &**github, &home.work().join(BUILDS)).merges(complete.act.head())?;
+            let LiveLooks {
+                main, home, github, ..
+            } = &self.looks;
+            Proofs::of(main, &env, &**github, &home.work().join(BUILDS))
+                .merges(complete.act.head())?;
         }
         Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
     }
@@ -357,7 +494,14 @@ impl KeptRequests for PressedRequests {
         let kept = act.pr().and_then(|pr| {
             let standing = told.of(pr)?;
             let (merge, activity) = standing.told()?;
-            Some((pr, standing, standing.ci.as_ref()?, merge, activity, standing.stood()?))
+            Some((
+                pr,
+                standing,
+                standing.ci.as_ref()?,
+                merge,
+                activity,
+                standing.stood()?,
+            ))
         });
         let Some((pr, standing, ci, merge, activity, stood)) = kept else {
             return Ok(None);
@@ -418,7 +562,12 @@ impl Daemon {
     }
 
     /// What reads an act or a merge line over `room` and from `github`.
-    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> LiveLooks {
+    pub fn looks(
+        &self,
+        room: &Arc<Room>,
+        github: &Arc<Gh>,
+        staff: Arc<dyn Staff>,
+    ) -> LiveLooks {
         LiveLooks {
             github: Arc::clone(github),
             settings: self.settings.clone(),
@@ -436,12 +585,21 @@ impl Daemon {
     }
 
     /// The last judgement of each request, for whoever asks what keeps it from merging by itself.
-    pub fn merge_looks(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>) -> MergeLooks<LiveLines> {
+    pub fn merge_looks(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+    ) -> MergeLooks<LiveLines> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
             kept: None,
         };
-        MergeLooks::of(judge, Arc::clone(room), Arc::clone(staff), Arc::new(SystemClock))
+        MergeLooks::of(
+            judge,
+            Arc::clone(room),
+            Arc::clone(staff),
+            Arc::new(SystemClock),
+        )
     }
 
     /// What merges complete merge lines by themselves, with what the routes `news` hear.
@@ -461,7 +619,13 @@ impl Daemon {
                 looks: self.looks(room, &github, Arc::clone(staff) as _),
                 kept: Some(kept),
             },
-            acting: CompanyDoers::installed(&github, &self.build, &self.settings, &self.home, &folder)?,
+            acting: CompanyDoers::installed(
+                &github,
+                &self.build,
+                &self.settings,
+                &self.home,
+                &folder,
+            )?,
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
@@ -471,13 +635,21 @@ impl Daemon {
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.
-    pub fn left_approvals(&self) -> Result<Option<LeftApprovalsDuty<CompanyDoers>>, ActsError> {
+    pub fn left_approvals(
+        &self,
+    ) -> Result<Option<LeftApprovalsDuty<CompanyDoers>>, ActsError> {
         let repos = Acts::installed(&self.build)?.approves_as_owner().to_vec();
         if repos.is_empty() {
             return Ok(None);
         }
         let folder = self.home.state_dir(&self.id);
-        let acting = CompanyDoers::installed(&self.github(), &self.build, &self.settings, &self.home, &folder)?;
+        let acting = CompanyDoers::installed(
+            &self.github(),
+            &self.build,
+            &self.settings,
+            &self.home,
+            &folder,
+        )?;
         Ok(Some(LeftApprovalsDuty {
             acting,
             repos,
@@ -493,7 +665,13 @@ impl Daemon {
         staff: &Arc<dyn Staff>,
     ) -> Result<Pressing, ActsError> {
         let folder = self.home.state_dir(&self.id);
-        let doers = CompanyDoers::installed(github, &self.build, &self.settings, &self.home, &folder)?;
+        let doers = CompanyDoers::installed(
+            github,
+            &self.build,
+            &self.settings,
+            &self.home,
+            &folder,
+        )?;
         Ok(Pressing {
             room: Arc::clone(room),
             staff: Arc::clone(staff),
@@ -549,8 +727,11 @@ impl PressNews {
 impl Hears for PressNews {
     /// An event of a pull request comes with the look at the open requests that follows it.
     fn hear(&self, event: &GitHubEvent) {
-        let about =
-            |act: &Act| act.pr().is_none() && *act.repo() == event.repo && event.head.as_ref() == Some(act.head());
+        let about = |act: &Act| {
+            act.pr().is_none()
+                && *act.repo() == event.repo
+                && event.head.as_ref() == Some(act.head())
+        };
         let open = |act: Option<Act>| act.is_some_and(|act| about(&act));
         if self
             .room
@@ -636,7 +817,9 @@ impl Tended {
         let follow = move || {
             loop {
                 Part::here().does(|| takes.tend());
-                if heard.recv_timeout(Self::PERIOD) == Err(mpsc::RecvTimeoutError::Disconnected) {
+                if heard.recv_timeout(Self::PERIOD)
+                    == Err(mpsc::RecvTimeoutError::Disconnected)
+                {
                     return;
                 }
             }

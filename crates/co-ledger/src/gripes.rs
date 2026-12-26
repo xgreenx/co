@@ -1,29 +1,57 @@
 //! Gripes: what cost the members time or was bad in their work, each named as often as it was met. One log outside every
 //! task, `gripes/events.jsonl` on the tasks branch.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    str::FromStr,
+};
 
-use co_core::{Approvals, At, DecisionId, Refuses, RowId};
-use co_store::log::LogRow;
-use co_store::order::Subtask;
-use co_store::store::StoreError;
-use co_store::task::Tasks;
-use jiff::{SignedDuration, SignedDurationRound, Unit};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Approvals,
+    At,
+    DecisionId,
+    Refuses,
+    RowId,
+};
+use co_store::{
+    log::LogRow,
+    order::Subtask,
+    store::StoreError,
+    task::Tasks,
+};
+use jiff::{
+    SignedDuration,
+    SignedDurationRound,
+    Unit,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::log::{LogError, Rows, Version};
-use crate::signature::Signature;
-use crate::terms::Terms;
+use crate::{
+    log::{
+        LogError,
+        Rows,
+        Version,
+    },
+    signature::Signature,
+    terms::Terms,
+};
 
 /// A gripe's id.
 pub type GripeId = RowId<'G'>;
 
 /// Time lost, in whole minutes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(transparent)]
 pub struct Minutes(pub u32);
 
@@ -126,7 +154,10 @@ pub enum Mend {
 
 impl Mend {
     /// How the plan of its task in `tasks` holds `subtask`.
-    pub fn of(tasks: &(impl Tasks + ?Sized), subtask: &Subtask) -> Result<Mend, StoreError> {
+    pub fn of(
+        tasks: &(impl Tasks + ?Sized),
+        subtask: &Subtask,
+    ) -> Result<Mend, StoreError> {
         let plan = tasks.plan(subtask.task.as_str())?;
         let row = plan.rows().into_iter().find(|row| row.id() == subtask.row);
         Ok(match row {
@@ -207,7 +238,8 @@ impl Gripe {
         &self,
         mend: impl FnOnce(&Subtask) -> Result<Mend, StoreError>,
     ) -> Result<Standing<'_>, StoreError> {
-        let Some(Ended { end, .. }) = self.end.as_ref().filter(|ended| !ended.opened) else {
+        let Some(Ended { end, .. }) = self.end.as_ref().filter(|ended| !ended.opened)
+        else {
             return Ok(Standing::Open);
         };
         Ok(match end {
@@ -231,7 +263,11 @@ impl Gripe {
 
     /// Its words, in all the ways it was named.
     fn terms(&self) -> Terms {
-        let texts: Vec<&str> = self.named.iter().map(|naming| naming.text.as_str()).collect();
+        let texts: Vec<&str> = self
+            .named
+            .iter()
+            .map(|naming| naming.text.as_str())
+            .collect();
         Terms::of(&texts.join(" "))
     }
 }
@@ -433,7 +469,13 @@ impl Gripes {
     /// All of them: the one that cost the most time first, then the one named most often, then the oldest.
     pub fn by_cost(&self) -> Vec<&Gripe> {
         let mut all: Vec<&Gripe> = self.held.values().collect();
-        all.sort_by_key(|gripe| (Reverse(gripe.minutes()), Reverse(gripe.named.len()), gripe.id));
+        all.sort_by_key(|gripe| {
+            (
+                Reverse(gripe.minutes()),
+                Reverse(gripe.named.len()),
+                gripe.id,
+            )
+        });
         all
     }
 
@@ -452,7 +494,11 @@ impl Gripes {
     pub fn near(&self, text: &str) -> Vec<&Gripe> {
         let asked = Terms::of(text);
         let least = asked.count().min(2);
-        let near = asked.nearest(self.held.values().map(|gripe| (gripe.id, gripe, gripe.terms())));
+        let near = asked.nearest(
+            self.held
+                .values()
+                .map(|gripe| (gripe.id, gripe, gripe.terms())),
+        );
         near.into_iter()
             .filter(|(held, _)| *held >= least)
             .map(|(_, gripe)| gripe)
@@ -472,7 +518,8 @@ impl Gripes {
         naming.text = Gripes::line(&naming.text, approvals)?;
         if let Which::Same(id) = which {
             let mut gripe = self.held.get(&id).ok_or(GripeError::Unknown(id))?.clone();
-            let opens = gripe.end.is_some() && !matches!(gripe.standing(mend)?, Standing::InMend(_));
+            let opens = gripe.end.is_some()
+                && !matches!(gripe.standing(mend)?, Standing::InMend(_));
             gripe.again(naming.clone(), opens);
             let line = Row::Again { id, opens, naming }.into();
             return Ok(Named::Recorded {

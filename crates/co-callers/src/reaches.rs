@@ -1,11 +1,16 @@
 //! What a change reaches.
 
 use co_core::Sha;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fmt;
-use std::ops::Range;
-use std::path::Path;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    ops::Range,
+    path::Path,
+};
 
 /// A change, from `base` to `head` in the clone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +70,10 @@ pub struct Reaches {
 impl Reaches {
     /// Why a way up may be missing here, a sentence each: the gaps, and each changed name whose callers are not known.
     pub fn lacks(&self) -> Vec<String> {
-        let off = self.changed.iter().filter(|one| one.off && one.ways.is_empty());
+        let off = self
+            .changed
+            .iter()
+            .filter(|one| one.off && one.ways.is_empty());
         let off = off.map(|one| {
             format!(
                 "`{}` was not compiled where the index was made, so its callers are not known.",
@@ -144,7 +152,10 @@ impl Reaches {
             }
         }
         let all = reached.len();
-        let mut of: Vec<EntryTraces<'_>> = reached.into_values().filter(|one| !one.traces.is_empty()).collect();
+        let mut of: Vec<EntryTraces<'_>> = reached
+            .into_values()
+            .filter(|one| !one.traces.is_empty())
+            .collect();
         for one in &mut of {
             one.traces.sort_by_key(Trace::order);
         }
@@ -226,7 +237,9 @@ pub struct Entry {
 }
 
 /// The kinds of entry points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     /// A command that is typed.

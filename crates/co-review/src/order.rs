@@ -1,20 +1,50 @@
 //! The orders by which work is offered, as members read them and the manager writes them: the tasks on the board among
 //! each other, and the rows inside each.
 
-use std::collections::HashMap;
-use std::fmt;
-use std::num::NonZeroUsize;
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    fmt,
+    num::NonZeroUsize,
+    sync::Arc,
+};
 
-use co_core::{MANAGER, Refusal, TaskId};
-use co_store::called::called;
-use co_store::order::{Base, Change, End, Listed, Orders, Placed, Put, Stamp, Subtask, Work};
-use co_store::roster::Directory;
-use co_store::store::{ReadStore, Write};
-use co_store::task::{Task, Tasks};
-use co_store::{Label, Plan, Row};
+use co_core::{
+    MANAGER,
+    Refusal,
+    TaskId,
+};
+use co_store::{
+    Label,
+    Plan,
+    Row,
+    called::called,
+    order::{
+        Base,
+        Change,
+        End,
+        Listed,
+        Orders,
+        Placed,
+        Put,
+        Stamp,
+        Subtask,
+        Work,
+    },
+    roster::Directory,
+    store::{
+        ReadStore,
+        Write,
+    },
+    task::{
+        Task,
+        Tasks,
+    },
+};
 
-use crate::company::{Company, CompanyError};
+use crate::company::{
+    Company,
+    CompanyError,
+};
 
 /// One order as it stands: its base, then a line for each thing in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +91,11 @@ impl Sequence {
             Some(points) => format!("{points} points"),
             None => "no points".to_owned(),
         };
-        format!("{points}, {}: {}", row.owner, Label::from(row.label.as_str()).name)
+        format!(
+            "{points}, {}: {}",
+            row.owner,
+            Label::from(row.label.as_str()).name
+        )
     }
 }
 
@@ -122,7 +156,10 @@ impl Epic {
     fn of(tasks: &impl Tasks, id: &TaskId) -> Result<Epic, CompanyError> {
         let task = tasks.load(id.as_str())?;
         if !task.open() {
-            return Err(Refusal::new(format!("{id} is closed; only an open task has an order")).into());
+            return Err(Refusal::new(format!(
+                "{id} is closed; only an open task has an order"
+            ))
+            .into());
         }
         let plan = tasks.plan(id.as_str())?;
         Ok(Epic { task, plan })
@@ -155,14 +192,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         let (orders, epic) = (Orders::of(store)?, Epic::of(store, task)?);
         let rows = epic.plan.rows();
-        let lines = epic.placed(&orders, task).into_iter().map(|Placed { key, new }| {
-            let row = rows.iter().find(|row| row.unfinished() && row.id() == key.row);
-            (
-                key.to_string(),
-                new.into(),
-                row.map(Sequence::about).unwrap_or_default(),
-            )
-        });
+        let lines = epic
+            .placed(&orders, task)
+            .into_iter()
+            .map(|Placed { key, new }| {
+                let row = rows
+                    .iter()
+                    .find(|row| row.unfinished() && row.id() == key.row);
+                (
+                    key.to_string(),
+                    new.into(),
+                    row.map(Sequence::about).unwrap_or_default(),
+                )
+            });
         Ok(Sequence {
             base: orders.of_task(task).base,
             lines: lines.collect(),
@@ -180,15 +222,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 abouts.entry(key).or_insert_with(|| Sequence::about(row));
             }
         }
-        let lines = work.placed(&orders).into_iter().zip(1..).map(|(one, place)| {
-            let by = match orders.set.holds(&one.key) {
-                true => By::Set,
-                false => one.new.into(),
-            };
-            let key = one.key.to_string();
-            let about = abouts.remove(&key).unwrap_or_default();
-            (key, by, format!("{place}. {about}"))
-        });
+        let lines = work
+            .placed(&orders)
+            .into_iter()
+            .zip(1..)
+            .map(|(one, place)| {
+                let by = match orders.set.holds(&one.key) {
+                    true => By::Set,
+                    false => one.new.into(),
+                };
+                let key = one.key.to_string();
+                let about = abouts.remove(&key).unwrap_or_default();
+                (key, by, format!("{place}. {about}"))
+            });
         Ok(Sequence {
             base: orders.set.base,
             lines: lines.collect(),
@@ -203,19 +249,30 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             let (orders, listing) = (Orders::of(write)?, write.tasks()?);
-            let listed = orders.tasks.listed(list, base, &orders.placed_tasks(listing.iter()))?;
+            let listed =
+                orders
+                    .tasks
+                    .listed(list, base, &orders.placed_tasks(listing.iter()))?;
             self.write_board(write, base, listed.keys.clone())?;
             Ok(Set::from((Orders::of(write)?.tasks.base, listed)))
         })
     }
 
     /// Writes the whole order of the rows of `task`, made from `base`; refused for a caller who is no manager.
-    pub fn order_rows(&mut self, task: &TaskId, list: &str, base: Base) -> Result<Set, CompanyError> {
+    pub fn order_rows(
+        &mut self,
+        task: &TaskId,
+        list: &str,
+        base: Base,
+    ) -> Result<Set, CompanyError> {
         self.manages()?;
         let store = self.store;
         store.write(|write| {
             let (orders, epic) = (Orders::of(write)?, Epic::of(write, task)?);
-            let listed = orders.of_task(task).listed(list, base, &epic.placed(&orders, task))?;
+            let listed =
+                orders
+                    .of_task(task)
+                    .listed(list, base, &epic.placed(&orders, task))?;
             self.write_rows(write, task, base, listed.keys.clone())?;
             Ok(Set::from((Orders::of(write)?.of_task(task).base, listed)))
         })
@@ -237,14 +294,23 @@ impl Company<'_> {
     /// Sets an open row to `place` among all open rows, the first one being 1, whatever the place of its task, made from
     /// `base`; past their end, it is the last. The row set later to a place stands before one set there earlier. Refused for
     /// a caller who is no manager, for another base and for a row that is not open.
-    pub fn set_place(&mut self, key: &Subtask, place: NonZeroUsize, base: Base) -> Result<Set, CompanyError> {
+    pub fn set_place(
+        &mut self,
+        key: &Subtask,
+        place: NonZeroUsize,
+        base: Base,
+    ) -> Result<Set, CompanyError> {
         let (row, at) = (key.clone(), place.get() - 1);
         self.puts(Put::Set { row, at }, Some(base))
     }
 
     /// Takes the place of its own back from an open row, which goes where the other orders put it; refused as
     /// [`Company::set_place`] is, and for a row that has none.
-    pub fn unset_place(&mut self, key: &Subtask, base: Base) -> Result<Set, CompanyError> {
+    pub fn unset_place(
+        &mut self,
+        key: &Subtask,
+        base: Base,
+    ) -> Result<Set, CompanyError> {
         self.puts(Put::Unset { row: key.clone() }, Some(base))
     }
 
@@ -268,7 +334,11 @@ impl Company<'_> {
     fn manages(&self) -> Result<(), CompanyError> {
         match Directory::managed_by(self.store.as_ref(), &self.session)? {
             true => Ok(()),
-            false => Err(Refusal::new(format!("the {} orders the work", called(MANAGER))).into()),
+            false => Err(Refusal::new(format!(
+                "the {} orders the work",
+                called(MANAGER)
+            ))
+            .into()),
         }
     }
 
@@ -281,7 +351,12 @@ impl Company<'_> {
         }
     }
 
-    fn write_board(&self, write: &mut Write<'_>, base: Base, keys: Vec<TaskId>) -> Result<(), CompanyError> {
+    fn write_board(
+        &self,
+        write: &mut Write<'_>,
+        base: Base,
+        keys: Vec<TaskId>,
+    ) -> Result<(), CompanyError> {
         let written = self.stamp(write, base);
         Ok(write.add_rows(&[Change::Tasks { written, keys }], "order")?)
     }

@@ -2,12 +2,23 @@
 //! task's lead confirms what a manager said, a manager what the lead said; nobody confirms their own word.
 
 use clap::Args;
-use co_core::{DecisionId, MANAGER, Refusal};
-use co_ledger::Signature;
-use co_ledger::decisions::Ledger;
-use co_store::called::called;
-use co_store::roster::{Directory, Roster};
-use co_store::task::Tasks as _;
+use co_core::{
+    DecisionId,
+    MANAGER,
+    Refusal,
+};
+use co_ledger::{
+    Signature,
+    decisions::Ledger,
+};
+use co_store::{
+    called::called,
+    roster::{
+        Directory,
+        Roster,
+    },
+    task::Tasks as _,
+};
 
 use crate::cmd::ledger::Pen;
 

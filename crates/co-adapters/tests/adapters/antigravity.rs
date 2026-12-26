@@ -2,18 +2,47 @@
 //! conversation are heard through what agy 1.5.30 printed (`tests/antigravity/RECORDING.md`); a turn's own lines are
 //! built from the fields of agy's stream-json reference.
 
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::PathBuf,
+};
 
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Install, Output, Vendor, Written};
-use co_core::company::OWNER;
-use co_core::{CliTokens, LimitWindow, PlanLimit};
-use co_fixtures::{Program, member_name};
-use serde::{Deserialize, Serialize};
+use co_adapters::{
+    Adapter,
+    AdapterError,
+    Card,
+    Conversation,
+    Counted,
+    Ended,
+    Install,
+    Output,
+    Vendor,
+    Written,
+};
+use co_core::{
+    CliTokens,
+    LimitWindow,
+    PlanLimit,
+    company::OWNER,
+};
+use co_fixtures::{
+    Program,
+    member_name,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::TempDir;
-use yaml_rust2::{Yaml, YamlLoader};
+use yaml_rust2::{
+    Yaml,
+    YamlLoader,
+};
 
-use crate::heard::{Got, Recorded};
+use crate::heard::{
+    Got,
+    Recorded,
+};
 
 const MODEL: &str = "gemini-4-neon-high";
 const CARD: &str = "You are moss-1.\nYour loop: \"read\", then act.";
@@ -123,7 +152,9 @@ impl Installed {
     }
 
     fn adapter(&self) -> Box<dyn Adapter> {
-        Vendor::Antigravity.adapter(self.install()).expect("an adapter")
+        Vendor::Antigravity
+            .adapter(self.install())
+            .expect("an adapter")
     }
 }
 
@@ -141,12 +172,19 @@ fn a_role_that_yaml_reads_as_a_boolean_stays_a_name() {
         .setup(&card, &installed.root.path().join("state"))
         .expect("the setup");
 
-    let front = written[0].text.split("\n---\n").next().expect("the front matter");
+    let front = written[0]
+        .text
+        .split("\n---\n")
+        .next()
+        .expect("the front matter");
     let docs = YamlLoader::load_from_str(front).expect("the front matter is YAML");
     let fields = &docs[0];
     assert_eq!(fields["mainAgent"], Yaml::Boolean(true));
     assert_eq!(fields["name"].as_str(), Some("true"));
-    assert_eq!(fields["description"].as_str(), Some("moss-1, the company's true"));
+    assert_eq!(
+        fields["description"].as_str(),
+        Some("moss-1, the company's true")
+    );
 }
 
 /// Break: take the role as the file name unchecked.
@@ -194,7 +232,10 @@ fn the_setup_writes_the_main_agent_and_settings_with_no_credits() {
         ]
     );
     assert_eq!(adapter.skills(), PathBuf::from(".gemini/config/skills"));
-    assert_eq!(adapter.env(), [("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]);
+    assert_eq!(
+        adapter.env(),
+        [("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]
+    );
 }
 
 #[test]
@@ -228,7 +269,11 @@ fn a_summon_resumes_the_conversation_it_names() {
     let mut adapter = installed.adapter();
 
     let turn = adapter
-        .turn(&card(), Some(&Conversation(CONVERSATION.to_owned())), PROMPT)
+        .turn(
+            &card(),
+            Some(&Conversation(CONVERSATION.to_owned())),
+            PROMPT,
+        )
         .expect("the turn");
 
     let exe = installed.executable().display().to_string();
@@ -277,7 +322,10 @@ fn a_finished_step_counts_its_call_and_a_result_counts_nothing_again() {
         result,
     ];
 
-    let counted: Vec<Counted> = lines.iter().filter_map(|line| adapter.counted(&line.text())).collect();
+    let counted: Vec<Counted> = lines
+        .iter()
+        .filter_map(|line| adapter.counted(&line.text()))
+        .collect();
 
     assert_eq!(
         counted,
@@ -321,7 +369,13 @@ fn a_turn_names_its_conversation_first_and_ends_as_its_result_says() {
         .map(Got::of)
         .collect();
 
-    assert_eq!(got, [Got::Started(CONVERSATION.to_owned()), Got::Ended(Ended::Done)]);
+    assert_eq!(
+        got,
+        [
+            Got::Started(CONVERSATION.to_owned()),
+            Got::Ended(Ended::Done)
+        ]
+    );
 }
 
 /// An `init` naming no conversation, on a resumed turn, would make the next summon start anew.
@@ -330,7 +384,13 @@ fn an_init_that_names_no_conversation_is_ignored() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let heard = adapter.heard(Output::Stdout, &Line::Init { conversation_id: "" }.text());
+    let heard = adapter.heard(
+        Output::Stdout,
+        &Line::Init {
+            conversation_id: "",
+        }
+        .text(),
+    );
 
     assert!(heard.is_none(), "{heard:?}");
 }
@@ -376,7 +436,10 @@ fn a_conversation_agy_no_longer_has_is_heard_lost() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let got = adapter.hear(&[(Output::Stdout, "lost.stdout"), (Output::Stderr, "lost.stderr")]);
+    let got = adapter.hear(&[
+        (Output::Stdout, "lost.stdout"),
+        (Output::Stderr, "lost.stderr"),
+    ]);
 
     assert_eq!(got, [Got::Lost]);
 }
@@ -394,7 +457,9 @@ fn an_agy_that_asks_for_a_sign_in_is_heard_signed_out() {
     assert_eq!(
         got,
         [
-            Got::Ended(Ended::Failed("authentication failed or timed out".to_owned())),
+            Got::Ended(Ended::Failed(
+                "authentication failed or timed out".to_owned()
+            )),
             Got::SignedOut,
         ]
     );
@@ -412,11 +477,15 @@ fn only_a_status_that_finds_no_sign_in_names_the_owners_step() {
             .expect("the executable");
         installed.adapter().signed_in(&card(), &home)
     };
-    let recorded = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/antigravity/status.stderr");
+    let recorded = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/antigravity/status.stderr"
+    );
 
     asks(r#"[ "$*" = "login --status" ]"#).expect("a sign-in");
     let missing = asks(&format!("cat '{recorded}' >&2; exit 1")).expect_err("no sign-in");
-    let broke = asks("echo 'Error: deadline exceeded' >&2; exit 1").expect_err("no answer");
+    let broke =
+        asks("echo 'Error: deadline exceeded' >&2; exit 1").expect_err("no answer");
 
     assert_eq!(
         missing.to_string(),
@@ -448,7 +517,10 @@ fn an_agy_that_is_not_installed_is_refused() {
     let installed = Installed::new();
     fs::remove_file(installed.executable()).expect("the executable goes");
 
-    let error = Vendor::Antigravity.adapter(installed.install()).err().expect("refused");
+    let error = Vendor::Antigravity
+        .adapter(installed.install())
+        .err()
+        .expect("refused");
 
     assert!(
         matches!(&error, AdapterError::Missing { vendor: Vendor::Antigravity, path } if *path == installed.executable()),
@@ -471,7 +543,10 @@ fn a_usage_read_asks_agy_under_the_members_home_for_each_groups_limits_on() {
     fs::write(home.join("usage.json"), USAGE).expect("the answer");
     let adapter = installed.adapter();
 
-    let read = adapter.usage().read(&home, &adapter.env()).expect("the usage");
+    let read = adapter
+        .usage()
+        .read(&home, &adapter.env())
+        .expect("the usage");
 
     let limit = |group: &str, window, used, reset: Option<&str>| PlanLimit {
         group: group.to_owned(),
@@ -482,7 +557,12 @@ fn a_usage_read_asks_agy_under_the_members_home_for_each_groups_limits_on() {
     assert_eq!(
         read.limits,
         [
-            limit("Gemini Models", LimitWindow::Week, 1.0, Some("2026-04-19T08:00:00Z")),
+            limit(
+                "Gemini Models",
+                LimitWindow::Week,
+                1.0,
+                Some("2026-04-19T08:00:00Z")
+            ),
             limit("Claude and GPT models", LimitWindow::Week, 0.0, None),
             limit("Claude and GPT models", LimitWindow::FiveHours, 0.0, None),
         ]

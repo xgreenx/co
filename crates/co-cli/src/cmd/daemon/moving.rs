@@ -31,7 +31,9 @@ impl Moving {
         self.room.read(|mailroom| {
             let open = mailroom.questions().open().map(|open| &open.question);
             let asked = open.filter(|question| question.asker == member.session);
-            moves.tasks.extend(asked.map(|question| question.about.task.clone()));
+            moves
+                .tasks
+                .extend(asked.map(|question| question.about.task.clone()));
             moves.asked = mailroom.awaits(&member.session);
         });
         Ok(moves)

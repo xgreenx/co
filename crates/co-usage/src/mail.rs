@@ -1,21 +1,35 @@
 //! `co`'s message log, folded as it grows: each message's sender, the members that marked it read, and what its text
 //! names with whom it reached, by the message's number.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
-use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::{fs, io};
+use std::{
+    borrow::Cow,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    fs,
+    io,
+    ops::Range,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+};
 
 use co_core::IfThere as _;
 use co_store::by_id::ById;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::json::object;
-use crate::lines::Reader;
-use crate::refs::refs;
+use crate::{
+    json::object,
+    lines::Reader,
+    refs::refs,
+};
 
 /// The bytes of the message log read in one piece.
 const PIECE: u64 = 16 * 1024 * 1024;
@@ -81,7 +95,9 @@ impl Interner {
 }
 
 /// A message id's number, without the `M-` and the zeros before it; kept on disk as the id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(try_from = "Cow<'_, str>", into = "String")]
 pub struct MessageNumber(u64);
 
@@ -164,18 +180,29 @@ impl Named {
 impl Mail {
     /// Folds every line the log's files hold past what was read, read with `reader`: the files sorted by name. Returns
     /// whether any grew; a folder that is not there holds none.
-    pub(crate) fn grow(&mut self, folder: &Path, reader: &mut Reader) -> io::Result<bool> {
+    pub(crate) fn grow(
+        &mut self,
+        folder: &Path,
+        reader: &mut Reader,
+    ) -> io::Result<bool> {
         let Some(entries) = fs::read_dir(folder).if_there()? else {
             return Ok(false);
         };
         let mut files = entries
             .map(|entry| Ok(entry?.path()))
             .collect::<io::Result<Vec<PathBuf>>>()?;
-        files.retain(|path| path.extension().is_some_and(|extension| extension == "jsonl"));
+        files.retain(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+        });
         files.sort();
         let mut grew = false;
         for file in files {
-            let Some(name) = file.file_name().and_then(|name| name.to_str()).map(str::to_owned) else {
+            let Some(name) = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+            else {
                 continue;
             };
             let Ok(size) = fs::symlink_metadata(&file).map(|meta| meta.len()) else {
@@ -206,12 +233,20 @@ impl Mail {
             return;
         };
         match line {
-            Line::Sent { id, sender, to, text } => {
+            Line::Sent {
+                id,
+                sender,
+                to,
+                text,
+            } => {
                 let Ok(number) = id.parse::<MessageNumber>() else {
                     return;
                 };
                 let sender = self.members.id(sender);
-                let names: Vec<u32> = refs(&text).into_iter().map(|name| self.names.id(name)).collect();
+                let names: Vec<u32> = refs(&text)
+                    .into_iter()
+                    .map(|name| self.names.id(name))
+                    .collect();
                 let letter = self.letters.or_default(number);
                 letter.sender = Some(sender);
                 if !names.is_empty() {
@@ -221,7 +256,8 @@ impl Mail {
                         // A list that doubles would hold a room for each name a second time.
                         self.named.reserve_exact(start / 16 + more);
                     }
-                    self.named.extend(to.into_iter().map(|member| self.members.id(member)));
+                    self.named
+                        .extend(to.into_iter().map(|member| self.members.id(member)));
                     let between = self.named.len();
                     self.named.extend(names);
                     letter.named = Named::at(start, between, self.named.len());

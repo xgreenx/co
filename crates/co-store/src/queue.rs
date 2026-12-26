@@ -3,14 +3,35 @@
 
 use std::fmt;
 
-use co_core::{At, Group, PullRequestRef, StaffLimits};
+use co_core::{
+    At,
+    Group,
+    PullRequestRef,
+    StaffLimits,
+};
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::roster::{RosterError, Seating};
-use crate::store::{ReadStore, StoreError};
-use crate::task::{Carries, Seated, Task, Tasks};
+use crate::{
+    roster::{
+        RosterError,
+        Seating,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Carries,
+        Seated,
+        Task,
+        Tasks,
+    },
+};
 
 /// Each seat type PRs wait on, the one with the oldest wait first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +148,12 @@ impl fmt::Display for Queue {
             return writeln!(f, "no PR waits on a review seat");
         }
         for line in &self.lines {
-            write!(f, "{}: {} waiting", line.roles.join("/"), line.waiting.len())?;
+            write!(
+                f,
+                "{}: {} waiting",
+                line.roles.join("/"),
+                line.waiting.len()
+            )?;
             if let Some(oldest) = line.waiting.first() {
                 write!(f, ", the oldest since {} ({})", oldest.since, oldest.url)?;
             }
@@ -137,7 +163,10 @@ impl fmt::Display for Queue {
             }
         }
         for url in &self.unread {
-            writeln!(f, "unread: {url}: GitHub did not tell which earlier verdicts count")?;
+            writeln!(
+                f,
+                "unread: {url}: GitHub did not tell which earlier verdicts count"
+            )?;
         }
         Ok(())
     }

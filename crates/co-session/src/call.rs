@@ -1,16 +1,23 @@
 //! The tool call a session's turn waits on, read from the end of its transcript.
 
-use std::collections::BTreeSet;
-use std::fs::File;
-use std::io;
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io,
+};
 
-use co_core::{IfThere as _, Lenient};
+use co_core::{
+    IfThere as _,
+    Lenient,
+};
 use serde::Deserialize;
 
-use crate::backwards::Backwards;
-use crate::content::Content;
-use crate::refusal::ANSWER;
-use crate::transcript::Transcript;
+use crate::{
+    backwards::Backwards,
+    content::Content,
+    refusal::ANSWER,
+    transcript::Transcript,
+};
 
 /// The field each line of a tool's result carries.
 const RESULT: &[u8] = br#""tool_result""#;
@@ -75,7 +82,10 @@ impl Transcript {
         let mut last = None;
         let mut open = None;
         for entry in Backwards::<Entry>::before(file, end, &[ANSWER, RESULT])? {
-            let Entry { is_sidechain, message } = entry?;
+            let Entry {
+                is_sidechain,
+                message,
+            } = entry?;
             if is_sidechain {
                 continue;
             }

@@ -1,24 +1,60 @@
 //! What the daemon asked of GitHub, minute by minute: a log on the disk, its sums for `co github`, and a word to a
 //! developer when a limit runs out.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, VecDeque};
-use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        VecDeque,
+    },
+    fmt,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{At, DEVELOPER, IfThere as _};
-use co_github::{Counted, Counts, Gh, Limit, Limits, Part, Payer, Quota, Route, Times};
+use co_core::{
+    At,
+    DEVELOPER,
+    IfThere as _,
+};
+use co_github::{
+    Counted,
+    Counts,
+    Gh,
+    Limit,
+    Limits,
+    Part,
+    Payer,
+    Quota,
+    Route,
+    Times,
+};
 use co_messages::messages::record::Wake;
 use co_usage::stamp::UtcDay as _;
-use jiff::civil::Date;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Records, Tell};
+use crate::duty::{
+    Duty,
+    Records,
+    Tell,
+};
 
 /// How often the calls are written down.
 const EVERY: Duration = Duration::from_secs(60);
@@ -107,7 +143,9 @@ impl CallLog {
         days.dedup();
         let mut minutes = Vec::new();
         for day in days {
-            let text = fs::read_to_string(self.file(day)).if_there()?.unwrap_or_default();
+            let text = fs::read_to_string(self.file(day))
+                .if_there()?
+                .unwrap_or_default();
             let read = text
                 .lines()
                 .filter_map(|line| serde_json::from_str::<Minute>(line).ok());
@@ -179,34 +217,53 @@ impl GitHubCalls {
         heard.extend(told.map(|(quota, limit)| (quota, (limit, now))));
         let stands = |quota| {
             let (limit, at) = heard.get(&quota)?;
-            (now.duration_since(*at) < SILENT && now.as_second() < limit.reset).then_some(*limit)
+            (now.duration_since(*at) < SILENT && now.as_second() < limit.reset)
+                .then_some(*limit)
         };
-        if let (Some(rest), Some(graphql)) = (stands(Quota::Rest), stands(Quota::GraphQl)) {
+        if let (Some(rest), Some(graphql)) = (stands(Quota::Rest), stands(Quota::GraphQl))
+        {
             return Some(Limits { rest, graphql });
         }
         let asked = self.github.limits(payer).unwrap_or_else(|error| {
             tracing::warn!(%payer, %error, "GitHub's limits did not read");
             None
         })?;
-        heard.extend([(Quota::Rest, (asked.rest, now)), (Quota::GraphQl, (asked.graphql, now))]);
+        heard.extend([
+            (Quota::Rest, (asked.rest, now)),
+            (Quota::GraphQl, (asked.graphql, now)),
+        ]);
         Some(asked)
     }
 
     /// How fast `quota` of `payer` is used, by the recent minutes; none where it lasts.
     fn runs_out(&self, payer: &Payer, quota: Quota, now: Timestamp) -> Option<RunsOut> {
-        let of = |minute: &Minute| Some((Timestamp::from(minute.at), minute.limits?.of(quota)?));
-        let minutes: Vec<&Minute> = self.recent.iter().filter(|minute| minute.payer == *payer).collect();
+        let of = |minute: &Minute| {
+            Some((Timestamp::from(minute.at), minute.limits?.of(quota)?))
+        };
+        let minutes: Vec<&Minute> = self
+            .recent
+            .iter()
+            .filter(|minute| minute.payer == *payer)
+            .collect();
         let (at, limit) = minutes.last().and_then(|minute| of(minute))?;
         // Those since the limit began anew.
-        let since = |minute: &&&Minute| of(minute).is_some_and(|(_, one)| one.reset == limit.reset);
+        let since = |minute: &&&Minute| {
+            of(minute).is_some_and(|(_, one)| one.reset == limit.reset)
+        };
         let (from, first) = minutes.iter().find(since).and_then(|minute| of(minute))?;
-        let (span, used) = (at.duration_since(from), limit.used.saturating_sub(first.used));
+        let (span, used) = (
+            at.duration_since(from),
+            limit.used.saturating_sub(first.used),
+        );
         let left = limit.limit.saturating_sub(limit.used);
         let lasts = match (left, used) {
             (0, _) => SignedDuration::ZERO,
             (_, 0) => return None,
             _ if span < LEAST => return None,
-            (left, used) => SignedDuration::try_from_secs_f64(span.as_secs_f64() * left as f64 / used as f64).ok()?,
+            (left, used) => SignedDuration::try_from_secs_f64(
+                span.as_secs_f64() * left as f64 / used as f64,
+            )
+            .ok()?,
         };
         let again = Timestamp::from_second(limit.reset).ok()?;
         (lasts <= SOON && now + lasts < again).then(|| RunsOut {
@@ -248,13 +305,18 @@ impl Duty for GitHubCalls {
     type Told = RanOut;
     type Error = io::Error;
 
-    fn pass(&mut self, told: &mut RanOut, now: Timestamp) -> Result<Vec<Tell>, io::Error> {
+    fn pass(
+        &mut self,
+        told: &mut RanOut,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, io::Error> {
         let minutes = self.minutes(now);
         if minutes.is_empty() {
             return Ok(Vec::new());
         }
         self.log.add(&minutes, now)?;
-        let payers: Vec<Payer> = minutes.iter().map(|minute| minute.payer.clone()).collect();
+        let payers: Vec<Payer> =
+            minutes.iter().map(|minute| minute.payer.clone()).collect();
         self.recent.extend(minutes);
         self.recent
             .retain(|minute| now.duration_since(minute.at.into()) <= PACE);
@@ -347,7 +409,11 @@ impl Sums {
 
     /// Each part with its routes, the one that asked most first.
     fn parts(&self) -> Vec<(&Part, Routes<'_>)> {
-        let mut parts: Vec<_> = self.0.iter().map(|(part, routes)| (part, Routes(routes))).collect();
+        let mut parts: Vec<_> = self
+            .0
+            .iter()
+            .map(|(part, routes)| (part, Routes(routes)))
+            .collect();
         parts.sort_by_key(|(_, routes)| Reverse(routes.calls()));
         parts
     }
@@ -368,7 +434,12 @@ impl fmt::Display for Routes<'_> {
         routes.sort_by_key(|(_, times)| Reverse(times.calls));
         write!(f, "{}; ", self.calls())?;
         for (at, (route, times)) in routes.into_iter().enumerate() {
-            write!(f, "{}{route} {}", if at == 0 { "" } else { ", " }, times.calls)?;
+            write!(
+                f,
+                "{}{route} {}",
+                if at == 0 { "" } else { ", " },
+                times.calls
+            )?;
         }
         Ok(())
     }
@@ -392,7 +463,9 @@ impl Report {
 
     /// The hour in which `minute` ended.
     fn hour(minute: &Minute) -> String {
-        Timestamp::from(minute.at).strftime("%d %b %H:00").to_string()
+        Timestamp::from(minute.at)
+            .strftime("%d %b %H:00")
+            .to_string()
     }
 }
 
@@ -429,10 +502,13 @@ impl fmt::Display for Report {
             }
             if self.day {
                 // The minutes stand in their order, so those of one hour stand together.
-                let hours = minutes.chunk_by(|one, next| Report::hour(one) == Report::hour(next));
+                let hours =
+                    minutes.chunk_by(|one, next| Report::hour(one) == Report::hour(next));
                 let hours: Vec<String> = hours
                     .map(|hour| {
-                        let calls = Sums::of(hour.iter().flat_map(|minute| &minute.calls)).calls();
+                        let calls =
+                            Sums::of(hour.iter().flat_map(|minute| &minute.calls))
+                                .calls();
                         format!("{} {calls}", Report::hour(hour[0]))
                     })
                     .collect();

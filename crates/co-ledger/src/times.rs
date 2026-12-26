@@ -1,10 +1,18 @@
 //! `times.toml`: how long a row of a plan may take, by its points, and what tells whoever takes it.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::{Build, ConfigError};
-use co_store::{Points, Row};
+use co_core::{
+    Build,
+    ConfigError,
+};
+use co_store::{
+    Points,
+    Row,
+};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -47,7 +55,13 @@ impl TryFrom<Written> for Times {
                 Err(_) => Err(NoTime::Span(points, time)),
             }
         };
-        Ok(Times(written.points.into_iter().map(time).collect::<Result<_, _>>()?))
+        Ok(Times(
+            written
+                .points
+                .into_iter()
+                .map(time)
+                .collect::<Result<_, _>>()?,
+        ))
     }
 }
 
@@ -67,7 +81,9 @@ impl Times {
         let mut given = TimeGiven::default();
         for row in rows {
             match row.points.and_then(|points| self.time(points)) {
-                Some(Minutes(minutes)) => given.minutes.0 = given.minutes.0.saturating_add(minutes),
+                Some(Minutes(minutes)) => {
+                    given.minutes.0 = given.minutes.0.saturating_add(minutes)
+                }
                 None => given.without.push(row.id().to_owned()),
             }
         }

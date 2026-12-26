@@ -3,10 +3,12 @@
 use co_sys::Bytes;
 use serde::Deserialize;
 
-use crate::cmd::hook::triggers::event::Event;
-use crate::cmd::hook::triggers::number::BareNumber;
-use crate::cmd::hook::triggers::pattern::Pattern;
-use crate::cmd::hook::triggers::sleep::Length;
+use crate::cmd::hook::triggers::{
+    event::Event,
+    number::BareNumber,
+    pattern::Pattern,
+    sleep::Length,
+};
 
 /// What fires a rule.
 #[derive(Debug, Deserialize)]
@@ -49,7 +51,10 @@ impl Trigger {
     pub(crate) fn brings_a_file(&self) -> bool {
         !matches!(
             self,
-            Trigger::Prompt(_) | Trigger::BareNumber | Trigger::Battery(_) | Trigger::PowerBack
+            Trigger::Prompt(_)
+                | Trigger::BareNumber
+                | Trigger::Battery(_)
+                | Trigger::PowerBack
         )
     }
 
@@ -57,21 +62,38 @@ impl Trigger {
     pub(crate) fn fires_on(&self, event: &Event) -> bool {
         match (self, event) {
             (Trigger::Rust, Event::Call { call, .. }) => call.tool.touches_rust(),
-            (Trigger::Call(pattern), Event::Call { call, .. }) => call.names().any(|name| pattern.is_in(name)),
+            (Trigger::Call(pattern), Event::Call { call, .. }) => {
+                call.names().any(|name| pattern.is_in(name))
+            }
             (Trigger::Wrote(pattern), Event::Call { call, .. }) => {
                 call.wrote().is_some_and(|path| pattern.is_in(&path))
             }
-            (Trigger::Program(pattern), Event::Call { call, .. }) => call.programs().any(|text| pattern.is_in(text)),
-            (Trigger::Output(pattern), Event::Call { call, .. }) => pattern.is_in(call.output()),
+            (Trigger::Program(pattern), Event::Call { call, .. }) => {
+                call.programs().any(|text| pattern.is_in(text))
+            }
+            (Trigger::Output(pattern), Event::Call { call, .. }) => {
+                pattern.is_in(call.output())
+            }
             (Trigger::Message(pattern), Event::Message { text, .. })
-            | (Trigger::Prompt(pattern), Event::Prompt { text, .. }) => pattern.is_in(text),
-            (Trigger::Sleep(least), Event::Call { call, .. }) => call.slept().is_some_and(|slept| slept >= least.0),
-            (Trigger::CutVariable, Event::Call { call, .. }) => call.shows_a_cut_variable(),
+            | (Trigger::Prompt(pattern), Event::Prompt { text, .. }) => {
+                pattern.is_in(text)
+            }
+            (Trigger::Sleep(least), Event::Call { call, .. }) => {
+                call.slept().is_some_and(|slept| slept >= least.0)
+            }
+            (Trigger::CutVariable, Event::Call { call, .. }) => {
+                call.shows_a_cut_variable()
+            }
             (Trigger::DiskUnder(gb), Event::Call { call, .. }) => {
-                call.minds_the_disk() && call.free().is_some_and(|free| free < gb.saturating_mul(Bytes::GB))
+                call.minds_the_disk()
+                    && call
+                        .free()
+                        .is_some_and(|free| free < gb.saturating_mul(Bytes::GB))
             }
             (Trigger::LongOutput, Event::Call { call, .. }) => call.went_to_a_file(),
-            (Trigger::BareNumber, Event::Reply { text, .. }) => BareNumber::of(text).is_some(),
+            (Trigger::BareNumber, Event::Reply { text, .. }) => {
+                BareNumber::of(text).is_some()
+            }
             _ => false,
         }
     }

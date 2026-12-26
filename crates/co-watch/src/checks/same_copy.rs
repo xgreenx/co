@@ -1,9 +1,19 @@
 //! Whether a copy of some files still holds what they hold, as the program that makes the copy tells it.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    RunError,
+};
 use serde::Deserialize;
 
 use crate::runwatch::COLOUR;
@@ -39,7 +49,9 @@ impl SameCopy {
             mend,
         } = self;
         let place = home.join(folder);
-        let command = Command::new(run.clone(), deadline).cwd(&place).env(env.clone());
+        let command = Command::new(run.clone(), deadline)
+            .cwd(&place)
+            .env(env.clone());
         let done = runner.run(&command)?;
         let (place, run) = (place.display(), run.join(" "));
         if done.code != Some(0) {
@@ -48,7 +60,8 @@ impl SameCopy {
                  {mend}"
             ));
         }
-        let said = [&done.stdout, &done.stderr].map(|out| String::from_utf8_lossy(out).trim().to_owned());
+        let said = [&done.stdout, &done.stderr]
+            .map(|out| String::from_utf8_lossy(out).trim().to_owned());
         let [stdout, stderr] = &said;
         if stdout.contains(same.as_str()) && stderr.is_empty() {
             return Ok(String::new());

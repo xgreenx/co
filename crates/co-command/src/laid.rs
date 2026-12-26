@@ -2,16 +2,28 @@
 //! settings, and the sandbox of the application in Slack. co holds their text, fills in the company's places, and lays
 //! each by a rename over the old file, never removed first.
 
-use std::fmt;
-use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
-use std::str::FromStr;
+use std::{
+    fmt,
+    fs,
+    io,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    str::FromStr,
+};
 
-use co_core::IfThere as _;
-use co_core::company::{Settings, SettingsError};
-use co_store::hooks::{Hook, HookFolder, Laying, ReplaceAs as _};
+use co_core::{
+    IfThere as _,
+    company::{
+        Settings,
+        SettingsError,
+    },
+};
+use co_store::hooks::{
+    Hook,
+    HookFolder,
+    Laying,
+    ReplaceAs as _,
+};
 use thiserror::Error;
 
 use crate::git::PublicClones;
@@ -76,7 +88,11 @@ impl Laid {
     /// Whether it is a program that its owner runs.
     pub fn runs(self) -> bool {
         match self {
-            Laid::Launcher | Laid::PostMerge | Laid::PrePush | Laid::PublicPrePush | Laid::GitShim => true,
+            Laid::Launcher
+            | Laid::PostMerge
+            | Laid::PrePush
+            | Laid::PublicPrePush
+            | Laid::GitShim => true,
             Laid::PublicConfig | Laid::PublicClones | Laid::SlackSandbox => false,
         }
     }
@@ -89,7 +105,9 @@ impl Laid {
             Laid::PrePush => include_str!("laid/pre-push.sh"),
             Laid::PublicPrePush => include_str!("laid/public-pre-push.sh"),
             Laid::PublicConfig => include_str!("laid/public.config"),
-            Laid::PublicClones => return PublicClones::of(&places.checkout.0, &places.public),
+            Laid::PublicClones => {
+                return PublicClones::of(&places.checkout.0, &places.public)
+            }
             Laid::SlackSandbox => include_str!("laid/sandbox.sb"),
             Laid::GitShim => include_str!("laid/git-shim.sh"),
         };
@@ -108,7 +126,10 @@ impl Laid {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
         }
-        path.replace_as(self.text(places).as_bytes(), if self.runs() { 0o755 } else { 0o644 })?;
+        path.replace_as(
+            self.text(places).as_bytes(),
+            if self.runs() { 0o755 } else { 0o644 },
+        )?;
         Ok(Laying::Laid)
     }
 
@@ -122,11 +143,13 @@ impl Laid {
             return Ok(Some(Unlike::Program));
         }
         let runs = fs::metadata(&path)?.permissions().mode() & 0o100 != 0;
-        Ok(match (bytes == self.text(places).as_bytes(), runs || !self.runs()) {
-            (false, _) => Some(Unlike::Differs),
-            (true, false) => Some(Unlike::Unrunnable),
-            (true, true) => None,
-        })
+        Ok(
+            match (bytes == self.text(places).as_bytes(), runs || !self.runs()) {
+                (false, _) => Some(Unlike::Differs),
+                (true, false) => Some(Unlike::Unrunnable),
+                (true, true) => None,
+            },
+        )
     }
 }
 
@@ -140,7 +163,9 @@ impl fmt::Display for Laid {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Wanting {
     /// `[owner] email`, the address of the owner's commits in a clone of a repository strangers read.
-    #[error("co lays it once `email` under `[owner]` in build/company.toml names the address of the owner's commits")]
+    #[error(
+        "co lays it once `email` under `[owner]` in build/company.toml names the address of the owner's commits"
+    )]
     Email,
 }
 
@@ -180,7 +205,11 @@ impl Installed {
     /// `build/co/Cargo.toml`, so a checkout without that file needs the pre-push hook alone.
     pub fn of(root: &Path) -> io::Result<Vec<Installed>> {
         Ok(if root.join("build/co/Cargo.toml").try_exists()? {
-            vec![Installed::PostMerge, Installed::PostRewrite, Installed::PrePush]
+            vec![
+                Installed::PostMerge,
+                Installed::PostRewrite,
+                Installed::PrePush,
+            ]
         } else {
             vec![Installed::PrePush]
         })
@@ -210,17 +239,23 @@ impl Installed {
 
     /// What is wrong with it in `hooks`: missing, unrunnable, or somebody's own; an older text of co's is
     /// [`Unlike::Differs`].
-    pub fn unlike(self, hooks: &HookFolder, places: &Places) -> io::Result<Option<InstalledUnlike>> {
+    pub fn unlike(
+        self,
+        hooks: &HookFolder,
+        places: &Places,
+    ) -> io::Result<Option<InstalledUnlike>> {
         let text = self.text(places);
         let Some(standing) = Hook::read(&hooks.path(self.name()))? else {
             return Ok(Some(InstalledUnlike::Laid(Unlike::Missing)));
         };
-        Ok(match (standing.text == text, standing.is_cos(&text), standing.runs) {
-            (_, false, _) => Some(InstalledUnlike::Someones),
-            (false, true, _) => Some(InstalledUnlike::Laid(Unlike::Differs)),
-            (true, true, false) => Some(InstalledUnlike::Laid(Unlike::Unrunnable)),
-            (true, true, true) => None,
-        })
+        Ok(
+            match (standing.text == text, standing.is_cos(&text), standing.runs) {
+                (_, false, _) => Some(InstalledUnlike::Someones),
+                (false, true, _) => Some(InstalledUnlike::Laid(Unlike::Differs)),
+                (true, true, false) => Some(InstalledUnlike::Laid(Unlike::Unrunnable)),
+                (true, true, true) => None,
+            },
+        )
     }
 }
 
@@ -242,7 +277,9 @@ pub struct Place(String);
 
 /// A place with another character in it.
 #[derive(Debug, Error)]
-#[error("`{0}` holds a character besides letters, digits and `. _ / @ + -`, which a shell text would misread")]
+#[error(
+    "`{0}` holds a character besides letters, digits and `. _ / @ + -`, which a shell text would misread"
+)]
 pub struct Unsafe(String);
 
 impl FromStr for Place {

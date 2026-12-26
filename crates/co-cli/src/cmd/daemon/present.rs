@@ -1,14 +1,24 @@
 //! What each standing member does now, as the watcher's duties read it.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+};
 
-use co_core::{At, Refusal, SessionsError, StaffRow, Whole as _};
+use co_core::{
+    At,
+    Refusal,
+    SessionsError,
+    StaffRow,
+    Whole as _,
+};
 use co_page::members::AtLimit;
 use co_staff::staff::Standings;
-use co_watch::ring::Processes as _;
-use co_watch::rowfree::Limits;
-use co_watch::unbegun::Attendance;
+use co_watch::{
+    ring::Processes as _,
+    rowfree::Limits,
+    unbegun::Attendance,
+};
 
 use crate::cmd::msg::ring::Machine;
 
@@ -39,12 +49,19 @@ impl Limits for AtLimits {
     /// None is where Claude Code's session records do not read.
     fn limited(&self, member: &StaffRow) -> bool {
         let unread = |error: &SessionsError| tracing::warn!(%error, "rowfree: no member counts as at its limit");
-        let records = self.present.0.records.all().inspect_err(unread).unwrap_or_default();
+        let records = self
+            .present
+            .0
+            .records
+            .all()
+            .inspect_err(unread)
+            .unwrap_or_default();
         let live = records
             .0
             .iter()
             .filter(|one| one.runs_for(&member.session) && one.alive());
-        let mut conversations = live.filter_map(|one| one.session_id.as_deref()?.parse().ok());
+        let mut conversations =
+            live.filter_map(|one| one.session_id.as_deref()?.parse().ok());
         conversations.any(|conversation| self.machine.limited(&conversation))
     }
 }

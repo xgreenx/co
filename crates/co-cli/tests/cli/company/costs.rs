@@ -5,24 +5,50 @@
 
 mod typed;
 
-use std::env;
-use std::path::Path;
-use std::thread;
+use std::{
+    env,
+    path::Path,
+    thread,
+};
 
 use clap::CommandFactory as _;
 use co_cli::Cli;
-use co_core::{TakeSaid, Taken};
-use co_fixtures::Program as _;
-use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY};
-use co_fixtures::github::Called;
-use co_fixtures::store;
-use co_fixtures::tasks::{AT, step};
-use co_messages::queue::{MergeLook, MergeLookRoute, OpenRoute};
-use co_review::state::{Remembered, StateRoute};
+use co_core::{
+    TakeSaid,
+    Taken,
+};
+use co_fixtures::{
+    Program as _,
+    cost::{
+        Cost,
+        FEW,
+        HoldsCosts as _,
+        MANY,
+    },
+    github::Called,
+    store,
+    tasks::{
+        AT,
+        step,
+    },
+};
+use co_messages::queue::{
+    MergeLook,
+    MergeLookRoute,
+    OpenRoute,
+};
+use co_review::state::{
+    Remembered,
+    StateRoute,
+};
 use co_sys::Used;
 use serde::de::IgnoredAny;
 
-use self::typed::{ASKS, TYPED, UNMEASURED};
+use self::typed::{
+    ASKS,
+    TYPED,
+    UNMEASURED,
+};
 use super::*;
 
 /// The folder of the clone beside the programs.
@@ -87,13 +113,23 @@ impl GitHubAnswers<'_> {
             ("view", "'pr view '*", viewed.as_str()),
             ("compare", "'api repos/'*/compare/*", &compared),
             ("files", "'api '*/pulls/*/files*", files),
-            ("graphql", "'api graphql '*", include_str!("costs/graphql.json")),
-            ("repository", "'api repos/'*", r#"{"default_branch":"main"}"#),
+            (
+                "graphql",
+                "'api graphql '*",
+                include_str!("costs/graphql.json"),
+            ),
+            (
+                "repository",
+                "'api repos/'*",
+                r#"{"default_branch":"main"}"#,
+            ),
         ];
         let mut script = "case \"$*\" in\n".to_owned();
         for (name, call, answer) in answers {
             let file = folder.join(name);
-            let answer = answer.replace("$HEAD", self.head).replace("$BASE", self.base);
+            let answer = answer
+                .replace("$HEAD", self.head)
+                .replace("$BASE", self.base);
             fs::write(&file, answer).expect("an answer");
             script += &format!("{call}) cat '{}' ;;\n", file.display());
         }
@@ -111,7 +147,8 @@ impl Firm {
         let (manager, member) = (session("local_manager"), session("local_developer"));
         for number in 0..size {
             let task = case.folder.create("A page", &manager).id;
-            fs::write(case.folder.root().join(&*task).join("plan.md"), ROWS).expect("a plan");
+            fs::write(case.folder.root().join(&*task).join("plan.md"), ROWS)
+                .expect("a plan");
             let url = format!("https://github.com/{REPO}/pull/{}", 100 + number);
             let taken = Taken {
                 role: "developer".to_owned(),
@@ -126,17 +163,28 @@ impl Firm {
                 row: "Menu".to_owned(),
                 beside: Vec::new(),
             };
-            for body in [step(Step::Execution, ""), taken.into(), linked(&url), row.into()] {
-                case.folder.append(&task, &member, body, None).expect("an event");
+            for body in [
+                step(Step::Execution, ""),
+                taken.into(),
+                linked(&url),
+                row.into(),
+            ] {
+                case.folder
+                    .append(&task, &member, body, None)
+                    .expect("an event");
             }
         }
         let programs = TempDir::new().expect("a folder");
         fs::write(programs.path().join(REVIEW), FINDS_NOTHING).expect("a review");
         let [base, head] = Firm::commits(&programs.path().join(CLONE));
-        let line = format!("{{\"type\":\"user\",\"message\":\"{}\"}}\n", "x".repeat(1000));
+        let line = format!(
+            "{{\"type\":\"user\",\"message\":\"{}\"}}\n",
+            "x".repeat(1000)
+        );
         let answer = r#"{"type":"assistant","message":{"usage":{"input_tokens":9}}}"#;
         let transcript = case.home.path().join("transcript.jsonl");
-        fs::write(&transcript, format!("{}{answer}\n", line.repeat(10 * size))).expect("a transcript");
+        fs::write(&transcript, format!("{}{answer}\n", line.repeat(10 * size)))
+            .expect("a transcript");
         let real = env::var_os("PATH").unwrap_or_default();
         let git = env::split_paths(&real)
             .map(|at| at.join("git"))
@@ -146,14 +194,21 @@ impl Firm {
             head: &head,
             base: &base,
         };
-        for (name, then) in [("gh", gh.script(programs.path()).as_str()), ("git", git.as_str())] {
+        for (name, then) in [
+            ("gh", gh.script(programs.path()).as_str()),
+            ("git", git.as_str()),
+        ] {
             let calls = programs.path().join(CALLS);
             // A file for each call: two go out at once, and a shell writes a long line in several parts.
             let script = format!(
                 "#!/bin/sh\nprintf '%s' \"{name} $*\" > '{}'/$$\n{then}\n",
                 calls.display()
             );
-            programs.path().join(name).script(&script).expect("a program");
+            programs
+                .path()
+                .join(name)
+                .script(&script)
+                .expect("a program");
         }
         let paths = iter::once(programs.path().to_owned()).chain(env::split_paths(&real));
         Firm {
@@ -173,7 +228,8 @@ impl Firm {
         clone.run(&["remote", "add", "origin", &address]);
         clone.run(&["remote", "add", "public", "https://github.com/ada/co.git"]);
         fs::write(clone.join("Cargo.toml"), "[workspace]\n").expect("a file");
-        let mail = ["AUTHOR", "COMMITTER"].map(|who| (format!("GIT_{who}_EMAIL"), "ada@users.noreply.github.com"));
+        let mail = ["AUTHOR", "COMMITTER"]
+            .map(|who| (format!("GIT_{who}_EMAIL"), "ada@users.noreply.github.com"));
         let commits = ["one\n", "two\n"].map(|text| {
             fs::write(clone.join("a.txt"), text).expect("a file");
             for args in [&["add", "."][..], &["commit", "-q", "-m", "The page"]] {
@@ -184,7 +240,8 @@ impl Firm {
             clone.head()
         });
         clone.run(&["update-ref", "refs/remotes/origin/main", &commits[0]]);
-        let [head, main] = ["HEAD", "main"].map(|name| format!("refs/remotes/origin/{name}"));
+        let [head, main] =
+            ["HEAD", "main"].map(|name| format!("refs/remotes/origin/{name}"));
         clone.run(&["symbolic-ref", &head, &main]);
         commits
     }
@@ -193,7 +250,9 @@ impl Firm {
     fn types(&self, key: &str, args: &str, input: &str) -> Counted {
         let calls = self.programs.path().join(CALLS);
         fs::create_dir(&calls).expect("a folder for the calls");
-        let script = format!("\"$CO\" {args}; code=$?; cat /proc/$$/io >&2 2>/dev/null; exit $code");
+        let script = format!(
+            "\"$CO\" {args}; code=$?; cat /proc/$$/io >&2 2>/dev/null; exit $code"
+        );
         let ran = Ran::given(
             Command::new("/bin/sh")
                 .args(["-c", &script])
@@ -215,7 +274,9 @@ impl Firm {
                 .replace("$HEAD", &self.head),
         );
         let made = fs::read_dir(&calls).expect("the calls");
-        let made = made.map(|call| fs::read_to_string(call.expect("a call").path()).expect("its words"));
+        let made = made.map(|call| {
+            fs::read_to_string(call.expect("a call").path()).expect("its words")
+        });
         let made: Vec<String> = made.collect();
         fs::remove_dir_all(&calls).expect("the calls are read");
         let github = Called {
@@ -277,12 +338,17 @@ fn at_each_size<T: Send>(measure: impl Fn(usize) -> T + Sync) -> [T; 2] {
 #[test]
 fn a_command_asks_for_what_its_line_says() {
     // Both sizes share the copy of the pinned texts, which stands beside the program: the first to ask makes it.
-    let hook = TYPED.iter().find(|typed| typed.args == "roles hook").expect("a line");
+    let hook = TYPED
+        .iter()
+        .find(|typed| typed.args == "roles hook")
+        .expect("a line");
     Firm::of(1).types(hook.by, hook.args, hook.input);
     let sizes = at_each_size(|size| {
         let firm = Firm::of(size);
         let _post = firm.case.daemon();
-        let twice = |typed: &typed::Typed| [(), ()].map(|()| firm.types(typed.by, typed.args, typed.input));
+        let twice = |typed: &typed::Typed| {
+            [(), ()].map(|()| firm.types(typed.by, typed.args, typed.input))
+        };
         TYPED.iter().map(twice).collect::<Vec<_>>()
     });
     let [few, many] = &sizes;
@@ -313,7 +379,10 @@ fn a_command_asks_for_what_its_line_says() {
         }
         if !wrong.is_empty() {
             let calls = [few, many].map(|size| size.each_ref().map(|ran| &ran.calls));
-            faults.push(format!("co {}: {wrong:#?}, by the calls {calls:#?}", typed.args));
+            faults.push(format!(
+                "co {}: {wrong:#?}, by the calls {calls:#?}",
+                typed.args
+            ));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
@@ -329,11 +398,18 @@ fn the_end_of_a_turn_reads_a_transcript_once() {
     let _post = firm.case.daemon();
     let lines = format!("{}\n", "x".repeat(1000)).repeat(2000);
     fs::write(&firm.transcript, &lines).expect("a transcript");
-    let ended = TYPED.iter().find(|typed| typed.args == "hook stop").expect("the hook");
+    let ended = TYPED
+        .iter()
+        .find(|typed| typed.args == "hook stop")
+        .expect("the hook");
     let Counted { ran, read, .. } = firm.types(ended.by, ended.args, ended.input);
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let once = 2 * lines.len() as u64;
-    assert!(read.is_none_or(|read| read < once), "{read:?} of {}", lines.len());
+    assert!(
+        read.is_none_or(|read| read < once),
+        "{read:?} of {}",
+        lines.len()
+    );
 }
 
 /// Breaks: have `co msg inbox` read the store before it asks; or judge a request in `co self-merge try` itself.
@@ -358,7 +434,10 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
         failed: None,
     };
     stand_in.serve(move |request: Request<IgnoredAny>| {
-        routes.lock().expect("the routes").push(request.route.clone());
+        routes
+            .lock()
+            .expect("the routes")
+            .push(request.route.clone());
         match request.route.as_str() {
             OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
             StateRoute::NAME => Answer::of(&Some(&kept)),
@@ -368,11 +447,16 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
     });
     let mut faults = Vec::new();
     for line in ASKS {
-        let Counted { ran, said, cost, .. } = firm.types(line.by, line.args, line.input);
+        let Counted {
+            ran, said, cost, ..
+        } = firm.types(line.by, line.args, line.input);
         let asked: Vec<String> = asked.lock().expect("the routes").drain(..).collect();
         let whole = said && cost.used == Used::default() && asked == line.routes;
         if !whole {
-            faults.push(format!("co {}: asked {asked:?}, {cost:?}, {}", line.args, ran.err));
+            faults.push(format!(
+                "co {}: asked {asked:?}, {cost:?}, {}",
+                line.args, ran.err
+            ));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
@@ -384,7 +468,8 @@ fn a_verdict_asks_github_once_for_each_thing() {
     let desk = Desk::new();
     desk.approve(&["developer", "security-auditor", "team-lead"]);
     for key in ["architect", "peer"] {
-        let ((), Cost { calls, .. }) = Cost::of(&desk.github, || drop(desk.judge(key, &["approve"])));
+        let ((), Cost { calls, .. }) =
+            Cost::of(&desk.github, || drop(desk.judge(key, &["approve"])));
         let once = Called { calls: 1, items: 1 };
         let each = ["changed_files", "pull_request", "tips"].map(|read| (read, once));
         assert_eq!(calls, BTreeMap::from(each), "{key}");
@@ -417,7 +502,9 @@ fn each_command_has_a_line_of_what_it_may_ask_for() {
             .any(|line| *line == command || line.starts_with(&format!("{command} ")));
         match (counted, UNMEASURED.contains(&command.as_str())) {
             (false, false) => faults.push(format!("`co {command}` has no line")),
-            (true, true) => faults.push(format!("`co {command}` has a line and still counts as unmeasured")),
+            (true, true) => faults.push(format!(
+                "`co {command}` has a line and still counts as unmeasured"
+            )),
             _ => {}
         }
     }

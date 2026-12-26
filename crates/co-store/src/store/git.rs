@@ -1,11 +1,20 @@
 //! git as the store runs it: the repository's own settings, hooks and attributes decide nothing, and a path is a path.
 
-use std::fs::File;
-use std::os::fd::AsFd;
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    fs::File,
+    os::fd::AsFd,
+    path::Path,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Done, Env, RunError, Say};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    RunError,
+    Say,
+};
 
 /// How long a git of the store may run.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
@@ -64,18 +73,29 @@ impl<'a> Git<'a> {
 
     /// Each git run with `env` alone, in place of this process's environment for a repository.
     pub(crate) fn with_env(self, env: Env) -> Git<'a> {
-        Git { env: Some(env), ..self }
+        Git {
+            env: Some(env),
+            ..self
+        }
     }
 
     /// git's standard output for `args`; an error when it does not exit 0. `paths` go to its standard input.
-    pub(crate) fn run(&self, args: &[&str], paths: Option<&[String]>) -> Result<String, RunError> {
+    pub(crate) fn run(
+        &self,
+        args: &[&str],
+        paths: Option<&[String]>,
+    ) -> Result<String, RunError> {
         let done = self.process.run(&self.command(args, paths))?.checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
     /// git's standard output for `args`, byte for byte, with `input` on its standard input; an error when it does not
     /// exit 0.
-    pub(crate) fn bytes(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, RunError> {
+    pub(crate) fn bytes(
+        &self,
+        args: &[&str],
+        input: Vec<u8>,
+    ) -> Result<Vec<u8>, RunError> {
         let command = self.command(args, None).input(input);
         Ok(self.process.run(&command)?.checked()?.stdout)
     }
@@ -96,16 +116,26 @@ impl<'a> Git<'a> {
 
     /// The command for `args`, with `paths` on its standard input and the lock it holds.
     fn command(&self, args: &[&str], paths: Option<&[String]>) -> Command<'_> {
-        let mut argv = vec!["git".to_owned(), "-C".to_owned(), self.cwd.display().to_string()];
+        let mut argv = vec![
+            "git".to_owned(),
+            "-C".to_owned(),
+            self.cwd.display().to_string(),
+        ];
         argv.extend(SETTINGS.iter().chain(args).map(|arg| (*arg).to_owned()));
         let command = match paths {
             Some(paths) => {
-                argv.extend(["--pathspec-from-file=-".to_owned(), "--pathspec-file-nul".to_owned()]);
+                argv.extend([
+                    "--pathspec-from-file=-".to_owned(),
+                    "--pathspec-file-nul".to_owned(),
+                ]);
                 Command::new(argv, DEADLINE).input(paths.join("\0"))
             }
             None => Command::new(argv, DEADLINE),
         };
-        let env = self.env.clone().unwrap_or_else(|| Env::current().real().for_repo());
+        let env = self
+            .env
+            .clone()
+            .unwrap_or_else(|| Env::current().real().for_repo());
         let command = command.env(env);
         match &self.held {
             None => command,

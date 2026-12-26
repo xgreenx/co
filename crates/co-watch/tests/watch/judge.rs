@@ -1,10 +1,23 @@
 //! The judge of what the owner's page shows, over the sample's list.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Build, Config, Refusal};
-use co_shown::{PageList, PageScreen, Screens};
+use co_core::{
+    Build,
+    Config,
+    Refusal,
+};
+use co_shown::{
+    PageList,
+    PageScreen,
+    Screens,
+};
 
 /// The judge over the sample's `page.toml` and an empty store, until the list no longer reads.
 pub(crate) struct Judge(Mutex<Option<Arc<PageScreen>>>);

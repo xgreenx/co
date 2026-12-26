@@ -1,7 +1,9 @@
 //! The messages of the last [`RESENT`], which a send looks back on for the one it repeats.
 
-use super::RESENT;
-use super::record::Sent;
+use super::{
+    RESENT,
+    record::Sent,
+};
 
 /// The messages logged since the last one older than [`RESENT`] before the last message, in order.
 #[derive(Debug, Default)]

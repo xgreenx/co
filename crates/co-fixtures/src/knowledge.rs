@@ -1,11 +1,20 @@
 //! A product's code, the playbook that quotes it, and both in the folders a command reads them from.
 
-use std::error::Error;
-use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{
+    error::Error,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use crate::github::Repo as _;
-use crate::{Prepared, Suite};
+use crate::{
+    Prepared,
+    Suite,
+    github::Repo as _,
+};
 
 /// The product's `src/lib.rs`.
 pub const LIB: &str = include_str!("../tests/fixtures/knowledge/lib.rs.txt");
@@ -33,7 +42,9 @@ impl Shelf {
             product.commit_all("init");
             Ok(())
         });
-        let shelf = Shelf { suite: Suite::open()? };
+        let shelf = Shelf {
+            suite: Suite::open()?,
+        };
         STATION.copy(&shelf.product())?;
         shelf.root().init("main");
         Ok(shelf)

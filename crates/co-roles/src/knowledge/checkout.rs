@@ -1,15 +1,34 @@
 //! A git repository on disk, read at a commit or as its working tree, and what re-reading a citation in it found.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    time::Duration,
+};
 
 use co_core::{
-    Command, CommandRunner, Done, Env, Home, IfThere as _, OneLine as _, Repo, RunError, ShortSha as _, System,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Home,
+    IfThere as _,
+    OneLine as _,
+    Repo,
+    RunError,
+    ShortSha as _,
+    System,
 };
-use co_github::{Ancestry, Fork, Holds};
+use co_github::{
+    Ancestry,
+    Fork,
+    Holds,
+};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -138,7 +157,9 @@ impl Written for str {
     fn at_home(&self) -> io::Result<PathBuf> {
         match self.strip_prefix('~') {
             Some("") => Ok(Home::of_env()?.path().to_owned()),
-            Some(rest) if rest.starts_with('/') => Ok(Home::of_env()?.path().join(rest.trim_start_matches('/'))),
+            Some(rest) if rest.starts_with('/') => {
+                Ok(Home::of_env()?.path().join(rest.trim_start_matches('/')))
+            }
             _ => Ok(PathBuf::from(self)),
         }
     }
@@ -191,7 +212,8 @@ impl Checkout {
 
     /// git with `args` in this folder, whatever it exited with.
     fn run(&self, args: &[&str]) -> Result<Done, CheckoutError> {
-        self.ran(args).map_err(|e| self.unanswered(args, e.to_string()))
+        self.ran(args)
+            .map_err(|e| self.unanswered(args, e.to_string()))
     }
 
     fn unanswered(&self, args: &[&str], why: String) -> CheckoutError {
@@ -231,7 +253,11 @@ impl Checkout {
         };
         let shown = self.answer(&["show", &format!("{at}:./{path}")]);
         // `git show` fails alike for a path the commit lacks and for one it cannot read; the listing tells which.
-        if shown.is_err() && self.answer(&["ls-tree", "--name-only", at, "--", path])?.is_empty() {
+        if shown.is_err()
+            && self
+                .answer(&["ls-tree", "--name-only", at, "--", path])?
+                .is_empty()
+        {
             return Ok(None);
         }
         shown.map(Some)
@@ -246,17 +272,31 @@ impl Checkout {
         };
         match read {
             Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
-            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(None)
+            }
             Err(e) => Err(CheckoutError::unreadable(path, &e)),
         }
     }
 
     /// Every file under the folder whose name ends in `suffix`, by its path relative to the folder, in path order; on
     /// disk, never a link.
-    pub(crate) fn files(&self, suffix: &str) -> Result<IndexMap<String, String>, CheckoutError> {
+    pub(crate) fn files(
+        &self,
+        suffix: &str,
+    ) -> Result<IndexMap<String, String>, CheckoutError> {
         let mut files = IndexMap::new();
         let Some(at) = &self.at else {
-            for entry in self.entries()?.into_iter().filter(|entry| !entry.link && entry.file) {
+            for entry in self
+                .entries()?
+                .into_iter()
+                .filter(|entry| !entry.link && entry.file)
+            {
                 let Ok(rel) = entry.path.strip_prefix(&self.path) else {
                     continue;
                 };
@@ -279,7 +319,10 @@ impl Checkout {
             .split('\0')
             .filter(|path| !path.is_empty() && path.ends_with(suffix))
         {
-            files.insert(path.to_owned(), self.answer(&["show", &format!("{at}:./{path}")])?);
+            files.insert(
+                path.to_owned(),
+                self.answer(&["show", &format!("{at}:./{path}")])?,
+            );
         }
         Ok(files)
     }
@@ -290,7 +333,8 @@ impl Checkout {
         let mut folders = vec![self.path.clone()];
         while let Some(folder) = folders.pop() {
             let unreadable = |e: io::Error| CheckoutError::unreadable(&folder, &e);
-            let Some(listing) = fs::read_dir(&folder).if_there().map_err(unreadable)? else {
+            let Some(listing) = fs::read_dir(&folder).if_there().map_err(unreadable)?
+            else {
                 continue;
             };
             for entry in listing {
@@ -321,7 +365,9 @@ impl Checkout {
     pub(crate) fn merge_base(&self, base: &str) -> Result<String, CheckoutError> {
         match self.fork(base, "HEAD") {
             Ok(Fork::At(commit)) => Ok(commit),
-            Ok(Fork::Apart | Fork::NotHere) => Err(CheckoutError::NoBase { base: base.to_owned() }),
+            Ok(Fork::Apart | Fork::NotHere) => Err(CheckoutError::NoBase {
+                base: base.to_owned(),
+            }),
             Err(e) => Err(CheckoutError::Unanswered {
                 path: self.path.clone(),
                 command: "merge-base".to_owned(),
@@ -337,7 +383,11 @@ impl Checkout {
             Ok(Holds::No | Holds::NotHere) => {}
             Err(e) => return Verdict::Unverified(format!("{}: {e}", self.path.display())),
         }
-        Verdict::Stale(format!("commit {} is not on {}", commit.short_sha(), self.rev()))
+        Verdict::Stale(format!(
+            "commit {} is not on {}",
+            commit.short_sha(),
+            self.rev()
+        ))
     }
 
     /// Where `quote` stands now: on its line, on the nearest other line holding it, or nowhere. Whitespace runs read
@@ -356,7 +406,10 @@ impl Checkout {
             .map(|(at, _)| at + 1)
             .min_by_key(|number| number.abs_diff(quote.line));
         match nearest {
-            None => Verdict::Stale(format!("{} no longer contains {:?}", quote.path, quote.quote)),
+            None => Verdict::Stale(format!(
+                "{} no longer contains {:?}",
+                quote.path, quote.quote
+            )),
             Some(line) if line == quote.line => Verdict::Ok,
             Some(line) => Verdict::Moved { line },
         }

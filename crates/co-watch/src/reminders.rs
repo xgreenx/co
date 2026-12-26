@@ -1,23 +1,44 @@
 //! The reminders `co remind` keeps: each open one of the owner's is told to the manager as its day starts, and each later
 //! look to its member, from its day on each day until it ends.
 
-use std::fmt::Write as _;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fmt::Write as _,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::MANAGER;
-use co_ledger::reminders::Look;
-use co_ledger::{Reminder, Reminders};
+use co_ledger::{
+    Reminder,
+    Reminders,
+    reminders::Look,
+};
 use co_messages::messages::record::Wake;
-use co_store::roster::RosterError;
-use co_store::store::ReadStore;
+use co_store::{
+    roster::RosterError,
+    store::ReadStore,
+};
 use co_usage::stamp::UtcDay as _;
-use jiff::Timestamp;
-use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::day::{DAY, NextDay as _};
-use crate::duty::{Duty, PassError, Tell};
+use crate::{
+    day::{
+        DAY,
+        NextDay as _,
+    },
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+};
 
 /// The due reminders duty: one pass as each UTC day starts. A reminder added or moved to a day already told of is
 /// not told: the manager wrote it that day.
@@ -40,7 +61,11 @@ impl DueReminders {
     /// was postponed, and what it is for.
     fn line(text: &mut String, reminder: &Reminder) {
         let set = Timestamp::from(reminder.at).utc_day();
-        let _ = write!(text, "\n- {}, due {}, set by you on {set}", reminder.id, reminder.due);
+        let _ = write!(
+            text,
+            "\n- {}, due {}, set by you on {set}",
+            reminder.id, reminder.due
+        );
         if reminder.postponed > 0 {
             let _ = write!(text, ", postponed {}", reminder.postponed);
         }
@@ -53,9 +78,15 @@ impl DueReminders {
 
 impl DueReminders {
     /// What asks for each of the later looks due by `today`: their writer, or a member of their role once they are gone.
-    fn looks(&self, reminders: &Reminders, today: Date) -> Result<Vec<Tell>, RosterError> {
+    fn looks(
+        &self,
+        reminders: &Reminders,
+        today: Date,
+    ) -> Result<Vec<Tell>, RosterError> {
         let due = reminders.looks().into_iter();
-        let due: Vec<(&Reminder, &Look)> = due.filter(|(reminder, _)| reminder.due.date() <= today).collect();
+        let due: Vec<(&Reminder, &Look)> = due
+            .filter(|(reminder, _)| reminder.due.date() <= today)
+            .collect();
         if due.is_empty() {
             return Ok(Vec::new());
         }
@@ -87,7 +118,11 @@ impl Duty for DueReminders {
         now.next_day()
     }
 
-    fn pass(&mut self, told: &mut RemindersTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut RemindersTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let (today, last) = (now.utc_day(), told.at.map(|at| at.utc_day()));
         let reminders = Reminders::of(&*self.store)?;
         let mut text = String::new();
@@ -106,7 +141,9 @@ impl Duty for DueReminders {
         if text.is_empty() {
             return Ok(tells);
         }
-        let text = format!("Reminders due. End each with `co remind done <id>` or `co remind move <id> <day>`:{text}");
+        let text = format!(
+            "Reminders due. End each with `co remind done <id>` or `co remind move <id> <day>`:{text}"
+        );
         tells.push(Tell::notice(MANAGER, text, Wake::Now));
         Ok(tells)
     }

@@ -1,12 +1,31 @@
 //! `co callers traces`: every way between what a change changes and the entry points.
 
-use std::io::{self, Write};
+use std::io::{
+    self,
+    Write,
+};
 
 use clap::Args;
-use co_callers::{Asked, Count, Step, TraceShelf, Traces, Way};
-use co_core::{PullRequestRef, Refusal, ShortSha as _, System};
+use co_callers::{
+    Asked,
+    Count,
+    Step,
+    TraceShelf,
+    Traces,
+    Way,
+};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    ShortSha as _,
+    System,
+};
 
-use super::{By, Here, NoWay};
+use super::{
+    By,
+    Here,
+    NoWay,
+};
 use crate::Context;
 
 /// How many traces `--all` prints in one run: a name of a large project can have millions.
@@ -40,13 +59,17 @@ impl TracesArgs {
         let traces = match self.of.parse::<PullRequestRef>() {
             Ok(pr) => TraceShelf::of(&ctx.company.state_dir()?, &pr)
                 .newest()?
-                .ok_or_else(|| Refusal::new(format!("co callers: no traces of {pr} are kept")))?,
+                .ok_or_else(|| {
+                    Refusal::new(format!("co callers: no traces of {pr} are kept"))
+                })?,
             Err(_) => self.made(ctx)?,
         };
         match self.write(&traces, ctx.out) {
             // Whoever read them has read enough.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            written => written.map_err(|error| Refusal::new(format!("co callers: {error}"))),
+            written => {
+                written.map_err(|error| Refusal::new(format!("co callers: {error}")))
+            }
         }
     }
 
@@ -119,13 +142,20 @@ impl TracesArgs {
                         out,
                         "  others may be left out: one run prints {ALL} or 16 MiB at the most"
                     )?,
-                    rest => writeln!(out, "  {rest} left out: one run prints {ALL} or 16 MiB at the most")?,
+                    rest => writeln!(
+                        out,
+                        "  {rest} left out: one run prints {ALL} or 16 MiB at the most"
+                    )?,
                 }
                 continue;
             }
             let shortest = traces.shortest((changed, at));
             let shown = shortest.len().min(self.most);
-            writeln!(out, "  the shortest from {shown} of {} entry points:", shortest.len())?;
+            writeln!(
+                out,
+                "  the shortest from {shown} of {} entry points:",
+                shortest.len()
+            )?;
             for way in shortest.iter().take(self.most) {
                 writeln!(out, "  {}", OneLine(way, changed))?;
             }
@@ -136,7 +166,10 @@ impl TracesArgs {
             )?;
         }
         if !told {
-            writeln!(out, "It changes no such function and no such constant outside tests.")?;
+            writeln!(
+                out,
+                "It changes no such function and no such constant outside tests."
+            )?;
         }
         for circle in traces.loops() {
             let more = match circle.len().saturating_sub(self.most) {
@@ -144,7 +177,11 @@ impl TracesArgs {
                 more => format!(" and {more} more"),
             };
             let names: Vec<&str> = circle.into_iter().take(self.most).collect();
-            writeln!(out, "In a circle, each once on a trace: {}{more}.", names.join(", "))?;
+            writeln!(
+                out,
+                "In a circle, each once on a trace: {}{more}.",
+                names.join(", ")
+            )?;
         }
         let by = By {
             index: &traces.index,
@@ -163,8 +200,15 @@ impl std::fmt::Display for OneLine<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let OneLine(way, changed) = self;
         write!(f, "{} `{}`: ", way.entry.kind, way.entry.name)?;
-        for Step { name, at, unsure, .. } in way.through.iter().rev() {
-            write!(f, "{name}, {at}{} > ", if *unsure { ", unsure" } else { "" })?;
+        for Step {
+            name, at, unsure, ..
+        } in way.through.iter().rev()
+        {
+            write!(
+                f,
+                "{name}, {at}{} > ",
+                if *unsure { ", unsure" } else { "" }
+            )?;
         }
         f.write_str(changed)
     }

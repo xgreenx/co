@@ -1,28 +1,74 @@
 //! Which members have a row to work on now, and the line the leads of one with none left hear once, before it stands
 //! idle.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    sync::Arc,
+};
 
-use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
-use co_ledger::stages::{Stages, Standing};
-use co_store::order::{Orders, Places, Subtask};
-use co_store::raised::TaskQuestions;
-use co_store::roster::{Hold, Member, Roster};
-use co_store::steps::Listed;
-use co_store::store::{ReadStore, StoreError, Write};
-use co_store::task::{Listing, Take, Task, Tasks};
-use co_store::{Plan, Row, RowState, Stage, Wait, Waits};
+use co_core::{
+    Body,
+    Event,
+    LastRows,
+    StaffLimits,
+    TaskId,
+};
+use co_ledger::stages::{
+    Stages,
+    Standing,
+};
+use co_store::{
+    Plan,
+    Row,
+    RowState,
+    Stage,
+    Wait,
+    Waits,
+    order::{
+        Orders,
+        Places,
+        Subtask,
+    },
+    raised::TaskQuestions,
+    roster::{
+        Hold,
+        Member,
+        Roster,
+    },
+    steps::Listed,
+    store::{
+        ReadStore,
+        StoreError,
+        Write,
+    },
+    task::{
+        Listing,
+        Take,
+        Task,
+        Tasks,
+    },
+};
 use jiff::Timestamp;
 
-use crate::allowance::InWork;
-use crate::at_work::{AtRest, Known};
-use crate::beside::SmallRows;
-use crate::company::{Company, CompanyError};
-use crate::free::FreeRow;
-use crate::plan::Ended;
+use crate::{
+    allowance::InWork,
+    at_work::{
+        AtRest,
+        Known,
+    },
+    beside::SmallRows,
+    company::{
+        Company,
+        CompanyError,
+    },
+    free::FreeRow,
+    plan::Ended,
+};
 
 /// A member whose open rows are all in open pull requests or wait for other rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,13 +112,19 @@ impl fmt::Display for LastRow {
         } else if self.waiting.is_empty() {
             f.write_str("no other row waits for them.")?;
         } else {
-            let waiting = self.waiting.iter().map(|(row, wait)| format!("`{row}` {wait}"));
+            let waiting = self
+                .waiting
+                .iter()
+                .map(|(row, wait)| format!("`{row}` {wait}"));
             write!(f, "{}.", waiting.collect::<Vec<_>>().join("; "))?;
         }
         let free = match self.free.is_empty() {
             true => "none".to_owned(),
             false => {
-                let free = self.free.iter().map(|free| format!("{} {}", free.task, free.row.id()));
+                let free = self
+                    .free
+                    .iter()
+                    .map(|free| format!("{} {}", free.task, free.row.id()));
                 free.collect::<Vec<_>>().join(", ")
             }
         };
@@ -116,11 +168,20 @@ impl OpenTask<'_> {
     /// What of it, a task of `board`, is `member`'s.
     fn share(&self, member: &Member, board: &Board<'_>) -> Share<'_> {
         let owned = self.rows.iter().zip(&self.owners);
-        let mine = owned.filter(|(_, owner)| owner.is_some_and(|owner| owner.session == member.session));
+        let mine = owned.filter(|(_, owner)| {
+            owner.is_some_and(|owner| owner.session == member.session)
+        });
         let rows: Vec<&Row> = mine.map(|(row, _)| row).collect();
-        let linked = self.task.unsettled_links().filter(|(_, by)| *by == member.session);
-        let linked: Vec<&[String]> = linked.map(|(pr, _)| self.task.rows_of(pr)).collect();
-        let states: Vec<RowState<'_>> = rows.iter().map(|row| board.waits.state(&self.task.id, row)).collect();
+        let linked = self
+            .task
+            .unsettled_links()
+            .filter(|(_, by)| *by == member.session);
+        let linked: Vec<&[String]> =
+            linked.map(|(pr, _)| self.task.rows_of(pr)).collect();
+        let states: Vec<RowState<'_>> = rows
+            .iter()
+            .map(|row| board.waits.state(&self.task.id, row))
+            .collect();
         let waiting: Vec<(String, Wait)> = rows
             .iter()
             .zip(&states)
@@ -128,11 +189,20 @@ impl OpenTask<'_> {
             .collect();
         // One whose requests are all merged waits until its change is live: nothing is left to do on it before.
         let merged = self.task.merged_rows(None);
-        let in_main = |row: &Row| self.task.take_of(row).is_some() && merged.contains_key(row.id());
+        let in_main =
+            |row: &Row| self.task.take_of(row).is_some() && merged.contains_key(row.id());
         // A row the plan gives it and nobody took reads ready beside its own request.
-        let asked = |row: &Row| linked.iter().copied().flatten().any(|named| named == row.id());
+        let asked = |row: &Row| {
+            linked
+                .iter()
+                .copied()
+                .flatten()
+                .any(|named| named == row.id())
+        };
         let by_log = |row: &Row, state: &RowState<'_>| {
-            matches!(state, RowState::Taken(_) | RowState::Ready(_)) && !in_main(row) && !asked(row)
+            matches!(state, RowState::Taken(_) | RowState::Ready(_))
+                && !in_main(row)
+                && !asked(row)
         };
         let ready = rows.iter().zip(&states).filter(|(row, state)| {
             let told = board.writes(&self.task, row);
@@ -236,7 +306,10 @@ impl<'r> Board<'r> {
     /// with the questions as `told` tells them.
     pub(crate) fn of(
         crew: Crew<'r>,
-        Open { mut listing, orders }: Open,
+        Open {
+            mut listing,
+            orders,
+        }: Open,
         plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
@@ -245,7 +318,9 @@ impl<'r> Board<'r> {
             allowance,
             hold,
         } = crew;
-        listing.tasks.sort_by(|one, other| orders.by_task(one, other));
+        listing
+            .tasks
+            .sort_by(|one, other| orders.by_task(one, other));
         let waits = Waits::of(&listing.tasks, plan, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
@@ -253,13 +328,18 @@ impl<'r> Board<'r> {
             owners.next().filter(|_| owners.next().is_none())
         };
         let read = |task: Arc<Task>| {
-            let rows = waits.rows(&task.id).iter().filter(|row| row.unfinished()).cloned();
+            let rows = waits
+                .rows(&task.id)
+                .iter()
+                .filter(|row| row.unfinished())
+                .cloned();
             let rows: Vec<Row> = rows.collect();
             let owners = rows.iter().map(sole).collect();
             OpenTask { task, rows, owners }
         };
         let tasks: Vec<OpenTask<'_>> = open.map(read).collect();
-        let places = orders.places(tasks.iter().map(|open| (&*open.task, open.rows.clone())));
+        let places =
+            orders.places(tasks.iter().map(|open| (&*open.task, open.rows.clone())));
         Ok(Board {
             tasks,
             waits,
@@ -312,7 +392,9 @@ impl<'r> Board<'r> {
             let share = open.share(member, self);
             let rests = share.rows.iter().filter(|row| !share.ready.contains(row));
             let named = rests.map(|row| {
-                let stage = self.standing(&open.task, row).map(|standing| standing.stage);
+                let stage = self
+                    .standing(&open.task, row)
+                    .map(|standing| standing.stage);
                 let waits = match stage {
                     Some(Stage::Stopped) => "the end of the stop",
                     Some(Stage::Waiting | Stage::NotStarted) => "other work",
@@ -321,7 +403,9 @@ impl<'r> Board<'r> {
                     Some(Stage::Merged | Stage::Live) => "its last look",
                     Some(Stage::InReview) => "its review",
                     Some(Stage::Working) => "you to mark it ready",
-                    None if share.waiting.iter().any(|(id, _)| id == row.id()) => "other work",
+                    None if share.waiting.iter().any(|(id, _)| id == row.id()) => {
+                        "other work"
+                    }
                     None => "its review",
                 };
                 (row.id().to_owned(), waits)
@@ -333,7 +417,9 @@ impl<'r> Board<'r> {
 
     /// Whether `row` of `task` has the steps that an offer needs.
     pub(crate) fn listed(&self, task: &Task, row: &Row) -> bool {
-        self.listed.as_ref().is_none_or(|listed| listed.has(&task.id, row.id()))
+        self.listed
+            .as_ref()
+            .is_none_or(|listed| listed.has(&task.id, row.id()))
     }
 
     /// Whether `row` of `task` may be offered at all: it has points, and steps where they are asked for, and the owner's
@@ -349,7 +435,12 @@ impl<'r> Board<'r> {
 
     /// The rows of [`FreeRow::among`] that wait for nothing and may be [offered](Board::offered) to `member`, none while it
     /// has something in work, those of each task as [`Orders::by_row`] has them.
-    pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
+    pub(crate) fn free(
+        &self,
+        member: &Member,
+        limits: &StaffLimits,
+        staff: Option<&Roster>,
+    ) -> Vec<FreeRow> {
         let in_work = self.in_work(member);
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
@@ -392,7 +483,11 @@ impl<'r> Board<'r> {
     pub(crate) fn to_start(&self, member: &Member) -> Vec<FreeRow> {
         let of = |open: &OpenTask<'_>| {
             let share = open.share(member, self);
-            let mut ready = if share.to_start() > 0 { share.ready } else { Vec::new() };
+            let mut ready = if share.to_start() > 0 {
+                share.ready
+            } else {
+                Vec::new()
+            };
             ready.retain(|row| self.goes_on(&open.task, row));
             let rows = ready.into_iter().map(|row| FreeRow {
                 task: open.task.id.clone(),
@@ -435,7 +530,9 @@ impl<'r> Board<'r> {
         let goes_on = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let rows = goes_on.flat_map(|open| open.rows.iter().map(|row| (&open.task, row)));
         rows.filter(|(task, row)| {
-            self.offered(task, row) && row.free_for().is_some() && self.waits.state(&task.id, row).ready()
+            self.offered(task, row)
+                && row.free_for().is_some()
+                && self.waits.state(&task.id, row).ready()
         })
     }
 
@@ -448,12 +545,17 @@ impl<'r> Board<'r> {
     /// The points of the unfinished rows that `member` alone owns, those that wait too.
     fn points(&self, member: &Member) -> u32 {
         let shares = self.tasks.iter().map(|open| open.share(member, self));
-        shares.flat_map(|share| share.rows).map(InWork::weight).sum()
+        shares
+            .flat_map(|share| share.rows)
+            .map(InWork::weight)
+            .sum()
     }
 
     /// Whether `member` has no row to work on now, of whatever task.
     fn rests(&self, member: &Member) -> bool {
-        self.tasks.iter().all(|open| open.share(member, self).to_start() == 0)
+        self.tasks
+            .iter()
+            .all(|open| open.share(member, self).to_start() == 0)
     }
 
     /// Whether the leads heard already that `member` has no row after `rows`.
@@ -476,12 +578,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The rows with steps that `store` holds, of those of `open`; none where a row is offered without them too.
     pub(crate) fn listed(&self, store: &impl Tasks, open: &Open) -> Option<Listed> {
         let tasks = open.tasks().iter().map(|task| &**task);
-        self.config.routing.asks_steps.then(|| Listed::of(store, tasks))
+        self.config
+            .routing
+            .asks_steps
+            .then(|| Listed::of(store, tasks))
     }
 
     /// The open tasks as the store has them, with the owners of their rows among `roster`. A turn's end waits
     /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
-    pub(crate) fn board<'r>(&self, roster: &'r Roster) -> Result<Board<'r>, CompanyError> {
+    pub(crate) fn board<'r>(
+        &self,
+        roster: &'r Roster,
+    ) -> Result<Board<'r>, CompanyError> {
         let store = self.store.as_ref();
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
@@ -519,18 +627,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
     /// [`Company::last_row`] counts them, and what it has in work.
-    pub fn busy(&self, roster: &Roster) -> Result<BTreeMap<String, InWork>, CompanyError> {
+    pub fn busy(
+        &self,
+        roster: &Roster,
+    ) -> Result<BTreeMap<String, InWork>, CompanyError> {
         Ok(self.board(roster)?.busy(roster))
     }
 
     /// How each member of `roster` stands, all by one read of the plans.
-    pub fn members_now<'c>(&'c self, roster: &'c Roster) -> Result<MembersNow<'c>, CompanyError> {
+    pub fn members_now<'c>(
+        &'c self,
+        roster: &'c Roster,
+    ) -> Result<MembersNow<'c>, CompanyError> {
         let board = self.board(roster)?;
         let members = roster.members().iter();
         Ok(MembersNow {
             busy: board.busy(roster),
             turns: board.turns(roster),
-            rest: members.map(|one| (one.session.clone(), board.at_rest(one))).collect(),
+            rest: members
+                .map(|one| (one.session.clone(), board.at_rest(one)))
+                .collect(),
             small: SmallRows {
                 store: self.store.as_ref(),
                 routing: &self.config.routing,
@@ -564,13 +680,16 @@ impl Board<'_> {
     /// Whose turn it is to hear of a free row first.
     fn turns(&self, roster: &Roster) -> BTreeMap<String, Turn> {
         let named = self.named(Timestamp::MIN);
-        let heard: BTreeMap<&str, Timestamp> = named.iter().map(|one| (one.member, one.at)).collect();
+        let heard: BTreeMap<&str, Timestamp> =
+            named.iter().map(|one| (one.member, one.at)).collect();
         let turn = |member: &Member| Turn {
             points: self.points(member),
             heard: heard.get(member.session.as_str()).copied(),
         };
         let members = roster.members().iter();
-        members.map(|member| (member.session.clone(), turn(member))).collect()
+        members
+            .map(|member| (member.session.clone(), turn(member)))
+            .collect()
     }
 }
 
@@ -603,23 +722,33 @@ impl LastBoard<'_> {
         let task_id = self.task_id;
         let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
         let owns_here = self.board.tasks.iter().find(here);
-        if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &self.board).rows.is_empty()) {
+        if ended.is_empty()
+            && owns_here
+                .is_none_or(|planned| planned.share(member, &self.board).rows.is_empty())
+        {
             return Ok(None);
         }
-        let mut held: BTreeSet<String> = ended.iter().map(|row| format!("{task_id} {row}")).collect();
+        let mut held: BTreeSet<String> =
+            ended.iter().map(|row| format!("{task_id} {row}")).collect();
         let mut last = LastRow {
             name: member.name.clone(),
             rows: 0,
             prs: 0,
             waiting: Vec::new(),
-            free: self
-                .board
-                .free(member, &self.limits, company.sharing(self.roster, write.now())),
+            free: self.board.free(
+                member,
+                &self.limits,
+                company.sharing(self.roster, write.now()),
+            ),
             resting: self
                 .roster
                 .members()
                 .iter()
-                .filter(|other| other.role == member.role && other.session != member.session && self.board.rests(other))
+                .filter(|other| {
+                    other.role == member.role
+                        && other.session != member.session
+                        && self.board.rests(other)
+                })
                 .count(),
             unbuilt: Vec::new(),
         };
@@ -628,7 +757,12 @@ impl LastBoard<'_> {
             let (task, share) = (&planned.task, planned.share(member, &self.board));
             to_start += share.to_start();
             had_one |= here(&planned) && share.ready.len() + ended.len() > share.rowless;
-            held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));
+            held.extend(
+                share
+                    .rows
+                    .iter()
+                    .map(|row| format!("{} {}", task.id, row.id())),
+            );
             last.rows += share.rows.len();
             last.prs += if share.rows.is_empty() { 0 } else { share.prs };
             last.waiting.extend(share.waiting);

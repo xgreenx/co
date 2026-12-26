@@ -1,21 +1,63 @@
 //! The Codex CLI as a company member: one `codex exec --json` per summon, with Codex's home in the launcher's folder.
 //! Each summon runs `fake-codex`, which answers with what Codex 0.177.4 printed (`tests/codex/RECORDING.md`).
 
-use std::fs::{self, DirBuilder, Permissions};
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::{
+    fs::{
+        self,
+        DirBuilder,
+        Permissions,
+    },
+    io::Write,
+    os::unix::fs::{
+        DirBuilderExt,
+        PermissionsExt,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Stdio,
+    },
+};
 
-use co_adapters::codex::{HOME, HOST};
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Install, Output, Turn, Vendor};
-use co_core::{CliTokens, LimitWindow, PlanLimit};
-use co_fixtures::{Program, member_name};
+use co_adapters::{
+    Adapter,
+    AdapterError,
+    Card,
+    Conversation,
+    Counted,
+    Ended,
+    Install,
+    Output,
+    Turn,
+    Vendor,
+    codex::{
+        HOME,
+        HOST,
+    },
+};
+use co_core::{
+    CliTokens,
+    LimitWindow,
+    PlanLimit,
+};
+use co_fixtures::{
+    Program,
+    member_name,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::TempDir;
 
-use crate::heard::{Got, Recorded};
+use crate::heard::{
+    Got,
+    Recorded,
+};
 
 /// The fake Codex CLI.
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-codex");
@@ -69,8 +111,13 @@ impl Installed {
         match host {
             Host::Executable | Host::Unexecutable => {
                 fs::write(&host_path, "").expect("the host");
-                let mode = if matches!(host, Host::Executable) { 0o755 } else { 0o644 };
-                fs::set_permissions(&host_path, Permissions::from_mode(mode)).expect("the host's mode");
+                let mode = if matches!(host, Host::Executable) {
+                    0o755
+                } else {
+                    0o644
+                };
+                fs::set_permissions(&host_path, Permissions::from_mode(mode))
+                    .expect("the host's mode");
             }
             Host::Folder => fs::create_dir(&host_path).expect("a folder"),
             Host::Missing => {}
@@ -114,7 +161,10 @@ impl Installed {
 
     /// The owner's `codex login` under Codex's home: a sign-in file in a folder it makes with the umask's mode.
     fn sign_in(&self) {
-        DirBuilder::new().mode(0o755).create(self.home()).expect("Codex's home");
+        DirBuilder::new()
+            .mode(0o755)
+            .create(self.home())
+            .expect("Codex's home");
         fs::write(self.home().join("auth.json"), "{\"kept\": true}").expect("a sign-in");
     }
 
@@ -127,7 +177,11 @@ impl Installed {
     ) -> Result<Planned, AdapterError> {
         adapter.setup(&card(), &self.user())?;
         let conversation = conversation.map(|id| Conversation(id.to_owned()));
-        Ok(Planned::of(adapter.turn(&card(), conversation.as_ref(), prompt)?))
+        Ok(Planned::of(adapter.turn(
+            &card(),
+            conversation.as_ref(),
+            prompt,
+        )?))
     }
 
     /// Runs `planned` to its exit in the work folder, as the launcher does, and hears each line it printed.
@@ -149,7 +203,10 @@ impl Installed {
         drop(stdin);
         let output = child.wait_with_output().expect("codex ends");
         let mut got = Vec::new();
-        for (from, bytes) in [(Output::Stdout, &output.stdout), (Output::Stderr, &output.stderr)] {
+        for (from, bytes) in [
+            (Output::Stdout, &output.stdout),
+            (Output::Stderr, &output.stderr),
+        ] {
             for line in String::from_utf8_lossy(bytes).lines() {
                 got.extend(adapter.heard(from, line).map(Got::of));
             }
@@ -157,7 +214,12 @@ impl Installed {
         got
     }
 
-    fn summon(&self, adapter: &mut dyn Adapter, conversation: Option<&str>, prompt: &str) -> Vec<Got> {
+    fn summon(
+        &self,
+        adapter: &mut dyn Adapter,
+        conversation: Option<&str>,
+        prompt: &str,
+    ) -> Vec<Got> {
         let turn = self.turn(adapter, conversation, prompt).expect("a turn");
         self.run(adapter, &turn)
     }
@@ -218,7 +280,11 @@ struct Planned {
 
 impl Planned {
     fn of(turn: Turn) -> Planned {
-        let args = turn.argv.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        let args = turn
+            .argv
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
         Planned { turn, args }
     }
 
@@ -274,7 +340,10 @@ fn a_first_summon_starts_a_thread_on_the_card_and_names_it() {
     assert_eq!(&args[1..3], ["exec", "--json"]);
     assert_eq!(args.last().map(String::as_str), Some("-"));
     assert!(!args.iter().any(|arg| arg == "resume"), "{args:?}");
-    assert_eq!(turn.switches().developer_instructions.as_deref(), Some(CARD));
+    assert_eq!(
+        turn.switches().developer_instructions.as_deref(),
+        Some(CARD)
+    );
     assert_eq!(turn.turn.stdin, b"run the probe command");
     assert_eq!(
         installed.run(adapter.as_mut(), &turn),
@@ -327,7 +396,10 @@ fn a_lost_thread_is_reported_lost() {
     let installed = Installed::with(Host::Executable);
     installed.sign_in();
     let mut adapter = installed.adapter();
-    assert_eq!(installed.summon(adapter.as_mut(), Some(LOST), "next"), [Got::Lost]);
+    assert_eq!(
+        installed.summon(adapter.as_mut(), Some(LOST), "next"),
+        [Got::Lost]
+    );
 }
 
 /// With no sign-in in Codex's home, the member halts before Codex runs, naming the owner's step, and the home is ready
@@ -337,13 +409,21 @@ fn a_lost_thread_is_reported_lost() {
 fn no_sign_in_halts_the_member_with_the_owner_s_step() {
     let installed = Installed::with(Host::Executable);
     let mut adapter = installed.adapter();
-    let refused = installed.turn(adapter.as_mut(), None, "go").expect_err("a halt");
+    let refused = installed
+        .turn(adapter.as_mut(), None, "go")
+        .expect_err("a halt");
     let AdapterError::SignIn { vendor, why } = refused else {
         panic!("not a sign-in refusal: {refused:?}")
     };
     assert_eq!(vendor, Vendor::Codex);
-    assert!(why.contains("amber-1 needs `codex login --device-auth`"), "{why}");
-    assert!(why.contains(&installed.home().display().to_string()), "{why}");
+    assert!(
+        why.contains("amber-1 needs `codex login --device-auth`"),
+        "{why}"
+    );
+    assert!(
+        why.contains(&installed.home().display().to_string()),
+        "{why}"
+    );
     let mode = fs::metadata(installed.home())
         .expect("Codex's home")
         .permissions()
@@ -363,7 +443,10 @@ fn a_usage_limit_ends_the_turn_limited() {
     let [
         Got::Started(thread),
         Got::Unread(_),
-        Got::Ended(Ended::Limited { error, refresh: None }),
+        Got::Ended(Ended::Limited {
+            error,
+            refresh: None,
+        }),
     ] = got.as_slice()
     else {
         panic!("not a limited turn: {got:?}")
@@ -397,11 +480,18 @@ fn another_failed_turn_ends_failed_with_codex_s_message() {
 fn a_missing_code_mode_host_is_refused_by_its_path() {
     for host in [Host::Missing, Host::Unexecutable, Host::Folder] {
         let installed = Installed::with(host);
-        let refused = Vendor::Codex.adapter(installed.install()).err().expect("a refusal");
+        let refused = Vendor::Codex
+            .adapter(installed.install())
+            .err()
+            .expect("a refusal");
         let AdapterError::Missing { vendor, path } = refused else {
             panic!("{host:?}: not a missing file: {refused:?}")
         };
-        let expected = installed.opt().canonicalize().expect("the install").join(HOST);
+        let expected = installed
+            .opt()
+            .canonicalize()
+            .expect("the install")
+            .join(HOST);
         assert_eq!((vendor, path), (Vendor::Codex, expected), "{host:?}");
     }
 }
@@ -415,20 +505,38 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
     let installed = Installed::with(Host::Executable);
     installed.sign_in();
     let mut adapter = installed.adapter();
-    let turn = installed.turn(adapter.as_mut(), None, "go").expect("a turn");
+    let turn = installed
+        .turn(adapter.as_mut(), None, "go")
+        .expect("a turn");
     let args = &turn.args;
-    let executable = installed.opt().canonicalize().expect("the install").join("codex");
+    let executable = installed
+        .opt()
+        .canonicalize()
+        .expect("the install")
+        .join("codex");
     assert_eq!(args[0], executable.display().to_string());
-    assert!(args.windows(2).any(|pair| pair == ["-m", MODEL]), "{args:?}");
-    assert!(args.iter().any(|arg| arg == "--skip-git-repo-check"), "{args:?}");
+    assert!(
+        args.windows(2).any(|pair| pair == ["-m", MODEL]),
+        "{args:?}"
+    );
+    assert!(
+        args.iter().any(|arg| arg == "--skip-git-repo-check"),
+        "{args:?}"
+    );
     let switches = turn.switches();
     assert_eq!(
-        (switches.sandbox_mode.as_str(), switches.approval_policy.as_str()),
+        (
+            switches.sandbox_mode.as_str(),
+            switches.approval_policy.as_str()
+        ),
         ("danger-full-access", "never")
     );
     assert_eq!(switches.cli_auth_credentials_store, "file");
     assert_eq!(
-        (switches.project_doc_max_bytes, switches.check_for_update_on_startup),
+        (
+            switches.project_doc_max_bytes,
+            switches.check_for_update_on_startup
+        ),
         (0, false)
     );
     assert_eq!(
@@ -453,7 +561,14 @@ fn the_switches_turn_off_what_reaches_out_and_pass_no_credential_variable() {
         }
     );
     assert_eq!(switches.shell_environment_policy.inherit, "all");
-    for name in ["*KEY*", "*SECRET*", "*TOKEN*", "*PASSWORD*", "*CREDENTIAL*", "*AUTH*"] {
+    for name in [
+        "*KEY*",
+        "*SECRET*",
+        "*TOKEN*",
+        "*PASSWORD*",
+        "*CREDENTIAL*",
+        "*AUTH*",
+    ] {
         assert!(
             switches
                 .shell_environment_policy
@@ -473,7 +588,10 @@ fn setup_keeps_codex_s_home_private_and_writes_nothing_in_it() {
     let installed = Installed::with(Host::Executable);
     installed.sign_in();
     let mut adapter = installed.adapter();
-    assert_eq!(adapter.setup(&card(), &installed.user()).expect("a setup"), []);
+    assert_eq!(
+        adapter.setup(&card(), &installed.user()).expect("a setup"),
+        []
+    );
     let mode = fs::metadata(installed.home())
         .expect("Codex's home")
         .permissions()
@@ -489,7 +607,11 @@ fn setup_keeps_codex_s_home_private_and_writes_nothing_in_it() {
         "{\"kept\": true}"
     );
     let home = installed.home().display().to_string();
-    assert!(adapter.env().contains(&("CODEX_HOME", home)), "{:?}", adapter.env());
+    assert!(
+        adapter.env().contains(&("CODEX_HOME", home)),
+        "{:?}",
+        adapter.env()
+    );
 }
 
 /// A line the adapter cannot read reaches the launcher's log; Codex's progress and its notes on stderr mean nothing
@@ -503,8 +625,16 @@ fn a_line_the_adapter_does_not_read_reaches_the_launcher_s_log() {
         adapter.heard(Output::Stdout, panicked).map(Got::of),
         Some(Got::Unread(panicked.to_owned()))
     );
-    for quiet in ["", &Printed::TurnStarted.line(), &Printed::ItemCompleted.line()] {
-        assert_eq!(adapter.heard(Output::Stdout, quiet).map(Got::of), None, "{quiet}");
+    for quiet in [
+        "",
+        &Printed::TurnStarted.line(),
+        &Printed::ItemCompleted.line(),
+    ] {
+        assert_eq!(
+            adapter.heard(Output::Stdout, quiet).map(Got::of),
+            None,
+            "{quiet}"
+        );
     }
     assert_eq!(
         adapter

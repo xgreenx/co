@@ -1,21 +1,67 @@
 //! Running a command with a deadline: one given up on is told to end before it is killed, so git removes its lock
 //! files, which would stop every later git.
 
-use std::io::{self, Read};
-use std::os::fd::{AsRawFd, BorrowedFd};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdout, Command as Spawn, Stdio};
-use std::sync::{OnceLock, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    io::{
+        self,
+        Read,
+    },
+    os::{
+        fd::{
+            AsRawFd,
+            BorrowedFd,
+        },
+        unix::process::{
+            CommandExt,
+            ExitStatusExt,
+        },
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        ChildStderr,
+        ChildStdout,
+        Command as Spawn,
+        Stdio,
+    },
+    sync::{
+        OnceLock,
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use command_fds::{CommandFdExt, FdMapping};
-use rustix::io::Errno;
-use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid};
+use command_fds::{
+    CommandFdExt,
+    FdMapping,
+};
+use rustix::{
+    io::Errno,
+    process::{
+        Pid as RawPid,
+        Signal,
+        WaitId,
+        WaitIdOptions,
+        kill_process,
+        kill_process_group,
+        waitid,
+    },
+};
 
-use super::Env;
-use super::said::{Said, Say};
+use super::{
+    Env,
+    said::{
+        Said,
+        Say,
+    },
+};
 use crate::refusal::Refuses;
 
 /// How long a command given up on has to end once told.
@@ -50,7 +96,10 @@ impl Eq for Held<'_> {}
 
 impl<'lock> Command<'lock> {
     /// `argv`, given up on past `deadline`.
-    pub fn new(argv: impl IntoIterator<Item = String>, deadline: Duration) -> Command<'lock> {
+    pub fn new(
+        argv: impl IntoIterator<Item = String>,
+        deadline: Duration,
+    ) -> Command<'lock> {
         Command {
             argv: argv.into_iter().collect(),
             cwd: None,
@@ -63,7 +112,10 @@ impl<'lock> Command<'lock> {
     }
 
     /// git with `args`, given up on past `deadline`.
-    pub fn git(args: impl IntoIterator<Item = impl AsRef<str>>, deadline: Duration) -> Command<'lock> {
+    pub fn git(
+        args: impl IntoIterator<Item = impl AsRef<str>>,
+        deadline: Duration,
+    ) -> Command<'lock> {
         let args = args.into_iter().map(|arg| arg.as_ref().to_owned());
         Command::new(["git".to_owned()].into_iter().chain(args), deadline)
     }
@@ -88,7 +140,10 @@ impl<'lock> Command<'lock> {
 
     /// Run in a talk: `next` tells what is said on its standard input by all it answered on its standard output so far,
     /// first by nothing. It takes the place of an input.
-    pub fn talk(mut self, next: impl Fn(&[u8]) -> Say + Send + Sync + 'static) -> Command<'lock> {
+    pub fn talk(
+        mut self,
+        next: impl Fn(&[u8]) -> Say + Send + Sync + 'static,
+    ) -> Command<'lock> {
         self.said = Some(Said::talk(next));
         self
     }
@@ -246,10 +301,13 @@ impl CommandRunner for System {
             source,
         })?;
         let until = Instant::now() + command.deadline;
-        let said = Background::start(command.said.clone().map(|said| said.to(&mut child)));
+        let said =
+            Background::start(command.said.clone().map(|said| said.to(&mut child)));
         let longest = command.guest.unwrap_or(u64::MAX);
-        let stdout = Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
-        let stderr = Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
+        let stdout =
+            Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
+        let stderr =
+            Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
         let exited = Exited::watch(&child);
         let ended = match exited.exit_within(command.deadline) {
             Some(ended) => ended,
@@ -304,16 +362,22 @@ impl System {
     }
 
     fn spawn(&self, command: &Command) -> io::Result<Child> {
-        let (program, args) = command
-            .argv
-            .split_first()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "an empty argv"))?;
+        let (program, args) = command.argv.split_first().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "an empty argv")
+        })?;
         // The standard library forks for a bare name beside an environment: 32 ms with 300 MB held, 6 by a path.
         let cwd = command.cwd.as_deref().unwrap_or(Path::new(""));
         let bare = command.env.as_ref().filter(|_| !program.contains('/'));
-        let path = bare.and_then(|env| env.on_path(program, cwd).next().filter(|path| path.is_absolute()));
+        let path = bare.and_then(|env| {
+            env.on_path(program, cwd)
+                .next()
+                .filter(|path| path.is_absolute())
+        });
         let mut child = Spawn::new(path.as_deref().unwrap_or(Path::new(program)));
-        child.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        child
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         child.arg0(program);
         child.stdin(if command.said.is_some() {
             Stdio::piped()
@@ -372,7 +436,10 @@ impl Exited {
     /// Waits until `pid` exits, leaving it for `Child::wait` to reap.
     fn unreaped(pid: RawPid) -> io::Result<()> {
         loop {
-            match waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT) {
+            match waitid(
+                WaitId::Pid(pid),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+            ) {
                 Ok(_) => return Ok(()),
                 Err(Errno::INTR) => continue,
                 Err(e) => return Err(e.into()),

@@ -1,16 +1,35 @@
 //! `co plan <task> spec.md`: the features of a task, and the names its rows give them.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::Body;
-use co_review::new_features::NewFeatures;
-use co_review::plan::{HandFile, Rewrite};
-use co_review::split::{SplitAnswer, UNREAD};
-use co_store::steps::RowSteps;
-use co_store::task::{Step, Tasks as _};
+use co_review::{
+    new_features::NewFeatures,
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+    split::{
+        SplitAnswer,
+        UNREAD,
+    },
+};
+use co_store::{
+    steps::RowSteps,
+    task::{
+        Step,
+        Tasks as _,
+    },
+};
 
-use crate::fixture::{Desk, Outcome, Refused as _};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused as _,
+};
 
 const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. | |\n\
                     | Files | Pictures open in it. | |\n";
@@ -37,7 +56,8 @@ fn said(desk: &Desk) -> Outcome<Vec<BTreeSet<String>>> {
 #[test]
 fn a_sentence_that_asks_for_something_else_is_on_record() -> Outcome {
     let desk = Desk::open()?;
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     assert!(said(&desk)?.is_empty());
     let anew = SPEC
         .replace("a chat", "its own chat")
@@ -52,7 +72,9 @@ fn a_sentence_that_asks_for_something_else_is_on_record() -> Outcome {
 
     assert_eq!(said(&desk)?, [BTreeSet::from(["Talk".to_owned()])]);
     assert_eq!(
-        desk.co("team-lead").plan(&rewrite_again(&rewrite, &anew)).refused(),
+        desk.co("team-lead")
+            .plan(&rewrite_again(&rewrite, &anew))
+            .refused(),
         "`--same Files`: this text does not change that feature's sentence."
     );
     Ok(())
@@ -70,13 +92,16 @@ fn rewrite_again<'a>(rewrite: &Rewrite<'a>, held: &'a str) -> Rewrite<'a> {
 #[test]
 fn a_row_names_a_feature_that_stands_and_keeps_its_line() -> Outcome {
     let desk = Desk::open()?;
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
-    let unknown = desk
-        .co("team-lead")
-        .plan(&desk.rewrite(HandFile::Plan, &plan("Talks"), None));
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    let unknown =
+        desk.co("team-lead")
+            .plan(&desk.rewrite(HandFile::Plan, &plan("Talks"), None));
     let unknown = unknown.refused();
     assert!(
-        unknown.starts_with("a row serves a feature that no spec.md has: Cart names `Talks`."),
+        unknown.starts_with(
+            "a row serves a feature that no spec.md has: Cart names `Talks`."
+        ),
         "{unknown}"
     );
     desk.co("team-lead")
@@ -88,11 +113,15 @@ fn a_row_names_a_feature_that_stands_and_keeps_its_line() -> Outcome {
         .plan(&desk.rewrite(HandFile::Spec, &less, None))
         .refused();
 
-    assert!(gone.contains(&format!("`Talk` by {} Cart", desk.task)), "{gone}");
+    assert!(
+        gone.contains(&format!("`Talk` by {} Cart", desk.task)),
+        "{gone}"
+    );
     assert_eq!(desk.file("spec.md"), SPEC);
     desk.co("team-lead")
         .plan(&desk.rewrite(HandFile::Plan, &plan("–"), None))?;
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, &less, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, &less, None))?;
     Ok(())
 }
 
@@ -101,7 +130,10 @@ fn a_row_names_a_feature_that_stands_and_keeps_its_line() -> Outcome {
 fn a_feature_file_that_cannot_be_read_is_refused() -> Outcome {
     let desk = Desk::open()?;
     for (text, why) in [
-        (SPEC.replace("| Files |", "| Talk |"), "two features are named `Talk`."),
+        (
+            SPEC.replace("| Files |", "| Talk |"),
+            "two features are named `Talk`.",
+        ),
         (
             SPEC.replace("| Files |", "| My files |"),
             "the name `My files` is not one word of letters, digits and `-`.",
@@ -151,12 +183,17 @@ row = "Find"
 fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
     let desk = Desk::open()?;
     let held = plan("Files");
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Plan, &held, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &held, None))?;
     let new: NewFeatures = new_features(&desk.task).parse()?;
 
-    desk.co("team-lead")
-        .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)?;
+    desk.co("team-lead").plan_features(
+        &desk.task.parse()?,
+        &new,
+        SplitAnswer::Missing,
+    )?;
 
     let spec = SPEC
         .replace("A task has a chat.", "Each task has its own chat.")
@@ -164,8 +201,7 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
             "| Files | Pictures open in it. | |\n",
             "| Files | Pictures open in it. | |\n| Search | A chat is searched by its words. |  |\n",
         );
-    let mail =
-        "\n## Mail\n\n| name | feature | state |\n|---|---|---|\n| Notice | He gets a mail for each answer. |  |\n";
+    let mail = "\n## Mail\n\n| name | feature | state |\n|---|---|---|\n| Notice | He gets a mail for each answer. |  |\n";
     assert_eq!(desk.file("spec.md"), format!("{spec}{mail}"));
     let rows = held.replace("| Files | open |", "| Files, Notice | open |");
     let table = "\n## Rows\n\n| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
@@ -173,7 +209,10 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
     assert_eq!(desk.file("plan.md"), format!("{rows}{table}"));
     assert_eq!(said(&desk)?, [BTreeSet::from(["Talk".to_owned()])]);
     let steps = RowSteps::of(desk.store().reading().as_ref(), &desk.task)?;
-    assert_eq!(steps.of_row("Find").map(ToString::to_string).as_deref(), Some("0 of 3"));
+    assert_eq!(
+        steps.of_row("Find").map(ToString::to_string).as_deref(),
+        Some("0 of 3")
+    );
     Ok(())
 }
 
@@ -181,7 +220,8 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
 #[test]
 fn a_feature_without_its_work_writes_nothing() -> Outcome {
     let desk = Desk::open()?;
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     desk.co("team-lead")
         .plan(&desk.rewrite(HandFile::Plan, &plan("Files"), None))?;
     let file = new_features(&desk.task);
@@ -190,25 +230,49 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
     let points = "points = 3,";
     for (was, now, why) in [
         (own.as_str(), "", "missing field `task`"),
-        ("name = \"Notice\"", "name = \"Talk\"", "names the feature `Talk` twice"),
+        (
+            "name = \"Notice\"",
+            "name = \"Talk\"",
+            "names the feature `Talk` twice",
+        ),
         (
             "word = \"Find\"",
             "word = \"Find it\"",
             "a row is called by one word, not `Find it`",
         ),
-        ("area = \"Mail\"", "area = \"Mail\\n# Else\"", "a heading of one line"),
+        (
+            "area = \"Mail\"",
+            "area = \"Mail\\n# Else\"",
+            "a heading of one line",
+        ),
         ("row = \"Cart\"\n", "", "missing field `row`"),
         (
             points,
             "points = 4,",
             "`row` is the word of an open row, or a new row's",
         ),
-        (own.as_str(), "task = \"T-0999\"\n", "the file names another task than"),
+        (
+            own.as_str(),
+            "task = \"T-0999\"\n",
+            "the file names another task than",
+        ),
         (own.as_str(), new_task, "the file names another task than"),
-        ("row = \"Cart\"", "row = \"Card\"", "the plan has no open row `Card`"),
-        ("word = \"Find\"", "word = \"Cart\"", "the plan has an open row `Cart`"),
+        (
+            "row = \"Cart\"",
+            "row = \"Card\"",
+            "the plan has no open row `Card`",
+        ),
+        (
+            "word = \"Find\"",
+            "word = \"Cart\"",
+            "the plan has an open row `Cart`",
+        ),
         ("\"find them\", ", "", "2 steps for "),
-        ("area = \"Mail\"\n", "", "`Notice` is a new feature: name its `area`"),
+        (
+            "area = \"Mail\"\n",
+            "",
+            "`Notice` is a new feature: name its `area`",
+        ),
         (
             "area = \"Chat\"\nname = \"Search\"",
             "area = \"Mail\"\nname = \"Files\"",
@@ -229,7 +293,8 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         assert_eq!(desk.file("plan.md"), plan("Files"));
     }
     let new: NewFeatures = file.parse()?;
-    desk.co("manager").step(&desk.task, Step::Done, "stopped: a trial")?;
+    desk.co("manager")
+        .step(&desk.task, Step::Done, "stopped: a trial")?;
     let refused = desk
         .co("team-lead")
         .plan_features(&desk.task.parse()?, &new, SplitAnswer::Missing)
@@ -248,21 +313,25 @@ fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Ou
     let desk = Desk::open()?.asking_split();
     let id = desk.task.parse()?;
     let held = plan("Files");
-    let answer = SplitAnswer::Given("first = \"Cart\"\nbeside = \"nothing\"\ntests = \"dev-1\"");
+    let answer =
+        SplitAnswer::Given("first = \"Cart\"\nbeside = \"nothing\"\ntests = \"dev-1\"");
     let plans = |held: &str, text: &str, split: SplitAnswer<'_>| {
         desk.co("team-lead").plan(&Rewrite {
             split,
             ..desk.rewrite(HandFile::Plan, text, Some(held))
         })
     };
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     desk.co("team-lead").plan(&Rewrite {
         split: answer,
         ..desk.rewrite(HandFile::Plan, &held, None)
     })?;
     let new: NewFeatures = new_features(&desk.task).parse()?;
 
-    let written = desk.co("team-lead").plan_features(&id, &new, SplitAnswer::Owed)?;
+    let written = desk
+        .co("team-lead")
+        .plan_features(&id, &new, SplitAnswer::Owed)?;
 
     let opened = written.last().ok_or("the plan")?;
     assert_eq!(opened.owes, ["Find"]);
@@ -273,7 +342,10 @@ fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Ou
         (answer, "the answer on the split repeats the last one"),
     ] {
         let refused = plans(held, &words, split).refused();
-        assert!(refused.starts_with(why) && refused.contains("anew: Find."), "{refused}");
+        assert!(
+            refused.starts_with(why) && refused.contains("anew: Find."),
+            "{refused}"
+        );
     }
     let line = held
         .lines()
@@ -286,17 +358,19 @@ fn rows_that_a_decision_opened_are_answered_for_at_the_plan_s_next_write() -> Ou
 
 /// Break: give the reason why the counts do not read in place of the question, and a planner cannot tell what to answer.
 #[test]
-fn the_question_on_a_split_stands_where_nobody_tells_the_questions_that_rows_wait_for() -> Outcome {
+fn the_question_on_a_split_stands_where_nobody_tells_the_questions_that_rows_wait_for()
+-> Outcome {
     let desk = Desk::open()?.asking_split();
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     let waits = plan("Files").replace("| any |", "| Q-0001 |");
     fs::write(desk.path("plan.md"), &waits)?;
     desk.questions.0.replace(None);
     let more = waits.replace("| 1 |", "| 2 |");
 
-    let refused = desk
-        .co("team-lead")
-        .plan(&desk.rewrite(HandFile::Plan, &more, Some(&waits)));
+    let refused =
+        desk.co("team-lead")
+            .plan(&desk.rewrite(HandFile::Plan, &more, Some(&waits)));
 
     let refused = refused.refused();
     assert!(

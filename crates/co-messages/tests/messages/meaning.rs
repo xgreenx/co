@@ -1,10 +1,20 @@
 //! What `buttons.toml` says an act does.
 
-use std::collections::BTreeMap;
-use std::fs;
+use std::{
+    collections::BTreeMap,
+    fs,
+};
 
-use co_core::{Build, ConfigError, Repo};
-use co_messages::button::{Buttons, Doing, Meaning};
+use co_core::{
+    Build,
+    ConfigError,
+    Repo,
+};
+use co_messages::button::{
+    Buttons,
+    Doing,
+    Meaning,
+};
 
 fn sample() -> Buttons {
     Buttons::of(&Build::compiled()).expect("the sample reads")
@@ -48,15 +58,22 @@ fn a_merge_says_what_each_of_its_paths_does() {
     let testnet = "Testnet runs this a few minutes later.";
     let mainnet = "Mainnet runs this a few minutes later.";
     assert_eq!(
-        merge(&["testnet/shop.yaml"]).map(|meaning| meaning.says).as_deref(),
+        merge(&["testnet/shop.yaml"])
+            .map(|meaning| meaning.says)
+            .as_deref(),
         Some(testnet)
     );
     assert_eq!(
-        merge(&["mainnet/shop.yaml"]).map(|meaning| meaning.says).as_deref(),
+        merge(&["mainnet/shop.yaml"])
+            .map(|meaning| meaning.says)
+            .as_deref(),
         Some(mainnet)
     );
     let both = merge(&["testnet/shop.yaml", "mainnet/shop.yaml"]);
-    assert_eq!(both.map(|meaning| meaning.says), Some(format!("{testnet} {mainnet}")));
+    assert_eq!(
+        both.map(|meaning| meaning.says),
+        Some(format!("{testnet} {mainnet}"))
+    );
 }
 
 /// Breaks: take the word of the first entry alone, and a merge that reaches mainnet through its second path asks for nothing;
@@ -94,7 +111,10 @@ fn a_start_is_known_with_the_very_inputs_and_branch_of_its_entry() {
         Some(known)
     );
     assert_eq!(start("main", &[image]), None);
-    assert_eq!(start("main", &[("network", "testnet"), image, ("force", "yes")]), None);
+    assert_eq!(
+        start("main", &[("network", "testnet"), image, ("force", "yes")]),
+        None
+    );
     assert_eq!(start("fix", &[("network", "testnet"), image]), None);
 }
 
@@ -129,8 +149,15 @@ fn without_the_file_nothing_is_known_and_an_entry_says_something() {
     assert_eq!(Buttons::of(&build).expect("no entry").meaning(rerun), None);
     assert!(sample().meaning(rerun).is_some());
     let entry = "[[act]]\ndoes = \"rerun\"\nrepository = \"acme/site\"\nworkflow = \"tests.yml\"\nbranch = \"main\"\n";
-    fs::write(folder.path().join("buttons.toml"), format!("{entry}says = \" \"\n")).expect("the file");
-    assert!(matches!(Buttons::of(&build), Err(ConfigError::Empty { .. })));
+    fs::write(
+        folder.path().join("buttons.toml"),
+        format!("{entry}says = \" \"\n"),
+    )
+    .expect("the file");
+    assert!(matches!(
+        Buttons::of(&build),
+        Err(ConfigError::Empty { .. })
+    ));
     fs::write(
         folder.path().join("buttons.toml"),
         format!("{entry}says = \"It runs.\"\ninputs = {{}}\n"),

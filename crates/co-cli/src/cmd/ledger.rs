@@ -6,50 +6,128 @@ pub mod gripes;
 mod known;
 mod remind;
 
-use self::decision::{Added, DecisionCommand};
-use self::gripes::{GripeArgs, GripesArgs, GripesCommand};
-use self::known::Known;
-use super::awaited::Listed;
-use super::hook::heard::Transcripts;
-use super::memory::propose::Told;
-use super::msg::ANSWER;
-use super::note::NoteCommand;
-use clap::{Args, Subcommand};
-use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, ask};
-use co_core::{
-    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, ScopedAnswer as _,
-    StoreJson, TaskId,
+use self::{
+    decision::{
+        Added,
+        DecisionCommand,
+    },
+    gripes::{
+        GripeArgs,
+        GripesArgs,
+        GripesCommand,
+    },
+    known::Known,
 };
-use co_ledger::decisions::{Asker, Hits, Ledger, Moment, Recall, Unit};
-use co_ledger::{Day, Guide, Projects};
-use co_messages::answer::Identify;
-use co_messages::awaited::Item;
-use co_messages::envelope::{InboxAsk, InboxRoute, Received};
-use co_messages::messages::room::Room;
-use co_messages::queue::QueueCheck;
+use super::{
+    awaited::Listed,
+    hook::heard::Transcripts,
+    memory::propose::Told,
+    msg::ANSWER,
+    note::NoteCommand,
+};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    At,
+    Build,
+    ClosedTasks,
+    Config,
+    Home,
+    IfThere as _,
+    MANAGER,
+    Refusal,
+    ReminderId,
+    Repo,
+    ScopedAnswer as _,
+    StoreJson,
+    TaskId,
+    daemon::{
+        Caller,
+        Daemon,
+        Handler,
+        Reply,
+        Route,
+        ask,
+    },
+};
+use co_ledger::{
+    Day,
+    Guide,
+    Projects,
+    decisions::{
+        Asker,
+        Hits,
+        Ledger,
+        Moment,
+        Recall,
+        Unit,
+    },
+};
+use co_messages::{
+    answer::Identify,
+    awaited::Item,
+    envelope::{
+        InboxAsk,
+        InboxRoute,
+        Received,
+    },
+    messages::room::Room,
+    queue::QueueCheck,
+};
 use co_reader::Screen;
 use co_review::plan::Planned;
-use co_store::called::called;
-use co_store::order::Subtask;
-use co_store::roster::{Directory, Roster, Session};
-use co_store::store::{ReadStore, Store};
-use co_store::task::{Listing, Task, TaskFile, Tasks};
+use co_store::{
+    called::called,
+    order::Subtask,
+    roster::{
+        Directory,
+        Roster,
+        Session,
+    },
+    store::{
+        ReadStore,
+        Store,
+    },
+    task::{
+        Listing,
+        Task,
+        TaskFile,
+        Tasks,
+    },
+};
 use co_usage::stamp::UtcDay as _;
 use co_watch::waiting::Waiting;
-use jiff::Timestamp;
-use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs;
-use std::ops::Deref;
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::sync::Arc;
-use std::thread;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashSet,
+    },
+    fs,
+    ops::Deref,
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+    thread,
+};
 
-use crate::about::About;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+};
 
 /// `decision`, `recall`, `needs`, `remind`, `note`, `gripe` and `gripes`.
 #[derive(Debug, Subcommand)]
@@ -180,7 +258,9 @@ impl Command for LedgerArgs {
             LedgerArgs::Recall(_)
             | LedgerArgs::Needs(_)
             | LedgerArgs::Gripes(GripesArgs { answer: None, .. })
-            | LedgerArgs::Decision(DecisionCommand::List(_) | DecisionCommand::Show(_)) => QueueCheck::Read,
+            | LedgerArgs::Decision(DecisionCommand::List(_) | DecisionCommand::Show(_)) => {
+                QueueCheck::Read
+            }
             LedgerArgs::Decision(_)
             | LedgerArgs::Remind(_)
             | LedgerArgs::Note(_)
@@ -194,43 +274,62 @@ impl Command for LedgerArgs {
         Some(About::default())
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let writes = || Pen::of(company, company.store(&checked)?);
         let reads = || Office::of(company, company.reader()?);
         // What was written stands: a failure to tell of it never reads as one that wrote nothing.
-        let built = |planned: Option<&(TaskId, Vec<Planned>)>| -> Result<String, Refusal> {
-            let Some((task, planned)) = planned else {
-                return Ok(String::new());
-            };
-            let mut told = Vec::new();
-            let post = company.tell_planned(&mut told, company.store(&checked)?, task, planned);
-            let mut printed = String::from_utf8_lossy(&told).into_owned();
-            if let Err(error) = post {
-                printed.push_str(&format!(
+        let built =
+            |planned: Option<&(TaskId, Vec<Planned>)>| -> Result<String, Refusal> {
+                let Some((task, planned)) = planned else {
+                    return Ok(String::new());
+                };
+                let mut told = Vec::new();
+                let post = company.tell_planned(
+                    &mut told,
+                    company.store(&checked)?,
+                    task,
+                    planned,
+                );
+                let mut printed = String::from_utf8_lossy(&told).into_owned();
+                if let Err(error) = post {
+                    printed.push_str(&format!(
                     "the rows of {task} stand, and their members are not told: {error}\n"
                 ));
-            }
-            Ok(printed)
-        };
+                }
+                Ok(printed)
+            };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&writes()?, company.daemon()?, || company.new_pin())? {
-                    Added::Asked(asked) => {
-                        ctx.out.write_all(asked.to_string().as_bytes()).ok();
-                        return Ok(ExitCode::FAILURE);
-                    }
-                    Added::Recorded(recorded) => recorded,
-                };
+                let recorded =
+                    match add.run(&writes()?, company.daemon()?, || company.new_pin())? {
+                        Added::Asked(asked) => {
+                            ctx.out.write_all(asked.to_string().as_bytes()).ok();
+                            return Ok(ExitCode::FAILURE);
+                        }
+                        Added::Recorded(recorded) => recorded,
+                    };
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
-                for member in recorded.woken.iter().filter(|_| company.copy_folder().is_none()) {
+                for member in recorded
+                    .woken
+                    .iter()
+                    .filter(|_| company.copy_folder().is_none())
+                {
                     printed.push_str(&match recorded.wake(member, company) {
                         Ok(sent) => format!("woken: {sent}\n"),
                         Err(error) => format!("not woken: {member}: {error}\n"),
                     });
                 }
-                if let Some(lead) = recorded.lead.as_ref().filter(|_| company.copy_folder().is_none()) {
+                if let Some(lead) = recorded
+                    .lead
+                    .as_ref()
+                    .filter(|_| company.copy_folder().is_none())
+                {
                     printed.push_str(&match recorded.tell_lead(lead, company) {
                         Ok(sent) => format!("told: {sent}\n"),
                         Err(error) => {
@@ -244,7 +343,9 @@ impl Command for LedgerArgs {
                 let worked = work.run(&writes()?, || company.new_pin())?;
                 format!("{worked}{}", built(worked.planned.as_ref())?)
             }
-            LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => confirm.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
+                confirm.run(&writes()?)?
+            }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
@@ -255,23 +356,32 @@ impl Command for LedgerArgs {
             LedgerArgs::Remind(remind) => {
                 let reminded = remind.run(&writes()?)?;
                 let mut printed = reminded.to_string();
-                if let Some(broken) = reminded.broken.filter(|_| company.copy_folder().is_none()) {
+                if let Some(broken) =
+                    reminded.broken.filter(|_| company.copy_folder().is_none())
+                {
                     printed.push_str(&match broken.tell(company) {
                         Ok(sent) => format!("told: {sent}\n"),
-                        Err(error) => format!("the lead of {} is not told: {error}\n", broken.row),
+                        Err(error) => {
+                            format!("the lead of {} is not told: {error}\n", broken.row)
+                        }
                     });
                 }
                 printed
             }
             LedgerArgs::Gripe(gripe) => gripe.run(&writes()?)?,
-            LedgerArgs::Gripes(GripesArgs { answer: None, all }) => GripesArgs::list(all, &reads()?)?,
+            LedgerArgs::Gripes(GripesArgs { answer: None, all }) => {
+                GripesArgs::list(all, &reads()?)?
+            }
             LedgerArgs::Gripes(GripesArgs {
                 answer: Some(GripesCommand::End(end)),
                 ..
             }) => {
                 let answered = end.run(&writes()?)?;
                 let mut printed = answered.to_string();
-                for member in answered.untold().filter(|_| company.copy_folder().is_none()) {
+                for member in answered
+                    .untold()
+                    .filter(|_| company.copy_folder().is_none())
+                {
                     printed.push_str(&match answered.tell(member, company) {
                         Ok(sent) => format!("told: {sent}\n"),
                         Err(error) => format!("not told: {member}: {error}\n"),
@@ -282,16 +392,19 @@ impl Command for LedgerArgs {
             LedgerArgs::Note(note) => {
                 let pen = writes()?;
                 note.run(&pen, |event| {
-                    let closed = company
-                        .build()
-                        .closed_tasks()
-                        .map_err(|error| Refusal::new(format!("the closed tasks: {error}")))?;
+                    let closed = company.build().closed_tasks().map_err(|error| {
+                        Refusal::new(format!("the closed tasks: {error}"))
+                    })?;
                     let screen = Screen {
                         approvals: &pen.config.approvals,
                         closed: &closed,
                     };
                     Told::of(event, &Transcripts::of(company, pen.store)?, &screen)
-                        .map_err(|error| Refusal::new(format!("the members' transcripts do not read: {error}")))
+                        .map_err(|error| {
+                            Refusal::new(format!(
+                                "the members' transcripts do not read: {error}"
+                            ))
+                        })
                 })?
             }
         };
@@ -380,7 +493,10 @@ impl<'o> Deref for Pen<'o> {
 
 impl<'o> Office<'o> {
     /// The office of `company`'s caller over `store`.
-    fn of(company: &'o crate::Company<'_>, store: &'o ReadStore) -> Result<Office<'o>, Refusal> {
+    fn of(
+        company: &'o crate::Company<'_>,
+        store: &'o ReadStore,
+    ) -> Result<Office<'o>, Refusal> {
         Ok(Office {
             store,
             session: company.session()?,
@@ -401,10 +517,9 @@ impl Office<'_> {
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
     fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, ReadStore>, Refusal> {
         let me = staffed.directory.member(self.session);
-        let mine = staffed
-            .tasks
-            .iter()
-            .filter(|task| task.open() && me.is_some_and(|me| task.members.contains_key(me)));
+        let mine = staffed.tasks.iter().filter(|task| {
+            task.open() && me.is_some_and(|me| task.members.contains_key(me))
+        });
         let moment = Moment::at(self.store, self.today());
         Ok(Asker::of(moment, mine, &Projects::of(self.build)?))
     }
@@ -413,13 +528,18 @@ impl Office<'_> {
     fn shown(&self, what: &str, task: &TaskId) -> Result<(), Refusal> {
         match self.hidden([task.as_str()])?.is_empty() {
             true => Ok(()),
-            false => Err(Refusal::new(format!("{what} stays with the members of {task}"))),
+            false => Err(Refusal::new(format!(
+                "{what} stays with the members of {task}"
+            ))),
         }
     }
 
     /// Those of `tasks` whose texts stay with their members, the caller being none. Only where one of them is such a
     /// task does this read who the members are, which takes every task's log.
-    fn hidden<'t>(&self, tasks: impl IntoIterator<Item = &'t str>) -> Result<BTreeSet<String>, Refusal> {
+    fn hidden<'t>(
+        &self,
+        tasks: impl IntoIterator<Item = &'t str>,
+    ) -> Result<BTreeSet<String>, Refusal> {
         let closed = self.build.closed_tasks()?;
         let mut hidden: BTreeSet<String> = tasks
             .into_iter()
@@ -449,7 +569,11 @@ impl Office<'_> {
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
     /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
-    fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, Refusal> {
+    fn units(
+        &self,
+        staffed: &Staffed,
+        mail: Option<&[Received]>,
+    ) -> Result<Vec<Unit>, Refusal> {
         let folders = self.store.folders()?.into_iter();
         let tasks: Vec<TaskId> = folders
             .filter_map(|folder| folder.parse().ok())
@@ -462,10 +586,11 @@ impl Office<'_> {
             .map(|task| (task.id.as_str(), task.title.as_str()))
             .collect();
         let mut units = match self.decisions_md.is_file() {
-            true => Unit::of_decisions_md(
-                &fs::read_to_string(&self.decisions_md)
-                    .map_err(|e| Refusal::new(format!("{}: {e}", self.decisions_md.display())))?,
-            ),
+            true => {
+                Unit::of_decisions_md(&fs::read_to_string(&self.decisions_md).map_err(
+                    |e| Refusal::new(format!("{}: {e}", self.decisions_md.display())),
+                )?)
+            }
             false => Vec::new(),
         };
         for (names, task) in [&TASK_FILES[..], &[TaskFile::Meetings]]
@@ -484,14 +609,20 @@ impl Office<'_> {
         units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
         if let Some(mail) = mail {
             let logged = Unit::of_messages(&self.store.read_log(MESSAGES)?)?;
-            let held: HashSet<String> = logged.iter().map(|unit| unit.file.clone()).collect();
+            let held: HashSet<String> =
+                logged.iter().map(|unit| unit.file.clone()).collect();
             units.extend(logged);
             units.extend(
                 mail.iter()
                     .flat_map(|received| {
                         let envelope = &received.message.envelope;
-                        let heading = format!("{} to {}", envelope.name, envelope.address);
-                        Unit::of_message(&envelope.id.to_string(), &heading, &received.message.text)
+                        let heading =
+                            format!("{} to {}", envelope.name, envelope.address);
+                        Unit::of_message(
+                            &envelope.id.to_string(),
+                            &heading,
+                            &received.message.text,
+                        )
                     })
                     .filter(|unit| !held.contains(&unit.file)),
             );
@@ -518,10 +649,16 @@ impl Office<'_> {
     }
 
     /// The `limit` best of the records the caller may read, with `mail` its messages among them.
-    fn recalled(&self, recall: &Recall, mail: Option<&[Received]>, limit: usize) -> Result<Hits, Refusal> {
+    fn recalled(
+        &self,
+        recall: &Recall,
+        mail: Option<&[Received]>,
+        limit: usize,
+    ) -> Result<Hits, Refusal> {
         let staffed = Staffed::of(self.store, self.build)?;
         let units = self.units(&staffed, mail)?;
-        let ledger = Ledger::of(self.store)?.shown(|task| staffed.shows(task, self.session));
+        let ledger =
+            Ledger::of(self.store)?.shown(|task| staffed.shows(task, self.session));
         Ok(recall.search(&ledger, &units, &self.asker(&staffed)?, limit))
     }
 }
@@ -530,20 +667,29 @@ impl RecallArgs {
     /// The member's live note nearest to these terms. Then the `limit` best records, four of five with the owner's words
     /// on them, and the nearest places in the company's own texts; with `all`, the caller's mail too, every message to or
     /// from it that `daemon` holds. Then the other notes near them, and whom to ask where none of it answers.
-    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, Refusal> {
+    pub fn run(
+        self,
+        office: &Office<'_>,
+        daemon: &dyn Daemon,
+    ) -> Result<String, Refusal> {
         let known = Known::of(office.store, office.session, office.home)?;
         if self.topics {
             return Ok(known.topics());
         }
         let recall = Recall::new(self.terms.iter().map(String::as_str))?;
-        let every = InboxAsk { all: true, after: None };
+        let every = InboxAsk {
+            all: true,
+            after: None,
+        };
         let mail = self
             .all
             .then(|| ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
         // The notes' model starts as long as all records take: neither waits for the other.
         let (hits, notes) = thread::scope(|scope| {
-            let notes = scope.spawn(|| known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref()));
+            let notes = scope.spawn(|| {
+                known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref())
+            });
             let hits = office.recalled(&recall, mail.as_deref(), self.limit);
             (hits, notes.joined())
         });
@@ -601,7 +747,12 @@ pub struct KeptNeeds {
 impl KeptNeeds {
     /// It for the member with the id `reader`, `waits` being the owner's list, as JSON for the pane or as text. Without a
     /// member no task that stays with its members shows a text.
-    pub fn told(&self, reader: Option<&str>, waits: Option<Vec<Item>>, form: NeedsForm) -> Result<String, Refusal> {
+    pub fn told(
+        &self,
+        reader: Option<&str>,
+        waits: Option<Vec<Item>>,
+        form: NeedsForm,
+    ) -> Result<String, Refusal> {
         let staffed = Staffed::of(&self.store, &self.build)?;
         let session = reader.map(|id| Session {
             id: id.to_owned(),
@@ -620,7 +771,9 @@ impl KeptNeeds {
             board: needs.board(),
         };
         let written = StoreJson { ascii: false }.write(&pane);
-        let written = written.map_err(|error| Refusal::new(format!("the open items are no JSON: {error}")))?;
+        let written = written.map_err(|error| {
+            Refusal::new(format!("the open items are no JSON: {error}"))
+        })?;
         Ok(format!("{written}\n"))
     }
 }
@@ -655,7 +808,11 @@ impl Handler for TellsNeeds {
 impl NeedsArgs {
     /// What waits on the owner now, as JSON for the pane or as text for a chat, as `daemon` keeps it.
     pub fn run(self, daemon: &dyn Daemon) -> Result<String, Refusal> {
-        let form = if self.json { NeedsForm::Json } else { NeedsForm::Text };
+        let form = if self.json {
+            NeedsForm::Json
+        } else {
+            NeedsForm::Text
+        };
         Ok(ask::<NeedsRoute>(daemon, &form, ANSWER)?)
     }
 }

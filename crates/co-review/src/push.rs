@@ -4,16 +4,36 @@
 use std::collections::BTreeMap;
 
 use co_core::{
-    ARCHITECT, Decision, DecisionId, GateName, PushAsked, PushRef, Refusal, RoleKey, SECURITY_AUDITOR, Sha, Subject,
+    ARCHITECT,
+    Decision,
+    DecisionId,
+    GateName,
+    PushAsked,
+    PushRef,
+    Refusal,
+    RoleKey,
+    SECURITY_AUDITOR,
+    Sha,
+    Subject,
     Verdict,
 };
-use co_store::called::called;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
-use sha2::{Digest as _, Sha256};
+use co_store::{
+    called::called,
+    store::ReadStore,
+    task::Tasks as _,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::state::LastVerdict;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    state::LastVerdict,
+};
 
 /// Where a push stands: who asked for it, what the owner's decision for it settles where one is named, and what it
 /// still lacks before it goes.
@@ -46,7 +66,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let subject = Subject::Push(push.clone());
         let staff = self.staff()?;
         if let Some(hold) = staff.full_hold() {
-            return Err(Refusal::new(format!("{subject} is not pushed, all work is {hold}.")).into());
+            return Err(Refusal::new(format!(
+                "{subject} is not pushed, all work is {hold}."
+            ))
+            .into());
         }
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&subject) else {
@@ -57,9 +80,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .into());
         };
         let role = self.member_in(task, &staff, &[])?;
-        let author = task
-            .requester(&subject)
-            .ok_or_else(|| Refusal::new(format!("{subject} has no author's approve in {}.", task.id)))?;
+        let author = task.requester(&subject).ok_or_else(|| {
+            Refusal::new(format!("{subject} has no author's approve in {}.", task.id))
+        })?;
         let pusher = task.member_id(&self.session.id);
         let mut missing = Vec::new();
         let owners: Vec<&str> = self
@@ -69,7 +92,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .map(|gate| gate.owners.iter().map(String::as_str).collect())
             .unwrap_or_default();
         if !owners.contains(&role) {
-            let called_owners: Vec<String> = owners.iter().map(|owner| called(owner).to_string()).collect();
+            let called_owners: Vec<String> = owners
+                .iter()
+                .map(|owner| called(owner).to_string())
+                .collect();
             missing.push(format!(
                 "an owner of [gate.push] pushes it, {}; this session is {}",
                 called_owners.join(" or "),
@@ -77,12 +103,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ));
         }
         if pusher == author {
-            missing.push(format!("another member than {author}, who asked for it, pushes it"));
+            missing.push(format!(
+                "another member than {author}, who asked for it, pushes it"
+            ));
         }
         let mut last: BTreeMap<(&str, &RoleKey), &Verdict> = BTreeMap::new();
         for entry in task.thread(&subject) {
             if let Some(verdict) = entry.verdict() {
-                last.insert((task.member_id(&entry.event.session), &verdict.role), verdict);
+                last.insert(
+                    (task.member_id(&entry.event.session), &verdict.role),
+                    verdict,
+                );
             }
         }
         let at: Vec<(&str, &RoleKey, &Verdict)> = last
@@ -96,7 +127,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .map(|(member, role, _)| format!("{member} as {}", called(role.as_str())))
             .collect();
         if !changes.is_empty() {
-            missing.push(format!("the changes asked at {sha} are mended: {}", changes.join(", ")));
+            missing.push(format!(
+                "the changes asked at {sha} are mended: {}",
+                changes.join(", ")
+            ));
         }
         let approves: Vec<(&str, &RoleKey, &Verdict)> = at
             .iter()
@@ -116,7 +150,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .iter()
             .filter(|group| !group.iter().any(|role| roles.contains(&role.as_str())))
         {
-            let named: Vec<String> = group.iter().map(|role| called(role).to_string()).collect();
+            let named: Vec<String> =
+                group.iter().map(|role| called(role).to_string()).collect();
             missing.push(format!(
                 "the approve of another member at {sha}: {}",
                 named.join(" or ")
@@ -126,10 +161,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // asked for it, nor a present or past owner of a row its branch is for, nor the pusher.
         let rows = self.store.as_ref().plan(&task.id)?.open_rows();
         let (rows, _) = task.author_rows(&rows, push.repo.as_str(), &push.branch);
-        let wrote = |member: &str| member == author || rows.iter().any(|row| task.has_held(row, member));
+        let wrote = |member: &str| {
+            member == author || rows.iter().any(|row| task.has_held(row, member))
+        };
         let marked = |row: &PushAsked| {
             approves.iter().any(|(member, role, verdict)| {
-                role.as_str() == row.role && !wrote(member) && *member != pusher && verdict.checks.contains(&row.check)
+                role.as_str() == row.role
+                    && !wrote(member)
+                    && *member != pusher
+                    && verdict.checks.contains(&row.check)
             })
         };
         let undecided: Vec<String> = files
@@ -166,7 +206,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     let own = |member: &str| wrote(member) || member == pusher;
                     let reviews = LastVerdict::all(task, &subject, own);
                     let lacks = self.uncovered(&reviews, sha, id);
-                    missing.extend(lacks.map(|lacks| format!("{id} does not name the push, so {lacks}")));
+                    missing.extend(
+                        lacks.map(|lacks| {
+                            format!("{id} does not name the push, so {lacks}")
+                        }),
+                    );
                 } else if !yes.names {
                     missing.push(format!(
                         "{id} does not name the push, and no {} and {} are here to say that it covers it: a decision \
@@ -225,7 +269,11 @@ impl Shown {
     /// The first 16 hex digits of the SHA-256 of the two commits and the diff, which the call that pushes names.
     pub fn digest(&self) -> String {
         let mut hash = Sha256::new();
-        for part in [self.base.to_string(), self.head.to_string(), self.diff.clone()] {
+        for part in [
+            self.base.to_string(),
+            self.head.to_string(),
+            self.diff.clone(),
+        ] {
             hash.update(part.as_bytes());
             hash.update([0]);
         }
@@ -275,7 +323,10 @@ impl Shown {
             told += &format!("The owner's decision settles: {settles}\n");
         }
         if !standing.missing.is_empty() {
-            told += &format!("Missing before it is pushed:\n- {}\n", standing.missing.join("\n- "));
+            told += &format!(
+                "Missing before it is pushed:\n- {}\n",
+                standing.missing.join("\n- ")
+            );
         }
         told + &format!("Read it; it is pushed with --seen {}.\n", self.digest())
     }
@@ -308,12 +359,17 @@ impl Shown {
         for line in self.diff.lines() {
             if let Some(names) = line.strip_prefix("diff --git ") {
                 guarded = names.split(' ').any(|name| {
-                    let path = name.strip_prefix("a/").or_else(|| name.strip_prefix("b/"));
+                    let path =
+                        name.strip_prefix("a/").or_else(|| name.strip_prefix("b/"));
                     path.is_some_and(|path| path.starts_with(GUARDED))
                 });
                 continue;
             }
-            if guarded && line.starts_with('+') && !line.starts_with("+++") && line.contains("uses:") {
+            if guarded
+                && line.starts_with('+')
+                && !line.starts_with("+++")
+                && line.contains("uses:")
+            {
                 pins.push(Shown::plainly(line));
             }
         }

@@ -4,21 +4,60 @@ mod stands;
 
 use std::sync::Arc;
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, MemberName, Presence, Refusal, StaffRoute, StaffRow};
-use co_messages::members::KeptStaff;
-use co_messages::traffic::{OpenAsk, Start, TrafficRoute};
-use co_shown::{Line, PageScreen, Screens};
-use co_store::raised::TellsQuestions;
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Clock,
+    MemberName,
+    Presence,
+    Refusal,
+    StaffRoute,
+    StaffRow,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_messages::{
+    members::KeptStaff,
+    traffic::{
+        OpenAsk,
+        Start,
+        TrafficRoute,
+    },
+};
+use co_shown::{
+    Line,
+    PageScreen,
+    Screens,
+};
+use co_store::{
+    raised::TellsQuestions,
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-pub use stands::{Stands, Unable, Wait, WaitsFor};
+pub use stands::{
+    Stands,
+    Unable,
+    Wait,
+    WaitsFor,
+};
 
-use crate::members::stands::Reasons;
-use crate::reader::Reader;
-use crate::runs::{RunsRoute, TestRuns};
+use crate::{
+    members::stands::Reasons,
+    reader::Reader,
+    runs::{
+        RunsRoute,
+        TestRuns,
+    },
+};
 
 /// `page.members`: the standing members, by role then name.
 pub struct MembersRoute;
@@ -97,7 +136,10 @@ where
             .iter()
             .filter_map(|row| Member::of(row, &screen, &*self.limits))
             .collect();
-        let mut rest = members.iter_mut().filter(|member| member.rests()).peekable();
+        let mut rest = members
+            .iter_mut()
+            .filter(|member| member.rests())
+            .peekable();
         if rest.peek().is_some() {
             let reasons = self.reasons()?;
             rest.for_each(|member| member.stands = reasons.of(&member.name));
@@ -136,7 +178,9 @@ where
         for task in open {
             match self.store.plan(task.as_str()) {
                 Ok(plan) => reasons.rows(&plan),
-                Err(error) => tracing::warn!(%task, %error, "page.members: a plan is not read"),
+                Err(error) => {
+                    tracing::warn!(%task, %error, "page.members: a plan is not read")
+                }
             }
         }
         Ok(reasons)
