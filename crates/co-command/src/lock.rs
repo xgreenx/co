@@ -28,7 +28,8 @@ pub struct Lock {
     pub on: bool,
     /// Whose commands it holds.
     pub who: LockedMembers,
-    /// What no locked command reads, lists, writes, links or renames.
+    /// What no locked command reads, lists, writes, links or renames. One at any depth may be written, since packages
+    /// bring files of any name.
     pub places: Vec<LockedPath>,
     /// What a locked command reads and never writes: what decides on the lock, and what runs outside it.
     #[serde(default)]
@@ -714,12 +715,12 @@ impl LockFolder {
 
     /// The text of the profile for `lock`.
     fn profile(&self, lock: &Lock) -> String {
-        let each = |paths: &[LockedPath]| -> String {
-            paths
-                .iter()
-                .map(|path| format!(" {}", path.filter(&self.home)))
-                .collect()
+        let filters = |paths: &mut dyn Iterator<Item = &LockedPath>| -> String {
+            paths.map(|path| format!(" {}", path.filter(&self.home))).collect()
         };
+        let each = |paths: &[LockedPath]| filters(&mut paths.iter());
+        let deep = filters(&mut lock.places.iter().filter(|place| place.is_deep()));
+        let places = filters(&mut lock.places.iter().filter(|place| !place.is_deep()));
         let own = self.folder.display();
         // No folder above a closed or kept place is renamed or removed, so each path stays its path.
         let mut above: BTreeSet<String> = lock
@@ -742,7 +743,12 @@ impl LockFolder {
         };
         [
             "(version 1)\n(allow default)\n".to_owned(),
-            rule("deny file*", &each(&lock.places)),
+            // The last rule that fits holds, so what lies in a place of its own is closed whole. To macOS a rename is a
+            // removal, and a renamed file reads: neither goes.
+            rule("deny file*", &deep),
+            rule("allow file-write* file-read-metadata", &deep),
+            rule("deny file-write-unlink", &deep),
+            rule("deny file*", &places),
             rule("deny file-write*", &format!(" (subpath \"{own}\"){}", each(&lock.kept))),
             rule("deny file-write-unlink", &above),
             format!("(deny file-read-data (literal \"{own}/sign\"))\n"),

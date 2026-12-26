@@ -352,7 +352,8 @@ fn a_star_in_a_place_stands_for_part_of_one_name() -> Outcome {
 }
 
 /// Breaks: hold the names below the start of the `**` alone, and a moved folder opens them; hold one with a `*` everywhere,
-/// and the word beside the home closes; let the folders of such a one move; or hold more than the whole name.
+/// and the word beside the home closes; let the folders of such a one move; hold more than the whole name; let such a file
+/// be removed, and a renamed one reads; or refuse to write it, and no package that brings one unpacks.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
@@ -360,7 +361,12 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
     let far = TempDir::new()?;
     let far = far.path().canonicalize()?;
     let mut lock: Lock = toml::from_str(TABLE)?;
-    for place in ["~/work/**/secret", "~/work/**/.cloud", "~/team/**/*.seal"] {
+    for place in [
+        "~/work/**/secret",
+        "~/work/**/.cloud",
+        "~/team/**/*.seal",
+        "~/keys/**/secret",
+    ] {
         lock.places.push(place.parse()?);
     }
     let (lock, said) = lock.standing(&home.folder)?;
@@ -380,6 +386,11 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
         fs::create_dir_all(file.parent().ok_or("no folder")?)?;
         fs::write(file, "made up")?;
     }
+    let packed = Command::new("tar")
+        .args(["-cf", "pack.tar", "a"])
+        .current_dir(home.folder.join("work"))
+        .status()?;
+    assert!(packed.success());
     let far = far.display();
     for line in [
         "cat work/secret".to_owned(),
@@ -387,7 +398,10 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
         "cd work/a/.cloud/x && cat y".to_owned(),
         "grep -rh made work/a/b".to_owned(),
         "cat team/a/b/k.seal".to_owned(),
-        "mkdir work/n && echo made up > work/n/secret".to_owned(),
+        "cp work/a/b/secret work/told && cat work/told".to_owned(),
+        "cp -c work/a/b/secret work/told && cat work/told".to_owned(),
+        "rm -f work/a/b/secret && ls work/a/b/secret".to_owned(),
+        "echo made up > keys/shut/secret".to_owned(),
         "mv work/a/b/secret work/a/b/told && cat work/a/b/told".to_owned(),
         "ln work/a/b/secret work/told && cat work/told".to_owned(),
         format!("mv work/a/b '{far}/b' && cat '{far}/b/secret'"),
@@ -399,6 +413,8 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
         assert!(!went && !said.contains("made up"), "{line}: {said}");
     }
     for line in [
+        "mkdir work/n && echo made up > work/n/secret && chmod 600 work/n/secret && ls -l work/n/secret",
+        "mkdir -p work/pack/.cloud && echo x > work/pack/.cloud/y && tar -xf work/pack.tar -C work/pack",
         "cat work/a/open",
         "cat work/a/secrets",
         "cat team/a/open",

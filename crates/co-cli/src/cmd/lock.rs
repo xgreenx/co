@@ -49,6 +49,8 @@ impl LockArgs {
 /// What the lock leaves open, as the one who asks may read it.
 pub(crate) struct Gaps {
     found: Vec<Gap>,
+    /// How many closed files and folders the last walk found at any depth.
+    walked: usize,
     /// Whether the places are named, or only counted.
     named: bool,
 }
@@ -73,6 +75,7 @@ impl Gaps {
         })?;
         Ok(Gaps {
             found: found.unwrap_or_default(),
+            walked: walked.len(),
             named,
         })
     }
@@ -139,6 +142,10 @@ impl Command for LockArgs {
         let gaps = LockArgs::gaps(ctx, &folder)?;
         for line in gaps.lines() {
             ctx.out.print(format_args!("{line}\n"))?;
+        }
+        if matches!(self.act, Act::Check) && gaps.walked > 0 {
+            ctx.out
+                .print(format_args!("{} closed at any depth, by the last walk\n", gaps.walked))?;
         }
         Ok(match self.act {
             Act::Check if !gaps.is_empty() => ExitCode::from(NO),
