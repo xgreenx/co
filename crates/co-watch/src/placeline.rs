@@ -527,7 +527,7 @@ impl Hears for PlaceLine {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
             if self.line.lock().whole().state().iter().any(moved) {
                 let now = self.clock.now().into();
-                gone = head.is_gone();
+                gone = event.deletes_branch();
                 self.change(|line| {
                     line.retain_mut(|one| {
                         if moved(one) {
