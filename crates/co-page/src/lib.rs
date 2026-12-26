@@ -35,6 +35,7 @@ pub mod rows;
 pub mod runs;
 pub mod seen;
 pub mod steps;
+pub mod stream;
 pub mod stumble;
 pub mod switches;
 pub mod table;

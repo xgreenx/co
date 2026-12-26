@@ -16,12 +16,13 @@ use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, ses
 use co_github::{Brought, Carry, Ci, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::Part;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
 use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
-use co_watch::stages::StageReads;
+use co_watch::stages::{Learned, StageReads};
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -139,6 +140,7 @@ impl Epic {
         let github = Arc::new(github);
         let room = room(self._kept.path());
         let store = Arc::clone(self.folder.shared().reading());
+        let line = PlaceLine::open(self._kept.path().join(PlaceLine::FILE), Arc::clone(&room)).expect("a line");
         StageReads {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
@@ -149,7 +151,7 @@ impl Epic {
             room,
             program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
-            line: Arc::new(PlaceLine::open(self._kept.path().join(PlaceLine::FILE)).expect("a line")),
+            line: Arc::new(line),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
     }
@@ -258,6 +260,37 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         since: AT.parse().expect("a moment"),
         told: None,
     }
+}
+
+/// Breaks: tell of no change of the line, and its author passes for writing until something else moves; or tell of one that
+/// leaves the same changes waiting.
+#[test]
+fn a_change_of_who_waits_for_a_place_is_told() {
+    let epic = Epic::open();
+    let reads = epic.unread(github());
+    let heard = Finished {
+        told: Some(AT.parse().expect("a moment")),
+        ..finished(None, HEAD)
+    };
+    let mut joined = [finished(None, HEAD), finished(None, HEAD), finished(None, MERGE), heard].into_iter();
+    let told = joined.by_ref().map(|change| {
+        let before = reads.room.moves(Part::Line);
+        reads.line.join(change);
+        reads.room.moves(Part::Line) - before
+    });
+    let told: Vec<u64> = told.collect();
+    assert_eq!(
+        told,
+        [1, 0, 1, 1],
+        "it joins, stands there, has another head, hears of a place"
+    );
+
+    reads.line.join(finished(None, HEAD));
+    let before = reads.room.moves(Part::Line);
+    for _ in 0..2 {
+        reads.line.leave(&pull(URL).repo, "oven");
+    }
+    assert_eq!(reads.room.moves(Part::Line), before + 1, "it leaves once");
 }
 
 /// Breaks: go by the draft alone, whatever was pushed to it since; go on after its author heard of a place; or let the
@@ -517,7 +550,14 @@ fn a_start_asks_github_nothing_for_each_merge() {
         program: Some(Arc::new(Newest)),
         ..epic.unread(github)
     };
+    let moves = || [Part::Served, Part::Looks].map(|part| reads.room.moves(part));
+    let [served, looks] = moves();
     reads.learn().expect("the merges");
+    assert_eq!(
+        moves(),
+        [served + 1, looks],
+        "whoever shows a stage looks again, and no look at GitHub ended"
+    );
     assert_eq!(reads.held.lock().expect("what was told").len(), 40);
     assert!(reads.github.asked.lock().expect("the asks").is_empty());
 }
@@ -587,6 +627,28 @@ fn a_failed_read_waits_whatever_changes() {
     hands.pass(Duration::from_secs(5 * 60));
     reads.learn().expect_err("GitHub still does not tell");
     assert_eq!(reads.github.count(&of), 2);
+}
+
+/// A merge that was told of shows at once, also where the next one's read fails. Break: tell of what was learned at the end
+/// alone.
+#[test]
+fn what_was_learned_before_a_failure_is_told() {
+    let epic = Epic::open();
+    let mut github = github();
+    let [first, second] = [7, 8].map(|n| format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}"));
+    for program in [&first, &second] {
+        epic.links(program);
+        epic.merges(program);
+        merge(&mut github, program, true);
+    }
+    // GitHub tells nothing of this commit.
+    github.settled.get_mut(&second).expect("the merge").commit = Some(commit_id(HEAD));
+    let reads = epic.unread(github);
+    let before = reads.room.moves(Part::Served);
+    reads.learn().expect_err("GitHub does not tell of the second");
+    let held = reads.held.lock().expect("what was told").get(&pull(&first)).copied();
+    assert_eq!(held, Some(Learned::Holds(true)));
+    assert_eq!(reads.room.moves(Part::Served), before + 1);
 }
 
 /// Before the first look at GitHub the answer says so. A request that no look told of leaves its row out, and the answer

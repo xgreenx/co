@@ -8,25 +8,27 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::Way;
-use co_core::daemon::{Daemon, Route as _};
+use co_core::daemon::Daemon;
 use co_messages::files::{Files, LARGEST, MOST, Stored};
 use co_messages::unaccepted::Unaccepted;
 use co_messages::word::LONGEST;
-use co_page::follow::FollowRoute;
+use co_page::stream::StreamRoute;
 use co_shown::{Site, Speech};
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
 use crate::answer::{Answer, Answers as _, Told};
 use crate::door::{Door, STEPS};
+use crate::follow::PAGES;
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
 use crate::speech::{Microphone, PIECE_MAX, Unheard};
 use crate::stumble::Stumbles;
 use crate::web_page::WebPage;
 
-/// The most connections served at once at each door; past them the next waits in the kernel's queue until one ends.
-pub const CONNECTIONS: usize = 16;
+/// The most connections served at once at each door; past them the next waits in the kernel's queue until one ends. Every
+/// wait for a change may hold one, and 8 are left for all else.
+pub const CONNECTIONS: usize = PAGES + StreamRoute::WAITS + 8;
 /// The largest head read: the request line and every header.
 const HEAD_MAX: usize = 8 * 1024;
 /// The largest body read at the door, which answers any browser: a passkey's longest number, what its browser says of it
@@ -340,7 +342,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let gzip = question.packs() && head.takes_gzip()?;
         let answer = question.ask(query, &self.server.daemon, &self.server.shared);
         // A wait for a change is long enough for the browser's sign-in to end meanwhile.
-        if question.name == FollowRoute::NAME
+        if question.waits()
             && let Some(shut) = door.shut()?
         {
             return Ok(shut);
