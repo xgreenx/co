@@ -17,7 +17,7 @@ use co_store::order::Subtask;
 use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
-use co_store::task::{Clock, Task, TaskFile, Tasks as _};
+use co_store::task::{Clock, Task, Tasks as _};
 use co_store::{OwnerCell, Points, Row, Waits};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -189,7 +189,7 @@ impl Duty for Overtime {
         let open: Vec<&Arc<Task>> = all.iter().filter(|task| task.open()).collect();
         let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = self.room.of(&ids)?;
-        let waits = Waits::of(&all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
+        let waits = Waits::of(&all, |id| self.store.plan(id), &questions)?;
         let look = Look {
             roster: self.store.roster()?,
             waits,

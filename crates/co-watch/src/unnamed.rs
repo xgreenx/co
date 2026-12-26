@@ -13,9 +13,9 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_shown::{PageList, PageScreen, Screens, Stored, Unnamed};
-use co_store::Plan;
+
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -88,12 +88,8 @@ impl StoreScreens {
         });
         let mut stored = read.map_err(StoreScreens::unread)??;
         for (id, held) in &mut stored {
-            let text = self
-                .store
-                .text(id.as_str(), TaskFile::Plan)
-                .map_err(StoreScreens::unread)?;
-            let rows = Plan::from(text.as_str()).rows();
-            held.rows = rows.iter().map(|row| row.id().to_owned()).collect();
+            let plan = self.store.plan(id.as_str()).map_err(StoreScreens::unread)?;
+            held.rows = plan.every().iter().map(|row| row.id().to_owned()).collect();
         }
         let decisions = list.entries().iter().filter_map(|entry| match entry {
             Unnamed::Decision { task, id } => Some((task, *id)),

@@ -464,7 +464,7 @@ impl<O: Owner> Duty for StillNeeded<O> {
         let tasks = self.store.tasks()?.tasks;
         let mut plans = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
-            plans.push((task, Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str())));
+            plans.push((task, self.store.plan(&task.id)?));
         }
         let with_owner =
             |task: &String| listed.contains(task) || told.put.contains_key(task) || told.ended.contains_key(task);

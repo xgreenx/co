@@ -6,11 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 use co_core::{
     Body, LearnedOwed, MANAGER, PrSettled, PrState, PullRequestRef, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
 };
-use co_store::Plan;
+
 use co_store::raised::{RaisedId, TaskQuestions};
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, Write, Writer};
-use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
+use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::company::{Company, CompanyError};
 
@@ -281,9 +281,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Step::Execution | Step::Knowledge
                 if !merged.is_empty()
                     && prs.iter().all(|url| seen.settles(url))
-                    && Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str())
-                        .open_rows()
-                        .is_empty() =>
+                    && write.plan(&task.id)?.open_rows().is_empty() =>
             {
                 let next = if step == Step::Execution {
                     Step::Knowledge

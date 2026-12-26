@@ -261,7 +261,7 @@ pub trait Named: TellsQuestions {
         let mut named = false;
         for task in &open {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
-            let rows = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            let rows = store.plan(&task.id)?.rows();
             named = !task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
                 break;

@@ -8,10 +8,10 @@ use co_core::{ConfigError, Refusal};
 use co_ledger::gripes::Minutes;
 use co_ledger::times::Times;
 use co_run::{Entry, Runs, RunsError};
+use co_store::Points;
 use co_store::roster::RosterError;
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Beside, Clock, Task, TaskFile, Tasks as _};
-use co_store::{Plan, Points};
+use co_store::task::{Beside, Clock, Task, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -103,7 +103,7 @@ impl RowTimes {
             None => Vec::new(),
         };
         for (task, ended) in ended {
-            let plan = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            let plan = store.plan(&task.id)?.rows();
             for row in ended {
                 let beside = Beside {
                     turns: entries.iter().filter_map(|entry| entry.turn(task, row.row)).collect(),

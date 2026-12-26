@@ -10,8 +10,9 @@ use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing,
 use super::{CURRENT, ReadStore, Store, StoreError, Write};
 use crate::Template;
 use crate::index::Index;
+use crate::plan::Plan;
 use crate::roster::{FOLDER, Roster, RosterError, Session};
-use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, Tasks};
+use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, TaskFile, Tasks};
 
 /// The folder of the templates a new task's hand-written files start from, in the build folder.
 const TEMPLATES: &str = "templates/task";
@@ -52,6 +53,22 @@ impl Tasks for ReadStore {
     /// short, which [`Tasks::load`] refuses, is left out until its write ends; a log that cannot be read is an error.
     fn tasks(&self) -> Result<Listing, StoreError> {
         Ok(self.index()?.listing())
+    }
+
+    /// The plan as the store keeps it, read again once its file changed.
+    fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
+        let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
+        // Looked at before the read: a write between the two makes the next ask read again.
+        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        if let Some((at, plan)) = self.read_plans.lock().whole().get(task_id)
+            && *at == stamp
+        {
+            return Ok(Arc::clone(plan));
+        }
+        let plan = Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()));
+        let kept = (stamp, Arc::clone(&plan));
+        self.read_plans.lock().whole().insert(task_id.to_owned(), kept);
+        Ok(plan)
     }
 
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
@@ -96,6 +113,10 @@ impl Tasks for Store {
 
     fn tasks(&self) -> Result<Listing, StoreError> {
         self.reading().tasks()
+    }
+
+    fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
+        self.reading().plan(task_id)
     }
 
     fn listed(&self, path: &str) -> Result<bool, StoreError> {

@@ -467,9 +467,9 @@ impl Row {
 /// The rows of the open tasks' plans as one read has them, by which each row's wait is worked out.
 #[derive(Clone, Debug, Default)]
 pub struct Waits {
-    open: BTreeMap<String, Vec<Row>>,
+    open: BTreeMap<String, Arc<Plan>>,
     /// The rows of each closed task that a row of an open one names.
-    closed: BTreeMap<String, Vec<Row>>,
+    closed: BTreeMap<String, Arc<Plan>>,
     /// How each row stood that a task's log has ended, by the task and the row's id: a plan may have dropped its line.
     ended: BTreeMap<String, BTreeMap<String, Stands>>,
     outside: Outside,
@@ -480,27 +480,31 @@ pub struct Waits {
 }
 
 impl Waits {
-    /// Those of `tasks`, a store's, each with the plan that `text` reads for its id, and the questions as
+    /// Those of `tasks`, a store's, each with the plan that `plan` reads for its id, and the questions as
     /// `told` tells them.
     pub fn of(
         tasks: &[Arc<Task>],
-        text: impl Fn(&str) -> Result<String, StoreError>,
+        plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         told: &TaskQuestions,
     ) -> Result<Waits, StoreError> {
-        Waits::with(tasks, text, told, &[])
+        Waits::with(tasks, plan, told, &[])
     }
 
     /// Those of `tasks` as [`Waits::of`] reads them, and how each of `also` stands, which no row names.
     pub fn with(
         tasks: &[Arc<Task>],
-        text: impl Fn(&str) -> Result<String, StoreError>,
+        plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         told: &TaskQuestions,
         also: &[Need],
     ) -> Result<Waits, StoreError> {
-        let read = |task: &Arc<Task>| Ok((task.id.clone(), Plan::from(text(&task.id)?.as_str()).rows()));
+        let read = |task: &Arc<Task>| Ok((task.id.clone(), plan(&task.id)?));
         let open = tasks.iter().filter(|task| task.open()).map(read);
         let open = open.collect::<Result<BTreeMap<_, _>, StoreError>>()?;
-        let needs = open.values().flatten().flat_map(|row| &row.needs).chain(also);
+        let needs = open
+            .values()
+            .flat_map(|plan| plan.every())
+            .flat_map(|row| &row.needs)
+            .chain(also);
         let named: BTreeSet<&str> = needs.filter_map(Need::task).map(TaskId::as_str).collect();
         let over = tasks
             .iter()
@@ -509,7 +513,7 @@ impl Waits {
         let known = tasks.iter().filter(|task| task.open() || closed.contains_key(&task.id));
         let ended = known.map(|task| (task.id.clone(), Waits::ends(task))).collect();
         let every: Vec<&Task> = tasks.iter().map(|task| &**task).collect();
-        let outside = Outside::of(open.values().flatten(), &every).told(told);
+        let outside = Outside::of(open.values().flat_map(|plan| plan.every()), &every).told(told);
         let left = tasks
             .iter()
             .filter(|task| task.open())
@@ -559,12 +563,12 @@ impl Waits {
 
     /// The rows of the open task `task`.
     pub fn rows(&self, task: &str) -> &[Row] {
-        self.open.get(task).map(Vec::as_slice).unwrap_or_default()
+        self.open.get(task).map(|plan| plan.every()).unwrap_or_default()
     }
 
     /// The rows of each open task, by its id.
     pub fn tasks(&self) -> impl Iterator<Item = (&str, &[Row])> {
-        self.open.iter().map(|(task, rows)| (task.as_str(), rows.as_slice()))
+        self.open.iter().map(|(task, plan)| (task.as_str(), plan.every()))
     }
 
     /// Why nobody can start `row` of the open task `task` now; none for a row to start.
@@ -635,7 +639,7 @@ impl Waits {
 
     /// The rows of a task that a row names.
     fn named(&self, task: &TaskId) -> Option<&[Row]> {
-        let rows = self.open.get(task.as_str());
-        rows.or_else(|| self.closed.get(task.as_str())).map(Vec::as_slice)
+        let plan = self.open.get(task.as_str());
+        plan.or_else(|| self.closed.get(task.as_str())).map(|plan| plan.every())
     }
 }

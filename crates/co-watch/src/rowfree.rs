@@ -21,7 +21,7 @@ use co_run::{Entry, Runs, RunsError};
 use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{EndedHold, Hold, Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use co_store::{OwnerCell, Row, Waits};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -330,7 +330,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let still = Still::between(steps, now);
         let roster = self.store.roster()?;
         let staff = self.attendance.rows()?;
-        let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
+        let waits = Waits::of(all, |id| self.store.plan(id), &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
         let takers = rows.filter(|row| row.unfinished()).filter_map(|row| match row.cell() {
             Some(OwnerCell::Took { by, .. }) => Some(by),

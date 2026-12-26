@@ -2,7 +2,12 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::fs;
+use std::sync::Arc;
 
+use co_fixtures::tasks::TaskFolder;
+use co_store::store::ReadStore;
+use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Label, Outside, OwnerCell, Plain, Plan, Row, Untyped};
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -855,4 +860,23 @@ fn a_row_says_in_plain_words_what_it_is_beside_columns_that_nobody_reads() {
     );
     assert_eq!(rows[0].points.map(u8::from), Some(5));
     assert_eq!(rows[1].plain, None);
+}
+
+/// Breaks: keep a plan past a change of its file, and the new row is not seen; or read it at each ask, and the second is
+/// another one.
+#[test]
+fn a_store_reads_a_plan_again_only_once_its_file_changed() {
+    let folder = TaskFolder::open();
+    let store = ReadStore::folder(folder.root());
+    let plan = |rows: &str| format!("| task | owner | state |\n|---|---|---|\n{rows}");
+    let ids = |plan: &Plan| plan.rows().iter().map(|row| row.id().to_owned()).collect::<Vec<_>>();
+    assert!(store.plan("T-0001").expect("no file, no rows").every().is_empty());
+    let file = folder.root().join("T-0001").join(TaskFile::Plan.to_string());
+    fs::create_dir_all(folder.root().join("T-0001")).expect("the task's folder");
+    fs::write(&file, plan("| Till | dev-1 | open |\n")).expect("the plan");
+    let first = store.plan("T-0001").expect("the plan");
+    assert_eq!(ids(&first), ["Till"]);
+    assert!(Arc::ptr_eq(&first, &store.plan("T-0001").expect("the same plan")));
+    fs::write(&file, plan("| Till | dev-1 | open |\n| Menu | dev-2 | open |\n")).expect("the plan");
+    assert_eq!(ids(&store.plan("T-0001").expect("the plan")), ["Till", "Menu"]);
 }

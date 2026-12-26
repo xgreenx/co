@@ -200,6 +200,7 @@ impl Store {
                 identity: OnceLock::new(),
                 plans: Mutex::default(),
                 roster: Mutex::default(),
+                read_plans: Mutex::default(),
             }),
             ..self
         }

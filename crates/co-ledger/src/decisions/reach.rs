@@ -191,7 +191,7 @@ impl Reach {
                 if !tasks.folders()?.contains(task.as_str()) {
                     return Err(Refusal::new(format!("{task} is no task")).into());
                 }
-                let plan = Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str()).rows();
+                let plan = tasks.plan(task.as_str())?.rows();
                 match rows.iter().find(|name| !plan.iter().any(|row| name.names(row))) {
                     Some(name) => Err(Refusal::new(format!("the plan of {task} has no row {name}")).into()),
                     None => Ok(()),

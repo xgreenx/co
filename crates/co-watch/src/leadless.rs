@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use co_core::{FileStamp, MANAGER, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
-use co_store::Plan;
+
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Step, Task, TaskFile, Tasks as _};
@@ -70,7 +70,7 @@ impl Leadless {
             lacks.insert(Lack::Lead);
         }
         if task.step() == Step::Execution {
-            let rows = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            let rows = self.store.plan(&task.id)?.rows();
             if !rows.is_empty() && !rows.iter().any(|row| row.unfinished()) {
                 lacks.insert(Lack::Rows);
             }

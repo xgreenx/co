@@ -14,7 +14,7 @@ mod waits;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::iter;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use co_core::{Beginning as _, Cell as _, pattern};
 use indexmap::IndexMap;
@@ -448,12 +448,14 @@ impl TableLine<'_> {
 }
 
 /// A plan's text, its tables read.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Plan {
     text: String,
     tables: Vec<Table>,
     /// Every other `|` line, which renders as text.
     loose: Vec<String>,
+    /// Its rows, built at the first ask for one.
+    rows: OnceLock<Vec<Row>>,
 }
 
 impl From<&str> for Plan {
@@ -503,11 +505,17 @@ impl From<&str> for Plan {
             text: text.to_owned(),
             tables,
             loose,
+            rows: OnceLock::new(),
         }
     }
 }
 
 impl Plan {
+    /// Its text, as written.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     /// Every line of its tables, in order.
     pub fn lines(&self) -> impl Iterator<Item = TableLine<'_>> {
         self.tables.iter().flat_map(|table| {
@@ -521,6 +529,15 @@ impl Plan {
 
     /// Every row of its tables that have an `owner` column.
     pub fn rows(&self) -> Vec<Row> {
+        self.every().to_vec()
+    }
+
+    /// The same, as the plan keeps them.
+    pub fn every(&self) -> &[Row] {
+        self.rows.get_or_init(|| self.build())
+    }
+
+    fn build(&self) -> Vec<Row> {
         let mut found = Vec::new();
         for table in self.tables.iter().filter(|t| t.header.iter().any(|h| h == "owner")) {
             for (_, line) in &table.body {
@@ -556,7 +573,7 @@ impl Plan {
     /// The rows a take names by the first words of their label: every such row when one or none is, else the open
     /// ones among them, since only an open row can be taken; all of them again when none is open.
     pub fn named(&self, words: &[&str]) -> Vec<Row> {
-        let all: Vec<Row> = self.rows().into_iter().filter(|row| row.called(words)).collect();
+        let all: Vec<Row> = self.picked(|row| row.called(words));
         if all.len() < 2 {
             return all;
         }
@@ -566,17 +583,24 @@ impl Plan {
 
     /// The rows that are open.
     pub fn open_rows(&self) -> Vec<Row> {
-        self.rows().into_iter().filter(Row::open).collect()
+        self.picked(Row::open)
     }
 
     /// The open rows with something left to do ([`Row::unfinished`]).
     pub fn unfinished(&self) -> Vec<Row> {
-        self.rows().into_iter().filter(Row::unfinished).collect()
+        self.picked(Row::unfinished)
     }
 
     /// The unfinished row with the id `id`; none for a closed one and for a name of no row.
     pub fn unfinished_row(&self, id: &str) -> Option<Row> {
-        self.rows().into_iter().find(|row| row.unfinished() && row.id() == id)
+        self.every()
+            .iter()
+            .find(|row| row.unfinished() && row.id() == id)
+            .cloned()
+    }
+
+    fn picked(&self, picks: impl Fn(&Row) -> bool) -> Vec<Row> {
+        self.every().iter().filter(|row| picks(row)).cloned().collect()
     }
 
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.

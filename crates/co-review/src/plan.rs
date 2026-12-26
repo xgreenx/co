@@ -585,7 +585,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .ok_or_else(|| Refusal::new(format!("{member} is no member of {task_id}.")))?;
         let rows = match rows {
             Some(rows) => rows.to_vec(),
-            None => Plan::from(self.store.as_ref().text(task_id.as_str(), TaskFile::Plan)?.as_str())
+            None => self
+                .store
+                .as_ref()
+                .plan(task_id.as_str())?
                 .rows_naming(task.names.get(member).map_or("", String::as_str)),
         };
         let part = match rows.is_empty() {

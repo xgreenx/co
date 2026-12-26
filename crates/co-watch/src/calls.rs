@@ -19,12 +19,12 @@ use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry, Mea
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_store::OwnerCell;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, Standing};
 use co_store::store::ReadStore;
-use co_store::task::{Cast, OwnChecks, Task, TaskFile, Tasks as _, Turn};
-use co_store::{OwnerCell, Plan};
+use co_store::task::{Cast, OwnChecks, Task, Tasks as _, Turn};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -552,8 +552,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         if open.rows.is_empty() {
             return BTreeSet::new();
         }
-        let plan = match self.store.text(&open.task, TaskFile::Plan) {
-            Ok(plan) => Plan::from(plan.as_str()),
+        let plan = match self.store.plan(&open.task) {
+            Ok(plan) => plan,
             Err(error) => {
                 tracing::warn!(task = %open.task, %error, "co_watch::calls: a plan did not read");
                 return BTreeSet::new();

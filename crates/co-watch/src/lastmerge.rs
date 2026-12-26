@@ -19,8 +19,8 @@ use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::steps::RowSteps;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Take, Task, TaskFile, Tasks as _};
+use co_store::store::ReadStore;
+use co_store::task::{Take, Task, Tasks as _};
 use co_store::{Label, Plan, Row};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
@@ -301,7 +301,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
         let mut wanted = BTreeMap::new();
         for merged in merged {
             let id = merged.task.clone();
-            let mut asks = match self.plan(&id) {
+            let mut asks = match self.store.plan(&id) {
                 Ok(plan) => merged.asks(&plan, moment, told.0.get(&id)),
                 Err(error) => {
                     tracing::warn!(task = %id, %error, "co_watch::lastmerge: a plan did not read");
@@ -368,10 +368,6 @@ impl<G: GitHub> LastMerge<G> {
                 false
             }
         }
-    }
-
-    fn plan(&self, task: &str) -> Result<Plan, StoreError> {
-        Ok(Plan::from(self.store.text(task, TaskFile::Plan)?.as_str()))
     }
 
     /// Looks up whether the program holds each of `prs`, merges of co's code whose commits GitHub tells. A merge whose

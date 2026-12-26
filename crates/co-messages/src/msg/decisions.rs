@@ -13,10 +13,10 @@ use co_ledger::Projects;
 use co_ledger::decisions::{
     Heard, Held, KeptLedger, Ledger, Level, Line, Moment, OwnRows, ReadLedger, Since, WORDS_DECIDE, Work,
 };
+use co_store::Row;
 use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, ReadStore};
 use co_store::task::{TaskFile, Tasks};
-use co_store::{Plan, Row};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -181,7 +181,7 @@ impl StoreDecisions {
         if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
             return Ok(Arc::clone(&kept.rows));
         }
-        let plan = Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str());
+        let plan = self.store.plan(task.as_str())?;
         let rows: Arc<[Row]> = plan.rows().into();
         let kept = KeptPlan {
             stamp,
