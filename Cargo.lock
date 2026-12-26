@@ -980,6 +980,7 @@ name = "co-watch"
 version = "0.1.0"
 dependencies = [
  "co-callers",
+ "co-command",
  "co-core",
  "co-docker",
  "co-fixtures",

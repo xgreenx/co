@@ -1,7 +1,8 @@
 //! What the files a request's merge makes must pass before it merges, where the company checks its own repository's
 //! settings.
 
-use co_core::Refusal;
+use co_core::daemon::Route;
+use co_core::{PullRequestRef, Refusal};
 
 use crate::merge::MergeRequest;
 
@@ -16,10 +17,21 @@ pub trait HeadFiles {
 pub enum Files {
     /// Nothing found at the merge, and the line that tells so.
     Clean(String),
-    /// Faults that main has already, which stop no merge, in words.
+    /// What stops no merge, in words: faults that main has already, or members the settings name that the staff lacks.
     Pass(String),
     /// Nothing was checked: the request goes into a repository whose files the check does not know.
     Elsewhere,
     /// Faults that stop it but for the owner's yes, in words.
     Faulty(String),
+}
+
+/// `pr.settings`: what the check finds at the merge of an open request with main, in words; none for a request that
+/// changes no file the check reads.
+pub struct FilesRoute;
+
+impl Route for FilesRoute {
+    const NAME: &'static str = "pr.settings";
+    type Ask = PullRequestRef;
+    type Answer = Option<String>;
+    const WRITES: bool = false;
 }

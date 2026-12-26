@@ -39,6 +39,7 @@ use co_store::store::Store;
 use co_store::task::Tasks as _;
 use co_watch::event::GitHubEvent;
 use co_watch::leftapprovals::LeftApprovalsDuty;
+use co_watch::mergelooks::{LooksAtMerges, MergeLooks};
 use co_watch::offers::{Judges, OfferNews};
 use co_watch::ownmerges::Reviewed;
 use co_watch::prs::Hears;
@@ -50,6 +51,7 @@ use super::Daemon;
 use super::copies::CopyUse;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
+use crate::cmd::self_merge::Tried;
 use crate::cmd::settings::head::HeadCheck;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
@@ -137,6 +139,11 @@ impl LiveLooks {
         }
     }
 
+    /// What it asks.
+    pub fn github(&self) -> &Gh {
+        &self.github
+    }
+
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic()).looking(self.second_look.clone())
@@ -159,6 +166,7 @@ impl Judges for LiveLooks {
             checkout: &self.main,
             home: &self.home,
             env: &env,
+            staff: &*self.store,
         };
         let set = self.settings.now();
         Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
@@ -176,9 +184,52 @@ impl Reviewed for LiveLooks {
 /// in the main checkout nor what the daemon read as it started gives one a merge.
 pub struct LiveLines {
     looks: LiveLooks,
+    /// Where the words of each judgement are kept for whoever asks; none for what judges for these.
+    kept: Option<MergeLooks<LiveLines>>,
+}
+
+impl LooksAtMerges for LiveLines {
+    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
+        self.judging(pr, &LinesAhead::default(), |company, by| {
+            let found = &company.tried(&*self.looks.github, by, pr)?;
+            Ok(Tried { url: pr, found }.to_string())
+        })
+    }
 }
 
 impl LiveLines {
+    /// What `judge` finds of `pr` by the rules of the main branch's newest commit, with what was read `ahead`.
+    fn judging<T>(
+        &self,
+        pr: &PullRequestRef,
+        ahead: &LinesAhead,
+        judge: impl FnOnce(&mut Company<'_>, &Judging<'_, RoomLines<'_>, HeadCheck<'_>>) -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
+        let env = Env::current();
+        let main = MainHead::of(&env, &self.looks.main);
+        let set = self.looks.settings();
+        let Newest { head, config, mains } = ahead.newest(&main, &set)?;
+        let mut company = Company {
+            config,
+            ..self.looks.company(&set)
+        };
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &self.looks.main,
+            home: &self.looks.home,
+            env: &env,
+            staff: &*self.looks.store,
+        };
+        let by = Judging {
+            lines: &RoomLines(&self.looks.room),
+            mains,
+            files: &files,
+            ahead: &ahead.requests,
+            own: self.brings(pr, &main, head)?,
+        };
+        judge(&mut company, &by)
+    }
+
     /// Whether the daemon itself linked `pr` as the request of a version, and brings the versions still, as `newest` of
     /// the main branch says.
     fn brings(&self, pr: &PullRequestRef, main: &MainHead<'_>, newest: &str) -> Result<bool, Refusal> {
@@ -241,33 +292,21 @@ impl LineJudges for LiveLines {
     }
 
     fn standing(&self, pr: &PullRequestRef, ahead: &LinesAhead) -> Result<Standing, Refusal> {
-        let env = Env::current();
-        let main = MainHead::of(&env, &self.looks.main);
-        let set = self.looks.settings();
-        let Newest { head, config, mains } = ahead.newest(&main, &set)?;
-        let brings = self.brings(pr, &main, head)?;
-        if !brings && !config.approvals.merge.by_itself().contains(&pr.repo) {
-            return Ok(Standing::ByHand);
-        }
-        let mut company = Company {
-            config,
-            ..self.looks.company(&set)
-        };
-        let files = HeadCheck {
-            repository: &REPOSITORY,
-            checkout: &self.looks.main,
-            home: &self.looks.home,
-            env: &env,
-        };
-        let by = Judging {
-            lines: &RoomLines(&self.looks.room),
-            mains,
-            files: &files,
-            ahead: &ahead.requests,
-            own: brings,
-        };
-        let found = company.by_itself(&*self.looks.github, &by, pr)?;
-        Ok(found.standing())
+        self.judging(pr, ahead, |company, by| {
+            if !by.own && !company.config.approvals.merge.by_itself().contains(&pr.repo) {
+                return Ok(Standing::ByHand);
+            }
+            let mut found = || {
+                let found = company.by_itself(&*self.looks.github, by, pr)?;
+                let words = Tried { url: pr, found: &found }.to_string();
+                Ok((found, words))
+            };
+            let found = match &self.kept {
+                Some(kept) => kept.keeps(pr, found)?,
+                None => found()?.0,
+            };
+            Ok(found.standing())
+        })
     }
 
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
@@ -400,13 +439,22 @@ impl Daemon {
         }
     }
 
+    /// The last judgement of each request, for whoever asks what keeps it from merging by itself.
+    pub fn merge_looks(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>) -> MergeLooks<LiveLines> {
+        let judge = LiveLines {
+            looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
+            kept: None,
+        };
+        MergeLooks::of(judge, Arc::clone(room), Arc::clone(staff), Arc::new(SystemClock))
+    }
+
     /// What merges complete merge lines by themselves, with what the routes `news` hear.
     pub fn self_merging(
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         sending: Sending,
-        news: OfferNews,
+        (news, kept): (OfferNews, MergeLooks<LiveLines>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
@@ -415,6 +463,7 @@ impl Daemon {
             sending,
             judge: LiveLines {
                 looks: self.looks(room, &github, Arc::clone(staff) as _),
+                kept: Some(kept),
             },
             acting: CompanyDoers::installed(&github, &self.build, &self.settings, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,

@@ -21,6 +21,7 @@ use regex::Regex;
 use super::checkout::{Checkout, Tables as _, Within as _};
 use super::commands::Texts;
 use super::expected::{Expected, FILE};
+use super::staff::StaffRoll;
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
@@ -32,6 +33,8 @@ use crate::cmd::update::web::{WEB, Web};
 /// The company's own table, and the ones beside the settings that a program of co reads.
 const COMPANY: &str = "company.toml";
 const TABLES: [&str; 3] = [COMPANY, "web.toml", FILE];
+/// The folders of a checkout whose files the check reads, beside those that its settings name.
+const FOLDERS: [&str; 3] = ["build", "docs", "personality"];
 /// The most bytes of the documents that a role's text points at, together: each session reads them at its start.
 const DOCUMENTS: usize = 19_000;
 /// The most bytes of one rule.
@@ -57,13 +60,16 @@ pub struct Found {
     root: PathBuf,
     wrong: Vec<String>,
     told: Vec<String>,
+    /// The members its settings name that the staff lacks, each told too.
+    strangers: Vec<String>,
     /// What is wrong in the skills of the home: none of the checkout's, so no fault of it.
     skills: Vec<String>,
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`,
+    /// and the members it names are those of `staff`.
+    pub fn at(root: &Path, home: &Home, env: &Env, staff: &StaffRoll) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -80,6 +86,7 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
+        found.members(&build, expected.as_ref(), staff);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
@@ -96,9 +103,31 @@ impl Found {
         Ok(found)
     }
 
+    /// Whether the check reads one of `paths` of the checkout whose settings are `build`.
+    pub fn reads(build: &Build, paths: &[String]) -> bool {
+        let texts = build.read::<Expected>(FILE).map(|expected| expected.texts);
+        let texts = texts.unwrap_or_default();
+        let places = FOLDERS.into_iter().chain([SETTINGS]).chain(Laid::ALL.map(Laid::path));
+        let places: Vec<&Path> = places.chain(texts.iter().map(String::as_str)).map(Path::new).collect();
+        paths
+            .iter()
+            .any(|path| places.iter().any(|place| Path::new(path).starts_with(place)))
+    }
+
     /// Each thing that is wrong.
     pub fn wrong(&self) -> &[String] {
         &self.wrong
+    }
+
+    /// The members its settings name that the staff lacks, as lines that stop no merge; empty where there are none.
+    pub fn strangers(&self) -> String {
+        match self.strangers.is_empty() {
+            true => String::new(),
+            false => format!(
+                "\nIt names members the staff lacks, which stop no merge: a limit on one of them holds for nobody.{}",
+                self.listed(&self.strangers)
+            ),
+        }
     }
 
     /// What is wrong here that `before` doesn't have, whatever line of a file and whatever checkout each names.
@@ -156,6 +185,26 @@ impl Found {
         });
         self.wrong.extend(nobody);
         Ok(())
+    }
+
+    /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
+    /// who left; a line may name one who left for a case of the past. None of it is wrong.
+    fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
+        let StaffRoll::Known { now, left } = staff else {
+            self.told.push(format!(
+                "the members of build/limits.toml and build/{FILE} are not asked: no company's staff is here"
+            ));
+            return;
+        };
+        let limits = build.limits().map(|limits| limits.limits).unwrap_or_default();
+        let gone = limits
+            .iter()
+            .map(|limit| limit.member.as_str())
+            .filter(|name| !now.contains(*name) && left.contains(*name));
+        self.told
+            .extend(gone.map(|name| format!("build/limits.toml: {name} has left the staff")));
+        self.strangers = staff.strangers(build, expected).unwrap_or_default();
+        self.told.extend(self.strangers.iter().cloned());
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.

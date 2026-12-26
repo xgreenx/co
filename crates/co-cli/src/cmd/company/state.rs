@@ -13,6 +13,7 @@ use co_review::state::{Head, JustPushed, StateRoute};
 use co_watch::calls::CallsRoute;
 
 use crate::cmd::msg::{ANSWER, Print};
+use crate::cmd::settings::kept::KeptChecks;
 use crate::{Checked, Command, Context};
 
 /// Where a PR stands, in one short block: state, head, base, whether it merges now, checks, each reviewer's last
@@ -92,6 +93,9 @@ impl Command for StateArgs {
                     }
                 }
             }
+        }
+        if let Some(found) = KeptChecks::told(place, url) {
+            ctx.out.print(format_args!("{found}\n"))?;
         }
         // Without the daemon nobody is called.
         let seats = place

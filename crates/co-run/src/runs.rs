@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{At, Home, IfThere as _, Refuses, Replace as _, TaskId};
-use co_sys::{NewSession as _, OwnFolder as _};
+use co_sys::{NewSession as _, OwnFolder as _, Used};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -382,6 +382,7 @@ impl Runs {
         let Some(bytes) = fs::read(path).if_there().map_err(RunsError::io(path))? else {
             return Ok(None);
         };
+        Used::file(bytes.len());
         serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|source| RunsError::Json {
@@ -513,15 +514,20 @@ impl Runs {
     /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
     /// a warning.
     pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
-        let mut found = Vec::new();
-        for id in self.ids()?.into_iter().rev() {
-            match Runs::read::<Entry>(&self.file(id, "json")) {
-                Ok(Some(entry)) if entry.added < since => break,
-                Ok(entry) => found.extend(entry),
-                Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::added_since: a run is left out"),
-            }
-        }
-        Ok(found)
+        Ok(self.newest()?.take_while(|entry| entry.added >= since).collect())
+    }
+
+    /// Every run, the newest first, by its file alone, which is read once it is asked for. One that does not read is left
+    /// out with a warning.
+    pub fn newest(&self) -> Result<impl Iterator<Item = Entry> + use<>, RunsError> {
+        let runs = self.clone();
+        let read = move |id| {
+            Runs::read(&runs.file(id, "json"))
+                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::newest: a run is left out"))
+                .ok()
+                .flatten()
+        };
+        Ok(self.ids()?.into_iter().rev().filter_map(read))
     }
 
     /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same

@@ -7,13 +7,15 @@ use std::iter;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::thread;
 use std::time::Duration;
 
 use clap::Subcommand;
 use co_command::ghapp::{AppConfig, Operation};
 use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
-use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
+use co_command::reads::{ANSWER, Answered, ReadRoute, Shown};
+use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim, ShimEnv as _};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::daemon::ask;
 use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
@@ -240,6 +242,19 @@ const CHANGED: Duration = Duration::from_secs(10);
 /// How long the daemon may take to judge a pull request: it may have to ask GitHub first.
 const JUDGED: Duration = Duration::from_secs(30);
 
+/// How long a read waits before it asks again for one of the member's places.
+const PLACE: Duration = Duration::from_millis(500);
+
+/// What becomes of a call before gh starts here.
+enum ByDaemon {
+    /// The daemon's gh ran.
+    Shown(Shown),
+    /// Nothing runs, and why.
+    Not(String),
+    /// gh runs in this process.
+    Own,
+}
+
 /// A call of the real gh.
 struct RealGh<'a> {
     /// gh's arguments.
@@ -255,15 +270,19 @@ struct RealGh<'a> {
 impl RealGh<'_> {
     /// Runs it in place of this process, from this folder, once what is wrong with the
     /// text it writes stands on standard
-    /// error; returns only when it could not, with `gh-app: <why>` there.
+    /// error; returns once the daemon ran it, or when it could not, with `gh-app: <why>` there.
     fn run(&self) -> ExitCode {
-        let why = match env::current_dir() {
-            Err(e) => format!("this process's folder cannot be read: {e}"),
+        let ran = match env::current_dir() {
+            Err(e) => Err(format!("this process's folder cannot be read: {e}")),
             Ok(cwd) => match (self.env.which_real("gh", &cwd), cwd.to_str()) {
-                (None, _) => "no gh on PATH besides its shim".to_owned(),
-                (_, None) => format!("{} is no UTF-8 path", cwd.display()),
+                (None, _) => Err("no gh on PATH besides its shim".to_owned()),
+                (_, None) => Err(format!("{} is no UTF-8 path", cwd.display())),
                 (Some(real), Some(folder)) => self.exec(&real.display().to_string(), folder),
             },
+        };
+        let why = match ran {
+            Ok(code) => return code,
+            Err(why) => why,
         };
         // Standard error may be closed; the exit code still says the call failed.
         writeln!(io::stderr(), "gh-app: {why}").ok();
@@ -271,16 +290,16 @@ impl RealGh<'_> {
     }
 
     /// Runs `real` from the folder `cwd` in place of this process, as [`RealGh::run`] says; returns only why it
-    /// could not.
-    fn exec(&self, real: &str, cwd: &str) -> String {
+    /// could not, or gh's exit code where the daemon ran it.
+    fn exec(&self, real: &str, cwd: &str) -> Result<ExitCode, String> {
         // gh finds its settings and its login under HOME, which a command can set for itself.
         let home = match Home::of_user() {
             Ok(home) => home,
-            Err(e) => return format!("this user's home folder: {e}"),
+            Err(e) => return Err(format!("this user's home folder: {e}")),
         };
         let public = match Public::of(self.build, &home) {
             Ok(public) => public,
-            Err(e) => return format!("the public repositories, in build/company.toml: {e}"),
+            Err(e) => return Err(format!("the public repositories, in build/company.toml: {e}")),
         };
         let mut env = self.env.clone();
         env.0.insert("HOME".into(), home.path().into());
@@ -294,18 +313,18 @@ impl RealGh<'_> {
         };
         let Advice { lines, text, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
             Ok(advice) => advice,
-            Err(e) => return format!("standard input could not be kept for gh: {e}"),
+            Err(e) => return Err(format!("standard input could not be kept for gh: {e}")),
         };
         if self.is_a_members() {
             let (opening, kept) = match shim.opening(&self.args, input, &mut io::stdin()) {
                 Ok(opening) => opening,
-                Err(e) => return e.to_string(),
+                Err(e) => return Err(e.to_string()),
             };
             input = kept;
             if let Some(opening) = opening {
                 let text = text.unwrap_or_default();
                 if let Some(why) = self.stays_draft(&opening).or_else(|| self.goes_into(&opening, &text)) {
-                    return why;
+                    return Err(why);
                 }
             }
         }
@@ -313,8 +332,61 @@ impl RealGh<'_> {
             // Standard error may be closed; gh still runs.
             writeln!(io::stderr(), "gh-app: {line}").ok();
         }
-        shim.exec_gh(&self.args, input, &mut io::stdin(), &self.company.app())
-            .to_string()
+        match self.by_daemon(&shim) {
+            ByDaemon::Shown(shown) => {
+                if let Some(told) = shown.told {
+                    writeln!(io::stderr(), "gh-app: {told}").ok();
+                }
+                // Who reads this output may have closed it, as `head` does; the exit code is gh's all the same.
+                io::stdout().write_all(shown.out.as_bytes()).ok();
+                io::stderr().write_all(shown.err.as_bytes()).ok();
+                Ok(ExitCode::from(shown.code))
+            }
+            ByDaemon::Not(why) => Err(why),
+            ByDaemon::Own => {
+                let app = self.company.app();
+                Err(shim.exec_gh(&self.args, input, &mut io::stdin(), &app).to_string())
+            }
+        }
+    }
+
+    /// What the daemon answers to a read on the owner's login. One that it doesn't run, gh runs in this process; where no
+    /// daemon answers, gh does so as long as the login is open to it: the App sees such a read in part alone.
+    fn by_daemon(&self, shim: &Shim<'_>) -> ByDaemon {
+        // An error here is one that gh's own start tells.
+        let Ok(Some(read)) = shim.owners_read(&self.args) else {
+            return ByDaemon::Own;
+        };
+        let read = match read {
+            Ok(read) => read,
+            // gh reads it here, with the App's token where the owner's login is closed.
+            Err(why) => {
+                if shim.env.login_closed() {
+                    // Standard error may be closed; gh still runs.
+                    writeln!(io::stderr(), "gh-app: {why}, so the App reads").ok();
+                }
+                return ByDaemon::Own;
+            }
+        };
+        loop {
+            let daemon = self.company.socket().map_err(|why| why.to_string());
+            let answered =
+                daemon.and_then(|daemon| ask::<ReadRoute>(daemon, &read, ANSWER).map_err(|why| why.to_string()));
+            match answered {
+                Ok(Answered::Shown(shown)) => return ByDaemon::Shown(shown),
+                Ok(Answered::Spent(why)) => return ByDaemon::Not(why),
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a wait for the daemon's word would hold a connection that others need"
+                )]
+                Ok(Answered::Full) => thread::sleep(PLACE),
+                Err(why) if shim.env.login_closed() => return ByDaemon::Not(why),
+                Err(why) => {
+                    tracing::debug!(%why, "gh-app: gh reads in this process");
+                    return ByDaemon::Own;
+                }
+            }
+        }
     }
 
     /// Whether a member's session makes the call: no person does, and not [`OPENS`].

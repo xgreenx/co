@@ -1,5 +1,7 @@
 //! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
 
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -8,13 +10,19 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
+use co_cli::cmd::settings::check::Found;
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
+use co_cli::cmd::settings::kept::KeptChecks;
+use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
 use co_cli::provenance::Provenance;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
-use co_core::daemon::{Stamp, StoreId};
-use co_core::{Acts, Build, Env, Home, Sha};
+use co_core::daemon::{Daemon, Stamp, StoreId, Unanswered};
+use co_core::{Acts, Build, Env, Home, Refusal, Sha};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::staff::hired;
@@ -22,8 +30,10 @@ use co_fixtures::store::GitStore;
 use co_review::merge::{Files, HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
+use co_store::store::Store;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows as _};
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::ran::{Ran, short_home};
@@ -1483,6 +1493,11 @@ impl Origin {
 
     /// A commit on top of `from` whose `file` begins with `text`, `main` moving to it where `from` is main: its sha.
     fn commit(&self, from: &str, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+        self.written(from, file, |was| format!("{text}{was}"))
+    }
+
+    /// The same, with `write` giving the whole new file from what it was.
+    fn written(&self, from: &str, file: &str, write: impl FnOnce(&str) -> String) -> Result<String, Box<dyn Error>> {
         let origin = self.sample.0.path();
         if from != "main" {
             Origin::git(origin, &["checkout", "--quiet", "--detach", from])?;
@@ -1490,12 +1505,23 @@ impl Origin {
         let path = origin.join(file);
         let was = fs::read_to_string(&path).unwrap_or_default();
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
-        fs::write(&path, format!("{text}{was}"))?;
+        fs::write(&path, write(&was))?;
         Origin::git(origin, &["add", "--", file])?;
         Origin::git(origin, &["commit", "--quiet", "--message", file])?;
         let sha = Origin::git(origin, &["rev-parse", "HEAD"])?;
         Origin::git(origin, &["checkout", "--quiet", "main"])?;
         Ok(sha)
+    }
+
+    /// The checks of the requests into it.
+    fn checks(&self) -> KeptChecks {
+        KeptChecks {
+            repository: "your-login/your-company".to_owned(),
+            checkout: self.folder.path().join("main"),
+            home: Home::at(self.sample.1.path()),
+            staff: Arc::new(StaffRoll::Unread),
+            kept: Mutex::default(),
+        }
     }
 
     /// Has the main checkout follow main: where it stands then.
@@ -1512,6 +1538,7 @@ impl Origin {
             home: Home::at(self.sample.1.path()),
             comes,
             versions: self.folder.path().join("versions"),
+            staff: Arc::new(StaffRoll::Unread),
         };
         let before = Origin::git(&folder, &["rev-parse", "HEAD"])?;
         let followed = checkout.follow()?;
@@ -1525,12 +1552,18 @@ impl Origin {
     /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
     /// tells where the merge passes, else its faults or why it refused.
     fn lets(&self, pr: &str, sha: &str) -> Result<Result<Files, String>, Box<dyn Error>> {
+        self.lets_by(pr, sha, &StaffRoll::Unread)
+    }
+
+    /// The same, with the members of `staff`.
+    fn lets_by(&self, pr: &str, sha: &str, staff: &dyn RollCall) -> Result<Result<Files, String>, Box<dyn Error>> {
         let checkout = self.folder.path().join("main");
         let check = HeadCheck {
             repository: "your-login/your-company",
             checkout: &checkout,
             home: &Home::at(self.sample.1.path()),
             env: &Env::current(),
+            staff,
         };
         let request = MergeRequest {
             pr: pr.parse()?,
@@ -1597,6 +1630,112 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         "{refused}"
     );
     Ok(())
+}
+
+/// The check runs once for a head and main: the company's repository is out of reach at the second ask. Breaks, in
+/// `KeptChecks::at_merge()`: keep nothing; check a request that changes no file the check reads; keep what was found when
+/// main moved; or keep what is said of a version's request, whose trial may still pass.
+#[test]
+fn what_the_check_finds_at_a_merge_is_kept_while_the_commits_stand() -> Outcome {
+    let origin = Origin::open()?;
+    let sample = origin.sample.0.path();
+    let brief = "build/templates/brief/developer.md";
+    let checks = origin.checks();
+    let stale: Sha = origin.commit("main~0", brief, STALE.0)?.parse()?;
+    let asked = |pr: &str, sha: &Sha, path: &str| {
+        checks.at_merge(&pr.parse().expect("a request"), Some((sha, &[path.to_owned()])))
+    };
+    let away = sample.with_extension("away");
+    let unreachable = |ask: &dyn Fn() -> Result<Option<String>, Refusal>| -> Result<_, Box<dyn Error>> {
+        fs::rename(sample, &away)?;
+        let told = ask();
+        fs::rename(&away, sample)?;
+        Ok(told)
+    };
+
+    assert_eq!(asked(COMPANY, &stale, "mods/board.tsx")?, None);
+    assert_eq!(asked("https://github.com/lin/other/pull/2", &stale, brief)?, None);
+    unreachable(&|| asked(COMPANY, &stale, brief))?.expect_err("nothing is kept yet");
+    let found = asked(COMPANY, &stale, brief)?.ok_or("a file that the check reads")?;
+    assert!(found.contains(STALE.1) && found.contains(stale.as_str()), "{found}");
+    assert_eq!(unreachable(&|| asked(COMPANY, &stale, brief))??, Some(found));
+
+    origin.commit("main", brief, STALE.0)?;
+    Origin::git(&checks.checkout, &["fetch", "--quiet", "origin"])?;
+    unreachable(&|| asked(COMPANY, &stale, brief))?.expect_err("main moved");
+
+    let pin = "build/co/Cargo.toml";
+    asked(COMPANY, &stale, pin)?.ok_or("a version's request")?;
+    unreachable(&|| asked(COMPANY, &stale, pin))?.expect_err("its trial may pass");
+    Ok(())
+}
+
+/// The check of one request waits for no other's. Break: hold one lock during each check.
+#[test]
+fn a_check_waits_for_no_other_request_s() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    let checks = origin.checks();
+    let [first, second] = ["one\n", "two\n"].map(|text| origin.commit("main~0", brief, text));
+    let (first, second): (Sha, Sha) = (first?.parse()?, second?.parse()?);
+    let paths = [brief.to_owned()];
+    let folder = origin.folder.path();
+    let (gate, begun, serves) = (folder.join("gate"), folder.join("begun"), folder.join("serves"));
+    assert!(Command::new("mkfifo").arg(&gate).status()?.success());
+    // The first fetch stands until the gate has been opened and closed; each later one goes through.
+    let script = format!(
+        "#!/bin/sh\nmkdir '{}' 2>/dev/null && cat '{}' >&2\nexec git-upload-pack \"$@\"\n",
+        begun.display(),
+        gate.display()
+    );
+    fs::write(&serves, script)?;
+    fs::set_permissions(&serves, fs::Permissions::from_mode(0o755))?;
+    let serves = serves.to_str().ok_or("a path in UTF-8")?;
+    Origin::git(&checks.checkout, &["config", "remote.origin.uploadpack", serves])?;
+
+    thread::scope(|scope| -> Outcome {
+        let held = scope.spawn(|| checks.at_merge(&COMPANY.parse().expect("a request"), Some((&first, &paths))));
+        let gate = fs::File::options().write(true).open(&gate)?;
+        let other = "https://github.com/your-login/your-company/pull/6".parse()?;
+        let told = checks.at_merge(&other, Some((&second, &paths)))?.ok_or("the other's")?;
+        assert!(told.contains(second.as_str()), "{told}");
+        assert!(!held.is_finished());
+        drop(gate);
+        let told = held.join().expect("the first check")?.ok_or("the first's")?;
+        assert!(told.contains(first.as_str()), "{told}");
+        Ok(())
+    })
+}
+
+/// A head whose files are not read yet is told in the company's repository alone. Break: tell nothing.
+#[test]
+fn a_head_whose_files_are_not_read_is_told() -> Outcome {
+    let origin = Origin::open()?;
+    let checks = origin.checks();
+    let told = checks.at_merge(&COMPANY.parse()?, None)?.ok_or("words")?;
+    assert!(told.ends_with("are not read yet"), "{told}");
+    assert_eq!(
+        checks.at_merge(&"https://github.com/lin/other/pull/2".parse()?, None)?,
+        None
+    );
+    Ok(())
+}
+
+/// A daemon whose check of a merge takes longer than its caller waits.
+struct Busy;
+
+impl Daemon for Busy {
+    fn ask_line(&self, _: &str, _: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        Err(Unanswered::Late(deadline))
+    }
+}
+
+/// A check that did not end in time is told, so that nobody takes silence for "nothing found". Break: print nothing.
+#[test]
+fn a_check_that_takes_too_long_is_told() {
+    let told = KeptChecks::told_by(&Busy, &COMPANY.parse().expect("a request"));
+    let words = format!("`co settings check` at the merge of {COMPANY} did not end within 10s: ask again");
+    assert_eq!(told, Some(words));
 }
 
 /// A fault that main has stops no merge and is told, wherever its file is laid; one the merge adds stops it. Breaks:
@@ -1782,5 +1921,122 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
         return Err("another branch".into());
     };
     assert!(why.contains("not on main"), "{why}");
+    Ok(())
+}
+
+/// A member that `limits.toml` or a `[[limits]]` line names and the staff lacks is told, never a fault; one who left is
+/// told in `limits.toml` alone, and without a staff nothing is asked. Breaks: refuse such a name, tell none, or take one who
+/// left for unknown.
+#[test]
+fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let limits = root.join("build/limits.toml");
+    let text = fs::read_to_string(&limits)?;
+    fs::write(
+        &limits,
+        format!("{text}\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n"),
+    )?;
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let found = |now: &[&str], left: &[&str]| {
+        let staff = StaffRoll::Known {
+            now: names(now),
+            left: names(left),
+        };
+        Found::at(root, &home, &env, &staff)
+    };
+    let members = |found: &Found| -> Vec<String> {
+        let faults = found.wrong().iter().filter(|fault| fault.contains("staff"));
+        faults.cloned().collect()
+    };
+
+    let known = found(&["dev-1", "dev-9"], &[])?;
+    assert_eq!(members(&known), Vec::<String>::new());
+    assert!(!known.to_string().contains("of the staff"), "{known}");
+    let unknown = found(&[], &[])?;
+    assert_eq!(
+        members(&unknown),
+        Vec::<String>::new(),
+        "a name the staff lacks refuses nothing"
+    );
+    for told in [
+        "build/limits.toml: dev-9 is no member of the staff",
+        "build/expected.toml: [[limits]] names dev-1, no member of the staff",
+    ] {
+        assert!(unknown.to_string().contains(told), "{unknown}");
+    }
+    let left = found(&[], &["dev-1", "dev-9"])?;
+    assert_eq!(members(&left), Vec::<String>::new());
+    assert!(!left.to_string().contains("no member of the staff"), "{left}");
+    assert!(
+        left.to_string().contains("build/limits.toml: dev-9 has left the staff"),
+        "{left}"
+    );
+    let unread = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    assert_eq!(members(&unread), Vec::<String>::new());
+    assert!(
+        unread.to_string().contains("are not asked: no company's staff is here"),
+        "{unread}"
+    );
+    Ok(())
+}
+
+/// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
+/// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
+#[test]
+fn a_store_without_a_staff_asks_no_member() -> Outcome {
+    let tasks = tempfile::tempdir()?;
+    let store = Store::folder(tasks.path());
+    assert_eq!(StaffRoll::of(&store), StaffRoll::Unread);
+    let staff = tasks.path().join(FOLDER);
+    fs::create_dir(&staff)?;
+    let hire = hired("2026-12-17T09:00:00+00:00", "local_dev-1", "dev-1", "developer");
+    fs::write(staff.join("events.jsonl"), hire + "\n")?;
+    let StaffRoll::Known { now, .. } = StaffRoll::of(&Store::folder(tasks.path())) else {
+        return Err("a staff of one".into());
+    };
+    assert_eq!(now.into_iter().collect::<Vec<_>>(), ["dev-1"]);
+    Ok(())
+}
+
+/// The staff as a test gives it, counting how often it was asked.
+struct Counted(StaffRoll, Cell<usize>);
+
+impl RollCall for Counted {
+    fn roll(&self) -> StaffRoll {
+        self.1.set(self.1.get() + 1);
+        self.0.clone()
+    }
+}
+
+/// A merge that names a member the staff lacks in `limits.toml` passes and tells it; one that changes no file naming
+/// members asks no staff. Breaks: refuse the stranger, tell nothing of it, or read the staff at every merge.
+#[test]
+fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
+    let origin = Origin::open()?;
+    let staff = Counted(
+        StaffRoll::Known {
+            now: ["dev-1".to_owned()].into(),
+            left: BTreeSet::new(),
+        },
+        Cell::new(0),
+    );
+    let limit = "\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n";
+    let stranger = origin.written("main~0", "build/limits.toml", |was| format!("{was}{limit}"))?;
+    let told = origin.lets_by(COMPANY, &stranger, &staff)?;
+    let Ok(Files::Pass(told)) = told else {
+        return Err(format!("told and let through: {told:?}").into());
+    };
+    assert!(
+        told.contains("build/limits.toml: dev-9 is no member of the staff") && told.contains("stop no merge"),
+        "{told}"
+    );
+    assert_eq!(staff.1.get(), 1);
+
+    let other = origin.commit("main~0", "docs/org.md", "A line.\n")?;
+    let clean = origin.lets_by(COMPANY, &other, &staff)?;
+    assert!(matches!(clean, Ok(Files::Clean(_))), "{clean:?}");
+    assert_eq!(staff.1.get(), 1, "no file that names members changed");
     Ok(())
 }

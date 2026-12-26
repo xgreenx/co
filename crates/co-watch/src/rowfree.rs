@@ -8,6 +8,7 @@
 mod clones;
 mod still;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::path::PathBuf;
@@ -133,7 +134,7 @@ struct Look {
     staff: Vec<StaffRow>,
     questions: TaskQuestions,
     waits: Waits,
-    runs: Vec<Entry>,
+    runs: RefCell<LastRuns>,
     /// When nobody worked.
     still: Still,
     /// The owner's hold, while it stands.
@@ -143,6 +144,31 @@ struct Look {
     /// When each member with a taken row could not work, by its name.
     members: BTreeMap<String, Still>,
     now: Timestamp,
+}
+
+/// The queue's runs, read from the newest back only as far as a row asks.
+struct LastRuns {
+    /// Those read, the newest first.
+    read: Vec<Entry>,
+    /// The older ones.
+    older: Box<dyn Iterator<Item = Entry>>,
+}
+
+impl LastRuns {
+    /// The last run that `is` picks among those added at `since` or later.
+    fn find(&mut self, since: At, is: impl Fn(&Entry) -> bool) -> Option<Entry> {
+        let mut nth = 0;
+        loop {
+            if nth == self.read.len() {
+                self.read.extend(self.older.next());
+            }
+            let run = self.read.get(nth).filter(|run| run.added >= since)?;
+            if is(run) {
+                return Some(run.clone());
+            }
+            nth += 1;
+        }
+    }
 }
 
 /// A taken row, and what the store knows of its taker's work on it.
@@ -218,25 +244,24 @@ impl<'l> Taken<'l> {
         self.task.events.iter().rfind(own)
     }
 
-    /// The last run the taker asked for with the task.
-    fn run(&self) -> Option<&'l Entry> {
-        let own = |run: &&Entry| {
+    /// The last run the taker asked for with the task since the take; none where the take is not known.
+    fn run(&self) -> Option<Entry> {
+        let own = |run: &Entry| {
             let of = run.what.task.as_ref().map(ToString::to_string);
             run.what.owner == self.by && of.as_deref() == Some(&self.task.id)
         };
-        self.look.runs.iter().rfind(own)
+        self.look.runs.borrow_mut().find(self.at()?, own)
     }
 
-    /// When the store and the queue last saw the taker at work on the task; none where the take is not known.
-    fn seen(&self) -> Option<Timestamp> {
+    /// When the store last saw the taker at work on the task; none where the take is not known.
+    fn stepped(&self) -> Option<Timestamp> {
         let step = self.step().map(|step| step.at);
-        let run = self.run().map(|run| run.ended.unwrap_or(run.added));
-        [step, run]
-            .into_iter()
-            .flatten()
-            .chain([self.at()?])
-            .max()
-            .map(Timestamp::from)
+        step.into_iter().chain([self.at()?]).max().map(Timestamp::from)
+    }
+
+    /// When the queue last did.
+    fn ran(&self) -> Option<Timestamp> {
+        self.run().map(|run| run.ended.unwrap_or(run.added).into())
     }
 
     /// Whether the taker could work for [`QUIET`] since `last`.
@@ -325,7 +350,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             staff,
             waits,
             questions,
-            runs: self.runs.all()?.into_iter().map(|seen| seen.entry).collect(),
+            runs: RefCell::new(LastRuns {
+                read: Vec::new(),
+                older: Box::new(self.runs.newest()?),
+            }),
             now,
         })
     }
@@ -381,10 +409,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             asked.answered = Some(now);
         }
         let answered = asked.as_ref().and_then(|asked| asked.answered);
-        let Some(seen) = taken
-            .seen()
-            .filter(|seen| taken.quiet(answered.map_or(*seen, |at| at.max(*seen))))
-        else {
+        let quiet = |seen: &Timestamp| taken.quiet(answered.map_or(*seen, |at| at.max(*seen)));
+        // The queue is read for a row alone that the store knows no work on.
+        let stepped = taken.stepped().filter(quiet);
+        let Some(seen) = stepped.map(|seen| seen.max(taken.ran().unwrap_or(seen))).filter(quiet) else {
             return Ok(Found::Worked(asked));
         };
         let worked = clones.worked(repos)?;

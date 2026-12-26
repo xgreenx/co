@@ -3,8 +3,10 @@
 
 mod code;
 mod compiled;
+mod doors;
 mod lists;
 mod newcode;
+mod page;
 
 use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, Source, TraceShelf, WIDE, Way};
 use co_core::{Sha, System};
@@ -493,7 +495,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
     }
     let folder = state.path().join("indexes/a/post");
     let file = |commit: &Sha| {
-        let path = folder.join(format!("{commit}.1.gz"));
+        let path = folder.join(format!("{commit}.2.gz"));
         std::fs::File::options().write(true).open(path).expect("it is kept")
     };
     // With the fourth all of them take more than they may.
@@ -528,7 +530,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
         .map(|file| file.expect("a file").file_name().to_string_lossy().into_owned())
         .collect();
     kept.sort_unstable();
-    let mut last: Vec<String> = commits[4..].iter().map(|commit| format!("{commit}.1.gz")).collect();
+    let mut last: Vec<String> = commits[4..].iter().map(|commit| format!("{commit}.2.gz")).collect();
     last.sort_unstable();
     assert_eq!(kept, last);
 }

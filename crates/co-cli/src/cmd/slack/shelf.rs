@@ -57,7 +57,7 @@ impl Pages for ToldPages {
     }
 }
 
-/// Which version runs on testnet and on mainnet.
+/// Which version runs at each of the two places.
 impl<G: GitHub + Send + Sync> Pages for Versions<G> {
     fn pages(&self) -> Result<Vec<Page>, Refusal> {
         let text = self.document()?.and_then(|document| document.told());

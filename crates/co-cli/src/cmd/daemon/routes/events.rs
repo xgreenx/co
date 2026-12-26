@@ -71,9 +71,12 @@ impl Common<'_> {
         let staff = self.staff.clone();
         let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
         self.follow_requests(checks.clone(), presses.clone())?;
-        let route = self
-            .daemon
-            .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
+        let route = self.daemon.notices(
+            &self.room,
+            staff.clone(),
+            checks.clone(),
+            Arc::new(self.merge_looks.clone()),
+        )?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
             checks.clone(),
@@ -142,6 +145,7 @@ impl Common<'_> {
             self.main.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
+            Arc::new(self.merge_looks.clone()),
             Arc::new(self.calls.clone()),
             self.crowd.pulls.clone(),
             // After the open requests, so that the look it asks for reads them anew.

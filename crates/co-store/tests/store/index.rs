@@ -297,6 +297,24 @@ fn the_store_reads_again_only_the_task_whose_log_changed() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read the log at each ask for one task; miss a write; or read the other tasks' logs for it.
+#[test]
+fn one_task_is_shared_until_its_own_log_changes() -> Outcome {
+    let logs = readers()?;
+    let first = logs.store.shared("T-0001")?;
+    assert_eq!(*first, logs.store.load("T-0001")?);
+    logs.write("T-0003", &[("local_manager", created())])?;
+    assert!(Arc::ptr_eq(&first, &logs.store.shared("T-0001")?));
+    logs.write("T-0001", &[("local_member", noted("execution", "more"))])?;
+    let after = logs.store.shared("T-0001")?;
+    assert_eq!(after.events.len(), first.events.len() + 1);
+    // The index of all tasks goes on from it.
+    let listed = logs.updated()?;
+    assert!(listed.share(&after).is_some_and(|kept| Arc::ptr_eq(&kept, &after)));
+    assert!(logs.store.shared("T-0009").is_err());
+    Ok(())
+}
+
 /// An edit in place before the last line is read, also when the log grew before the next ask. Break: read a log that
 /// grew on from its old end, and the old title stays.
 #[test]

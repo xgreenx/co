@@ -1,13 +1,10 @@
 {
   "held": {
     "started": "2026-05-04T08:00:00+00:00",
-    "change": 5,
+    "change": 2,
     "topics": [
       "table",
-      "staff",
-      "runs",
-      "merges",
-      "mail"
+      "staff"
     ]
   },
   "whole": true,
@@ -23,10 +20,7 @@
           "board": 1,
           "global": 1
         },
-        "unread_in": [],
-        "partly_in": [
-          "T-0006"
-        ]
+        "unread_in": []
       }
     },
     {
@@ -64,40 +58,6 @@
             "word": "W-0009"
           }
         ],
-        "goal": "Customers can order seeds for a day they choose.",
-        "orbit": "now",
-        "placed": "2026-05-01T08:00:00+00:00",
-        "merges_without_owner": true,
-        "filled": {
-          "done": 18,
-          "all": 25
-        },
-        "spec": null,
-        "prs": [
-          {
-            "owner": "acme",
-            "repo": "site",
-            "number": 12,
-            "registered_by": "dev-1",
-            "move": "merge",
-            "since": "2026-05-04T09:40:00+00:00",
-            "rows": []
-          }
-        ],
-        "decisions": [
-          {
-            "id": "P-0002",
-            "day": "2026-05-04",
-            "text": "Seeds are sold by weight."
-          },
-          {
-            "id": "P-0001",
-            "day": "2026-05-02",
-            "text": "The shop opens in one country first."
-          }
-        ],
-        "blockers": [],
-        "last": "2026-05-04T09:40:00+00:00",
         "rows": [
           "T-0001/Calendar",
           "T-0001/Basket",
@@ -115,37 +75,6 @@
         "step": "execution",
         "paused": null,
         "cancelled": [],
-        "goal": "Each stop shows the next three buses.",
-        "orbit": "now",
-        "placed": "2026-05-02T08:00:00+00:00",
-        "merges_without_owner": true,
-        "filled": {
-          "done": 9,
-          "all": 20
-        },
-        "spec": null,
-        "prs": [
-          {
-            "owner": "acme",
-            "repo": "app",
-            "number": 7,
-            "registered_by": "dev-1",
-            "move": "reviewers",
-            "since": "2026-05-04T09:30:00+00:00",
-            "rows": []
-          }
-        ],
-        "decisions": [],
-        "blockers": [
-          {
-            "id": "B1",
-            "by": "dev-2",
-            "what": "Which town comes second?",
-            "to": "owner",
-            "since": "2026-05-04T10:30:00+00:00"
-          }
-        ],
-        "last": "2026-05-04T10:30:00+00:00",
         "rows": [
           "T-0002/Stops",
           "T-0002/Routes",
@@ -169,7 +98,8 @@
         "free_for": null,
         "after": [],
         "stage": "working",
-        "next": "dev-2 opens a request",
+        "next": "is being written",
+        "waits": null,
         "steps": null,
         "moved": "2026-05-04T09:10:00+00:00",
         "requests": [],
@@ -179,12 +109,7 @@
           "gives": "Small gardens buy too."
         },
         "comments": 0,
-        "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "unseen": 0
       }
     },
     {
@@ -201,7 +126,8 @@
         "free_for": null,
         "after": [],
         "stage": "in_review",
-        "next": "approves by architect",
+        "next": "waits for the approval of architect",
+        "waits": null,
         "steps": {
           "done": 3,
           "all": 5
@@ -221,12 +147,7 @@
           "gives": "No more calls about a delivery that never comes."
         },
         "comments": 2,
-        "unseen": 1,
-        "says": null,
-        "taken": "2026-05-04T09:35:00+00:00",
-        "written": null,
-        "on_hold": null,
-        "state": "taken"
+        "unseen": 1
       }
     },
     {
@@ -243,7 +164,8 @@
         "free_for": null,
         "after": [],
         "stage": "working",
-        "next": "dev-1 makes the draft ready",
+        "next": "is a draft that its member finishes",
+        "waits": null,
         "steps": null,
         "moved": "2026-05-04T08:55:00+00:00",
         "requests": [
@@ -256,12 +178,7 @@
         ],
         "plain": null,
         "comments": 0,
-        "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "unseen": 0
       }
     },
     {
@@ -276,18 +193,14 @@
         "free_for": "developer",
         "after": [],
         "stage": "not_started",
-        "next": "free (developer)",
+        "next": "any free developer may begin it",
+        "waits": null,
         "steps": null,
         "moved": null,
         "requests": [],
         "plain": null,
         "comments": 0,
-        "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "unseen": 0
       }
     },
     {
@@ -304,18 +217,21 @@
           "Routes"
         ],
         "stage": "waiting",
-        "next": "Routes is done",
+        "next": "waits for",
+        "waits": [
+          {
+            "kind": "piece",
+            "key": "T-0002/Routes",
+            "name": "Routes",
+            "never": false
+          }
+        ],
         "steps": null,
         "moved": null,
         "requests": [],
         "plain": null,
         "comments": 0,
-        "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "unseen": 0
       }
     },
     {
@@ -333,6 +249,7 @@
         "after": [],
         "stage": null,
         "next": null,
+        "waits": null,
         "steps": null,
         "moved": null,
         "requests": [],
@@ -355,18 +272,14 @@
         "free_for": null,
         "after": [],
         "stage": "stopped",
-        "next": "the owner lifts the stop; it stood at: working",
+        "next": "goes on once the owner lifts the stop; it stood at: working: is being written",
+        "waits": null,
         "steps": null,
         "moved": null,
         "requests": [],
         "plain": null,
         "comments": 0,
-        "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "unseen": 0
       }
     },
     {
@@ -383,7 +296,8 @@
         "free_for": null,
         "after": [],
         "stage": "ready_to_merge",
-        "next": "it is merged",
+        "next": "is approved, is merged next",
+        "waits": null,
         "steps": null,
         "moved": "2026-05-03T16:00:00+00:00",
         "requests": [
@@ -400,12 +314,7 @@
           "gives": null
         },
         "comments": 0,
-        "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "unseen": 0
       }
     },
     {
@@ -460,385 +369,6 @@
           "whom": [],
           "since": "2026-05-04T10:08:00+00:00"
         }
-      }
-    },
-    {
-      "runs": {
-        "hours": 3,
-        "queue": true
-      }
-    },
-    {
-      "tests_read": [
-        {
-          "pr": {
-            "owner": "acme",
-            "repo": "app",
-            "number": 7
-          },
-          "read": "2026-05-04T10:18:00+00:00"
-        },
-        {
-          "pr": {
-            "owner": "acme",
-            "repo": "site",
-            "number": 34
-          },
-          "read": "2026-05-04T10:16:00+00:00"
-        },
-        {
-          "pr": {
-            "owner": "acme",
-            "repo": "site",
-            "number": 36
-          },
-          "read": "2026-05-04T09:52:00+00:00"
-        }
-      ]
-    },
-    {
-      "tested": {
-        "pr": {
-          "owner": "acme",
-          "repo": "app",
-          "number": 7
-        },
-        "title": "Show three buses at each stop",
-        "owner": "dev-1",
-        "task": "T-0002",
-        "through": false,
-        "checks": [
-          {
-            "name": "Lints",
-            "stands": "passed",
-            "since": "2026-05-04T10:14:00+00:00",
-            "ended": "2026-05-04T10:15:00+00:00"
-          },
-          {
-            "name": "Tests on Linux",
-            "stands": "runs",
-            "since": "2026-05-04T10:14:00+00:00",
-            "ended": null
-          },
-          {
-            "name": "The shop's pages",
-            "stands": "waits",
-            "since": "2026-05-04T10:14:00+00:00",
-            "ended": null
-          }
-        ]
-      }
-    },
-    {
-      "tested": {
-        "pr": {
-          "owner": "acme",
-          "repo": "site",
-          "number": 34
-        },
-        "title": "Seeds by weight",
-        "owner": null,
-        "task": null,
-        "through": true,
-        "checks": [
-          {
-            "name": "Lints",
-            "stands": "passed",
-            "since": "2026-05-04T10:01:00+00:00",
-            "ended": "2026-05-04T10:02:00+00:00"
-          },
-          {
-            "name": "Tests on Linux",
-            "stands": "passed",
-            "since": "2026-05-04T10:01:00+00:00",
-            "ended": "2026-05-04T10:06:00+00:00"
-          },
-          {
-            "name": "Tests on a Mac",
-            "stands": "waits",
-            "since": "2026-05-04T10:01:00+00:00",
-            "ended": null
-          }
-        ]
-      }
-    },
-    {
-      "tested": {
-        "pr": {
-          "owner": "acme",
-          "repo": "site",
-          "number": 36
-        },
-        "title": "A calendar without the days nobody delivers",
-        "owner": null,
-        "task": null,
-        "through": false,
-        "checks": [
-          {
-            "name": "Lints",
-            "stands": "passed",
-            "since": "2026-05-04T09:45:00+00:00",
-            "ended": "2026-05-04T09:46:00+00:00"
-          },
-          {
-            "name": "Tests on Linux",
-            "stands": "failed",
-            "since": "2026-05-04T09:45:00+00:00",
-            "ended": "2026-05-04T09:51:00+00:00"
-          },
-          {
-            "name": "The shop's pages",
-            "stands": "passed",
-            "since": "2026-05-04T09:45:00+00:00",
-            "ended": "2026-05-04T09:48:00+00:00"
-          }
-        ]
-      }
-    },
-    {
-      "run": {
-        "id": 40,
-        "owner": "dev-1",
-        "what": {
-          "task": "T-0001",
-          "repo": "site",
-          "holds": false,
-          "command": "npm test",
-          "front": null
-        },
-        "added": "2026-05-04T08:50:00+00:00",
-        "started": "2026-05-04T08:51:00+00:00",
-        "ended": {
-          "at": "2026-05-04T08:58:00+00:00",
-          "how": "passed"
-        }
-      }
-    },
-    {
-      "run": {
-        "id": 41,
-        "owner": "rev-1",
-        "what": {
-          "task": "T-0002",
-          "repo": "site",
-          "holds": false,
-          "command": "npm test",
-          "front": null
-        },
-        "added": "2026-05-04T08:55:00+00:00",
-        "started": null,
-        "ended": {
-          "at": "2026-05-04T08:58:00+00:00",
-          "how": "answered"
-        }
-      }
-    },
-    {
-      "run": {
-        "id": 42,
-        "owner": "dev-1",
-        "what": {
-          "task": "T-0001",
-          "repo": "site",
-          "holds": false,
-          "command": "npm run lint",
-          "front": null
-        },
-        "added": "2026-05-04T09:10:00+00:00",
-        "started": "2026-05-04T09:10:00+00:00",
-        "ended": {
-          "at": "2026-05-04T09:12:00+00:00",
-          "how": "passed"
-        }
-      }
-    },
-    {
-      "run": {
-        "id": 43,
-        "owner": "rev-1",
-        "what": {
-          "task": "T-0002",
-          "repo": "site",
-          "holds": false,
-          "command": "npm run pages",
-          "front": null
-        },
-        "added": "2026-05-04T09:15:00+00:00",
-        "started": null,
-        "ended": {
-          "at": "2026-05-04T09:20:00+00:00",
-          "how": "not_run"
-        }
-      }
-    },
-    {
-      "run": {
-        "id": 44,
-        "owner": "dev-1",
-        "what": {
-          "task": "T-0001",
-          "repo": "site",
-          "holds": false,
-          "command": "npm test basket",
-          "front": null
-        },
-        "added": "2026-05-04T09:30:00+00:00",
-        "started": "2026-05-04T09:31:00+00:00",
-        "ended": {
-          "at": "2026-05-04T09:36:00+00:00",
-          "how": "failed"
-        }
-      }
-    },
-    {
-      "run": {
-        "id": 45,
-        "owner": "rev-1",
-        "what": {
-          "task": "T-0002",
-          "repo": "site",
-          "holds": false,
-          "command": "npm test menu",
-          "front": null
-        },
-        "added": "2026-05-04T09:40:00+00:00",
-        "started": "2026-05-04T09:41:00+00:00",
-        "ended": {
-          "at": "2026-05-04T09:44:00+00:00",
-          "how": "passed"
-        }
-      }
-    },
-    {
-      "run": {
-        "id": 46,
-        "owner": "dev-1",
-        "what": {
-          "task": "T-0001",
-          "repo": "site",
-          "holds": false,
-          "command": "npm test",
-          "front": null
-        },
-        "added": "2026-05-04T10:02:00+00:00",
-        "started": "2026-05-04T10:05:00+00:00",
-        "ended": null
-      }
-    },
-    {
-      "run": {
-        "id": 47,
-        "owner": "rev-1",
-        "what": {
-          "task": "T-0002",
-          "repo": "site",
-          "holds": false,
-          "command": "npm run pages",
-          "front": null
-        },
-        "added": "2026-05-04T10:08:00+00:00",
-        "started": null,
-        "ended": null
-      }
-    },
-    {
-      "run": {
-        "id": 48,
-        "owner": "dev-1",
-        "what": {
-          "task": "T-0001",
-          "repo": "site",
-          "holds": false,
-          "command": "npm test basket",
-          "front": "The shop is down without it."
-        },
-        "added": "2026-05-04T10:12:00+00:00",
-        "started": null,
-        "ended": null
-      }
-    },
-    {
-      "merges": {
-        "switched": {
-          "to": "on",
-          "by": {
-            "member": "lead-1"
-          },
-          "at": "2026-05-04T08:40:00+00:00"
-        },
-        "repos": [
-          "site"
-        ],
-        "hidden": 0,
-        "merged_days": 7,
-        "merged_more": 0,
-        "merged_hidden": 0
-      }
-    },
-    {
-      "hold": {
-        "pr": {
-          "owner": "acme",
-          "repo": "site",
-          "number": 31
-        },
-        "by": "dev-1",
-        "since": "2026-05-04T09:12:00+00:00",
-        "reason": "The menu shows last year's prices."
-      }
-    },
-    {
-      "hold": {
-        "pr": {
-          "owner": "acme",
-          "repo": "site",
-          "number": 34
-        },
-        "by": "rev-1",
-        "since": "2026-05-04T09:41:00+00:00",
-        "reason": "It waits for https://github.com/acme/site/pull/33."
-      }
-    },
-    {
-      "merged": {
-        "pr": {
-          "owner": "acme",
-          "repo": "site",
-          "number": 28
-        },
-        "at": "2026-05-04T08:50:20+00:00",
-        "end": {
-          "merged": "acme-merger"
-        },
-        "commit": "5555555555555555555555555555555555555555",
-        "approved": [
-          "rev-1",
-          "lead-1"
-        ]
-      }
-    },
-    {
-      "merged": {
-        "pr": {
-          "owner": "acme",
-          "repo": "site",
-          "number": 29
-        },
-        "at": "2026-05-04T09:30:20+00:00",
-        "end": {
-          "not_merged": "GitHub asks for one more approval"
-        },
-        "commit": null,
-        "approved": [
-          "rev-1",
-          "lead-1"
-        ]
-      }
-    },
-    {
-      "mail": {
-        "task": "T-0001",
-        "unread": 4
       }
     }
   ],
