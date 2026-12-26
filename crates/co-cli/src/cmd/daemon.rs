@@ -74,7 +74,6 @@ use co_messages::server::{Limits, Server};
 use co_messages::word::Words;
 use co_reader::ReportReader;
 use co_review::company::Company;
-use co_review::holds::Untold;
 use co_review::step::Seen;
 use co_session::conversation::Reads;
 use co_shown::PageFile;
@@ -83,7 +82,6 @@ use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::called;
 use co_store::publish::{Logs, Spawn};
-use co_store::roster::Session;
 use co_store::settings::Settings;
 use co_store::store::{ReadStore, Store, Writers};
 use co_store::task::Task;
@@ -156,14 +154,8 @@ impl TaskSettles for StoreSettles {
     fn settled(&self, task: &Task, states: &[(&PullRequestRef, PrState)]) -> Result<(), Refusal> {
         let set = self.settings.now();
         let company = Company {
-            config: &set.config,
-            build: &set.build,
-            store: self.store.as_ref(),
-            session: Session::watcher(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Untold),
             questions: Box::new(&*self.room),
-            stages: Box::new(Untold),
+            ..Company::watcher(&set.config, &set.build, self.store.as_ref())
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
