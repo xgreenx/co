@@ -54,7 +54,11 @@ pub(crate) struct Held<'h>(pub(crate) &'h HeldPr);
 impl fmt::Display for Held<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Held(hold) = self;
-        let HeldPr { pr, by, .. } = hold;
-        write!(f, "{hold} ({by} or the {} ends it: co pr unhold {pr})", called(MANAGER))
+        let (pr, speaks) = (&hold.pr, hold.speaks());
+        write!(
+            f,
+            "{hold} ({speaks} or the {} ends it: co pr unhold {pr})",
+            called(MANAGER)
+        )
     }
 }

@@ -28,6 +28,8 @@ struct OpenPullRaw {
     created_at: Stamp,
     head_ref_name: String,
     is_cross_repository: bool,
+    additions: u64,
+    deletions: u64,
     /// None where GitHub works out none, as for a branch that is gone.
     files: Option<Nodes<PathRaw>>,
     commits: Nodes<HeadRaw>,
@@ -76,6 +78,7 @@ impl OpenRaw {
                 opened: raw.created_at.0,
                 branch: raw.head_ref_name,
                 fork: raw.is_cross_repository,
+                lines: raw.additions + raw.deletions,
                 files: raw
                     .files
                     .map(|files| files.nodes.into_iter().map(|file| file.path).collect())

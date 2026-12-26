@@ -110,26 +110,36 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
+    /// One index that does not come keeps none of the others back.
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, CallersIndexError> {
         self.shelf.keep_branches(&self.reviewed.heads(&self.repo))?;
+        let mut kept = self.keep_main();
         let missing = self.missing()?;
         if !missing.is_empty() {
             for run in self.passed("pull_request", None)? {
                 if missing.contains(&run.head) && !self.shelf.holds(&run.head)? {
-                    self.shelf.keep_branch(&self.index(&run)?)?;
+                    kept = kept.and(self.keep_branch(&run));
                 }
             }
         }
+        kept.map(|()| Vec::new())
+    }
+}
+
+impl<G: GitHub> CallersIndex<G> {
+    fn keep_main(&self) -> Result<(), CallersIndexError> {
         if let Some(newest) = self.passed("push", Some("main"))?.first()
             && !self.shelf.holds(&newest.head)?
         {
             self.shelf.keep(&self.index(newest)?)?;
         }
-        Ok(Vec::new())
+        Ok(())
     }
-}
 
-impl<G: GitHub> CallersIndex<G> {
+    fn keep_branch(&self, run: &WorkflowRun) -> Result<(), CallersIndexError> {
+        Ok(self.shelf.keep_branch(&self.index(run)?)?)
+    }
+
     /// The heads under review that have no index yet.
     fn missing(&self) -> Result<BTreeSet<Sha>, ShelfError> {
         let mut missing = BTreeSet::new();
@@ -141,9 +151,16 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(missing)
     }
 
-    /// The runs of the workflow that `event` started and that passed, the newest first.
+    /// The runs of the workflow that `event` started and that passed, the newest first; none where the repository has no
+    /// such workflow.
     fn passed(&self, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>, GitHubError> {
-        let mut runs = self.github.runs(&self.repo, WORKFLOW, event, branch)?;
+        let mut runs = match self.github.runs(&self.repo, WORKFLOW, event, branch) {
+            Err(error @ GitHubError::Failed { .. }) if error.answered() => {
+                tracing::info!(repo = %self.repo, %error, "no workflow makes an index of callers");
+                return Ok(Vec::new());
+            }
+            runs => runs?,
+        };
         runs.retain(|run| run.conclusion == Some(Conclusion::Success));
         runs.sort_by_key(|run| Reverse(run.id));
         Ok(runs)

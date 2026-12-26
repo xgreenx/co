@@ -16,14 +16,10 @@ impl Starting<'_> {
         } = self.common;
         let build = Build::at(daemon.main.join(BUILD));
         if !daemon.parts.checks.is_empty() {
-            let shell = self.starts.part(
-                "no container of a closed task is removed",
-                ShellToml::of(&build).map(Some),
-            );
             let tests = TestsOf {
                 home: daemon.home.clone(),
                 store: Arc::clone(daemon.store.reading()),
-                labels: shell.and_then(|shell| shell.container),
+                labels: Box::new(move || Ok(ShellToml::of(&build)?.container)),
             };
             let checks = Checks::new(
                 daemon.parts.checks.clone(),

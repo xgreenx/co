@@ -286,7 +286,7 @@ impl Testnet {
             tests: TestsOf {
                 home: Home::at("/nowhere"),
                 store: Arc::new(ReadStore::folder("/nowhere")),
-                labels: None,
+                labels: Box::new(|| Ok(None)),
             },
             costs: Box::new(OwnCosts),
             github: Arc::new(self.github()),

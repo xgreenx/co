@@ -41,7 +41,7 @@ use co_fixtures::name;
 use co_fixtures::store::git;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session};
 use co_fixtures::transcript::StopMark;
-use co_github::{Carry, FetchLogin, Known, Source};
+use co_github::{Carry, FetchLogin, Known, Lent, Source};
 use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
@@ -900,10 +900,9 @@ impl Desk {
         let store = Store::folder(self.case.folder.root());
         let reads = VerdictReads {
             github: &self.github,
-            carry: Some(Carry::new(
-                &self.github,
-                Known::home(company.home()?),
-                Carry::monotonic(),
+            carry: Some(Lent::new(
+                None,
+                Carry::new(&self.github, Known::home(company.home()?), Carry::monotonic()),
             )),
             source: Source {
                 address: format!("file://{}/", self.case.home.path().join("github").display()),

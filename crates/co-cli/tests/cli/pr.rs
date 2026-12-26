@@ -25,6 +25,7 @@ use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{StoreError, Writer};
 use co_store::task::{NoCarry, Task, Tasks};
+use co_watch::crowded::{CrowdAsk, CrowdRoute};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -774,6 +775,8 @@ struct Listed<'a> {
     created_at: &'a str,
     head_ref_name: &'a str,
     is_cross_repository: bool,
+    additions: u64,
+    deletions: u64,
     files: Nodes<Changed<'a>>,
     commits: Nodes<Tip<'a>>,
 }
@@ -816,6 +819,8 @@ impl<'a> Listed<'a> {
             created_at: "2026-01-02T03:04:05Z",
             head_ref_name: branch,
             is_cross_repository: false,
+            additions: 1,
+            deletions: 0,
             files: Nodes {
                 nodes: vec![Changed { path }],
             },
@@ -915,7 +920,12 @@ impl Joining {
     }
 
     fn joins(&self) -> Ran {
-        self.case.co("team-lead", &["pr", "join", URL], &self.checkout.path())
+        self.joins_with(&[])
+    }
+
+    fn joins_with(&self, more: &[&str]) -> Ran {
+        let call = [&["pr", "join", URL], more].concat();
+        self.case.co("team-lead", &call, &self.checkout.path())
     }
 
     /// The subjects of the branch of [`URL`] at origin.
@@ -926,13 +936,14 @@ impl Joining {
     }
 }
 
-/// Breaks: push nothing; leave out the piece in the text; tell the author nothing; leave the row behind; or leave the own
-/// request open.
+/// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;
+/// or leave the own request open.
 #[test]
 fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     let why = format!("Why it is. Follows {NEW}\nand {NEW}5");
     let theirs = Listed {
         body: &why,
+        additions: 900,
         ..Listed::of(9, Joining::THEIRS, "b.txt")
     };
     let listed = [theirs, Listed::of(31, BRANCH, "c.txt")];
@@ -966,6 +977,51 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Break: bring the row of a request alone, and the work of a branch without one is told of nowhere.
+#[test]
+fn a_branch_without_a_request_brings_its_row_along() {
+    let joining = Joining::of("b.txt", "c.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")], "OPEN");
+    let case = &joining.case;
+    let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+                | Bread. bake | dry-team-lead (took; was free (developer)) | a.rs | | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan).expect("the plan");
+    let ran = joining.joins();
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
+    let calls = case.gh_calls();
+    assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
+/// Break: pass over `--row` where the branch has a request, and its caller believes that the row went along.
+#[test]
+fn a_row_named_beside_a_request_is_refused_with_the_rows_it_brings() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.links_for_a_row(NEW);
+    let ran = joining.joins_with(&["--row", "Butter"]);
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(
+        ran.err.contains(&format!("this one has {NEW}: it brings Bread.")),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// Break: join a request whose text says why it stands alone.
+#[test]
+fn a_request_that_stands_alone_takes_nothing_in() {
+    let theirs = Listed {
+        body: "Alone: main is red",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let joining = Joining::of("b.txt", "c.txt", &[theirs], "OPEN");
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("says why it stands alone"), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.
@@ -1044,32 +1100,38 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
 
-/// The stand-in for `gh` asks before it opens one. Breaks: let a draft pass; look at no text; or read the changed files
-/// from another folder than the call's.
+/// The stand-in for `gh` asks the daemon before it opens one. Breaks: ask about a draft not at all; leave out the text; or
+/// read the changed files from another folder than the call's.
 #[test]
-fn a_further_request_is_opened_only_with_a_reason() {
-    let listed: Vec<Listed<'_>> = [9, 10, 11, 12, 13]
-        .into_iter()
-        .map(|n| Listed::of(n, "other", if n == 11 { "c.txt" } else { "d.txt" }))
-        .collect();
-    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
-    for one in &listed {
-        joining.links_for_a_row(&format!("https://github.com/{REPO}/pull/{}", one.number));
-    }
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<CrowdAsk>| {
+        assert_eq!(asked.route, CrowdRoute::NAME);
+        let CrowdAsk { own, files, text, .. } = asked.ask;
+        assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
+        Answer::of(&(!text.contains("Alone:")).then_some("There are five."))
+    });
+    let case = Case { home, ..joining.case };
     let opens = |more: &[&str]| {
         let call = ["gh-app", "gh", "pr", "create", "--title", "x", "-R", REPO, "--body"];
         let call = [&call, more].concat();
-        joining.case.co("developer", &call, &joining.checkout.path())
+        case.co("developer", &call, &joining.checkout.path())
     };
-    // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
-    let passes = |ran: &Ran| ran.err.contains("no App token");
-    let nearest = format!("nearest is https://github.com/{REPO}/pull/11 ");
     for more in [&["Why it is."][..], &["Why it is.", "--draft"]] {
         let ran = opens(more);
-        assert!(!passes(&ran) && ran.err.contains("has 5 open requests"), "{}", ran.err);
-        assert!(ran.err.contains(&nearest), "{}", ran.err);
+        assert!(ran.err.contains("nothing is opened. There are five."), "{}", ran.err);
     }
+    // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
     let ran = opens(&["Alone: main is red"]);
-    assert!(passes(&ran), "{}", ran.err);
+    assert!(
+        ran.err.contains("no App token") && !ran.err.contains("not looked at"),
+        "{}",
+        ran.err
+    );
 }

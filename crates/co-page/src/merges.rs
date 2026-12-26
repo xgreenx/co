@@ -258,7 +258,7 @@ impl Reader {
     }
 
     /// `hold` as the page shows it; none where it never shows the request.
-    fn held(&self, PrHold { pr, by, at, reason }: PrHold) -> Option<HeldRequest> {
+    fn held(&self, PrHold { pr, by, at, reason, .. }: PrHold) -> Option<HeldRequest> {
         if !self.may_link(&pr) {
             return None;
         }
