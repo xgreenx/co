@@ -295,34 +295,36 @@ const QUESTIONS: &str = "Every member reads the open questions of a task on its 
 const ASKED: &str = "Every member reads the open questions of a task on its page, each with who asked it and since \
                      when, and answers them from the page too.";
 
-/// The manager's new task for `said`, with `differs`, or into the task `into` with `chatted`.
-fn opened(
-    desk: &Desk,
-    said: &str,
-    differs: Option<&str>,
-    into: Option<&str>,
-    chatted: Option<&Chatted>,
-) -> Result<Task, CompanyError> {
-    let goal = Goal::said(said).expect("a goal");
-    let new = NewTask {
-        title: "Questions",
-        repos: &repos(&["Acme/Infra"]),
-        pin: &PIN.parse::<Pin>()?,
-        chatted,
-        goal: &goal,
-        differs,
-        into,
-        again: AGAIN,
-    };
-    desk.co("manager")
-        .new_task(&new, &github(), Path::new("main"))
+impl Desk {
+    /// The manager's new task for `said`, with `differs`, or into the task `into` with `chatted`.
+    fn opened(
+        &self,
+        said: &str,
+        differs: Option<&str>,
+        into: Option<&str>,
+        chatted: Option<&Chatted>,
+    ) -> Result<Task, CompanyError> {
+        let goal = Goal::said(said).expect("a goal");
+        let new = NewTask {
+            title: "Questions",
+            repos: &repos(&["Acme/Infra"]),
+            pin: &PIN.parse::<Pin>()?,
+            chatted,
+            goal: &goal,
+            differs,
+            into,
+            again: AGAIN,
+        };
+        self.co("manager")
+            .new_task(&new, &github(), Path::new("main"))
+    }
 }
 
 /// A task's goal is written as its intake's `Goal`, so intake asks for it no second time. Break: leave `$goal` unfilled.
 #[test]
 fn a_new_task_s_goal_stands_in_its_intake() -> Outcome {
     let desk = Desk::open()?;
-    let task = opened(&desk, QUESTIONS, None, None, None)?;
+    let task = desk.opened(QUESTIONS, None, None, None)?;
     let intake = desk.store().text(&task.id, TaskFile::Intake)?;
     assert_eq!(
         Goal::of(&intake).map(|goal| goal.whole),
@@ -336,10 +338,10 @@ fn a_new_task_s_goal_stands_in_its_intake() -> Outcome {
 #[test]
 fn a_goal_near_an_open_task_is_asked_what_differs() -> Outcome {
     let desk = Desk::open()?;
-    let first = opened(&desk, QUESTIONS, None, None, None)?;
+    let first = desk.opened(QUESTIONS, None, None, None)?;
     let count = desk.count()?;
 
-    let refused = opened(&desk, ASKED, None, None, None).refused();
+    let refused = desk.opened(ASKED, None, None, None).refused();
     assert!(
         refused.contains(&format!("- {}: Questions\n", first.id)),
         "{refused}"
@@ -348,21 +350,15 @@ fn a_goal_near_an_open_task_is_asked_what_differs() -> Outcome {
     assert_eq!(desk.count()?, count);
 
     let differs = "It is answered on the phone.";
-    let second = opened(&desk, ASKED, Some(differs), None, None)?;
+    let second = desk.opened(ASKED, Some(differs), None, None)?;
     let Some(Body::Created(created)) = second.events.first().map(|event| &event.body)
     else {
         panic!("a task begins with its creation");
     };
     assert_eq!(created.differs.as_deref(), Some(differs));
     assert!(
-        opened(
-            &desk,
-            "Postcards for the shop, printed weekly.",
-            None,
-            None,
-            None
-        )
-        .is_ok()
+        desk.opened("Postcards for the shop, printed weekly.", None, None, None)
+            .is_ok()
     );
     Ok(())
 }
@@ -372,15 +368,15 @@ fn a_goal_near_an_open_task_is_asked_what_differs() -> Outcome {
 #[test]
 fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
     let desk = Desk::open()?;
-    let first = opened(&desk, QUESTIONS, None, None, None)?;
+    let first = desk.opened(QUESTIONS, None, None, None)?;
     let count = desk.count()?;
     let message = chatted("1766000003.000100")?;
 
-    let into = opened(&desk, ASKED, None, Some(&first.id), Some(&message))?;
+    let into = desk.opened(ASKED, None, Some(&first.id), Some(&message))?;
     assert_eq!(into.id, first.id);
     assert_eq!(into.chatted.as_ref(), Some(&message));
     assert_eq!(desk.count()?, count);
-    let refused = opened(&desk, ASKED, None, Some(&first.id), None).refused();
+    let refused = desk.opened(ASKED, None, Some(&first.id), None).refused();
     assert!(
         refused.starts_with("--into carries the chat's message"),
         "{refused}"
