@@ -21,7 +21,7 @@ impl Starting<'_> {
                 present: self.present()?,
                 machine: Machine::of(daemon.home.clone(), Arc::clone(staff), Arc::new(SystemClock)),
             },
-            gives: daemon.looks(room, &daemon.github()),
+            gives: daemon.looks(room, &daemon.github(), Arc::clone(staff) as _),
             runs: self.queue()?,
             work: daemon.home.work(),
             runner: Arc::new(System::default()),

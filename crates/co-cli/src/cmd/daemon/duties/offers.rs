@@ -17,7 +17,7 @@ impl Starting<'_> {
             offers,
             ..
         } = self.common;
-        let judge = daemon.looks(room, &daemon.github());
+        let judge = daemon.looks(room, &daemon.github(), Arc::clone(staff) as _);
         let offers = Offers::of(
             Arc::clone(staff),
             common.sending(),

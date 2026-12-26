@@ -2,10 +2,10 @@
 
 use std::error::Error;
 use std::fs;
-use std::net::TcpListener;
+use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Output};
 
 use co_command::laid::Laid;
 use co_core::company::CHECKOUT;
@@ -53,6 +53,18 @@ impl Home {
 
     /// [`Home::does`] where `co` stands at another path than `program`.
     fn does_beside(&self, co: &Path, program: &str, args: &[&str]) -> Result<bool, Box<dyn Error>> {
+        Ok(self.runs(co, program, args)?.status.success())
+    }
+
+    /// Whether the sandbox itself refuses a connection to port 443 of `host`.
+    fn refuses(&self, host: &str) -> Result<bool, Box<dyn Error>> {
+        let curl = "/usr/bin/curl";
+        let url = format!("https://{host}/");
+        let done = self.runs(Path::new(curl), curl, &["-gsv", "--connect-timeout", "1", &url])?;
+        Ok(String::from_utf8(done.stderr)?.contains("Operation not permitted"))
+    }
+
+    fn runs(&self, co: &Path, program: &str, args: &[&str]) -> Result<Output, Box<dyn Error>> {
         let names = [
             ("HOME", self.folder.as_path()),
             ("CO", co),
@@ -74,7 +86,7 @@ impl Home {
             .output()?;
         let said = String::from_utf8_lossy(&done.stderr);
         assert!(!said.contains("sandbox-exec:"), "{said}");
-        Ok(done.status.success())
+        Ok(done)
     }
 }
 
@@ -142,5 +154,22 @@ fn the_application_in_slack_reaches_its_own_folder_the_clones_and_the_door() -> 
     home.does("/usr/bin/nc", &["-zU", &home.at("beside")])?;
     assert!(home.door.accept().is_ok(), "the door stays closed");
     assert!(beside.accept().is_err(), "another program's socket is open");
+    Ok(())
+}
+
+/// Break: open `tcp` in place of `tcp4`, or move the line of the sockets below the two of the servers.
+#[test]
+fn the_application_in_slack_reaches_no_server_of_this_mac() -> Outcome {
+    let home = Home::open()?;
+    // Connecting sends nothing: it picks the address that this machine has outside.
+    let outside = UdpSocket::bind("0.0.0.0:0")?;
+    outside.connect("192.0.2.1:9")?;
+    let own = outside.local_addr()?.ip().to_string();
+    let mapped = format!("[::ffff:{own}]");
+    for host in ["localhost", "127.0.0.1", "[::1]", "[::ffff:127.0.0.1]", &own, &mapped] {
+        assert!(home.refuses(host)?, "{host} is open");
+    }
+    // An address set aside for documents, where nothing answers.
+    assert!(!home.refuses("192.0.2.1")?, "another machine is closed");
     Ok(())
 }
