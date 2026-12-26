@@ -7,9 +7,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use co_core::{IfThere as _, PrState, Refusal, ReleaseRef, Replace as _, Sha};
 use co_github::Commit;
+use co_watch::train::{End, LastCall};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::fetch::Version;
@@ -19,6 +23,8 @@ use crate::cmd::msg::Print as _;
 
 /// What stopped the way so far and what was done about it, in the folder of the trials.
 const KNOWN: &str = "known.json";
+/// How far the daemon's last call came, in the same folder.
+const LAST_CALL: &str = "next.json";
 /// The history of co's repository, in the same folder.
 const HISTORY: &str = "history.git";
 /// The notes on what a company has to do.
@@ -64,7 +70,7 @@ struct Out {
 
 impl Way<'_> {
     /// Goes on with what comes next.
-    pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let stands = self.stands()?;
         if let Some(to) = self.under_way(&stands).at(Stage::Checks)? {
             if args.done.is_some() {
@@ -86,7 +92,7 @@ impl Way<'_> {
         let Some(next) = next else {
             let named = &stands.named;
             out.print(format_args!("nothing newer than {named} is out\n"))?;
-            return Ok(());
+            return Ok(End::Newest);
         };
         let went = self.to(To::Version(next.version), &stands, args, out);
         went.map_err(|halt| match halt.stage {
@@ -107,15 +113,42 @@ impl Way<'_> {
         })
     }
 
-    fn to(&self, to: To, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    fn to(&self, to: To, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         out.print(format_args!("next: `co version {to}`\n"))?;
         let args = VersionArgs {
             to,
             seen: args.seen.clone(),
             done: None,
             row: args.row.clone(),
+            by_itself: args.by_itself,
         };
         self.on(stands, &args, out)
+    }
+
+    /// Goes on with what comes next and writes how far it came, for the daemon that called it. While another call is
+    /// under way that one writes.
+    pub fn reports(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+        let end = match self.goes(args, out) {
+            Ok(None) => return Ok(ExitCode::SUCCESS),
+            Ok(Some(end)) => end,
+            Err(why) => End::Stopped(why.to_string()),
+        };
+        if let End::Stopped(why) = &end {
+            out.print(format_args!("{why}\n"))?;
+        }
+        let file = Way::last_call(&self.update.builds);
+        let last = LastCall {
+            at: Timestamp::now(),
+            end,
+        };
+        last.keep(&file)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Where a call writes how far it came, in the update's folder `builds`.
+    pub(crate) fn last_call(builds: &Path) -> PathBuf {
+        Way::folder_in(builds).join(LAST_CALL)
     }
 
     /// What is begun and not over: an open request, or the version that main names while it has not passed its look.

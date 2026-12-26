@@ -24,6 +24,7 @@ use co_messages::queue::QueueCheck;
 use co_store::order::Subtask;
 use co_store::store::Store;
 use co_sys::FileLock;
+use co_watch::train::{End, Opened};
 use jiff::{SignedDuration, Timestamp};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,8 @@ const TRIAL: &str = "tried.json";
 const REHEARSED: &str = "duties.log";
 /// The new faults that its looks named, beside it.
 const FAULTS: &str = "faults.json";
+/// Where a way that is under way is to.
+const UNDER_WAY: &str = "under-way";
 /// When it passed its look, beside it.
 const LIVE: &str = "live.json";
 /// How long one command of a trial or a look may take.
@@ -79,6 +82,10 @@ pub struct VersionArgs {
     /// back. It is kept, and `next` goes on past it.
     #[arg(long, value_name = "WHAT", conflicts_with = "seen")]
     pub done: Option<String>,
+    /// With `next`, as the daemon calls it: an open request is left to the daemon, which merges it, and how far this call
+    /// came is written down for it.
+    #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "row"])]
+    pub by_itself: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -208,6 +215,16 @@ pub struct Trials {
     passed: Vec<Vec<String>>,
     /// The log whose new faults are named; without it none is read.
     log: Option<Log>,
+    /// Has the daemon bring each version by itself; without it a member calls `co version`.
+    pub next: Option<ByDaemon>,
+}
+
+/// How the daemon brings the versions.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ByDaemon {
+    /// The row of a task that each request is for.
+    pub row: Subtask,
 }
 
 /// The log that a look reads.
@@ -310,6 +327,9 @@ impl CliCommand for VersionArgs {
             work: &work,
             up_within: UP_WITHIN,
         };
+        if self.by_itself {
+            return Ok(way.reports(&self, ctx.out)?);
+        }
         way.go(&self, ctx.out)?;
         Ok(ExitCode::SUCCESS)
     }
@@ -318,13 +338,21 @@ impl CliCommand for VersionArgs {
 impl Way<'_> {
     /// Goes as far as it can, saying each step on `out`. Refused while another one is under way.
     pub fn go(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+        if self.goes(args, out)?.is_some() {
+            return Ok(());
+        }
+        let other = fs::read_to_string(self.folder().join(UNDER_WAY)).unwrap_or_default();
+        Err(Refusal::new(format!("`co version {}` is under way", other.trim())))
+    }
+
+    /// How far it came; none where another call is under way.
+    pub(crate) fn goes(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<Option<End>, Refusal> {
         let folder = self.folder();
         let unwritten = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(&folder).map_err(unwritten)?;
-        let (lock, under_way) = (folder.join("lock"), folder.join("under-way"));
+        let (lock, under_way) = (folder.join("lock"), folder.join(UNDER_WAY));
         let Some(_held) = FileLock::try_open(&lock).map_err(unwritten)? else {
-            let other = fs::read_to_string(&under_way).unwrap_or_default();
-            return Err(Refusal::new(format!("`co version {}` is under way", other.trim())));
+            return Ok(None);
         };
         under_way
             .replace_with(args.to.to_string().as_bytes())
@@ -333,10 +361,12 @@ impl Way<'_> {
             self.next(args, out)
         } else if args.done.is_some() {
             Err(Refusal::new("--done is for what stopped `co version next`").into())
+        } else if args.by_itself {
+            Err(Refusal::new("--by-itself is for `co version next`").into())
         } else {
             self.stands().and_then(|stands| self.on(&stands, args, out))
         };
-        Ok(way?)
+        Ok(Some(way?))
     }
 
     /// What main names now, and whether it serves.
@@ -350,7 +380,7 @@ impl Way<'_> {
     }
 
     /// Goes on to the version that `args` name.
-    pub(crate) fn on(&self, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    pub(crate) fn on(&self, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let to = &args.to;
         let main = self.main();
         let Stands { head, named, serves } = stands;
@@ -369,10 +399,11 @@ impl Way<'_> {
             self.seen(named, why).at(Stage::Look)?;
         }
         if *serves {
-            self.look(named, to, out)
+            self.look(named, to, out)?;
         } else {
-            self.install(head, named, to, out)
+            self.install(head, named, to, out)?;
         }
+        Ok(End::Live)
     }
 
     /// Whether main came to `version` by a way back.
@@ -386,7 +417,7 @@ impl Way<'_> {
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
-    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
@@ -402,15 +433,27 @@ impl Way<'_> {
                 );
                 return Err(why).at(Stage::Merge);
             }
+            if args.by_itself {
+                out.print(format_args!("{request} waits to merge\n"))?;
+                return Ok(End::Waits);
+            }
             self.sound(next, &open.head_sha).at(Stage::Merge)?;
             self.requests.merge(&open.reference, &open.head_sha).at(Stage::Merge)?;
             out.print(format_args!("merged {request}\n"))?;
             let head = main.fetched().at(Stage::Install)?;
-            return self.install(&head, &next.commit, to, out);
+            self.install(&head, &next.commit, to, out)?;
+            return Ok(End::Live);
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
         let (link, head) = self.offered(next, out)?;
         out.print(format_args!("{link} names {}\n", next.commit))?;
+        if args.by_itself {
+            return Ok(End::Opened(Opened {
+                pr: link,
+                branch: next.branch.clone(),
+                head,
+            }));
+        }
         let offered = Offered {
             pr: &link,
             branch: &next.branch,
@@ -421,7 +464,11 @@ impl Way<'_> {
             "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
              it merges the request and installs the version\n"
         ))?;
-        Ok(())
+        Ok(End::Opened(Opened {
+            pr: link,
+            branch: next.branch.clone(),
+            head,
+        }))
     }
 
     /// Refused unless what `head` pins is still right just before it merges: the commit of `next`, on main with its checks
@@ -444,7 +491,12 @@ impl Way<'_> {
 
     /// The folder of the trials, one for each commit.
     pub(crate) fn folder(&self) -> PathBuf {
-        self.update.builds.join("versions")
+        Way::folder_in(&self.update.builds)
+    }
+
+    /// The same, in the update's folder `builds`.
+    pub(crate) fn folder_in(builds: &Path) -> PathBuf {
+        builds.join("versions")
     }
 
     /// The folder of the trial of `version`.

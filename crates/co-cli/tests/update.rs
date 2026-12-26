@@ -55,6 +55,7 @@ use co_messages::send::{Secrets, Sending};
 use co_store::order::Subtask;
 use co_store::origin::NAMED;
 use co_store::store::Store;
+use co_watch::train::{End, LastCall};
 use co_web::Served;
 use jiff::{SignedDuration, Timestamp};
 use rustix::process::getuid;
@@ -3622,6 +3623,8 @@ struct Versions {
     draft: &'static str,
     /// Whether somebody closed the requests that are open.
     closed: bool,
+    /// Whether the daemon calls.
+    by_itself: bool,
 }
 
 impl Requests for Versions {
@@ -3710,6 +3713,7 @@ impl Versions {
             row: None,
             draft: "0.4.0",
             closed: false,
+            by_itself: false,
         }
     }
 
@@ -3823,8 +3827,13 @@ impl Versions {
             seen: seen.map(str::to_owned),
             done: done.map(str::to_owned),
             row: self.row.clone(),
+            by_itself: self.by_itself,
         };
-        way.go(&args, &mut out)?;
+        if self.by_itself {
+            way.reports(&args, &mut out)?;
+        } else {
+            way.go(&args, &mut out)?;
+        }
         Ok(String::from_utf8(out).expect("its output"))
     }
 
@@ -4018,6 +4027,46 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
         "{waits}"
     );
     assert!(done.starts_with("nothing newer than "), "{done}");
+}
+
+/// Breaks: merge the open request; write nothing where a trial fails.
+#[test]
+fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.approved = true;
+    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    versions.faulty = true;
+    versions.go("next").expect("an answer");
+    let last = fs::read(&file).expect("the last call");
+    let stopped = serde_json::from_slice::<LastCall>(&last).expect("its end").end;
+    assert!(
+        matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
+        "{stopped:?}"
+    );
+
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.approved = true;
+    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let ends = |versions: &Versions| {
+        versions.go("next").expect("an answer");
+        let last = fs::read(&file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+    };
+    let opened = ends(&versions);
+    let waits = ends(&versions);
+    let stood = versions.branches();
+    versions.merged(1);
+    let live = ends(&versions);
+    let newest = ends(&versions);
+
+    assert!(
+        matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1) && opened.branch == "co-0.3.0"),
+        "{opened:?}"
+    );
+    assert_eq!((waits, stood.as_str()), (End::Waits, "co-0.3.0"));
+    assert_eq!((live, newest), (End::Live, End::Newest));
 }
 
 /// Break: open the request of a version anew once somebody closed it.
