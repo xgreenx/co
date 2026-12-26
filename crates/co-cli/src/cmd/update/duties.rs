@@ -233,9 +233,12 @@ pub struct Handover<'a> {
 }
 
 impl Handover<'_> {
-    /// Whether this system has the sandbox that the daemons run in.
+    /// Whether the sandbox that the daemons run in starts here: only macOS has it, and none starts inside another one.
     pub fn has_sandbox() -> bool {
-        Path::new(SANDBOX).exists()
+        let argv = [SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"].map(str::to_owned);
+        System::default()
+            .run(&Command::new(argv, CALL))
+            .is_ok_and(|done| done.succeeded())
     }
 
     /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables that it serves with: it
