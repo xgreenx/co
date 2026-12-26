@@ -26,6 +26,12 @@
 //! {"traces": [{"trace": 1, "shown": "crates/x/src/cmd.rs:40", "finding": 1}, {"trace": [2, 3], "cannot": "it hands down its table"}]}
 //! ```
 //!
+//! And what it compared of the other sides of the change's bonds:
+//!
+//! ```json
+//! {"bonds": [{"bond": 1, "compared": "the fields of both", "finding": 1}]}
+//! ```
+//!
 //! An author names in `stricter` the functions that refuse more than before or answer otherwise, beside its answers.
 
 use std::{
@@ -242,6 +248,37 @@ impl TryFrom<TraceFields> for GivenTrace {
             traces: fields.trace.all()?,
             grounds: grounds
                 .ok_or("an answer about a trace holds one of shown and cannot")??,
+            finding: fields.finding,
+        })
+    }
+}
+
+/// What a reviewer compared of other sides of the change's bonds, by their numbers.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "BondFields")]
+pub struct GivenBond {
+    pub(crate) bonds: Vec<usize>,
+    pub(crate) compared: Line,
+    /// The number of the review's finding it led to.
+    pub(crate) finding: Option<usize>,
+}
+
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BondFields {
+    bond: Places,
+    compared: Line,
+    finding: Option<usize>,
+}
+
+impl TryFrom<BondFields> for GivenBond {
+    type Error = String;
+
+    fn try_from(fields: BondFields) -> Result<GivenBond, String> {
+        Ok(GivenBond {
+            bonds: fields.bond.all()?,
+            compared: fields.compared,
             finding: fields.finding,
         })
     }

@@ -81,9 +81,12 @@ const RETRY: SignedDuration = SignedDuration::from_mins(5);
 const TRIES: u32 = 3;
 /// How long after a read a line is read again whose change no event tells.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
+/// What stands above the changes that a reviewer has to compare.
+const MOVED: &str = "A change that you approved does one thing with another request, and nobody compared it with that as it stands now. \
+     Please look at what is new there alone:";
 /// What a line's sender does about what merges by hand.
-const BY_HAND: &str = "Nobody else hears of it. What merges by hand waits for a line without `--by-itself`: send that to \
-                       whoever merges.";
+const BY_HAND: &str = "Nobody else hears of it, but a reviewer that has to compare again. What merges by hand waits for a line without \
+     `--by-itself`: send that to whoever merges.";
 /// What is told of a head whose checks run for longer than [`WHOLE`].
 const UNENDED: &str = "its checks have not ended for 6 hours (its author looks why)";
 
@@ -413,8 +416,13 @@ impl<G, J, A> SelfMerging<G, J, A> {
                 read.again = now + AGAIN;
                 Vec::new()
             }
-            Ok(Standing::Left { why, base }) => {
+            Ok(Standing::Left {
+                why, base, bond, ..
+            }) => {
                 read.base = base;
+                if bond {
+                    read.again = now + AGAIN;
+                }
                 why
             }
             Err(error) => {
@@ -516,6 +524,8 @@ where
         self.judged.reads.retain(|pr, _| stands(pr));
         told.retain(|pr, _| stands(pr));
         let mut left: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        // What a reviewer has to compare again.
+        let mut again: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let is_due = |(line, subject): &(MergeLine, Subject)| {
             let read = self.judged.reads.get(&line.pr);
             read.is_none_or(|read| read.is_due(&line.pr, subject, &named, now))
@@ -551,11 +561,19 @@ where
                 // Nothing is in its way, so a cause that comes back is news.
                 told.remove(&line.pr);
             }
+            let readers = match &looked {
+                Ok(Standing::Left { readers, .. }) => readers.clone(),
+                _ => BTreeMap::new(),
+            };
             let why = self.keep(&line, subject, looked, now);
             for why in told.entry(line.pr.clone()).or_default().news(why) {
+                let reader = readers.get(&why);
                 let why = self.sending.secrets.clean(why);
                 let why = why.trim_end().replace('\n', "\n  ");
                 let said = format!("- {} at {}: {why}", line.pr, line.sha);
+                if let Some(reader) = reader {
+                    again.entry(reader.clone()).or_default().push(said.clone());
+                }
                 left.entry(line.by.clone()).or_default().push(said);
             }
         }
@@ -571,7 +589,12 @@ where
             );
             Tell::notice(to, text, Wake::Now)
         };
-        Ok(left.into_iter().map(tell).collect())
+        let compare = |(reader, again): (String, Vec<String>)| {
+            let text = format!("{MOVED}\n{}", again.join("\n"));
+            Tell::notice(reader, text, Wake::Now)
+        };
+        let compare = again.into_iter().map(compare);
+        Ok(left.into_iter().map(tell).chain(compare).collect())
     }
 }
 

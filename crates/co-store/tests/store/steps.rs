@@ -8,6 +8,8 @@ use std::{
 use co_core::{
     Body,
     Finished,
+    Found,
+    LookEnded,
     PrRow,
     PrSettled,
     PrState,
@@ -237,6 +239,31 @@ fn co_marks_the_steps_it_sees_and_a_member_s_before_them() {
     assert_eq!(seen.settles(pr!(11), PrState::Merged), "xxxxx..");
     assert_eq!(seen.ends(None), "xxxxx..");
     assert_eq!(seen.ends(Some("the page: it opens")), "xxxxxxx");
+}
+
+/// Breaks: leave the live step of a row that is done at its merge open once a look saw it work; mark it by a look that saw
+/// it fail; or count the look that ends its row twice.
+#[test]
+fn a_look_that_works_marks_the_live_step_once() {
+    let looked = |found| LookEnded {
+        row: "Menu".to_owned(),
+        found,
+    };
+    let seen = Seen::new();
+    let written =
+        r#""kind":"written","steps":["live: a guest reads it","live: a second guest"]"#;
+    seen.write(&[line("Menu", written)]);
+    assert_eq!(seen.ends(None), "..");
+    assert_eq!(seen.after(looked(Found::Fails("it is empty".into()))), "..");
+    assert_eq!(
+        seen.after(looked(Found::Works("a guest read".into()))),
+        "x."
+    );
+
+    let seen = Seen::new();
+    seen.write(&[line("Menu", written)]);
+    seen.after(looked(Found::Works("a guest read".into())));
+    assert_eq!(seen.ends(Some("a guest read")), "x.");
 }
 
 /// Breaks: count a request that was over before the first list, or from when the last one was written; pass over one that

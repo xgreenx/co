@@ -252,10 +252,10 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, none under the owner's hold, and none before a
-    /// fresh conversation that the company asks of it: its own rows that it can start, else those that `co take` gives
-    /// it, but for one it gave back, the free ones before those that name another member; of each, those first that
-    /// nobody else heard of in the last [`OFFERED`], in the one order that rows are offered in.
+    /// it. Only for a member the company names next pieces to, none under the owner's hold, none while it has a last look,
+    /// and none before a fresh conversation that the company asks of it: its own rows that it can start, else those that
+    /// `co take` gives it, but for one it gave back, the free ones before those that name another member; of each, those
+    /// first that nobody else heard of in the last [`OFFERED`], in the one order that rows are offered in.
     pub fn next_piece(
         &self,
         looking: &Looking<'_>,
@@ -283,6 +283,9 @@ impl Company<'_> {
             return Ok(None);
         }
         let board = self.board(&roster)?;
+        if board.looks(member) {
+            return Ok(None);
+        }
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named
             .iter()

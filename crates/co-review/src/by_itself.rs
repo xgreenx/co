@@ -50,6 +50,7 @@ use thiserror::Error;
 
 use crate::{
     ahead::Ahead,
+    answers::Compares,
     company::{
         Company,
         CompanyError,
@@ -204,6 +205,22 @@ impl Leaves {
         )
     }
 
+    /// Who has to compare the other side of a bond, where it is of one.
+    fn of_bond(&self) -> Option<&Compares> {
+        match self {
+            Leaves::Stop(Stop {
+                kind: StopKind::Bond(by),
+                ..
+            }) => Some(by),
+            _ => None,
+        }
+    }
+
+    /// What it is, and who clears it.
+    fn told(&self) -> String {
+        format!("{self} ({})", self.clears())
+    }
+
     /// Whether the line was sent before its request is through: a review is missing or asks for changes, or a push came
     /// after it. `co` calls the reviewers and tells the author what they say, so it is told to nobody else.
     fn is_early(&self) -> bool {
@@ -268,9 +285,12 @@ impl Leaves {
                 | StopKind::Rule
                 | StopKind::Denied
                 | StopKind::Draft
+                | StopKind::Bond(Compares::Author)
                 | StopKind::Run => "its author clears it",
                 StopKind::Held => "whose word ends the hold lets it go",
-                StopKind::Review => "a reviewer clears it",
+                StopKind::Review | StopKind::Bond(Compares::Reviewer(_)) => {
+                    "a reviewer clears it"
+                }
                 StopKind::Company
                 | StopKind::Owners(_)
                 | StopKind::ToRead
@@ -438,7 +458,7 @@ impl Found {
             return None;
         }
         if let Some(why) = self.leaves.iter().find(|why| !personal(why)) {
-            return Some(Hand::Missing(format!("{why} ({})", why.clears())));
+            return Some(Hand::Missing(why.told()));
         }
         let why = self.leaves.iter().map(ToString::to_string).collect();
         let read = |why: &Leaves| matches!(why, Leaves::Stop(stop) if matches!(stop.kind, StopKind::ToRead | StopKind::Checks));
@@ -476,10 +496,17 @@ impl Found {
             }
             _ => Standing::Left {
                 base: leaves.iter().any(Leaves::of_base),
-                why: leaves
+                bond: leaves.iter().any(|why| why.of_bond().is_some()),
+                readers: leaves
                     .iter()
-                    .map(|why| format!("{why} ({})", why.clears()))
+                    .filter_map(|why| match why.of_bond()? {
+                        Compares::Reviewer(Some(last)) => {
+                            Some((why.told(), last.clone()))
+                        }
+                        Compares::Reviewer(None) | Compares::Author => None,
+                    })
                     .collect(),
+                why: leaves.iter().map(Leaves::told).collect(),
             },
         }
     }

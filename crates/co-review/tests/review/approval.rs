@@ -112,9 +112,9 @@ const ACTIONS: u64 = 15368;
 /// A commit that no push in GitHub's record brought.
 const UNSEEN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-/// The PR of the second repository, which GitHub lets in once somebody with a say approves it.
-struct Shop<'d> {
-    github: FakeGitHub,
+/// A PR, that of the second repository but for [`Shop::of`], which GitHub lets in once somebody with a say approves it.
+pub(crate) struct Shop<'d> {
+    pub(crate) github: FakeGitHub,
     pr: PullRequestRef,
     locks: TempDir,
     named: bool,
@@ -148,7 +148,12 @@ struct Shop<'d> {
 impl Shop<'_> {
     /// The PR as the company left it: a file the merge table calls routine, every review in, the check passed.
     fn open() -> Outcome<Self> {
-        let url = format!("https://github.com/{SECOND_REPO}/pull/4");
+        Shop::of(&format!("https://github.com/{SECOND_REPO}/pull/4"))
+    }
+
+    /// The same of the PR at `url`.
+    pub(crate) fn of(url: &str) -> Outcome<Self> {
+        let url = url.to_owned();
         let mut github = github();
         let ci = github.ci.remove(URL).ok_or("PR 9's checks")?;
         let clean = github.merge_state.remove(URL).ok_or("PR 9's merge state")?;
@@ -244,7 +249,7 @@ impl Shop<'_> {
         desk.approved(&url)
     }
 
-    fn request(&self) -> Outcome<MergeRequest> {
+    pub(crate) fn request(&self) -> Outcome<MergeRequest> {
         Ok(MergeRequest {
             pr: self.pr.clone(),
             sha: HEAD.parse()?,
@@ -257,7 +262,7 @@ impl Shop<'_> {
     }
 
     /// Whether `request` was approved and merged as `key` asked, or why not.
-    fn merged(
+    pub(crate) fn merged(
         &self,
         desk: &Desk,
         key: &str,
@@ -272,7 +277,7 @@ impl Shop<'_> {
     }
 
     /// Why the manager's merge was refused before any approval.
-    fn refused(&self, desk: &Desk) -> Outcome<String> {
+    pub(crate) fn refused(&self, desk: &Desk) -> Outcome<String> {
         let why = self
             .merged(desk, "manager", &self.request()?)?
             .err()
@@ -305,7 +310,7 @@ impl Merges for Shop<'_> {
 
     fn merging(&self) -> Merging<'_, FakeGitHub, Self> {
         let mut table = match self.named {
-            true => format!("[act]\napproves_as_owner = [\"{SECOND_REPO}\"]\n"),
+            true => format!("[act]\napproves_as_owner = [\"{}\"]\n", self.pr.repo),
             false => String::new(),
         };
         if !self.checks.is_empty() {

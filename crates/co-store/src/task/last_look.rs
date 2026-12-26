@@ -15,6 +15,11 @@ use co_core::{
     LookOpened,
     OneLine as _,
     PullRequestRef,
+    SeenOnce,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 
 use super::Task;
@@ -22,6 +27,8 @@ use crate::plan::Row;
 
 /// The most letters of what a look found that a list of rows shows.
 const FOUND_SHOWN: usize = 150;
+/// How long after a word that a look waits for an event somebody looks again.
+const UNTOLD: SignedDuration = SignedDuration::from_hours(24);
 
 /// The open look at a plan row. The row's last take names who built it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,8 +39,40 @@ pub struct LastLook {
     pub opened: At,
     /// Who has it; none while it is free.
     pub holder: Option<Looker>,
-    /// What it waits for, as its holder said: what it has to see has not happened yet.
-    pub waits: Option<String>,
+    /// What it waits for, as whoever had it last said: what it has to see had not happened yet.
+    pub waits: Option<LookWait>,
+}
+
+/// What a look waits for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookWait {
+    /// What has to happen or stand first.
+    pub on: String,
+    /// When it can be seen; none where nobody said.
+    pub seen: Option<SeenOnce>,
+    /// When it was said.
+    pub at: At,
+}
+
+impl LookWait {
+    /// When somebody looks again. Nobody tells of an event, so that is looked for after a day.
+    pub fn due(&self) -> Timestamp {
+        match self.seen {
+            Some(SeenOnce::At(at)) => at.into(),
+            Some(SeenOnce::Event(_)) | None => Timestamp::from(self.at) + UNTOLD,
+        }
+    }
+}
+
+impl fmt::Display for LookWait {
+    /// On one line: `a guest, to be seen at 2026-12-24T09:30:00+00:00`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.on.one_line())?;
+        match &self.seen {
+            Some(seen) => write!(f, ", to be seen {}", seen.to_string().one_line()),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The word of a row's builder that more is to come there.
@@ -54,8 +93,10 @@ pub struct Looker {
     pub member: String,
     /// Its session name.
     pub name: String,
-    /// When it took the look.
+    /// When it took the look, or the watcher gave it.
     pub at: At,
+    /// The watcher gave it.
+    pub given: bool,
 }
 
 /// A look that ended with what it showed.
@@ -97,7 +138,7 @@ pub enum RowLook {
     Failed(EndedLook),
     /// It ended with what it showed: the row works, or somebody took it since to mend it.
     Over(EndedLook),
-    /// It ended without a word, as somebody took the row or it was closed; it was about these merged requests.
+    /// It ended without a word, as somebody took the row or it was given up; it was about these merged requests.
     Dropped(BTreeSet<PullRequestRef>),
 }
 
@@ -116,20 +157,14 @@ impl Task {
     /// What the last look at `row` came to so far: who has it, or who saw what, also once somebody mends it.
     pub fn look_tells(&self, row: &str) -> Option<String> {
         match self.row_looks.get(row)? {
-            RowLook::Open(look) => {
-                let waits = look.waits.as_ref();
-                let waits =
-                    waits.map_or(String::new(), |on| format!(", and waits for: {on}"));
-                Some(match &look.holder {
-                    Some(holder) => format!(
-                        "{} looks since {} whether it works{waits}",
-                        holder.name, holder.at
-                    ),
-                    None => {
-                        format!("its last look is free since {}{waits}", look.opened)
-                    }
-                })
-            }
+            RowLook::Open(look) => Some(match (&look.holder, &look.waits) {
+                (Some(holder), _) => {
+                    let Looker { name, at, .. } = holder;
+                    format!("{name} looks since {at} whether it works")
+                }
+                (None, Some(waits)) => format!("its last look waits for: {waits}"),
+                (None, None) => format!("its last look is free since {}", look.opened),
+            }),
             RowLook::Failed(look) | RowLook::Over(look) => Some(look.to_string()),
             RowLook::Dropped(_) => None,
         }
@@ -267,12 +302,28 @@ impl Task {
                         member: member.to_owned(),
                         name: taken.name.clone(),
                         at: event.at,
+                        given: false,
+                    });
+                }
+            }
+            Body::LookGiven(given) => {
+                if let Some(look) = self.changes_look(&given.row) {
+                    look.holder = Some(Looker {
+                        member: given.member.clone(),
+                        name: given.name.clone(),
+                        at: event.at,
+                        given: true,
                     });
                 }
             }
             Body::LookWaits(waits) => {
                 if let Some(look) = self.changes_look(&waits.row) {
-                    look.waits = Some(waits.on.clone());
+                    look.holder = None;
+                    look.waits = Some(LookWait {
+                        on: waits.on.clone(),
+                        seen: waits.seen.clone(),
+                        at: event.at,
+                    });
                 }
             }
             Body::LookEnded(ended) => {
@@ -296,7 +347,13 @@ impl Task {
             }
             // Somebody works on the row again, or it is over.
             Body::Taken(taken) => self.ends_look(&taken.row),
-            Body::Finished(finished) => self.ends_look(&finished.row),
+            // A row is done at its last merge, and its look goes on beside it.
+            Body::Finished(finished)
+                if finished.dropped.is_some()
+                    || self.open_look(Row::id_of(&finished.row)).is_none() =>
+            {
+                self.ends_look(&finished.row);
+            }
             // A row that failed is let go of right after its look, and stays failed.
             Body::Left(left) if self.open_look(Row::id_of(&left.row)).is_some() => {
                 self.ends_look(&left.row);
