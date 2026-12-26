@@ -30,8 +30,9 @@ const LOOK: Duration = Duration::from_secs(15);
 const PAGE: usize = 100;
 /// The most entries a list gives, and the most that all pages of a route give, a hundred on each.
 pub const MOST: usize = 1000;
-/// How many reads of a member run at once: each holds one of the daemon's connections. The next waits for a place.
-pub const AT_ONCE: usize = 8;
+/// How many reads run at once, whoever asks. Each holds one of the 256 connections that the daemon answers at a time, some
+/// for minutes, and past those the daemon closes any caller's. The next read waits for a place.
+pub const AT_ONCE: usize = 64;
 /// How long a public repository is taken for public.
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
 /// The longest text a read gives.
@@ -94,7 +95,7 @@ impl Route for ReadRoute {
 pub enum Answered {
     /// gh ran.
     Shown(Shown),
-    /// [`AT_ONCE`] of the member's reads run. The answer comes at once, so that who waits holds no connection.
+    /// [`AT_ONCE`] reads run. The answer comes at once, so that who waits holds no connection.
     Full,
 }
 
@@ -749,8 +750,8 @@ impl Takes {
 /// Why the daemon gives no answer to a read.
 #[derive(Debug, Error)]
 pub enum ReadError {
-    /// As many of the member's reads run as may at once.
-    #[error("{AT_ONCE} of your reads on the owner's GitHub login run at once already")]
+    /// As many reads run as may at once.
+    #[error("{AT_ONCE} reads on the owner's GitHub login run at once already")]
     AtOnce,
     /// The company's App is not on the account, and the repository is not public.
     #[error("{0} is no public repository, and the company's App is not on its account")]
@@ -817,22 +818,16 @@ impl<'a> Page<'a> {
 }
 
 /// A read that runs, until it is dropped.
-struct Running<'a> {
-    members: &'a Mutex<HashMap<String, usize>>,
-    member: &'a str,
-}
+struct Running<'a>(&'a Mutex<usize>);
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        let mut members = self.members.lock().whole();
-        if let Some(running) = members.get_mut(self.member) {
-            *running = running.saturating_sub(1);
-        }
-        members.retain(|_, running| *running > 0);
+        let mut running = self.0.lock().whole();
+        *running = running.saturating_sub(1);
     }
 }
 
-/// What runs the reads, how many of each member run, and which repositories are public.
+/// What runs the reads, how many run, and which repositories are public.
 #[derive(Debug)]
 pub struct OwnersGh<R, C> {
     /// What starts gh.
@@ -843,8 +838,8 @@ pub struct OwnersGh<R, C> {
     gh: PathBuf,
     /// The home that holds the owner's login.
     home: PathBuf,
-    /// How many reads of each member run now.
-    members: Mutex<HashMap<String, usize>>,
+    /// How many reads run now.
+    running: Mutex<usize>,
     /// When each repository outside the App's accounts was seen to be public.
     public: Mutex<HashMap<Repo, Timestamp>>,
 }
@@ -857,14 +852,14 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             clock,
             gh,
             home,
-            members: Mutex::default(),
+            running: Mutex::default(),
             public: Mutex::default(),
         }
     }
 
-    /// What gh prints for `read`, which `member` asks; `installed` tells whether the company's App is on an account.
-    pub fn read(&self, member: &str, read: &Read, installed: impl Fn(&str) -> bool) -> Result<Shown, ReadError> {
-        let running = self.begin(member)?;
+    /// What gh prints for `read`; `installed` tells whether the company's App is on an account.
+    pub fn read(&self, read: &Read, installed: impl Fn(&str) -> bool) -> Result<Shown, ReadError> {
+        let running = self.begin()?;
         match read.whose() {
             Of::Nobody => {}
             Of::Account(account) if installed(account) => {}
@@ -908,18 +903,14 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         }
     }
 
-    /// Lets one more read of `member` run, where fewer than [`AT_ONCE`] do.
-    fn begin<'a>(&'a self, member: &'a str) -> Result<Running<'a>, ReadError> {
-        let mut members = self.members.lock().whole();
-        let running = members.entry(member.to_owned()).or_default();
+    /// Lets one more read run, where fewer than [`AT_ONCE`] do.
+    fn begin(&self) -> Result<Running<'_>, ReadError> {
+        let mut running = self.running.lock().whole();
         if *running >= AT_ONCE {
             return Err(ReadError::AtOnce);
         }
         *running += 1;
-        Ok(Running {
-            members: &self.members,
-            member,
-        })
+        Ok(Running(&self.running))
     }
 
     /// Whether everybody may read `repo`, as GitHub said within the last hour.

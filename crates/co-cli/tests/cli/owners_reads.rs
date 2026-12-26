@@ -5,10 +5,11 @@ use std::process::{self, Command as Program, Stdio};
 use std::sync::Arc;
 
 use co_cli::cmd::daemon::installed::Installed;
-use co_cli::cmd::daemon::reads::OwnersReads;
+use co_cli::cmd::daemon::reads::{Counting, OwnersReads};
 use co_command::reads::{Answered, OwnersGh, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
+use co_github::{Counts, Payer};
 use co_messages::answer::{Asking, Identify};
 use co_sys::Process;
 use serde_json::value::to_raw_value;
@@ -43,17 +44,24 @@ impl CommandRunner for Echo {
 
 /// The daemon's handler, in a company with an App.
 struct Desk {
-    reads: OwnersReads<Echo, SystemClock>,
+    reads: OwnersReads<Counting<Echo>, SystemClock>,
     build: TempDir,
+    counts: Counts,
 }
 
 impl Desk {
     fn new() -> Desk {
         let build = tempfile::tempdir().expect("a build folder");
         fs::write(build.path().join("app.toml"), APP).expect("the App's settings");
+        let counts = Counts::default();
+        let runner = Counting {
+            runner: Echo,
+            counts: counts.clone(),
+        };
         Desk {
+            counts,
             reads: OwnersReads {
-                gh: Some(OwnersGh::of(Echo, SystemClock, "gh".into(), "/home/ada".into())),
+                gh: Some(OwnersGh::of(runner, SystemClock, "gh".into(), "/home/ada".into())),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(Nobody),
@@ -120,4 +128,29 @@ fn a_daemon_that_reads_nothing_leaves_it_to_the_caller() {
     fs::write(desk.build.path().join("app.toml"), APP).expect("the App's settings");
     desk.reads.gh = None;
     assert!(desk.ask(process::id(), &VIEW).is_err());
+}
+
+/// `co github` shows them. Break: count for the route that runs them, or not at all.
+#[test]
+fn each_call_is_counted_for_the_member() {
+    let desk = Desk::new();
+    for words in [
+        VIEW.as_slice(),
+        &VIEW,
+        &["api", "repos/ada/company/pulls/9"],
+        &["api", "rate_limit"],
+    ] {
+        assert!(desk.ask(process::id(), words).is_ok(), "{words:?}");
+    }
+    let counted = desk.counts.take();
+    let told: Vec<_> = counted
+        .iter()
+        .map(|(asked, times)| (asked.part.to_string(), asked.route.to_string(), times.calls))
+        .collect();
+    let member = || "member without a session".to_owned();
+    assert_eq!(
+        told,
+        [(member(), "pulls/N".to_owned(), 1), (member(), "pr view".to_owned(), 2)]
+    );
+    assert!(counted.keys().all(|asked| asked.payer == Payer::Holder));
 }

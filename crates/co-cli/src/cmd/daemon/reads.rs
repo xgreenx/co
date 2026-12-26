@@ -3,13 +3,36 @@
 use co_command::ghapp::AppConfig;
 use co_command::reads::{Answered, Of, OwnersGh, Read, ReadError, ReadRoute};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Build, Clock, CommandRunner, Refusal};
+use co_core::{Build, Clock, Command, CommandRunner, Done, Refusal, RunError};
+use co_github::{Counts, Part};
 use serde_json::value::RawValue;
 
 use super::installed::Installed;
 
-/// Whose reads a caller without a session counts among.
-const NO_SESSION: &str = "the callers without a session";
+/// Whom the reads of a caller without a session are counted for.
+const NO_SESSION: &str = "without a session";
+
+/// Runs gh, each call counted for the part that asks.
+pub struct Counting<R> {
+    /// What starts it.
+    pub runner: R,
+    /// Where the daemon's own calls are counted too.
+    pub counts: Counts,
+}
+
+impl<R: CommandRunner> CommandRunner for Counting<R> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let done = self.runner.run(command);
+        let words = command.argv().iter().skip(1).map(String::as_str);
+        let words: Vec<_> = words.filter(|word| !word.starts_with("--")).collect();
+        // GitHub takes the question what is left from no limit.
+        if words != ["api", "rate_limit"] {
+            let said = done.as_ref().map(|done| String::from_utf8_lossy(&done.stderr));
+            self.counts.ran(&words, &said.unwrap_or_default());
+        }
+        done
+    }
+}
 
 /// Runs a read for the installed `co` alone.
 pub struct OwnersReads<R, C> {
@@ -31,7 +54,7 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         let accounts = AppConfig::load(&self.build)?.installations;
         let member = self.installed.identify.asking(caller);
         let member = member.map_or_else(|_| NO_SESSION.to_owned(), |asking| asking.name.to_string());
-        let answered = gh.read(&member, read, |account| accounts.contains_key(account));
+        let answered = Part::member(&member).does(|| gh.read(read, |account| accounts.contains_key(account)));
         let whose = match read.whose() {
             Of::Repo(repo) => repo.to_string(),
             Of::Account(account) => account.clone(),

@@ -312,7 +312,7 @@ fn on_ada(account: &str) -> bool {
 #[test]
 fn a_member_gets_what_gh_prints_and_its_exit_code() {
     let gh = Gh::of("private", b"open\n");
-    let shown = owners(&gh, Hands::at(noon())).read("dev-1", &read("pr view 9").expect("a read"), on_ada);
+    let shown = owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
     let shown = shown.expect("an answer");
     let printed = Shown {
         out: "open\n".to_owned(),
@@ -333,20 +333,20 @@ fn a_member_gets_what_gh_prints_and_its_exit_code() {
 fn outside_the_app_s_accounts_a_public_repository_alone_is_read() {
     let (closed, open) = (Gh::of("private", b""), Gh::of("public", b""));
     let elsewhere = read("pr view 9 -R o/r").expect("a read");
-    let refused = owners(&closed, Hands::at(noon())).read("dev-1", &elsewhere, on_ada);
+    let refused = owners(&closed, Hands::at(noon())).read(&elsewhere, on_ada);
     assert!(matches!(refused, Err(ReadError::Private(_))), "{refused:?}");
     assert_eq!(closed.started().len(), 1, "the read itself did not run");
-    let account = owners(&closed, Hands::at(noon())).read("dev-1", &read("repo list o").expect("a read"), on_ada);
+    let account = owners(&closed, Hands::at(noon())).read(&read("repo list o").expect("a read"), on_ada);
     assert!(matches!(account, Err(ReadError::Outside(_))), "{account:?}");
 
     let clock = Hands::at(noon());
     let reads = owners(&open, clock.clone());
     for calls in [2, 3] {
-        reads.read("dev-1", &elsewhere, on_ada).expect("an answer");
+        reads.read(&elsewhere, on_ada).expect("an answer");
         assert_eq!(open.started().len(), calls);
     }
     clock.pass(SignedDuration::from_hours(1));
-    reads.read("dev-1", &elsewhere, on_ada).expect("an answer");
+    reads.read(&elsewhere, on_ada).expect("an answer");
     assert_eq!(open.started().len(), 5);
 }
 
@@ -359,7 +359,7 @@ fn a_look_that_failed_says_so() {
         ("gh: Bad Gateway (HTTP 502)", false),
     ] {
         let reads = OwnersGh::of(Fails(said), Hands::at(noon()), "gh".into(), "/".into());
-        let refused = reads.read("dev-1", &elsewhere, on_ada).expect_err("a refusal");
+        let refused = reads.read(&elsewhere, on_ada).expect_err("a refusal");
         assert_eq!(matches!(refused, ReadError::Private(_)), private, "{refused}");
         assert_eq!(refused.to_string().contains("HTTP 502"), !private, "{refused}");
     }
@@ -430,14 +430,12 @@ fn a_route_s_pages_are_asked_for_one_by_one() {
     let gh = Pages::of(3);
     let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
     let shown = |line: &str| {
-        let shown = reads.read("dev-1", &read(line).expect("a read"), on_ada);
+        let shown = reads.read(&read(line).expect("a read"), on_ada);
         gh.started.lock().expect("the calls").drain(..).for_each(drop);
         shown.expect("an answer").out
     };
     let asked = "api repos/ada/company/pulls?state=all&per_page=1 --paginate -X GET -f base=main -f per_page=2";
-    reads
-        .read("dev-1", &read(asked).expect("a read"), on_ada)
-        .expect("an answer");
+    reads.read(&read(asked).expect("a read"), on_ada).expect("an answer");
     let first = "gh api --method=GET --raw-field=base=main --include -- repos/ada/company/pulls?state=all&per_page=100";
     let next = |page| format!("gh api --method=GET --include -- repos/ada/company/pulls?per_page=100&page={page}");
     let started: Vec<_> = gh.started.lock().expect("the calls").drain(..).collect();
@@ -463,32 +461,30 @@ fn a_route_with_too_many_pages_ends_at_the_most() {
     let gh = Pages::of(usize::MAX);
     let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
     let all = read("api repos/ada/company/pulls --paginate").expect("a read");
-    let more = reads.read("dev-1", &all, on_ada);
+    let more = reads.read(&all, on_ada);
     assert!(matches!(more, Err(ReadError::More)), "{more:?}");
     assert_eq!(gh.started.lock().expect("the calls").len(), MOST / 100);
 }
 
-/// Break: let a member hold every connection of the daemon, or count a read that ended.
+/// Break: let reads hold every connection of the daemon, or keep the place of one that ended.
 #[test]
-fn a_member_s_reads_run_a_few_at_once() {
+fn reads_leave_the_daemon_places_for_all_else() {
     let gate = Arc::new(Barrier::new(AT_ONCE + 1));
     let reads = OwnersGh::of(Gate(gate.clone()), Hands::at(noon()), "gh".into(), "/".into());
     let (held, free) = (read("pr view 9").expect("a read"), read("pr view 1").expect("a read"));
     thread::scope(|scope| {
         let running: Vec<_> = (0..AT_ONCE)
-            .map(|_| scope.spawn(|| reads.read("dev-1", &held, on_ada).is_ok()))
+            .map(|_| scope.spawn(|| reads.read(&held, on_ada).is_ok()))
             .collect();
         gate.wait();
-        let more = reads.read("dev-1", &free, on_ada);
-        let another = reads.read("dev-2", &free, on_ada);
+        let more = reads.read(&free, on_ada);
         gate.wait();
         assert!(matches!(more, Err(ReadError::AtOnce)), "{more:?}");
-        assert!(another.is_ok(), "{another:?}");
         for one in running {
             assert!(one.join().expect("a read"));
         }
     });
-    assert!(reads.read("dev-1", &free, on_ada).is_ok());
+    assert!(reads.read(&free, on_ada).is_ok());
 }
 
 /// `--jq` prints the environment. Break: run gh with the daemon's own, or with a token there.
@@ -497,7 +493,7 @@ fn gh_s_environment_is_the_same_for_all() {
     let gh = Gh::of("private", b"");
     let reads = owners(&gh, Hands::at(noon()));
     reads
-        .read("dev-1", &read("pr view 9").expect("a read"), on_ada)
+        .read(&read("pr view 9").expect("a read"), on_ada)
         .expect("an answer");
     let env = gh.env.lock().expect("the environments").join("\n");
     assert!(!env.contains("TOKEN") && !env.contains("CARGO"), "{env}");
@@ -506,7 +502,7 @@ fn gh_s_environment_is_the_same_for_all() {
 #[test]
 fn what_is_no_text_is_not_given() {
     let gh = Gh::of("private", &[0xff, 0xfe]);
-    let given = owners(&gh, Hands::at(noon())).read("dev-1", &read("pr view 9").expect("a read"), on_ada);
+    let given = owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
     assert!(matches!(given, Err(ReadError::NoText)), "{given:?}");
 }
 
