@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 
 use clap::Args;
-use co_callers::{Asked, Count, Shelf, Step, TraceShelf, Traces, Way};
+use co_callers::{Asked, Count, Step, TraceShelf, Traces, Way};
 use co_core::{PullRequestRef, Refusal, ShortSha as _, System};
 
 use super::{By, Here, NoWay, name};
@@ -58,9 +58,12 @@ impl TracesArgs {
             base,
             head,
         };
-        let shelf: Shelf = here.shelf(ctx)?;
-        let traces = shelf.traces(&asked, &System::default())?;
-        traces.ok_or_else(|| Here::no_index(&asked.base))
+        for shelf in here.shelves(ctx)? {
+            if let Some(traces) = shelf.traces(&asked, &System::default())? {
+                return Ok(traces);
+            }
+        }
+        Err(Here::no_index(&asked.base))
     }
 
     fn write(&self, traces: &Traces, out: &mut dyn Write) -> io::Result<()> {

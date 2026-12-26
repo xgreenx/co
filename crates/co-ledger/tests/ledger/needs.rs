@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::fs;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use co_core::company::{
     APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
@@ -15,7 +16,7 @@ use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{
-    Activity, Association, ByPr, GitHub as _, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision,
+    Activity, Answers, Association, GitHub as _, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision,
     SearchHit, SearchKind,
 };
 use co_ledger::needs::{Blocked, Item, Needs, NeedsError, Project, Question, Reads, Searches, Tells, Title};
@@ -56,7 +57,7 @@ enum Table {
 struct Asks<'c> {
     github: &'c FakeGitHub,
     /// Whether the owner merges a PR.
-    owners: &'c (dyn Fn(&PullRequestRef) -> bool + Sync),
+    owners: &'c (dyn Fn(&PullRequestRef) -> Result<bool, GitHubError> + Sync),
 }
 
 impl Tells for Asks<'_> {
@@ -64,20 +65,20 @@ impl Tells for Asks<'_> {
         Searches::of(self.github, &ACCOUNTS)
     }
 
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>, GitHubError> {
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError> {
         self.github.merge_states(prs)
     }
 
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>, GitHubError> {
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError> {
         self.github.activity(prs)
     }
 
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>, GitHubError> {
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError> {
         self.github.pr_states(prs)
     }
 
     fn owner_merges(&self, pr: &PullRequestRef, _: &Said) -> Result<bool, GitHubError> {
-        Ok((self.owners)(pr))
+        (self.owners)(pr)
     }
 }
 
@@ -111,7 +112,7 @@ impl Case {
 
     fn needs_at(&self, now: At, table: Table) -> Result<Needs, Box<dyn Error>> {
         let owners = |pr: &PullRequestRef| {
-            matches!(table, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company")
+            Ok(matches!(table, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company"))
         };
         let asks = Asks {
             github: &self.github,
@@ -686,7 +687,7 @@ mod waits_on_the_owner {
         fn under_merge(&self, owners: &[&str]) -> Result<Vec<(String, String)>, Box<dyn Error>> {
             let asks = Asks {
                 github: &self.github,
-                owners: &|pr| owners.contains(&pr.to_string().as_str()),
+                owners: &|pr| Ok(owners.contains(&pr.to_string().as_str())),
             };
             let reads = Reads {
                 store: &self.store,
@@ -1159,5 +1160,63 @@ fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
     let text = needs.text();
     assert_eq!(text.matches("from outside").count(), 2, "{text}");
     assert_eq!(text.matches("title of").count(), 3, "{text}");
+    Ok(())
+}
+
+/// Breaks: print no board while one account's limit is used up; or leave out what was not read and say nothing.
+#[test]
+fn a_paused_accounts_requests_are_named_as_not_read_beside_the_board() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([
+            hit(URL, 1.0, 0.5).by(APP),
+            hit(OTHER_PR, 30.0, 20.0).by(APP),
+            hit(STALE_PR, 30.0, 20.0).by(APP),
+        ]),
+    );
+    case.merge_state(URL, MergeStatus::Clean, None, None);
+    case.github
+        .activities
+        .insert(URL.to_owned(), activity(&[note("bo", 0.5)]));
+    case.github.paused.insert("acme-labs".to_owned());
+    let needs = case.needs()?;
+    assert_eq!(urls(&needs.merge), [URL]);
+    assert_eq!(needs.unread, [OTHER_PR, STALE_PR].map(pull).into());
+    let text = needs.text();
+    let (_, said) = text
+        .split_once("Not read, so a section may lack them\n")
+        .expect("the section");
+    assert!(said.contains(OTHER_PR), "{text}");
+    Ok(())
+}
+
+/// Break: fail where whose merge it is could not be told for a used-up limit.
+#[test]
+fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([hit(URL, 1.0, 0.5).by(APP)]),
+    );
+    case.github.paused.insert("ada".to_owned());
+    let asks = Asks {
+        github: &case.github,
+        owners: &|_| {
+            Err(GitHubError::Paused {
+                left: Duration::from_secs(60),
+            })
+        },
+    };
+    let reads = Reads {
+        store: &case.store,
+        github: &asks,
+    };
+    let needs = Needs::of(&reads, at(NOW))?;
+    assert_eq!((needs.merge.len(), needs.unread), (0, [pull(URL)].into()));
     Ok(())
 }

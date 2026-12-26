@@ -326,7 +326,7 @@ impl OnGitHub for OnPull<'_> {
         if self.merges.is_none() || before.pressed {
             return Ok(None);
         }
-        let read = github.checks(slice::from_ref(self.pr))?.remove(self.pr);
+        let read = github.checks(slice::from_ref(self.pr))?.whole()?.remove(self.pr);
         let Some(ci) = read else {
             return Ok(Some("GitHub doesn't show how its checks stand".into()));
         };

@@ -8,7 +8,7 @@ use crate::hook::notices::told::{Freed, Told};
 use crate::lastmerge::{Merged, Moment};
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, PrState, PullRequestRef, Ruling};
-use co_github::{GitHub, Settlement};
+use co_github::{Answers, GitHub, Settlement};
 use co_messages::members::Staff as _;
 use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
@@ -202,7 +202,7 @@ impl<G: GitHub> Teller<G> {
             return Ok(freed);
         }
         let prs: Vec<PullRequestRef> = waiting.iter().map(|(open, _)| open.clone()).collect();
-        let heads = self.github.heads(&prs).map_err(|e| {
+        let heads = self.github.heads(&prs).and_then(Answers::whole).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: GitHub did not read the PRs waiting on a merge");
             Untold
         })?;

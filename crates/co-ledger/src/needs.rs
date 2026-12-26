@@ -15,7 +15,7 @@ pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
 use co_core::{At, PrState, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
-use co_github::{Activity, Beside as _, ByPr, GitHub, GitHubError, MergeState, SearchKind};
+use co_github::{Activity, Answers, Beside as _, GitHub, GitHubError, MergeState, SearchKind};
 use co_store::roster::RosterError;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Said, Tasks};
@@ -85,13 +85,13 @@ pub trait Tells {
     fn searches(&self) -> Result<Searches, NeedsError>;
 
     /// The merge state of each of `prs`.
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>, GitHubError>;
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError>;
 
     /// The comments and reviews on each of `prs`.
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>, GitHubError>;
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError>;
 
     /// Whether each of `prs` is open, merged or closed.
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>, GitHubError>;
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError>;
 
     /// Whether the owner, rather than the company, merges `pr` at its merge turn, by the checks its approves say.
     fn owner_merges(&self, pr: &PullRequestRef, said: &Said) -> Result<bool, GitHubError>;
@@ -123,6 +123,9 @@ pub struct Needs {
     pub answer: Vec<Item>,
     /// Our PRs with their approvals in, waiting on their team lead.
     pub approved: Vec<Approved>,
+    /// PRs that were not read, as those of an account whose limit of GitHub is used up: a section may lack one of them,
+    /// or what blocks it.
+    pub unread: BTreeSet<PullRequestRef>,
     /// The size of the message logs.
     pub message_bytes: u64,
 }
@@ -206,10 +209,17 @@ impl Needs {
             let activity = scope.beside(|| reads.github.activity(&ready));
             (reads.github.merge_states(&asked), activity.joined())
         });
-        let (states, activity) = (states?, activity?);
-        let merge = at_merge.merge(&approved, &states, |pr, said| reads.github.owner_merges(pr, said))?;
+        let (states, unsettled) = Answers::past_limit(states, &asked)?.apart();
+        let (activity, unheard) = Answers::past_limit(activity, &ready)?.apart();
+        let mut unread: BTreeSet<PullRequestRef> = unsettled.prs().chain(unheard.prs()).cloned().collect();
+        let merge = at_merge.merge(
+            &approved,
+            &states,
+            |pr, said| reads.github.owner_merges(pr, said),
+            &mut unread,
+        )?;
         let waiting: BTreeSet<&PullRequestRef> = merge.iter().map(|(pr, _)| pr).collect();
-        let approved = company.unmerged(reads, &waiting)?;
+        let approved = company.unmerged(reads, &waiting, &mut unread)?;
         let answer = company.answer(&activity);
         let (review, old_review) = company.review(searches.review, &waiting);
         let shown = merge.iter().chain(&answer).map(|(pr, _)| pr).collect();
@@ -235,6 +245,7 @@ impl Needs {
             stale,
             answer: items(answer),
             approved,
+            unread,
             message_bytes: reads.store.message_bytes()?,
         })
     }
@@ -260,7 +271,7 @@ impl Needs {
         let summary: Vec<String> = counts.iter().map(|(n, what)| format!("{n} {what}")).collect();
         let mut lines = vec![format!("Needs you: {}", summary.join(" · "))];
         let owner = |item: &Item, none: &str| item.owner.as_ref().map_or(none.to_owned(), |owner| owner.task.clone());
-        let sections: [(&str, Vec<String>); 10] = [
+        let sections: [(&str, Vec<String>); 11] = [
             (
                 "Merge",
                 self.merge
@@ -356,6 +367,10 @@ impl Needs {
                     })
                     .collect(),
             ),
+            (
+                "Not read, so a section may lack them",
+                self.unread.iter().map(|pr| line(&[&pr.to_string()])).collect(),
+            ),
         ];
         for (title, rows) in sections {
             if !rows.is_empty() {
@@ -408,6 +423,7 @@ struct Board<'n> {
     stale: Vec<item::Row<'n>>,
     answer: Vec<item::Row<'n>>,
     approved: Vec<store::ApprovedRow<'n>>,
+    unread: Vec<String>,
     message_bytes: u64,
 }
 
@@ -427,6 +443,7 @@ impl<'n> From<&'n Needs> for Board<'n> {
             stale: rows(&needs.stale),
             answer: rows(&needs.answer),
             approved: needs.approved.iter().map(Into::into).collect(),
+            unread: needs.unread.iter().map(ToString::to_string).collect(),
             message_bytes: needs.message_bytes,
         }
     }

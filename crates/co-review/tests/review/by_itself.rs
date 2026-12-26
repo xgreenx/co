@@ -316,6 +316,23 @@ fn a_request_that_moved_while_it_was_read_ahead_is_read_again() -> Outcome {
     Ok(())
 }
 
+/// The limit of another account is used up. Break: let what one account leaves unread throw away the other's answers.
+#[test]
+fn a_request_read_ahead_beside_a_paused_accounts_one_is_not_read_again() -> Outcome {
+    let mut request = Complete::open()?;
+    request.github.paused.insert("elsewhere".to_owned());
+    let paused = "https://github.com/elsewhere/tools/pull/3";
+    request.github.stands_as(URL, paused);
+    request.ahead = request
+        .desk
+        .co("manager")
+        .ahead(&request.github, &[pull(paused), pull(URL)]);
+    let asked = request.github.looks_asked.load(Ordering::Relaxed);
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    assert_eq!(request.github.looks_asked.load(Ordering::Relaxed), asked);
+    Ok(())
+}
+
 /// A change to a complete request.
 type Edit = fn(&mut Complete) -> Outcome;
 

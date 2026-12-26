@@ -46,6 +46,11 @@ impl Used {
         THREAD.get()
     }
 
+    /// Counts for this thread too what a thread that it started used: the process has counted that already.
+    pub fn takes_on(used: Used) {
+        THREAD.set(THREAD.get() + used);
+    }
+
     /// What all threads of the process have asked for since it began.
     pub fn by_the_process() -> Used {
         PROCESS.lock().map(|used| *used).unwrap_or_default()

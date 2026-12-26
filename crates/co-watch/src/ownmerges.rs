@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::{PullRequestRef, Refusal, Repo, Sha};
-use co_github::{Ci, GitHub, RequiredChecks, Settlement};
+use co_github::{Answers, Ci, GitHub, RequiredChecks, Settlement};
 
 use crate::followmain::{Comes, MAIN};
 
@@ -60,8 +60,11 @@ impl<G: GitHub, R: Reviewed> OwnMerges<G, R> {
         let (checks, settled) = match prs.is_empty() {
             true => Default::default(),
             false => (
-                self.github.checks(&prs).map_err(Refusal::of)?,
-                self.github.settlements(&prs).map_err(Refusal::of)?,
+                self.github.checks(&prs).and_then(Answers::whole).map_err(Refusal::of)?,
+                self.github
+                    .settlements(&prs)
+                    .and_then(Answers::whole)
+                    .map_err(Refusal::of)?,
             ),
         };
         Ok(Told {

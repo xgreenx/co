@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use co_cli::Company;
 use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::daemon::copies::CopyUse;
 use co_cli::cmd::env_file::EnvFile;
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
@@ -811,6 +812,21 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
         logged,
         [message(&one, "before the restart"), message(&two, "after the restart")]
     );
+}
+
+/// Break: open the copies before the older version's folders are moved, or never move them.
+#[test]
+fn a_daemon_s_start_takes_over_the_copies_of_an_older_version() {
+    let lab = Lab::open();
+    let daemon = lab.daemon();
+    let old = daemon.folder().with_file_name("mirrors");
+    fs::create_dir_all(&old).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(old.join("held"), "").unwrap_or_else(|e| panic!("{e}"));
+
+    lab.serving(RESTART).crash();
+
+    assert!(daemon.mirrors(CopyUse::Conflicts).folder.join("held").exists());
+    assert!(!old.exists());
 }
 
 /// Break: leave the limit of open files as the daemon finds it.

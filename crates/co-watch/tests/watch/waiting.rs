@@ -173,3 +173,21 @@ fn all_is_read_again_after_five_minutes() {
     case.passes(1);
     assert_eq!(case.look(), first);
 }
+
+/// Breaks: take a request that a used-up limit left unread for one that is gone; answer from memory without its name; or
+/// not ask for it again at the next look.
+#[test]
+fn what_a_used_up_limit_left_unread_is_named_and_asked_for_again() {
+    let mut case = Case::new();
+    let account = pull(APPROVED).repo.owner().to_owned();
+    case.github.paused.insert(account.clone());
+    case.look();
+    let board = |case: &Case| case.waiting.needs(case.folder.store().reading()).expect("the board");
+    assert_eq!(board(&case).unread, [pull(APPROVED)].into());
+    assert_eq!(case.calls(), BTreeMap::new());
+
+    case.github.paused.remove(&account);
+    assert_eq!(case.look(), BTreeMap::from([("activity", 1), ("merge_states", 1)]));
+    assert_eq!(board(&case).unread, [].into());
+    assert_eq!(case.to_merge().expect("the board"), [APPROVED]);
+}

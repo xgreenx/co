@@ -8,10 +8,10 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use std::{io, mem, thread};
+use std::{io, mem, slice, thread};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Whole as _};
-use co_github::{Activity, ByPr, GitHub, GitHubError, MergeState, MergeStatus};
+use co_github::{Activity, Answers, ByPr, GitHub, GitHubError, MergeState, MergeStatus, Unread};
 use co_ledger::needs::{Needs, NeedsError, Reads, Searches, Tells};
 use co_messages::messages::room::{Part, Room};
 use co_store::settings::Settings;
@@ -38,6 +38,8 @@ enum Heard<T> {
     Unasked,
     /// It was, and left the request out, as one that is gone.
     Nothing,
+    /// It was not read, as a limit was used up: the next look asks for it again.
+    Unread(Arc<GitHubError>),
     Said(T),
 }
 
@@ -55,8 +57,8 @@ struct Known {
     state: Heard<MergeState>,
     activity: Heard<Activity>,
     open: Heard<PrState>,
-    /// Whether the owner merges it, by what its approves say.
-    owners: Vec<(Said, bool)>,
+    /// Whether the owner merges it, by what its approves say; the error where a limit was used up.
+    owners: Vec<(Said, Result<bool, Arc<GitHubError>>)>,
 }
 
 /// What was read of GitHub.
@@ -242,10 +244,11 @@ impl Look<'_> {
         &self,
         prs: &[PullRequestRef],
         held: impl Fn(&PullRequestRef, Option<&Known>) -> Heard<T>,
-        read: impl FnOnce(&dyn GitHub, &[PullRequestRef]) -> Result<ByPr<T>, GitHubError>,
+        read: impl FnOnce(&dyn GitHub, &[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
         keep: impl Fn(&mut Known, Heard<T>),
-    ) -> Result<ByPr<T>, GitHubError> {
+    ) -> Result<Answers<T>, GitHubError> {
         let mut told = ByPr::default();
+        let mut unread = Unread::default();
         let mut missing = Vec::new();
         {
             let memory = self.kept.memory();
@@ -253,19 +256,26 @@ impl Look<'_> {
                 match held(pr, memory.requests.get(pr)) {
                     Heard::Said(one) => drop(told.insert(pr.clone(), one)),
                     Heard::Nothing => {}
-                    Heard::Unasked => missing.push(pr.clone()),
+                    Heard::Unread(error) if self.asks.is_none() => {
+                        unread.extend(Unread::all(slice::from_ref(pr), GitHubError::Kept(error)));
+                    }
+                    Heard::Unread(_) | Heard::Unasked => missing.push(pr.clone()),
                 }
             }
         }
         if let Some(outside) = self.asks.filter(|_| !missing.is_empty()) {
-            let news = read(outside.github, &missing)?;
-            for pr in missing {
-                let one = news.get(&pr).cloned();
-                self.keep(&pr, |known| keep(known, one.clone().into()));
-                told.extend(one.map(|one| (pr, one)));
+            let (news, lacking) = Answers::past_limit(read(outside.github, &missing), &missing)?.apart();
+            for pr in &missing {
+                let one = match lacking.why(pr) {
+                    Some(error) => Heard::Unread(Arc::clone(error)),
+                    None => news.get(pr).cloned().into(),
+                };
+                self.keep(pr, |known| keep(known, one));
             }
+            told.extend(news);
+            unread.extend(lacking);
         }
-        Ok(told)
+        Ok(Answers::new(told, unread))
     }
 
     fn keep(&self, pr: &PullRequestRef, keep: impl FnOnce(&mut Known)) {
@@ -294,7 +304,7 @@ impl Tells for Look<'_> {
     }
 
     /// One that GitHub was still working out is asked for again at each look: nothing announces its end.
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>, GitHubError> {
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
             let there = requests.fresh(pr, self.now).and_then(|(standing, _)| standing.told());
@@ -314,7 +324,7 @@ impl Tells for Look<'_> {
         )
     }
 
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>, GitHubError> {
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
             let there = requests.fresh(pr, self.now).and_then(|(standing, _)| standing.told());
@@ -331,7 +341,7 @@ impl Tells for Look<'_> {
         )
     }
 
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>, GitHubError> {
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError> {
         let held =
             |_: &PullRequestRef, known: Option<&Known>| known.map(|known| known.open.clone()).unwrap_or_default();
         self.each(
@@ -346,17 +356,26 @@ impl Tells for Look<'_> {
     fn owner_merges(&self, pr: &PullRequestRef, said: &Said) -> Result<bool, GitHubError> {
         let held = self.kept.memory().requests.get(pr).and_then(|known| {
             let of = known.owners.iter().find(|(by, _)| by == said);
-            of.map(|(_, owners)| *owners)
+            of.map(|(_, owners)| owners.clone())
         });
-        let (Some(outside), None) = (self.asks, held) else {
-            return Ok(held.unwrap_or_default());
+        let outside = match (self.asks, held) {
+            (_, Some(Ok(owners))) => return Ok(owners),
+            (None, held) => return held.unwrap_or(Ok(false)).map_err(GitHubError::Kept),
+            (Some(outside), _) => outside,
         };
         let judge = Judge {
             table: outside.merge,
             github: outside.github,
         };
-        let owners = judge.ruling(pr, said, &NoReviews)? != Ruling::Company;
-        self.keep(pr, |known| known.owners.push((said.clone(), owners)));
-        Ok(owners)
+        let owners = match judge.ruling(pr, said, &NoReviews) {
+            Ok(ruling) => Ok(ruling != Ruling::Company),
+            Err(error) if error.limited() => Err(Arc::new(error)),
+            Err(error) => return Err(error),
+        };
+        self.keep(pr, |known| {
+            known.owners.retain(|(by, _)| by != said);
+            known.owners.push((said.clone(), owners.clone()));
+        });
+        owners.map_err(GitHubError::Kept)
     }
 }

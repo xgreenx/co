@@ -224,10 +224,11 @@ impl GitHubError {
     }
 
     /// Whether a rate limit is used up, as GitHub said just now or a moment ago.
-    pub(crate) fn limited(&self) -> bool {
+    pub fn limited(&self) -> bool {
         match self {
             Self::Failed { stderr, .. } => stderr.contains("rate limit"),
             Self::Limited { .. } | Self::Paused { .. } => true,
+            Self::Kept(error) => error.limited(),
             _ => false,
         }
     }
