@@ -88,9 +88,7 @@ impl Lint {
             name: "growing-function",
             question: "Which part of it can stand alone?",
             starts: LintMode::Told,
-            reads: &[
-                ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
-            ],
+            reads: &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
             finds: Finds::InFile(|file| file.growth().map_err(|why| why.to_string())),
         },
         Lint {
@@ -125,7 +123,8 @@ impl Lint {
 
     /// What the lint called `name` finds in `tree`, where it is one over a whole repository.
     pub(crate) fn in_tree(name: &LintName, tree: &Tree<'_>) -> Vec<Found> {
-        let Some(Finds::InTree(finds)) = Lint::called(name.as_str()).map(|lint| lint.finds)
+        let Some(Finds::InTree(finds)) =
+            Lint::called(name.as_str()).map(|lint| lint.finds)
         else {
             return Vec::new();
         };

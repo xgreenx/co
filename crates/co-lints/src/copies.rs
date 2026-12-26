@@ -59,7 +59,8 @@ impl Tongue {
     fn counted(self, text: &str) -> Vec<Word<'_>> {
         let mut top = text.lines().take(TOP);
         if text.len() > LONGEST
-            || top.any(|line| GENERATED.iter().any(|mark| line.contains(mark))) {
+            || top.any(|line| GENERATED.iter().any(|mark| line.contains(mark)))
+        {
             return Vec::new();
         }
         let uses = match self {

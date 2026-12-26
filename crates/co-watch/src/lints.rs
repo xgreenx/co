@@ -156,7 +156,8 @@ impl Linter {
                 linted.read.extend(over_tree);
             }
             Err(why) => {
-                let why = format!("the repository was not compared with the change: {why}");
+                let why =
+                    format!("the repository was not compared with the change: {why}");
                 linted.unread.push(why);
             }
         }

@@ -28,7 +28,9 @@ impl Tongue {
 
     /// That of the file at `path`; none for one that is not cut.
     pub(crate) fn of(path: &str) -> Option<Tongue> {
-        let ending = Tongue::ENDINGS.iter().find(|ending| path.ends_with(*ending))?;
+        let ending = Tongue::ENDINGS
+            .iter()
+            .find(|ending| path.ends_with(*ending))?;
         Some(match *ending {
             ".rs" => Tongue::Rust,
             ".sol" => Tongue::Solidity,

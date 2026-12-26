@@ -35,8 +35,11 @@ fn a_function_over_two_hundred_lines_that_grows_by_ten_is_asked_about() {
         let body = body(lines);
         format!("import a from 'a'\nfunction draw() {{\n{body}}}\n")
     };
-    let says =
-        |has, more| vec![format!("2: `draw` has {has} lines, {more} more than before")];
+    let says = |has, more| {
+        vec![format!(
+            "2: `draw` has {has} lines, {more} more than before"
+        )]
+    };
     for (before, after, asks) in [
         (Some(250), 260, says(262, 10)),
         (Some(150), 199, says(201, 49)),
@@ -82,10 +85,7 @@ fn of_two_functions_the_one_that_grew_is_asked_about() {
     };
     let before = text(20, 250);
     let inner = asked("page.ts", Some(&before), &text(20, 270));
-    assert_eq!(
-        inner,
-        ["22: `page.row` has 272 lines, 20 more than before"]
-    );
+    assert_eq!(inner, ["22: `page.row` has 272 lines, 20 more than before"]);
     let both = asked("page.ts", Some(&before), &text(40, 270));
     assert_eq!(
         both,
@@ -102,8 +102,5 @@ fn two_functions_of_one_name_are_told_apart_by_their_order() {
     let one = |lines| format!("{{\n  const load = () => {{\n{}  }}\n}}\n", body(lines));
     let text = |second| format!("{}{}", one(5), one(second));
     let found = asked("page.ts", Some(&text(250)), &text(265));
-    assert_eq!(
-        found,
-        ["11: `load` has 267 lines, 15 more than before"]
-    );
+    assert_eq!(found, ["11: `load` has 267 lines, 15 more than before"]);
 }
