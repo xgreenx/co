@@ -408,6 +408,51 @@ enum StepBody {
 }
 
 impl StepRow {
+    /// Those of the file of the task `task_id`, without a last line cut short.
+    pub fn all(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<Vec<StepRow>, StepsError> {
+        let text = tasks.text(task_id, TaskFile::Steps)?;
+        let whole = text.rfind('\n').map_or("", |end| &text[..end]);
+        let read = |(line, written)| {
+            serde_json::from_str(written).map_err(|source| StepsError::Unread {
+                task: task_id.to_owned(),
+                line,
+                source,
+            })
+        };
+        (1..).zip(whole.lines()).map(read).collect()
+    }
+
+    /// Who wrote it.
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// Whether this version writes its kind.
+    pub fn is_known(&self) -> bool {
+        self.body != StepBody::Unknown
+    }
+
+    /// The rows whose steps it takes over.
+    pub fn was(&self) -> &[Subtask] {
+        match &self.body {
+            StepBody::Written { was, .. } => was,
+            StepBody::Done { .. } | StepBody::Reopened { .. } | StepBody::Unknown => &[],
+        }
+    }
+
+    /// Whether it is the mark `standing`, which stands at the row `was`.
+    pub fn repeats(&self, standing: &StepRow, was: &Subtask) -> bool {
+        let marks =
+            matches!(self.body, StepBody::Done { .. } | StepBody::Reopened { .. });
+        marks
+            && standing.row == was.row
+            && (self.at, &self.session, &self.body)
+                == (standing.at, &standing.session, &standing.body)
+    }
+
     /// `steps` for the row named `row`, written by `session`.
     pub fn written(at: At, session: &str, row: &str, steps: StepList) -> StepRow {
         StepRow {
@@ -867,16 +912,8 @@ impl RowSteps {
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
     ) -> Result<RowSteps, StepsError> {
-        let text = tasks.text(task_id, TaskFile::Steps)?;
-        let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let mut rows = RowSteps::default();
-        for (line, written) in (1..).zip(whole.lines()) {
-            let row: StepRow =
-                serde_json::from_str(written).map_err(|source| StepsError::Unread {
-                    task: task_id.to_owned(),
-                    line,
-                    source,
-                })?;
+        for row in StepRow::all(tasks, task_id)? {
             rows.add(row);
         }
         Ok(rows)

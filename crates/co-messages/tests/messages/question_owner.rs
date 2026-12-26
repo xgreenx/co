@@ -470,7 +470,7 @@ impl Office {
                 task: Some(task.to_string()),
                 source: "chat:1".parse().expect("a source"),
                 supersedes: None,
-                reach: Some(reach),
+                reach: Some(reach.clone()),
                 word: None,
                 keeps: keeps.map(str::to_owned),
                 wanted: None,

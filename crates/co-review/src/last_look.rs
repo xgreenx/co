@@ -188,7 +188,7 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            if let Some(opened) = task.opens_look(&opened.row, opened.requests) {
+            if let Some(opened) = task.opens_look(&opened.row, opened.requests.clone()) {
                 self.append(write, task_id.as_str(), opened.into(), None)?;
             }
             Ok(())
@@ -316,7 +316,7 @@ impl Company<'_> {
                     row: row.id().to_owned(),
                     results,
                     dropped: None,
-                    seen: Some(said),
+                    seen: Some(said.clone()),
                     parts: parts.map(|says| PartEnd { says, row: None }).collect(),
                     met: Vec::new(),
                 };
@@ -326,7 +326,7 @@ impl Company<'_> {
                     by: &by,
                     finished,
                     before: &before,
-                    questions,
+                    questions: questions.clone(),
                 };
                 let closed = self.end_row(write, task_id, end)?;
                 return Ok(Settled::Closed(Box::new(closed)));
@@ -354,7 +354,7 @@ impl Company<'_> {
                 known: String::new(),
                 changes: String::new(),
                 because: None,
-                back: (!alone).then_some(said),
+                back: (!alone).then(|| said.clone()),
                 handed_on: BTreeMap::new(),
             };
             self.append(write, task_id.as_str(), ended.into(), None)?;

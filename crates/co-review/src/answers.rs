@@ -144,6 +144,43 @@ pub struct AnswerRow {
     body: RowBody,
 }
 
+impl AnswerRow {
+    /// Who wrote it.
+    pub(crate) fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// Whether this version writes its kind.
+    pub(crate) fn is_known(&self) -> bool {
+        self.body != RowBody::Unknown
+    }
+
+    /// Whether `answers.jsonl` of the task `task_id` holds it.
+    pub(crate) fn is_shared(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<bool, LogError> {
+        Ok(AnswerLog::shared(tasks, task_id)?.contains(self))
+    }
+
+    /// The role that a reviewer is asked or answers in; none in an author's line.
+    pub(crate) fn role(&self) -> Option<&RoleKey> {
+        match &self.body {
+            RowBody::ReviewAsked { role, .. }
+            | RowBody::ReviewAnswered { role, .. }
+            | RowBody::TracesPut { role, .. }
+            | RowBody::TracesAnswered { role, .. } => Some(role),
+            RowBody::Asked(_)
+            | RowBody::Answered { .. }
+            | RowBody::Refused(_)
+            | RowBody::Judged { .. }
+            | RowBody::Stricter { .. }
+            | RowBody::Unknown => None,
+        }
+    }
+}
+
 impl TaskRow for AnswerRow {
     const FILE: TaskFile = TaskFile::Answers;
 
@@ -153,7 +190,7 @@ impl TaskRow for AnswerRow {
 }
 
 /// The name of the files of single pull requests, as an error names them.
-const OWN_FILES: &str = "answers/";
+pub(crate) const OWN_FILES: &str = "answers/";
 
 /// Writes the lines of a pull request's questions and answers.
 pub(crate) trait AddAnswers {

@@ -10,6 +10,7 @@ use std::{
     io,
     path::PathBuf,
     process,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -493,7 +494,7 @@ impl Desk {
     pub(crate) fn roster(&self, change: Change, kind: &str) {
         let line = change.line().unwrap();
         self.store
-            .write(|write| write.add_lines(FOLDER, &[line], kind))
+            .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), kind))
             .unwrap();
     }
 

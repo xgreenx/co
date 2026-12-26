@@ -694,7 +694,7 @@ impl Company<'_> {
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
         let known = self.known_for(rewrite)?;
-        let planned = store.write(|write| self.written(write, rewrite, known));
+        let planned = store.write(|write| self.written(write, rewrite, known.clone()));
         planned.map_err(|error| self.counted(error))
     }
 
@@ -1503,7 +1503,15 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, ReposAdded { repos: names }.into(), None)
+            self.append(
+                write,
+                task_id,
+                ReposAdded {
+                    repos: names.clone(),
+                }
+                .into(),
+                None,
+            )
         })
     }
 
@@ -1669,7 +1677,15 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, Needed { because }.into(), None)
+            self.append(
+                write,
+                task_id,
+                Needed {
+                    because: because.clone(),
+                }
+                .into(),
+                None,
+            )
         })
     }
 
@@ -1720,7 +1736,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, ReposRemoved { repos: names }.into(), None)
+            self.append(write, task_id, ReposRemoved { repos: names.clone() }.into(), None)
         })
     }
 

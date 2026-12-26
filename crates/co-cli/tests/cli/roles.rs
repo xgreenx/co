@@ -253,9 +253,9 @@ impl World {
             harness: "claude".to_owned(),
         };
         let line = hired.line()?;
-        self.tasks
-            .store()
-            .write(|write| write.add_lines(FOLDER, &[line], "staff hire"))?;
+        self.tasks.store().write(|write| {
+            write.add_lines(FOLDER, slice::from_ref(&line), "staff hire")
+        })?;
         Ok(())
     }
 

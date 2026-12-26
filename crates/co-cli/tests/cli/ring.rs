@@ -115,7 +115,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
     let store = git.store();
     let lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines.clone()))
         .expect("the staff lines");
     let store = Arc::new(store);
     let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
@@ -248,7 +248,7 @@ fn cuts_that_do_not_read_count_every_member_cut() {
         r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#.to_owned(),
     ];
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(torn))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(torn.clone()))
         .expect("the staff lines");
     let machine = Machine::of(
         Home::at(dir.root()),

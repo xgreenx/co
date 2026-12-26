@@ -182,7 +182,7 @@ pub struct NeedsArgs {
 }
 
 /// `co remind`'s subcommands.
-#[derive(Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum RemindCommand {
     /// A reminder due on a date.
     Add(RemindAdd),
@@ -193,7 +193,7 @@ pub enum RemindCommand {
 }
 
 /// `co remind add`.
-#[derive(Debug, Args)]
+#[derive(Clone, Debug, Args)]
 pub struct RemindAdd {
     /// YYYY-MM-DD.
     pub due: Day,
@@ -209,7 +209,7 @@ pub struct RemindAdd {
 }
 
 /// `co remind move`.
-#[derive(Debug, Args)]
+#[derive(Clone, Debug, Args)]
 pub struct RemindMove {
     /// R-….
     pub id: ReminderId,
@@ -218,7 +218,7 @@ pub struct RemindMove {
 }
 
 /// `co remind done`.
-#[derive(Debug, Args)]
+#[derive(Clone, Debug, Args)]
 pub struct RemindDone {
     /// R-….
     pub id: ReminderId,

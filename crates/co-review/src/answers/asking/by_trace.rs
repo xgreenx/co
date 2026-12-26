@@ -123,7 +123,12 @@ impl Company<'_, Store> {
                 let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
                 let put = RowBody::TracesPut {
                     role: asker.role.clone(),
-                    traced: all.pick(&log.0, &self.session.id, at.sha, asked.most),
+                    traced: all.clone().pick(
+                        &log.0,
+                        &self.session.id,
+                        at.sha,
+                        asked.most,
+                    ),
                 };
                 write.add_answers(at.task_id, &[self.row(at, put)], "traces-put")
             })?;

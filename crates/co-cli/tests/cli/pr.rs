@@ -285,7 +285,7 @@ impl Case {
         let line = held.line().expect("a roster line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("the staff's log");
     }
 
@@ -590,7 +590,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
     let case = Case::new();
     let manager = session("local_manager");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: case.folder.routing(),
         carry: &mut NoCarry,
@@ -599,7 +599,12 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
         .folder
         .store()
         .write(|write| {
-            write.create("The shop", &["ada/shop".into()], writer, &Build::compiled())
+            write.create(
+                "The shop",
+                &["ada/shop".into()],
+                writer.again(),
+                &Build::compiled(),
+            )
         })
         .expect("a task");
     let task = case.staffed(opened.id);
@@ -667,7 +672,7 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let line = hired.line().expect("a roster line");
     let store = case.folder.store();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
         .expect("the staff's log");
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";

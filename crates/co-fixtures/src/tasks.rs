@@ -138,13 +138,15 @@ impl TaskFolder {
 
     /// A new task `title` on the company's repo, opened by `session`.
     pub fn create(&self, title: &str, session: &Session) -> Task {
-        let writer = Writer {
+        let mut writer = Writer {
             session,
             routing: &self.routing,
             carry: &mut NoCarry,
         };
         self.store
-            .write(|write| write.create(title, &[REPO.into()], writer, &self.build))
+            .write(|write| {
+                write.create(title, &[REPO.into()], writer.again(), &self.build)
+            })
             .expect("a new task")
     }
 
@@ -173,7 +175,7 @@ impl TaskFolder {
             carry: &mut NoCarry,
         };
         self.store
-            .append(task_id, |_| Ok::<_, LoadError>(body), writer, text)
+            .append(task_id, |_| Ok::<_, LoadError>(body.clone()), writer, text)
     }
 
     /// The store the folder is.

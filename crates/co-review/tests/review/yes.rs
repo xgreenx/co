@@ -192,7 +192,7 @@ impl Desk {
             &self.config().approvals,
         )?;
         self.store()
-            .write(|write| write.add_rows(&[line], "ended"))?;
+            .write(|write| write.add_rows(slice::from_ref(&line), "ended"))?;
         let second = attempts.next().ok_or("the second")?.merged;
         Ok(second.expect_err("a yes taken back").to_string())
     }
@@ -397,7 +397,7 @@ fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
     };
     let line =
         Ledger::of(store)?.end(ended, "taken back", by, &desk.config().approvals)?;
-    store.write(|write| write.add_rows(&[line], "ended"))?;
+    store.write(|write| write.add_rows(slice::from_ref(&line), "ended"))?;
     let past = desk.decision(TODAY, Level::Company, Ends::On("2020-01-01".parse()?))?;
     for id in [ended, past] {
         let refused = tried(id)?.unwrap_err();

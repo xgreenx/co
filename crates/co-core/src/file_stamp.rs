@@ -10,11 +10,15 @@ use std::{
 };
 
 use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::IfThere as _;
 
 /// A file's identity, length and last write: another one means that its text may differ.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStamp {
     /// Its device and its number there.
     file: (u64, u64),

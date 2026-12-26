@@ -163,7 +163,7 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             if write.load(task_id.as_str())?.looks.get(&look.row) != Some(&look) {
-                self.append(write, task_id.as_str(), look.into(), None)?;
+                self.append(write, task_id.as_str(), look.clone().into(), None)?;
             }
             Ok(())
         })

@@ -733,7 +733,7 @@ impl Company<'_> {
                 by: &by,
                 finished,
                 before: &before,
-                questions: told,
+                questions: told.clone(),
             };
             let mut closed = self.end_row(write, task_id, end)?;
             closed.beside = beside;

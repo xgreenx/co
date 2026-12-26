@@ -334,7 +334,7 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     let drawn = "draw it".parse().expect("a step");
     let mark = StepRow::done(AT.parse().expect("a time"), "local_c", "Menu", &drawn);
     store
-        .write(|write| write.add_task_rows(&seen.task, &[mark], "steps"))
+        .write(|write| write.add_task_rows(&seen.task, slice::from_ref(&mark), "steps"))
         .expect("a mark");
     let held =
         RowSteps::written(store.reading().as_ref(), &seen.task).expect("they read");

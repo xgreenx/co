@@ -312,13 +312,18 @@ fn a_task_s_status_is_left_once_before_the_push() {
         main.home.join("publish.log"),
     ));
     let session = session("local_m");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &session,
         routing: &ROUTING,
         carry: &mut NoCarry,
     };
     let created = store.write(|write| {
-        write.create("One", &["acme/r".to_owned()], writer, &Build::compiled())
+        write.create(
+            "One",
+            &["acme/r".to_owned()],
+            writer.again(),
+            &Build::compiled(),
+        )
     });
     let mut task = created.expect("a task");
     for title in ["Two", "Three"] {
@@ -332,7 +337,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
         };
         let written = store.append(
             &task.id,
-            |_| Ok::<_, LoadError>(titled.into()),
+            |_| Ok::<_, LoadError>(titled.clone().into()),
             writer,
             None,
         );
@@ -367,7 +372,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
     };
     let written = store.append(
         &task.id,
-        |_| Ok::<_, LoadError>(titled.into()),
+        |_| Ok::<_, LoadError>(titled.clone().into()),
         writer,
         None,
     );
@@ -387,7 +392,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
 fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
     let main = Main::open();
     let session = session("local_m");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &session,
         routing: &ROUTING,
         carry: &mut NoCarry,
@@ -397,7 +402,12 @@ fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
         .store()
         .publishing(Spawn::new("/usr/bin/true".into(), started.clone()));
     let created = store.write(|write| {
-        write.create("One", &["acme/r".to_owned()], writer, &Build::compiled())
+        write.create(
+            "One",
+            &["acme/r".to_owned()],
+            writer.again(),
+            &Build::compiled(),
+        )
     });
     let task = created.expect("a task");
     let status = store.root().join(&task.id).join("status.md");

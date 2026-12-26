@@ -168,7 +168,7 @@ pub struct SetQuestion {
 }
 
 /// What the reviewers in a role are asked about a change.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct OfRole<'a> {
     /// The role's questions, in the file's order.
     pub(crate) all: Vec<RoleQuestion<'a>>,
