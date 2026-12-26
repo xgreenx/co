@@ -71,7 +71,7 @@ pub(crate) fn sample() -> Outcome<Griped> {
         for (nth, (by, minutes)) in by.iter().enumerate() {
             let known = Gripes::of(&**store.reading())?;
             let naming = Naming {
-                at: format!("2026-05-0{}T09:00:00Z", nth + 1).parse()?,
+                at: format!("2026-05-0{}T09:00:00+00:00", nth + 1).parse()?,
                 by: (*by).to_owned(),
                 row: None,
                 text: text.to_owned(),
@@ -86,7 +86,7 @@ pub(crate) fn sample() -> Outcome<Griped> {
         if let (Which::Same(id), Some(end)) = (which, end) {
             let signature = Signature {
                 by: "lead-1",
-                at: "2026-05-04T09:00:00Z".parse()?,
+                at: "2026-05-04T09:00:00+00:00".parse()?,
             };
             let (_, line) = Gripes::of(&**store.reading())?.end(id, end, signature, &approvals)?;
             store.write::<_, StoreError>(|write| write.add_rows(&[line], "gripe ended"))?;
