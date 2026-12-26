@@ -130,6 +130,12 @@ impl Desk {
         self.logs(clock, "told", &late);
     }
 
+    /// How many asks `member` has open.
+    fn open(&self, member: &str) -> usize {
+        self.room
+            .read(|mailroom| mailroom.inbox(member).queue().count())
+    }
+
     /// What a pass at `clock` sent, each with its readers and whether it is a notice.
     fn sends(&self, clock: &str) -> Vec<(Vec<String>, bool, String)> {
         self.at(&format!("2026-12-17T{clock}:00Z"));
@@ -147,6 +153,7 @@ impl Desk {
             room: Arc::clone(&self.room),
             runs: Runs::at(queue).unwrap(),
             build: Build::at(build),
+            sends: self.duties.sends.clone(),
         };
         let Passed::Told(ids) = self.duties.turn(&mut duty) else {
             panic!("the turn did not run")
@@ -289,8 +296,9 @@ fn the_question_at_the_end_waits_for_its_answer() {
     );
 }
 
-/// Without an answer in the row's talk the task's lead hears of it once, ten minutes after the question; an answer
-/// before that ends it. Breaks: tell the lead before the ten minutes, again at each pass, or beside an answer.
+/// Without an answer in the row's talk the task's lead hears of it once, ten minutes after the question, by a notice; an
+/// answer before that ends it, and takes the question back. Breaks: tell the lead before the ten minutes, again at each
+/// pass, beside an answer, or by an ask; or leave the member's question open once answered.
 #[test]
 fn the_lead_hears_of_a_question_at_the_end_that_nobody_answers() {
     let desk = Desk::kitchen(&[OVEN]);
@@ -301,6 +309,7 @@ fn the_lead_hears_of_a_question_at_the_end_that_nobody_answers() {
     let lead = desk.sends("10:50");
     assert_eq!(lead.len(), 1, "{lead:?}");
     assert_ne!(lead[0].0, [COOK]);
+    assert!(lead[0].1, "a notice: {lead:?}");
     assert!(
         lead[0].2.starts_with("co asked cook at 2026-12-17T10:40:00+00:00 why Oven of T-0001 ran over its time"),
         "{lead:?}"
@@ -311,8 +320,25 @@ fn the_lead_hears_of_a_question_at_the_end_that_nobody_answers() {
     answered.takes("10:00", "Oven");
     answered.sends("10:20");
     answered.sends("10:40");
+    assert_eq!(answered.open(COOK), 1);
     answered.answers("10:45", "Oven", "reviews");
     assert_eq!(answered.sends("10:50"), []);
+    assert_eq!(answered.open(COOK), 0);
+}
+
+/// A question at the end of a time is over once its row is no longer its member's: it is taken back, and the lead hears
+/// nothing. Breaks: keep the question of a row let go; or tell the lead of it.
+#[test]
+fn the_question_at_the_end_ends_with_its_take() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    desk.sends("10:20");
+    desk.sends("10:40");
+    assert_eq!(desk.open(COOK), 1);
+    let left = r#""name":"cook","row":"Oven","waits":[],"done":"","left":"","tried":"","known":"","changes":"""#;
+    desk.logs("10:42", "left", left);
+    assert_eq!(desk.sends("10:50"), []);
+    assert_eq!(desk.open(COOK), 0);
 }
 
 /// Breaks: ask at half beside an open request; or hold the end back for it.
