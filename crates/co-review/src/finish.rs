@@ -339,8 +339,11 @@ pub(crate) struct Requests<'t> {
 }
 
 impl<'t> Requests<'t> {
-    /// Whether `pr` was linked for the row; none where its owner linked it and it names no row.
+    /// Whether `pr` was linked for the row's work; none where its owner linked it and it names no row.
     fn own(&self, pr: &PullRequestRef) -> Option<bool> {
+        if self.task.designs.contains_key(pr) {
+            return Some(false);
+        }
         match self.task.rows_of(pr) {
             [] if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => None,
             rows => Some(rows.iter().any(|row| row == self.row.id())),
@@ -829,8 +832,8 @@ impl Company<'_> {
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
         let since = Timestamp::from(take.at);
         let last = task.events.iter().rev().find(|event| {
-            matches!(&event.body, Body::Finished(end) if end.row != row.id())
-                && task.member_id(&event.session) == own
+            matches!(&event.body, Body::Finished(end) if end.row != row.id()
+                && task.ended_for(event, &end.row) == own)
         });
         Ok(runs.runs(RunsOf {
             owner: task.name_of(own, &staff),

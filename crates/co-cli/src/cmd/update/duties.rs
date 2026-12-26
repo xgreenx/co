@@ -84,7 +84,7 @@ use co_watch::{
     },
     lastmerge::{
         ASKS_OF_A_ROW,
-        LOOKS_ARE_FREE,
+        LOOK_IS_YOURS,
     },
     state::StateError,
 };
@@ -885,7 +885,7 @@ impl Said {
     }
 
     /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks the builders of
-    /// merged rows whether more is to come, and each free row and the last looks go to members until one takes them: both
+    /// merged rows whether more is to come, and each free row goes to members until one takes it, and each last look from one to the next: both
     /// grow with the plans, so they count apart, a question by its first row. So do [`NOT_OF_THE_VERSION`].
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
         let asked = asked.to_string();
@@ -904,7 +904,7 @@ impl Said {
                 *rows.entry(row).or_default() += 1;
             } else if let Some((row, _)) = sent
                 .text
-                .strip_prefix(LOOKS_ARE_FREE)
+                .strip_prefix(LOOK_IS_YOURS)
                 .and_then(|rest| rest.split_once(".**"))
                 .or_else(|| sent.text.split_once(FREE))
             {

@@ -41,6 +41,12 @@ pub struct OneLineError;
 
 impl Refuses for OneLineError {}
 
+impl AsRef<str> for OneLine {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 impl FromStr for OneLine {
     type Err = OneLineError;
 
@@ -99,7 +105,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
     ) -> Result<Option<Untold>, CompanyError> {
         let plan = self.store.as_ref().plan(&task.id)?;
-        let of_pr = task.rows_of(pr);
+        let of_pr = task.work_in(pr);
         let rows: Vec<_> = plan
             .unfinished()
             .iter()

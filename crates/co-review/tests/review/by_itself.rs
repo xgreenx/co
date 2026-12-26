@@ -1076,6 +1076,8 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     let left = Standing::Left {
         why: vec![why],
         base: false,
+        bond: false,
+        readers: BTreeMap::new(),
     };
     assert_eq!(closed.found()?.standing(), left);
 
@@ -1103,6 +1105,8 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
                 .to_owned(),
         ],
         base: false,
+        bond: false,
+        readers: BTreeMap::new(),
     };
     assert_eq!(
         conflict.found()?.standing(),

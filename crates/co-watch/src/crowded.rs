@@ -26,6 +26,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    Routing,
     Sha,
     ShortSha as _,
     Subject,
@@ -549,12 +550,15 @@ impl<G: GitHub> Crowd<G> {
         ask: &CrowdAsk,
     ) -> Result<Option<String>, PassError> {
         let now = self.clock.now();
+        if self.is_design(ask, now)? {
+            return Ok(None);
+        }
         let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
         if ask.own.is_some() {
             // Its author may have opened it or changed its text a moment ago, before the event of that came.
             self.pulls.moves(&ask.repo);
         }
-        let open = self.pulls.at(&ask.repo, now)?;
+        let open = self.changes(&ask.repo, now)?;
         self.let_go(&ask.repo, &open, now)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
         let change = own.map_or(
@@ -738,6 +742,32 @@ impl<G: GitHub> Crowd<G> {
         })
     }
 
+    /// The open requests of `repo` that take a place there: a design takes none.
+    fn changes(&self, repo: &Repo, now: Timestamp) -> Result<Vec<OpenPull>, PassError> {
+        let designs = Routing::load(&self.build)?.designs();
+        let open = self.pulls.at(repo, now)?;
+        let is_design = |one: &&OpenPull| {
+            designs
+                .as_ref()
+                .is_some_and(|designs| designs.hold(repo, &one.files))
+        };
+        Ok(open.iter().filter(|one| !is_design(one)).cloned().collect())
+    }
+
+    /// Whether the change of `ask` is a design.
+    fn is_design(&self, ask: &CrowdAsk, now: Timestamp) -> Result<bool, PassError> {
+        let Some(designs) = Routing::load(&self.build)?.designs() else {
+            return Ok(false);
+        };
+        let Some(own) = ask.own.as_ref().filter(|_| designs.repository == ask.repo)
+        else {
+            return Ok(designs.hold(&ask.repo, &ask.files));
+        };
+        let open = self.pulls.at(&ask.repo, now)?;
+        let own = open.iter().find(|one| one.pr == *own);
+        Ok(own.is_some_and(|own| designs.hold(&ask.repo, &own.files)))
+    }
+
     /// What takes the `most` places of its repository before the change of `ask`.
     fn taken(
         &self,
@@ -773,7 +803,7 @@ impl<G: GitHub> Crowd<G> {
     /// What a join into `pr` starts anew, where that merges within minutes without it.
     fn through(&self, pr: &PullRequestRef) -> Result<Option<String>, PassError> {
         let now = self.clock.now();
-        let open = self.pulls.at(&pr.repo, now)?;
+        let open = self.changes(&pr.repo, now)?;
         let Some(one) = open.iter().find(|one| one.pr == *pr) else {
             return Ok(None);
         };
@@ -936,7 +966,7 @@ impl<G: GitHub> Crowd<G> {
         let rows = MainRow::all(&self.build)?;
         let mut tells = Vec::new();
         for repo in self.line.repositories() {
-            let open = match self.pulls.at(&repo, now) {
+            let open = match self.changes(&repo, now) {
                 Ok(open) => open,
                 Err(error) => {
                     tracing::warn!(%repo, %error, "crowded: whether a place is free did not read");
@@ -1067,7 +1097,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
         let mut read = false;
         for row in MainRow::all(&crowd.build)? {
             // One that GitHub does not show the App keeps nobody of the others from hearing.
-            let open = match crowd.pulls.at(&row.repo, now) {
+            let open = match crowd.changes(&row.repo, now) {
                 Ok(open) => open,
                 Err(error) => {
                     tracing::warn!(repo = %row.repo, %error, "crowded: the open requests did not read");
@@ -1099,7 +1129,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
         }
         tells.extend(crowd.call(now)?);
         match unread.filter(|_| !read) {
-            Some(error) => Err(error.into()),
+            Some(error) => Err(error),
             None => Ok(tells),
         }
     }

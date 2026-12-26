@@ -38,6 +38,7 @@ use co_core::{
     Blocker,
     Body,
     Chatted,
+    Designs,
     Event,
     Group,
     Left,
@@ -123,6 +124,7 @@ pub use last_look::{
     EndedLook,
     LastLook,
     Later,
+    LookWait,
     Looker,
     RowLook,
 };
@@ -450,6 +452,9 @@ pub struct Task {
     pub outside: IndexMap<PullRequestRef, String>,
     /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// The plan rows that each linked design is of, by their ids. None of a row's work is in it, so it is none of the
+    /// requests of [`Task::prs_of`] and [`Task::work_in`], also once no role of it is called any more.
+    pub designs: IndexMap<PullRequestRef, Vec<String>>,
     /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// Each PR that a change of its rows went into, with when and by whom each row's did.
@@ -699,8 +704,13 @@ impl Task {
             Body::PrRow(named) => {
                 let rows: Vec<String> =
                     named.beside.iter().chain([&named.row]).cloned().collect();
-                self.last_rows.insert(named.url.clone(), rows.clone());
-                self.names_rows(&named.url, Some(rows));
+                match self.designs.get_mut(&named.url) {
+                    Some(held) => *held = rows,
+                    None => {
+                        self.last_rows.insert(named.url.clone(), rows.clone());
+                        self.names_rows(&named.url, Some(rows));
+                    }
+                }
             }
             Body::PrRowLeft(left) => {
                 if let Some(mut rows) = self.pr_rows.get(&left.url).cloned() {
@@ -767,6 +777,13 @@ impl Task {
                 self.runs_over.insert(over.run);
             }
             Body::PrTagged(tagged) => {
+                if Designs::is_seat(&tagged.importance)
+                    && !self.designs.contains_key(&tagged.url)
+                {
+                    let rows = self.rows_of(&tagged.url).to_vec();
+                    self.names_rows(&tagged.url, None);
+                    self.designs.insert(tagged.url.clone(), rows);
+                }
                 let tags = self.tags.entry(tagged.url.clone()).or_default();
                 if !tags.contains(&tagged.importance) {
                     tags.push(tagged.importance.clone());
@@ -910,6 +927,7 @@ impl Task {
             | Body::LookOpened(_)
             | Body::LookLater(_)
             | Body::LookTaken(_)
+            | Body::LookGiven(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)
             | Body::LastRows(_)
@@ -935,6 +953,7 @@ impl Task {
             Body::Taken(taken) => Some(&taken.row),
             Body::Left(left) => Some(&left.row),
             Body::Finished(finished) => Some(&finished.row),
+            Body::LookEnded(ended) => Some(&ended.row),
             _ => None,
         };
         if let Some(row) = row {
@@ -1130,8 +1149,15 @@ impl Task {
             .filter(|pr| !self.settled.contains_key(*pr))
     }
 
-    /// The ids of the plan rows that `pr`, linked or joined, is for; none where its link names no row.
+    /// The ids of the plan rows that `pr`, linked or joined, is for, as their work or as their design; none where its link
+    /// names no row.
     pub fn rows_of(&self, pr: &PullRequestRef) -> &[String] {
+        let design = || self.designs.get(pr).map_or(&[][..], Vec::as_slice);
+        self.pr_rows.get(pr).map_or_else(design, Vec::as_slice)
+    }
+
+    /// Those of [`Task::rows_of`] whose work is in `pr`: none for a design.
+    pub fn work_in(&self, pr: &PullRequestRef) -> &[String] {
         self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
     }
 
@@ -1337,9 +1363,39 @@ impl Task {
             .is_some_and(|holders| holders.contains(member) || holders.iter().any(named))
     }
 
+    /// Its team leads but `writer`, else its managers, without those who have left the staff of `roster`.
+    pub fn above(&self, roster: &Roster, writer: &str) -> Vec<&str> {
+        let holding = |role: &str| -> Vec<&str> {
+            let members = self.members.iter().filter(|(member, held)| {
+                *held == role && *member != writer && roster.left(member).is_none()
+            });
+            members.map(|(member, _)| member.as_str()).collect()
+        };
+        let leads = holding(TEAM_LEAD);
+        match leads.is_empty() {
+            true => holding(MANAGER),
+            false => leads,
+        }
+    }
+
     /// Whether `member` ever took the row of id `row`, under any session of its name, and so answers for its time.
     pub fn held(&self, row: &str, member: &str) -> bool {
         self.took(row, member, self.names.get(member).map(String::as_str))
+    }
+
+    /// The member whose work on the row of id `row` the event `end` is the end of: whoever took it last until then,
+    /// whoever writes that it is done. The writer, where nobody took it or whoever did let it go.
+    pub fn ended_for<'t>(&'t self, end: &'t Event, row: &str) -> &'t str {
+        let before = self.events.iter().rev().skip_while(|one| one.at > end.at);
+        let mut holders = before.filter_map(|one| match &one.body {
+            Body::Taken(taken) if Row::id_of(&taken.row) == row => {
+                Some(Some(taken.member.as_str()))
+            }
+            Body::Left(left) if Row::id_of(&left.row) == row => Some(None),
+            _ => None,
+        });
+        let holder = holders.next().flatten();
+        holder.unwrap_or_else(|| self.member_id(&end.session))
     }
 
     /// The assigned session id `session` runs as.

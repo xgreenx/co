@@ -27,8 +27,11 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     Presence,
+    PullRequestRef,
     Refusal,
+    ScopePlaces,
     StaffLimits,
     StaffRow,
     Tags,
@@ -97,6 +100,7 @@ use co_watch::{
         CalledSends,
         Calls,
         HearRoute,
+        KnowsSides,
         Looked,
         ReadingRoute,
         SeatTakes,
@@ -260,6 +264,7 @@ impl Seats {
             news: CallNews::of(Arc::clone(&desk.room)),
             board: CallBoard::default(),
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
+            sides: Arc::new(Other(Vec::new())),
             looked: Looked::default(),
         };
         let seats = Seats { desk, rows, duty };
@@ -544,7 +549,8 @@ fn a_ready_request_opens_every_seat_of_its_route_at_once() {
     );
 }
 
-/// Breaks: go by the switch alone and not by when the request was linked; or by the link and not by the draft.
+/// Breaks: go by the switch alone and not by when the request was linked; by the link and not by the draft; or judge a draft
+/// that calls no role, which reads as one whose reviews are all in.
 #[test]
 fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
     let mut seats = Seats::of(READY);
@@ -559,8 +565,49 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
         ..READY
     });
     assert_eq!(seats.called(), Vec::<String>::new());
+    let shown = seats.duty.board.seats(&pull(URL));
+    assert!(shown.is_none(), "no review of a draft is judged");
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
+}
+
+/// Breaks: call nobody on a design that is a draft; call by the reviews that it needs once it is ready, or go on by its
+/// roles then; or ask for a review of it before.
+#[test]
+fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
+    let draft = Told {
+        draft: true,
+        ..READY
+    };
+    let mut seats = Seats::of(draft);
+    for role in ["architect", "developer"] {
+        let seat = PrTagged {
+            url: pull(URL),
+            importance: format!("design:{role}"),
+            groups: vec![vec![role.to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        seats.write(LEAD, seat);
+    }
+    let calls = seats.turn();
+    let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, FIRST], "the lead's review waits: {calls:?}");
+    for (_, text) in &calls {
+        assert!(text.contains("waits for a design"), "{text}");
+        assert!(!text.contains("review"), "{text}");
+    }
+    let ask = seats.take(ARCHITECT, Some(URL)).unwrap();
+    assert!(ask.contains("waits for your design"), "{ask}");
+    assert!(!ask.contains("co verdict"), "{ask}");
+    assert_eq!(seats.called(), Vec::<String>::new(), "each hears once");
+
+    // The same commit, ready: each seat is one of a review, that of the member who wrote a draft too.
+    seats.github(READY);
+    let calls = seats.turn();
+    let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, FIRST, LEAD], "{calls:?}");
+    let asked = |(_, text): &(String, String)| text.contains("review");
+    assert!(calls.iter().all(asked), "{calls:?}");
 }
 
 /// Breaks: go by when a request from outside was linked, and its new commit calls nobody; or leave out whose verdict is
@@ -1176,6 +1223,34 @@ fn a_question_about_a_request_is_no_call_for_it() {
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
+}
+
+/// What every request does one thing with.
+pub(crate) struct Other(pub(crate) Vec<String>);
+
+impl KnowsSides for Other {
+    fn sides(&self, _: &str, _: &PullRequestRef) -> Vec<String> {
+        self.0.clone()
+    }
+}
+
+/// Breaks: call a reviewer without the other request; or name it in the offer, which goes to everybody.
+#[test]
+fn whoever_reads_a_request_is_told_what_it_does_one_thing_with() {
+    const SIDE: &str =
+        "T-0002/Marks shares the marks: https://github.com/acme/infra/pull/5 at ccccccc";
+    let mut seats = Seats::of(READY);
+    seats.duty.sides = Arc::new(Other(vec![SIDE.to_owned()]));
+    let line =
+        format!("\n- **Read beside it, since they do one thing together:** {SIDE}\n");
+    let offers = seats.turn();
+    assert!(!offers.is_empty());
+    assert!(
+        offers.iter().all(|(_, text)| !text.contains(SIDE)),
+        "{offers:?}"
+    );
+    let ask = seats.take(FIRST, None).expect("the seat");
+    assert!(ask.contains(&line), "{ask}");
 }
 
 /// Breaks: keep a call whose request merged, closed, turned draft or is held; or call nobody once the hold is lifted.

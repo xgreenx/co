@@ -282,7 +282,7 @@ impl Task {
                 if finished.dropped.is_none() && week.contains(&event.at.into()) =>
             {
                 let requests = self.settled.iter().filter(|(pr, _)| {
-                    self.merged(pr) && self.rows_of(pr).contains(&finished.row)
+                    self.merged(pr) && self.work_in(pr).contains(&finished.row)
                 });
                 let merges = requests.map(|(_, settled)| Timestamp::from(settled.at));
                 // A repair of the row merges after its end and is none of its time.

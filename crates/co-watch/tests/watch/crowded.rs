@@ -173,6 +173,12 @@ impl Judge {
             )
         };
         fs::write(build.join("runs.toml"), row(HIDDEN) + &row(REPO)).expect("the rows");
+        let routing = fs::read_to_string(Build::compiled().path().join("routing.toml"));
+        let designs = format!(
+            "[[review.path]]\nrepo = \"{REPO}\"\nglobs = [\"designs/**\"]\nimportance = \"design\"\n"
+        );
+        let routing = routing.expect("the sample") + "\n" + &designs;
+        fs::write(build.join("routing.toml"), routing).expect("the routing");
         Judge(Arc::new(Crowd {
             build: Build::at(build),
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
@@ -401,6 +407,23 @@ fn a_further_request_waits_while_as_many_as_may_be_are_done() {
         refused(second, "Mends it.\nAlone: main is red"),
         "the number holds whatever its text says"
     );
+}
+
+/// Breaks: count a design that is ready or finished; refuse one while as many changes as may be are done; or take a change
+/// that holds a design beside its code for one.
+#[test]
+fn a_design_takes_no_place_among_the_changes() {
+    const FILE: &str = "designs/T-0001-Menu/design.md";
+    let (first, design) = (open(5, "a.rs"), open(12, FILE));
+    let crowding = Crowding::new(vec![first.clone(), design.clone()]);
+    assert_eq!(crowding.judge.refused(None, &["b.rs"], ""), None);
+
+    let full = Crowding::new(vec![first, open(6, "b.rs"), design.clone()]);
+    let own = design.pr.to_string();
+    assert!(full.judge.refused(None, &["c.rs"], "").is_some());
+    assert_eq!(full.judge.refused(None, &[FILE], ""), None);
+    assert_eq!(full.judge.refused(Some(&own), &[], ""), None);
+    assert!(full.judge.refused(None, &[FILE, "c.rs"], "").is_some());
 }
 
 /// The branch `name` at the commit of forty `letter`s.
