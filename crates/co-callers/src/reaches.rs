@@ -1,0 +1,122 @@
+//! What a change reaches.
+
+use co_core::Sha;
+use std::fmt;
+use std::path::Path;
+
+/// A change, from `base` to `head` in the clone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked<'a> {
+    /// The clone that holds both commits.
+    pub clone: &'a Path,
+    /// Where the change left `main`.
+    pub base: Sha,
+    /// The change's last commit.
+    pub head: Sha,
+}
+
+/// What the index answers for a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The names it changes and who calls them.
+    Reaches(Reaches),
+    /// There is no index of `base`, nor of a commit shortly before it.
+    NoIndex {
+        /// The commit whose index is missing.
+        base: Sha,
+    },
+}
+
+/// The names a change changes and who calls them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaches {
+    /// The commit whose index served: the change's base, or one before it.
+    pub index: Sha,
+    /// The changed names.
+    pub changed: Vec<Changed>,
+    /// The changed names there was no time for.
+    pub left_out: Vec<String>,
+}
+
+/// A name whose code changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changed {
+    /// The name, below its crate: `duty::Duties::start`.
+    pub name: String,
+    /// Where it stands at the change's head.
+    pub at: Place,
+    /// The ways up to the entry points, the shortest first; none where nothing known calls it.
+    pub ways: Vec<Way>,
+}
+
+/// One way from a changed name up to an entry point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Way {
+    /// Where it ends.
+    pub entry: Entry,
+    /// The callers between the changed name and the entry point, the nearest to the changed name first.
+    pub through: Vec<Step>,
+    /// Whether a test goes through it.
+    pub tested: bool,
+}
+
+impl Way {
+    /// Whether one of its steps is unsure.
+    pub fn unsure(&self) -> bool {
+        self.through.iter().any(|step| step.unsure)
+    }
+}
+
+/// Where a person or a program comes into the code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// What it is.
+    pub kind: Kind,
+    /// Its name.
+    pub name: String,
+    /// Where it stands.
+    pub at: Place,
+}
+
+/// The kinds of entry points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    /// A command that is typed.
+    Command,
+    /// A hook that another program starts.
+    Hook,
+    /// Work that is done at its hour.
+    Duty,
+    /// A question that a daemon or a server answers.
+    Route,
+    /// A button of a page.
+    Button,
+    /// A file whose form is read.
+    FileForm,
+}
+
+/// A caller on a way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The caller's name, below its crate.
+    pub name: String,
+    /// Where it calls the step before it.
+    pub at: Place,
+    /// Whether the call goes through a trait or a closure, so that another code may be meant.
+    pub unsure: bool,
+}
+
+/// A line of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Place {
+    /// The file's path in the repository.
+    pub file: String,
+    /// The line, counted from 1.
+    pub line: u32,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.file, self.line)
+    }
+}

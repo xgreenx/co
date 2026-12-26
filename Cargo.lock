@@ -432,6 +432,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-callers"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+]
+
+[[package]]
 name = "co-cli"
 version = "0.8.0"
 dependencies = [

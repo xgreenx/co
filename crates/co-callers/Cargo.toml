@@ -1,0 +1,20 @@
+[package]
+name = "co-callers"
+description = "Who calls a function: the ways from a changed name up to the command, hook, duty, route or button that a person or a program uses."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+
+[lints]
+workspace = true
