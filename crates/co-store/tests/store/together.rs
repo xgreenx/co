@@ -50,9 +50,9 @@ const LOG: &str = "gripes/events.jsonl";
 struct Kept(Arc<Mutex<Vec<Handed>>>);
 
 impl Way for Kept {
-    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError> {
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError> {
         self.0.lock().expect("the list").push(handed.clone());
-        Ok(Some(Hand::Kept))
+        Ok(Hand::Kept)
     }
 }
 
