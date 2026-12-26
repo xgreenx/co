@@ -51,7 +51,7 @@ pub struct Finished {
     pub since: At,
     /// When its author heard of a free place; none before.
     pub told: Option<At>,
-    /// The red run on the main branch that it mends, by its link, where nothing else merges there meanwhile.
+    /// The red run on the main branch that its text says it mends, by its link, where nothing else merges there meanwhile.
     #[serde(default)]
     pub mends: Option<String>,
     /// Whether a team lead was asked to make room for it.
@@ -92,7 +92,8 @@ impl Finished {
         let text = format!(
             "**Make room in {} for {what}, {}'s:** it mends the red main branch, {run}, where nothing else merges until \
              then, and all {most} places are taken.\n- **How:** `gh pr ready --undo <link>` on the ready request that can \
-             wait best. It is made ready again after the mend.\n- {} hears of the place by itself.",
+             wait best. Then tell its author to run `gh pr ready <link>` at once: it waits in line, and its author hears \
+             when a place is free.\n- {} hears of the place by itself.",
             self.repo, self.name, self.name
         );
         Some(Tell::ask(TEAM_LEAD, text, Wake::Now))
@@ -145,7 +146,7 @@ impl Taken {
 
 impl Places<'_> {
     /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
-    /// for a while, and whoever waits longer goes first. What mends the red main branch waits for the ready ones alone.
+    /// for a while, whoever joins the line before it, and among the others whoever waits longer goes first. What mends the red main branch waits for the ready ones alone.
     fn taken(&self, line: &[Finished], own: Option<&PullRequestRef>, branch: Option<&str>) -> Taken {
         let line = line
             .iter()
@@ -153,7 +154,8 @@ impl Places<'_> {
         let line: Vec<&Finished> = line.collect();
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
         let at = line.iter().position(|one| is_own(one)).unwrap_or(line.len());
-        let first = |(place, one): &(usize, &&Finished)| !is_own(one) && (*place < at || one.told.is_some());
+        let called = line.get(at).is_some_and(|one| one.told.is_some());
+        let first = |(place, one): &(usize, &&Finished)| !is_own(one) && (one.told.is_some() || !called && *place < at);
         let waits = |pr: &PullRequestRef| line.iter().any(|one| one.own.as_ref() == Some(pr));
         let mends = line.get(at).is_some_and(|one| one.mends.is_some());
         let takes = |one: &&&OpenPull| Some(&one.pr) != own && !waits(&one.pr) && !(mends && one.draft);

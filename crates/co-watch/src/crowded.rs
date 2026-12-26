@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::{Build, Clock, Decision, PullRequestRef, Refusal, Repo, ShortSha as _, Subject, Whole as _};
-use co_github::crowd::{ALONE, Change, Few};
+use co_github::crowd::{ALONE, Change, Few, MENDS};
 use co_github::github::GitHub;
 use co_github::{GitHubError, MainRow, OpenPull};
 use co_messages::answer::{Answer, Asking};
@@ -337,7 +337,7 @@ impl<G: GitHub> Crowd<G> {
                 "{repo} has {done} open requests that are ready or finished, and at most {most} may be{ahead}. {to_do}. What is not \
                  finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or a \
                  file that the manager alone pushes joins no other: say why in a line of its text, `{ALONE} <why>`. It waits \
-                 for a place too"
+                 for a place too. One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
             );
             let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
             let row = match ask.own {
@@ -363,11 +363,11 @@ impl<G: GitHub> Crowd<G> {
                 tip.head.short_sha()
             )),
             Some((text, true, row)) => {
-                let mends = change.alone().then(|| self.stopped_by(&ask.repo)).flatten();
+                let mends = change.mends().and_then(|named| self.stopped_by(&ask.repo, named));
                 let mend = mends.as_ref().map_or_else(String::new, |run| {
                     format!(
-                        ". The main branch is red, {run}, and yours stands alone, so it goes before all that mends nothing \
-                         there, and a team lead makes room for it"
+                        ". The main branch is red, {run}, and yours mends that, so it goes before all that does not, and a \
+                         team lead makes room for it"
                     )
                 });
                 let before = self.line.join(Finished {
@@ -391,14 +391,18 @@ impl<G: GitHub> Crowd<G> {
         })
     }
 
-    /// The red run that stops the merges in `repo`; none where that does not read.
-    fn stopped_by(&self, repo: &Repo) -> Option<String> {
+    /// The red run that stops the merges in `repo`, where `named` is its link or that of a part of it, such as a job; none
+    /// where that does not read.
+    fn stopped_by(&self, repo: &Repo, named: &str) -> Option<String> {
         let rows = MainRow::all(&self.build).ok()?;
         let row = rows.iter().find(|row| row.repo == *repo)?;
         let read = row.stopped_by(&*self.pulls.github).inspect_err(|error| {
             tracing::warn!(%repo, %error, "crowded: whether the main branch is red did not read");
         });
-        read.ok().flatten()
+        let part = |run: &String| named.strip_prefix(run.as_str());
+        read.ok()
+            .flatten()
+            .filter(|run| part(run).is_some_and(|part| part.is_empty() || part.starts_with('/')))
     }
 
     /// The open rows of `task`; none where its plan does not read.
