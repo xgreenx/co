@@ -211,7 +211,14 @@ impl Daemon {
                 looks: self.looks(room, &github),
                 main: self.main.clone(),
             },
-            acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
+            acting: CompanyDoers::installed(
+                &github,
+                Arc::new(self.build.clone()),
+                &self.build,
+                approvals,
+                &self.home,
+                &folder,
+            )?,
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
@@ -228,7 +235,14 @@ impl Daemon {
         }
         let folder = self.home.state_dir(&self.id);
         let approvals = &self.config.approvals;
-        let acting = CompanyDoers::installed(&self.github(), &self.build, approvals, &self.home, &folder)?;
+        let acting = CompanyDoers::installed(
+            &self.github(),
+            Arc::new(self.build.clone()),
+            &self.build,
+            approvals,
+            &self.home,
+            &folder,
+        )?;
         Ok(Some(LeftApprovalsDuty {
             acting,
             repos,
@@ -240,7 +254,14 @@ impl Daemon {
     fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
         let approvals = &self.config.approvals;
         let folder = self.home.state_dir(&self.id);
-        let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
+        let doers = CompanyDoers::installed(
+            github,
+            Arc::new(self.build.clone()),
+            &self.build,
+            approvals,
+            &self.home,
+            &folder,
+        )?;
         Ok(Pressing {
             room: Arc::clone(room),
             staff: Arc::clone(staff),

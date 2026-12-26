@@ -104,6 +104,7 @@ use crate::provenance::Provenance;
 use super::managers::Managers;
 use super::present::{AtLimits, Present, RestingAtLimits};
 use super::pressing::{PressNews, Takes, Tended};
+use super::tokens::Tokens;
 use super::{Daemon, MIRRORS};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::slack::members::Members;
@@ -460,6 +461,11 @@ impl Common<'_> {
             records: Records::of(home, id),
             mirrors: self.daemon.mirrors(MIRRORS),
         };
+        let tokens = Tokens {
+            mint: self.daemon.build.clone(),
+            build: self.daemon.build.clone(),
+            identify: identify.clone(),
+        };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
@@ -534,6 +540,7 @@ impl Common<'_> {
             Arc::new(freshness),
             Arc::new(pieces),
             Arc::new(news),
+            Arc::new(tokens),
         ];
         if let Some(docker) = &self.docker {
             handlers.extend::<Handlers>(vec![

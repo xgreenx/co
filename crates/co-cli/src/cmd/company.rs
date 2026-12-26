@@ -15,11 +15,12 @@ use std::time::Duration;
 
 use crate::cmd::settings::head::HeadCheck;
 use clap::{Args, Subcommand};
+use co_command::ghapp::handed::ByDaemon;
 use co_core::company::{OWNER, REPOSITORY};
-use co_core::daemon::ask;
+use co_core::daemon::{Socket, ask};
 use co_core::{
-    Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
-    Routing, SECURITY_AUDITOR, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
+    Acts, Body, Build, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal,
+    RoleKey, Routing, SECURITY_AUDITOR, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow, SecondLook};
 use co_ledger::needs::Question;
@@ -1393,7 +1394,14 @@ impl MergeArgs {
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
         let approvals = &co.config.approvals;
-        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)?;
+        let doers = CompanyDoers::installed(
+            github,
+            Arc::new(place.app()),
+            co.build,
+            approvals,
+            &place.records_home()?,
+            &place.state_dir()?,
+        )?;
         let mains = place.mains().or_else(|why| {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
             Ok::<_, Refusal>(Vec::new())
@@ -1864,10 +1872,22 @@ impl crate::Company<'_> {
         main.mains(&main.pin()?)
     }
 
+    /// The company's App: the daemon hands out its tokens.
+    pub(crate) fn app(&self) -> ByDaemon<Socket, Build> {
+        let socket = self
+            .socket()
+            .inspect_err(|error| tracing::debug!(%error, "co: no daemon to ask for a token"));
+        ByDaemon {
+            daemon: socket.ok().cloned(),
+            own: self.build().clone(),
+        }
+    }
+
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
         let reads = AppReads {
             build: self.build().clone(),
+            app: Arc::new(self.app()),
             refused: Refused::default(),
         };
         Ok(reads.github(self.real_tool("gh")?))

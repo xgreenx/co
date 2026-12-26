@@ -871,7 +871,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook triggers --transcript a.jsonl",
                 "hook settings",
                 "hook clones",
-                "gh-app token ada/company",
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
                 "git -- -C clone push origin main",

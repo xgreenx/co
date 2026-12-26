@@ -9,6 +9,7 @@ use regex::Regex;
 use super::verbs::{GH_COMMANDS, verbs};
 use super::{Shim, ShimEnv, ShimError};
 use crate::args::{ApiArgs, GhArgs};
+use crate::ghapp::Scope;
 use crate::python::Pattern;
 use co_shlex::{LexError, Lexer};
 
@@ -91,6 +92,24 @@ const DOES: [(&str, Option<&str>, Doing); 6] = [
     ("release", None, Doing::Act(Kind::Release)),
     ("pr", Some("comment"), Doing::Comment),
     ("issue", Some("comment"), Doing::Comment),
+];
+
+/// The gh commands that write on issues and pull requests alone, by command and verbs. `gh pr ready` is none: GitHub
+/// has it change a branch's request only for a login that writes code.
+const TALKS: [(&str, &[&str]); 3] = [
+    (
+        "pr",
+        &[
+            "create", "edit", "comment", "review", "close", "reopen", "lock", "unlock",
+        ],
+    ),
+    (
+        "issue",
+        &[
+            "create", "edit", "comment", "close", "reopen", "pin", "unpin", "lock", "unlock", "delete",
+        ],
+    ),
+    ("label", &["create", "edit", "delete", "clone"]),
 ];
 
 /// What a gh call that writes does, where the company names who does it.
@@ -355,6 +374,26 @@ impl<'a> GhCall<'a> {
         DOES.iter()
             .find(|(command, verb, _)| self.command() == Some(*command) && verb.is_none_or(|v| self.verb() == Some(v)))
             .map(|(_, _, doing)| *doing)
+    }
+
+    /// What the token of this call, a write, has to allow.
+    pub(crate) fn scope(self) -> Scope {
+        let talks = TALKS
+            .iter()
+            .any(|(command, verbs)| self.command() == Some(command) && self.verb().is_some_and(|v| verbs.contains(&v)));
+        match talks && !self.deletes_branch() {
+            true => Scope::Talk,
+            false => Scope::Everything,
+        }
+    }
+
+    /// Whether `gh pr close` may delete the branch too: `-d` may stand among other short flags.
+    fn deletes_branch(self) -> bool {
+        let deletes = |arg: &String| match arg.strip_prefix("--") {
+            Some(long) => long.starts_with("delete-branch"),
+            None => arg.starts_with('-') && arg.contains('d'),
+        };
+        self.command() == Some("pr") && self.verb() == Some("close") && self.after_command().iter().any(deletes)
     }
 
     /// The repository of the pull request a `gh api` call merges, which gh takes whatever `GH_REPO` says.

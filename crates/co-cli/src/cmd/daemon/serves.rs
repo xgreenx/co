@@ -43,8 +43,10 @@ impl Serves {
     pub fn github(&self, main: &Path, refused: &Refused) -> Arc<Gh> {
         Arc::new(match self {
             Serves::Company | Serves::Copy(_) => {
+                let build = Build::at(main.join(BUILD));
                 let reads = AppReads {
-                    build: Build::at(main.join(BUILD)),
+                    app: Arc::new(build.clone()),
+                    build,
                     refused: refused.clone(),
                 };
                 reads.github(Env::current().real_tool("gh", main))
