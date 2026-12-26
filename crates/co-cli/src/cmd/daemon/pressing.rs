@@ -161,6 +161,7 @@ impl Judges for LiveLooks {
             checkout: &self.main,
             home: &self.home,
             env: &env,
+            staff: &*self.store,
         };
         let set = self.settings.now();
         Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
@@ -212,6 +213,7 @@ impl LiveLines {
             checkout: &self.looks.main,
             home: &self.looks.home,
             env: &env,
+            staff: &*self.looks.store,
         };
         let by = Judging {
             lines: &RoomLines(&self.looks.room),
