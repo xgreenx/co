@@ -213,9 +213,12 @@ impl Leaves {
             | Leaves::Moved(_)
             | Leaves::Headless(_) => "its author clears it",
             Leaves::Stop(stop) => match stop.kind {
-                StopKind::ForGood | StopKind::Conflict | StopKind::Rule | StopKind::Draft | StopKind::Run => {
-                    "its author clears it"
-                }
+                StopKind::ForGood
+                | StopKind::Conflict
+                | StopKind::Rule
+                | StopKind::Denied
+                | StopKind::Draft
+                | StopKind::Run => "its author clears it",
                 StopKind::Held => "whose word ends the hold lets it go",
                 StopKind::Review => "a reviewer clears it",
                 StopKind::Company | StopKind::Owners(_) | StopKind::ToRead | StopKind::Checks => {
@@ -572,8 +575,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let ci = &standing.ci;
         let mut stops = self.stops(github, request, state)?;
         if ci.passes_the_rules() {
-            // A check that no rule requires holds no merge.
-            stops.retain(|stop| stop.kind != StopKind::Checks);
+            // A check that no rule requires holds no merge, and about a block that the checks deny the start asks GitHub.
+            stops.retain(|stop| !matches!(stop.kind, StopKind::Checks | StopKind::Denied));
         }
         leaves.extend(stops.into_iter().map(leaf));
         if standing.merge.status == MergeStatus::Unknown {

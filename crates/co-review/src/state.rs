@@ -395,12 +395,22 @@ impl Standing {
             .filter(move |note| note.asks() && pushed.is_none_or(|pushed| note.since() > pushed))
     }
 
+    /// Whether GitHub calls the PR blocked by a rule though each check that the rules of its base require passed. It answers
+    /// by who asks: an App that may not write workflows hears so of a PR that changes one, where the login that merges
+    /// hears that it merges.
+    pub(crate) fn denies_block(&self) -> bool {
+        Blocked::of(Some(&self.merge)) == Some(Blocked::RequiredCheck) && self.ci.passes_the_rules()
+    }
+
     /// Whether the PR merges now, in words, with GitHub's own word.
     fn mergeable(&self) -> String {
         let status = self.merge.status;
         match (status, Blocked::of(Some(&self.merge))) {
             (MergeStatus::Unknown, _) => "not known yet, GitHub is working it out: ask again".to_owned(),
             (MergeStatus::Unstable, _) => "yes, with a check failing or running".to_owned(),
+            (_, Some(_)) if self.denies_block() => {
+                format!("yes by its checks; GitHub tells whoever read this {status}, and the merge asks it anew")
+            }
             (_, Some(blocked)) => format!("no, {blocked} ({status})"),
             (_, None) => format!("yes ({status})"),
         }

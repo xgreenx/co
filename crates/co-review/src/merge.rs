@@ -222,6 +222,9 @@ pub enum StopKind {
     Conflict,
     /// A rule of the branch, which GitHub lets some accounts pass: the owner's press asks it to.
     Rule,
+    /// GitHub calls it blocked, and its checks deny that ([`Standing::denies_block`]): the start of its merge asks with
+    /// the login that merges, and stops where a rule does hold it back.
+    Denied,
     /// Its author marks it ready.
     Draft,
     /// Who holds it, or the manager, lets it go.
@@ -256,7 +259,7 @@ impl StopKind {
     fn stands(&self) -> bool {
         !matches!(
             self,
-            StopKind::Review | StopKind::Run | StopKind::ToRead | StopKind::Checks
+            StopKind::Denied | StopKind::Review | StopKind::Run | StopKind::ToRead | StopKind::Checks
         )
     }
 }
@@ -914,6 +917,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 // Read below.
                 Blocked::RequiredCheck
                     if request.reverts.is_some() && ci.required_checks() != RequiredChecks::Passed => {}
+                // A revert's start passes what the rules hold back, so it stops here.
+                Blocked::RequiredCheck if request.reverts.is_none() && state.standing.denies_block() => {
+                    stops.push(Stop::new(StopKind::Denied, why));
+                }
                 Blocked::ChangesRequested if !vetoers.is_empty() => veto = StopKind::Rule, // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),

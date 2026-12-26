@@ -416,6 +416,25 @@ fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
     Ok(())
 }
 
+/// Break: read the block alone, and a PR whose required checks all passed waits for one of them.
+#[test]
+fn a_block_that_the_required_checks_deny_is_told_as_one() -> Outcome {
+    let desk = Desk::open()?;
+    for (passed, says) in [
+        (true, "yes by its checks; GitHub tells whoever read this BLOCKED"),
+        (false, "no, a required check (BLOCKED)"),
+    ] {
+        let mut answers = Answers::passing();
+        answers.merge.status = MergeStatus::Blocked;
+        answers.merge.decision = Some(ReviewDecision::Approved);
+        answers.ci.required = vec!["ci".to_owned()];
+        answers.ci.passed = passed.then(|| "ci".to_owned()).into_iter().collect();
+        let printed = answers.state(&desk, URL)?;
+        assert!(printed.contains(&format!("\nmergeable: {says}")), "{passed}: {printed}");
+    }
+    Ok(())
+}
+
 /// Break: print no hold, and the block of a held PR reads as one that merges; take no answer for no hold, and so does
 /// one whose holds nobody tells; name the holder of a hold for another's finding, and its author asks the wrong one.
 #[test]
