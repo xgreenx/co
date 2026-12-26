@@ -13,7 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _, Serves as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
     Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal, Repo,
-    Routing, RunError, RunRef, Sha, StaffLimits, TakeSaid, Taken, Unassigned, Verdict,
+    Routing, RunError, RunRef, Sha, StaffLimits, TakeSaid, Taken, Unassigned, Verdict, Whole as _,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, app, ci_at};
@@ -45,6 +45,7 @@ use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, IssueWatch, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports,
     Reviews, RoomNotices, Settles, TaskSettles, Unlinked, WorkerReads,
 };
+use co_watch::mergelooks::HearsComplete;
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
@@ -320,6 +321,18 @@ pub(crate) struct Worker {
     panicking: Arc<AtomicUsize>,
     unread: Arc<AtomicUsize>,
     recorded: Receiver<Recorded>,
+    /// Each request it heard complete.
+    pub(crate) complete: Receiver<PullRequestRef>,
+}
+
+/// Sends on each request whose reviews are all in.
+struct Completed(Mutex<Sender<PullRequestRef>>);
+
+impl HearsComplete for Completed {
+    fn complete(&self, pr: &PullRequestRef) {
+        // A test that looks for none has dropped its end.
+        self.0.lock().whole().send(pr.clone()).ok();
+    }
 }
 
 impl Worker {
@@ -339,6 +352,7 @@ impl Worker {
             panicking: Arc::clone(&panicking),
             unread: Arc::clone(&unread),
         });
+        let (completed, complete) = mpsc::channel();
         let (sent, recorded) = mpsc::channel();
         let records = Arc::new(Recording {
             store: Arc::clone(&on.store),
@@ -387,6 +401,7 @@ impl Worker {
                 notices: notify,
                 settles,
                 records,
+                complete: Arc::new(Completed(Mutex::new(completed))),
                 untold: on.home.path().with_file_name("news.json"),
             },
             unlinked,
@@ -400,6 +415,7 @@ impl Worker {
             panicking,
             unread,
             recorded,
+            complete,
         }
     }
 
@@ -575,6 +591,7 @@ struct Watched {
     panicking: Arc<AtomicUsize>,
     unread: Arc<AtomicUsize>,
     recorded: Receiver<Recorded>,
+    complete: Receiver<PullRequestRef>,
 }
 
 /// A store and the task in it that is staffed.
@@ -715,6 +732,7 @@ impl Watched {
             panicking: worker.panicking,
             unread: worker.unread,
             recorded: worker.recorded,
+            complete: worker.complete,
         }
     }
 
@@ -3330,7 +3348,7 @@ fn complete(watched: &Watched) -> Heard {
 }
 
 /// Breaks: say nothing at an approve, and the author waits though the checks passed before; let the last approve ride;
-/// tell each approve anew.
+/// tell each approve anew; or judge the merge of a request that still lacks a review.
 #[test]
 fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in() {
     let watched = Watched::with(passed_ci(false), false, |folder, task| {
@@ -3341,6 +3359,7 @@ fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in
     decided(&watched.folder, &watched.task, LEAD, Decision::Approve);
     watched.approve();
     assert_eq!(watched.next(), complete(&watched));
+    assert_eq!(watched.complete.try_iter().collect::<Vec<_>>(), [pull(URL)]);
 
     watched.approve();
     watched.event(Kind::CheckSuite, Some(9));
