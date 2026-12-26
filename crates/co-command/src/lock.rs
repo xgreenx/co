@@ -930,7 +930,6 @@ impl LockFolder {
 
     /// The text of the profile for `lock`.
     fn profile(&self, lock: &Lock) -> String {
-        let each = |paths: &[LockedPath]| self.filters(paths);
         let deep = self.filters(lock.places.iter().filter(|place| place.is_deep()));
         let places = self.filters(lock.places.iter().filter(|place| !place.is_deep()));
         let own = self.folder.display();
@@ -969,14 +968,14 @@ impl LockFolder {
             rule("deny file* file-write* file-read-metadata", &places),
             rule(
                 "deny file-write*",
-                &format!(" (subpath \"{own}\"){}", each(&lock.kept)),
+                &format!(" (subpath \"{own}\"){}", self.filters(&lock.kept)),
             ),
             rule("deny file-write-unlink", &above),
             format!(
                 "(deny file-read-data (literal \"{own}/{}\") (literal \"{own}/{}\"))\n",
                 SIGNS[0], SIGNS[1]
             ),
-            rule("deny process-exec*", &each(&lock.outside)),
+            rule("deny process-exec*", &self.filters(&lock.outside)),
             // A shell that this machine's own sign-in starts stands outside the lock. `localhost` is each address of it but
             // for an IPv4 one written as IPv6, which only `*` matches: so port 22 is closed over IPv6 to other machines too.
             "(deny network-outbound (remote ip \"localhost:22\"))\n".to_owned(),
