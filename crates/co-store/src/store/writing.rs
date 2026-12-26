@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
@@ -189,17 +189,10 @@ impl Store {
     pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> Store {
         Store {
             read: Arc::new(ReadStore {
-                root: self.read.root.clone(),
                 git: self.read.git,
                 process: Arc::clone(&self.read.process),
                 clock: Arc::new(clock),
-                writing: Mutex::default(),
-                index: Mutex::default(),
-                guarded: OnceLock::new(),
-                identity: OnceLock::new(),
-                plans: Mutex::default(),
-                roster: Mutex::default(),
-                read_plans: Mutex::default(),
+                ..ReadStore::folder(&self.read.root)
             }),
             ..self
         }
