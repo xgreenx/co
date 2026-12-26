@@ -690,7 +690,7 @@ impl Desk {
     }
 }
 
-/// Breaks: log the notice alone, and nothing merges; write a line for the same head twice; send the same text for another
+/// Breaks: log the notice alone, and nothing merges; write a second line for the same head; send the same text for another
 /// head, which a manager who has not read the first is not sent.
 #[test]
 fn the_watchers_own_merge_line_stands_once_for_each_head() {
@@ -716,8 +716,9 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
         })
     };
     let later = "b".repeat(40);
-    for sha in [HEAD, HEAD] {
-        sends.merge_line(&line(sha), "What: it is newer.").expect("a line");
+    // Another text, since the same one is not sent again to who has not read it.
+    for text in ["What: it is newer.", "What: it is new."] {
+        sends.merge_line(&line(HEAD), text).expect("a line");
     }
     let first = stands();
     sends.merge_line(&line(&later), "What: it is newer.").expect("a line");
