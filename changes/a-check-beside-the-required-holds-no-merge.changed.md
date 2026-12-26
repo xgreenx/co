@@ -1,0 +1,1 @@
+- **A check that the branch's rules do not require holds back no merge by itself,** neither while it runs nor once it failed, where the required ones passed. The author hears that every review is in at that moment too. Whoever merges by hand still reads which checks failed or run.

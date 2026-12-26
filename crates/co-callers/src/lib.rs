@@ -24,6 +24,7 @@ mod shelf;
 mod symbol;
 mod testcode;
 mod texts;
+mod traces;
 mod walk;
 
 pub use build::BuildError;
@@ -32,4 +33,5 @@ pub use reaches::{
     Answer, Asked, Caller, Changed, Entries, Entry, EntryTraces, Kind, Place, Reaches, Step, Trace, WIDE, Way,
 };
 pub use scip::NotScip;
-pub use shelf::{Shelf, ShelfError};
+pub use shelf::{Shelf, ShelfError, TraceShelf};
+pub use traces::{COUNTED, Count, Each, Traces};
