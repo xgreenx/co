@@ -7,6 +7,7 @@ use std::{
 
 use co_core::{
     At,
+    PrHelped,
     PullRequestRef,
     TaskId,
     daemon::Route,
@@ -126,6 +127,9 @@ pub struct Standing {
     /// Those of them that are drafts.
     #[serde(default)]
     pub drafts: Vec<PullRequestRef>,
+    /// What members did for its requests beside a review, in the order told.
+    #[serde(default)]
+    pub helps: Vec<PrHelped>,
     /// When something of it last changed in the tasks' logs.
     pub moved: Option<At>,
 }
@@ -176,8 +180,18 @@ impl Standing {
             merged: stood.merged,
             drafts: drafts.map(|one| one.pr.clone()).collect(),
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
+            helps: Vec::new(),
             moved: stood.moved,
         }
+    }
+
+    /// This, with what the logs of `tasks` tell of the helps for its requests.
+    #[must_use]
+    pub fn with_helps<'t>(mut self, tasks: impl Iterator<Item = &'t Task>) -> Standing {
+        let helps = tasks.flat_map(|task| &task.helps);
+        let own = helps.filter(|help| self.requests.contains(&help.body.url));
+        self.helps = own.map(|help| help.body.clone()).collect();
+        self
     }
 
     /// This, with what the last look at `row` of `task` came to so far.
@@ -210,6 +224,9 @@ impl fmt::Display for Standing {
         let all = self.requests.len();
         if self.merged > 0 && self.merged < all {
             write!(f, "; {} of {all} requests merged", self.merged)?;
+        }
+        for help in &self.helps {
+            write!(f, "; helped by {help}")?;
         }
         if let Some(moved) = &self.moved {
             write!(f, "; last change {moved}")?;

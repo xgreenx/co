@@ -98,6 +98,7 @@ use co_watch::{
         First,
         PlaceLine,
         Tip,
+        Waited,
     },
     prs::Hears as _,
     standings::{
@@ -582,6 +583,39 @@ fn the_first_in_line_hears_of_a_free_place_and_then_the_next() {
     let told = crowding.told();
     assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
     assert_eq!(crowding.in_line(), ["sign"]);
+}
+
+/// `oven` hears of a place after fifteen minutes, and a request takes `door` in after thirty. Breaks: write down no wait
+/// that a join ended, or one a second time once its author goes in; or lose them as the daemon starts anew.
+#[test]
+fn how_long_a_branch_waited_for_a_place_or_a_join_is_kept() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs")]);
+    for (branch, letter) in [("oven", "a"), ("door", "d")] {
+        crowding.judge.0.line.join(Finished {
+            tip: tip(branch, letter).expect("a branch"),
+            ..waits(None, branch)
+        });
+    }
+    crowding.desk.at("2026-12-17T10:20:00Z");
+    assert_eq!(crowding.told().len(), 1);
+    crowding.desk.at("2026-12-17T10:35:00Z");
+    let takes = OpenPull {
+        body: "Why.\n\n**Joined**\n\n- The door, from the branch `door`\n".to_owned(),
+        commits: vec!["d".repeat(40).parse().expect("a commit")],
+        ..open(5, "a.rs")
+    };
+    crowding.has(vec![takes, open(12, "b.rs")]);
+    for _ in 0..2 {
+        crowding.told();
+    }
+
+    let kept = Waited::kept(crowding.desk.tasks.root().join(Waited::FILE));
+    let minutes = kept
+        .expect("the waits")
+        .iter()
+        .map(|one| one.time().as_mins())
+        .collect::<Vec<_>>();
+    assert_eq!(minutes, [15, 30]);
 }
 
 /// Breaks: call a branch that another request took in; keep the place it was called for from that request; or let go one that

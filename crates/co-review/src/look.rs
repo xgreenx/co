@@ -27,29 +27,29 @@ use crate::company::{
     CompanyError,
 };
 
-/// The most characters of one of the two texts.
+/// The most characters of such a line.
 const LONGEST: usize = 300;
 
-/// One line of a look's words: the command to run or where to look, or what that has to show.
+/// One line that a member says of a request, such as the command that shows it live.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LookLine(String);
+pub struct OneLine(pub(crate) String);
 
 /// A text that is no such line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("one line of at most {LONGEST} characters says it")]
-pub struct LookLineError;
+pub struct OneLineError;
 
-impl Refuses for LookLineError {}
+impl Refuses for OneLineError {}
 
-impl FromStr for LookLine {
-    type Err = LookLineError;
+impl FromStr for OneLine {
+    type Err = OneLineError;
 
-    fn from_str(text: &str) -> Result<LookLine, LookLineError> {
+    fn from_str(text: &str) -> Result<OneLine, OneLineError> {
         let line = text.trim();
         let fits = line.chars().count() <= LONGEST && !line.contains(char::is_control);
         match fits && !line.is_empty() {
-            true => Ok(LookLine(line.to_owned())),
-            false => Err(LookLineError),
+            true => Ok(OneLine(line.to_owned())),
+            false => Err(OneLineError),
         }
     }
 }
@@ -58,9 +58,9 @@ impl FromStr for LookLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LookWords {
     /// The command to run, or where to look.
-    pub how: LookLine,
+    pub how: OneLine,
     /// What it has to show.
-    pub shows: LookLine,
+    pub shows: OneLine,
 }
 
 /// The open rows that a pull request is for and whose last look nobody told yet, each with the member that took it.

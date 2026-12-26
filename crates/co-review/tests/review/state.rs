@@ -50,9 +50,11 @@ use co_github::{
     Tips,
     Title,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::queue::HeldPr;
 use co_review::{
     company::CompanyError,
+    helped::Help,
     settled::SettledStates,
     state::Kept,
 };
@@ -754,5 +756,30 @@ fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
         format!("The head of {URL} moved while GitHub was asked. Run it again.")
     );
     assert_eq!(asked, [2, 2]);
+    Ok(())
+}
+
+/// Break: leave the helps out of the block.
+#[test]
+fn a_request_s_state_names_who_helped_with_it() -> Outcome {
+    let desk = Desk::open()?;
+    let linked = PrLinked {
+        url: URL.parse()?,
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let help = Help {
+        pr: URL.parse()?,
+        what: "merged main in".parse()?,
+        took: Minutes(10),
+    };
+    desk.co("team-lead").helped(&help)?;
+
+    let state = Answers::passing().state(&desk, URL)?;
+
+    assert!(
+        state.contains("\nhelped by dry-team-lead, 10 min: merged main in\n"),
+        "{state}"
+    );
     Ok(())
 }

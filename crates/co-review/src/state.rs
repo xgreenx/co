@@ -24,6 +24,7 @@ use co_core::{
     HeldBy,
     MANAGER,
     MergeTable,
+    PrHelped,
     PrState,
     PullRequestRef,
     Refusal,
@@ -176,6 +177,8 @@ pub struct State {
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
+    /// What members did for it beside a review, in the order told.
+    pub helps: Vec<PrHelped>,
     /// What the approves that count at the head come to, given there or carried to it.
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
@@ -666,6 +669,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews: self.reviews(pr)?,
+            helps: self.helps(pr)?,
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
@@ -777,6 +781,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 activity: kept.activity.clone(),
             },
             reviews: self.reviews(pr)?,
+            helps: self.helps(pr)?,
             approved,
             holds: self.holds.on(pr),
             waits: Ok(None),
@@ -923,6 +928,9 @@ impl fmt::Display for State {
             head: &standing.ci.head,
         };
         write!(f, "{reviews}")?;
+        for help in &self.helps {
+            writeln!(f, "helped by {help}")?;
+        }
         if self.reviews.is_some() && open {
             let waits = match &self.waits {
                 Ok(path) => path.as_ref().map(Critical::to_string),

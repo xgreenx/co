@@ -36,8 +36,8 @@ use co_review::{
         Linking,
     },
     look::{
-        LookLine,
         LookWords,
+        OneLine,
     },
     pr_row::OpenRow,
 };
@@ -84,10 +84,10 @@ pub struct LinkArgs {
     /// with the change, and whoever looks at the end goes by it. The row is the one that --row names, or the only one of
     /// the PR; on a PR that is linked, whoever took the row says it, and nothing else of the link changes.
     #[arg(long, value_name = "command|where", requires = "shows")]
-    look: Option<LookLine>,
+    look: Option<OneLine>,
     /// What that has to show, in one line.
     #[arg(long, value_name = "what", requires = "look")]
-    shows: Option<LookLine>,
+    shows: Option<OneLine>,
     /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
     #[arg(long)]
     answers: Option<BodyFile>,

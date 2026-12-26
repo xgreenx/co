@@ -12,6 +12,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-joined","session":"local_s","url":"https://github.com/o/r/pull/3","rows":["A1","A2"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-mends","session":"local_s","url":"https://github.com/o/r/pull/2","mends":"https://github.com/o/r/pull/1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-look","session":"local_s","url":"https://github.com/o/r/pull/1","row":"Lights","how":"co costs","shows":"the readers have a line"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-helped","session":"local_s","url":"https://github.com/o/r/pull/1","name":"dry-peer","what":"merged main in","minutes":10}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"outside","session":"local_s","url":"https://github.com/o/r/pull/1","author":"someone"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"settled","session":"local_s","url":"https://github.com/o/r/pull/1","state":"merged"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"told","session":"local_s","text":"The oven is in.","files":[{"sum":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"oven.png","kind":"png","size":8}]}

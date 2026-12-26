@@ -603,6 +603,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 stood.next = Next::stopped(stood.next);
             }
             let standing = Standing::of(&stood, &requests, steps, used);
+            let standing = standing.with_helps(tasks.iter().map(Arc::as_ref));
             rows_told.insert(key, standing.with_look(task, row.id()));
         }
         Ok(Stages {

@@ -44,6 +44,7 @@ use co_core::{
     Minute,
     NoteId,
     Orbit,
+    PrHelped,
     PrLook,
     PrSettled,
     PrState,
@@ -436,6 +437,8 @@ pub struct Task {
     pub pushed: BTreeMap<PullRequestRef, PushCounts>,
     /// How to see each row live, by its id, where its builder said it with a linked PR.
     pub looks: BTreeMap<String, PrLook>,
+    /// What members did for linked PRs of others beside a review, in the order told.
+    pub helps: Vec<Recorded<PrHelped>>,
     /// Each PR it links or joined that GitHub reported merged or closed and not reopened since, with the event that
     /// recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
@@ -663,6 +666,7 @@ impl Task {
             Body::PrLook(look) => {
                 self.looks.insert(look.row.clone(), (**look).clone());
             }
+            Body::PrHelped(helped) => self.helps.push(Recorded::of(&event, helped)),
             Body::PrOutside(outside) => {
                 self.outside
                     .insert(outside.url.clone(), outside.author.clone());
@@ -1135,6 +1139,14 @@ impl Task {
         }
         merged.retain(|row, _| !open.contains(row));
         merged
+    }
+
+    /// What members did for `pr` beside a review, in the order told.
+    pub fn helps_of<'t>(
+        &'t self,
+        pr: &'t PullRequestRef,
+    ) -> impl Iterator<Item = &'t Recorded<PrHelped>> {
+        self.helps.iter().filter(move |help| help.body.url == *pr)
     }
 
     /// How to see `row` live, as its builder last said; none where that was with a PR that closed unmerged.

@@ -780,6 +780,26 @@ pub struct PrLook {
     pub shows: String,
 }
 
+/// What a member did for a PR of somebody else beside a review, such as a mend or a merge of main, as they said after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrHelped {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The helper's name.
+    pub name: String,
+    /// What they did, in one line.
+    pub what: String,
+    /// How many minutes it took them.
+    pub minutes: u32,
+}
+
+impl fmt::Display for PrHelped {
+    /// `dry-peer, 10 min: merged main in`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}, {} min: {}", self.name, self.minutes, self.what)
+    }
+}
+
 /// The GitHub login of someone outside the company who opened a PR, read from GitHub for a link that recorded no author,
 /// whose linker the member who linked it stays, or for a row of the plan whose work is the PR's review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1246,8 +1266,8 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "pr-row-left" | "pr-look" | "outside" | "settled"
-            | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "pr-look" | "pr-helped" | "outside"
+            | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
             "held" => {
                 names_no::<PullRequestRef>(&named.url)
                     || names_no::<PullRequestRef>(&named.until)
@@ -1353,6 +1373,7 @@ bodies! {
     PushLetGo => "push-let-go",
     PushCounts => "push-counts",
     PrLook => "pr-look",
+    PrHelped => "pr-helped",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",

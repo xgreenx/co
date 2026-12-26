@@ -827,6 +827,26 @@ fn a_tag_and_its_taking_back_print_the_tags_the_pr_carries_after() {
     );
 }
 
+/// Breaks: take a help without its time, or print another line than the one recorded.
+#[test]
+fn a_help_prints_as_it_stands_and_names_its_time() {
+    let case = Case::new();
+    let words = ["pr", "helped", URL, "merged main in"];
+    let ran = case.co("team-lead", &words, case.home.path());
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    let ran = case.co(
+        "team-lead",
+        &[&words[..], &["--took", "10m"]].concat(),
+        case.home.path(),
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        ran.out,
+        format!("{URL} helped by dry-team-lead, 10 min: merged main in\n")
+    );
+    assert_eq!(case.task().helps.len(), 1);
+}
+
 /// `diff` runs through the same `pr` arm: the PR's change read from its clone. Break: print nothing for `diff`.
 #[test]
 fn a_diff_prints_the_prs_change_from_its_clone() {
