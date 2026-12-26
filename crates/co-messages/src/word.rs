@@ -111,7 +111,7 @@ pub enum Word {
         /// Its new orbit.
         to: Orbit,
     },
-    /// Gives a row of a task's plan up.
+    /// Drops a row of a task's plan.
     Cancel {
         /// The task.
         task: TaskId,
@@ -254,7 +254,6 @@ impl Word {
                 ..text(typed)
             },
             Word::Assign { task: id, .. }
-            | Word::Cancel { task: id, .. }
             | Word::PlaceTask { task: id, .. }
             | Word::PlaceRow { task: id, .. }
             | Word::SetRow { task: id, .. }
@@ -262,6 +261,7 @@ impl Word {
             Word::Free { task, .. } => sets(Thing::Free, task),
             Word::Orbit { task, .. } => sets(Thing::Orbit, task),
             Word::RowOrbit { task, row, .. } => sets(Thing::Row(row), task),
+            Word::Cancel { task, row } => sets(Thing::Cancel(row), task),
             Word::Pause { task, .. } => sets(Thing::Pause, task),
             Word::Later { .. } => alters(Altered::Item),
             Word::Quiet { .. } => alters(Altered::Builds),
@@ -295,7 +295,17 @@ impl Word {
 
     /// Whether the program does what it says, so that nobody has to answer it.
     pub fn by_program(&self) -> bool {
-        self.undoable() || matches!(self, Word::Stop | Word::GoOn | Word::Undo { .. })
+        self.undoable()
+            || matches!(
+                self,
+                Word::Stop
+                    | Word::GoOn
+                    | Word::Undo { .. }
+                    | Word::PlaceTask { .. }
+                    | Word::PlaceRow { .. }
+                    | Word::SetRow { .. }
+                    | Word::UnsetRow { .. }
+            )
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
@@ -321,14 +331,13 @@ impl Word {
             Word::Orbit { task, to } => format!("Move {task} to {}.", Place(*to)),
             Word::RowOrbit { task, row, to } => format!("Move {row} of {task} to {}.", Place(*to)),
             Word::Cancel { task, row } => format!("Cancel {row} of {task}."),
-            // The base is what `co order` asks for, which refuses one that is not the newest.
-            Word::PlaceTask { task, at, base } => format!("Put {task} at place {at} of all tasks (base {base})."),
-            Word::PlaceRow { task, row, at, base } => format!("Put {row} at place {at} in {task} (base {base})."),
-            Word::SetRow { task, row, at, base } => {
-                format!("Set {row} of {task} to place {at} of all subtasks (base {base}).")
+            Word::PlaceTask { task, at, .. } => format!("Put {task} at place {at} of all tasks."),
+            Word::PlaceRow { task, row, at, .. } => format!("Put {row} at place {at} in {task}."),
+            Word::SetRow { task, row, at, .. } => {
+                format!("Set {row} of {task} to place {at} of all subtasks.")
             }
-            Word::UnsetRow { task, row, base } => {
-                format!("Take the place of its own back from {row} of {task} (base {base}).")
+            Word::UnsetRow { task, row, .. } => {
+                format!("Take the place of its own back from {row} of {task}.")
             }
             Word::Stop => "Stop all work.".to_owned(),
             Word::GoOn => "Let all work go on.".to_owned(),

@@ -510,6 +510,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         at: at("10:00"),
         by: "local_manager".to_owned(),
         base: Base::default(),
+        word: None,
     };
     let order = Order::Subtasks {
         written,
@@ -755,6 +756,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
         at: at("10:00"),
         by: "local_manager".to_owned(),
         base: Base::default(),
+        word: None,
     };
     let order = Order::Tasks {
         written,
