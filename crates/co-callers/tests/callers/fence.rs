@@ -376,12 +376,15 @@ fn main() {{
 /// A build script that starts a program which leaves its group and its parent, and does `then`.
 fn leaves_one(then: &str) -> String {
     format!(
-        r#"use std::{{os::unix::process::CommandExt, process::Command}};
+        r#"use std::{{os::unix::process::CommandExt, process::{{Command, Stdio}}}};
 
 fn main() {{
+    // Cargo reads what a build script writes to its end, so one that holds that open keeps the build going.
     Command::new("/bin/sh")
         .args(["-c", "trap '' TERM HUP; echo $$ > \"$TMPDIR/pid\"; while :; do /bin/sleep 1; done"])
         .process_group(0)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     while !std::path::Path::new(&std::env::var("TMPDIR").unwrap()).join("pid").exists() {{}}
@@ -395,7 +398,7 @@ fn main() {{
 #[test]
 fn what_a_build_leaves_running_is_ended() -> Outcome {
     let project = Project::of(&[("build.rs", &leaves_one(""))])?;
-    project.compiled(Bounds::default())?.ok();
+    project.compiled(Bounds::default())??;
     project.is_gone("pid")
 }
 
