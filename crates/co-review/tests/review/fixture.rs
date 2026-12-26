@@ -549,11 +549,20 @@ impl Desk {
     }
 
     /// The same desk where the designs of rows lie in `repo`.
-    pub(crate) fn with_designs(mut self, repo: &str) -> Outcome<Desk> {
+    pub(crate) fn with_designs(self, repo: &str) -> Outcome<Desk> {
+        self.with_path((repo, "designs/**"), "design")
+    }
+
+    /// The same desk where a change of what `glob` of `repo` holds carries `importance`.
+    pub(crate) fn with_path(
+        mut self,
+        (repo, glob): (&str, &str),
+        importance: &str,
+    ) -> Outcome<Desk> {
         self.config.routing.paths.push(PathRule {
             repo: repo.to_owned(),
-            globs: Globs::new(vec!["designs/**".to_owned()])?,
-            importance: "design".to_owned(),
+            globs: Globs::new(vec![glob.to_owned()])?,
+            importance: importance.to_owned(),
         });
         Ok(self)
     }

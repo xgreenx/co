@@ -26,8 +26,10 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     Refusal,
     Routing,
+    ScopePlaces,
     SeenOnce,
     TakeSaid,
     Taken,
@@ -519,6 +521,41 @@ fn the_last_merge_of_a_row_opens_its_look_once() {
     let events = case.task().events.len();
     case.told();
     assert_eq!(case.task().events.len(), events);
+}
+
+/// Breaks: tell of a design that is not merged; tell again at each pass; keep the ask once the row is over; or open a look
+/// at a row for the merge of its design.
+#[test]
+fn a_merged_design_is_told_to_the_team_lead_once_until_its_row_ends() {
+    let row = |state: &str| format!("| Menu: the page | free (developer) | | {state} |");
+    let mut case = Case::new();
+    case.plan(&row("open"));
+    case.links(URL);
+    case.log(PrTagged {
+        url: pull(URL),
+        importance: "design:architect".to_owned(),
+        groups: vec![vec!["architect".to_owned()]],
+        holds: ScopePlaces::default(),
+    });
+    assert_eq!(case.told(), []);
+    case.settles(URL, PrState::Merged);
+    let told = case.told();
+    let [(to, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert_eq!(Some(to.as_str()), case.task().lead(&BTreeSet::new()));
+    let command = format!("bin/co plan split {TASK}/Menu");
+    assert!(text.contains(&command) && text.contains(URL), "{text}");
+    assert_eq!(case.told(), []);
+    assert!(!case.looked());
+    let open = |case: &Case| {
+        let reads = |mailroom: &Mailroom| mailroom.inbox(to).queue().count();
+        case.desk.room.read(reads)
+    };
+    assert_eq!(open(&case), 1);
+    case.plan(&row("dropped"));
+    assert_eq!(case.told(), []);
+    assert_eq!(open(&case), 0);
 }
 
 /// The daemon was down at the merge. Break: open looks only for merges that the duty saw come.
