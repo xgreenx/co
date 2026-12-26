@@ -136,7 +136,11 @@ impl<T> Of<T> for io::Result<T> {
     }
 }
 
-/// A path of the lock: from the root, or below the home after `~/`. A `*` stands for any part of one name.
+/// The expression of folders at any depth, each with the `/` after it.
+const DEEP: &str = "(.*/)?";
+
+/// A path of the lock: from the root, or below the home after `~/`. A `*` stands for any part of one name, and a `**` for
+/// folders at any depth, none too.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub struct LockedPath(String);
@@ -152,8 +156,8 @@ pub enum LockedPathError {
     Misread(String),
     /// It leads elsewhere than it says, or closes all there is.
     #[error(
-        "`{0}` names no place of its own: no empty name, `.`, `..` or `**` in it, a name without a `*` first, and at its \
-         end no name that is `*` alone"
+        "`{0}` names no place of its own: no empty name, `.` or `..` in it, a `**` only as a whole name and none beside \
+         another, a name without a `*` first, and at its end no name that is `*` or `**`"
     )]
     Loose(String),
 }
@@ -169,8 +173,13 @@ impl FromStr for LockedPath {
             return Err(LockedPathError::Misread(text.to_owned()));
         }
         let names: Vec<&str> = names.split('/').collect();
-        let odd = |name: &&str| ["", ".", ".."].contains(name) || name.contains("**");
-        if names.iter().any(odd) || names[0].contains('*') && names.len() > 1 || names.last() == Some(&"*") {
+        let odd = |name: &&str| ["", ".", ".."].contains(name) || name.contains("**") && *name != "**";
+        let all = |name: &&str| ["*", "**"].contains(name);
+        if names.iter().any(odd)
+            || names.windows(2).any(|two| two == ["**", "**"])
+            || names[0].contains('*') && names.len() > 1
+            || names.last().is_some_and(all)
+        {
             return Err(LockedPathError::Loose(text.to_owned()));
         }
         Ok(LockedPath(text.to_owned()))
@@ -209,13 +218,41 @@ impl LockedPath {
     /// The expression that a path matches which `names` below `fixed` stand for, up to its end.
     fn expression(fixed: &Path, names: &[&str]) -> String {
         let fixed = fixed.to_string_lossy();
-        let mut text = format!("^{}", regex::escape(fixed.trim_end_matches('/')));
+        format!(
+            "^{}{}",
+            regex::escape(fixed.trim_end_matches('/')),
+            LockedPath::names(names)
+        )
+    }
+
+    /// The expression that `names`, each below the one before it, stand for.
+    fn names(names: &[&str]) -> String {
+        let mut text = String::new();
         for name in names {
-            text.push('/');
-            let parts: Vec<String> = name.split('*').map(regex::escape).collect();
-            text.push_str(&parts.join("[^/]*"));
+            if !text.ends_with(DEEP) {
+                text.push('/');
+            }
+            match *name {
+                "**" => text.push_str(DEEP),
+                name => {
+                    let parts: Vec<String> = name.split('*').map(regex::escape).collect();
+                    text.push_str(&parts.join("[^/]*"));
+                }
+            }
         }
         text
+    }
+
+    /// Whether it names something at any depth.
+    fn is_deep(&self) -> bool {
+        self.0.contains("/**/")
+    }
+
+    /// The names after its last `**` where they hold wherever they stand, since a folder above them may be moved from
+    /// where the `**` begins. Not with a `*` in one: `*.pem` is also what each program trusts other machines by.
+    fn anywhere(&self) -> Option<Vec<&str>> {
+        let (_, names) = self.0.rsplit_once("/**/")?;
+        (!names.contains('*')).then(|| names.split('/').collect())
     }
 
     /// Whether it is `path`, or a folder that `path` lies below.
@@ -230,8 +267,12 @@ impl LockedPath {
         Regex::new(&format!("{}(/|$)", LockedPath::expression(&fixed, &names))).ok()
     }
 
-    /// What stands there: the path itself, or each that its names with a `*` stand for.
+    /// What stands there: the path itself, or each that its names with a `*` stand for. Nothing for a name at any depth,
+    /// which takes a walk of a minute to find.
     fn found(&self, home: &Path) -> io::Result<Vec<PathBuf>> {
+        if self.is_deep() {
+            return Ok(Vec::new());
+        }
         let (fixed, names) = self.split(home);
         let stands = fs::symlink_metadata(&fixed).if_there().of(&fixed)?;
         let mut found: Vec<PathBuf> = stands.map(|_| fixed.clone()).into_iter().collect();
@@ -305,6 +346,9 @@ impl LockedPath {
 
     /// The filter of a sandbox profile that holds it and all below it.
     fn filter(&self, home: &Path) -> String {
+        if let Some(names) = self.anywhere() {
+            return format!("(regex #\"{}(/|$)\")", LockedPath::names(&names));
+        }
         let (fixed, names) = self.split(home);
         match names.is_empty() {
             true => format!("(subpath \"{}\")", fixed.display()),
@@ -312,8 +356,16 @@ impl LockedPath {
         }
     }
 
-    /// The filters of the folders above it, so that none is renamed and it stays that path.
+    /// The filters of the folders above it, so that none is renamed and it stays that path. Of names that hold wherever
+    /// they stand, those among them.
     fn above(&self, home: &Path) -> BTreeSet<String> {
+        // A file beside them has no place below it, and programs replace one by a rename.
+        let folders = |folder: String| format!("(require-all (regex #\"{folder}$\") (vnode-type DIRECTORY))");
+        if let Some(names) = self.anywhere() {
+            return (1..names.len())
+                .map(|count| folders(LockedPath::names(&names[..count])))
+                .collect();
+        }
         let (fixed, names) = self.split(home);
         let own = usize::from(names.is_empty());
         let fixed_ones = fixed.ancestors().skip(own).filter(|path| path.parent().is_some());
@@ -321,9 +373,10 @@ impl LockedPath {
             .map(|path| format!("(literal \"{}\")", path.display()))
             .collect();
         above.extend((1..names.len()).map(|count| {
-            let folder = LockedPath::expression(&fixed, &names[..count]);
-            // A file beside them has no place below it, and programs replace one by a rename.
-            format!("(require-all (regex #\"{folder}$\") (vnode-type DIRECTORY))")
+            folders(match names[count - 1] {
+                "**" => LockedPath::expression(&fixed, &names[..count - 1]) + "/.*",
+                _ => LockedPath::expression(&fixed, &names[..count]),
+            })
         }));
         above
     }
@@ -424,7 +477,7 @@ impl Lock {
         let mut places = Vec::new();
         for place in self.places {
             let stands = place.stands(home)?;
-            if stands.is_empty() {
+            if stands.is_empty() && !place.is_deep() {
                 said.push(Remark::Missing(place.clone()));
             }
             let linked = stands.iter().filter(|(path, real)| path != real);
@@ -448,12 +501,14 @@ impl Lock {
 
     /// What of the table's places in `home` reads under the lock too, but for what the table calls harmless. It goes
     /// through all there is in each, which takes seconds where they hold many files: it looks at names, links and counts
-    /// alone and opens no file.
-    pub fn gaps(&self, home: &Path) -> io::Result<Vec<Gap>> {
+    /// alone and opens no file. What stands at any depth it takes from `walked`, the paths that a walk found.
+    pub fn gaps(&self, home: &Path, walked: &[PathBuf]) -> io::Result<Vec<Gap>> {
         let mut there = Vec::new();
         for place in &self.places {
+            // Each by the path it was found at: a link there leads out of the place itself.
+            let deep = walked.iter().filter(|path| place.is_deep() && place.holds(path, home));
             let stands = place.stands(home)?.into_iter().map(|(_, real)| real);
-            there.push((place, stands.collect::<Vec<PathBuf>>()));
+            there.push((place, stands.chain(deep.cloned()).collect::<Vec<PathBuf>>()));
         }
         let held: Vec<&Path> = there
             .iter()

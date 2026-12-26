@@ -62,7 +62,7 @@ struct Denied {
 
 impl Denied {
     /// The rule that `text` spells; none for one of another tool, or with a path that the table has no word for: one from
-    /// the settings' own folder, or with a `**` in its middle.
+    /// the settings' own folder, or with a `**` right below the home or the root.
     fn of(text: &str, home: &Path) -> Option<Denied> {
         let (tool, path) = Tool::ALL.into_iter().find_map(|tool| {
             let path = text.strip_prefix(&format!("{tool}("))?.strip_suffix(')')?;

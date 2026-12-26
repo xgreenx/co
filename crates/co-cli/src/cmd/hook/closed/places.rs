@@ -150,6 +150,12 @@ impl Places {
         serde_json::from_slice(&fs::read(state.join(FILE)).ok()?).ok()
     }
 
+    /// Where the last walk found each, by the list in the daemon's folder `state`; none without one.
+    pub(crate) fn walked(state: &Path) -> Vec<PathBuf> {
+        let list = Places::left(state);
+        list.iter().flat_map(Places::paths).map(Path::to_owned).collect()
+    }
+
     /// Where each of them is.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
         self.places.iter().map(|place| place.path.as_path())

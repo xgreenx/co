@@ -12,6 +12,7 @@ impl Starting<'_> {
         self.start(LockGaps {
             build: daemon.main.join(BUILD),
             home: daemon.home.clone(),
+            state: daemon.home.state_dir(&daemon.id),
             looked: None,
         })
     }

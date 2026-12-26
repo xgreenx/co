@@ -9,6 +9,7 @@ use co_command::lock::{Gap, Lock, LockFolder};
 use co_core::{Build, Refusal};
 use co_messages::queue::QueueCheck;
 
+use crate::cmd::hook::closed::Places;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command, Context, NO};
@@ -59,7 +60,13 @@ impl Gaps {
             tracing::warn!(%error, "co lock: nobody can tell who asks, so the places are counted");
             false
         });
-        let found = lock.map(|lock| lock.gaps(folder.home())).transpose();
+        // A lock is laid before a new company has its store, and then no walk has been.
+        let walked = ctx
+            .company
+            .state_dir()
+            .map(|state| Places::walked(&state))
+            .unwrap_or_default();
+        let found = lock.map(|lock| lock.gaps(folder.home(), &walked)).transpose();
         let found = found.map_err(|error| match named {
             true => LockArgs::refused(&error),
             false => Refusal::new(format!("co lock: a closed place did not read: {}", error.kind())),

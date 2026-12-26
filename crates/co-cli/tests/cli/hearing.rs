@@ -590,6 +590,7 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
     let mut duty = LockGaps {
         build: company.path("build"),
         home,
+        state: company.path("state"),
         looked: None,
     };
     let (mut told, start) = (BTreeSet::new(), Timestamp::UNIX_EPOCH);

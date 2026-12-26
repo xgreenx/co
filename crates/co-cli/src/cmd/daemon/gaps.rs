@@ -12,6 +12,7 @@ use co_watch::duty::{Duty, Tell};
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
+use crate::cmd::hook::closed::Places;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::lock::Ways;
 
@@ -25,6 +26,8 @@ pub struct LockGaps {
     pub build: PathBuf,
     /// The home that the places and the lock's files are in.
     pub home: Home,
+    /// The daemon's folder, which the list of the walk for names at any depth lies in.
+    pub state: PathBuf,
     /// When the last look was, and how the lock stood then.
     pub looked: Option<(Timestamp, Turned)>,
 }
@@ -66,7 +69,7 @@ impl Duty for LockGaps {
         {
             return Ok(Vec::new());
         }
-        let gaps = lock.gaps(folder.home()).map_err(unread)?;
+        let gaps = lock.gaps(folder.home(), &Places::walked(&self.state)).map_err(unread)?;
         self.looked = Some((now, turned));
         let gaps: BTreeSet<String> = gaps
             .iter()
