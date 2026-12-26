@@ -592,7 +592,7 @@ pub struct AwaitedEdited {
 impl From<Awaited> for Record {
     /// The kind every `co` that reads the log can take `item` in.
     fn from(item: Awaited) -> Record {
-        match item.recommend.is_yes_or_no() {
+        match matches!(item.recommend.as_str(), "yes" | "no") {
             true => Record::Awaited(item),
             false => Record::AwaitedChoice(item),
         }
