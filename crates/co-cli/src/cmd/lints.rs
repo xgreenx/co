@@ -12,6 +12,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Build,
     Refusal,
     Sha,
     daemon::ask,

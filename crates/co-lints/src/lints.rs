@@ -85,6 +85,15 @@ impl Lint {
             finds: Finds::InTree(|tree| tree.copied()),
         },
         Lint {
+            name: "growing-function",
+            question: "Which part of it can stand alone?",
+            starts: LintMode::Told,
+            reads: &[
+                ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+            ],
+            finds: Finds::InFile(|file| file.growth().map_err(|why| why.to_string())),
+        },
+        Lint {
             name: "untested-solidity",
             question: "Which test sees it?",
             starts: LintMode::Told,
