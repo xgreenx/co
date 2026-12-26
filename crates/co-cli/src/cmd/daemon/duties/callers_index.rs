@@ -4,7 +4,10 @@ use std::{
     sync::Arc,
 };
 
-use co_core::Refusal;
+use co_core::{
+    Env,
+    Refusal,
+};
 use co_watch::callersindex::{
     CallersIndex,
     Reviewed,
@@ -36,6 +39,7 @@ impl Starting<'_> {
                 program,
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
+                env: Env::current(),
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
