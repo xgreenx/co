@@ -44,6 +44,11 @@ impl TaskFile {
         digits.then(|| number.parse().ok()).flatten()
     }
 
+    /// The name of the closed part `number` of a task's log.
+    pub(crate) fn part_name(number: u64) -> String {
+        format!("events-{number:04}.jsonl")
+    }
+
     /// Its name in the task's folder.
     pub const fn name(self) -> &'static str {
         match self {
