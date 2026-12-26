@@ -63,6 +63,7 @@ use co_watch::train::{End, LastCall};
 use co_watch::watched::WatchedRows;
 use co_web::Served;
 use jiff::{SignedDuration, Timestamp};
+use nix::libc::O_NONBLOCK;
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -4418,7 +4419,7 @@ fn a_version_that_comes_out_during_the_look_is_tried_then() {
         scope.spawn(|| ends.send(versions.go("next").map_err(|e| e.to_string())));
         // A pipe that nobody reads yet does not open so.
         let mut pipe = OpenOptions::new();
-        pipe.write(true).custom_flags(nix::libc::O_NONBLOCK);
+        pipe.write(true).custom_flags(O_NONBLOCK);
         let mut read = loop {
             match (pipe.open(&known), ended.recv_timeout(Duration::from_millis(20))) {
                 (Ok(read), _) => break read,
