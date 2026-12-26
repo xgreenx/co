@@ -83,6 +83,7 @@ use co_watch::{
     followmain::MainNews,
     headchecks::HeadChecks,
     hook::GitHubSettlements,
+    hostedends::HostedNews,
     mergelooks::MergeLooks,
     offers::OfferNews,
     placeline::PlaceLine,
@@ -173,6 +174,10 @@ pub struct Common<'d> {
     pub indexes: Arc<IndexNews>,
     /// What it heard, for the duty.
     pub indexes_heard: IndexHeard,
+    /// What hears that GitHub ended the tests of a run on its Mac; none where the queue's folder can't be had.
+    pub hosted: Option<Arc<HostedNews>>,
+    /// What it heard, for the duty.
+    pub hosted_heard: Option<BellNews>,
     /// What hears of a release's workflow and of a push that may name another version.
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
@@ -290,6 +295,7 @@ impl<'d> Common<'d> {
         let row_runs = Runs::home(&daemon.home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the time of no row tells of its runs"))
             .ok();
+        let (hosted, hosted_heard) = row_runs.clone().map(HostedNews::of).unzip();
         let built = Provenance::here().commit().map(
             |commit| -> Result<Arc<dyn Program>, Refusal> {
                 let copies = daemon.mirrors(CopyUse::Programs);
@@ -325,6 +331,8 @@ impl<'d> Common<'d> {
             conflicts_heard,
             indexes: Arc::new(indexes),
             indexes_heard,
+            hosted: hosted.map(Arc::new),
+            hosted_heard,
             train: Arc::new(train),
             train_heard,
             main: Arc::new(main),

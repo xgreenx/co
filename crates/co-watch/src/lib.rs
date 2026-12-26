@@ -35,6 +35,7 @@ pub mod githubcalls;
 pub mod gripes;
 pub mod headchecks;
 pub mod hook;
+pub mod hostedends;
 pub mod kernel;
 pub mod lastmerge;
 pub mod leadlast;
