@@ -4,7 +4,11 @@ use std::fmt;
 
 use co_core::PullRequestRef;
 
-use super::{OwnerCell, Row, Wait};
+use super::{
+    OwnerCell,
+    Row,
+    Wait,
+};
 
 /// Where a plan row stands now: the first of these that fits it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +42,11 @@ pub enum RowState<'r> {
 
 impl<'r> RowState<'r> {
     /// How `row` stands, where it waits as `wait` says and these requests linked to it are open.
-    pub(crate) fn of(row: &'r Row, wait: Option<Wait>, prs: Vec<&'r PullRequestRef>) -> RowState<'r> {
+    pub(crate) fn of(
+        row: &'r Row,
+        wait: Option<Wait>,
+        prs: Vec<&'r PullRequestRef>,
+    ) -> RowState<'r> {
         if let Some(ended) = RowState::ended(row) {
             return ended;
         }
@@ -97,7 +105,9 @@ impl fmt::Display for RowState<'_> {
             }
             RowState::Taken(by) => write!(f, "is taken by {by}"),
             RowState::Ready(Some(who)) => write!(f, "is ready for {who}"),
-            RowState::Ready(None) => f.write_str("is ready for nobody its owner cell names"),
+            RowState::Ready(None) => {
+                f.write_str("is ready for nobody its owner cell names")
+            }
         }
     }
 }

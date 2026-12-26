@@ -1,16 +1,53 @@
 //! `page.members`: why a member that does not work stands still.
 
-use co_core::daemon::Serves as _;
-use co_core::{At, Blocker, MemberName, PrState, Presence, PullRequestRef, StaffRow};
+use co_core::{
+    At,
+    Blocker,
+    MemberName,
+    PrState,
+    Presence,
+    PullRequestRef,
+    StaffRow,
+    daemon::Serves as _,
+};
 use co_fixtures::tasks::linked;
-use co_messages::traffic::{self, OpenAsk};
-use co_page::members::{Stands, Unable, Wait, WaitsFor};
-use co_page::runs::{self, QueuedRun, RunWork, ShownCheck, Tested, TestedRequest};
+use co_messages::traffic::{
+    self,
+    OpenAsk,
+};
+use co_page::{
+    members::{
+        Stands,
+        Unable,
+        Wait,
+        WaitsFor,
+    },
+    runs::{
+        self,
+        QueuedRun,
+        RunWork,
+        ShownCheck,
+        Tested,
+        TestedRequest,
+    },
+};
 
-use crate::day::{OPEN, Page, at, blocker, settled};
-use crate::members::{Ended, Now, row};
-use crate::parts::approve;
-use crate::tasks::plan;
+use crate::{
+    day::{
+        OPEN,
+        Page,
+        at,
+        blocker,
+        settled,
+    },
+    members::{
+        Ended,
+        Now,
+        row,
+    },
+    parts::approve,
+    tasks::plan,
+};
 
 /// dev-1, resting.
 fn dev(state: Presence) -> StaffRow {
@@ -39,7 +76,10 @@ impl Page {
     /// Why dev-1 stands still, as `now` has the rest.
     fn why(&self, now: Now) -> Option<Stands> {
         let staff = vec![dev(Presence::Idle)];
-        let crew = self.crews(Now { staff, ..now }).serve(()).expect("an answer");
+        let crew = self
+            .crews(Now { staff, ..now })
+            .serve(())
+            .expect("an answer");
         crew.members.into_iter().next().expect("dev-1").stands
     }
 }
@@ -113,12 +153,38 @@ fn a_member_that_cannot_work_says_why() {
     let cases = [
         (Presence::Working, false, None),
         (Presence::Idle, false, Some(Stands::Waits(Wait::default()))),
-        (Presence::Headless, false, Some(Stands::Waits(Wait::default()))),
-        (Presence::Idle, true, Some(Stands::Unable { why: Unable::Limit })),
-        (Presence::Headless, true, Some(Stands::Unable { why: Unable::Limit })),
-        (Presence::Stuck, false, Some(Stands::Unable { why: Unable::Question })),
-        (Presence::Down, false, Some(Stands::Unable { why: Unable::Down })),
-        (Presence::Off, false, Some(Stands::Unable { why: Unable::Off })),
+        (
+            Presence::Headless,
+            false,
+            Some(Stands::Waits(Wait::default())),
+        ),
+        (
+            Presence::Idle,
+            true,
+            Some(Stands::Unable { why: Unable::Limit }),
+        ),
+        (
+            Presence::Headless,
+            true,
+            Some(Stands::Unable { why: Unable::Limit }),
+        ),
+        (
+            Presence::Stuck,
+            false,
+            Some(Stands::Unable {
+                why: Unable::Question,
+            }),
+        ),
+        (
+            Presence::Down,
+            false,
+            Some(Stands::Unable { why: Unable::Down }),
+        ),
+        (
+            Presence::Off,
+            false,
+            Some(Stands::Unable { why: Unable::Off }),
+        ),
     ];
     for (state, limited, stands) in cases {
         let now = Now {
@@ -127,7 +193,10 @@ fn a_member_that_cannot_work_says_why() {
             ..Now::default()
         };
         let crew = busy().crews(now).serve(()).expect("an answer");
-        assert_eq!(crew.members[0].stands, stands, "{state:?}, at its limit: {limited}");
+        assert_eq!(
+            crew.members[0].stands, stands,
+            "{state:?}, at its limit: {limited}"
+        );
     }
 }
 
@@ -140,7 +209,10 @@ fn a_member_with_an_open_row_says_what_it_waits_for() {
         runs: vec![run(5, true)],
         ..Now::default()
     };
-    assert_eq!(page.why(queued), Some(Stands::Waits(waits(WaitsFor::Run, at(5)))));
+    assert_eq!(
+        page.why(queued),
+        Some(Stands::Waits(waits(WaitsFor::Run, at(5))))
+    );
 
     let asked = Now {
         asks: vec![ask(6)],
@@ -168,7 +240,11 @@ fn a_member_with_an_open_row_says_what_it_waits_for() {
     let page = busy();
     page.log("T-0001", 1, "local_dev", linked(OPEN));
     let own = page.why(Now::default());
-    assert_eq!(own, Some(Stands::Waits(Wait::default())), "the move is its own");
+    assert_eq!(
+        own,
+        Some(Stands::Waits(Wait::default())),
+        "the move is its own"
+    );
     let checked = |through| Now {
         checks: vec![checks(8, through)],
         ..Now::default()
@@ -196,7 +272,10 @@ fn a_member_with_an_open_row_says_what_it_waits_for() {
     let page = busy();
     page.log("T-0001", 1, "local_dev", linked(OPEN));
     page.log("T-0001", 2, "local_dev", settled(OPEN, PrState::Merged));
-    assert_eq!(page.why(Now::default()), Some(Stands::Waits(Wait::default())));
+    assert_eq!(
+        page.why(Now::default()),
+        Some(Stands::Waits(Wait::default()))
+    );
 }
 
 /// Of several waits the oldest is told, whichever source has it. Break: tell the first that is read.
@@ -236,7 +315,10 @@ fn a_member_without_an_open_row_is_free_until_it_runs_a_test() {
             runs: vec![run(5, true)],
             ..Now::default()
         };
-        assert_eq!(page.why(queued), Some(Stands::Waits(waits(WaitsFor::Run, at(5)))));
+        assert_eq!(
+            page.why(queued),
+            Some(Stands::Waits(waits(WaitsFor::Run, at(5))))
+        );
     }
 }
 

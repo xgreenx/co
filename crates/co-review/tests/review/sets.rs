@@ -40,26 +40,39 @@ added = ['Serialize']
 fn sets_that_do_not_fit_together_are_refused() -> Outcome {
     let suite = Suite::open()?;
     let at = suite.root();
-    assert!(Questions::of(&Build::at(at))?.is_none(), "a company without the file");
+    assert!(
+        Questions::of(&Build::at(at))?.is_none(),
+        "a company without the file"
+    );
     fs::write(at.join("scopes.toml"), SCOPES)?;
     fs::write(at.join("questions.toml"), SETS)?;
     assert!(Questions::of(&Build::at(at))?.is_some());
     let refused = |from: &str, to: &str| -> Outcome<String> {
         fs::write(at.join("questions.toml"), SETS.replacen(from, to, 1))?;
-        Ok(Questions::of(&Build::at(at)).expect_err("a refusal").to_string())
+        Ok(Questions::of(&Build::at(at))
+            .expect_err("a refusal")
+            .to_string())
     };
-    let twice = "questions.toml: general asks simpler, whose name or text another question has";
-    assert_eq!(refused("Which line can go?", "Who reads the old shape?")?, twice);
+    let twice =
+        "questions.toml: general asks simpler, whose name or text another question has";
+    assert_eq!(
+        refused("Which line can go?", "Who reads the old shape?")?,
+        twice
+    );
     let name = refused("\"simpler\"", "\"old-reader\"")?;
     assert_eq!(name, twice.replace("simpler", "old-reader"));
     assert_eq!(
         refused("\"general\"", "\"calls\"")?,
         "questions.toml: two sets are called calls"
     );
-    assert_eq!(refused("\"simpler\"", "\"claim\"")?, twice.replace("simpler", "claim"));
+    assert_eq!(
+        refused("\"simpler\"", "\"claim\"")?,
+        twice.replace("simpler", "claim")
+    );
     let when = "questions.toml: general names either scopes or `any = true`";
     assert_eq!(refused("any = true", "any = false")?, when);
-    let scope = "questions.toml: stored names the scope sql, which scopes.toml does not hold";
+    let scope =
+        "questions.toml: stored names the scope sql, which scopes.toml does not hold";
     assert_eq!(refused("[\"stored-shape\"]", "[\"sql\"]")?, scope);
     let review = refused("lines = 100", "lines = 100, review = \"most\"")?;
     assert!(

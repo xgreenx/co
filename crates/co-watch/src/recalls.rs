@@ -1,13 +1,22 @@
 //! `recalls.jsonl` beside the duties' records: of each push to a request that somebody approved before, whom the files
 //! that each approve names would have called, and why. A push may stand there twice, where the daemon started anew.
 
-use std::io;
-use std::path::PathBuf;
+use std::{
+    io,
+    path::PathBuf,
+};
 
-use co_core::{At, PullRequestRef, Sha};
+use co_core::{
+    At,
+    PullRequestRef,
+    Sha,
+};
 use co_store::task::Look;
 use co_sys::PlainFile as _;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// One push.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

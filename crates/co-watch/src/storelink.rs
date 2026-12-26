@@ -1,15 +1,26 @@
 //! The store link duty: tells the manager and a team lead when git no longer holds the task store's work tree, once
 //! per loss. Every write fails from then on, so the members hear it from the daemon and not from their own refusals.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_store::store::{ReadStore, StoreError};
+use co_store::store::{
+    ReadStore,
+    StoreError,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    Tell,
+};
 
 /// How long after a pass the next one looks, where no change of a followed folder brings it sooner.
 const EVERY: Duration = Duration::from_secs(300);
@@ -42,7 +53,11 @@ impl Duty for StoreLink {
         })
     }
 
-    fn pass(&mut self, told: &mut StoreLinkTold, _: Timestamp) -> Result<Vec<Tell>, StoreError> {
+    fn pass(
+        &mut self,
+        told: &mut StoreLinkTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, StoreError> {
         let Err(error) = self.store.linked() else {
             told.gone = false;
             return Ok(Vec::new());

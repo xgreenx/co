@@ -3,7 +3,10 @@
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_docker::{Kept, Size};
+use co_docker::{
+    Kept,
+    Size,
+};
 use serde::Deserialize;
 
 /// The disk Docker keeps its data on, and how much of it may be taken.
@@ -27,7 +30,9 @@ struct Figures {
 
 /// Figures no disk has.
 #[derive(Debug, thiserror::Error)]
-#[error("a disk of {gb} GB with a bar at {percent} %: the disk has to be over 0 GB and the bar from 1 to 100 %")]
+#[error(
+    "a disk of {gb} GB with a bar at {percent} %: the disk has to be over 0 GB and the bar from 1 to 100 %"
+)]
 pub struct NoDisk {
     gb: f64,
     percent: u8,

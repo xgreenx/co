@@ -1,8 +1,11 @@
 //! What the files a request's merge makes must pass before it merges, where the company checks its own repository's
 //! settings.
 
-use co_core::daemon::Route;
-use co_core::{PullRequestRef, Refusal};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    daemon::Route,
+};
 
 use crate::merge::MergeRequest;
 

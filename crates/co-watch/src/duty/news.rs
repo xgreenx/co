@@ -1,13 +1,30 @@
 //! What has a duty look before its time: a bell that another part of the daemon rings, and a count that moved.
 
-use std::io;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            SyncSender,
+        },
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::Whole as _;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::room::{Part, Room};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    room::{
+        Part,
+        Room,
+    },
+};
 
 use super::News;
 
@@ -72,7 +89,9 @@ impl<T: PartialEq + Send, F: Fn(&Room, &Mailroom) -> T + Send> CountNews<T, F> {
 
 impl CountNews<u64, fn(&Room, &Mailroom) -> u64> {
     /// The changes of the tasks and the staff's folder. The first wait ends at once.
-    pub(crate) fn of_the_store(room: &Arc<Room>) -> CountNews<u64, fn(&Room, &Mailroom) -> u64> {
+    pub(crate) fn of_the_store(
+        room: &Arc<Room>,
+    ) -> CountNews<u64, fn(&Room, &Mailroom) -> u64> {
         CountNews::since(None, room, |room, _| room.moves(Part::Store))
     }
 }

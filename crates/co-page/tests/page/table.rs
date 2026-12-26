@@ -2,19 +2,56 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Serves;
-use co_core::{PrState, PullRequestRef, Refusal, RowCancelled};
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Refusal,
+    RowCancelled,
+    daemon::Serves,
+};
 use co_fixtures::orders::Orders as _;
-use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
-use co_messages::msg::press::routes::KeepsSeen as _;
-use co_messages::word::Word;
-use co_page::table::{Awaited, Awaits, Plain, RequestState, Sum, Table, TableRoute, TableRow, WorkTable};
+use co_ledger::stages::{
+    Ask,
+    Stages,
+    StagesRoute,
+    Standing,
+    StepsDone,
+};
+use co_messages::{
+    msg::press::routes::KeepsSeen as _,
+    word::Word,
+};
+use co_page::table::{
+    Awaited,
+    Awaits,
+    Plain,
+    RequestState,
+    Sum,
+    Table,
+    TableRoute,
+    TableRow,
+    WorkTable,
+};
 use co_shown::Line;
-use co_store::{OwnerWords, Points, Stage};
+use co_store::{
+    OwnerWords,
+    Points,
+    Stage,
+};
 
-use crate::day::{HIDDEN, at, created, settled};
-use crate::mail::Desk;
-use crate::talk::{question, task};
+use crate::{
+    day::{
+        HIDDEN,
+        at,
+        created,
+        settled,
+    },
+    mail::Desk,
+    talk::{
+        question,
+        task,
+    },
+};
 
 /// Before anything was said.
 const BEGAN: &str = "2026-01-01T00:00:00Z";
@@ -96,7 +133,12 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
     store.order_tasks(&["T-0002", "T-0001"]);
     store.order_rows("T-0001", &["Till", "Menu"]);
     store.put_first("T-0001", "Menu");
-    page.log("T-0001", 5, "local_dev", settled(&format!("{PR}3"), PrState::Merged));
+    page.log(
+        "T-0001",
+        5,
+        "local_dev",
+        settled(&format!("{PR}3"), PrState::Merged),
+    );
     let [draft, open, merged] = [7, 8, 3].map(|n| format!("{PR}{n}"));
     let mut till = standing(
         Stage::InReview,
@@ -128,7 +170,10 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
     assert_eq!((&table.sum, &table.epics[1].sum), (&sum, &sum));
     assert_eq!(table.hidden, 1);
     assert_eq!(table.stages_at, Some(at(90)));
-    assert_eq!(table.stages_missing, Some(text("acme/shop#9 is not read yet")));
+    assert_eq!(
+        table.stages_missing,
+        Some(text("acme/shop#9 is not read yet"))
+    );
 
     let [till, menu] = &table.epics[1].rows[..] else {
         panic!("two rows: {:?}", table.epics[1].rows)
@@ -197,14 +242,20 @@ fn a_waiting_row_lists_what_it_waits_for() {
     let desk = Desk::open(BEGAN);
     let page = &desk.said.page;
     page.log("T-0002", 0, "local_manager", created());
-    let after = format!("Till, Shelf, Lamp, T-0002 Oven, Gone, Q-0001, {PR}7, release:acme/shop@v2, run 128");
+    let after = format!(
+        "Till, Shelf, Lamp, T-0002 Oven, Gone, Q-0001, {PR}7, release:acme/shop@v2, run 128"
+    );
     let rows = [
         format!("Menu | free (developer) | {after} | | | | | open"),
         "Till | dev-1 | any | 5 | You pay by card. | | | open".to_owned(),
         "Shelf **Where it stands** | dev-1 | any | 5 | | | | open".to_owned(),
         "Lamp of T-0008 | dev-1 | any | 8 | A lamp. | | | open".to_owned(),
     ];
-    page.write("T-0001", "plan.md", &plan(&rows.each_ref().map(String::as_str)));
+    page.write(
+        "T-0001",
+        "plan.md",
+        &plan(&rows.each_ref().map(String::as_str)),
+    );
     page.write(
         "T-0002",
         "plan.md",
@@ -235,9 +286,16 @@ fn a_waiting_row_lists_what_it_waits_for() {
     let table = desk.table(Ok(stages));
 
     let rows = || table.epics.iter().flat_map(|epic| &epic.rows);
-    let row = |key: &str| rows().find(|row| row.facts.key.to_string() == key).expect("the row");
+    let row = |key: &str| {
+        rows()
+            .find(|row| row.facts.key.to_string() == key)
+            .expect("the row")
+    };
     assert_eq!(
-        (&row("T-0001/Till").facts.next, &row("T-0001/Till").facts.waits),
+        (
+            &row("T-0001/Till").facts.next,
+            &row("T-0001/Till").facts.waits
+        ),
         (&Some(text("is being written")), &None)
     );
     let menu = row("T-0001/Menu");
@@ -246,7 +304,9 @@ fn a_waiting_row_lists_what_it_waits_for() {
         key: key.parse().expect("a key"),
         name: name.map(text),
     };
-    let request = format!("{PR}7").parse::<PullRequestRef>().expect("a request");
+    let request = format!("{PR}7")
+        .parse::<PullRequestRef>()
+        .expect("a request");
     let waits = [
         (piece("T-0001/Till", Some("You pay by card.")), false),
         (piece("T-0001/Shelf", Some("Where it stands")), false),
@@ -273,7 +333,10 @@ fn a_waiting_row_lists_what_it_waits_for() {
     let waits = waits.map(|(what, never)| Awaited { what, never });
     assert_eq!(menu.facts.waits.as_deref(), Some(&waits[..]));
     let wire = serde_json::to_string(menu).expect("it is written");
-    assert_eq!(serde_json::from_str::<TableRow>(&wire).expect("it is read"), *menu);
+    assert_eq!(
+        serde_json::from_str::<TableRow>(&wire).expect("it is read"),
+        *menu
+    );
 }
 
 /// Right after a start of the daemon. Breaks: leave the stage out; show it as if it was told now.
@@ -281,7 +344,11 @@ fn a_waiting_row_lists_what_it_waits_for() {
 fn a_row_shows_the_stage_it_was_last_known_at() {
     let desk = Desk::open(BEGAN);
     let page = &desk.said.page;
-    page.write("T-0001", "plan.md", &plan(&["Till | dev-1 | any | 5 | | | | open"]));
+    page.write(
+        "T-0001",
+        "plan.md",
+        &plan(&["Till | dev-1 | any | 5 | | | | open"]),
+    );
     let till = standing(Stage::InReview, "approves by architect", &[]);
     let stages = Stages {
         rows: [].into(),
@@ -304,13 +371,23 @@ fn a_row_shows_the_stage_it_was_last_known_at() {
 fn the_table_stands_while_nobody_tells_the_stages() {
     let desk = Desk::open(BEGAN);
     let page = &desk.said.page;
-    page.write("T-0001", "plan.md", &plan(&["Till | dev-1 | any | 5 | | | | open"]));
+    page.write(
+        "T-0001",
+        "plan.md",
+        &plan(&["Till | dev-1 | any | 5 | | | | open"]),
+    );
 
     let table = desk.table(Err("GitHub is still being read"));
 
-    assert_eq!((table.sum.rows, table.epics[0].rows[0].facts.stage), (1, None));
+    assert_eq!(
+        (table.sum.rows, table.epics[0].rows[0].facts.stage),
+        (1, None)
+    );
     assert_eq!(table.stages_at, None);
-    assert_eq!(table.stages_missing, Some(text("GitHub is still being read")));
+    assert_eq!(
+        table.stages_missing,
+        Some(text("GitHub is still being read"))
+    );
 }
 
 /// Breaks: count what was said at another row or at none; count the answers as comments; count an answer that was read at
@@ -343,7 +420,9 @@ fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
     assert_eq!(said(), [(2, 2), (0, 0)]);
 
     let oven = "Oven".parse().expect("a row");
-    desk.seen.seen(&task("T-0001"), Some(&oven), &read).expect("a mark");
+    desk.seen
+        .seen(&task("T-0001"), Some(&oven), &read)
+        .expect("a mark");
     assert_eq!(said(), [(2, 1), (0, 0)]);
 }
 
@@ -365,7 +444,11 @@ fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
         word: "W-0007".parse().expect("a word"),
     };
     page.log("T-0001", 60, "owner", cancelled(Some("open")).into());
-    let table = || desk.table(Err("GitHub is still being read")).epics.remove(0);
+    let table = || {
+        desk.table(Err("GitHub is still being read"))
+            .epics
+            .remove(0)
+    };
 
     let epic = table();
     assert_eq!((epic.sum.rows, epic.sum.points), (1, 5));
@@ -373,7 +456,10 @@ fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
         panic!("one row: {:?}", epic.facts.cancelled)
     };
     assert_eq!(menu.key.to_string(), "T-0001/Menu");
-    assert_eq!((&menu.label, menu.at), (&Some(text("What we sell")), at(60)));
+    assert_eq!(
+        (&menu.label, menu.at),
+        (&Some(text("What we sell")), at(60))
+    );
     assert_eq!(menu.word.to_string(), "W-0007");
 
     let again = [

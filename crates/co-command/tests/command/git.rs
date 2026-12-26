@@ -1,15 +1,23 @@
 //! co's git settings, the ones `.claude/settings.json` gives every session, and how a session's variables differ from
 //! them.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::ffi::OsString;
-use std::fs;
-use std::process::Command;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    ffi::OsString,
+    fs,
+    process::Command,
+};
 
-use co_command::git::{Difference, GitSettings, PublicClones};
-use co_core::Env;
-use co_core::company::CHECKOUT;
+use co_command::git::{
+    Difference,
+    GitSettings,
+    PublicClones,
+};
+use co_core::{
+    Env,
+    company::CHECKOUT,
+};
 
 /// A session's git variables.
 trait Session {
@@ -19,7 +27,9 @@ trait Session {
 
 impl Session for BTreeMap<String, String> {
     fn with(self, others: &[(&str, &str)]) -> Env {
-        let others = others.iter().map(|(n, v)| ((*n).to_owned(), (*v).to_owned()));
+        let others = others
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()));
         Env(self
             .into_iter()
             .chain(others)
@@ -35,7 +45,11 @@ fn the_settings_send_github_s_credentials_to_the_app_alone_and_refuse_ssh() {
     assert_eq!(at("GIT_TERMINAL_PROMPT"), Some("0"));
     assert_eq!(at("GIT_CONFIG_COUNT"), Some("7"));
     assert_eq!(at("GIT_CONFIG_KEY_0"), Some("credential.helper"));
-    assert_eq!(at("GIT_CONFIG_VALUE_0"), Some(""), "no helper but the App's");
+    assert_eq!(
+        at("GIT_CONFIG_VALUE_0"),
+        Some(""),
+        "no helper but the App's"
+    );
     assert_eq!(
         at("GIT_CONFIG_VALUE_1"),
         Some(format!("!\"$HOME/{CHECKOUT}/bin/gh-app\" git-credential").as_str())
@@ -48,7 +62,8 @@ fn the_settings_send_github_s_credentials_to_the_app_alone_and_refuse_ssh() {
 /// repository beside the public one gets the settings. GitHub takes a name in any case and with more slashes
 /// than one.
 #[test]
-fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does() -> Result<(), Box<dyn Error>> {
+fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does()
+-> Result<(), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
     let hooks = home.path().join(&*CHECKOUT).join("build/git-hooks");
     fs::create_dir_all(hooks.join("program"))?;
@@ -70,7 +85,11 @@ fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does() -> Re
     assert!(git(&["init", "--quiet", "clone"])?.status.success());
     let email = |address: &str| -> Result<String, Box<dyn Error>> {
         let set = git(&["-C", "clone", "config", "remote.origin.url", address])?;
-        assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
+        assert!(
+            set.status.success(),
+            "{}",
+            String::from_utf8_lossy(&set.stderr)
+        );
         Ok(String::from_utf8(
             git(&["-C", "clone", "config", "user.email"])?.stdout,
         )?)
@@ -100,7 +119,9 @@ fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does() -> Re
 
 #[test]
 fn a_session_given_the_settings_differs_in_nothing_whatever_else_it_holds() {
-    let given = GitSettings::SESSION.env().with(&[("GIT_PAGER", "cat"), ("HOME", "/h")]);
+    let given = GitSettings::SESSION
+        .env()
+        .with(&[("GIT_PAGER", "cat"), ("HOME", "/h")]);
     assert_eq!(GitSettings::SESSION.first_difference(&given), None);
 }
 

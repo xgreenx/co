@@ -2,9 +2,11 @@
 //! other out. A way lasts up to an hour, and nobody waits for it; a move lasts seconds, and a way waits for its end, for
 //! nothing would start it again soon.
 
-use std::fs;
-use std::io;
-use std::path::Path;
+use std::{
+    fs,
+    io,
+    path::Path,
+};
 
 use co_sys::FileLock;
 

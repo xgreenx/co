@@ -1,17 +1,48 @@
 //! The check of a deployed image: over a cluster whose three values hold, it tells nothing. Each case changes one part and
 //! is told in a line.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    fs,
+    sync::Arc,
+};
 
-use co_core::{Build, Command, CommandRunner, Conclusion, Done, Env, Home, PrState, RunError, Sha};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Conclusion,
+    Done,
+    Env,
+    Home,
+    PrState,
+    RunError,
+    Sha,
+};
 use co_fixtures::github::FakeGitHub;
-use co_github::{ActionsRun, JobAttempt, Opened, RunEvent, RunStatus};
+use co_github::{
+    ActionsRun,
+    JobAttempt,
+    Opened,
+    RunEvent,
+    RunStatus,
+};
 use co_store::store::ReadStore;
-use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
-use co_watch::duty::Duty as _;
-use jiff::{SignedDuration, Timestamp};
+use co_watch::{
+    checks::{
+        Check,
+        Checks,
+        ChecksTold,
+        OwnChecks,
+        OwnCosts,
+        TestsOf,
+    },
+    duty::Duty as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 const ROW: &str = r#"
 [[check]]
@@ -145,7 +176,9 @@ impl CommandRunner for Testnet {
                 "-o",
                 "json",
             ] => Some(self.pod_list()),
-            ["aws", "ecr", "describe-images", ..] => self.images.as_deref().map(Testnet::image_list),
+            ["aws", "ecr", "describe-images", ..] => {
+                self.images.as_deref().map(Testnet::image_list)
+            }
             _ => panic!("another call: {words:?}"),
         };
         Ok(Done {
@@ -200,7 +233,11 @@ impl Testnet {
                     "ownerReferences": [{{"kind": "Deployment", "name": "oven"}}]}}}}"#
             )
         };
-        format!(r#"{{"items": [{}, {}]}}"#, set("new", ago(1)), set("old", ago(days(9))))
+        format!(
+            r#"{{"items": [{}, {}]}}"#,
+            set("new", ago(1)),
+            set("old", ago(days(9)))
+        )
     }
 
     fn pod_list(&self) -> String {
@@ -210,7 +247,8 @@ impl Testnet {
                     "status": {{"containerStatuses": [{{"imageID": "registry/x@{digest}"}}]}}}}"#
             )
         };
-        let mut pods: Vec<String> = self.pods.iter().map(|digest| pod("new", digest)).collect();
+        let mut pods: Vec<String> =
+            self.pods.iter().map(|digest| pod("new", digest)).collect();
         // A pod of an older ReplicaSet, which is on its way out.
         pods.push(pod("old", "sha256:dddddddd"));
         format!(r#"{{"items": [{}]}}"#, pods.join(", "))
@@ -272,7 +310,10 @@ impl Testnet {
             ];
             github.attempts.insert((REPO.to_owned(), id + 1), jobs);
             let logs = &mut github.logs;
-            logs.insert((REPO.to_owned(), id + 3), "Google Chrome 1.2.3.4\n".to_owned());
+            logs.insert(
+                (REPO.to_owned(), id + 3),
+                "Google Chrome 1.2.3.4\n".to_owned(),
+            );
             logs.insert((REPO.to_owned(), id + 5), log.clone());
         }
         github
@@ -292,8 +333,16 @@ impl Testnet {
             github: Arc::new(self.github()),
         };
         let checks = Check::all(&Build::at(root.path())).expect("the check");
-        let mut duty = Checks::new(checks, root.path().to_owned(), self.clone(), Env::current(), own);
-        let told = duty.pass(&mut ChecksTold::default(), now()).expect("a pass");
+        let mut duty = Checks::new(
+            checks,
+            root.path().to_owned(),
+            self.clone(),
+            Env::current(),
+            own,
+        );
+        let told = duty
+            .pass(&mut ChecksTold::default(), now())
+            .expect("a pass");
         assert_eq!(duty.tried()[0].failed, None);
         told.into_iter().map(|tell| tell.text).collect()
     }
@@ -314,7 +363,9 @@ impl Testnet {
 
 /// The line on pull request `number`, whose newer version the pods do not run.
 fn waits(number: u8) -> String {
-    format!("Google Chrome: the pods run {CHROME}; https://github.com/{REPO}/pull/{number} brought {NEWER}")
+    format!(
+        "Google Chrome: the pods run {CHROME}; https://github.com/{REPO}/pull/{number} brought {NEWER}"
+    )
 }
 
 /// Break: give each older image a day of its own, and an image nobody serves is hidden by the next push.
@@ -335,7 +386,12 @@ fn the_newest_image_has_a_day_to_reach_the_pods() {
         late.at.strftime("%Y-%m-%d %H:%MZ")
     );
     unserved(vec![old.clone(), late.clone()]).tells(&[&line]);
-    unserved(vec![old, late, Pushed::new("sha256:cccccccc", SERVED, ago(1))]).tells(&[&line]);
+    unserved(vec![
+        old,
+        late,
+        Pushed::new("sha256:cccccccc", SERVED, ago(1)),
+    ])
+    .tells(&[&line]);
 }
 
 /// Break: take an image the registry lacks for the newest one.
@@ -384,7 +440,8 @@ fn what_only_older_pull_requests_would_say_does_not_read() {
         .prs((1..=Opened::MOST).map(other))
         .tells(&lines.each_ref().map(String::as_str));
 
-    let with = |base: Opened| Testnet::sound().prs((2..=Opened::MOST).map(other).chain([base]));
+    let with =
+        |base: Opened| Testnet::sound().prs((2..=Opened::MOST).map(other).chain([base]));
     with(open(1, BASE, 1)).tells(&[&lines[1]]);
     with(open(1, BASE, days(4))).holds();
 }
@@ -402,7 +459,10 @@ fn a_base_prs_chrome_has_3_days_and_a_merged_ones_a_day() {
     }
     for brought in ["158.0.8127.4", "99.0.9000.99"] {
         let log = format!("Google Chrome {brought}\n");
-        Testnet::sound().prs([base(days(4))]).built(BASE, &log).holds();
+        Testnet::sound()
+            .prs([base(days(4))])
+            .built(BASE, &log)
+            .holds();
     }
 }
 
@@ -434,7 +494,11 @@ fn what_does_not_answer_is_told_and_the_other_values_are_still_read() {
     const EXPIRED: &str = "aws exited Some(255): no session for <removed> at <removed>";
     const GONE: &str = "`no pull requests of app/dependabot in ada/oven` failed: gh: Not Found (HTTP 404)";
     let due = || Testnet::sound().prs([open(1, BASE, days(4))]);
-    Testnet { images: None, ..due() }.tells(&[
+    Testnet {
+        images: None,
+        ..due()
+    }
+    .tells(&[
         &format!("image: does not read: {EXPIRED}"),
         &format!("Google Chrome: does not read: {EXPIRED}"),
     ]);
@@ -448,7 +512,10 @@ fn what_does_not_answer_is_told_and_the_other_values_are_still_read() {
 #[test]
 fn a_part_that_is_not_one_is_told() {
     let due = || Testnet::sound().prs([open(1, BASE, days(4))]);
-    for (pods, why) in [(vec![NEW, OLD], "the pods run 2 images"), (vec![], "oven has no pod")] {
+    for (pods, why) in [
+        (vec![NEW, OLD], "the pods run 2 images"),
+        (vec![], "oven has no pod"),
+    ] {
         Testnet { pods, ..due() }.tells(&[
             &format!("image: does not read: {why}"),
             &format!("Google Chrome: does not read: {why}"),
@@ -482,7 +549,10 @@ fn a_part_that_is_not_one_is_told() {
             format!("the build at {SERVED} prints no Google Chrome"),
         ),
         (
-            due().built(BASE, &format!("Google Chrome {CHROME} Google Chrome {NEWER}\n")),
+            due().built(
+                BASE,
+                &format!("Google Chrome {CHROME} Google Chrome {NEWER}\n"),
+            ),
             format!("the build at {BASE} prints 2 versions of Google Chrome"),
         ),
     ] {

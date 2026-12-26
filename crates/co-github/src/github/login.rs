@@ -1,14 +1,26 @@
 //! Who wrote something on GitHub: the owner, the App, an agent signing under the owner's login, or someone else.
 
-use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::sync::LazyLock;
+use std::{
+    fmt,
+    hash::{
+        Hash,
+        Hasher,
+    },
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-pub use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
+pub use co_core::company::{
+    APP_LOGIN,
+    BOT_LOGIN,
+    OWNER_LOGIN,
+};
 
 /// A first line that starts "Changes requested".
 static CHANGES_LINE: LazyLock<Regex> = pattern!(r"(?i)^[#*>_\s-]*changes requested");
@@ -49,7 +61,9 @@ impl Login {
     /// The name without case, and whether the spelling is an app's.
     fn account(login: &str) -> (String, bool) {
         let lower = login.to_lowercase();
-        let name = lower.strip_prefix(Self::APP).or_else(|| lower.strip_suffix(Self::BOT));
+        let name = lower
+            .strip_prefix(Self::APP)
+            .or_else(|| lower.strip_suffix(Self::BOT));
         (name.unwrap_or(&lower).to_owned(), name.is_some())
     }
 

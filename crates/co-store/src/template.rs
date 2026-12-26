@@ -27,7 +27,8 @@ pub struct Template<'t>(pub &'t str);
 impl Template<'_> {
     /// The text with each name `values` holds filled in, and every other placeholder as written.
     pub fn safe_substitute(&self, values: &[(&str, &str)]) -> String {
-        let filled = self.fill::<Infallible>(|name| Ok(Template::value(values, name)), |_| Ok(()));
+        let filled =
+            self.fill::<Infallible>(|name| Ok(Template::value(values, name)), |_| Ok(()));
         match filled {
             Ok(text) => text,
             Err(never) => match never {},
@@ -47,7 +48,10 @@ impl Template<'_> {
 
     /// The value `values` holds for `name`.
     fn value<'v>(values: &[(&str, &'v str)], name: &str) -> Option<&'v str> {
-        values.iter().find(|(key, _)| *key == name).map(|(_, value)| *value)
+        values
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| *value)
     }
 
     /// The text with each name `value` answers filled in; a name it answers None for, and a `$` at a byte `bare`

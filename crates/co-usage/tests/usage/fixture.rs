@@ -1,19 +1,59 @@
 //! Logs as Claude Code, its process records, `co`'s message log, Kimi Code and the launchers write them, in the
 //! folders a tally reads, and the tasks and staff the board asks with.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{At, Build, Pid, Presence, SessionRecord, SessionRecords, StaffRow};
-use co_store::board::{Listed, ListedStep, Member, Pr};
-use co_store::task::{Step, Turn, Who};
-use co_usage::document::TaskSpend;
-use co_usage::lines::Reader;
-use co_usage::log::Log as Read;
-use co_usage::refs::Words;
-use co_usage::{Ask, Document, JobSpend, Jobs, Places, Reviewed, Tally, Tokens, Verdicts};
+use co_core::{
+    At,
+    Build,
+    Pid,
+    Presence,
+    SessionRecord,
+    SessionRecords,
+    StaffRow,
+};
+use co_store::{
+    board::{
+        Listed,
+        ListedStep,
+        Member,
+        Pr,
+    },
+    task::{
+        Step,
+        Turn,
+        Who,
+    },
+};
+use co_usage::{
+    Ask,
+    Document,
+    JobSpend,
+    Jobs,
+    Places,
+    Reviewed,
+    Tally,
+    Tokens,
+    Verdicts,
+    document::TaskSpend,
+    lines::Reader,
+    log::Log as Read,
+    refs::Words,
+};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -69,9 +109,18 @@ enum Content {
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Block {
-    ToolResult { tool_use_id: String, content: String },
-    ToolUse { name: String, id: String, input: Input },
-    Text { text: String },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+    },
+    ToolUse {
+        name: String,
+        id: String,
+        input: Input,
+    },
+    Text {
+        text: String,
+    },
 }
 
 /// A tool call's input.
@@ -206,9 +255,16 @@ impl Line {
     }
 
     /// One record of request `request`: `tokens` input tokens and the tool calls, at `hh:mm`, or unstamped for "".
-    pub(crate) fn assistant(request: &str, tokens: u64, tools: Vec<Tool>, at: &str) -> Line {
+    pub(crate) fn assistant(
+        request: &str,
+        tokens: u64,
+        tools: Vec<Tool>,
+        at: &str,
+    ) -> Line {
         let content = if tools.is_empty() {
-            vec![Block::Text { text: "…".to_owned() }]
+            vec![Block::Text {
+                text: "…".to_owned(),
+            }]
         } else {
             tools
                 .into_iter()
@@ -221,7 +277,11 @@ impl Line {
         };
         Line::Assistant {
             request: request.to_owned(),
-            timestamp: if at.is_empty() { String::new() } else { on_the_first(at) },
+            timestamp: if at.is_empty() {
+                String::new()
+            } else {
+                on_the_first(at)
+            },
             message: Answered {
                 model: MODEL.to_owned(),
                 content,
@@ -244,7 +304,9 @@ impl Line {
     /// The record stamped at `when`, a whole ISO time.
     pub(crate) fn stamped(mut self, when: &str) -> Line {
         match &mut self {
-            Line::User { timestamp, .. } | Line::Assistant { timestamp, .. } | Line::Attachment { timestamp, .. } => {
+            Line::User { timestamp, .. }
+            | Line::Assistant { timestamp, .. }
+            | Line::Attachment { timestamp, .. } => {
                 *timestamp = when.to_owned();
             }
         }
@@ -252,9 +314,20 @@ impl Line {
     }
 
     /// A `co msg` call and what it printed, both at `when`.
-    pub(crate) fn send(tool_use: &str, command: &str, printed: &str, when: &str) -> [Line; 2] {
+    pub(crate) fn send(
+        tool_use: &str,
+        command: &str,
+        printed: &str,
+        when: &str,
+    ) -> [Line; 2] {
         [
-            Line::assistant(&format!("q{tool_use}"), 0, vec![Tool::bash(tool_use, command)], "").stamped(when),
+            Line::assistant(
+                &format!("q{tool_use}"),
+                0,
+                vec![Tool::bash(tool_use, command)],
+                "",
+            )
+            .stamped(when),
             Line::result(tool_use, printed, "12:00").stamped(when),
         ]
     }
@@ -269,7 +342,9 @@ pub(crate) fn message(id: &str, body: &str) -> String {
 /// words follow.
 pub(crate) fn carried(id: &str, body: &str) -> String {
     let quoted: String = body.lines().map(|line| format!("\n> {line}")).collect();
-    format!("Company messages for you.\n\n{id} from lead-1 to rev-1 (rev-1) at 2026-11-01T12:00:00+00:00{quoted}")
+    format!(
+        "Company messages for you.\n\n{id} from lead-1 to rev-1 (rev-1) at 2026-11-01T12:00:00+00:00{quoted}"
+    )
 }
 
 /// A subagent's `.meta.json`.
@@ -350,7 +425,12 @@ pub(crate) struct SpentTokens {
 }
 
 impl Spent {
-    pub(crate) fn of(at: &str, model: &str, asked: &[&str], tokens: SpentTokens) -> Spent {
+    pub(crate) fn of(
+        at: &str,
+        model: &str,
+        asked: &[&str],
+        tokens: SpentTokens,
+    ) -> Spent {
         Spent {
             at: at.to_owned(),
             model: model.to_owned(),
@@ -367,9 +447,11 @@ impl Log {
     /// Writes `lines`, one JSON object each, in place of what it held.
     pub(crate) fn write<T: Serialize>(&self, lines: &[T]) {
         if let Some(folder) = self.0.parent() {
-            fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{}: {e}", folder.display()));
+            fs::create_dir_all(folder)
+                .unwrap_or_else(|e| panic!("{}: {e}", folder.display()));
         }
-        fs::write(&self.0, Log::text(lines)).unwrap_or_else(|e| panic!("{}: {e}", self.0.display()));
+        fs::write(&self.0, Log::text(lines))
+            .unwrap_or_else(|e| panic!("{}: {e}", self.0.display()));
     }
 
     /// Adds `lines` at its end.
@@ -390,7 +472,9 @@ impl Log {
     fn text<T: Serialize>(lines: &[T]) -> String {
         lines
             .iter()
-            .map(|line| serde_json::to_string(line).unwrap_or_else(|e| panic!("{e}")) + "\n")
+            .map(|line| {
+                serde_json::to_string(line).unwrap_or_else(|e| panic!("{e}")) + "\n"
+            })
             .collect()
     }
 }
@@ -443,11 +527,15 @@ impl Company {
 
     /// Has `session` give a verdict on `task` at `hh:mm`.
     pub(crate) fn verdict(&self, session: &str, task: &str, at: &str) {
-        self.given.0.lock().unwrap_or_else(|e| panic!("{e}")).push(Reviewed {
-            task: task.to_owned(),
-            session: session.to_owned(),
-            at: on_the_first(at).parse().unwrap_or_else(|e| panic!("{e}")),
-        });
+        self.given
+            .0
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .push(Reviewed {
+                task: task.to_owned(),
+                session: session.to_owned(),
+                at: on_the_first(at).parse().unwrap_or_else(|e| panic!("{e}")),
+            });
     }
 
     /// Those given so far.
@@ -459,7 +547,8 @@ impl Company {
     pub(crate) fn roles(&self, text: &str) {
         let build = self.places().build;
         fs::create_dir_all(build.path()).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(build.path().join("roles.toml"), text).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(build.path().join("roles.toml"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// A tally reading whole logs, from what earlier tallies kept.
@@ -490,7 +579,12 @@ impl Company {
     }
 
     /// Records this test's own process as the claude of app id `host`, running Claude session `session`.
-    pub(crate) fn running(&self, session: &str, host: &str, status: Option<&str>) -> SessionRecord {
+    pub(crate) fn running(
+        &self,
+        session: &str,
+        host: &str,
+        status: Option<&str>,
+    ) -> SessionRecord {
         let own = Pid::own()
             .read()
             .unwrap_or_else(|| panic!("this process is not listed"));
@@ -509,22 +603,33 @@ impl Company {
     /// Writes `record` as claude does, in place of the last one written.
     pub(crate) fn record(&self, record: &SessionRecord) {
         let text = serde_json::to_string(record).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(self.places().sessions.0.join("1.json"), text).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(self.places().sessions.0.join("1.json"), text)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// Writes subagent `agent`'s transcript and meta under Claude session `session`.
-    pub(crate) fn agent(&self, session: &str, agent: &str, lines: &[Line], meta: &Meta) -> Log {
+    pub(crate) fn agent(
+        &self,
+        session: &str,
+        agent: &str,
+        lines: &[Line],
+        meta: &Meta,
+    ) -> Log {
         let folder = self.project().join(session).join("subagents");
         let log = Log(folder.join(format!("{agent}.jsonl")));
         log.write(lines);
         let text = serde_json::to_string(meta).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(folder.join(format!("{agent}.meta.json")), text).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join(format!("{agent}.meta.json")), text)
+            .unwrap_or_else(|e| panic!("{e}"));
         log
     }
 
     /// Adds `job` to the jobs of `session`.
     pub(crate) fn ran(&self, session: &str, job: &JobSpend) {
-        self.places().jobs.add(session, job).unwrap_or_else(|e| panic!("{e}"));
+        self.places()
+            .jobs
+            .add(session, job)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// Copies the suite's data file `name` to `to`.

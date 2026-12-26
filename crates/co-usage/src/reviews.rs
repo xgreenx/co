@@ -2,8 +2,10 @@
 
 use std::collections::HashMap;
 
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 use jiff::Timestamp;
 
 use crate::ledger::Member;
@@ -65,7 +67,12 @@ impl From<Vec<Reviewed>> for Reviews {
 
 impl Reviews {
     /// The tasks `member` gave a verdict on from `start` to `end`; none for a stretch without both times.
-    pub(crate) fn within(&self, member: &Member, start: Option<Timestamp>, end: Option<Timestamp>) -> Vec<&str> {
+    pub(crate) fn within(
+        &self,
+        member: &Member,
+        start: Option<Timestamp>,
+        end: Option<Timestamp>,
+    ) -> Vec<&str> {
         let (Some(start), Some(end)) = (start, end) else {
             return Vec::new();
         };

@@ -1,7 +1,15 @@
 //! Whether a process is in macOS's background class.
 
-use std::io::{BufRead as _, BufReader};
-use std::process::{Command, Stdio};
+use std::{
+    io::{
+        BufRead as _,
+        BufReader,
+    },
+    process::{
+        Command,
+        Stdio,
+    },
+};
 
 use co_sys::Process;
 

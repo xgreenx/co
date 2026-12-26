@@ -1,12 +1,21 @@
 //! One rule of the table: what fires it, for whom, and what it says or delivers.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{
+    Component,
+    Path,
+    PathBuf,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::cmd::hook::triggers::event::Event;
-use crate::cmd::hook::triggers::trigger::Trigger;
+use crate::cmd::hook::triggers::{
+    event::Event,
+    trigger::Trigger,
+};
 
 /// One rule: what fires it, for whom, and the facts it delivers.
 #[derive(Debug, Deserialize)]
@@ -109,7 +118,9 @@ impl Rule {
     /// Whether `event` is of the rule's tools and any of its triggers fires on it.
     pub(crate) fn fires_on(&self, event: &Event) -> bool {
         let its_tool = match event {
-            Event::Call { call, .. } => self.tool.is_empty() || self.tool.contains(&call.tool.tool_name),
+            Event::Call { call, .. } => {
+                self.tool.is_empty() || self.tool.contains(&call.tool.tool_name)
+            }
             _ => self.tool.is_empty(),
         };
         its_tool && self.when.iter().any(|trigger| trigger.fires_on(event))
@@ -117,7 +128,8 @@ impl Rule {
 
     /// Whether a member of `role` reads it: one for every role, or one that names it.
     pub(crate) fn is_for(&self, role: Option<&str>) -> bool {
-        self.roles.is_empty() || role.is_some_and(|role| self.roles.iter().any(|named| named == role))
+        self.roles.is_empty()
+            || role.is_some_and(|role| self.roles.iter().any(|named| named == role))
     }
 
     /// The file it says, under the home folder.
@@ -149,7 +161,12 @@ impl Rule {
     /// The rule's fire at `event`.
     pub(crate) fn fire(&self, event: &Event) -> Fire {
         let (line, delivered) = match event {
-            Event::Call { line, delivered, .. } | Event::Reply { line, delivered, .. } => (*line, *delivered),
+            Event::Call {
+                line, delivered, ..
+            }
+            | Event::Reply {
+                line, delivered, ..
+            } => (*line, *delivered),
             Event::Message { line, .. } | Event::Prompt { line, .. } => (*line, *line),
         };
         Fire {

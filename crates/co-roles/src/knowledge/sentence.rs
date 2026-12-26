@@ -1,23 +1,43 @@
 //! Text outside the records: a product repository's docs, the company's decisions, the owner's rules; sentence by
 //! sentence, for a record or a playbook item that only restates one.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeSet,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
-use co_core::{IfThere as _, json_lines, pattern};
-use globset::{GlobBuilder, GlobMatcher};
+use co_core::{
+    IfThere as _,
+    json_lines,
+    pattern,
+};
+use globset::{
+    GlobBuilder,
+    GlobMatcher,
+};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::KnowledgeError;
-use super::checkout::{Checkout, Written as _};
-use super::scope::Scope;
-use super::words::{OVERLAP_MIN_WORDS, Words};
+use super::{
+    KnowledgeError,
+    checkout::{
+        Checkout,
+        Written as _,
+    },
+    scope::Scope,
+    words::{
+        OVERLAP_MIN_WORDS,
+        Words,
+    },
+};
 
 /// What a line of markdown starts with that is no part of its sentence, and the cell bars inside it.
 static MARKUP: LazyLock<Regex> = pattern!(r"^[\s>*#|-]+|\|");
@@ -149,24 +169,30 @@ impl Outside {
         let mut outside = Outside::default();
         for file in Glob::files_of_all(rules)? {
             for line in json_lines(&read(&file)?) {
-                let rule: Rule = serde_json::from_str(line).map_err(|source| OutsideError::Rule {
-                    file: file.clone(),
-                    source,
-                })?;
+                let rule: Rule =
+                    serde_json::from_str(line).map_err(|source| OutsideError::Rule {
+                        file: file.clone(),
+                        source,
+                    })?;
                 if let (Some(id), Some(statement)) = (rule.id, rule.statement) {
                     outside.rules.push((id, statement));
                 }
             }
         }
         for file in Glob::files_of_all(texts)? {
-            outside.texts.push((file.to_string_lossy().into_owned(), read(&file)?));
+            outside
+                .texts
+                .push((file.to_string_lossy().into_owned(), read(&file)?));
         }
         Ok(outside)
     }
 
     /// The ids of the owner's rules and of the company's decisions.
     pub fn citable(&self) -> BTreeSet<String> {
-        let decisions = self.texts.iter().flat_map(|(_, text)| DECISION.captures_iter(text));
+        let decisions = self
+            .texts
+            .iter()
+            .flat_map(|(_, text)| DECISION.captures_iter(text));
         self.rules
             .iter()
             .map(|(id, _)| id.clone())
@@ -175,7 +201,10 @@ impl Outside {
     }
 
     /// The sentences of every layer that is not a record: each checkout's docs, the owner's rules, the company's text.
-    pub fn sentences(&self, checkouts: &IndexMap<String, Checkout>) -> Result<Vec<Sentence>, KnowledgeError> {
+    pub fn sentences(
+        &self,
+        checkouts: &IndexMap<String, Checkout>,
+    ) -> Result<Vec<Sentence>, KnowledgeError> {
         let mut found = Vec::new();
         for (repo, checkout) in checkouts {
             for name in DOCS {
@@ -189,7 +218,11 @@ impl Outside {
             }
         }
         for (id, statement) in &self.rules {
-            found.extend(Sentence::split(&format!("rule {id}"), &Scope::Company, statement));
+            found.extend(Sentence::split(
+                &format!("rule {id}"),
+                &Scope::Company,
+                statement,
+            ));
         }
         for (file, text) in &self.texts {
             found.extend(Sentence::split(file, &Scope::Company, text));
@@ -244,15 +277,22 @@ impl Glob {
             joined => PathBuf::from(joined),
         };
         let below = &parts[fixed..];
-        let depth = (!below.iter().any(|part| part.contains("**"))).then_some(below.len());
-        Ok(Glob { matcher, base, depth })
+        let depth =
+            (!below.iter().any(|part| part.contains("**"))).then_some(below.len());
+        Ok(Glob {
+            matcher,
+            base,
+            depth,
+        })
     }
 
     /// The files it names, sorted; a folder on the way that does not list refuses.
     fn files(&self) -> Result<Vec<PathBuf>, OutsideError> {
         let mut found = Vec::new();
         match self.depth {
-            Some(0) => found.extend(Some(self.base.clone()).filter(|path| path.is_file())),
+            Some(0) => {
+                found.extend(Some(self.base.clone()).filter(|path| path.is_file()))
+            }
             depth => self.walk(&self.base, depth, &mut found)?,
         }
         found.sort();
@@ -261,7 +301,12 @@ impl Glob {
 
     /// Adds to `found` each file under `folder`, at most `depth` parts down, that the glob matches. A linked folder is
     /// walked only to a bounded depth, so a link loop under `**` ends.
-    fn walk(&self, folder: &Path, depth: Option<usize>, found: &mut Vec<PathBuf>) -> Result<(), OutsideError> {
+    fn walk(
+        &self,
+        folder: &Path,
+        depth: Option<usize>,
+        found: &mut Vec<PathBuf>,
+    ) -> Result<(), OutsideError> {
         let at = if folder.as_os_str().is_empty() {
             Path::new(".")
         } else {

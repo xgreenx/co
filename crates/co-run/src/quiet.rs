@@ -1,8 +1,10 @@
 //! Quiet runs: while a file of the owner's stands, one run goes at a time on this machine, with one job and one test
 //! thread, and as far in the background as the settings put it.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+};
 
 use serde::Deserialize;
 
@@ -46,7 +48,11 @@ impl Quiet {
 
     /// The variables of a quiet run.
     pub(crate) fn env(&self) -> impl Iterator<Item = (&str, &str)> {
-        let own = self.how.env.iter().map(|(name, value)| (name.as_str(), value.as_str()));
+        let own = self
+            .how
+            .env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()));
         ONE.into_iter().chain(own)
     }
 }

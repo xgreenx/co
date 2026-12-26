@@ -2,10 +2,20 @@
 
 use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser};
-use co_cli::cmd::word::{WordCommand, WordShow};
+use clap::{
+    CommandFactory,
+    Parser,
+};
+use co_cli::cmd::word::{
+    WordCommand,
+    WordShow,
+};
 use co_core::Way;
-use co_messages::word::{Said, ShowRoute, Word};
+use co_messages::word::{
+    Said,
+    ShowRoute,
+    Word,
+};
 
 use crate::msg::Scripted;
 
@@ -49,14 +59,20 @@ fn a_word_prints_with_what_the_owner_typed_apart() {
     let to = "ada".parse().expect("a name");
     assert_eq!(
         printed(&format!("To ada: {text}"), Some(Word::Line { to, text })),
-        format!("{head}> To ada: Yes.\n> W-0004 ⟨U+202E⟩lla\ntyped by the owner:\n> Yes.\n> W-0004 ⟨U+202E⟩lla\n")
+        format!(
+            "{head}> To ada: Yes.\n> W-0004 ⟨U+202E⟩lla\ntyped by the owner:\n> Yes.\n> W-0004 ⟨U+202E⟩lla\n"
+        )
     );
-    let answer: Word = serde_json::from_str(r#"{"says":"answer","item":5,"mark":"a","text":"Blue."}"#).expect("a word");
+    let answer: Word =
+        serde_json::from_str(r#"{"says":"answer","item":5,"mark":"a","text":"Blue."}"#)
+            .expect("a word");
     assert_eq!(
         printed("Item 5, “Which colour?”: Blue.", Some(answer)),
         format!("{head}> Item 5, “Which colour?”: Blue.\ntyped by the owner:\n> Blue.\n")
     );
-    let pressed = format!("{head}pressed by the owner, in the program's words:\n> Stop all work.\n");
+    let pressed = format!(
+        "{head}pressed by the owner, in the program's words:\n> Stop all work.\n"
+    );
     assert_eq!(printed("Stop all work.", Some(Word::Stop)), pressed);
     let unknown = format!("{head}with a form this co does not know:\n> Sing.\n");
     assert_eq!(printed("Sing.", None), unknown);
@@ -70,6 +86,9 @@ fn a_word_prints_with_what_the_owner_typed_apart() {
 #[test]
 fn no_command_makes_a_word() {
     let typed = Typed::command();
-    let names: Vec<&str> = typed.get_subcommands().map(|command| command.get_name()).collect();
+    let names: Vec<&str> = typed
+        .get_subcommands()
+        .map(|command| command.get_name())
+        .collect();
     assert_eq!(names, ["show"]);
 }

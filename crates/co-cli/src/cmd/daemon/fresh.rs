@@ -1,15 +1,35 @@
 //! Whether a member begins a new conversation now, as the daemon answers it.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::Refusal;
-use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_messages::answer::Identify;
-use co_messages::messages::room::Room;
-use co_review::fresh::{Due, FreshAsk, FreshRoute};
-use co_store::roster::{Began, Change};
-use co_store::store::Store;
+use co_core::{
+    Refusal,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route as _,
+    },
+};
+use co_messages::{
+    answer::Identify,
+    messages::room::Room,
+};
+use co_review::fresh::{
+    Due,
+    FreshAsk,
+    FreshRoute,
+};
+use co_store::{
+    roster::{
+        Began,
+        Change,
+    },
+    store::Store,
+};
 use serde_json::value::RawValue;
 
 use super::pressing::LiveLooks;
@@ -44,7 +64,10 @@ impl Freshness {
         else {
             return Ok(None);
         };
-        let FreshAsk { conversation, clears } = asked;
+        let FreshAsk {
+            conversation,
+            clears,
+        } = asked;
         let Some(running) = roster.running.get(session) else {
             if clears {
                 let began = Began {

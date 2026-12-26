@@ -3,8 +3,12 @@
 
 use std::ffi::OsStr;
 
-use co_core::company::REPOSITORY;
-use co_core::{Env, Refuses, Repo};
+use co_core::{
+    Env,
+    Refuses,
+    Repo,
+    company::REPOSITORY,
+};
 use thiserror::Error;
 
 /// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
@@ -62,7 +66,10 @@ impl Origin {
     /// at the place `env`'s [`NAMED`] holds where it is set.
     pub fn company(env: &Env) -> Origin {
         let company = Origin::at(format!("https://github.com/{REPOSITORY}.git"));
-        let named = env.0.get(OsStr::new(NAMED)).filter(|_| cfg!(feature = "named-origin"));
+        let named = env
+            .0
+            .get(OsStr::new(NAMED))
+            .filter(|_| cfg!(feature = "named-origin"));
         match named {
             Some(way) => Origin {
                 way: way.to_string_lossy().into_owned(),
@@ -108,7 +115,9 @@ impl Origin {
                 .filter(|(key, _)| {
                     key.strip_prefix("remote.")
                         .and_then(|remote| remote.rsplit_once('.'))
-                        .is_some_and(|(name, var)| name == self.way && var.eq_ignore_ascii_case(kind))
+                        .is_some_and(|(name, var)| {
+                            name == self.way && var.eq_ignore_ascii_case(kind)
+                        })
                 })
                 .map(|&(key, value)| (value, Some(key)))
                 .collect()
@@ -125,14 +134,17 @@ impl Origin {
                     .iter()
                     .filter_map(|&(key, value)| {
                         let (base, var) = key.strip_prefix("url.")?.rsplit_once('.')?;
-                        (var.eq_ignore_ascii_case(kind) && target.starts_with(value)).then_some((key, base, value))
+                        (var.eq_ignore_ascii_case(kind) && target.starts_with(value))
+                            .then_some((key, base, value))
                     })
                     .collect();
                 let longest = matching.iter().map(|(_, _, value)| value.len()).max();
                 matching
                     .into_iter()
                     .filter(|(_, _, value)| Some(value.len()) == longest)
-                    .map(|(key, base, value)| (format!("{base}{}", &target[value.len()..]), Some(key)))
+                    .map(|(key, base, value)| {
+                        (format!("{base}{}", &target[value.len()..]), Some(key))
+                    })
                     .collect()
             };
             // A fetch and a push take different ones: every way either takes has to lead home.

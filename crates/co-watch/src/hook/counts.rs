@@ -1,9 +1,14 @@
 //! The listener's count of what anybody can have it refuse: a line a minute, however many requests come.
 
-use std::collections::BTreeMap;
-use std::mem;
-use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    mem,
+    sync::{
+        Condvar,
+        Mutex,
+    },
+    time::Duration,
+};
 
 use co_core::Whole as _;
 
@@ -42,7 +47,9 @@ impl Counts {
             let counted = self.counted.lock().whole();
             let counted = self
                 .came
-                .wait_while(counted, |counted| counted.reasons.is_empty() && !counted.ended)
+                .wait_while(counted, |counted| {
+                    counted.reasons.is_empty() && !counted.ended
+                })
                 .whole();
             let (mut counted, _) = self
                 .came

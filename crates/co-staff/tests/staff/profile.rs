@@ -1,19 +1,31 @@
 //! A woken member's claude flags.
 
-use std::ffi::OsString;
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    fs,
+    os::unix::fs::symlink,
+    path::PathBuf,
+};
 
-use co_core::{Build, Home, RoleSettings};
-use co_staff::profile::{Profile, UNUSED_TOOLS};
-use co_staff::servers::WakeServers;
+use co_core::{
+    Build,
+    Home,
+    RoleSettings,
+};
+use co_staff::{
+    profile::{
+        Profile,
+        UNUSED_TOOLS,
+    },
+    servers::WakeServers,
+};
 
 /// A home with a member's clone in the work folder.
 fn home() -> (tempfile::TempDir, Home) {
     let dir = tempfile::tempdir().expect("a temporary folder");
     let home = Home::at(dir.path());
-    fs::create_dir_all(home.work().join("dev-2").join("clone")).expect("the member's folder");
+    fs::create_dir_all(home.work().join("dev-2").join("clone"))
+        .expect("the member's folder");
     (dir, home)
 }
 
@@ -34,7 +46,8 @@ fn added(flags: &[OsString]) -> Vec<PathBuf> {
 #[test]
 fn a_developers_wake_names_only_its_own_folder_and_loads_no_server_or_unused_tool() {
     let (_dir, home) = home();
-    let flags = Profile::new("dev-2", RoleSettings::default()).argv(&home, &WakeServers::default());
+    let flags = Profile::new("dev-2", RoleSettings::default())
+        .argv(&home, &WakeServers::default());
     assert_eq!(added(&flags), [home.work().join("dev-2")]);
     assert!(flags.contains(&OsString::from("--strict-mcp-config")));
     assert_eq!(
@@ -121,7 +134,10 @@ fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
     .map(|name| {
         (
             name,
-            added(&Profile::new(name, RoleSettings::default()).argv(&home, &WakeServers::default())),
+            added(
+                &Profile::new(name, RoleSettings::default())
+                    .argv(&home, &WakeServers::default()),
+            ),
         )
     })
     .filter(|(_, added)| !added.is_empty())

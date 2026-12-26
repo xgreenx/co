@@ -1,28 +1,52 @@
 //! What `co webhook` logs of the requests it refuses. Its lines come from threads of its own, so the test runs
 //! itself in a child, which has its process's log to itself.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
-use std::sync::Arc;
-use std::time::Duration;
-use std::{env, fs, thread};
+use std::{
+    env,
+    fs,
+    io::{
+        Read,
+        Write,
+    },
+    net::{
+        TcpListener,
+        TcpStream,
+    },
+    os::unix::fs::PermissionsExt,
+    process::Command,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
-use co_core::daemon::{Daemon, Unanswered};
+use co_core::daemon::{
+    Daemon,
+    Unanswered,
+};
 use co_fixtures::logs::Warnings;
-use co_watch::hook::{Deadlines, Listener, Secret, Status};
+use co_watch::hook::{
+    Deadlines,
+    Listener,
+    Secret,
+    Status,
+};
 use serde_json::value::RawValue;
 
 /// Set in the child the test runs itself in.
 const CHILD: &str = "CO_TEST_REFUSALS_CHILD";
-const TEST: &str = "refusals::a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count";
+const TEST: &str =
+    "refusals::a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count";
 
 /// A daemon that no request here reaches.
 struct Down;
 
 impl Daemon for Down {
-    fn ask_line(&self, _: &str, _: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        _: &str,
+        _: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         Err(Unanswered::NotRunning)
     }
 }
@@ -45,7 +69,11 @@ fn a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count() {
     let path = secrets.path().join("secret");
     fs::write(&path, "5c".repeat(32)).expect("a secret");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("its mode");
-    let listener = Listener::new(Secret::read(&path).expect("the secret"), Down, Deadlines::default());
+    let listener = Listener::new(
+        Secret::read(&path).expect("the secret"),
+        Down,
+        Deadlines::default(),
+    );
     let tcp = Arc::new(TcpListener::bind("127.0.0.1:0").expect("a port"));
     let address = tcp.local_addr().expect("its address");
     let log = Warnings::everywhere();
@@ -62,12 +90,16 @@ fn a_thousand_unsigned_requests_are_one_line_a_minute_with_their_count() {
         assert_eq!(answer, Status::Unauthorized.answer());
     }
     // With nothing to accept, the listener ends after one more connection.
-    tcp.set_nonblocking(true).expect("a port that does not wait");
+    tcp.set_nonblocking(true)
+        .expect("a port that does not wait");
     drop(TcpStream::connect(address).expect("a last connection"));
     serving.join().expect("the listener");
 
     let text = log.text();
-    let refused: Vec<&str> = text.lines().filter(|line| line.contains("refused")).collect();
+    let refused: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("refused"))
+        .collect();
     assert!((1..=2).contains(&refused.len()), "{text}");
     let unsigned = |line: &&str| -> u64 {
         let before = line.split(" unsigned").next().expect("the line's start");

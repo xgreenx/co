@@ -22,7 +22,10 @@ mod reader;
 mod runs;
 mod touched;
 
-use co_core::{Repo, Sha};
+use co_core::{
+    Repo,
+    Sha,
+};
 
 /// The repository `name` names.
 fn repo(name: &str) -> Repo {

@@ -1,17 +1,47 @@
 //! `page.members`: what it says of each member, and what it keeps off the page.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{Presence, Refusal, StaffList, StaffRoute, StaffRow};
+use co_core::{
+    Presence,
+    Refusal,
+    StaffList,
+    StaffRoute,
+    StaffRow,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_fixtures::tasks::Stopped;
-use co_messages::traffic::{Moves, OpenAsk, TrafficRoute};
-use co_page::members::{AtLimit, Crew, Crews, Member};
-use co_page::runs::{QueuedRun, RunsRoute, TestRuns, TestedRequest};
+use co_messages::traffic::{
+    Moves,
+    OpenAsk,
+    TrafficRoute,
+};
+use co_page::{
+    members::{
+        AtLimit,
+        Crew,
+        Crews,
+        Member,
+    },
+    runs::{
+        QueuedRun,
+        RunsRoute,
+        TestRuns,
+        TestedRequest,
+    },
+};
 use co_shown::Line;
 
-use crate::day::{Page, at};
+use crate::day::{
+    Page,
+    at,
+};
 
 /// A staff list that stands.
 #[derive(Clone, Default)]
@@ -66,7 +96,10 @@ pub(crate) struct Now {
 
 impl Page {
     /// The route over this company as `now` has it.
-    pub(crate) fn crews(&self, now: Now) -> Crews<Staff, Told<RunsRoute>, Told<TrafficRoute>> {
+    pub(crate) fn crews(
+        &self,
+        now: Now,
+    ) -> Crews<Staff, Told<RunsRoute>, Told<TrafficRoute>> {
         Crews {
             staff: Staff(now.staff),
             screens: Arc::clone(&self.days.screens),

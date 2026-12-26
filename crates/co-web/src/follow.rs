@@ -1,13 +1,30 @@
 //! One wait at the daemon for all the pages that wait for a change.
 
-use std::sync::{Condvar, Mutex, MutexGuard};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Condvar,
+        Mutex,
+        MutexGuard,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::Whole as _;
 
-use co_core::daemon::{self, Daemon};
-use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_core::daemon::{
+    self,
+    Daemon,
+};
+use co_page::follow::{
+    Follow,
+    FollowRoute,
+    Followed,
+    Marks,
+};
 
 use crate::question::NoAnswer;
 
@@ -48,7 +65,11 @@ impl State {
 
 impl Follower {
     /// Other marks than the `known` ones once there are any, or the same when the daemon's wait ends.
-    pub(crate) fn follow(&self, known: Option<Marks>, daemon: &dyn Daemon) -> Result<Marks, NoAnswer> {
+    pub(crate) fn follow(
+        &self,
+        known: Option<Marks>,
+        daemon: &dyn Daemon,
+    ) -> Result<Marks, NoAnswer> {
         let mut state = self.lock();
         if let Some(marks) = state.news(known) {
             return Ok(marks);
@@ -59,7 +80,10 @@ impl Follower {
         state.pages += 1;
         if state.asking {
             let joined = state.asks;
-            state = self.ended.wait_while(state, |state| state.asks == joined).whole();
+            state = self
+                .ended
+                .wait_while(state, |state| state.asks == joined)
+                .whole();
             state.pages -= 1;
         } else {
             state.asking = true;

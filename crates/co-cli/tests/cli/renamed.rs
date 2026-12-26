@@ -1,28 +1,65 @@
 //! A company that calls all its roles otherwise and has three of them on its staff.
 
-use std::env;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::{
+    env,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::company::APP_LOGIN;
-use co_core::daemon::{Request, Route as _};
-use co_fixtures::github::Repo as _;
-use co_fixtures::renamed::{CALLED, Renamed};
-use co_fixtures::{Program as _, account, name};
+use co_core::{
+    company::APP_LOGIN,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    Program as _,
+    account,
+    github::Repo as _,
+    name,
+    renamed::{
+        CALLED,
+        Renamed,
+    },
+};
 use co_github::MergeMethod;
-use co_messages::envelope::{Outgoing, SendRoute, SentTo, StandsRoute};
-use co_messages::question::RaisedRoute;
-use co_messages::queue::Item;
+use co_messages::{
+    envelope::{
+        Outgoing,
+        SendRoute,
+        SentTo,
+        StandsRoute,
+    },
+    question::RaisedRoute,
+    queue::Item,
+};
 use co_store::raised::TaskQuestions;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use tempfile::TempDir;
 
-use crate::ran::short_home;
-use crate::small::{Office, github};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    ran::short_home,
+    small::{
+        Office,
+        github,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// The repository its tasks work on.
 const REPO: &str = concat!(account!(), "/", name!());
@@ -102,7 +139,11 @@ impl Company {
     fn daemon(&self) {
         let (home, tasks) = (self.home.path(), self.at("tasks"));
         let sent = Arc::clone(&self.sent);
-        StandIn { home, tasks: &tasks }.serve(move |Request { route, ask }: Request<Option<Asked>>| {
+        StandIn {
+            home,
+            tasks: &tasks,
+        }
+        .serve(move |Request { route, ask }: Request<Option<Asked>>| {
             match (route.as_str(), ask) {
                 (SendRoute::NAME, Some(Asked::Message(outgoing))) => {
                     sent.lock().expect("the messages").push(outgoing);
@@ -138,13 +179,16 @@ impl Company {
             .env("CLAUDE_CODE_SESSION_ID", format!("claude-{who}"))
             .output()
             .expect("co runs");
-        let [out, err] = [done.stdout, done.stderr].map(|text| String::from_utf8(text).expect("text"));
+        let [out, err] =
+            [done.stdout, done.stderr].map(|text| String::from_utf8(text).expect("text"));
         let command = format!("co {}", args.join(" "));
         if !done.status.success() {
             self.faults.push(format!("{command}: refused: {err}"));
         }
         // `co plan` quotes the lines it wrote, and the file holds the key.
-        let quoted = |line: &&str| args.first() == Some(&"plan") && line.starts_with(['+', '-', ' ']);
+        let quoted = |line: &&str| {
+            args.first() == Some(&"plan") && line.starts_with(['+', '-', ' '])
+        };
         let said: Vec<&str> = out.lines().filter(|line| !quoted(line)).collect();
         self.read(&command, &said.join("\n"));
         self.read(&command, &err);
@@ -154,12 +198,17 @@ impl Company {
     /// Keeps each role's key that stands as a word in `text`, which `place` said. A card's file is named by the key, so
     /// the path of a Markdown file is no such word.
     fn read(&mut self, place: &str, text: &str) {
-        let words = text.split_whitespace().filter(|word| !word.ends_with(".md"));
+        let words = text
+            .split_whitespace()
+            .filter(|word| !word.ends_with(".md"));
         let words: Vec<&str> = words
             .flat_map(|word| word.split(|c: char| !c.is_ascii_alphanumeric() && c != '-'))
             .collect();
         for (key, _) in CALLED.iter().filter(|(key, _)| words.contains(key)) {
-            let line = text.lines().find(|line| line.contains(key)).unwrap_or_default();
+            let line = text
+                .lines()
+                .find(|line| line.contains(key))
+                .unwrap_or_default();
             self.faults.push(format!("{place}: {key:?} in {line:?}"));
         }
     }
@@ -190,10 +239,22 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
         .find(|word| word.starts_with("T-"))
         .unwrap_or_else(|| panic!("no task: {opened}{:#?}", company.faults))
         .to_owned();
-    for (who, role) in [("captain-1", "captain"), ("cook-1", "cook"), ("cook-2", "cook")] {
+    for (who, role) in [
+        ("captain-1", "captain"),
+        ("cook-1", "cook"),
+        ("cook-2", "cook"),
+    ] {
         let session = format!("local_{who}");
-        company.co("chef", &["staff", "hire", &session, role, "--name", who], &checkout);
-        company.co("chef", &["assign", &task, role, &session, "--name", who], &checkout);
+        company.co(
+            "chef",
+            &["staff", "hire", &session, role, "--name", who],
+            &checkout,
+        );
+        company.co(
+            "chef",
+            &["assign", &task, role, &session, "--name", who],
+            &checkout,
+        );
     }
     company.co("chef", &["step", &task, "triage"], &checkout);
     company.co("chef", &["route", &task], &checkout);
@@ -203,11 +264,20 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     let base = company.at("base.md");
     fs::write(&base, fs::read(&plan).unwrap_or_default()).expect("the plan it had");
     let body = company.at("plan.md");
-    let rows =
-        format!("| row | owner | files | state |\n|---|---|---|---|\n| A. the dish | free (cook) | {REPO} | open |\n");
+    let rows = format!(
+        "| row | owner | files | state |\n|---|---|---|---|\n| A. the dish | free (cook) | {REPO} | open |\n"
+    );
     fs::write(&body, rows).expect("a plan");
     let [base, body] = [base, body].map(|file| file.display().to_string());
-    let args = ["plan", &task, "plan.md", "--body-file", &body, "--base-file", &base];
+    let args = [
+        "plan",
+        &task,
+        "plan.md",
+        "--body-file",
+        &body,
+        "--base-file",
+        &base,
+    ];
     company.co("captain-1", &args, &checkout);
     company.co("cook-1", &["take", &task, "A."], &checkout);
     company.co("cook-1", &["pr", "link", &task, PR], &checkout);
@@ -229,13 +299,25 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
 
     let sent: Vec<Outgoing> = company.sent.lock().expect("the messages").clone();
     for Outgoing { address, text, .. } in &sent {
-        company.read(&format!("a message to {address}"), &format!("{address}\n{text}"));
+        company.read(
+            &format!("a message to {address}"),
+            &format!("{address}\n{text}"),
+        );
     }
-    let office = Office::of(&company.at("build"), &company.at("tasks")).expect("its tables read");
-    let github = github((PR, &head), BRANCH, "docs/flow.md").expect("the request on GitHub");
-    let merged = office.merge(&github, "chef", (PR, &head)).expect("an attempt");
+    let office =
+        Office::of(&company.at("build"), &company.at("tasks")).expect("its tables read");
+    let github =
+        github((PR, &head), BRANCH, "docs/flow.md").expect("the request on GitHub");
+    let merged = office
+        .merge(&github, "chef", (PR, &head))
+        .expect("an attempt");
     assert_eq!(merged, Ok(MergeMethod::Squash));
 
     let faults = &company.faults;
-    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        faults.join("\n")
+    );
 }

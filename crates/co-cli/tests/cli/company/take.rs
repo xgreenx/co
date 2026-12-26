@@ -35,12 +35,17 @@ fn a_take_prints_the_steps_of_its_row() {
 /// nobody, and the team lead does not learn who took the row; hold the take on an ask its taker has not answered, and
 /// the free row waits; let an unread message past too, and the taker goes on without reading what may stop it.
 #[test]
-fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_the_lead() {
+fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_the_lead()
+{
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-9", "developer");
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
-    fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", &OWNER)).expect("questions");
+    fs::write(
+        case.path("questions.md"),
+        QUESTIONS.replace("OWNER", &OWNER),
+    )
+    .expect("questions");
     let unread = Item::Unread {
         id: "M-0012".parse::<MessageId>().expect("an id"),
         from: member_name("manager"),
@@ -49,7 +54,8 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
         quiet: false,
         landed: None,
     };
-    post.1.lock().expect("the queue").open = vec![unread, review_ask("M-0011", "manager", URL)];
+    post.1.lock().expect("the queue").open =
+        vec![unread, review_ask("M-0011", "manager", URL)];
     let held = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(
         (held.code, held.err.as_str()),
@@ -59,7 +65,11 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
              - M-0012 from manager at 2026-12-17T11:00:00+00:00: co msg show M-0012 prints it again\n"
         )
     );
-    assert!(held.out.ends_with("\nFinding 1 stays open.\n"), "{}", held.out);
+    assert!(
+        held.out.ends_with("\nFinding 1 stays open.\n"),
+        "{}",
+        held.out
+    );
     assert_eq!(case.file("plan.md"), PLAN);
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
@@ -85,9 +95,15 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     assert!(ran.out.starts_with(&opening), "{}", ran.out);
     assert!(ran.out.ends_with(&closing), "{}", ran.out);
     let between = &ran.out[opening.len()..ran.out.len() - closing.len()];
-    assert!(between.lines().all(|line| line.starts_with("Reviews: ")), "{between}");
+    assert!(
+        between.lines().all(|line| line.starts_with("Reviews: ")),
+        "{between}"
+    );
     assert!(case.file("plan.md").contains(taken));
-    assert_eq!(post.inbox("team-lead"), [format!("{}: dev-9 took row A.", case.task)]);
+    assert_eq!(
+        post.inbox("team-lead"),
+        [format!("{}: dev-9 took row A.", case.task)]
+    );
     assert_eq!(post.waiting(), 0, "only the team lead hears");
     assert!(
         post.1.lock().expect("the queue").decided,
@@ -114,7 +130,11 @@ fn a_take_reads_the_row_s_name_from_every_word_after_the_task() {
         ": route.md | open |\n"
     );
     fs::write(case.path("plan.md"), plan).expect("a plan");
-    let ran = case.co("dev-9", &["take", &case.task, "alert:", "the", "fee", "route"], "");
+    let ran = case.co(
+        "dev-9",
+        &["take", &case.task, "alert:", "the", "fee", "route"],
+        "",
+    );
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert!(
         case.file("plan.md").contains(concat!(
@@ -141,7 +161,10 @@ fn a_take_on_a_task_whose_team_lead_left_the_staff_tells_the_manager() {
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert_eq!(post.inbox("manager"), [format!("{}: dev-9 took row A.", case.task)]);
+    assert_eq!(
+        post.inbox("manager"),
+        [format!("{}: dev-9 took row A.", case.task)]
+    );
     assert_eq!(post.waiting(), 0, "only the manager hears");
 }
 
@@ -155,8 +178,9 @@ fn a_team_lead_taking_a_row_tells_the_manager() {
     let ran = case.co("team-lead", &["take", &case.task, "B"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert!(
-        ran.out
-            .ends_with("sent M-0001 to local_manager: dry-manager; rang the session of dry-manager\n"),
+        ran.out.ends_with(
+            "sent M-0001 to local_manager: dry-manager; rang the session of dry-manager\n"
+        ),
         "{}",
         ran.out
     );
@@ -177,7 +201,10 @@ fn a_stopped_member_takes_no_row() {
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(1));
-    assert_eq!(ran.err, "co: a stopped member takes no row: A person stopped you.\n");
+    assert_eq!(
+        ran.err,
+        "co: a stopped member takes no row: A person stopped you.\n"
+    );
     assert_eq!(case.file("plan.md"), PLAN);
 }
 

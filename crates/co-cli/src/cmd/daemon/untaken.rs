@@ -1,15 +1,28 @@
 //! The free rows that nobody took minutes after their offer: whoever came to rest since hears of them, and their leads hear
 //! why nobody did.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    time::Duration,
+};
 
-use co_core::{MANAGER, Refusal};
+use co_core::{
+    MANAGER,
+    Refusal,
+};
 use co_messages::messages::record::Wake;
-use co_review::next_piece::OFFERED;
-use co_review::untaken::Untaken;
+use co_review::{
+    next_piece::OFFERED,
+    untaken::Untaken,
+};
 use co_store::roster::Roster;
-use co_watch::duty::{Duty, Tell};
+use co_watch::duty::{
+    Duty,
+    Tell,
+};
 use jiff::Timestamp;
 
 use crate::cmd::offer::LiveOffers;
@@ -35,7 +48,8 @@ impl LeftFree {
         });
         let silent = one.heard.iter().filter(|(_, why)| why.is_none());
         let silent: Vec<String> = silent.map(|(member, _)| name(member)).collect();
-        let silent = (!silent.is_empty()).then(|| format!("no reason from {}", silent.join(", ")));
+        let silent =
+            (!silent.is_empty()).then(|| format!("no reason from {}", silent.join(", ")));
         let all: Vec<String> = said.chain(silent).collect();
         format!("- {} `{}`: {}", one.task.id, one.row.id(), all.join("; "))
     }
@@ -53,21 +67,30 @@ impl Duty for LeftFree {
         self.next
     }
 
-    fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut Self::Told,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         let roster = self.offers.store.reading().roster()?;
         let all = self
             .offers
             .looks
             .company(&self.offers.looks.settings())
             .untaken(&roster)?;
-        let (due, waits): (Vec<Untaken>, Vec<Untaken>) = all.into_iter().partition(|one| one.due() <= now);
+        let (due, waits): (Vec<Untaken>, Vec<Untaken>) =
+            all.into_iter().partition(|one| one.due() <= now);
         self.next = waits.iter().map(Untaken::due).min();
         let mut tells = self.offers.to_others(&due)?;
-        let key = |one: &Untaken| (one.task.id.clone(), one.row.id().to_owned(), one.since);
+        let key =
+            |one: &Untaken| (one.task.id.clone(), one.row.id().to_owned(), one.since);
         let mut lists: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for one in due.iter().filter(|one| !told.contains(&key(one))) {
             let lead = one.task.standing_lead(&roster).unwrap_or(MANAGER);
-            lists.entry(lead).or_default().push(LeftFree::line(one, &roster));
+            lists
+                .entry(lead)
+                .or_default()
+                .push(LeftFree::line(one, &roster));
         }
         tells.extend(lists.into_iter().map(|(lead, rows)| {
             let text = format!(

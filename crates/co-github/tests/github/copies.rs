@@ -1,16 +1,62 @@
 //! What two commits differ by, as the daemon's copy of their repository tells it, and which reviews count by that.
 
-use std::fs::{self, File, Permissions};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    fs::{
+        self,
+        File,
+        Permissions,
+    },
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+};
 
-use co_core::{Decision, IfThere as _, Repo as Name, Sha, Verdict};
-use co_fixtures::github::{FakeGitHub, REPO, Repo as _, TRUNK};
-use co_fixtures::tasks::{URL, commit_id, pull, verdict_of};
-use co_github::carry::KEPT_PATCHES;
-use co_github::{Carry, Compare, Copies, FetchLogin, FileDiff, GitHubError, Known, Mirrors, Source, TellsCompares};
+use co_core::{
+    Decision,
+    IfThere as _,
+    Repo as Name,
+    Sha,
+    Verdict,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        REPO,
+        Repo as _,
+        TRUNK,
+    },
+    tasks::{
+        URL,
+        commit_id,
+        pull,
+        verdict_of,
+    },
+};
+use co_github::{
+    Carry,
+    Compare,
+    Copies,
+    FetchLogin,
+    FileDiff,
+    GitHubError,
+    Known,
+    Mirrors,
+    Source,
+    TellsCompares,
+    carry::KEPT_PATCHES,
+};
 use tempfile::TempDir;
 
 use crate::repo;
@@ -79,10 +125,13 @@ fn a_copy_half_removed_is_made_again() {
     let grown = File::create(copy.join("objects/pack/left")).expect("a file");
     grown.set_len(2 << 30).expect("it grows");
     // One of these comes before the file that says that the copy stands, in whatever order the folder is read.
-    let held: Vec<PathBuf> = (0..32).map(|n| copy.join(format!("info/held-{n}"))).collect();
+    let held: Vec<PathBuf> = (0..32)
+        .map(|n| copy.join(format!("info/held-{n}")))
+        .collect();
     let may = |mode| {
         for folder in &held {
-            fs::set_permissions(folder, Permissions::from_mode(mode)).expect("its owner sets it");
+            fs::set_permissions(folder, Permissions::from_mode(mode))
+                .expect("its owner sets it");
         }
     };
     for folder in &held {
@@ -92,14 +141,18 @@ fn a_copy_half_removed_is_made_again() {
     may(0o500);
     shelf.write("b.txt", "one\n");
     let next = shelf.commit("one more");
-    shelf.compared(&head, &next).expect_err("the folder does not go");
+    shelf
+        .compared(&head, &next)
+        .expect_err("the folder does not go");
 
     may(0o700);
     assert!(
         !copy.join("info/attributes").exists(),
         "what is left says that it stands"
     );
-    fs::remove_file(copy.join("HEAD")).if_there().expect("it goes");
+    fs::remove_file(copy.join("HEAD"))
+        .if_there()
+        .expect("it goes");
     let compare = shelf.compared(&head, &next).expect("the copy tells again");
     assert_eq!(compare.files.len(), 1, "{compare:?}");
 }
@@ -125,14 +178,21 @@ fn a_copy_tells_each_kind_of_change() {
     shelf.write("hidden.txt", "one\n");
     let base = shelf.commit("start");
     let at = shelf.origin();
-    shelf.write("edited.txt", numbered("line", 20).replace("line 9\n", "nine\n"));
+    shelf.write(
+        "edited.txt",
+        numbered("line", 20).replace("line 9\n", "nine\n"),
+    );
     fs::remove_file(at.join("gone.txt")).expect("it goes");
     fs::rename(at.join("moved.txt"), at.join("a new\nplace.txt")).expect("it moves");
     fs::rename(at.join("moved and edited.txt"), at.join("both.txt")).expect("it moves");
-    shelf.write("both.txt", numbered("both", 20).replace("both 9\n", "nine\n"));
+    shelf.write(
+        "both.txt",
+        numbered("both", 20).replace("both 9\n", "nine\n"),
+    );
     shelf.write("picture.png", [0x89, b'P', 0, 0xfe]);
     shelf.write("run.sh", "echo two\n");
-    fs::set_permissions(at.join("run.sh"), Permissions::from_mode(0o755)).expect("it runs");
+    fs::set_permissions(at.join("run.sh"), Permissions::from_mode(0o755))
+        .expect("it runs");
     fs::remove_file(at.join("link")).expect("it goes");
     symlink("target", at.join("link")).expect("a link");
     shelf.write("hidden.txt", "two");
@@ -140,7 +200,8 @@ fn a_copy_tells_each_kind_of_change() {
     shelf.write("diff --git a.txt", "diff --git a/x b/x\n@@ -1 +1 @@\n");
     symlink("target", at.join("new link")).expect("a link");
     shelf.write("new.sh", "echo one\n");
-    fs::set_permissions(at.join("new.sh"), Permissions::from_mode(0o755)).expect("it runs");
+    fs::set_permissions(at.join("new.sh"), Permissions::from_mode(0o755))
+        .expect("it runs");
     let head = shelf.commit("the change");
 
     let compare = shelf.compared(&base, &head).expect("the copy tells");
@@ -157,18 +218,31 @@ fn a_copy_tells_each_kind_of_change() {
             patch,
             ..
         } = file(name);
-        (status.as_str(), previous_filename.as_deref(), *changes, patch.is_some())
+        (
+            status.as_str(),
+            previous_filename.as_deref(),
+            *changes,
+            patch.is_some(),
+        )
     };
     assert_eq!(compare.files.len(), 12, "{compare:?}");
     assert_eq!(told("edited.txt"), ("modified", None, 2, true));
     assert_eq!(
         file("edited.txt").patch.as_deref(),
-        Some("@@ -6,7 +6,7 @@ line 5\n line 6\n line 7\n line 8\n-line 9\n+nine\n line 10\n line 11\n line 12")
+        Some(
+            "@@ -6,7 +6,7 @@ line 5\n line 6\n line 7\n line 8\n-line 9\n+nine\n line 10\n line 11\n line 12"
+        )
     );
     assert_eq!(told("gone.txt"), ("removed", None, 1, true));
-    assert_eq!(told("a new\nplace.txt"), ("renamed", Some("moved.txt"), 0, false));
+    assert_eq!(
+        told("a new\nplace.txt"),
+        ("renamed", Some("moved.txt"), 0, false)
+    );
     assert!(file("a new\nplace.txt").moved().is_some());
-    assert_eq!(told("both.txt"), ("renamed", Some("moved and edited.txt"), 2, true));
+    assert_eq!(
+        told("both.txt"),
+        ("renamed", Some("moved and edited.txt"), 2, true)
+    );
     assert_eq!(told("picture.png"), ("modified", None, 0, false));
     assert_eq!(told("run.sh"), ("changed to 100755", None, 0, false));
     assert_eq!(told("link"), ("changed to 120000", None, 0, false));
@@ -184,7 +258,10 @@ fn a_copy_tells_each_kind_of_change() {
     assert_eq!(told("new.sh"), ("added as 100755", None, 1, true));
 
     let same = shelf.compared(&head, &head).expect("the copy tells");
-    assert_eq!((same.files.len(), same.merge_base.as_str()), (0, head.as_str()));
+    assert_eq!(
+        (same.files.len(), same.merge_base.as_str()),
+        (0, head.as_str())
+    );
 }
 
 /// Breaks: fetch at each question, and a GitHub that is away stops what the copy holds; take a commit that GitHub has not
@@ -205,16 +282,25 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     let unknown = shelf.compared(&base, &nowhere).expect_err("no such commit");
     assert!(unknown.answered(), "{unknown}");
 
-    let (origin, away) = (shelf.root.path().join("origin"), shelf.root.path().join("away"));
+    let (origin, away) = (
+        shelf.root.path().join("origin"),
+        shelf.root.path().join("away"),
+    );
     fs::rename(&origin, &away).expect("GitHub is away");
     shelf.compared(&base, &head).expect("the copy holds both");
     let failed = shelf.compared(&base, &later).expect_err("GitHub is away");
     assert!(!failed.answered(), "{failed}");
     fs::rename(&away, &origin).expect("GitHub is back");
-    let brought = shelf.compared(&base, &later).expect("the next question brings it");
+    let brought = shelf
+        .compared(&base, &later)
+        .expect("the next question brings it");
     assert_eq!(brought.files.len(), 1);
 
-    fs::write(shelf.copy().join("objects/info/alternates"), "/elsewhere/objects\n").expect("a line");
+    fs::write(
+        shelf.copy().join("objects/info/alternates"),
+        "/elsewhere/objects\n",
+    )
+    .expect("a line");
     let borrowed = shelf.compared(&base, &head).expect_err("it borrows");
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
 }
@@ -287,9 +373,18 @@ fn a_look_asks_the_copy_whether_the_base_branch_holds_what_a_head_merged() {
         github.add(URL, head.as_str(), &["a.txt"]);
         github.prs.get_mut(URL).expect("the request").base_sha = Some(moved.clone());
         // GitHub says the contrary, which tells whose answer it is.
-        let contrary = if held { &mut github.lacks } else { &mut github.holds };
-        contrary.insert((REPO.to_owned(), taken.to_string(), format!("refs/heads/{TRUNK}")));
-        for (known, by_copy) in [(look.clone(), true), (look.clone().for_merges(), false)] {
+        let contrary = if held {
+            &mut github.lacks
+        } else {
+            &mut github.holds
+        };
+        contrary.insert((
+            REPO.to_owned(),
+            taken.to_string(),
+            format!("refs/heads/{TRUNK}"),
+        ));
+        for (known, by_copy) in [(look.clone(), true), (look.clone().for_merges(), false)]
+        {
             let mut carry = Carry::new(&github, known, Carry::monotonic());
             let heads = carry.heads(&pull(URL), &head).expect("an answer");
             let counts = if held == by_copy {
@@ -347,7 +442,13 @@ fn a_review_of_more_files_than_github_lists_counts_at_the_next_commit() {
         !kept(&served(Some(whole)), known(), &merged),
         "GitHub's list is cut short"
     );
-    let by_copy = |sha: &Sha| kept(&served(None), known().compared_by(Arc::new(shelf.copies())), sha);
+    let by_copy = |sha: &Sha| {
+        kept(
+            &served(None),
+            known().compared_by(Arc::new(shelf.copies())),
+            sha,
+        )
+    };
     assert!(by_copy(&merged));
     assert!(!by_copy(&edited));
 }
@@ -383,7 +484,9 @@ impl TellsCompares for Long {
 fn the_kept_compares_hold_so_many_bytes_at_most() {
     let github = FakeGitHub::cloned(Path::new("."));
     let cache = TempDir::new().expect("a folder");
-    let ids: Vec<Sha> = ["a", "b", "c", "d"].map(|one| commit_id(&one.repeat(40))).to_vec();
+    let ids: Vec<Sha> = ["a", "b", "c", "d"]
+        .map(|one| commit_id(&one.repeat(40)))
+        .to_vec();
     for (bytes, asked) in [(KEPT_PATCHES / 8, 2), (KEPT_PATCHES * 2 / 3, 4)] {
         let long = Arc::new(Long(bytes, AtomicUsize::new(0)));
         let known = Known::new(cache.path()).compared_by(long.clone());
@@ -402,7 +505,11 @@ fn the_kept_compares_hold_so_many_bytes_at_most() {
                 );
             }
         }
-        assert_eq!(long.1.load(Ordering::Relaxed), asked, "{bytes} bytes a compare");
+        assert_eq!(
+            long.1.load(Ordering::Relaxed),
+            asked,
+            "{bytes} bytes a compare"
+        );
     }
 }
 
@@ -439,7 +546,11 @@ impl Shelf {
 /// call a reviewer back for what it read miss it.
 #[test]
 fn a_file_approved_as_one_kind_is_read_again_as_another() {
-    use Stands::{Link, Plain, Program};
+    use Stands::{
+        Link,
+        Plain,
+        Program,
+    };
     for [start, approved, now] in [
         [Plain, Program, Link],
         [Link, Plain, Program],

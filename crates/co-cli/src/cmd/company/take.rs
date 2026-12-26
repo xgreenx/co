@@ -1,34 +1,72 @@
 //! `co take`: a free row taken, or the list of those that are free.
 
-use std::fmt;
-use std::process::ExitCode;
-use std::slice;
+use std::{
+    fmt,
+    process::ExitCode,
+    slice,
+};
 
 use clap::Args;
-use co_core::company::OWNER;
-use co_core::daemon::ask;
-use co_core::{Left, MANAGER, PushRef, QuestionId, Refusal, Routing, TakeSaid, TaskId};
-use co_ledger::needs::Question;
-use co_ledger::times::Times;
-use co_messages::envelope::StandsRoute;
-use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
-use co_messages::queue::QueueCheck;
-use co_review::company::Took;
-use co_review::decided::WholeTask;
-use co_review::free::FreeRoute;
-use co_review::wanted::Wanted;
-use co_store::Row;
-use co_store::called::{self, called};
-use co_store::order::Subtask;
-use co_store::raised::{Answer, TaskQuestions, TellsQuestions};
-use co_store::roster::Roster;
-use co_store::task::Task;
+use co_core::{
+    Left,
+    MANAGER,
+    PushRef,
+    QuestionId,
+    Refusal,
+    Routing,
+    TakeSaid,
+    TaskId,
+    company::OWNER,
+    daemon::ask,
+};
+use co_ledger::{
+    needs::Question,
+    times::Times,
+};
+use co_messages::{
+    envelope::StandsRoute,
+    msg::decisions::{
+        DecisionsAsk,
+        DecisionsRoute,
+    },
+    queue::QueueCheck,
+};
+use co_review::{
+    company::Took,
+    decided::WholeTask,
+    free::FreeRoute,
+    wanted::Wanted,
+};
+use co_store::{
+    Row,
+    called::{
+        self,
+        called,
+    },
+    order::Subtask,
+    raised::{
+        Answer,
+        TaskQuestions,
+        TellsQuestions,
+    },
+    roster::Roster,
+    task::Task,
+};
 
 use super::Post;
-use crate::about::About;
-use crate::cmd::msg::{ANSWER, Print};
-use crate::cmd::plan_row::StepsTold;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::{
+        msg::{
+            ANSWER,
+            Print,
+        },
+        plan_row::StepsTold,
+    },
+};
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
 /// you can take now and the merged pull requests that nobody has read since.
@@ -71,7 +109,11 @@ impl Command for TakeArgs {
         Some(About::default().rows(rows).within(id))
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let TakeArgs {
             id,
             row,
@@ -92,12 +134,15 @@ impl Command for TakeArgs {
         let mut co = place.acting(store)?;
         if let Some(why) = not {
             let words = row.join(" ");
-            let row = co.pass(&id, &words.split_whitespace().collect::<Vec<_>>(), &why)?;
+            let row =
+                co.pass(&id, &words.split_whitespace().collect::<Vec<_>>(), &why)?;
             out.print(format_args!("{id} {}: left to others.\n", row.id()))?;
             return Ok(ExitCode::SUCCESS);
         }
         if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
-            return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
+            return Err(Refusal::new(format!(
+                "a stopped member takes no row: {stands}"
+            )));
         }
         let roster = Roster::of(&**store)?;
         let wanted = Wanted {
@@ -152,7 +197,9 @@ impl Command for TakeArgs {
                 }
             }
             // The rows are taken, whatever their time is.
-            Err(why) => out.print(format_args!("The time for this is not known: {why}\n"))?,
+            Err(why) => {
+                out.print(format_args!("The time for this is not known: {why}\n"))?
+            }
         }
         if let Some(with) = took.with() {
             out.print(format_args!(
@@ -163,7 +210,9 @@ impl Command for TakeArgs {
             }
         }
         // They come as a message.
-        if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
+        if let Err(why) =
+            ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
+        {
             out.print(format_args!(
                 "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
                 task.id,
@@ -209,7 +258,11 @@ impl BeforeCode<'_> {
             ..
         } = left;
         match (because, back) {
-            (Some(why), _) => writeln!(f, "{} had it and {why}. What `co` knows of the work:", left.name)?,
+            (Some(why), _) => writeln!(
+                f,
+                "{} had it and {why}. What `co` knows of the work:",
+                left.name
+            )?,
             (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
             (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
@@ -242,8 +295,12 @@ impl BeforeCode<'_> {
                 .and_then(|id| id.parse::<QuestionId>().ok());
             let answer = id.and_then(|id| self.asked?.answer(&id));
             match (answer, self.asked) {
-                (Some(Answer::Words(words)), _) => writeln!(f, "  {waits}, answered: {words}")?,
-                (Some(Answer::Wordless), _) => writeln!(f, "  {waits}: answered, with no words kept")?,
+                (Some(Answer::Words(words)), _) => {
+                    writeln!(f, "  {waits}, answered: {words}")?
+                }
+                (Some(Answer::Wordless), _) => {
+                    writeln!(f, "  {waits}: answered, with no words kept")?
+                }
                 (Some(Answer::TakenBack), _) => writeln!(f, "  {waits}: taken back")?,
                 (None, Some(_)) => writeln!(f, "  {waits}: not answered")?,
                 (None, None) => writeln!(f, "  {waits}: its answer was not read")?,
@@ -259,10 +316,18 @@ impl BeforeCode<'_> {
             .members
             .iter()
             .filter(|(_, held)| *held == role)
-            .map(|(member, _)| task.names.get(member).map_or(member.as_str(), String::as_str))
+            .map(|(member, _)| {
+                task.names
+                    .get(member)
+                    .map_or(member.as_str(), String::as_str)
+            })
             .collect();
         if names.is_empty() {
-            let staff = self.roster.members().iter().filter(|member| member.role == role);
+            let staff = self
+                .roster
+                .members()
+                .iter()
+                .filter(|member| member.role == role);
             names = staff.map(|member| member.name.as_str()).collect();
         }
         match names.is_empty() {
@@ -280,7 +345,12 @@ impl fmt::Display for BeforeCode<'_> {
             true => "no repo: ask the lead to name it".to_owned(),
             false => repos.join(", "),
         };
-        writeln!(f, "{}: you took row {}, working in {working}.", task.id, self.row.id())?;
+        writeln!(
+            f,
+            "{}: you took row {}, working in {working}.",
+            task.id,
+            self.row.id()
+        )?;
         writeln!(f, "{}", called::row(&self.row.line))?;
         for role in task.route.iter().flat_map(|route| &route.agree) {
             writeln!(f, "Agrees the route: {}", self.holders(role))?;
@@ -302,7 +372,9 @@ impl fmt::Display for BeforeCode<'_> {
             self.left(f, left)?;
         }
         let requests = task.unsettled_links().map(|(request, _)| request);
-        for request in requests.filter(|request| task.rows_of(request).iter().any(|row| row == self.row.id())) {
+        for request in requests.filter(|request| {
+            task.rows_of(request).iter().any(|row| row == self.row.id())
+        }) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {

@@ -6,14 +6,28 @@
 //! each type that it holds, written or not, and `C\t<name>\t<file>:<line>` for each function, constant and static that it
 //! names. A constant in a pattern is in no list: the compiler has put its value there.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
-use std::env;
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{self, ExitStatus};
+use std::{
+    borrow::Cow,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    env,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        self,
+        ExitStatus,
+    },
+};
 
 use co_core::Replace as _;
 
@@ -94,12 +108,17 @@ impl Compile {
         let Some(name) = self.crate_name() else {
             return self.command().status().map_err(at(&self.compiler));
         };
-        if self.options().any(|option| option.starts_with("incremental")) {
+        if self
+            .options()
+            .any(|option| option.starts_with("incremental"))
+        {
             return Err(ListError::Incremental);
         }
         let set = |name| env::var_os(name).ok_or(ListError::Unset(name));
         let (folder, compiler) = (PathBuf::from(set(FOLDER)?), set(COMPILER)?);
-        let mark = self.options().find_map(|option| option.strip_prefix("extra-filename="));
+        let mark = self
+            .options()
+            .find_map(|option| option.strip_prefix("extra-filename="));
         let list = folder.join(format!("{name}{}{ENDING}", mark.unwrap_or_default()));
         let dump = list.with_extension(format!("{}.mir", process::id()));
         fs::create_dir_all(&dump).map_err(at(&dump))?;
@@ -124,7 +143,11 @@ impl Compile {
 
     /// The crate it builds; none where it asks the compiler something.
     fn crate_name(&self) -> Option<&str> {
-        let mut words = self.args.iter().map(OsString::as_os_str).filter_map(OsStr::to_str);
+        let mut words = self
+            .args
+            .iter()
+            .map(OsString::as_os_str)
+            .filter_map(OsStr::to_str);
         words.find(|word| *word == "--crate-name")?;
         words.next().filter(|name| *name != "___")
     }
@@ -135,7 +158,9 @@ impl Compile {
         let before = [""].into_iter().chain(words.clone());
         before.zip(words).filter_map(|(before, word)| match before {
             "-C" | "--codegen" => Some(word),
-            _ => word.strip_prefix("-C").or_else(|| word.strip_prefix("--codegen=")),
+            _ => word
+                .strip_prefix("-C")
+                .or_else(|| word.strip_prefix("--codegen=")),
         })
     }
 }
@@ -155,7 +180,10 @@ impl Dump<'_> {
             }
         }
         functions.sort_unstable();
-        Ok(format!("{FORM}\t{name}\t{compiler}\n{}", functions.concat()))
+        Ok(format!(
+            "{FORM}\t{name}\t{compiler}\n{}",
+            functions.concat()
+        ))
     }
 }
 
@@ -165,7 +193,9 @@ struct Lowered<'t>(&'t str);
 impl<'t> Lowered<'t> {
     /// Its lines of the list; none for a file that holds no code.
     fn listed(&self) -> Option<String> {
-        let heads = |line: &&str| !line.is_empty() && !line.starts_with("//") && !line.starts_with('|');
+        let heads = |line: &&str| {
+            !line.is_empty() && !line.starts_with("//") && !line.starts_with('|')
+        };
         let head = self.0.lines().find(heads)?;
         let name = Lowered::named(head)?;
         let place = self.0.lines().find_map(|line| {
@@ -190,7 +220,11 @@ impl<'t> Lowered<'t> {
         let takes = head.split_once(name).map_or("", |(_, takes)| takes);
         types.extend(Type::all(takes).map(|name| (name, place)));
         // Code that a derive or a macro adds can have no place of its own.
-        let placed = |at: &'t str| Some(line_of(at)).filter(|at| At::read(at).is_some()).unwrap_or(place);
+        let placed = |at: &'t str| {
+            Some(line_of(at))
+                .filter(|at| At::read(at).is_some())
+                .unwrap_or(place)
+        };
         let mut span = place;
         for line in self.0.lines() {
             let line = line.trim();
@@ -205,13 +239,15 @@ impl<'t> Lowered<'t> {
                 }
                 continue;
             }
-            let Some((code, at)) = line
-                .rsplit_once("// ")
-                .and_then(|(code, note)| Some((code, placed(note.split_once(" at ")?.1))))
-            else {
+            let Some((code, at)) = line.rsplit_once("// ").and_then(|(code, note)| {
+                Some((code, placed(note.split_once(" at ")?.1)))
+            }) else {
                 continue;
             };
-            if let Some((_, of)) = code.strip_prefix("let ").and_then(|local| local.split_once(": ")) {
+            if let Some((_, of)) = code
+                .strip_prefix("let ")
+                .and_then(|local| local.split_once(": "))
+            {
                 for name in Type::all(of) {
                     types.entry(name).or_insert(at);
                 }
@@ -235,9 +271,14 @@ impl<'t> Lowered<'t> {
     /// The name of the code whose first line `head` is.
     fn named(head: &str) -> Option<&str> {
         let kinds = ["fn ", "const fn ", "const ", "static mut ", "static "];
-        let rest = kinds.iter().find_map(|kind| head.strip_prefix(kind)).unwrap_or(head);
+        let rest = kinds
+            .iter()
+            .find_map(|kind| head.strip_prefix(kind))
+            .unwrap_or(head);
         let end = outside(rest).find(|(at, letter)| {
-            *letter == '(' || *letter == ':' && rest.get(*at..).is_some_and(|rest| rest.starts_with(": "))
+            *letter == '('
+                || *letter == ':'
+                    && rest.get(*at..).is_some_and(|rest| rest.starts_with(": "))
         });
         rest.get(..end?.0)
     }
@@ -245,9 +286,14 @@ impl<'t> Lowered<'t> {
     /// The function or static that a constant's note tells of; none for one of the standard library but [`STARTS`]. A
     /// trait's function stays, whatever type it is called on: the trait can be the repository's own.
     fn called(note: &'t str, statics: &BTreeMap<&str, &'t str>) -> Option<Cow<'t, str>> {
-        let (of, value) = note.strip_prefix("Const { ty: ")?.rsplit_once(", val: Value(")?;
+        let (of, value) = note
+            .strip_prefix("Const { ty: ")?
+            .rsplit_once(", val: Value(")?;
         let value = value.strip_suffix(") }")?;
-        if let Some((memory, _)) = value.strip_prefix('{').and_then(|value| value.split_once(": ")) {
+        if let Some((memory, _)) = value
+            .strip_prefix('{')
+            .and_then(|value| value.split_once(": "))
+        {
             let name = statics.get(memory)?;
             return (!is_standard(name)).then_some((*name).into());
         }
@@ -323,7 +369,8 @@ impl<'l> List<'l> {
         let mut bodies: Vec<Body<'l>> = Vec::new();
         for line in lines {
             let mut fields = line.split('\t');
-            let (kind, name, at) = (fields.next()?, fields.next()?, At::read(fields.next()?)?);
+            let (kind, name, at) =
+                (fields.next()?, fields.next()?, At::read(fields.next()?)?);
             match (kind, bodies.last_mut()) {
                 ("F" | "V", _) => bodies.push(Body {
                     name,
@@ -372,8 +419,9 @@ struct Type;
 impl Type {
     /// What stands in a type and is none that a crate defines.
     const WORDS: [&str; 26] = [
-        "as", "bool", "char", "const", "dyn", "f32", "f64", "fn", "for", "i8", "i16", "i32", "i64", "i128", "impl",
-        "isize", "mut", "str", "u8", "u16", "u32", "u64", "u128", "unsafe", "usize", "extern",
+        "as", "bool", "char", "const", "dyn", "f32", "f64", "fn", "for", "i8", "i16",
+        "i32", "i64", "i128", "impl", "isize", "mut", "str", "u8", "u16", "u32", "u64",
+        "u128", "unsafe", "usize", "extern",
     ];
 
     /// Each path in `text`, but those of the standard library. What stands in `{}` is a closure or a function's name.
@@ -388,7 +436,9 @@ impl Type {
             depth > 0 || !(letter.is_alphanumeric() || matches!(letter, '_' | ':' | '\''))
         });
         words.map(|word| word.trim_end_matches(':')).filter(|word| {
-            word.starts_with(|first: char| first.is_alphabetic()) && !Type::WORDS.contains(word) && !is_standard(word)
+            word.starts_with(|first: char| first.is_alphabetic())
+                && !Type::WORDS.contains(word)
+                && !is_standard(word)
         })
     }
 }
@@ -410,9 +460,12 @@ impl<'t> Iterator for Constants<'t> {
                 continue;
             }
             self.0 = rest;
-            let end = outside(rest).find(|(_, letter)| matches!(letter, ',' | ')' | ';' | ' ' | ']'));
+            let end = outside(rest)
+                .find(|(_, letter)| matches!(letter, ',' | ')' | ';' | ' ' | ']'));
             let name = end.map_or(rest, |(at, _)| rest.get(..at).unwrap_or(rest));
-            let begins = name.starts_with(|first: char| first.is_alphabetic() || matches!(first, '_' | '<'));
+            let begins = name.starts_with(|first: char| {
+                first.is_alphabetic() || matches!(first, '_' | '<')
+            });
             if begins
                 && !name.contains('"')
                 && !matches!(name, "true" | "false")
@@ -433,5 +486,6 @@ fn after_text(text: &str) -> &str {
         escaped = *letter == '\\' && !escaped;
         ends
     });
-    end.and_then(|(at, _)| text.get(at + 1..)).unwrap_or_default()
+    end.and_then(|(at, _)| text.get(at + 1..))
+        .unwrap_or_default()
 }

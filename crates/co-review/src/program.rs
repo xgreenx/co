@@ -2,20 +2,54 @@
 //! A second note on the same command joins the open row. A row closed as `done` ends its notes, since the program does
 //! their work; one closed as `dropped` leaves them, as they are all there is.
 
-use std::borrow::Cow;
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
+use std::{
+    borrow::Cow,
+    collections::BTreeSet,
+    sync::LazyLock,
+};
 
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Cell as _, NoteId, OneLine as _, TaskId, pattern};
-use co_ledger::Signature;
-use co_ledger::notes::{Ending, Move, Moving, Note, Notes, Program, State, Without};
-use co_store::store::{ReadStore, Write};
-use co_store::{LastPlanned, Plan, Row};
+use co_core::{
+    Cell as _,
+    NoteId,
+    OneLine as _,
+    TaskId,
+    company::PROGRAM_REPOSITORY,
+    pattern,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        Ending,
+        Move,
+        Moving,
+        Note,
+        Notes,
+        Program,
+        State,
+        Without,
+    },
+};
+use co_store::{
+    LastPlanned,
+    Plan,
+    Row,
+    store::{
+        ReadStore,
+        Write,
+    },
+};
 use regex::Regex;
 
-use crate::company::{Company, CompanyError};
-use crate::plan::{HandFile, Planned};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    plan::{
+        HandFile,
+        Planned,
+    },
+};
 
 /// The heading of the plan's table of these rows.
 pub const HEADING: &str = "## Notes a program could take the place of";
@@ -27,7 +61,8 @@ const FIRST: &str = "First look whether it is worth a program: count it over 7 d
                      the row is `done`, and stay if it is `dropped`.";
 /// A row's text: the note it was made for, its command and all its notes, with whatever a lead wrote between them or
 /// after. A row whose command or list a lead took out is still the first note's.
-static ROW: LazyLock<Regex> = pattern!(r"^\*\*(N-\d+)\.\*\*(?:.*? `([^`]+)`: .* Notes: (N-\d+(?:, N-\d+)*)\.)?");
+static ROW: LazyLock<Regex> =
+    pattern!(r"^\*\*(N-\d+)\.\*\*(?:.*? `([^`]+)`: .* Notes: (N-\d+(?:, N-\d+)*)\.)?");
 
 /// What a note says of the program that could take its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +139,11 @@ impl<'a> SmallTask<'a> {
     /// What the note adds to a row's text.
     fn said(&self) -> String {
         let without = self.without.one_line();
-        format!("{}. Without it: \"{without}\" ({}).", self.does(), self.note)
+        format!(
+            "{}. Without it: \"{without}\" ({}).",
+            self.does(),
+            self.note
+        )
     }
 
     /// What the program would do, on one line.
@@ -122,7 +161,10 @@ impl<'a> SmallTask<'a> {
             .into_iter()
             .filter_map(|row| Asked::of(&row).map(|asked| (row, asked)))
             .collect();
-        if asked.iter().any(|(_, asked)| asked.notes.contains(&self.note)) {
+        if asked
+            .iter()
+            .any(|(_, asked)| asked.notes.contains(&self.note))
+        {
             return text.to_owned();
         }
         let command = self.command();
@@ -144,7 +186,10 @@ impl<'a> SmallTask<'a> {
                 plan.with_line(&row.line, &joined)
             }
             None => {
-                let label = format!("**{note}.** `{command}`: {} {FIRST} Notes: {note}.", self.said());
+                let label = format!(
+                    "**{note}.** `{command}`: {} {FIRST} Notes: {note}.",
+                    self.said()
+                );
                 plan.with_row(
                     HEADING,
                     &COLUMNS,
@@ -176,14 +221,18 @@ impl Company<'_> {
             let last = LastPlanned::of(store, task_id)?;
             let file = HandFile::Plan;
             let with_rows = |held: &str| {
-                let asked = notes.live().filter_map(|standing| SmallTask::of(&standing.note));
-                let text = asked.fold(held.to_owned(), |text, task| task.into_plan(&text));
+                let asked = notes
+                    .live()
+                    .filter_map(|standing| SmallTask::of(&standing.note));
+                let text =
+                    asked.fold(held.to_owned(), |text, task| task.into_plan(&text));
                 match last.refusal(held).filter(|_| text != held) {
                     Some(refusal) => Err(CompanyError::from(refusal)),
                     None => Ok(text),
                 }
             };
-            let (before, after) = write.replace(task_id, file.file(), with_rows, file.name())?;
+            let (before, after) =
+                write.replace(task_id, file.file(), with_rows, file.name())?;
             Ok(Planned {
                 file,
                 before,
@@ -220,7 +269,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     by,
                     at: write.now().into(),
                 };
-                let (_, line) = notes.move_to(id, moving, signature, &self.config.approvals)?;
+                let (_, line) =
+                    notes.move_to(id, moving, signature, &self.config.approvals)?;
                 write.add_rows(&[line], &format!("{id} built"))?;
             }
         }

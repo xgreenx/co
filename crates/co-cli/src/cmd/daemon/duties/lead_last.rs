@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use co_core::Refusal;
-use co_watch::leadlast::{LeadLast, Looked};
+use co_watch::leadlast::{
+    LeadLast,
+    Looked,
+};
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;

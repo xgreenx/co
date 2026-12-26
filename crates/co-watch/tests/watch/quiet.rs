@@ -1,16 +1,32 @@
 //! The slow build duty: the file that slows the builds, kept as the staff log says.
 
-use std::fs::{self, File};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::At;
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER, Quieted};
-use co_store::store::{Store, StoreError};
-use co_watch::duty::Duty;
-use co_watch::quiet::SlowBuilds;
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+        Quieted,
+    },
+    store::{
+        Store,
+        StoreError,
+    },
+};
+use co_watch::{
+    duty::Duty,
+    quiet::SlowBuilds,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -37,15 +53,22 @@ impl Mac {
     fn says(&self, on: bool, minutes: u64) {
         let (by, word) = ("manager".to_owned(), None);
         let at = At::from(moment(minutes));
-        let line = Change::Quiet(Quieted { at, on, by, word }).line().expect("a line");
-        let written = self.store.log(FOLDER, "quiet", |_| Ok::<_, StoreError>(vec![line]));
+        let line = Change::Quiet(Quieted { at, on, by, word })
+            .line()
+            .expect("a line");
+        let written = self
+            .store
+            .log(FOLDER, "quiet", |_| Ok::<_, StoreError>(vec![line]));
         written.expect("the staff log");
     }
 
     /// Somebody writes the file, with `text`, `minutes` after [`NOW`].
     fn written(&self, text: &str, minutes: u64) {
         fs::write(&self.file, text).expect("the file");
-        let file = File::options().write(true).open(&self.file).expect("the file");
+        let file = File::options()
+            .write(true)
+            .open(&self.file)
+            .expect("the file");
         file.set_modified(moment(minutes).into()).expect("its time");
     }
 

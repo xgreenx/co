@@ -1,18 +1,49 @@
 //! A personality remote with one commit, and a company checkout pinned to it, holding the
 //! sample templates and its own origin, so a fetch for a commit it lacks runs and finds nothing, as on GitHub.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    fs,
+    os::unix::fs::{
+        PermissionsExt,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+};
 
-use co_core::{Build, Sha};
-use co_fixtures::Prepared;
-use co_fixtures::github::Repo;
-use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
-use co_github::{Git, GitReads, PinState};
-use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, Pass, Personality, PinStateError, Roles, Served};
+use co_core::{
+    Build,
+    Sha,
+};
+use co_fixtures::{
+    Prepared,
+    github::Repo,
+    roles::{
+        ORG,
+        REVIEWER,
+        ROLES,
+        THINKING,
+    },
+};
+use co_github::{
+    Git,
+    GitReads,
+    PinState,
+};
+use co_roles::roles::{
+    Catalog,
+    Checkout,
+    Compose,
+    EXPORT,
+    Pass,
+    Personality,
+    PinStateError,
+    Roles,
+    Served,
+};
 use tempfile::TempDir;
 
 use super::fixture::Outcome;
@@ -137,7 +168,8 @@ impl Pinned {
         let personality = self.personality(&catalog);
         personality.sync()?;
         self.compose(&catalog).write(&personality)?;
-        self.root.commit_paths(&["build", "docs", ".claude"], message);
+        self.root
+            .commit_paths(&["build", "docs", ".claude"], message);
         Ok(self.root.head())
     }
 

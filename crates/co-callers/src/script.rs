@@ -1,10 +1,14 @@
 //! JavaScript and TypeScript as text: which lines define a name or bring one in, and where strings and comments stand.
 
-use co_core::pattern;
-use co_core::regex::Regex;
-use std::collections::BTreeSet;
-use std::ops::Range;
-use std::sync::LazyLock;
+use co_core::{
+    pattern,
+    regex::Regex,
+};
+use std::{
+    collections::BTreeSet,
+    ops::Range,
+    sync::LazyLock,
+};
 
 /// A definition at the top of a file: one further in belongs to the function around it.
 static ITEM: LazyLock<Regex> = pattern!(
@@ -18,7 +22,10 @@ static IMPORT: LazyLock<Regex> = pattern!(
 /// Whether `file` holds JavaScript or TypeScript.
 pub(crate) fn is_script(file: &str) -> bool {
     let ending = file.rsplit_once('.').map_or("", |(_, ending)| ending);
-    matches!(ending, "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
+    matches!(
+        ending,
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts"
+    )
 }
 
 /// The name that `line` defines, and whether that is a type.
@@ -30,18 +37,25 @@ pub(crate) fn defines(line: &str) -> Option<(&str, bool)> {
 /// The last of `lines` that belongs to the definition on the line `at`, both from 0: what follows it at the margin, but for
 /// a bracket that closes, begins another.
 pub(crate) fn last(lines: &[&str], at: usize) -> usize {
-    let more = lines
-        .iter()
-        .skip(at + 1)
-        .take_while(|line| line.trim().is_empty() || line.starts_with([' ', '\t', '}', ')', ']']));
+    let more = lines.iter().skip(at + 1).take_while(|line| {
+        line.trim().is_empty() || line.starts_with([' ', '\t', '}', ')', ']'])
+    });
     let blank = more.clone().collect::<Vec<_>>();
-    let blank = blank.iter().rev().take_while(|line| line.trim().is_empty()).count();
+    let blank = blank
+        .iter()
+        .rev()
+        .take_while(|line| line.trim().is_empty())
+        .count();
     at + more.count() - blank
 }
 
 /// The lines of `text`, from 1, that bring names in: nothing runs there.
 pub(crate) fn imports(text: &str) -> BTreeSet<u32> {
-    let line = |at: usize| text.get(..at).map_or(0, |before| before.matches('\n').count()) + 1;
+    let line = |at: usize| {
+        text.get(..at)
+            .map_or(0, |before| before.matches('\n').count())
+            + 1
+    };
     let lines = IMPORT
         .find_iter(text)
         .flat_map(|found| line(found.start())..=line(found.end()));
@@ -86,14 +100,19 @@ impl Bytes<'_> {
             [b'/', b'*', ..] => (self.after(at + 2, b"*/"), Some(Aside::Other)),
             [quote @ (b'"' | b'\''), ..] => (self.quoted(at, *quote), Some(Aside::Words)),
             [b'`', ..] => (self.template(at), Some(Aside::Words)),
-            [b'/', ..] if self.begins_pattern(at) => (self.quoted(at, b'/'), Some(Aside::Other)),
+            [b'/', ..] if self.begins_pattern(at) => {
+                (self.quoted(at, b'/'), Some(Aside::Other))
+            }
             _ => (at + 1, None),
         }
     }
 
     /// Where the next `end` from `at` on is over.
     fn after(&self, at: usize, end: &[u8]) -> usize {
-        let found = self.from(at).windows(end.len()).position(|part| part == end);
+        let found = self
+            .from(at)
+            .windows(end.len())
+            .position(|part| part == end);
         found.map_or(self.0.len(), |found| at + found + end.len())
     }
 
@@ -143,6 +162,9 @@ impl Bytes<'_> {
     /// Whether the `/` at `at` begins a pattern: it divides after a value.
     fn begins_pattern(&self, at: usize) -> bool {
         let before = self.0.get(..at).unwrap_or_default().trim_ascii_end();
-        before.last().is_none_or(|byte| b"(,=:[!&|?{};+>".contains(byte)) || before.ends_with(b"return")
+        before
+            .last()
+            .is_none_or(|byte| b"(,=:[!&|?{};+>".contains(byte))
+            || before.ends_with(b"return")
     }
 }

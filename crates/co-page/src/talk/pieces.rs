@@ -1,16 +1,43 @@
 //! What a talk is made of, each piece at its place.
 
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{
+    BTreeMap,
+    HashMap,
+    hash_map::Entry,
+};
 
-use co_core::{At, PullRequestRef, TaskId, Told, WordId};
-use co_ledger::decisions::{Decision, RowName, Said as Moment, Saying};
-use co_messages::messages::record::{Awaited, Sent};
-use co_messages::word::{Said, Word};
+use co_core::{
+    At,
+    PullRequestRef,
+    TaskId,
+    Told,
+    WordId,
+};
+use co_ledger::decisions::{
+    Decision,
+    RowName,
+    Said as Moment,
+    Saying,
+};
+use co_messages::{
+    messages::record::{
+        Awaited,
+        Sent,
+    },
+    word::{
+        Said,
+        Word,
+    },
+};
 use co_store::task::Task;
 
-use crate::place::{Number, Place};
-use crate::reader::Links as _;
+use crate::{
+    place::{
+        Number,
+        Place,
+    },
+    reader::Links as _,
+};
 
 /// A decision and the one that replaced it.
 pub(crate) type Recorded<'p> = (&'p Decision, Option<&'p Decision>);
@@ -72,10 +99,13 @@ impl<'p> Piece<'p> {
 
     fn recorded(&mut self) -> Option<&mut Vec<Recorded<'p>>> {
         match self {
-            Piece::Word { recorded, .. } | Piece::Saying { recorded, .. } | Piece::Decided { recorded, .. } => {
-                Some(recorded)
-            }
-            Piece::Answer { .. } | Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => None,
+            Piece::Word { recorded, .. }
+            | Piece::Saying { recorded, .. }
+            | Piece::Decided { recorded, .. } => Some(recorded),
+            Piece::Answer { .. }
+            | Piece::Note { .. }
+            | Piece::Question(_)
+            | Piece::Merged(_) => None,
         }
     }
 
@@ -92,7 +122,9 @@ impl<'p> Piece<'p> {
                 _ => days.push((place, vec![pr])),
             }
         }
-        let days = days.into_iter().map(|(first, prs)| (first, Piece::Merged(prs)));
+        let days = days
+            .into_iter()
+            .map(|(first, prs)| (first, Piece::Merged(prs)));
         days.collect()
     }
 
@@ -147,28 +179,47 @@ impl<'p> Pieces<'p> {
     /// else, in the task it was recorded in, to the saying that holds its words, else to a piece of its own with every
     /// other of the same words and moment.
     pub(crate) fn placed(self) -> BTreeMap<Place, Piece<'p>> {
-        let of_saying = |saying: &Saying| Place::new(saying.said.civil(), Number::Line(saying.number));
-        let words: HashMap<WordId, Place> = self.words.iter().map(|said| (said.id, Piece::said(said).0)).collect();
+        let of_saying = |saying: &Saying| {
+            Place::new(saying.said.civil(), Number::Line(saying.number))
+        };
+        let words: HashMap<WordId, Place> = self
+            .words
+            .iter()
+            .map(|said| (said.id, Piece::said(said).0))
+            .collect();
         let mut own: HashMap<(Moment, &str), Place> = HashMap::new();
-        let mut pieces: BTreeMap<Place, Piece<'p>> = self.words.into_iter().map(Piece::said).collect();
+        let mut pieces: BTreeMap<Place, Piece<'p>> =
+            self.words.into_iter().map(Piece::said).collect();
         for saying in self.sayings {
             let recorded = Vec::new();
             pieces.insert(of_saying(saying), Piece::Saying { saying, recorded });
         }
         for (decision, by) in self.history.into_iter().rev() {
-            let word = decision.word.as_ref().and_then(|word| words.get(&word.id)).cloned();
+            let word = decision
+                .word
+                .as_ref()
+                .and_then(|word| words.get(&word.id))
+                .cloned();
             let place = match word {
                 Some(place) => place,
-                None if decision.task.as_deref() != self.task.map(TaskId::as_str) => continue,
+                None if decision.task.as_deref() != self.task.map(TaskId::as_str) => {
+                    continue
+                }
                 None => match Saying::of_decision(self.sayings, decision) {
                     Some(at) => of_saying(&self.sayings[at]),
                     None => match own.entry((decision.said, &decision.words)) {
                         Entry::Occupied(place) => place.get().clone(),
                         Entry::Vacant(free) => {
-                            let place = Place::new(decision.said.civil(), Number::Decision(decision.id));
+                            let place = Place::new(
+                                decision.said.civil(),
+                                Number::Decision(decision.id),
+                            );
                             let recorded = Vec::new();
                             let first = decision;
-                            pieces.insert(place.clone(), Piece::Decided { first, recorded });
+                            pieces.insert(
+                                place.clone(),
+                                Piece::Decided { first, recorded },
+                            );
                             free.insert(place).clone()
                         }
                     },

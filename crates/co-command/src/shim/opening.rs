@@ -1,9 +1,16 @@
 //! Which gh calls open a pull request, or put one before its reviewers.
 
-use std::fs::File;
-use std::io::Read;
+use std::{
+    fs::File,
+    io::Read,
+};
 
-use super::{Expanded, GhCall, Shim, ShimError};
+use super::{
+    Expanded,
+    GhCall,
+    Shim,
+    ShimError,
+};
 use crate::args::GhArgs;
 
 /// What GraphQL calls opening a pull request, and ending its draft.
@@ -53,7 +60,8 @@ impl GhCall<'_> {
     fn opens(self) -> Option<OpeningKind> {
         let args = GhArgs::of(self.args()).rest;
         let words = args.get(2..).unwrap_or_default();
-        let has = |flags: &[&str]| words.iter().any(|word| flags.contains(&word.as_str()));
+        let has =
+            |flags: &[&str]| words.iter().any(|word| flags.contains(&word.as_str()));
         if has(&["--help"]) {
             return None;
         }
@@ -66,7 +74,8 @@ impl GhCall<'_> {
         match self.verb()? {
             "create" | "new" => {
                 let flags = Flags(words);
-                let prints = flags.has("--dry-run", None) || flags.has("--web", Some('w'));
+                let prints =
+                    flags.has("--dry-run", None) || flags.has("--web", Some('w'));
                 let kind = match flags.has("--draft", Some('d')) {
                     true => OpeningKind::Drafted,
                     false => OpeningKind::Created,
@@ -97,7 +106,9 @@ impl Flags<'_> {
                 if VALUED.contains(&word.as_str()) {
                     words.next();
                 }
-                let on = word.strip_prefix(long).map(|rest| rest.is_empty() || rest == "=true");
+                let on = word
+                    .strip_prefix(long)
+                    .map(|rest| rest.is_empty() || rest == "=true");
                 if on == Some(true) {
                     return true;
                 }
@@ -144,7 +155,9 @@ impl Shim<'_> {
             Some(repo) => repo,
             None => self.folder_repo()?,
         };
-        let repo = GhCall::named(&repo).map_or(repo, String::from).to_lowercase();
+        let repo = GhCall::named(&repo)
+            .map_or(repo, String::from)
+            .to_lowercase();
         let repo = Some(repo);
         Ok((Some(Opening { repo, kind }), input))
     }

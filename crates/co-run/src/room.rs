@@ -1,17 +1,30 @@
 //! The room that the build output of a copy leaves on the disk. Cargo removes none of it, so it goes whole: at its
 //! limit, or while the disk is short of room. The next run builds it again.
 
-use std::fs;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
-use std::slice;
+use std::{
+    fs,
+    io::{
+        self,
+        Write as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    slice,
+};
 
 use co_core::IfThere as _;
-use co_sys::{FreeSpace as _, Size};
+use co_sys::{
+    FreeSpace as _,
+    Size,
+};
 use serde::Deserialize;
 
-use crate::lanes::Lane;
-use crate::programs::GB;
+use crate::{
+    lanes::Lane,
+    programs::GB,
+};
 
 /// How much of the disk the copies leave free, and when the output at each place goes.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -107,7 +120,9 @@ impl Output {
         fs::create_dir_all(&self.place).map_err(RoomError::io(&self.place))?;
         let folder = self.folder();
         let held = match self.limits.most_gb {
-            Some(_) => Size::of(slice::from_ref(&folder)).map_err(RoomError::io(&folder))? / GB,
+            Some(_) => {
+                Size::of(slice::from_ref(&folder)).map_err(RoomError::io(&folder))? / GB
+            }
             None => 0,
         };
         if self.is_short()? || self.limits.most_gb.is_some_and(|most| held >= most) {
@@ -134,7 +149,10 @@ impl Output {
     }
 
     fn free(&self) -> Result<u64, RoomError> {
-        let free = self.place.free_space().map_err(RoomError::io(&self.place))?;
+        let free = self
+            .place
+            .free_space()
+            .map_err(RoomError::io(&self.place))?;
         Ok(free / GB)
     }
 
@@ -150,7 +168,11 @@ impl Output {
             .is_some()
         {
             // The run's own log.
-            let _ = writeln!(io::stdout(), "cleared the build output in {}", folder.display());
+            let _ = writeln!(
+                io::stdout(),
+                "cleared the build output in {}",
+                folder.display()
+            );
         }
         Ok(())
     }

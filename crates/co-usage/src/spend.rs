@@ -1,18 +1,31 @@
 //! What a member in another vendor's CLI spent as its launcher or the CLI's own store counted it.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::{fs, io};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io,
+    path::Path,
+};
 
-use co_core::{CliTokens, IfThere as _};
+use co_core::{
+    CliTokens,
+    IfThere as _,
+};
 use co_sys::PlainFile as _;
-use jiff::Timestamp;
-use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
 
-use crate::json::object;
-use crate::tokens::Tokens;
+use crate::{
+    json::object,
+    tokens::Tokens,
+};
 
 /// The largest whole number a float holds exactly: a count past it is no count a launcher wrote.
 const EXACT: u64 = 1 << 53;
@@ -74,10 +87,13 @@ struct Line<'a> {
 impl Line<'_> {
     /// Its counts; none when one is no count a launcher writes, a whole number below 2^53. A missing or null one is 0.
     fn tokens(&self) -> Option<Tokens> {
-        let count = |raw: Option<&RawValue>| match raw.filter(|raw| !matches!(raw.get().trim(), "null" | "0" | "false"))
+        let count = |raw: Option<&RawValue>| match raw
+            .filter(|raw| !matches!(raw.get().trim(), "null" | "0" | "false"))
         {
             None => Some(0),
-            Some(raw) => serde_json::from_str::<u64>(raw.get()).ok().filter(|n| *n < EXACT),
+            Some(raw) => serde_json::from_str::<u64>(raw.get())
+                .ok()
+                .filter(|n| *n < EXACT),
         };
         Some(Tokens::counted(
             count(self.input)?,
@@ -135,7 +151,8 @@ pub(crate) struct Counted {
 impl Counted {
     /// Its tokens, priced.
     pub(crate) fn tokens(&self) -> Tokens {
-        Tokens::counted(self.input, 0, self.cache_read, self.output).priced(&self.model, 0)
+        Tokens::counted(self.input, 0, self.cache_read, self.output)
+            .priced(&self.model, 0)
     }
 
     /// The rows of `path` by member; none when the file is not there, and a line of no row's shape counts nothing.

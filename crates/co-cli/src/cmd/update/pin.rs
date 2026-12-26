@@ -2,17 +2,31 @@
 //! word that this commit is on that repository's main and that its files passed the checks. Beside it may stand the
 //! release that holds the program GitHub built of it.
 
-use std::fmt;
-use std::iter;
-use std::path::Path;
+use std::{
+    fmt,
+    iter,
+    path::Path,
+};
 
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Env, Repo};
-use co_github::{Commit, CommitError, GitHub};
+use co_core::{
+    Env,
+    Repo,
+    company::PROGRAM_REPOSITORY,
+};
+use co_github::{
+    Commit,
+    CommitError,
+    GitHub,
+};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::fetch::{FetchError, Release, Sum, Version};
+use super::fetch::{
+    FetchError,
+    Release,
+    Sum,
+    Version,
+};
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
 pub(crate) const FOLDER: &str = "build/co";
@@ -33,7 +47,9 @@ pub(crate) enum PinError {
     )]
     Line,
     /// The line names a repository that is not the company's `program`.
-    #[error("{PIN} names {0}, but the company's settings take co from {PROGRAM_REPOSITORY}")]
+    #[error(
+        "{PIN} names {0}, but the company's settings take co from {PROGRAM_REPOSITORY}"
+    )]
     Elsewhere(Repo),
     /// GitHub does not say that the commit is on main with its checks passed.
     #[error(transparent)]
@@ -83,7 +99,10 @@ struct Dependency {
 impl Pin {
     /// The commit `manifest` names; none when its `co-cli` is a folder of the checkout.
     pub(crate) fn of(manifest: &str) -> Result<Option<Pin>, PinError> {
-        let Manifest { package, dependencies } = toml::from_str(manifest)?;
+        let Manifest {
+            package,
+            dependencies,
+        } = toml::from_str(manifest)?;
         let co = dependencies.co;
         let (git, rev) = match (co.git, co.rev, co.path) {
             (None, None, Some(_)) => return Ok(None),
@@ -94,7 +113,9 @@ impl Pin {
             .strip_prefix("https://github.com/")
             .and_then(|name| name.parse::<Repo>().ok());
         match (repo, rev.parse()) {
-            (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
+            (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => {
+                Err(PinError::Elsewhere(repo))
+            }
             (Some(repo), Ok(rev)) => Ok(Some(Pin {
                 source: Commit { repo, rev },
                 release: package.and_then(|package| package.metadata.co),
@@ -137,7 +158,12 @@ impl Pin {
     }
 
     /// Lays the program GitHub built of it at `to` ([`Release::lay`]); none where the manifest names no release.
-    pub(crate) fn lay(&self, github: &dyn GitHub, env: &Env, to: &Path) -> Option<Result<(), FetchError>> {
+    pub(crate) fn lay(
+        &self,
+        github: &dyn GitHub,
+        env: &Env,
+        to: &Path,
+    ) -> Option<Result<(), FetchError>> {
         self.release
             .as_ref()
             .map(|release| release.lay(&self.source, github, env, to))

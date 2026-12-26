@@ -2,15 +2,27 @@
 //! from its own file and from `packed-refs`; and [`Build::main_checkout`], which starts no process where the files
 //! answer and asks git where they do not.
 
-use std::cell::RefCell;
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    cell::RefCell,
+    error::Error,
+    fs,
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::{Build, Command, CommandRunner, Done, GitDir, RunError};
-use co_fixtures::github::Repo;
-use co_fixtures::{Prepared, Suite};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Done,
+    GitDir,
+    RunError,
+};
+use co_fixtures::{
+    Prepared,
+    Suite,
+    github::Repo,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -79,7 +91,11 @@ fn the_shared_folder_is_gits_from_the_checkout_and_its_linked_work_tree() -> Out
     for folder in [clone.main().join("build/rust"), clone.main(), clone.tree()] {
         let started = Started::default();
         let read = GitDir::shared(&folder, &started)?;
-        let common = PathBuf::from(folder.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+        let common = PathBuf::from(folder.run(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ]));
         assert_eq!(read, common, "{}", folder.display());
         assert_eq!(read, main.join(".git"), "{}", folder.display());
     }
@@ -125,7 +141,11 @@ fn the_builds_main_checkout_starts_no_process_where_the_files_answer() -> Outcom
     fs::create_dir_all(odd.join("build"))?;
     fs::write(odd.join(".git"), "gitdir: nowhere\n")?;
     assert!(GitDir::of(&odd).is_none());
-    assert!(Build::at(odd.join("build")).main_checkout(&started).is_err());
+    assert!(
+        Build::at(odd.join("build"))
+            .main_checkout(&started)
+            .is_err()
+    );
     let asked = started.0.borrow();
     assert_eq!(
         asked.as_slice(),

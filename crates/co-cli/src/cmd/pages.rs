@@ -1,28 +1,67 @@
 //! What `co task show` and `co order` print, worked out over a store: in the daemon, whose store keeps every task read,
 //! or in the command itself where no daemon answers.
 
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fmt,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::daemon::{Route, Serves, Unanswered, ask};
-use co_core::{Build, Refusal, TaskId};
-use co_ledger::stages::{Ask, Stages};
-use co_ledger::{Projects, Reminders};
+use co_core::{
+    Build,
+    Refusal,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+        Unanswered,
+        ask,
+    },
+};
+use co_ledger::{
+    Projects,
+    Reminders,
+    stages::{
+        Ask,
+        Stages,
+    },
+};
 use co_messages::messages::room::Room;
-use co_review::company::Company;
-use co_review::decided::Holdings as _;
-use co_review::order::{By, Sequence};
-use co_review::split::{Splits as _, UNREAD};
-use co_store::order::Subtask;
-use co_store::page::{Page, RowStages};
-use co_store::roster::Directory;
-use co_store::settings::{Settings, SettingsSet};
-use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_review::{
+    company::Company,
+    decided::Holdings as _,
+    order::{
+        By,
+        Sequence,
+    },
+    split::{
+        Splits as _,
+        UNREAD,
+    },
+};
+use co_store::{
+    order::Subtask,
+    page::{
+        Page,
+        RowStages,
+    },
+    roster::Directory,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
+    store::ReadStore,
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
 use co_watch::stages::StageReads;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::cmd::daemon::pressing::ReadStages;
 
@@ -101,9 +140,14 @@ impl Pages<'_> {
             }
         };
         let questions = questions.of(std::slice::from_ref(id));
-        let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
-        let stages = (self.stages)(Ask { task: Some(id.clone()) });
-        let stages = stages.inspect_err(|error| tracing::warn!(%error, "co task show: how far its rows are"));
+        let questions = questions
+            .inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
+        let stages = (self.stages)(Ask {
+            task: Some(id.clone()),
+        });
+        let stages = stages.inspect_err(
+            |error| tracing::warn!(%error, "co task show: how far its rows are"),
+        );
         let stages = stages.ok().map(|stages| RowStages {
             sum: stages.counted(id).to_string(),
             old: stages.old(Timestamp::now()),
@@ -113,12 +157,21 @@ impl Pages<'_> {
                 .map(|(key, row)| (key.row.clone(), row.to_string()))
                 .collect(),
         });
-        let page = Page::of(store, &index, task, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
+        let page = Page::of(
+            store,
+            &index,
+            task,
+            questions.as_ref().ok(),
+            stages.as_ref(),
+        )
+        .map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;
         let decided = store.whole_task(task, &projects).map_err(|e| refused(&e))?;
         let split = match task.last_split() {
             Some(last) => {
-                let plan = store.text(id.as_str(), TaskFile::Plan).map_err(|e| refused(&e))?;
+                let plan = store
+                    .text(id.as_str(), TaskFile::Plan)
+                    .map_err(|e| refused(&e))?;
                 let split = self.company.split_of(id, &plan);
                 let split = split.inspect_err(|error| tracing::warn!(%error, "co task show: the counts of its split"));
                 let split = split.map_or(UNREAD.to_owned(), |split| split.to_string());
@@ -127,9 +180,13 @@ impl Pages<'_> {
                         "- First: {}\n- Side by side: {}\n- Tests: {}\n",
                         why.first, why.beside, why.tests
                     ),
-                    None => "- Nobody said yet why no other split is faster.\n".to_owned(),
+                    None => {
+                        "- Nobody said yet why no other split is faster.\n".to_owned()
+                    }
                 };
-                format!("The split of its rows, as the plan stands:\n{split}What its planner said of it:\n{answer}")
+                format!(
+                    "The split of its rows, as the plan stands:\n{split}What its planner said of it:\n{answer}"
+                )
             }
             None => String::new(),
         };
@@ -293,7 +350,9 @@ impl<G: Send + Sync> Serves for TellsPages<G> {
     /// The route names no caller, so a task whose texts stay with its members has no page here.
     fn serve(&self, task: TaskId) -> Result<String, Refusal> {
         if self.0.build.closed_tasks()?.named(task.as_str()).is_some() {
-            return Err(Refusal::new(format!("co task show: {task} stays with its members")));
+            return Err(Refusal::new(format!(
+                "co task show: {task} stays with its members"
+            )));
         }
         self.0.pages(&self.0.settings.now()).page(&task)
     }

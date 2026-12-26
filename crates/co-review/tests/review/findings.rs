@@ -1,12 +1,26 @@
 //! A review's typed findings: what one may name and hold, what each decision needs, and how the thread prints them.
 
-use co_fixtures::tasks::{AT, commit_id};
-use std::fs;
-use std::path::PathBuf;
+use co_fixtures::tasks::{
+    AT,
+    commit_id,
+};
+use std::{
+    fs,
+    path::PathBuf,
+};
 
-use co_core::{Decision, Fix, Scope, Tags, Trigger};
+use co_core::{
+    Decision,
+    Fix,
+    Scope,
+    Tags,
+    Trigger,
+};
 use co_fixtures::Suite;
-use co_review::findings::{Findings, FindingsError};
+use co_review::findings::{
+    Findings,
+    FindingsError,
+};
 use serde::Serialize;
 
 use crate::fixture::Outcome;
@@ -113,7 +127,12 @@ impl<'a> Doc<'a> {
     }
 
     /// The document that judges the findings of `by` too, from the `changes` of this moment.
-    pub(crate) fn lifting_of(mut self, given: &'a str, by: &'a str, prior: &[Judged]) -> Doc<'a> {
+    pub(crate) fn lifting_of(
+        mut self,
+        given: &'a str,
+        by: &'a str,
+        prior: &[Judged],
+    ) -> Doc<'a> {
         let prior = prior.to_vec();
         self.lifts.push(Lifted { by, given, prior });
         self
@@ -135,7 +154,9 @@ struct Desk {
 
 impl Desk {
     fn new() -> Outcome<Desk> {
-        Ok(Desk { suite: Suite::open()? })
+        Ok(Desk {
+            suite: Suite::open()?,
+        })
     }
 
     /// `text` as a findings file.
@@ -159,8 +180,16 @@ impl Desk {
     }
 
     /// The refusal recording `doc` on a diff of `files` gives, after the reviewer's own findings `before`.
-    fn refusal(&self, doc: &Doc, files: &[String], before: &[Tags]) -> Outcome<Option<String>> {
-        Ok(self.load(doc)?.refusal(files, before).map(|why| why.to_string()))
+    fn refusal(
+        &self,
+        doc: &Doc,
+        files: &[String],
+        before: &[Tags],
+    ) -> Outcome<Option<String>> {
+        Ok(self
+            .load(doc)?
+            .refusal(files, before)
+            .map(|why| why.to_string()))
     }
 }
 
@@ -189,7 +218,9 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
         text: "\t drops the row.\r\n",
         ..KEPT
     };
-    let text = Desk::new()?.load(&Doc::of("changes", &[padded]))?.text(None, &[]);
+    let text = Desk::new()?
+        .load(&Doc::of("changes", &[padded]))?
+        .text(None, &[]);
     assert!(text.starts_with("1. drops the row.\n   Where:"), "{text:?}");
     Ok(())
 }
@@ -221,7 +252,11 @@ fn a_decision_d_022_does_not_follow_from_is_refused() -> Outcome {
             vec![KEPT],
             "approve with 1 finding(s) that count (realistic, or a small fix)",
         ),
-        ("changes", vec![DROPPED], "changes with no finding that counts"),
+        (
+            "changes",
+            vec![DROPPED],
+            "changes with no finding that counts",
+        ),
         ("changes", vec![], "changes with no finding that counts"),
     ] {
         let refusal = desk
@@ -229,7 +264,10 @@ fn a_decision_d_022_does_not_follow_from_is_refused() -> Outcome {
             .unwrap_or_default();
         assert!(refusal.starts_with(why), "{decision}: {refusal}");
     }
-    assert_eq!(desk.refusal(&Doc::of("approve", &[DROPPED]), &files(), &[])?, None);
+    assert_eq!(
+        desk.refusal(&Doc::of("approve", &[DROPPED]), &files(), &[])?,
+        None
+    );
     Ok(())
 }
 
@@ -243,7 +281,8 @@ fn a_where_outside_the_diff_is_refused_and_a_cited_caller_in_it_is_taken() -> Ou
         ..KEPT
     };
     assert_eq!(
-        desk.refusal(&Doc::of("changes", &[outside]), &files(), &[])?.as_deref(),
+        desk.refusal(&Doc::of("changes", &[outside]), &files(), &[])?
+            .as_deref(),
         Some(
             "finding 1: where \"build/co/cli.py:40\" names no file of the diff: name the file:line, or the file of \
              the diff whose caller reaches the code"
@@ -253,7 +292,10 @@ fn a_where_outside_the_diff_is_refused_and_a_cited_caller_in_it_is_taken() -> Ou
         place: "build/co/cli.py:40, reached from `build/co/task.py:12`",
         ..KEPT
     };
-    assert_eq!(desk.refusal(&Doc::of("changes", &[caller]), &files(), &[])?, None);
+    assert_eq!(
+        desk.refusal(&Doc::of("changes", &[caller]), &files(), &[])?,
+        None
+    );
     Ok(())
 }
 
@@ -287,7 +329,10 @@ fn a_where_names_a_path_with_parentheses_spaces_or_commas() -> Outcome {
         let refusal = desk
             .refusal(&Doc::of("changes", &[found]), &files, &[])?
             .unwrap_or_default();
-        assert!(refusal.contains("names no file of the diff"), "{place}: {refusal}");
+        assert!(
+            refusal.contains("names no file of the diff"),
+            "{place}: {refusal}"
+        );
     }
     Ok(())
 }
@@ -300,7 +345,9 @@ fn an_empty_components_list_is_refused() -> Outcome {
         components: vec![],
         ..Doc::of("approve", &[])
     };
-    let refusal = Desk::new()?.refusal(&doc, &files(), &[])?.unwrap_or_default();
+    let refusal = Desk::new()?
+        .refusal(&doc, &files(), &[])?
+        .unwrap_or_default();
     assert!(refusal.starts_with("components is empty"), "{refusal}");
     Ok(())
 }
@@ -364,7 +411,9 @@ fn a_list_or_object_where_a_word_belongs_is_refused_naming_its_field() -> Outcom
     let held = r#"[{"name": "n", "held": true, "why": "w"}]"#;
     for (text, why) in [
         (
-            format!(r#"{{"decision": ["approve"], "read": "whole", "findings": [], "components": {held}}}"#),
+            format!(
+                r#"{{"decision": ["approve"], "read": "whole", "findings": [], "components": {held}}}"#
+            ),
             "the findings.decision: invalid type: sequence, expected a string",
         ),
         (
@@ -395,7 +444,10 @@ fn a_file_that_is_no_json_is_refused_naming_it() -> Outcome {
     }
     let missing = desk.suite.root().join("missing.json");
     let refused = Findings::load(&missing);
-    assert!(matches!(refused, Err(FindingsError::Unreadable { .. })), "{refused:?}");
+    assert!(
+        matches!(refused, Err(FindingsError::Unreadable { .. })),
+        "{refused:?}"
+    );
     Ok(())
 }
 
@@ -403,31 +455,52 @@ fn a_file_that_is_no_json_is_refused_naming_it() -> Outcome {
 /// `rule`, `name` and `why` on their own lines, so a line break there reads as another finding or tag. Every
 /// character after which Unicode begins a line is one. Break: check only `\n` and `\r`, and the others are taken.
 #[test]
-fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one() -> Outcome {
+fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one()
+-> Outcome {
     let desk = Desk::new()?;
-    for brk in ["\n", "\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
+    for brk in [
+        "\n", "\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}",
+    ] {
         let forged = format!("ok{brk}1. see above");
         let place = format!("build/co/task.py:3{forged}");
         let cases = [
             (
                 "findings[0].where",
-                Doc::of("changes", &[Found { place: &place, ..KEPT }]),
+                Doc::of(
+                    "changes",
+                    &[Found {
+                        place: &place,
+                        ..KEPT
+                    }],
+                ),
             ),
             (
                 "findings[0].rule",
-                Doc::of("changes", &[Found { rule: &forged, ..KEPT }]),
+                Doc::of(
+                    "changes",
+                    &[Found {
+                        rule: &forged,
+                        ..KEPT
+                    }],
+                ),
             ),
             (
                 "components[0].name",
                 Doc {
-                    components: vec![Part { name: &forged, ..HELD }],
+                    components: vec![Part {
+                        name: &forged,
+                        ..HELD
+                    }],
                     ..Doc::of("changes", &[KEPT])
                 },
             ),
             (
                 "components[0].why",
                 Doc {
-                    components: vec![Part { why: &forged, ..HELD }],
+                    components: vec![Part {
+                        why: &forged,
+                        ..HELD
+                    }],
                     ..Doc::of("changes", &[KEPT])
                 },
             ),
@@ -443,7 +516,10 @@ fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one
         ..KEPT
     };
     let text = desk.load(&Doc::of("changes", &[twice]))?.text(None, &[]);
-    assert!(text.starts_with("1. drops the row.\n   Twice.\n   Where:"), "{text}");
+    assert!(
+        text.starts_with("1. drops the row.\n   Twice.\n   Where:"),
+        "{text}"
+    );
     Ok(())
 }
 
@@ -480,7 +556,10 @@ fn a_finding_s_text_that_forges_a_tag_is_refused() -> Outcome {
         ..KEPT
     };
     let quoted = desk.load(&Doc::of("changes", &[quoted]));
-    assert!(quoted.is_err(), "a tag line inside a fence is refused too: {quoted:?}");
+    assert!(
+        quoted.is_err(),
+        "a tag line inside a fence is refused too: {quoted:?}"
+    );
     let split = Found {
         text: "drops the row.\u{2028}2. not a finding",
         ..KEPT
@@ -518,7 +597,8 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
         assert!(
             refusal
                 .as_deref()
-                .is_some_and(|why| why.starts_with("the thread text opens a fence it never closes: ")),
+                .is_some_and(|why| why
+                    .starts_with("the thread text opens a fence it never closes: ")),
             "{refusal:?}"
         );
     }
@@ -526,7 +606,10 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
         text: "drops the row:\n```\ncode\n```",
         ..KEPT
     };
-    assert_eq!(desk.refusal(&Doc::of("changes", &[closed]), &files(), &[])?, None);
+    assert_eq!(
+        desk.refusal(&Doc::of("changes", &[closed]), &files(), &[])?,
+        None
+    );
     Ok(())
 }
 
@@ -534,7 +617,8 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
 /// Breaks: return none from `Findings::unjudged`, and each refused document is taken; skip the `again`
 /// checks, and an approve over an open finding is.
 #[test]
-fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_an_open_one_on() -> Outcome {
+fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_an_open_one_on()
+-> Outcome {
     let desk = Desk::new()?;
     let files = ["build/co/task.py", "build/co/cli.py"].map(str::to_owned);
     let second = Found {
@@ -561,13 +645,27 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         decided: Some("M-0007"),
         ..open(None)
     };
-    let fixed_2 = Judged { finding: 2, ..FIXED };
+    let fixed_2 = Judged {
+        finding: 2,
+        ..FIXED
+    };
     for (found, prior, why) in [
         (vec![], vec![], "prior does not judge finding(s) 1, 2"),
-        (vec![], vec![FIXED, FIXED], "prior judges finding(s) 1 more than once"),
         (
             vec![],
-            vec![FIXED, fixed_2, Judged { finding: 3, ..FIXED }],
+            vec![FIXED, FIXED],
+            "prior judges finding(s) 1 more than once",
+        ),
+        (
+            vec![],
+            vec![
+                FIXED,
+                fixed_2,
+                Judged {
+                    finding: 3,
+                    ..FIXED
+                },
+            ],
             "prior names finding(s) 3",
         ),
         (
@@ -589,7 +687,13 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         (vec![moved], vec![FIXED, open(Some(2))], "again: 1 to 1"),
         (
             vec![],
-            vec![FIXED, Judged { fixed: true, ..decided }],
+            vec![
+                FIXED,
+                Judged {
+                    fixed: true,
+                    ..decided
+                },
+            ],
             "prior finding 2 is decided: it is not fixed, and names no finding again",
         ),
         (
@@ -620,17 +724,23 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             "prior carries more than one finding on as finding(s) 1",
         ),
     ] {
-        let decision = if found.is_empty() { "approve" } else { "changes" };
-        let refusal = desk.refusal(&Doc::of(decision, &found).after(&prior), &files, &before)?;
+        let decision = if found.is_empty() {
+            "approve"
+        } else {
+            "changes"
+        };
+        let refusal =
+            desk.refusal(&Doc::of(decision, &found).after(&prior), &files, &before)?;
         let refusal = refusal.unwrap_or_default();
         assert!(refusal.contains(why), "{why}: {refusal}");
     }
-    let carried = desk.load(&Doc::of("changes", &[moved]).after(&[FIXED, open(Some(1))]))?;
+    let carried =
+        desk.load(&Doc::of("changes", &[moved]).after(&[FIXED, open(Some(1))]))?;
     assert_eq!(carried.refusal(&files, &before), None);
     assert!(
-        carried
-            .text(None, &[])
-            .ends_with("Prior findings:\n- 1: fixed\n- 2: not fixed, finding 1 carries it on"),
+        carried.text(None, &[]).ends_with(
+            "Prior findings:\n- 1: fixed\n- 2: not fixed, finding 1 carries it on"
+        ),
         "{}",
         carried.text(None, &[])
     );
@@ -647,7 +757,8 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
 /// old finding's first word, and `docs/a c.md` carries on a finding in `docs/a b.md`; let an empty path name the place
 /// between two separators of a `where`, and `:12` is carried on by any finding listing two places.
 #[test]
-fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -> Outcome {
+fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -> Outcome
+{
     let desk = Desk::new()?;
     let files = ["docs/a b.md", "docs/a c.md"].map(str::to_owned);
     let old = Found {
@@ -665,7 +776,8 @@ fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -
         place: "docs/a c.md:9",
         ..KEPT
     };
-    let refusal = desk.refusal(&Doc::of("changes", &[other]).after(&open), &files, &before)?;
+    let refusal =
+        desk.refusal(&Doc::of("changes", &[other]).after(&open), &files, &before)?;
     assert_eq!(
         refusal.as_deref(),
         Some(
@@ -680,16 +792,22 @@ fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -
         desk.refusal(&Doc::of("changes", &[same]).after(&open), &files, &before)?,
         None
     );
-    let nowhere = Found { place: ":12", ..KEPT };
+    let nowhere = Found {
+        place: ":12",
+        ..KEPT
+    };
     let before = desk.load(&Doc::of("changes", &[nowhere]))?.tags();
     let listed = Found {
         place: "docs/a c.md:9, docs/a c.md:12",
         ..KEPT
     };
-    let refusal = desk.refusal(&Doc::of("changes", &[listed]).after(&open), &files, &before)?;
+    let refusal =
+        desk.refusal(&Doc::of("changes", &[listed]).after(&open), &files, &before)?;
     assert_eq!(
         refusal.as_deref(),
-        Some("prior finding 1 was in , and finding 1 names no place there: name the finding that carries it on")
+        Some(
+            "prior finding 1 was in , and finding 1 names no place there: name the finding that carries it on"
+        )
     );
     Ok(())
 }
@@ -698,10 +816,13 @@ fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -
 /// judgement of nothing is taken.
 #[test]
 fn a_prior_without_an_own_changes_is_refused() -> Outcome {
-    let refusal = Desk::new()?.refusal(&Doc::of("approve", &[]).after(&[FIXED]), &files(), &[])?;
+    let refusal =
+        Desk::new()?.refusal(&Doc::of("approve", &[]).after(&[FIXED]), &files(), &[])?;
     assert_eq!(
         refusal.as_deref(),
-        Some("prior names finding(s) 1, and your own last verdict on the PR holds 0 typed finding(s)")
+        Some(
+            "prior names finding(s) 1, and your own last verdict on the PR holds 0 typed finding(s)"
+        )
     );
     Ok(())
 }

@@ -1,12 +1,17 @@
 //! The calling thread: its scheduling, lowered below the process's other threads, so its reads yield the CPU to theirs,
 //! and the processor time it has used.
 
-use std::io;
-use std::time::Duration;
+use std::{
+    io,
+    time::Duration,
+};
 
 #[cfg(target_os = "macos")]
 use libc::qos_class_t;
-use rustix::time::{ClockId, clock_gettime};
+use rustix::time::{
+    ClockId,
+    clock_gettime,
+};
 
 /// The niceness Linux gives a background thread: the lowest priority.
 #[cfg(target_os = "linux")]
@@ -27,7 +32,9 @@ impl ThisThread {
     #[cfg(target_os = "macos")]
     pub fn background() -> io::Result<()> {
         // SAFETY: the call takes a class and a plain integer and touches no memory of ours; it names the calling thread.
-        let set = unsafe { libc::pthread_set_qos_class_self_np(qos_class_t::QOS_CLASS_UTILITY, 0) };
+        let set = unsafe {
+            libc::pthread_set_qos_class_self_np(qos_class_t::QOS_CLASS_UTILITY, 0)
+        };
         if set == 0 {
             Ok(())
         } else {
@@ -40,7 +47,8 @@ impl ThisThread {
     pub fn background() -> io::Result<()> {
         // SAFETY: gettid takes no arguments and cannot fail.
         let tid = unsafe { libc::gettid() };
-        let who = libc::id_t::try_from(tid).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let who = libc::id_t::try_from(tid)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
         // SAFETY: setpriority takes plain integers and touches no memory of ours; on Linux a thread id names that
         // thread alone.
         let set = unsafe { libc::setpriority(libc::PRIO_PROCESS, who, NICEST) };

@@ -1,13 +1,23 @@
 //! The index out of the compiler's lists. A program of two crates is compiled once with this toolchain, and each test
 //! changes a copy of it.
 
-use std::error::Error;
-use std::fs;
-use std::path::Path;
-use std::process::{Command, Output};
-use std::sync::LazyLock;
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+    process::{
+        Command,
+        Output,
+    },
+    sync::LazyLock,
+};
 
-use co_callers::{Asked, Changed, Index, Reaches};
+use co_callers::{
+    Asked,
+    Changed,
+    Index,
+    Reaches,
+};
 use co_core::System;
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
@@ -421,7 +431,10 @@ const FILES: [(&str, &str); 12] = [
     ("lend/src/inner.rs", INNER),
     ("shop/src/lib.rs", SHOP),
     ("shop/src/other/named.rs", "pub mod below;\n"),
-    ("shop/src/other/below.rs", "pub fn deep() -> u8 {\n    250\n}\n"),
+    (
+        "shop/src/other/below.rs",
+        "pub fn deep() -> u8 {\n    250\n}\n",
+    ),
     ("shop/src/main.rs", MAIN),
     ("shop/tests/plain.rs", TEST),
 ];
@@ -456,7 +469,11 @@ impl Program {
             .args(["generate-lockfile", "--offline"])
             .current_dir(self.clone.path().join(folder))
             .output()?;
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
         Ok(())
     }
 
@@ -567,7 +584,8 @@ fn since(others: &[Edit<'_>], own: &[Edit<'_>]) -> Outcome<Reaches> {
 /// The ways of the one name that the change changes.
 fn way(file: &str, old: &str, new: &str) -> Outcome<(String, Vec<String>)> {
     let changed = reaches(file, old, new)?.changed;
-    let [one] = <[Changed; 1]>::try_from(changed).map_err(|changed| format!("not one name: {changed:?}"))?;
+    let [one] = <[Changed; 1]>::try_from(changed)
+        .map_err(|changed| format!("not one name: {changed:?}"))?;
     Ok((one.name, one.ways.iter().map(told).collect()))
 }
 
@@ -585,7 +603,10 @@ fn a_handler_named_in_another_crates_macro_is_reached() -> Outcome {
 #[test]
 fn a_function_whose_head_stands_on_several_lines_calls() -> Outcome {
     let found = way("lend/src/inner.rs", "self.0 + 20", "self.0 + 21")?;
-    assert_eq!(found, is("inner::Cup::sip", "Command shop: over_lines < main"));
+    assert_eq!(
+        found,
+        is("inner::Cup::sip", "Command shop: over_lines < main")
+    );
     Ok(())
 }
 
@@ -622,7 +643,10 @@ fn a_type_that_a_function_holds_unnamed_reaches_it() -> Outcome {
 #[test]
 fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {
     let found = way("shop/src/lib.rs", "            50\n", "            52\n")?;
-    assert_eq!(found, is("left::Kept::read", "Command shop: leftmost < main"));
+    assert_eq!(
+        found,
+        is("left::Kept::read", "Command shop: leftmost < main")
+    );
     let found = way("shop/src/lib.rs", "            51\n", "            53\n")?;
     assert_eq!(found, ("right::Kept::read".to_owned(), Vec::new()));
     Ok(())
@@ -631,7 +655,12 @@ fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {
 /// Break: look for a static's name as code alone has it, not as another static does.
 #[test]
 fn a_static_behind_a_pointer_reaches_who_reads_it() -> Outcome {
-    let changed = reaches("shop/src/lib.rs", "LazyLock::new(|| 130)", "LazyLock::new(|| 131)")?.changed;
+    let changed = reaches(
+        "shop/src/lib.rs",
+        "LazyLock::new(|| 130)",
+        "LazyLock::new(|| 131)",
+    )?
+    .changed;
     let callers = changed.iter().flat_map(|one| &one.callers);
     let callers: Vec<&str> = callers.map(|caller| caller.step.name.as_str()).collect();
     assert_eq!(callers, ["waits_for_it", "BOTH"]);
@@ -641,7 +670,10 @@ fn a_static_behind_a_pointer_reaches_who_reads_it() -> Outcome {
 #[test]
 fn a_method_defined_apart_from_its_type_is_reached() -> Outcome {
     let found = way("shop/src/lib.rs", "            140\n", "            141\n")?;
-    assert_eq!(found, is("apart::Sha::far", "Command shop: goes_far < main"));
+    assert_eq!(
+        found,
+        is("apart::Sha::far", "Command shop: goes_far < main")
+    );
     Ok(())
 }
 
@@ -674,14 +706,18 @@ fn a_method_of_a_type_that_takes_any_type_is_reached() -> Outcome {
     let found = way("shop/src/lib.rs", "drop(230)", "drop(231)")?;
     assert_eq!(found, is("Holds::new", "Command shop: holds < main"));
     let found = way("shop/src/lib.rs", "FULL: u8 = 220", "FULL: u8 = 221")?;
-    assert_eq!(found, is("Holds::FULL", "Command shop: Holds::is_full < holds < main"));
+    assert_eq!(
+        found,
+        is("Holds::FULL", "Command shop: Holds::is_full < holds < main")
+    );
     Ok(())
 }
 
 /// Break: name it by the parser of a test, or pass over an enum that a macro defines.
 #[test]
 fn a_command_has_all_its_words() -> Outcome {
-    let changed = reaches("shop/src/lib.rs", "            200\n", "            201\n")?.changed;
+    let changed =
+        reaches("shop/src/lib.rs", "            200\n", "            201\n")?.changed;
     let entries = changed
         .iter()
         .flat_map(|one| &one.ways)
@@ -695,7 +731,10 @@ fn a_command_has_all_its_words() -> Outcome {
 fn what_a_thread_begins_with_is_an_entry_point() -> Outcome {
     let (name, ways) = way("shop/src/lib.rs", "drop(240)", "drop(241)")?;
     assert_eq!(name, "minds");
-    assert_eq!(ways, ["Task minds, untested: ", "Command shop: starts < main"]);
+    assert_eq!(
+        ways,
+        ["Task minds, untested: ", "Command shop: starts < main"]
+    );
     Ok(())
 }
 
@@ -704,7 +743,11 @@ fn what_a_thread_begins_with_is_an_entry_point() -> Outcome {
 fn what_a_server_is_given_is_a_route_there_too() -> Outcome {
     for (old, new, route) in [
         ("drop(250)", "drop(252)", "Route GET /cups, untested: "),
-        ("drop(251)", "drop(252)", "Route POST /cups/{id}, untested: "),
+        (
+            "drop(251)",
+            "drop(252)",
+            "Route POST /cups/{id}, untested: ",
+        ),
     ] {
         let (_, ways) = way("shop/src/lib.rs", old, new)?;
         assert_eq!(ways.first().map(String::as_str), Some(route));
@@ -741,7 +784,10 @@ fn a_conversion_reaches_who_asks_for_it() -> Outcome {
 #[test]
 fn a_call_on_a_generic_type_may_mean_each_one() -> Outcome {
     let found = way("lend/src/lib.rs", "        10\n", "        11\n")?;
-    assert_eq!(found, is("u8::whole", "Command shop: Whole::whole? < sums < main"));
+    assert_eq!(
+        found,
+        is("u8::whole", "Command shop: Whole::whole? < sums < main")
+    );
     Ok(())
 }
 
@@ -799,7 +845,10 @@ fn a_second_call_stays_where_the_first_goes() -> Outcome {
         "    let first = lowest(1);\n    drop(first);\n",
         "    drop(6);\n",
     );
-    let found = since(&[other], &[("shop/src/lib.rs", "one.min(130)", "one.min(131)")])?;
+    let found = since(
+        &[other],
+        &[("shop/src/lib.rs", "one.min(130)", "one.min(131)")],
+    )?;
     assert_eq!(callers(&found), ["twice"]);
     assert_eq!(found.gaps, Vec::<String>::new());
     Ok(())
@@ -850,7 +899,10 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
     let fresh = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
     for (file, _) in FILES {
         let path = program.clone.path().join(file);
-        fs::File::options().write(true).open(path)?.set_modified(fresh)?;
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(fresh)?;
     }
     let lists = program.kept.path().join("lists");
     let times = || -> Outcome<Vec<(String, std::time::SystemTime)>> {
@@ -866,9 +918,15 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
         Ok(times)
     };
     // A cache gives the folder back as a copy: the files' times are the same, and to git each looks changed.
-    let (kept, away) = (program.kept.path(), program.clone.path().with_extension("away"));
+    let (kept, away) = (
+        program.kept.path(),
+        program.clone.path().with_extension("away"),
+    );
     fs::rename(kept, &away)?;
-    let copied = Command::new("cp").arg("-Rp").args([&*away, kept]).status()?;
+    let copied = Command::new("cp")
+        .arg("-Rp")
+        .args([&*away, kept])
+        .status()?;
     assert!(copied.success());
     fs::remove_dir_all(&away)?;
     let before = times()?;
@@ -876,11 +934,17 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
     program.indexed()?;
     let after = times()?;
     assert_eq!(before.len(), after.len());
-    let anew = before.iter().zip(&after).filter(|(before, after)| before != after);
+    let anew = before
+        .iter()
+        .zip(&after)
+        .filter(|(before, after)| before != after);
     let anew: Vec<&str> = anew
         .map(|((name, _), _)| name.split('-').next().unwrap_or(name))
         .collect();
-    assert!(anew.contains(&"shop") && !anew.contains(&"lend"), "{anew:?}");
+    assert!(
+        anew.contains(&"shop") && !anew.contains(&"lend"),
+        "{anew:?}"
+    );
     Ok(())
 }
 
@@ -889,15 +953,24 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
 fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
     let program = Program::new()?;
     let commit = program.clone.path().commit_all("the program");
-    program.write("shop/src/main.rs", "fn main() {\n    shop::plain();\n    broken(\n")?;
+    program.write(
+        "shop/src/main.rs",
+        "fn main() {\n    shop::plain();\n    broken(\n",
+    )?;
     let times = || -> Outcome<Vec<std::time::SystemTime>> {
         let path = |(file, _): &(&str, &str)| program.clone.path().join(file);
-        let times = FILES.iter().map(|file| fs::metadata(path(file))?.modified());
+        let times = FILES
+            .iter()
+            .map(|file| fs::metadata(path(file))?.modified());
         Ok(times.collect::<Result<_, _>>()?)
     };
     let before = times()?;
     let made = program.compile(&commit)?;
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     let own = Index::read(&INDEX)?.commit().to_string();
     let without_edit = String::from_utf8(INDEX.clone())?.replace(&own, &commit);
     assert_eq!(fs::read_to_string(program.index())?, without_edit);
@@ -910,7 +983,10 @@ fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
 #[test]
 fn programs_without_a_library_have_their_tests_read() -> Outcome {
     let program = Program::new()?;
-    program.write("Cargo.toml", "[workspace]\nmembers = [\"solo\"]\nresolver = \"3\"\n")?;
+    program.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"solo\"]\nresolver = \"3\"\n",
+    )?;
     program.write(
         "solo/Cargo.toml",
         "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -970,11 +1046,19 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
         "[workspace]\nmembers = [\"shop\"]\nexclude = [\"lend\", \"alone\"]\nresolver = \"3\"\n",
     )?;
     program.write("alone/src/lib.rs", "pub fn alone() {\n    drop(1);\n}\n")?;
-    let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
-    let lend = format!("{}[dependencies]\nspoon = {{ path = \"spoon\" }}\n", package("lend"));
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    let lend = format!(
+        "{}[dependencies]\nspoon = {{ path = \"spoon\" }}\n",
+        package("lend")
+    );
     program.write("lend/Cargo.toml", &lend)?;
     program.write("lend/spoon/Cargo.toml", &package("spoon"))?;
-    program.write("lend/spoon/src/lib.rs", "pub fn stir() {\n    drop(1);\n}\n")?;
+    program.write(
+        "lend/spoon/src/lib.rs",
+        "pub fn stir() {\n    drop(1);\n}\n",
+    )?;
     program.lock()?;
     let index = program.indexed()?;
     let after = |base: &str, file: &str, text: &str| -> Outcome<Vec<String>> {
@@ -1000,7 +1084,10 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     assert_eq!(gaps("lend/src/inner.rs", &inner)?, outside);
     assert_eq!(gaps("lend/src/new.rs", "pub fn new() {}\n")?, outside);
     assert_eq!(
-        gaps("lend/spoon/src/lib.rs", "pub fn stir() {\n    drop(2);\n}\n")?,
+        gaps(
+            "lend/spoon/src/lib.rs",
+            "pub fn stir() {\n    drop(2);\n}\n"
+        )?,
         ["The code of `spoon` was not read: it is no member of the workspace."]
     );
     let shorter: String = INNER
@@ -1012,16 +1099,25 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     assert_eq!(gaps("lend/src/inner.rs", &comment)?, Vec::<String>::new());
     assert_eq!(
         gaps("alone/src/lib.rs", "pub fn alone() {\n    drop(2);\n}\n")?,
-        ["The code of `alone/src/lib.rs` was not read: it is in no crate that was compiled."]
+        [
+            "The code of `alone/src/lib.rs` was not read: it is in no crate that was compiled."
+        ]
     );
     let shop = SHOP.replace("drop(90)", "drop(91)");
     assert_eq!(gaps("shop/src/lib.rs", &shop)?, Vec::<String>::new());
-    assert_eq!(gaps("shop/src/new.rs", "pub fn new() {}\n")?, Vec::<String>::new());
+    assert_eq!(
+        gaps("shop/src/new.rs", "pub fn new() {}\n")?,
+        Vec::<String>::new()
+    );
     // Another change added the file since the index was made, and this one changes a line of it.
     program.write("shop/src/later.rs", "pub fn later() {\n    drop(1);\n}\n")?;
     let base = program.clone.path().commit_all("another change");
     assert_eq!(
-        after(&base, "shop/src/later.rs", "pub fn later() {\n    drop(2);\n}\n")?,
+        after(
+            &base,
+            "shop/src/later.rs",
+            "pub fn later() {\n    drop(2);\n}\n"
+        )?,
         Vec::<String>::new()
     );
     Ok(())
@@ -1031,8 +1127,11 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
 #[test]
 fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     let program = Program::new()?;
-    let alone =
-        |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n");
+    let alone = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n"
+        )
+    };
     for (folder, code) in [
         (
             "onchain/tool",
@@ -1095,10 +1194,19 @@ fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {
         .env("GIT_DIR", clone.join(".git"))
         .env("GIT_INDEX_FILE", &index)
         .output()?;
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     assert_eq!(clone.head(), second);
     assert_eq!(fs::read(&index)?, staged);
-    assert_eq!(Index::read(&fs::read(program.index())?)?.commit().to_string(), first);
+    assert_eq!(
+        Index::read(&fs::read(program.index())?)?
+            .commit()
+            .to_string(),
+        first
+    );
     Ok(())
 }
 
@@ -1113,9 +1221,16 @@ fn a_crate_without_its_list_is_built_anew() -> Outcome {
     let commit = program.clone.path().head();
     let refused = program.compile(&commit)?;
     let said = String::from_utf8_lossy(&refused.stderr);
-    assert!(said.contains("its build is taken away, so run it again"), "{said}");
+    assert!(
+        said.contains("its build is taken away, so run it again"),
+        "{said}"
+    );
     let again = program.compile(&commit)?;
-    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
     Ok(())
 }
 
@@ -1152,8 +1267,15 @@ fn a_file_that_the_change_takes_away_is_no_gap() -> Outcome {
 /// Break: move a line by the own change alone.
 #[test]
 fn a_line_of_another_file_goes_where_another_change_moved_it() -> Outcome {
-    let more = ("shop/src/lib.rs", "pub const SIZE", "// One.\n// Two.\npub const SIZE");
-    assert_eq!(lines(&[more])?.0, [("over_lines".to_owned(), sip_line() + 2)]);
+    let more = (
+        "shop/src/lib.rs",
+        "pub const SIZE",
+        "// One.\n// Two.\npub const SIZE",
+    );
+    assert_eq!(
+        lines(&[more])?.0,
+        [("over_lines".to_owned(), sip_line() + 2)]
+    );
     Ok(())
 }
 
@@ -1165,7 +1287,10 @@ fn a_call_that_goes_elsewhere_among_new_lines_is_found_there() -> Outcome {
         "    cup.sip() + more\n",
         "    let more = more;\n    let sipped = cup.sip();\n    sipped + more\n",
     );
-    assert_eq!(lines(&[longer])?.0, [("over_lines".to_owned(), sip_line() + 1)]);
+    assert_eq!(
+        lines(&[longer])?.0,
+        [("over_lines".to_owned(), sip_line() + 1)]
+    );
     Ok(())
 }
 

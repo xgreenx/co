@@ -2,24 +2,63 @@
 //! the features;
 //! and the intake, which takes the owner's words and only its manager writes.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    str::FromStr,
+    sync::Arc,
+};
 
-use co_core::{CompanyRoles, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work};
-use co_store::called::called;
-use co_store::roster::{Member, Roster, Session};
-use co_store::spec::COLUMNS;
-use co_store::steps::{RowList, RowStep};
-use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks};
-use co_store::{Plan, Row, RowChange};
-use similar::{ChangeTag, TextDiff};
+use co_core::{
+    CompanyRoles,
+    MANAGER,
+    PassedOver,
+    Refusal,
+    Repo,
+    RoleNames,
+    StaffLimits,
+    TEAM_LEAD,
+    TaskId,
+    Work,
+};
+use co_store::{
+    Plan,
+    Row,
+    RowChange,
+    called::called,
+    roster::{
+        Member,
+        Roster,
+        Session,
+    },
+    spec::COLUMNS,
+    steps::{
+        RowList,
+        RowStep,
+    },
+    store::ReadStore,
+    task::{
+        Task,
+        TaskFile,
+        Tasks,
+    },
+};
+use similar::{
+    ChangeTag,
+    TextDiff,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::split::SplitAnswer;
-use crate::take::{Taker, Takes};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    split::SplitAnswer,
+    take::{
+        Taker,
+        Takes,
+    },
+};
 
 /// The rows a `plan.md` write added or changed that name one member of its task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,14 +110,22 @@ impl fmt::Display for Ended {
 impl Changed {
     /// The rows as written.
     pub fn whole(&self) -> Vec<String> {
-        self.rows.iter().map(|change| change.row.line.clone()).collect()
+        self.rows
+            .iter()
+            .map(|change| change.row.line.clone())
+            .collect()
     }
 }
 
 impl Freed {
     /// The free `row` of `task` with the members of `roster` that `co take` gives it; none for a row that is not
     /// free.
-    pub fn of(row: Row, task: &Task, roster: &Roster, limits: &StaffLimits) -> Option<Freed> {
+    pub fn of(
+        row: Row,
+        task: &Task,
+        roster: &Roster,
+        limits: &StaffLimits,
+    ) -> Option<Freed> {
         let free_for = row.free_for()?.to_owned();
         let takers = match task.row_refusal(&row, CompanyRoles::position_of(&free_for)) {
             Some(refusal) => Err(refusal),
@@ -93,7 +140,9 @@ impl Freed {
         let passed_over = roster
             .members()
             .iter()
-            .filter(|member| member.role == free_for && limits.off(&member.name).is_none())
+            .filter(|member| {
+                member.role == free_for && limits.off(&member.name).is_none()
+            })
             .filter_map(|member| limits.over(&member.name, Work::Row(&works)))
             .collect();
         Some(Freed {
@@ -168,7 +217,10 @@ impl HandFile {
     pub fn writers(self) -> &'static [&'static str] {
         match self {
             HandFile::Intake => &[MANAGER],
-            HandFile::Plan | HandFile::Discovery | HandFile::ThreatModel | HandFile::Spec => &[MANAGER, TEAM_LEAD],
+            HandFile::Plan
+            | HandFile::Discovery
+            | HandFile::ThreatModel
+            | HandFile::Spec => &[MANAGER, TEAM_LEAD],
         }
     }
 }
@@ -221,7 +273,8 @@ impl Rewrite<'_> {
             return Some(Refusal::new("the text is empty."));
         }
         if self.file != HandFile::Plan {
-            return (!self.steps.is_empty()).then(|| Refusal::new("steps go with plan.md, whose rows they are of."));
+            return (!self.steps.is_empty())
+                .then(|| Refusal::new("steps go with plan.md, whose rows they are of."));
         }
         let plan = Plan::from(self.text);
         let split = plan.misshapen();
@@ -243,25 +296,52 @@ impl Rewrite<'_> {
     }
 
     /// The open rows that name one of `names`, which the same row did not name in `held`, each with that name.
-    pub(crate) fn handed<'n>(&self, held: &str, names: &BTreeSet<&'n String>) -> Vec<(Row, &'n String)> {
+    pub(crate) fn handed<'n>(
+        &self,
+        held: &str,
+        names: &BTreeSet<&'n String>,
+    ) -> Vec<(Row, &'n String)> {
         let before = Plan::from(held).open_rows();
         let anew = |row: Row| {
-            let had = |name: &str| before.iter().any(|old| old.id() == row.id() && old.owned_by(name));
+            let had = |name: &str| {
+                before
+                    .iter()
+                    .any(|old| old.id() == row.id() && old.owned_by(name))
+            };
             let anew = names.iter().filter(|name| row.owned_by(name) && !had(name));
             anew.map(|name| (row.clone(), *name)).collect::<Vec<_>>()
         };
-        Plan::from(self.text).open_rows().into_iter().flat_map(anew).collect()
+        Plan::from(self.text)
+            .open_rows()
+            .into_iter()
+            .flat_map(anew)
+            .collect()
     }
 
     /// Why the plan is not written over `held` while `task` is paused: an open row names a member, of the task or of the
     /// staff in `roster`, that the same row did not name before.
-    pub(crate) fn pause_refusal(&self, held: &str, task: &Task, roster: &Roster) -> Option<Refusal> {
-        let refusal = task.pause_refusal().filter(|_| self.file == HandFile::Plan)?;
+    pub(crate) fn pause_refusal(
+        &self,
+        held: &str,
+        task: &Task,
+        roster: &Roster,
+    ) -> Option<Refusal> {
+        let refusal = task
+            .pause_refusal()
+            .filter(|_| self.file == HandFile::Plan)?;
         let staff = roster.members().iter().map(|member| &member.name);
         let names: BTreeSet<&String> = task.names.values().chain(staff).collect();
         let given = self.handed(held, &names).into_iter();
-        let given: Vec<String> = given.map(|(row, name)| format!("{} to {name}", row.id())).collect();
-        (!given.is_empty()).then(|| Refusal::new(format!("{} The plan gives {}.", refusal.reason(), given.join(", "))))
+        let given: Vec<String> = given
+            .map(|(row, name)| format!("{} to {name}", row.id()))
+            .collect();
+        (!given.is_empty()).then(|| {
+            Refusal::new(format!(
+                "{} The plan gives {}.",
+                refusal.reason(),
+                given.join(", ")
+            ))
+        })
     }
 
     /// Why the plan is not written over `held`: a row it adds or changes says what only `co` may, or not how much work it
@@ -275,9 +355,18 @@ impl Rewrite<'_> {
         if self.file != HandFile::Plan {
             return Ok(None);
         }
-        let typed = Plan::from(self.text).typed(&Plan::from(held), self.task_id.as_str(), plans)?;
+        let typed = Plan::from(self.text).typed(
+            &Plan::from(held),
+            self.task_id.as_str(),
+            plans,
+        )?;
         let told: Vec<String> = typed.iter().map(ToString::to_string).collect();
-        Ok((!told.is_empty()).then(|| Refusal::new(format!("a row cannot stand as written.\n{}", told.join("\n")))))
+        Ok((!told.is_empty()).then(|| {
+            Refusal::new(format!(
+                "a row cannot stand as written.\n{}",
+                told.join("\n")
+            ))
+        }))
     }
 
     /// `text`, a plan's with each cell `free (<role>)` holding the role's key, whatever `names` calls it.
@@ -319,7 +408,8 @@ impl Rewrite<'_> {
             }
         }
         if let Some(base) = self.base
-            && Lines::of(held.trim_end_matches(['\r', '\n'])) != Lines::of(base.trim_end_matches(['\r', '\n']))
+            && Lines::of(held.trim_end_matches(['\r', '\n']))
+                != Lines::of(base.trim_end_matches(['\r', '\n']))
         {
             return Err(Refusal::new(format!(
                 "{} {} moved since the text your body was built from; read it again and rebuild. Held now (+) against \
@@ -357,7 +447,12 @@ impl<'a> Lines<'a> {
             .filter(|change| change.tag() != ChangeTag::Equal)
             .map(|change| format!("{}{}", change.tag(), change.value()))
             .collect::<Vec<_>>();
-        let mut shown = moved.iter().take(SHOWN).cloned().collect::<Vec<_>>().join("\n");
+        let mut shown = moved
+            .iter()
+            .take(SHOWN)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
         if moved.len() > SHOWN {
             shown.push_str(&format!("\n… {} more", moved.len() - SHOWN));
         }
@@ -428,7 +523,10 @@ impl Planned {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
-        let (after, held) = (Plan::from(self.after.as_str()), Plan::from(self.before.as_str()));
+        let (after, held) = (
+            Plan::from(self.after.as_str()),
+            Plan::from(self.before.as_str()),
+        );
         let (added, before) = (self.added(), held.rows());
         let mut said: Vec<String> = after
             .repeated_since(&held)
@@ -445,14 +543,17 @@ impl Planned {
                 continue;
             }
             let id = row.id();
-            let held = |same: &dyn Fn(&Row) -> bool| before.iter().any(|old| old.id() == id && same(old));
+            let held = |same: &dyn Fn(&Row) -> bool| {
+                before.iter().any(|old| old.id() == id && same(old))
+            };
             let restated = !held(&|old| old.state == row.state);
             if row.half_closed() && !row.half_done() && restated {
                 said.push(format!(
                     "{id} stays open: write its state as `dropped` alone, and the rest into its text"
                 ));
             }
-            let nowhere = |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
+            let nowhere =
+                |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
             if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {
                 said.push(format!(
                     "{id} names none of the task's repositories in its files cell, so whoever takes it works in all of \
@@ -481,7 +582,11 @@ impl Planned {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
-        let has = |task: &Task, repo: &Repo| task.repos.iter().any(|own| own.eq_ignore_ascii_case(repo.as_str()));
+        let has = |task: &Task, repo: &Repo| {
+            task.repos
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(repo.as_str()))
+        };
         let known = tasks.iter().flat_map(|other| &other.repos);
         let known = known.filter_map(|repo| repo.parse::<Repo>().ok());
         let foreign: BTreeSet<Repo> = known.filter(|repo| !has(task, repo)).collect();
@@ -493,10 +598,15 @@ impl Planned {
             }
             let id = row.id();
             for repo in foreign.iter().filter(|repo| repo.named_in(&row.line)) {
-                if before.iter().any(|old| old.id() == id && repo.named_in(&old.line)) {
+                if before
+                    .iter()
+                    .any(|old| old.id() == id && repo.named_in(&old.line))
+                {
                     continue;
                 }
-                let mut having = tasks.iter().filter(|other| other.open() && has(other, repo));
+                let mut having = tasks
+                    .iter()
+                    .filter(|other| other.open() && has(other, repo));
                 let holder = match (having.next(), having.next()) {
                     (Some(one), None) => format!("; {} has it", one.id),
                     _ => String::new(),
@@ -524,7 +634,10 @@ impl Planned {
     /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
     /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]).
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
-        let (before, after) = (Plan::from(self.before.as_str()), Plan::from(self.after.as_str()));
+        let (before, after) = (
+            Plan::from(self.before.as_str()),
+            Plan::from(self.after.as_str()),
+        );
         let changes = after.changed_since(&before);
         task.names
             .iter()
@@ -532,7 +645,8 @@ impl Planned {
             .filter_map(|(member, name)| {
                 let named = changes.iter().filter(|change| change.row.names(name));
                 let named: Vec<RowChange> = named.cloned().collect();
-                let rows: Vec<Row> = named.iter().map(|change| change.row.clone()).collect();
+                let rows: Vec<Row> =
+                    named.iter().map(|change| change.row.clone()).collect();
                 (!named.is_empty()).then(|| Changed {
                     member: member.clone(),
                     new: after.new_to(&before, &rows, name),
@@ -549,12 +663,19 @@ impl Planned {
         }
         let after = Plan::from(self.after.as_str());
         let closed = after.ended_since(&Plan::from(self.before.as_str()));
-        let ids = |rows: Vec<&Row>| rows.iter().map(|row| row.id().to_owned()).collect::<Vec<_>>();
+        let ids = |rows: Vec<&Row>| {
+            rows.iter()
+                .map(|row| row.id().to_owned())
+                .collect::<Vec<_>>()
+        };
         roster
             .members()
             .iter()
             .filter_map(|member| {
-                let rows = ids(closed.iter().filter(|row| row.owned_by(&member.name)).collect());
+                let rows = ids(closed
+                    .iter()
+                    .filter(|row| row.owned_by(&member.name))
+                    .collect());
                 (!rows.is_empty()).then(|| Ended {
                     member: member.session.clone(),
                     rows,
@@ -580,13 +701,17 @@ impl Planned {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What a member hears when it joins a task or its plan rows change: the task, its role, the intake, and its
     /// rows of `plan.md`; `rows`, when given, are those that changed.
-    pub fn brief(&self, task_id: &TaskId, member: &str, rows: Option<&[String]>) -> Result<String, CompanyError> {
+    pub fn brief(
+        &self,
+        task_id: &TaskId,
+        member: &str,
+        rows: Option<&[String]>,
+    ) -> Result<String, CompanyError> {
         let task = self.store.as_ref().load(task_id.as_str())?;
         let folder = self.store.as_ref().root().join(task_id.as_str());
-        let role = task
-            .members
-            .get(member)
-            .ok_or_else(|| Refusal::new(format!("{member} is no member of {task_id}.")))?;
+        let role = task.members.get(member).ok_or_else(|| {
+            Refusal::new(format!("{member} is no member of {task_id}."))
+        })?;
         let rows = match rows {
             Some(rows) => rows.to_vec(),
             None => self
@@ -600,7 +725,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             false => format!(
                 "Your rows of {}:\n{}",
                 folder.join(HandFile::Plan.name()).display(),
-                rows.iter().map(|row| format!("{row}\n")).collect::<String>()
+                rows.iter()
+                    .map(|row| format!("{row}\n"))
+                    .collect::<String>()
             ),
         };
         Ok(format!(
@@ -616,7 +743,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What a member hears when rows of `plan.md` that name it change and none is new to it: the cells that changed.
     pub fn rows_changed(&self, task: &Task, rows: &[RowChange]) -> String {
         let task_id = &task.id;
-        let plan = self.store.as_ref().root().join(task_id).join(HandFile::Plan.name());
+        let plan = self
+            .store
+            .as_ref()
+            .root()
+            .join(task_id)
+            .join(HandFile::Plan.name());
         format!(
             "{task_id}: your rows of {} changed:\n{}",
             plan.display(),

@@ -1,18 +1,43 @@
 //! The question at half of a row's time and at its end: whom it goes to, what it tells, and when nobody is asked.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::{At, Build};
-use co_messages::messages::WatcherNotice;
-use co_messages::messages::record::{MessageId, Parked, Record, Sent, Wake};
+use co_core::{
+    At,
+    Build,
+};
+use co_messages::messages::{
+    WatcherNotice,
+    record::{
+        MessageId,
+        Parked,
+        Record,
+        Sent,
+        Wake,
+    },
+};
 use co_run::Runs;
-use co_store::roster::{Change, Except};
-use co_store::{Need, Needed, Stands};
-use co_watch::duty::Passed;
-use co_watch::overtime::Overtime;
+use co_store::{
+    Need,
+    Needed,
+    Stands,
+    roster::{
+        Change,
+        Except,
+    },
+};
+use co_watch::{
+    duty::Passed,
+    overtime::Overtime,
+};
 
 use crate::duties::Desk;
 
@@ -27,7 +52,11 @@ impl Desk {
         let desk = Desk::new();
         desk.hire(COOK, "cook", "developer");
         let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
-        fs::write(desk.task_file("plan.md"), format!("{head}{}\n", rows.join("\n"))).unwrap();
+        fs::write(
+            desk.task_file("plan.md"),
+            format!("{head}{}\n", rows.join("\n")),
+        )
+        .unwrap();
         assert_eq!(desk.asks("10:00"), [""; 0]);
         desk
     }
@@ -50,7 +79,9 @@ impl Desk {
     }
 
     fn takes(&self, clock: &str, row: &str) {
-        let rest = format!(r#""role":"developer","member":"{COOK}","name":"cook","row":"{row}","repos":[]"#);
+        let rest = format!(
+            r#""role":"developer","member":"{COOK}","name":"cook","row":"{row}","repos":[]"#
+        );
         self.logs(clock, "taken", &rest);
     }
 
@@ -88,7 +119,11 @@ impl Desk {
         for folder in [&build, &queue] {
             fs::create_dir_all(folder).unwrap();
         }
-        fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n3 = \"40m\"\n").unwrap();
+        fs::write(
+            build.join("times.toml"),
+            "[points]\n1 = \"15m\"\n3 = \"40m\"\n",
+        )
+        .unwrap();
         let mut duty = Overtime {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
@@ -151,7 +186,8 @@ impl Desk {
 #[test]
 fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
     let desk = Desk::kitchen(&[]);
-    let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")].map(|(clock, id)| desk.hands(COOK, clock, id));
+    let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")]
+        .map(|(clock, id)| desk.hands(COOK, clock, id));
     desk.hands("local_gone", "10:00", "M-200103");
     desk.waits_for_a_run("10:05", second);
     assert_eq!(desk.asks("10:14"), [""; 0]);
@@ -184,8 +220,10 @@ fn the_first_pass_asks_of_no_ask() {
     assert_eq!(desk.asks("12:05"), [""; 0]);
 }
 
-const OVEN: &str = "| Oven. bake | cook (took; was free (developer)) | a.rs | – | 3 | open |";
-const DOOR: &str = "| Door. open | cook (took; was free (developer)) | b.rs | – | 3 | open |";
+const OVEN: &str =
+    "| Oven. bake | cook (took; was free (developer)) | a.rs | – | 3 | open |";
+const DOOR: &str =
+    "| Door. open | cook (took; was free (developer)) | b.rs | – | 3 | open |";
 
 /// Breaks: ask at each pass; ask at the end alone; or forget at half what was asked before.
 #[test]
@@ -207,7 +245,9 @@ fn a_member_is_asked_once_at_half_of_the_time_and_once_at_its_end() {
 
     let end = desk.asks("10:40");
     assert!(
-        end[0].starts_with("The time of T-0001/Oven is over: 40 min used of 40 min. What held it up?"),
+        end[0].starts_with(
+            "The time of T-0001/Oven is over: 40 min used of 40 min. What held it up?"
+        ),
         "{end:?}"
     );
     assert_eq!(desk.asks("12:00"), [""; 0]);
@@ -235,8 +275,14 @@ fn whoever_takes_a_row_that_was_let_go_has_the_whole_time() {
     desk.takes("10:50", "Oven");
 
     assert_eq!(desk.asks("11:09"), [""; 0]);
-    assert!(desk.asks("11:10")[0].starts_with("The time of T-0001/Oven is half over: 20 min used of 40 min"));
-    assert!(desk.asks("11:30")[0].starts_with("The time of T-0001/Oven is over: 40 min used of 40 min."));
+    assert!(
+        desk.asks("11:10")[0]
+            .starts_with("The time of T-0001/Oven is half over: 20 min used of 40 min")
+    );
+    assert!(
+        desk.asks("11:30")[0]
+            .starts_with("The time of T-0001/Oven is over: 40 min used of 40 min.")
+    );
 }
 
 /// Breaks: give each row of one take its own time alone; or ask once for each of them.
@@ -249,7 +295,9 @@ fn rows_taken_together_have_their_times_together() {
     let half = desk.asks("10:40");
     assert_eq!(half.len(), 1);
     assert!(
-        half[0].starts_with("The time of T-0001/Oven, T-0001/Door is half over: 40 min used of 1 h 20 min"),
+        half[0].starts_with(
+            "The time of T-0001/Oven, T-0001/Door is half over: 40 min used of 1 h 20 min"
+        ),
         "{half:?}"
     );
 }
@@ -267,7 +315,11 @@ fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
     let desk = Desk::kitchen(&[OVEN]);
     desk.takes("10:00", "Oven");
     desk.requests("10:05", "Oven");
-    desk.logs("10:10", "settled", &format!(r#""url":"{URL}","state":"merged""#));
+    desk.logs(
+        "10:10",
+        "settled",
+        &format!(r#""url":"{URL}","state":"merged""#),
+    );
     assert_eq!(desk.asks("11:00"), [""; 0], "it merged");
 
     let desk = Desk::kitchen(&[OVEN]);
@@ -288,7 +340,8 @@ fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
 fn the_first_pass_asks_nobody() {
     let desk = Desk::new();
     desk.hire(COOK, "cook", "developer");
-    let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+    let head =
+        "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
     fs::write(desk.task_file("plan.md"), format!("{head}{OVEN}\n")).unwrap();
     desk.takes("10:00", "Oven");
     assert_eq!(desk.asks("12:00"), [""; 0]);

@@ -1,23 +1,54 @@
 //! Where each button of the owner's list stood when GitHub was last read, so that showing the list asks GitHub nothing.
 
-use std::collections::BTreeMap;
-use std::convert::Infallible;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    sync::{
+        Mutex,
+        MutexGuard,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{PullRequestRef, Repo, Sha, Whole as _};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    Sha,
+    Whole as _,
+};
 use co_github::Part as Worker;
 use jiff::Timestamp;
 
-use crate::awaited::Item;
-use crate::button::{Act, Stand};
-use crate::messages::mailroom::Mailroom;
-use crate::messages::presses::PressedAct;
-use crate::messages::record::PrHold;
-use crate::messages::room::{Part, Room};
-use crate::msg::press::{NotPressed, Pressing};
-use crate::msg::requests::Stood;
+use crate::{
+    awaited::Item,
+    button::{
+        Act,
+        Stand,
+    },
+    messages::{
+        mailroom::Mailroom,
+        presses::PressedAct,
+        record::PrHold,
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::{
+        press::{
+            NotPressed,
+            Pressing,
+        },
+        requests::Stood,
+    },
+};
 
 /// The buttons of the owner's list. One that is about a pull request is read when it is new and when that moved, by
 /// what the daemon keeps of it. GitHub is asked for the others: when one is new, when an event names it, when a press
@@ -77,7 +108,9 @@ impl Subject {
 
     /// Whether an event on `repo` and its commit `head` may move the button, which is about no pull request.
     fn named(&self, repo: &Repo, head: Option<&Sha>) -> bool {
-        let about = |act: &Act| act.pr().is_none() && act.repo() == repo && head == Some(act.head());
+        let about = |act: &Act| {
+            act.pr().is_none() && act.repo() == repo && head == Some(act.head())
+        };
         self.item.button.as_ref().is_some_and(about)
     }
 }
@@ -109,7 +142,8 @@ impl Kept {
     /// What GitHub last told of the button; none at `now` where that is too old.
     fn last(&self, now: Timestamp) -> Option<Stand> {
         let (stand, at) = self.told.as_ref()?;
-        (now.duration_since(*at).unsigned_abs() < KeptButtons::STALE).then(|| stand.clone())
+        (now.duration_since(*at).unsigned_abs() < KeptButtons::STALE)
+            .then(|| stand.clone())
     }
 }
 
@@ -206,8 +240,12 @@ impl KeptButtons {
             None => None,
         };
         let kept = self.kept();
-        let read = kept.get(&subject.item.n).filter(|kept| kept.subject == *subject);
-        let waits = read.is_some_and(|kept| kept.stood == stood && kept.due.is_none_or(|due| due > now));
+        let read = kept
+            .get(&subject.item.n)
+            .filter(|kept| kept.subject == *subject);
+        let waits = read.is_some_and(|kept| {
+            kept.stood == stood && kept.due.is_none_or(|due| due > now)
+        });
         (!waits).then_some(stood)
     }
 
@@ -216,11 +254,15 @@ impl KeptButtons {
         let room = &self.pressing.room;
         let subjects: Vec<Subject> = room.read(|mailroom| {
             let items = mailroom.items();
-            items.filter_map(|item| Subject::of(room, mailroom, item)).collect()
+            items
+                .filter_map(|item| Subject::of(room, mailroom, item))
+                .collect()
         });
         self.kept()
             .retain(|n, _| subjects.iter().any(|subject| subject.item.n == *n));
-        let asks_github = subjects.into_iter().filter(|subject| subject.logged().is_none());
+        let asks_github = subjects
+            .into_iter()
+            .filter(|subject| subject.logged().is_none());
         for subject in asks_github {
             let now = self.pressing.clock.now();
             if let Some(stood) = self.due(&subject, now) {
@@ -231,7 +273,10 @@ impl KeptButtons {
         let latest = now + KeptButtons::PERIOD;
         let kept = self.kept();
         // One that is due and was not read waits for what is kept to tell of its pull request.
-        let due = kept.values().filter_map(|kept| kept.due).filter(|due| *due > now);
+        let due = kept
+            .values()
+            .filter_map(|kept| kept.due)
+            .filter(|due| *due > now);
         due.fold(latest, Timestamp::min)
     }
 
@@ -241,7 +286,12 @@ impl KeptButtons {
         let state = |mailroom: &Mailroom| {
             let news = self.news.load(Ordering::SeqCst);
             let requests = self.pressing.requests.moves();
-            (mailroom.list_changes(), room.moves(Part::Conflicts), news, requests)
+            (
+                mailroom.list_changes(),
+                room.moves(Part::Conflicts),
+                news,
+                requests,
+            )
         };
         loop {
             let read = room.read(state);

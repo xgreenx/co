@@ -1,12 +1,37 @@
 //! What joining spares, by the log of a task.
 
-use co_core::{PrRow, PrRowLeft, PrSettled, PrState, PullRequestRef, TakeSaid, Taken};
-use co_fixtures::pr;
-use co_fixtures::tasks::{URL, linked, pull, step};
-use co_review::joined::{Joined, Spared};
-use co_store::task::{Step, Tasks as _};
+use co_core::{
+    PrRow,
+    PrRowLeft,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    TakeSaid,
+    Taken,
+};
+use co_fixtures::{
+    pr,
+    tasks::{
+        URL,
+        linked,
+        pull,
+        step,
+    },
+};
+use co_review::joined::{
+    Joined,
+    Spared,
+};
+use co_store::task::{
+    Step,
+    Tasks as _,
+};
 
-use crate::fixture::{Desk, Outcome, approve};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    approve,
+};
 
 const JOINED: &str = pr!(21);
 const MERGED: &str = pr!(22);
@@ -27,7 +52,10 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
             beside: beside.iter().map(|row| (*row).to_owned()).collect(),
         }
     };
-    let ends = |url: &str, state| PrSettled { url: pull(url), state };
+    let ends = |url: &str, state| PrSettled {
+        url: pull(url),
+        state,
+    };
     for url in [JOINED, MERGED] {
         desk.write_as("developer", linked(url))?;
         desk.write_as("peer", approve(url, "developer", &[]))?;
@@ -35,7 +63,12 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
     desk.write_as("developer", of(MERGED, &["B"]))?;
     desk.write_as("developer", ends(MERGED, PrState::Merged))?;
     desk.write_as("developer", of(JOINED, &["C", "E"]))?;
-    for rows in [&["A"][..], &["A", "B"], &["A", "B", "D"], &["A", "B", "D", "C"]] {
+    for rows in [
+        &["A"][..],
+        &["A", "B"],
+        &["A", "B", "D"],
+        &["A", "B", "D", "C"],
+    ] {
         desk.write_as("developer", of(URL, rows))?;
     }
     desk.write_as("developer", ends(JOINED, PrState::Closed))?;
@@ -82,6 +115,9 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
             into.repo
         )
     );
-    assert_eq!(Joined::of(&tasks, "2100-01-01T00:00:00+00:00".parse()?).to_string(), "");
+    assert_eq!(
+        Joined::of(&tasks, "2100-01-01T00:00:00+00:00".parse()?).to_string(),
+        ""
+    );
     Ok(())
 }

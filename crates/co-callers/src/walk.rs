@@ -1,29 +1,65 @@
 //! The ways from what a change changes up to the entry points.
 
-use crate::change::Change;
-use crate::graph::{Differs, Graph, Names};
-use crate::index::Index;
-use crate::texts::Files;
-use crate::traces::Traces;
-use crate::{Asked, Caller, Changed, Entry, Kind, Place, Reaches, Step, Way};
-use co_core::{Command, CommandRunner, Env, RunError, Sha};
-use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
-use std::ffi::OsStr;
-use std::path::Path;
-use std::time::Duration;
+use crate::{
+    Asked,
+    Caller,
+    Changed,
+    Entry,
+    Kind,
+    Place,
+    Reaches,
+    Step,
+    Way,
+    change::Change,
+    graph::{
+        Differs,
+        Graph,
+        Names,
+    },
+    index::Index,
+    texts::Files,
+    traces::Traces,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    RunError,
+    Sha,
+};
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeSet,
+        BinaryHeap,
+        HashMap,
+        HashSet,
+        VecDeque,
+    },
+    ffi::OsStr,
+    path::Path,
+    time::Duration,
+};
 
 /// How long git may take for one diff.
 const GIT: Duration = Duration::from_secs(20);
 
 impl Index {
     /// What `asked` reaches, by this index of its head, its base or a commit shortly before that.
-    pub fn reaches(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Reaches, RunError> {
+    pub fn reaches(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Reaches, RunError> {
         self.over(asked, runner, |graph, behind| self.walk(graph, behind))
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index.
-    pub fn traces(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Traces, RunError> {
+    pub fn traces(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Traces, RunError> {
         self.over(asked, runner, |graph, behind| {
             Traces::of(&Above::of(graph), asked.head.clone(), self, behind)
         })
@@ -64,9 +100,11 @@ impl Index {
         };
         // Of those that another change changed, the ones in a language that the index knows.
         let kind = |file: &str| Path::new(file).extension().map(OsStr::to_owned);
-        let kinds: HashSet<_> = self.items.iter().map(|item| kind(&item.at.file)).collect();
+        let kinds: HashSet<_> =
+            self.items.iter().map(|item| kind(&item.at.file)).collect();
         let new = read.files.iter().filter(|(file, hunks)| {
-            let known = differs.change.files.contains_key(*file) || kinds.contains(&kind(file));
+            let known =
+                differs.change.files.contains_key(*file) || kinds.contains(&kind(file));
             known && !hunks.gone
         });
         let head = Files {
@@ -79,7 +117,10 @@ impl Index {
             true => 0,
             false => asked.since(&self.commit, runner)?,
         };
-        Ok(tell(&Graph::of(self, &differs, &texts, &asked.head), behind))
+        Ok(tell(
+            &Graph::of(self, &differs, &texts, &asked.head),
+            behind,
+        ))
     }
 
     fn walk(&self, graph: &Graph<'_>, behind: u32) -> Reaches {
@@ -143,7 +184,11 @@ impl<'g, 'i> Above<'g, 'i> {
             open.extend(surest.iter().map(|names| names.by));
             callers.insert(item, surest);
         }
-        Above { graph, callers, gone }
+        Above {
+            graph,
+            callers,
+            gone,
+        }
     }
 
     /// What is missing, a sentence each: from the index, and of its calls since it was made.
@@ -194,7 +239,12 @@ impl<'g, 'i> Above<'g, 'i> {
             if callers.is_empty() && self.graph.is_beyond(item) {
                 return Some(self.graph.name(item).to_owned());
             }
-            open.extend(callers.iter().map(|names| names.by).filter(|by| seen.insert(*by)));
+            open.extend(
+                callers
+                    .iter()
+                    .map(|names| names.by)
+                    .filter(|by| seen.insert(*by)),
+            );
         }
         None
     }
@@ -205,7 +255,10 @@ impl<'g, 'i> Above<'g, 'i> {
         let mut near: HashMap<u32, u32> = HashMap::new();
         let mut nearest = Nearest::new();
         let mut open = BinaryHeap::new();
-        for entry in self.items().filter(|item| self.graph.entry(*item).is_some()) {
+        for entry in self
+            .items()
+            .filter(|item| self.graph.entry(*item).is_some())
+        {
             near.insert(entry, 0);
             nearest.insert(entry, None);
             open.push(Reverse((0, entry)));
@@ -249,7 +302,11 @@ impl<'g, 'i> Above<'g, 'i> {
                 }
                 through.reverse();
                 let entry = self.graph.known_as(item, kind, name);
-                ways.push(Way { entry, through, tested });
+                ways.push(Way {
+                    entry,
+                    through,
+                    tested,
+                });
             }
             for names in self.callers(item) {
                 let far = far + names.how.steps();
@@ -287,7 +344,11 @@ impl<'g, 'i> Above<'g, 'i> {
         }
         let (kind, name, tested) = self.graph.entry(at)?;
         let entry = self.graph.known_as(at, kind, name);
-        Some(Way { entry, through, tested })
+        Some(Way {
+            entry,
+            through,
+            tested,
+        })
     }
 }
 
@@ -329,9 +390,9 @@ impl<'d> Change<'d> {
         for (file, hunks) in &mut self.files {
             let own = own.files.get(file).map_or(&[][..], |own| &own.parts);
             for hunk in &mut hunks.parts {
-                let meets = own
-                    .iter()
-                    .any(|own| own.new.start <= hunk.new.end && hunk.new.start <= own.new.end);
+                let meets = own.iter().any(|own| {
+                    own.new.start <= hunk.new.end && hunk.new.start <= own.new.end
+                });
                 if !meets {
                     // Its lines still move those below them.
                     hunk.removed.clear();
@@ -354,7 +415,10 @@ impl Asked<'_> {
             .cwd(self.clone)
             .env(Env::current().real().for_repo());
         let done = runner.run(&command)?.checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout).trim().parse().unwrap_or(u32::MAX))
+        Ok(String::from_utf8_lossy(&done.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(u32::MAX))
     }
 
     /// What git writes of all files between `from` and the head.

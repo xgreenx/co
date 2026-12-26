@@ -3,9 +3,21 @@
 use co_core::Sha;
 use serde::Deserialize;
 
-use crate::github::graphql::merge_state::MERGE_BATCH;
-use crate::github::graphql::{ActivityRaw, Fragment, MergeStateRaw, Newest, Nodes};
-use crate::github::pull_request::{Base, Look, Tips};
+use crate::github::{
+    graphql::{
+        ActivityRaw,
+        Fragment,
+        MergeStateRaw,
+        Newest,
+        Nodes,
+        merge_state::MERGE_BATCH,
+    },
+    pull_request::{
+        Base,
+        Look,
+        Tips,
+    },
+};
 
 /// One PR of `look.graphql`.
 #[derive(Debug, Deserialize)]

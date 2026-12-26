@@ -1,27 +1,75 @@
 //! Complete merge lines that merge by themselves: the oldest first, one at a time, each written down before it starts and
 //! read back after. What somebody has to clear first is told to the line's sender alone.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::mem;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    mem,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo, TEAM_LEAD, WATCHER};
-use co_github::{Acting, Answers, AskAgain, GitHub, Seen};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{MergeLine, Wake};
-use co_messages::messages::self_merges::StartedMerge;
-use co_messages::msg::self_merge::{Complete, MergeEnd, NotStarted, Standing};
-use co_messages::send::Sending;
+use co_core::{
+    Acts,
+    MANAGER,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TEAM_LEAD,
+    WATCHER,
+};
+use co_github::{
+    Acting,
+    Answers,
+    AskAgain,
+    GitHub,
+    Seen,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            MergeLine,
+            Wake,
+        },
+        self_merges::StartedMerge,
+    },
+    msg::self_merge::{
+        Complete,
+        MergeEnd,
+        NotStarted,
+        Standing,
+    },
+    send::Sending,
+};
 use co_store::called::called;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::conflicts::WHOLE;
-use crate::duty::{Duty, News, Tell};
-use crate::offers::{Named, OfferNews, Subject};
+use crate::{
+    conflicts::WHOLE,
+    duty::{
+        Duty,
+        News,
+        Tell,
+    },
+    offers::{
+        Named,
+        OfferNews,
+        Subject,
+    },
+};
 
 /// The shortest sleep, and how soon a merge whose end nobody knows is read again.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -49,7 +97,11 @@ pub trait Judges: Send + 'static {
 
     /// What becomes of the merge line on `pr`: by GitHub, the store, and the settings as they are on the company's main
     /// branch, each read anew unless `ahead` holds it. An error is a read that failed.
-    fn standing(&self, pr: &PullRequestRef, ahead: &Self::Ahead) -> Result<Standing, Refusal>;
+    fn standing(
+        &self,
+        pr: &PullRequestRef,
+        ahead: &Self::Ahead,
+    ) -> Result<Standing, Refusal>;
 
     /// Refused where the store holds something against `complete` by now, though it held nothing when GitHub was read.
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal>;
@@ -112,7 +164,13 @@ impl Read {
     }
 
     /// Whether the line on `pr` is to be judged at `now`, after the events that `named` it.
-    fn is_due(&self, pr: &PullRequestRef, subject: &Subject, named: &Named, now: Timestamp) -> bool {
+    fn is_due(
+        &self,
+        pr: &PullRequestRef,
+        subject: &Subject,
+        named: &Named,
+        now: Timestamp,
+    ) -> bool {
         let base = || self.base && named.branches.contains(&pr.repo);
         let heard = || self.events && subject.is_named(pr, named);
         self.subject != *subject || self.again <= now || heard() || base()
@@ -121,7 +179,9 @@ impl Read {
 
 impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
     fn is_on(&self) -> bool {
-        self.sending.room.read(|mailroom| mailroom.self_merge().is_some())
+        self.sending
+            .room
+            .read(|mailroom| mailroom.self_merge().is_some())
     }
 
     /// Reads what became of each merge that was started and has not ended, and starts none.
@@ -141,15 +201,32 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
 
     /// Writes down the end of the merge started on `pr` that GitHub shows as `seen`, a refusal as `refused`, and gives it;
     /// nothing while more is to come.
-    fn ends(&mut self, pr: &PullRequestRef, seen: Seen, refused: MergeEnd) -> Result<Option<MergeEnd>, Refusal> {
+    fn ends(
+        &mut self,
+        pr: &PullRequestRef,
+        seen: Seen,
+        refused: MergeEnd,
+    ) -> Result<Option<MergeEnd>, Refusal> {
         let end = match &seen {
             Seen::Done { .. } => MergeEnd::Merged,
             Seen::Unknown { until: None, .. } => MergeEnd::Otherwise,
-            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(None),
+            Seen::Unknown { until: Some(_), .. }
+            | Seen::Runs { .. }
+            | Seen::Waits { .. } => return Ok(None),
             // GitHub's refusal and a merge by somebody else read alike there.
-            Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)).and_then(Answers::whole) {
+            Seen::NotDone { .. } => match self
+                .github
+                .pr_states(std::slice::from_ref(pr))
+                .and_then(Answers::whole)
+            {
                 Ok(states) if states.get(pr) == Some(&PrState::Open) => refused,
-                Ok(states) if states.get(pr).is_some_and(|state| *state != PrState::Merged) => MergeEnd::Refused,
+                Ok(states)
+                    if states
+                        .get(pr)
+                        .is_some_and(|state| *state != PrState::Merged) =>
+                {
+                    MergeEnd::Refused
+                }
                 Ok(states) if states.contains_key(pr) => MergeEnd::Otherwise,
                 unread => {
                     tracing::warn!(%pr, ?unread, "co_watch::selfmerge: GitHub does not say whether it merged");
@@ -169,11 +246,17 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
 
     /// Merges `complete` at `now`, or tells what stopped it in the last moment. What GitHub refuses is judged anew after a
     /// [`PAUSE`] and started once more, since its base may have moved in that moment.
-    fn merge(&mut self, complete: &Complete, now: Timestamp) -> Result<Standing, Refusal> {
+    fn merge(
+        &mut self,
+        complete: &Complete,
+        now: Timestamp,
+    ) -> Result<Standing, Refusal> {
         let Complete { line, act, .. } = complete;
         let doer = self.acts.of_member(act.kind(), act.repo()).clone();
         let before = self.acting.before(act, &doer, false);
-        let before = before.map_err(|why| Refusal::new(format!("GitHub shows no merge to start: {why}")))?;
+        let before = before.map_err(|why| {
+            Refusal::new(format!("GitHub shows no merge to start: {why}"))
+        })?;
         // The merge would mark it ready, and its author has just said that it is not.
         if before.draft {
             return Ok(Standing::Waits);
@@ -186,11 +269,19 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
                 }
             }
             // Each is a change of the log since the line was judged, and brings the next judgement.
-            Err(NotStarted::Off | NotStarted::Moved | NotStarted::Held | NotStarted::Before | NotStarted::Busy) => {
+            Err(
+                NotStarted::Off
+                | NotStarted::Moved
+                | NotStarted::Held
+                | NotStarted::Before
+                | NotStarted::Busy,
+            ) => {
                 return Ok(Standing::Waits);
             }
             Err(NotStarted::Unlogged(error)) => {
-                return Err(Refusal::new(format!("its start was not written down: {error}")));
+                return Err(Refusal::new(format!(
+                    "its start was not written down: {error}"
+                )));
             }
         }
         let mut seen = self.acting.start(act, &doer, &before);
@@ -206,36 +297,55 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
             None => MergeEnd::Again,
         };
         Ok(match self.ends(&line.pr, seen, refused)? {
-            Some(MergeEnd::Again) => Standing::Until(self.rests_until(complete).unwrap_or(now + PAUSE)),
+            Some(MergeEnd::Again) => {
+                Standing::Until(self.rests_until(complete).unwrap_or(now + PAUSE))
+            }
             _ => Standing::Waits,
         })
     }
 
     /// When the [`PAUSE`] after GitHub's refusal of `complete` ends; none where it refused none.
     fn rests_until(&self, complete: &Complete) -> Option<Timestamp> {
-        let refused = |mailroom: &Mailroom| mailroom.self_merge_refused_at(&complete.line.pr, complete.act.head());
-        self.sending.room.read(refused).map(|at| Timestamp::from(at) + PAUSE)
+        let refused = |mailroom: &Mailroom| {
+            mailroom.self_merge_refused_at(&complete.line.pr, complete.act.head())
+        };
+        self.sending
+            .room
+            .read(refused)
+            .map(|at| Timestamp::from(at) + PAUSE)
     }
 
     /// When `complete` may start, by its wait after its line and the last verdict on it, and by the rest after a refusal;
     /// none where both are over at `now`.
-    fn waits(&self, complete: &Complete, now: Timestamp) -> Result<Option<Timestamp>, Refusal> {
+    fn waits(
+        &self,
+        complete: &Complete,
+        now: Timestamp,
+    ) -> Result<Option<Timestamp>, Refusal> {
         let rests = self.rests_until(complete).filter(|until| *until > now);
         if complete.wait <= SignedDuration::ZERO {
             return Ok(rests);
         }
         let id = complete.line.id;
         let logged = self.sending.room.read(|mailroom| mailroom.line(id));
-        let logged = logged.ok_or_else(|| Refusal::new(format!("the log does not hold {id}")))?;
+        let logged =
+            logged.ok_or_else(|| Refusal::new(format!("the log does not hold {id}")))?;
         let asked = Timestamp::from(logged.message().map_err(Refusal::of)?.at);
-        let last = complete.judged.map_or(asked, |judged| asked.max(judged.into()));
+        let last = complete
+            .judged
+            .map_or(asked, |judged| asked.max(judged.into()));
         let until = last + complete.wait;
         Ok(rests.max((until > now).then_some(until)))
     }
 
     /// Judges the line on `pr` at `now` by what was read `ahead`, and merges it where nothing is missing at a second look
     /// either, which reads all anew. What was read before a merge tells nothing of the lines after it.
-    fn look(&mut self, pr: &PullRequestRef, ahead: &mut J::Ahead, now: Timestamp) -> Result<Standing, Refusal> {
+    fn look(
+        &mut self,
+        pr: &PullRequestRef,
+        ahead: &mut J::Ahead,
+        now: Timestamp,
+    ) -> Result<Standing, Refusal> {
         let first = self.judge.standing(pr, ahead)?;
         if let Standing::Merges(complete) = &first
             && let Some(until) = self.waits(complete, now)?
@@ -358,7 +468,9 @@ impl Told {
             return why;
         }
         let before = mem::replace(&mut self.why, why.iter().cloned().collect());
-        why.into_iter().filter(|why| !before.contains(why)).collect()
+        why.into_iter()
+            .filter(|why| !before.contains(why))
+            .collect()
     }
 }
 
@@ -387,7 +499,11 @@ where
         Ok(Some(self.news.wakes()))
     }
 
-    fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut Self::Told,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         self.read_back()?;
         let lines = self.lines()?;
         let named = mem::take(&mut *self.news.named());
@@ -406,7 +522,8 @@ where
         };
         let due: Vec<(MergeLine, Subject)> = lines.into_iter().filter(is_due).collect();
         let prs = due.iter().map(|(line, _)| &line.pr);
-        let prs: Vec<PullRequestRef> = prs.filter(|pr| !self.is_busy(&pr.repo)).cloned().collect();
+        let prs: Vec<PullRequestRef> =
+            prs.filter(|pr| !self.is_busy(&pr.repo)).cloned().collect();
         let mut ahead = match prs.as_slice() {
             [] | [_] => J::Ahead::default(),
             prs => self.judge.ahead(prs),
@@ -421,7 +538,11 @@ where
             if !self.is_on() {
                 break;
             }
-            if !self.sending.room.read(|mailroom| mailroom.line_stands(&line)) {
+            if !self
+                .sending
+                .room
+                .read(|mailroom| mailroom.line_stands(&line))
+            {
                 // It was merged or taken back while it was judged.
                 self.judged.reads.remove(&line.pr);
                 continue;
@@ -461,7 +582,10 @@ impl<G, J, A> SelfMerging<G, J, A> {
         let room = &self.sending.room;
         let mut asked: Vec<MergeLine> = room.read(|mailroom| {
             let lines = mailroom.unstarted_lines();
-            lines.filter(|line| line.by_itself.is_some()).cloned().collect()
+            lines
+                .filter(|line| line.by_itself.is_some())
+                .cloned()
+                .collect()
         });
         asked.sort_by_key(|line| line.id);
         let mut followed = Subject::followed(room, &self.staff)?;
@@ -479,6 +603,8 @@ impl<G, J, A> SelfMerging<G, J, A> {
 
     /// Whether a merge in `repo` was started and has not ended.
     fn is_busy(&self, repo: &Repo) -> bool {
-        self.sending.room.read(|mailroom| mailroom.self_merges_in(repo))
+        self.sending
+            .room
+            .read(|mailroom| mailroom.self_merges_in(repo))
     }
 }

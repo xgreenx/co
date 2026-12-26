@@ -1,30 +1,73 @@
 //! Every member's kept turns charged to the tasks of an ask, its logs in the order they last changed, and what each
 //! member does now.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    path::Path,
+};
 
-use co_core::{Presence, SessionRecord, Sessions};
+use co_core::{
+    Presence,
+    SessionRecord,
+    Sessions,
+};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
-use super::{Held, Inner, Places, Tally};
-use crate::document::{Ask, Document, Live};
-use crate::job::{JobSpend, Jobs};
-use crate::ledger::{Charge, Ledger, Member, Tasks, Use};
-use crate::live::Launcher;
-use crate::log::{Cursor, Kind};
-use crate::reviews::Reviews;
-use crate::spend::Counted;
-use crate::stamp::UtcDay;
-use crate::transcript::AgentRead;
-use crate::turn::{ClosedTurn, Turn};
+use super::{
+    Held,
+    Inner,
+    Places,
+    Tally,
+};
+use crate::{
+    document::{
+        Ask,
+        Document,
+        Live,
+    },
+    job::{
+        JobSpend,
+        Jobs,
+    },
+    ledger::{
+        Charge,
+        Ledger,
+        Member,
+        Tasks,
+        Use,
+    },
+    live::Launcher,
+    log::{
+        Cursor,
+        Kind,
+    },
+    reviews::Reviews,
+    spend::Counted,
+    stamp::UtcDay,
+    transcript::AgentRead,
+    turn::{
+        ClosedTurn,
+        Turn,
+    },
+};
 
 impl Tally {
     /// Attributes every member's kept turns, those from the day it counts from on, to the tasks of `ask`, at `now`.
-    pub(crate) fn attribute(&self, inner: &mut Inner, ask: &Ask, now: Timestamp) -> Document {
+    pub(crate) fn attribute(
+        &self,
+        inner: &mut Inner,
+        ask: &Ask,
+        now: Timestamp,
+    ) -> Document {
         let records = self.places.sessions.all();
-        let unlisted = inner.unlisted + usize::from(inner.mail_unread) + usize::from(records.is_err());
+        let unlisted = inner.unlisted
+            + usize::from(inner.mail_unread)
+            + usize::from(records.is_err());
         let records = records.unwrap_or_default();
         self.see(inner, &records);
         let inner = &*inner;
@@ -33,7 +76,10 @@ impl Tally {
         let mut live = IndexMap::new();
         let mut merged = IndexMap::new();
         for member in Member::all(ask, &inner.tied()) {
-            live.insert(member.key.clone(), Walk::of(&answering, &member).charge(&mut ledger));
+            live.insert(
+                member.key.clone(),
+                Walk::of(&answering, &member).charge(&mut ledger),
+            );
             for job in answering.jobs(&self.places.jobs, &member) {
                 ledger.job(&member, job);
             }
@@ -53,11 +99,24 @@ impl Tally {
     }
 
     /// What one answer for `ask` at `now` reads each member's logs against, with Claude Code's session `records`.
-    fn answering<'a>(&'a self, inner: &'a Inner, ask: &'a Ask, records: Sessions, now: Timestamp) -> Answering<'a> {
+    fn answering<'a>(
+        &'a self,
+        inner: &'a Inner,
+        ask: &'a Ask,
+        records: Sessions,
+        now: Timestamp,
+    ) -> Answering<'a> {
         let staff = ask.staff.iter().flatten();
-        let states = staff.clone().map(|row| (row.session.as_str(), row.state)).collect();
+        let states = staff
+            .clone()
+            .map(|row| (row.session.as_str(), row.state))
+            .collect();
         let spenders = staff
-            .filter(|row| Launcher::of(&self.places.harness, &row.name).spends().exists())
+            .filter(|row| {
+                Launcher::of(&self.places.harness, &row.name)
+                    .spends()
+                    .exists()
+            })
             .map(|row| row.session.as_str())
             .collect();
         let mut sessions: HashMap<&str, Vec<&Path>> = HashMap::new();
@@ -99,7 +158,12 @@ impl Places {
     /// The roles of `ask`'s standing members on a company brief, which count under their own kind; none when the
     /// build's roles file does not read.
     fn briefed(&self, ask: &Ask) -> BTreeSet<String> {
-        let roles: BTreeSet<&str> = ask.staff.iter().flatten().map(|row| row.role.as_str()).collect();
+        let roles: BTreeSet<&str> = ask
+            .staff
+            .iter()
+            .flatten()
+            .map(|row| row.role.as_str())
+            .collect();
         let mut briefed = BTreeSet::new();
         for role in roles {
             match self.build.briefed(role) {
@@ -136,19 +200,28 @@ impl Inner {
                 .sent
                 .iter()
                 .filter_map(|id| self.mail.sender(*id))
-                .chain(held.log.read.iter().filter_map(|id| self.mail.only_reader(*id)))
+                .chain(
+                    held.log
+                        .read
+                        .iter()
+                        .filter_map(|id| self.mail.only_reader(*id)),
+                )
                 .collect();
             let mut counts: HashMap<&str, usize> = HashMap::new();
             for app in &named {
                 *counts.entry(app).or_default() += 1;
             }
-            let Some((app, count)) = counts.into_iter().max_by_key(|(_, count)| *count) else {
+            let Some((app, count)) = counts.into_iter().max_by_key(|(_, count)| *count)
+            else {
                 continue;
             };
             if 2 * count > named.len()
                 && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
             {
-                found.entry(app.to_owned()).or_default().insert(stem.to_owned());
+                found
+                    .entry(app.to_owned())
+                    .or_default()
+                    .insert(stem.to_owned());
             }
         }
         found
@@ -216,7 +289,10 @@ impl<'a> Walk<'a> {
         Walk {
             answering,
             member,
-            launcher: member.name.as_deref().map(|name| Launcher::of(answering.harness, name)),
+            launcher: member
+                .name
+                .as_deref()
+                .map(|name| Launcher::of(answering.harness, name)),
             launched: HashMap::new(),
             current: Vec::new(),
             last: None,
@@ -233,14 +309,21 @@ impl<'a> Walk<'a> {
         for path in &files {
             self.log(ledger, path);
         }
-        let pending = files.iter().any(|path| self.answering.inner.pending.contains(*path));
+        let pending = files
+            .iter()
+            .any(|path| self.answering.inner.pending.contains(*path));
         self.live(pending)
     }
 
     /// Charges the days its CLI's own store counted.
     fn history(&mut self, ledger: &mut Ledger) {
         let answering = self.answering;
-        for row in answering.history.get(&self.member.key).into_iter().flatten() {
+        for row in answering
+            .history
+            .get(&self.member.key)
+            .into_iter()
+            .flatten()
+        {
             // A row closes its day at `until`, the next midnight for a whole day: its spend is on `day`.
             ledger.add(&Charge {
                 tasks: &[],
@@ -251,7 +334,10 @@ impl<'a> Walk<'a> {
                 day: Some(row.day),
                 agent: false,
             });
-            self.counted_until = Some(self.counted_until.map_or(row.until, |known| known.max(row.until)));
+            self.counted_until = Some(
+                self.counted_until
+                    .map_or(row.until, |known| known.max(row.until)),
+            );
         }
     }
 
@@ -263,7 +349,14 @@ impl<'a> Walk<'a> {
             .member
             .claude
             .iter()
-            .flat_map(|id| answering.sessions.get(id.as_str()).into_iter().flatten().copied())
+            .flat_map(|id| {
+                answering
+                    .sessions
+                    .get(id.as_str())
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
             .chain(
                 answering
                     .inner
@@ -276,7 +369,13 @@ impl<'a> Walk<'a> {
                     .map(|(path, _)| path.as_path()),
             )
             .collect();
-        let changed = |path: &Path| answering.inner.logs.get(path).and_then(|held| held.log.changed);
+        let changed = |path: &Path| {
+            answering
+                .inner
+                .logs
+                .get(path)
+                .and_then(|held| held.log.changed)
+        };
         files.sort_by(|a, b| changed(a).cmp(&changed(b)).then_with(|| a.cmp(b)));
         files
     }
@@ -292,11 +391,18 @@ impl<'a> Walk<'a> {
                 let asked: BTreeSet<String> = spend
                     .asked
                     .iter()
-                    .flat_map(|message| answering.inner.mail.named(message, &answering.spenders))
+                    .flat_map(|message| {
+                        answering.inner.mail.named(message, &answering.spenders)
+                    })
                     .collect();
                 self.turn(
                     ledger,
-                    &Turn::summed(spend.at, asked.into_iter().collect(), spend.tokens.clone()).into(),
+                    &Turn::summed(
+                        spend.at,
+                        asked.into_iter().collect(),
+                        spend.tokens.clone(),
+                    )
+                    .into(),
                     true,
                 );
             }
@@ -330,7 +436,10 @@ impl<'a> Walk<'a> {
             tasks: &self.current,
             member: self.member,
             kind,
-            verdicts: &self.answering.reviews.within(self.member, turn.at, turn.end),
+            verdicts: &self
+                .answering
+                .reviews
+                .within(self.member, turn.at, turn.end),
             tokens: &turn.tokens(),
             day: turn.at.map(UtcDay::utc_day),
             agent: false,
@@ -345,8 +454,17 @@ impl<'a> Walk<'a> {
     fn subagents(&mut self, ledger: &mut Ledger, log: &Path) {
         let answering = self.answering;
         let session = log.with_extension("");
-        let mut subagents = answering.agents.get(session.as_path()).cloned().unwrap_or_default();
-        subagents.sort_by(|a, b| a.1.meta.depth.cmp(&b.1.meta.depth).then_with(|| a.0.cmp(b.0)));
+        let mut subagents = answering
+            .agents
+            .get(session.as_path())
+            .cloned()
+            .unwrap_or_default();
+        subagents.sort_by(|a, b| {
+            a.1.meta
+                .depth
+                .cmp(&b.1.meta.depth)
+                .then_with(|| a.0.cmp(b.0))
+        });
         for (_, agent) in subagents {
             let owners = agent
                 .meta
@@ -360,12 +478,18 @@ impl<'a> Walk<'a> {
                 self.launched.insert(nested.clone(), owners.clone());
             }
             let at = agent.start.or(self.last.and_then(|(at, _)| at));
-            let kind = if agent.review() { Use::Review } else { Use::Work };
+            let kind = if agent.review() {
+                Use::Review
+            } else {
+                Use::Work
+            };
             ledger.add(&Charge {
                 tasks: &owners,
                 member: self.member,
                 kind,
-                verdicts: &answering.reviews.within(self.member, agent.start, agent.end),
+                verdicts: &answering
+                    .reviews
+                    .within(self.member, agent.start, agent.end),
                 tokens: &agent.turn.total(),
                 day: at.map(UtcDay::utc_day),
                 agent: true,
@@ -395,13 +519,14 @@ impl<'a> Walk<'a> {
             .filter(|_| working)
             .and_then(Launcher::turn_start);
         let busy = started.is_some()
-            || member
-                .keys
-                .iter()
-                .any(|key| answering.records.presence(key, SessionRecord::alive, false) == Presence::Working);
+            || member.keys.iter().any(|key| {
+                answering.records.presence(key, SessionRecord::alive, false)
+                    == Presence::Working
+            });
         // Since when: a busy session's turn began at its prompt, an idle one's ended at its last record. A harness
         // member's running turn is in no record until it ends, so its start is the launcher's.
-        let mut since = started.or_else(|| self.last.and_then(|(at, end)| if busy { at } else { end }));
+        let mut since = started
+            .or_else(|| self.last.and_then(|(at, end)| if busy { at } else { end }));
         // agy's turns reach `usage.jsonl` only at their end, so mid-turn its last one names the previous work;
         // Kimi's wire logs the running turn from its prompt on.
         let mut focus = if started.is_some() && self.last_spends {

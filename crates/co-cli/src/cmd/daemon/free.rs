@@ -1,8 +1,14 @@
 //! What a member can take now, as the daemon answers it from the plans it keeps.
 
 use co_core::Refusal;
-use co_messages::answer::{Answer, Asking};
-use co_review::free::{FreeRoute, Offered};
+use co_messages::answer::{
+    Answer,
+    Asking,
+};
+use co_review::free::{
+    FreeRoute,
+    Offered,
+};
 use co_store::roster::Session;
 
 use super::pressing::LiveLooks;

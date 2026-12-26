@@ -1,28 +1,59 @@
 //! The roster: members, their sessions, positions, marks and holds. Its log is `staff/events.jsonl` on the tasks
 //! branch, one [`Change`] a line.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::mem;
-use std::str::FromStr;
-use std::time::SystemTime;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    mem,
+    str::FromStr,
+    time::SystemTime,
+};
 
-use co_core::company::OWNER;
 use co_core::{
-    At, Build, CompanyRoles, ConfigError, MANAGER, Minute, Proc, Refusal, Refuses, SessionRecords, StaffLimits,
-    StoreJson, TEAM_LEAD, WordId, json_lines,
+    At,
+    Build,
+    CompanyRoles,
+    ConfigError,
+    MANAGER,
+    Minute,
+    Proc,
+    Refusal,
+    Refuses,
+    SessionRecords,
+    StaffLimits,
+    StoreJson,
+    TEAM_LEAD,
+    WordId,
+    company::OWNER,
+    json_lines,
 };
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
-use serde::de::Error as SerdeError;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    de::Error as SerdeError,
+};
 use thiserror::Error;
 
-use crate::log::LogRow;
-use crate::raised::TaskQuestions;
-use crate::store::StoreError;
-use crate::task::{Staffing, Task, Tasks};
-use proof::{Proven, Unlifted};
+use crate::{
+    log::LogRow,
+    raised::TaskQuestions,
+    store::StoreError,
+    task::{
+        Staffing,
+        Task,
+        Tasks,
+    },
+};
+use proof::{
+    Proven,
+    Unlifted,
+};
 
 mod callers;
 mod directory;
@@ -33,12 +64,25 @@ mod session;
 mod stop;
 
 pub use callers::Callers;
-pub use directory::{Directory, DirectoryError};
+pub use directory::{
+    Directory,
+    DirectoryError,
+};
 pub use hire::Hire;
 pub use proof::Proof;
-pub use seating::{Seating, Sitter};
-pub use session::{Session, SessionError};
-pub use stop::{EndedHold, Except, Standing};
+pub use seating::{
+    Seating,
+    Sitter,
+};
+pub use session::{
+    Session,
+    SessionError,
+};
+pub use stop::{
+    EndedHold,
+    Except,
+    Standing,
+};
 
 /// The roster's folder outside every task.
 pub const FOLDER: &str = "staff";
@@ -190,7 +234,9 @@ impl Stops {
     /// A lifted line's stops: none when it has no `members` key, which lifts the hold. A `members` that is no list of
     /// sessions, `null` included, or a `said` beside it that does not read refuses the line, so a broken stops line
     /// never lifts the hold.
-    fn of_line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Stops>, D::Error> {
+    fn of_line<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Stops>, D::Error> {
         #[derive(Deserialize)]
         struct Line {
             #[serde(default, deserialize_with = "Stops::listed")]
@@ -206,7 +252,9 @@ impl Stops {
     }
 
     /// A `members` key's list; its absence is the default, so `null` reaches here and is refused.
-    fn listed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<String>>, D::Error> {
+    fn listed<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Vec<String>>, D::Error> {
         Vec::deserialize(deserializer).map(Some)
     }
 }
@@ -310,7 +358,8 @@ impl Hold {
     /// What a session's start says of it: as its [`Display`](fmt::Display), but several rows named one by one are
     /// counted, with the command that names them.
     pub fn at_start(&self) -> String {
-        let (rows, tasks): (Vec<&str>, Vec<&str>) = self.except.names().partition(|name| name.contains('/'));
+        let (rows, tasks): (Vec<&str>, Vec<&str>) =
+            self.except.names().partition(|name| name.contains('/'));
         if rows.len() < 2 {
             return self.to_string();
         }
@@ -335,7 +384,11 @@ impl fmt::Display for Hold {
     /// What everybody reads first while it stands.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.except.is_empty() {
-            return write!(f, "held by {OWNER} since {} UTC: wait", Minute::from(self.at));
+            return write!(
+                f,
+                "held by {OWNER} since {} UTC: wait",
+                Minute::from(self.at)
+            );
         }
         f.write_str(&self.but_for(&self.except.names().collect::<Vec<&str>>().join(", ")))
     }
@@ -379,9 +432,16 @@ impl Left<'_> {
 
 impl fmt::Display for Left<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Left { session, name, heir } = self;
+        let Left {
+            session,
+            name,
+            heir,
+        } = self;
         match heir {
-            Some(heir) => write!(f, "session {session} left the staff: {name} is session {heir} now."),
+            Some(heir) => write!(
+                f,
+                "session {session} left the staff: {name} is session {heir} now."
+            ),
             None => write!(
                 f,
                 "session {session} left the staff, where it was {name}; no member has that name now."
@@ -439,10 +499,11 @@ impl FromStr for Roster {
             if line.trim().is_empty() {
                 continue;
             }
-            let change = serde_json::from_str(line).map_err(|source| RosterError::Line {
-                line: number + 1,
-                source,
-            })?;
+            let change =
+                serde_json::from_str(line).map_err(|source| RosterError::Line {
+                    line: number + 1,
+                    source,
+                })?;
             roster.apply(change);
         }
         Ok(roster)
@@ -457,9 +518,16 @@ impl Roster {
 
     /// The Claude conversation that the session above `chain`'s command runs, by `records` and by what this log says the
     /// session began last ([`SessionRecords::conversation`]).
-    pub fn conversation(&self, records: &SessionRecords, chain: &[Proc]) -> Option<String> {
+    pub fn conversation(
+        &self,
+        records: &SessionRecords,
+        chain: &[Proc],
+    ) -> Option<String> {
         let (session, _) = records.claude_session(chain)?;
-        let began = self.running.get(&session).map(|running| running.conversation.as_str());
+        let began = self
+            .running
+            .get(&session)
+            .map(|running| running.conversation.as_str());
         records.conversation(chain, began)
     }
 
@@ -525,7 +593,9 @@ impl Roster {
                 self.unlifted.add(&hold);
                 self.hold = Some(hold);
             }
-            Change::LetGo(LetGo { at, entry, rows, .. }) => {
+            Change::LetGo(LetGo {
+                at, entry, rows, ..
+            }) => {
                 // A hold of every turn says that nothing goes on: no row loosens it.
                 if let Some(mut hold) = self.hold.take() {
                     if !hold.of_every_turn() {
@@ -569,20 +639,22 @@ impl Roster {
                     None => self.revokes.push(revoke),
                 }
             }
-            Change::Lifted { at, entry, stops, .. } => {
+            Change::Lifted {
+                at, entry, stops, ..
+            } => {
                 self.lifts.insert(entry);
                 match stops {
-                    Some(Stops { said, members }) => self.lifted.extend(members.into_iter().map(|m| (m, said))),
+                    Some(Stops { said, members }) => {
+                        self.lifted.extend(members.into_iter().map(|m| (m, said)))
+                    }
                     None => {
-                        let ended = self
-                            .hold
-                            .take()
-                            .zip(self.stretch.take())
-                            .map(|(hold, began)| EndedHold {
+                        let ended = self.hold.take().zip(self.stretch.take()).map(
+                            |(hold, began)| EndedHold {
                                 began,
                                 ended: at,
                                 except: hold.except,
-                            });
+                            },
+                        );
                         self.ended_holds.extend(ended);
                         self.unlifted = Unlifted::default();
                     }
@@ -653,9 +725,9 @@ impl Roster {
 
     /// The sessions that left the staff, each by the name it was last hired under.
     pub fn former(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.fired
-            .iter()
-            .filter_map(|session| Some((session.as_str(), self.names.get(session)?.as_str())))
+        self.fired.iter().filter_map(|session| {
+            Some((session.as_str(), self.names.get(session)?.as_str()))
+        })
     }
 
     /// The harness each member was last hired in, by name, those included who left the staff.
@@ -672,9 +744,17 @@ impl Roster {
 
     /// The owner's hold of all work at `now`, on `proof`, also while one stands, so that nothing the owner said before
     /// lifts it. A hold that stands refuses, with its own line, words that said a hold already.
-    pub fn hold(&self, proof: &Proof<'_>, except: Except, now: Timestamp) -> Result<Hold, Refusal> {
+    pub fn hold(
+        &self,
+        proof: &Proof<'_>,
+        except: Except,
+        now: Timestamp,
+    ) -> Result<Hold, Refusal> {
         // Words that let a row go on which the standing hold stops lift a part of it: they come after it, as a lift's do.
-        let loosens = self.hold.as_ref().filter(|stands| !except.within(&stands.except));
+        let loosens = self
+            .hold
+            .as_ref()
+            .filter(|stands| !except.within(&stands.except));
         let Proven { entry, words, .. } = match loosens {
             Some(stands) => proof.after_hold(stands, &self.unlifted, &self.lifts)?,
             None => proof.any()?,
@@ -692,7 +772,12 @@ impl Roster {
 
     /// The `rows` that go on from `now` beside those the standing hold excepts, on `proof`, said after the words of that hold.
     /// One prompt or word may let several go.
-    pub fn let_go(&self, proof: &Proof<'_>, rows: Except, now: Timestamp) -> Result<LetGo, Refusal> {
+    pub fn let_go(
+        &self,
+        proof: &Proof<'_>,
+        rows: Except,
+        now: Timestamp,
+    ) -> Result<LetGo, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
         };
@@ -703,9 +788,13 @@ impl Roster {
         }
         if rows.within(&hold.except) {
             let named: Vec<&str> = rows.names().collect();
-            return Err(Refusal::new(format!("{} goes on already", named.join(", "))));
+            return Err(Refusal::new(format!(
+                "{} goes on already",
+                named.join(", ")
+            )));
         }
-        let Proven { entry, words, .. } = proof.letting(hold, &self.unlifted, &self.lifts)?;
+        let Proven { entry, words, .. } =
+            proof.letting(hold, &self.unlifted, &self.lifts)?;
         Ok(LetGo {
             at: At::exact(now),
             entry,
@@ -720,7 +809,8 @@ impl Roster {
             return Err(Refusal::new("no hold stands"));
         };
         let used = self.lifts.union(&self.let_by).cloned().collect();
-        let Proven { entry, words, .. } = proof.after_hold(hold, &self.unlifted, &used)?;
+        let Proven { entry, words, .. } =
+            proof.after_hold(hold, &self.unlifted, &used)?;
         Ok(Change::Lifted {
             at: At::exact(now),
             entry,
@@ -742,7 +832,8 @@ impl Roster {
             .max()
             .copied()
             .ok_or_else(|| Refusal::new("no stop to lift"))?;
-        let Proven { entry, words, at } = proof.after(since, "hold or stop", &self.lifts)?;
+        let Proven { entry, words, at } =
+            proof.after(since, "hold or stop", &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
             entry,
@@ -763,7 +854,10 @@ impl Roster {
     pub fn was_held_since(&self, at: At) -> bool {
         // A hold said again while the first one stood has a time of its own.
         let said = self.hold.as_ref().map(|hold| hold.at);
-        self.last_held.into_iter().chain(said).any(|held| held >= at)
+        self.last_held
+            .into_iter()
+            .chain(said)
+            .any(|held| held >= at)
     }
 
     /// Whether the prompt or the word `entry` said a hold, lifted or not.
@@ -773,7 +867,10 @@ impl Roster {
 
     /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.
     pub fn gone(&self, limits: &StaffLimits) -> BTreeSet<String> {
-        let off = self.members.iter().filter(|member| limits.off(&member.name).is_some());
+        let off = self
+            .members
+            .iter()
+            .filter(|member| limits.off(&member.name).is_some());
         self.fired
             .iter()
             .chain(off.map(|member| &member.session))

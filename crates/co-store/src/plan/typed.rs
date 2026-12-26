@@ -3,19 +3,46 @@
 //! be offered, a second open row of the same first word, a new or changed row without its points, and one in a table
 //! that has no column for its state.
 
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::ptr;
-use std::sync::Arc;
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        btree_map::Entry,
+    },
+    fmt,
+    ptr,
+    sync::{
+        Arc,
+        LazyLock,
+    },
+};
 
-use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
-use co_core::pattern;
+use co_core::{
+    company::{
+        OWNER,
+        OWNER_NAME_WORD,
+        OWNER_WORD,
+    },
+    pattern,
+};
 use regex::Regex;
 
-use super::points::scale;
-use super::{DROPPED, NEEDS, Need, OffScale, OwnerCell, POINTS, Plan, Points, Row, RowState, Table, WHAT, What};
+use super::{
+    DROPPED,
+    NEEDS,
+    Need,
+    OffScale,
+    OwnerCell,
+    POINTS,
+    Plan,
+    Points,
+    Row,
+    RowState,
+    Table,
+    WHAT,
+    What,
+    points::scale,
+};
 
 /// The state of a row a person holds, with why.
 static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
@@ -219,7 +246,8 @@ impl Plan {
             let table = self.table_of(row);
             // A finished row may go to a table of finished rows, which needs no order.
             let open = RowState::ended(row).is_none();
-            let had = |heading: &str| old.is_some_and(|old| has(before.table_of(old), heading));
+            let had =
+                |heading: &str| old.is_some_and(|old| has(before.table_of(old), heading));
             let lost = [NEEDS, POINTS, WHAT]
                 .into_iter()
                 .filter(|heading| had(heading) && !has(table, heading));
@@ -232,7 +260,10 @@ impl Plan {
             }
             let done = |rows: &[Row]| {
                 rows.iter()
-                    .filter(|one| one.id() == row.id() && RowState::ended(one) == Some(RowState::Done))
+                    .filter(|one| {
+                        one.id() == row.id()
+                            && RowState::ended(one) == Some(RowState::Done)
+                    })
                     .count()
             };
             if RowState::ended(row) == Some(RowState::Done) && done(&rows) > done(&was) {
@@ -248,7 +279,10 @@ impl Plan {
             // this is a new row, and the take it copies is nobody's.
             let ended = old.filter(|old| RowState::ended(old).is_some());
             let taken = match ended {
-                Some(old) => take(row).is_some() && (take(row) != take(old) || lines.contains(old.line.as_str())),
+                Some(old) => {
+                    take(row).is_some()
+                        && (take(row) != take(old) || lines.contains(old.line.as_str()))
+                }
                 None => take(row) != old.and_then(take),
             };
             if taken {
@@ -269,17 +303,24 @@ impl Plan {
                     && waits(table)
                     && !state.eq_ignore_ascii_case(OPEN)
                     && !HELD.is_match(state)
-                    && old.and_then(|old| old.state.as_deref()).map(str::trim) != Some(state)
+                    && old.and_then(|old| old.state.as_deref()).map(str::trim)
+                        != Some(state)
                 {
                     let held = format!("held ({state})");
-                    let should = match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
+                    let should = match WAITING.is_match(state)
+                        || REVIEW.is_match(state)
+                        || state.is_empty()
+                    {
                         true => Some(OPEN),
-                        false => (!Need::named(state).is_empty()).then_some(held.as_str()),
+                        false => {
+                            (!Need::named(state).is_empty()).then_some(held.as_str())
+                        }
                     };
                     why.push(Untyped::State(state.to_owned()));
                     line = should.and_then(|should| mend(line, "state", should));
                 }
-                let state = |row: &Row| row.state.as_deref().map(str::trim).map(str::to_owned);
+                let state =
+                    |row: &Row| row.state.as_deref().map(str::trim).map(str::to_owned);
                 if let Some(hold) = row.on_hold().filter(|state| HELD.is_match(state))
                     && waits(table)
                     && row.held_for().is_empty()
@@ -299,10 +340,18 @@ impl Plan {
                 // One that only its table changed, by a column more, stays without its points until its lead gives them,
                 // and so does one of a table from before `after`.
                 let old = old.filter(|_| ended.is_none());
-                let points = match self.cell(row, POINTS).filter(|cell| !cell.is_empty()) {
-                    None if !waits(table) || old.is_some_and(|old| old.says_as(row)) => None,
+                let points = match self.cell(row, POINTS).filter(|cell| !cell.is_empty())
+                {
+                    None if !waits(table) || old.is_some_and(|old| old.says_as(row)) => {
+                        None
+                    }
                     None => Some(Untyped::Unpointed),
-                    Some(cell) if old.and_then(|old| before.cell(old, POINTS)).as_ref() == Some(&cell) => None,
+                    Some(cell)
+                        if old.and_then(|old| before.cell(old, POINTS)).as_ref()
+                            == Some(&cell) =>
+                    {
+                        None
+                    }
                     Some(cell) => cell.parse::<Points>().err().map(Untyped::Points),
                 };
                 if let Some(points) = points {
@@ -347,11 +396,15 @@ impl Plan {
                 }
                 let open = |rows: &[Row]| {
                     rows.iter()
-                        .filter(|one| one.id() == row.id() && RowState::ended(one).is_none())
+                        .filter(|one| {
+                            one.id() == row.id() && RowState::ended(one).is_none()
+                        })
                         .count()
                 };
                 // A pair that stood before is the lead's to part; the write that makes one is refused.
-                let mut others = rows.iter().filter(|one| one.id() == row.id() && !ptr::eq(*one, row));
+                let mut others = rows
+                    .iter()
+                    .filter(|one| one.id() == row.id() && !ptr::eq(*one, row));
                 if open(&rows) > open(&was).max(1)
                     && let Some(other) = others.find(|one| RowState::ended(one).is_none())
                 {
@@ -393,7 +446,9 @@ impl Plan {
         let (rows, was) = (self.rows(), before.rows());
         let olds = Plan::olds(&was, &rows);
         let new = rows.iter().zip(olds).filter(|(row, old)| {
-            row.unfinished() && waits(self.table_of(row)) && old.is_none_or(|old| RowState::ended(old).is_some())
+            row.unfinished()
+                && waits(self.table_of(row))
+                && old.is_none_or(|old| RowState::ended(old).is_some())
         });
         new.map(|(row, _)| row.clone()).collect()
     }
@@ -409,8 +464,12 @@ impl Plan {
         let mut left: Vec<&Row> = was.iter().collect();
         let mut olds = vec![None; rows.len()];
         for same in same {
-            for (row, old) in rows.iter().zip(&mut olds).filter(|(_, old)| old.is_none()) {
-                *old = left.iter().position(|old| same(old, row)).map(|at| left.remove(at));
+            for (row, old) in rows.iter().zip(&mut olds).filter(|(_, old)| old.is_none())
+            {
+                *old = left
+                    .iter()
+                    .position(|old| same(old, row))
+                    .map(|at| left.remove(at));
             }
         }
         olds
@@ -439,7 +498,12 @@ impl Plan {
     fn cell(&self, row: &Row, heading: &str) -> Option<String> {
         let table = self.table_of(row)?;
         let column = table.header.iter().position(|name| name == heading)?;
-        Some(super::cells(&row.line).into_iter().nth(column).unwrap_or_default())
+        Some(
+            super::cells(&row.line)
+                .into_iter()
+                .nth(column)
+                .unwrap_or_default(),
+        )
     }
 
     /// The rows through which the waits of `row`, of task `task`, come back to it, it first and last; none where they
@@ -459,7 +523,9 @@ impl Plan {
         let mut walks = vec![(start.clone(), vec![named(&start)])];
         while let Some(((of, id), path)) = walks.pop() {
             let rows = Plan::read(read, &of, plans)?;
-            let open = rows.iter().find(|one| one.id() == id && RowState::ended(one).is_none());
+            let open = rows
+                .iter()
+                .find(|one| one.id() == id && RowState::ended(one).is_none());
             let Some(at) = open else {
                 continue;
             };

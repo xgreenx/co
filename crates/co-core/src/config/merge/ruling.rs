@@ -1,20 +1,33 @@
 //! Whose merge a change is, the company's or the owner's: approvals.toml's `[gate.merge.never]`, `routine`, `marked`,
 //! `asked` and `reasons`.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::Arc,
+};
 
 use regex::Regex;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use thiserror::Error;
 
-use super::{MergeTable, MergedBy};
-use crate::company::OWNER;
-use crate::config::{ConfigError, PathRule, Routing};
-use crate::globs::Paths;
-use crate::subject::Repo;
+use super::{
+    MergeTable,
+    MergedBy,
+};
+use crate::{
+    company::OWNER,
+    config::{
+        ConfigError,
+        PathRule,
+        Routing,
+    },
+    globs::Paths,
+    subject::Repo,
+};
 
 /// One file a pull request changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,7 +196,10 @@ enum Named {
     /// Those its `globs` hold.
     Globs(Paths),
     /// Those routing.toml's `rules` give its `importance`; no rule before the table is read beside routing.toml.
-    Importance { importance: String, rules: Vec<PathRule> },
+    Importance {
+        importance: String,
+        rules: Vec<PathRule>,
+    },
 }
 
 /// A row that names its paths in no way, or in two.
@@ -243,13 +259,19 @@ impl AskedRow {
         self.repos.contains(repo)
             && match &self.named {
                 Named::Globs(globs) => globs.hold(path),
-                Named::Importance { rules, .. } => rules.iter().any(|rule| rule.matches(repo.as_str(), path)),
+                Named::Importance { rules, .. } => {
+                    rules.iter().any(|rule| rule.matches(repo.as_str(), path))
+                }
             }
     }
 
     /// What still leaves `file` to the owner, when `said` tells whether an approve of a role at the head carries a
     /// check.
-    fn holds(&self, file: &Changed<'_>, said: &impl Fn(&str, &str) -> bool) -> Option<HeldBy> {
+    fn holds(
+        &self,
+        file: &Changed<'_>,
+        said: &impl Fn(&str, &str) -> bool,
+    ) -> Option<HeldBy> {
         if let Some(allowed) = &self.lines
             && !file
                 .shown()
@@ -299,13 +321,19 @@ impl MergeTable {
                 continue;
             };
             let paths = routing.paths.iter();
-            *rules = paths.filter(|rule| rule.importance == *importance).cloned().collect();
-            let pathless = |repo: &&Repo| !rules.iter().any(|rule| rule.covers(repo.as_str()));
+            *rules = paths
+                .filter(|rule| rule.importance == *importance)
+                .cloned()
+                .collect();
+            let pathless =
+                |repo: &&Repo| !rules.iter().any(|rule| rule.covers(repo.as_str()));
             let mut without = row.repos.iter().filter(pathless).peekable();
             if without.peek().is_some() {
                 return Err(ConfigError::Unknown {
                     what: "path rule for the [[gate.merge.asked]] importance",
-                    named: without.map(|repo| format!("{importance} in {repo}")).collect(),
+                    named: without
+                        .map(|repo| format!("{importance} in {repo}"))
+                        .collect(),
                     known: routing.paths.iter().map(PathRule::to_string).collect(),
                 });
             }
@@ -317,12 +345,19 @@ impl MergeTable {
     /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go. What CI
     /// runs and who reviews is the owner's where no row says otherwise, and so is every change while the table has a key
     /// `co` does not know.
-    pub fn ruling(&self, repo: &Repo, files: &[Changed<'_>], said: impl Fn(&str, &str) -> bool) -> Ruling {
+    pub fn ruling(
+        &self,
+        repo: &Repo,
+        files: &[Changed<'_>],
+        said: impl Fn(&str, &str) -> bool,
+    ) -> Ruling {
         if let Some(key) = self.rulings.others.keys().find(|key| *key != BY_HAND) {
             return Ruling::Owner(Critical::UnknownKey(key.clone()));
         }
         let unread = self.rulings.asked.iter().find_map(|row| match &row.named {
-            Named::Importance { importance, rules } if rules.is_empty() => Some(importance),
+            Named::Importance { importance, rules } if rules.is_empty() => {
+                Some(importance)
+            }
             _ => None,
         });
         if let Some(importance) = unread {
@@ -350,14 +385,24 @@ impl MergeTable {
 
     /// The role and the check of each approve that the company's merge of `path` waits for, but of a row that names `lines`.
     pub fn asks(&self, repo: &Repo, path: &str) -> impl Iterator<Item = (&str, &str)> {
-        let never = self.rulings.never.get(repo).is_some_and(|never| never.hold(path));
+        let never = self
+            .rulings
+            .never
+            .get(repo)
+            .is_some_and(|never| never.hold(path));
         let rows = self.rulings.asked.iter();
         rows.filter(move |row| !never && row.lines.is_none() && row.names(repo, path))
             .map(|row| (row.role.as_str(), row.check.as_str()))
     }
 
     /// The rule that leaves `path` of `file` to the owner; none where the company merges it.
-    fn held(&self, repo: &Repo, file: &Changed<'_>, path: &str, said: &impl Fn(&str, &str) -> bool) -> Option<HeldBy> {
+    fn held(
+        &self,
+        repo: &Repo,
+        file: &Changed<'_>,
+        path: &str,
+        said: &impl Fn(&str, &str) -> bool,
+    ) -> Option<HeldBy> {
         let Rulings {
             never,
             routine,
@@ -365,7 +410,9 @@ impl MergeTable {
             asked,
             ..
         } = &self.rulings;
-        let named = |rows: &BTreeMap<Repo, Paths>| rows.get(repo).is_some_and(|paths| paths.hold(path));
+        let named = |rows: &BTreeMap<Repo, Paths>| {
+            rows.get(repo).is_some_and(|paths| paths.hold(path))
+        };
         if named(never) {
             return Some(HeldBy::Never);
         }
@@ -385,6 +432,7 @@ impl MergeTable {
         if Changed::guards(path) {
             return Some(HeldBy::Guard);
         }
-        (self.merger_of(repo) == MergedBy::Owner && !named(routine)).then_some(HeldBy::Unnamed)
+        (self.merger_of(repo) == MergedBy::Owner && !named(routine))
+            .then_some(HeldBy::Unnamed)
     }
 }

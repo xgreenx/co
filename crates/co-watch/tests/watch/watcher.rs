@@ -1,29 +1,51 @@
-use std::path::PathBuf;
-use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{
+        self,
+        RecvTimeoutError,
+        TryRecvError,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_watch::watcher::{Input, Next, StopNotice, Watch};
+use co_watch::watcher::{
+    Input,
+    Next,
+    StopNotice,
+    Watch,
+};
 
 #[test]
 fn an_input_before_the_next_deadline_comes_first() {
     let mut watch = Watch::new();
-    watch.deadlines().set("ci", Instant::now() + Duration::from_secs(30));
+    watch
+        .deadlines()
+        .set("ci", Instant::now() + Duration::from_secs(30));
     watch
         .sender()
         .send(Input::Changed(PathBuf::from("/t/events.jsonl")))
         .unwrap();
     assert_eq!(
         watch.next(),
-        Some(Next::Input(Input::Changed(PathBuf::from("/t/events.jsonl"))))
+        Some(Next::Input(Input::Changed(PathBuf::from(
+            "/t/events.jsonl"
+        ))))
     );
 }
 
 #[test]
 fn a_deadline_that_passes_with_no_input_is_due() {
     let mut watch = Watch::new();
-    watch.deadlines().set("ci", Instant::now() + Duration::from_millis(20));
-    watch.deadlines().set("disk", Instant::now() + Duration::from_secs(600));
+    watch
+        .deadlines()
+        .set("ci", Instant::now() + Duration::from_millis(20));
+    watch
+        .deadlines()
+        .set("disk", Instant::now() + Duration::from_secs(600));
     assert_eq!(watch.next(), Some(Next::Due(vec!["ci"])));
 }
 

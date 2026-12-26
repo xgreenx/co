@@ -1,13 +1,34 @@
 //! `note`: a shown note a member sends back to its reader, ends, or gives the moment that brings it.
 
-use clap::{Args, Subcommand, ValueEnum};
-use co_core::{NoteId, Refusal};
-use co_ledger::Signature;
-use co_ledger::notes::{Ending, Event, Move, Moving, Notes};
+use clap::{
+    Args,
+    Subcommand,
+    ValueEnum,
+};
+use co_core::{
+    NoteId,
+    Refusal,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        Ending,
+        Event,
+        Move,
+        Moving,
+        Notes,
+    },
+};
 
-use super::ledger::Pen;
-use super::memory::propose::{Answers, Back, Told};
-use super::msg::BodyFile;
+use super::{
+    ledger::Pen,
+    memory::propose::{
+        Answers,
+        Back,
+        Told,
+    },
+    msg::BodyFile,
+};
 
 /// `co note`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -84,17 +105,28 @@ impl From<Over> for Ending {
 impl NoteCommand {
     /// Records the move under the store lock, in the caller's name; prints where the note stands. `told` tells where an
     /// event would have come in the last days.
-    pub fn run(self, office: &Pen<'_>, told: impl FnOnce(&Event) -> Result<Told, Refusal>) -> Result<String, Refusal> {
+    pub fn run(
+        self,
+        office: &Pen<'_>,
+        told: impl FnOnce(&Event) -> Result<Told, Refusal>,
+    ) -> Result<String, Refusal> {
         let (id, to, because) = match self {
-            NoteCommand::Recheck(NoteRecheck { id, because }) => (id, Move::Waiting, because),
-            NoteCommand::End(NoteEnd { id, why, because }) => (id, Move::Ended { why: why.into() }, because),
+            NoteCommand::Recheck(NoteRecheck { id, because }) => {
+                (id, Move::Waiting, because)
+            }
+            NoteCommand::End(NoteEnd { id, why, because }) => {
+                (id, Move::Ended { why: why.into() }, because)
+            }
             NoteCommand::Moment(moment) => return moment.run(office, told),
         };
         office.store.write(|write| {
             let by = office.caller()?;
             let notes = Notes::of(write)?;
             let (standing, line) = {
-                let moving = Moving { to, because: &because };
+                let moving = Moving {
+                    to,
+                    because: &because,
+                };
                 notes.move_to(
                     id,
                     moving,
@@ -113,12 +145,18 @@ impl NoteCommand {
 
 impl NoteMomentArgs {
     /// Shows where the event would have come each time, and records it with `--save`.
-    fn run(self, office: &Pen<'_>, told: impl FnOnce(&Event) -> Result<Told, Refusal>) -> Result<String, Refusal> {
+    fn run(
+        self,
+        office: &Pen<'_>,
+        told: impl FnOnce(&Event) -> Result<Told, Refusal>,
+    ) -> Result<String, Refusal> {
         let (Some(id), Some(body)) = (self.id, self.body_file) else {
             let notes = Notes::of(office.store)?;
             let bare = notes.live().filter(|standing| standing.event().is_none());
             return Ok(bare
-                .map(|standing| format!("{} {}\n", standing.note.id, standing.note.form.text))
+                .map(|standing| {
+                    format!("{} {}\n", standing.note.id, standing.note.form.text)
+                })
                 .collect());
         };
         let event = Answers::from(body.read()?.as_str()).event();
@@ -138,7 +176,12 @@ impl NoteMomentArgs {
                 at: office.now,
             };
             let what = event.on.what();
-            let (_, line) = Notes::of(write)?.give_moment(id, event, signature, &office.config.approvals)?;
+            let (_, line) = Notes::of(write)?.give_moment(
+                id,
+                event,
+                signature,
+                &office.config.approvals,
+            )?;
             write.add_rows(&[line], "note moment")?;
             Ok(format!("{places}{id} comes by itself at its {what}\n"))
         })

@@ -2,7 +2,12 @@
 
 use co_store::task::Tasks;
 
-use crate::fixture::{Desk, Outcome, Refused, stuck};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+    stuck,
+};
 
 /// Unknown blocker, and a blocker answered once is answered: a second answer is refused, and so is a question,
 /// which `co answer` ends. Break: drop the resolutions test, and B1 takes a second answer.
@@ -11,14 +16,20 @@ fn an_unknown_or_answered_blocker_is_refused() -> Outcome {
     let desk = Desk::open()?;
     let refusal = desk.co("manager").resolve(desk.id(), "B9", "x").refused();
     assert_eq!(refusal, format!("no open blocker B9 in {}.", desk.task));
-    let refusal = desk.co("manager").resolve(desk.id(), "Q-0001", "x").refused();
+    let refusal = desk
+        .co("manager")
+        .resolve(desk.id(), "Q-0001", "x")
+        .refused();
     assert_eq!(
         refusal,
         "Q-0001 is a question: `co answer Q-0001 \"<answer>\"` ends it."
     );
     desk.write_as("developer", stuck("team-lead"))?;
     desk.co("manager").resolve(desk.id(), "B1", "go")?;
-    let refusal = desk.co("manager").resolve(desk.id(), "B1", "again").refused();
+    let refusal = desk
+        .co("manager")
+        .resolve(desk.id(), "B1", "again")
+        .refused();
     assert_eq!(refusal, format!("no open blocker B1 in {}.", desk.task));
     assert_eq!(desk.store().load(&desk.task)?.resolutions.len(), 1);
     Ok(())
@@ -36,7 +47,10 @@ fn only_the_addressee_or_the_manager_answers_a_blocker() -> Outcome {
             "{refusal}"
         );
         desk.co(answerer).resolve(desk.id(), "B1", "go")?;
-        assert!(desk.store().load(&desk.task)?.open_blockers().is_empty(), "{answerer}");
+        assert!(
+            desk.store().load(&desk.task)?.open_blockers().is_empty(),
+            "{answerer}"
+        );
     }
     Ok(())
 }
@@ -47,7 +61,10 @@ fn a_credential_in_an_answer_is_refused() -> Outcome {
     let desk = Desk::open()?;
     desk.write_as("developer", stuck("team-lead"))?;
     let answer = format!("use AKIA{}", "B".repeat(16));
-    let refusal = desk.co("team-lead").resolve(desk.id(), "B1", &answer).refused();
+    let refusal = desk
+        .co("team-lead")
+        .resolve(desk.id(), "B1", &answer)
+        .refused();
     assert!(refusal.contains("holds a credential"), "{refusal}");
     assert!(desk.store().load(&desk.task)?.resolutions.is_empty());
     Ok(())

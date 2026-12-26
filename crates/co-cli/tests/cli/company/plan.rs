@@ -7,8 +7,7 @@ use super::*;
 fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
     let case = Case::new();
     let _post = case.daemon();
-    let header =
-        "| task | owner | after | points | state |\n|---|---|---|---|---|\n| A. the docs | dev-9 | | 1 | open |\n";
+    let header = "| task | owner | after | points | state |\n|---|---|---|---|---|\n| A. the docs | dev-9 | | 1 | open |\n";
     case.plan(header);
     let typed = format!("{header}| B. the page | dev-9 | A | 2 | waiting |\n");
 
@@ -16,7 +15,9 @@ fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() 
     assert_eq!(ran.code, Some(1), "{}", ran.out);
     assert!(
         ran.err.contains("B: `waiting` is `co`'s to say")
-            && ran.err.contains("\n  | B. the page | dev-9 | A | 2 | open |"),
+            && ran
+                .err
+                .contains("\n  | B. the page | dev-9 | A | 2 | open |"),
         "{}",
         ran.err
     );
@@ -45,7 +46,10 @@ fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
 
     let closed = case.step_done("stopped: a trial");
 
-    let left = format!("{0} is closed with features that no row built: {0}/Talk.", case.task);
+    let left = format!(
+        "{0} is closed with features that no row built: {0}/Talk.",
+        case.task
+    );
     assert!(closed.contains(&left), "{closed}");
 }
 
@@ -57,7 +61,10 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     let case = Case::new();
     let post = case.daemon();
     let out = case.plan(OWNED);
-    assert!(out.contains("sent M-0001 to local_developer: dry-developer"), "{out}");
+    assert!(
+        out.contains("sent M-0001 to local_developer: dry-developer"),
+        "{out}"
+    );
     assert_eq!(
         post.mail("developer"),
         [(Kind::Ask, case.brief("developer", &format!("{ROW_A}\n")))]
@@ -94,10 +101,18 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     case.plan(&OWNED.replace(ROW_A, noted));
     let plan = case.folder.root().join(&case.task).join("plan.md");
     let label = "A, task: A. `next_owners` (the wake keeps its order)";
-    let changed = format!("{}: your rows of {} changed:\n{label}\n", case.task, plan.display());
+    let changed = format!(
+        "{}: your rows of {} changed:\n{label}\n",
+        case.task,
+        plan.display()
+    );
     assert_eq!(post.mail("developer"), [(Kind::Notice, changed)]);
-    let own = "| D. replay | dry-team-lead | `build/tests/test_turnwatch_replay.py` | open |";
-    let ran = case.plan_as("team-lead", &format!("{}{own}\n", OWNED.replace(ROW_A, noted)));
+    let own =
+        "| D. replay | dry-team-lead | `build/tests/test_turnwatch_replay.py` | open |";
+    let ran = case.plan_as(
+        "team-lead",
+        &format!("{}{own}\n", OWNED.replace(ROW_A, noted)),
+    );
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert_eq!(post.waiting(), 0, "{}", ran.out);
 }
@@ -112,7 +127,10 @@ fn a_brief_that_fails_is_said_and_the_plan_stays() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert_eq!(
         ran.err,
-        format!("co: the brief to local_developer on {} failed: disk full\n", case.task)
+        format!(
+            "co: the brief to local_developer on {} failed: disk full\n",
+            case.task
+        )
     );
     assert_eq!(case.file("plan.md"), OWNED);
 }
@@ -130,12 +148,24 @@ fn a_plan_write_prints_its_diff_and_refuses_a_base_that_moved() {
         .expect("the held plan");
     let base = case.saved("base.md", &held);
     let write = |base: &str| {
-        let args = ["plan", &case.task, "plan.md", "--body-file", "-", "--base-file", base];
+        let args = [
+            "plan",
+            &case.task,
+            "plan.md",
+            "--body-file",
+            "-",
+            "--base-file",
+            base,
+        ];
         case.co("manager", &args, PLAN)
     };
     let ran = write(&base);
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert!(ran.out.starts_with("--- plan.md before\n+++ plan.md\n"), "{}", ran.out);
+    assert!(
+        ran.out.starts_with("--- plan.md before\n+++ plan.md\n"),
+        "{}",
+        ran.out
+    );
     assert!(
         ran.out.contains(concat!(
             "\n+| A. the docs | free (developer) | ",
@@ -172,7 +202,10 @@ fn a_step_moves_the_task_and_the_route_names_who_agrees_it() {
     case.daemon();
     let task = case.folder.create("Routed", &session("local_manager")).id;
     let ran = case.co("manager", &["step", &task, "triage"], "");
-    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""));
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (Some(0), "", "")
+    );
     let moved = case.folder.store().load(&task).expect("the task");
     assert_eq!(moved.step(), Step::Triage);
     let ran = case.co("manager", &["route", &task, "--yes", "security, "], "");
@@ -185,7 +218,11 @@ fn a_step_moves_the_task_and_the_route_names_who_agrees_it() {
     assert!(!route.agree.is_empty(), "a security answer needs agreement");
     assert_eq!(
         ran.out,
-        format!("{task}: {}, agreement from {}\n", route.name, route.agree.join(", "))
+        format!(
+            "{task}: {}, agreement from {}\n",
+            route.name,
+            route.agree.join(", ")
+        )
     );
     let ran = case.co("manager", &["step", &task, "nowhere"], "");
     assert_eq!(ran.code, Some(2));
@@ -200,7 +237,14 @@ fn an_assigned_team_lead_hears_its_brief_and_writes_the_plan() {
     let case = Case::new();
     let post = case.daemon();
 
-    let args = ["assign", &case.task, "team-lead", "local_lead2", "--name", "lead-2x"];
+    let args = [
+        "assign",
+        &case.task,
+        "team-lead",
+        "local_lead2",
+        "--name",
+        "lead-2x",
+    ];
     let ran = case.co("manager", &args, "");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.err);
     let mail = post.mail("lead2");
@@ -216,7 +260,10 @@ fn an_assigned_team_lead_hears_its_brief_and_writes_the_plan() {
     let planned = case.plan_as("lead2", PLAN);
     assert_eq!(planned.code, Some(0), "{}", planned.err);
     assert_eq!(
-        case.folder.store().text(&case.task, TaskFile::Plan).expect("the plan"),
+        case.folder
+            .store()
+            .text(&case.task, TaskFile::Plan)
+            .expect("the plan"),
         PLAN
     );
 }

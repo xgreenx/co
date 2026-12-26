@@ -1,9 +1,14 @@
 //! The content words of a text, and how close two texts are by them.
 
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeSet,
+    sync::LazyLock,
+};
 
-use co_core::{STOPWORDS, pattern};
+use co_core::{
+    STOPWORDS,
+    pattern,
+};
 use regex::Regex;
 
 /// At or above this share of shared words two statements say the same thing.
@@ -17,9 +22,12 @@ const RELATED_JACCARD: f64 = 0.45;
 /// The fewest content words an overlap or restatement counts on, and a sentence needs.
 pub(crate) const OVERLAP_MIN_WORDS: usize = 6;
 
-const NEGATIONS: [&str; 8] = ["not", "no", "never", "none", "nothing", "without", "cannot", "nor"];
+const NEGATIONS: [&str; 8] = [
+    "not", "no", "never", "none", "nothing", "without", "cannot", "nor",
+];
 /// Each suffix a stem drops, with what replaces it; the first that fits applies.
-const SUFFIXES: [(&str, &str); 5] = [("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", "")];
+const SUFFIXES: [(&str, &str); 5] =
+    [("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", "")];
 
 static NOT: LazyLock<Regex> = pattern!(r"n't\b");
 static WORD: LazyLock<Regex> = pattern!(r"[a-z0-9_]+");

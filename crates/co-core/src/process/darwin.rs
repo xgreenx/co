@@ -1,11 +1,23 @@
 //! macOS: sysinfo reads a process of this user (its parent, start, executable, argv and environment).
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+};
 
-use sysinfo::{Pid as SysPid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System as Table, UpdateKind};
+use sysinfo::{
+    Pid as SysPid,
+    ProcessRefreshKind,
+    ProcessStatus,
+    ProcessesToUpdate,
+    System as Table,
+    UpdateKind,
+};
 
-use super::{Pid, Proc};
+use super::{
+    Pid,
+    Proc,
+};
 
 impl Pid {
     /// The process, or none when no such process runs.
@@ -22,7 +34,9 @@ impl Pid {
         if process.status() == ProcessStatus::Zombie {
             return None;
         }
-        let ppid = Pid(process.parent().and_then(|p| i32::try_from(p.as_u32()).ok())?);
+        let ppid = Pid(process
+            .parent()
+            .and_then(|p| i32::try_from(p.as_u32()).ok())?);
         let since = i64::try_from(process.start_time()).ok()?;
         let text = |w: &OsStr| w.to_string_lossy().into_owned();
         let env: BTreeMap<String, String> = process

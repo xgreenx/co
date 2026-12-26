@@ -1,9 +1,11 @@
 //! Times as instants: the logs write stamps of different precision, which misorder as text (`…:30Z` after
 //! `…:30.549Z`).
 
-use jiff::Timestamp;
-use jiff::civil::Date;
-use jiff::tz::TimeZone;
+use jiff::{
+    Timestamp,
+    civil::Date,
+    tz::TimeZone,
+};
 
 /// An instant's UTC date, which the document's days are keyed by.
 pub trait UtcDay {

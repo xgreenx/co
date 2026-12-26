@@ -3,11 +3,17 @@
 //! checkout. Every call of the session re-reads what it loads, so an unused tool's schema or a server's instructions
 //! cost tokens on each call.
 
-use std::ffi::OsString;
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    fs,
+    path::PathBuf,
+};
 
-use co_core::{Build, Home, RoleSettings};
+use co_core::{
+    Build,
+    Home,
+    RoleSettings,
+};
 use co_store::roster::Member;
 
 use crate::servers::WakeServers;
@@ -84,10 +90,12 @@ impl Profile {
     /// (`[a-z0-9]+(-[a-z0-9]+)*`), one of the company's own folders there, or a folder that is a link, which could
     /// point at a parent.
     pub fn folder(&self, home: &Home) -> Option<PathBuf> {
-        let plain = self
-            .name
-            .split('-')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+        let plain = self.name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        });
         let reserved = [home.watcher(), home.work().join(PASSES)]
             .iter()
             .any(|folder| folder.file_name().is_some_and(|name| *name == *self.name));
@@ -105,9 +113,14 @@ impl Profile {
     /// list is one `=` token: these options take several values, and a prompt after a spaced list would be read as one
     /// more.
     pub fn argv(&self, home: &Home, servers: &WakeServers) -> Vec<OsString> {
-        let mut flags = vec![OsString::from(format!("--disallowedTools={}", UNUSED_TOOLS.join(",")))];
+        let mut flags = vec![OsString::from(format!(
+            "--disallowedTools={}",
+            UNUSED_TOOLS.join(",")
+        ))];
         // A resumed claude does not take the effort its conversation ran at.
-        flags.extend(["--effort".to_owned(), self.settings.effort.to_string()].map(OsString::from));
+        flags.extend(
+            ["--effort".to_owned(), self.settings.effort.to_string()].map(OsString::from),
+        );
         if !self.settings.user_servers {
             flags.push(OsString::from("--strict-mcp-config"));
         }

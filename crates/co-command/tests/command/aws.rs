@@ -1,13 +1,37 @@
 //! Sessions of AWS accounts: how the daemon signs in, what cuts a session, and which are kept.
 
-use std::fs;
-use std::sync::{Arc, Mutex};
+use std::{
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_command::aws::{AwsAccounts, AwsError, Format, Session, Sessions};
-use co_command::ghapp::handed::Secret;
-use co_core::{Build, Clock as _, Command, CommandRunner, Done, Env, RunError};
+use co_command::{
+    aws::{
+        AwsAccounts,
+        AwsError,
+        Format,
+        Session,
+        Sessions,
+    },
+    ghapp::handed::Secret,
+};
+use co_core::{
+    Build,
+    Clock as _,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    RunError,
+};
 use co_fixtures::clock::Hands;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 const SIGNED_IN: &str = r#"{"Version":1,"AccessKeyId":"OWN","SecretAccessKey":"own-key","SessionToken":"own-token","Expiration":"2026-01-31T13:00:00Z"}"#;
@@ -80,11 +104,18 @@ impl CommandRunner for Programs {
             .filter(|_| self.after <= before && before <= self.after + 1);
         let (code, stdout) = match (program.as_str(), refusal) {
             ("curl", refusal) => {
-                let expected = Command::new(["curl", "-q", "--config", "-"].map(str::to_owned), command.deadline())
-                    .env(Env([("PATH".into(), "/bin:/usr/bin".into())].into()))
-                    .input(ASKED);
-                self.as_asked.lock().expect("the calls").push(*command == expected);
-                refusal.map_or_else(|| (0, self.gives()), |refusal| (22, refusal.to_owned()))
+                let expected = Command::new(
+                    ["curl", "-q", "--config", "-"].map(str::to_owned),
+                    command.deadline(),
+                )
+                .env(Env([("PATH".into(), "/bin:/usr/bin".into())].into()))
+                .input(ASKED);
+                self.as_asked
+                    .lock()
+                    .expect("the calls")
+                    .push(*command == expected);
+                refusal
+                    .map_or_else(|| (0, self.gives()), |refusal| (22, refusal.to_owned()))
             }
             _ => (0, self.signs_in.to_owned()),
         };
@@ -188,7 +219,11 @@ fn a_session_prints_as_aws_reads_it() {
 #[test]
 fn a_session_serves_its_own_member_until_twenty_minutes_before_its_end() {
     let desk = Desk::new();
-    let id = |member: &str| desk.session(member, "test").expect("a session").access_key_id;
+    let id = |member: &str| {
+        desk.session(member, "test")
+            .expect("a session")
+            .access_key_id
+    };
     assert_eq!(id("dev-1"), "HANDED-2");
     assert_eq!(id("dev-1"), "HANDED-2");
     assert_eq!(id("dev-2"), "HANDED-3");
@@ -206,13 +241,19 @@ fn the_daemon_signs_in_again_before_its_own_session_ends() {
     desk.session("dev-1", "test").expect("a session");
     desk.programs.clock.pass(SignedDuration::from_mins(56));
     desk.session("dev-1", "test").expect("a session");
-    assert_eq!(desk.started(), ["/bin/signs-in", "curl", "/bin/signs-in", "curl"]);
+    assert_eq!(
+        desk.started(),
+        ["/bin/signs-in", "curl", "/bin/signs-in", "curl"]
+    );
 }
 
 /// Break: key a kept session by the profile's name alone.
 #[test]
 fn a_changed_table_hands_out_a_new_session() {
-    for (was, now) in [("acme-state", "acme-other"), ("lambda:ListFunctions", "lambda:List*")] {
+    for (was, now) in [
+        ("acme-state", "acme-other"),
+        ("lambda:ListFunctions", "lambda:List*"),
+    ] {
         let desk = Desk::new();
         desk.session("dev-1", "test").expect("a session");
         desk.lay(&TABLE.replace(was, now));
@@ -225,7 +266,11 @@ fn a_changed_table_hands_out_a_new_session() {
 #[test]
 fn a_refused_or_unknown_profile_starts_no_program() {
     let desk = Desk::new();
-    let why = |profile: &str| desk.session("dev-1", profile).expect_err("a refusal").to_string();
+    let why = |profile: &str| {
+        desk.session("dev-1", profile)
+            .expect_err("a refusal")
+            .to_string()
+    };
     assert_eq!(
         why("billing"),
         "no session of \"billing\" is handed out: a team lead looks there"
@@ -238,12 +283,17 @@ fn a_refused_or_unknown_profile_starts_no_program() {
 #[test]
 fn a_table_that_would_give_too_much_does_not_read() {
     let desk = Desk::new();
-    let policies = r#"policies = ["arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]"#;
+    let policies =
+        r#"policies = ["arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]"#;
     for (from, to, why) in [
         (policies, "policies = []", "names no policy"),
         (policies, "", "missing field `policies`"),
         ("billing =", "test =", "under both"),
-        ("sign_in = \"company\"", "sign_in = \"other\"", "no program \"other\""),
+        (
+            "sign_in = \"company\"",
+            "sign_in = \"other\"",
+            "no program \"other\"",
+        ),
         ("role/company", "user/company", "is no role"),
         ("arn:aws:iam::1", "arn:aws-us-gov:iam::1", "is no role"),
         ("closed_buckets", "closed_bucket", "unknown field"),
@@ -266,7 +316,10 @@ fn a_company_without_the_file_has_no_accounts() {
 #[test]
 fn what_the_sign_in_program_printed_is_not_told() {
     let desk = Desk::of(r#"{"SecretAccessKey":"own-key"}"#, None);
-    let why = desk.session("dev-1", "test").expect_err("no session").to_string();
+    let why = desk
+        .session("dev-1", "test")
+        .expect_err("no session")
+        .to_string();
     assert_eq!(why, "/bin/signs-in printed no session");
 }
 
@@ -275,7 +328,10 @@ fn what_the_sign_in_program_printed_is_not_told() {
 fn a_refusal_of_aws_is_told_in_its_words() {
     let refusal = r#"{"Error":{"Code":"AccessDenied","Message":"not yours","Type":"Sender"},"RequestId":"1"}"#;
     let desk = Desk::of(SIGNED_IN, Some(refusal));
-    let why = desk.session("dev-1", "test").expect_err("a refusal").to_string();
+    let why = desk
+        .session("dev-1", "test")
+        .expect_err("a refusal")
+        .to_string();
     assert_eq!(
         why,
         "AWS refused a session of arn:aws:iam::123456789012:role/company: AccessDenied: not yours"
@@ -286,13 +342,16 @@ fn a_refusal_of_aws_is_told_in_its_words() {
 /// in anew for a refusal of the role.
 #[test]
 fn the_daemon_signs_in_again_where_aws_refuses_its_own_session() {
-    let refuses = |code: &str| format!(r#"{{"Error":{{"Code":"{code}","Message":"no","Type":"Sender"}}}}"#);
+    let refuses = |code: &str| {
+        format!(r#"{{"Error":{{"Code":"{code}","Message":"no","Type":"Sender"}}}}"#)
+    };
     for (code, again) in [
         ("InvalidClientTokenId", true),
         ("ExpiredToken", true),
         ("AccessDenied", false),
     ] {
-        let mut desk = Desk::of(SIGNED_IN, Some(Box::leak(refuses(code).into_boxed_str())));
+        let mut desk =
+            Desk::of(SIGNED_IN, Some(Box::leak(refuses(code).into_boxed_str())));
         desk.programs.after = 2;
         desk.sessions = Sessions::of(desk.programs.clone(), desk.programs.clock.clone());
         desk.session("dev-1", "test").expect("a session");

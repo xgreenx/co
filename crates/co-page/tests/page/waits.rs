@@ -1,29 +1,86 @@
 //! `page.waits`: what it says of each thing that waits on the owner, and what it counts alone.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::daemon::Serves as _;
-use co_core::details::{Details, His};
-use co_core::{Blocker, Build, Clock, Created, DecisionId, StaffLimits, Way};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{assigned, linked, step};
-use co_ledger::decisions::{Draft, Ends, Level, Reach};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
-use co_messages::messages::room::Room;
-use co_messages::msg::buttons::KeptButtons;
-use co_messages::word::{Came, Form, Word, Words};
-use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingAnswer, WaitingHold, WaitingItem};
+use co_core::{
+    Blocker,
+    Build,
+    Clock,
+    Created,
+    DecisionId,
+    StaffLimits,
+    Way,
+    company::OWNER_WORD,
+    daemon::Serves as _,
+    details::{
+        Details,
+        His,
+    },
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::{
+        assigned,
+        linked,
+        step,
+    },
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Level,
+    Reach,
+};
+use co_messages::{
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Awaited,
+            AwaitedEdited,
+            AwaitedLater,
+            Record,
+        },
+        room::Room,
+    },
+    msg::buttons::KeptButtons,
+    word::{
+        Came,
+        Form,
+        Word,
+        Words,
+    },
+};
+use co_page::waits::{
+    Ended,
+    OnOwner,
+    Owned,
+    OwnerWaits,
+    WaitingAnswer,
+    WaitingHold,
+    WaitingItem,
+};
 use co_shown::Line;
 use co_store::task::Step;
 use jiff::Timestamp;
 
-use crate::button::Told;
-use crate::day::{Page, at, blocker, created, resolved};
-use crate::decisions::cart;
-use crate::talk::Everybody;
+use crate::{
+    button::Told,
+    day::{
+        Page,
+        at,
+        blocker,
+        created,
+        resolved,
+    },
+    decisions::cart,
+    talk::Everybody,
+};
 
 /// A text that shows nothing of what turns it around, and carries its markup as it is.
 const TURNED: &str = "Open <b>the\u{202e} shop</b>\u{200b}";
@@ -150,7 +207,9 @@ impl Page {
 
     /// The same after `records`, with what GitHub tells of the buttons; none where the daemon takes no press.
     pub(crate) fn waits_with(&self, records: Vec<Record>, told: Option<Told>) -> OnOwner {
-        self.owner_waits(records, told).serve(()).expect("an answer")
+        self.owner_waits(records, told)
+            .serve(())
+            .expect("an answer")
     }
 
     /// The messages' log once it holds `records`.
@@ -174,7 +233,12 @@ impl Page {
     fn words(&self, room: &Arc<Room>) -> Words {
         let settings = settings(StaffLimits::default());
         let folder = self.home.path().join("words");
-        Words::open(&folder, Arc::new(Everybody(Arc::clone(room))), settings, Arc::new(Now))
+        Words::open(
+            &folder,
+            Arc::new(Everybody(Arc::clone(room))),
+            settings,
+            Arc::new(Now),
+        )
     }
 
     /// Has the owner answer `text` to `item` at [`NOW`].
@@ -186,7 +250,10 @@ impl Page {
     fn says_to(&self, form: u32, item: &Awaited, back: bool, text: &str) {
         let room = self.room_in(&format!("answered-{form}"), vec![item.clone().into()]);
         let words = self.words(&room);
-        let mark = room.read(|mailroom| mailroom.item(item)).mark().expect("a mark");
+        let mark = room
+            .read(|mailroom| mailroom.item(item))
+            .mark()
+            .expect("a mark");
         let (item, text) = (item.n, text.to_owned());
         let word = match back {
             true => Word::AskBack { item, mark, text },
@@ -206,11 +273,16 @@ impl Page {
     }
 
     /// The route over a list that holds `records`, with the answers the owner gave before.
-    pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
+    pub(crate) fn owner_waits(
+        &self,
+        records: Vec<Record>,
+        told: Option<Told>,
+    ) -> OwnerWaits {
         let room = self.room(records);
         let folder = self.home.path().join("messages");
         let buttons = told.map(|told| {
-            let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
+            let buttons =
+                KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
             buttons.read_due();
             Arc::new(buttons)
         });
@@ -233,7 +305,11 @@ fn an_item_comes_whole_with_who_asks() {
     let page = Page::open();
     let whole = Awaited {
         details: Some(details("Close it again.")),
-        link: Some("https://github.com/acme/shop/pull/9".parse().expect("a link")),
+        link: Some(
+            "https://github.com/acme/shop/pull/9"
+                .parse()
+                .expect("a link"),
+        ),
         ..item(2, TURNED)
     };
     let waits = page.waits(vec![item(1, "Pick a name"), whole]);
@@ -245,7 +321,10 @@ fn an_item_comes_whole_with_who_asks() {
         (1, "Pick a name", &None)
     );
 
-    assert_eq!((whole.n, whole.what.as_str(), whole.since), (2, PLAIN, at(2)));
+    assert_eq!(
+        (whole.n, whole.what.as_str(), whole.since),
+        (2, PLAIN, at(2))
+    );
     assert_eq!(whole.by.as_ref().map(|name| name.as_str()), Some("manager"));
     assert_eq!(whole.recommend.as_str(), "yes");
     let link = whole.link.as_ref().map(ToString::to_string);
@@ -314,7 +393,11 @@ fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_
         .collect();
     let waits = page.waits(items);
     assert_eq!(waits.hidden, 0);
-    let ends = |item: &WaitingItem| item.details.as_ref().expect("the details").choices[0].ends.clone();
+    let ends = |item: &WaitingItem| {
+        item.details.as_ref().expect("the details").choices[0]
+            .ends
+            .clone()
+    };
     assert_eq!(
         waits.items.iter().map(ends).collect::<Vec<_>>(),
         vec![Some(Ended::Earlier); 5]
@@ -327,8 +410,12 @@ fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_
 fn the_list_stands_when_the_projects_cannot_be_read() {
     let page = Page::open();
     let ids = page.says([cart()]);
-    fs::remove_file(page.home.path().join("build").join("projects.toml")).expect("the projects");
-    let items = ids.into_iter().map(|id| ending(1, id)).chain([item(2, "Pick a name")]);
+    fs::remove_file(page.home.path().join("build").join("projects.toml"))
+        .expect("the projects");
+    let items = ids
+        .into_iter()
+        .map(|id| ending(1, id))
+        .chain([item(2, "Pick a name")]);
     let waits = page.waits(items.collect());
     let ends: Vec<_> = waits
         .items
@@ -353,7 +440,10 @@ fn an_item_says_what_makes_it_the_owners_to_decide() {
     let kept = page.says([keeping("each new colour"), keeping("the till of T-0008")]);
     let decisions = kept.into_iter().map(His::Decision);
     let items = decisions
-        .chain([His::Topic("prices".into()), His::Act("merge a contract".into())])
+        .chain([
+            His::Topic("prices".into()),
+            His::Act("merge a contract".into()),
+        ])
         .zip(1..)
         .map(|(his, n)| Awaited {
             details: Some(Details {
@@ -403,9 +493,17 @@ fn a_decision_for_a_repository_is_read_by_that_repositorys_requests() {
     let ends: Vec<_> = waits
         .items
         .iter()
-        .map(|item| item.details.as_ref().expect("the details").choices[0].ends.clone())
+        .map(|item| {
+            item.details.as_ref().expect("the details").choices[0]
+                .ends
+                .clone()
+        })
         .collect();
-    assert_eq!(ends[0], Some(Ended::Earlier), "the page hides what it names");
+    assert_eq!(
+        ends[0],
+        Some(Ended::Earlier),
+        "the page hides what it names"
+    );
     assert!(matches!(ends[1], Some(Ended::Decision { .. })), "{ends:?}");
 }
 
@@ -448,7 +546,10 @@ fn an_answered_item_says_so_with_the_owners_words() {
     let answered = named.answered.as_ref().expect("an answer");
     assert_eq!(answered.at, at(NOW));
     assert_eq!(answered.words.as_ref().map(Line::as_str), Some("Yes."));
-    assert_eq!((&named.wrote, &open.answered, &open.wrote), (&None, &None, &None));
+    assert_eq!(
+        (&named.wrote, &open.answered, &open.wrote),
+        (&None, &None, &None)
+    );
 }
 
 /// Breaks: count whatever the owner types as an answer; leave those words out; keep an answer that the owner's next
@@ -473,9 +574,15 @@ fn words_that_are_none_of_its_answers_leave_an_item_open() {
             page.says_to(form, &asked, *back, text);
         }
         let item = page.waits(vec![asked.clone()]).items.remove(0);
-        let words = |said: Option<WaitingAnswer>| said.and_then(|said| said.words).map(|words| words.to_string());
+        let words = |said: Option<WaitingAnswer>| {
+            said.and_then(|said| said.words)
+                .map(|words| words.to_string())
+        };
         assert_eq!(
-            (words(item.answered).as_deref(), words(item.wrote).as_deref()),
+            (
+                words(item.answered).as_deref(),
+                words(item.wrote).as_deref()
+            ),
             (answered, wrote),
             "{said:?}"
         );
@@ -504,7 +611,10 @@ fn an_item_asked_again_is_open_again() {
         open(NOW, "Pick a longer name"),
         "another question in the second of the answer"
     );
-    assert!(!open(NOW - 1, "Pick a name"), "the question as the owner answered it");
+    assert!(
+        !open(NOW - 1, "Pick a name"),
+        "the question as the owner answered it"
+    );
 }
 
 /// Break: count it as hidden, which reads as waiting, or show the words.
@@ -534,7 +644,10 @@ fn an_item_put_off_stands_apart_until_its_time_comes() {
         "Pick a menu",
         "Open T-0008",
     ];
-    let mut records: Vec<Record> = (1..).zip(names).map(|(n, what)| item(n, what).into()).collect();
+    let mut records: Vec<Record> = (1..)
+        .zip(names)
+        .map(|(n, what)| item(n, what).into())
+        .collect();
     records.extend([
         later(1, Some(NOW + 60)),
         later(2, Some(NOW + 30)),
@@ -545,7 +658,11 @@ fn an_item_put_off_stands_apart_until_its_time_comes() {
     ]);
     let waits = page.waits_with(records, Some(Told::Nothing));
     let waiting: Vec<u32> = waits.items.iter().map(|item| item.n).collect();
-    let put_off: Vec<_> = waits.later.iter().map(|later| (later.item.n, later.until)).collect();
+    let put_off: Vec<_> = waits
+        .later
+        .iter()
+        .map(|later| (later.item.n, later.until))
+        .collect();
     assert_eq!(waiting, [3, 4, 5]);
     assert_eq!(put_off, [(2, at(NOW + 30)), (1, at(NOW + 60))]);
     assert_eq!((waits.hidden, waits.later_hidden), (0, 1));
@@ -557,7 +674,12 @@ fn an_open_blocker_to_the_owner_says_who_raised_it() {
     let page = Page::open();
     page.log("T-0001", 1, "local_dev", asked("B1", "Which name?").into());
     page.log("T-0001", 2, "local_dev", asked("B2", TURNED).into());
-    page.log("T-0001", 3, "local_dev", blocker("Which colour?", &[]).into());
+    page.log(
+        "T-0001",
+        3,
+        "local_dev",
+        blocker("Which colour?", &[]).into(),
+    );
     page.log("T-0001", 4, "local_manager", resolved("Shop"));
     let detailed = Blocker {
         recommend: "yes".into(),
@@ -566,14 +688,24 @@ fn an_open_blocker_to_the_owner_says_who_raised_it() {
     };
     page.log("T-0001", 5, "local_gone", detailed.into());
     page.log("T-0002", 0, "local_manager", created());
-    page.log("T-0002", 1, "local_manager", asked("B1", "Too late?").into());
+    page.log(
+        "T-0002",
+        1,
+        "local_manager",
+        asked("B1", "Too late?").into(),
+    );
     page.log("T-0002", 2, "local_manager", step(Step::Done, ""));
 
     let waits = page.waits(Vec::new());
     let told = waits.blockers.iter().map(|raised| {
         let by = raised.by.as_ref().map(|name| name.as_str());
         let recommend = raised.recommend.as_ref().map(Line::as_str);
-        (raised.blocker.id.as_str(), raised.what.as_str(), by, recommend)
+        (
+            raised.blocker.id.as_str(),
+            raised.what.as_str(),
+            by,
+            recommend,
+        )
     });
     assert_eq!(
         told.collect::<Vec<_>>(),
@@ -583,7 +715,9 @@ fn an_open_blocker_to_the_owner_says_who_raised_it() {
         ]
     );
     let details = waits.blockers[1].details.as_ref().expect("details");
-    assert!(matches!(details.holds.as_slice(), [WaitingHold::Member(name), _] if name.as_str() == "dev-1"));
+    assert!(
+        matches!(details.holds.as_slice(), [WaitingHold::Member(name), _] if name.as_str() == "dev-1")
+    );
     assert_eq!(waits.hidden, 0);
 }
 
@@ -612,7 +746,11 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
         ..item(0, "Pick a name")
     };
     let link = Awaited {
-        link: Some("https://github.com/acme/shop/pull/71".parse().expect("a link")),
+        link: Some(
+            "https://github.com/acme/shop/pull/71"
+                .parse()
+                .expect("a link"),
+        ),
         ..item(0, "Pick a name")
     };
     // A bare number is a pull request of the linked repository, and of any where no task that reads says
@@ -623,7 +761,11 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
     };
     page.log("T-0002", 0, "local_manager", of_other.into());
     let numbered = Awaited {
-        link: Some("https://github.com/acme/shop/pull/9".parse().expect("a link")),
+        link: Some(
+            "https://github.com/acme/shop/pull/9"
+                .parse()
+                .expect("a link"),
+        ),
         details: Some(Details {
             task: Some("T-0002".parse().expect("a task")),
             ..details("Close it again.")
@@ -652,17 +794,35 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
         of_unread("T-0999"),
         secret,
     ];
-    let items = hidden.into_iter().zip(2..).map(|(item, n)| Awaited { n, ..item });
-    let items: Vec<Awaited> = [item(1, "Pick a colour")].into_iter().chain(items).collect();
+    let items = hidden
+        .into_iter()
+        .zip(2..)
+        .map(|(item, n)| Awaited { n, ..item });
+    let items: Vec<Awaited> = [item(1, "Pick a colour")]
+        .into_iter()
+        .chain(items)
+        .collect();
 
     page.log("T-0001", 1, "local_dev", asked("B1", "After #71?").into());
-    page.log("T-0004", 1, "local_dev", asked("B1", "Which Prices?").into());
+    page.log(
+        "T-0004",
+        1,
+        "local_dev",
+        asked("B1", "Which Prices?").into(),
+    );
     page.log("T-0008", 1, "local_dev", asked("B1", "Which till?").into());
     page.log("T-0001", 2, "local_dev", asked("B2", "Which till?").into());
 
     let waits = page.waits(items);
-    assert_eq!(waits.items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
-    let told: Vec<&str> = waits.blockers.iter().map(|raised| raised.what.as_str()).collect();
+    assert_eq!(
+        waits.items.iter().map(|item| item.n).collect::<Vec<_>>(),
+        [1]
+    );
+    let told: Vec<&str> = waits
+        .blockers
+        .iter()
+        .map(|raised| raised.what.as_str())
+        .collect();
     assert_eq!(told, ["Which till?"]);
     assert_eq!(waits.hidden, 10 + 3);
 }
@@ -686,7 +846,12 @@ fn what_a_member_named_after_a_listed_task_asks_is_counted_alone() {
 #[test]
 fn a_task_whose_log_does_not_read_is_counted() {
     let page = Page::open();
-    page.log("T-0001", 1, "local_dev", linked("https://github.com/acme/shop/pull/9"));
+    page.log(
+        "T-0001",
+        1,
+        "local_dev",
+        linked("https://github.com/acme/shop/pull/9"),
+    );
     for task in ["T-0005", "T-0008"] {
         page.line(task, "no event");
     }

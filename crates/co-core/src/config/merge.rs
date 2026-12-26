@@ -3,22 +3,40 @@
 mod by_itself;
 mod ruling;
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::Group;
-use super::approvals::{Gate, GateName, GateRow};
-use crate::company::OWNER_WORD;
-use crate::globs::Globs;
-use crate::subject::{Repo, RepoError};
+use super::{
+    Group,
+    approvals::{
+        Gate,
+        GateName,
+        GateRow,
+    },
+};
+use crate::{
+    company::OWNER_WORD,
+    globs::Globs,
+    subject::{
+        Repo,
+        RepoError,
+    },
+};
 
 pub use by_itself::ByHand;
 use by_itself::SelfMerges;
 use ruling::Rulings;
-pub use ruling::{Changed, Critical, HeldBy, Ruling};
+pub use ruling::{
+    Changed,
+    Critical,
+    HeldBy,
+    Ruling,
+};
 
 /// The account that acts on a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -59,7 +77,10 @@ impl TryFrom<String> for MergedBy {
         match word.as_str() {
             "company" => Ok(MergedBy::Company),
             OWNER_WORD => Ok(MergedBy::Owner),
-            _ => Err(UnknownWord { word, other: "company" }),
+            _ => Err(UnknownWord {
+                word,
+                other: "company",
+            }),
         }
     }
 }
@@ -176,7 +197,9 @@ enum TestedError {
 impl TryFrom<TestedRow> for TestedRule {
     type Error = TestedError;
 
-    fn try_from(TestedRow { repo, globs, run }: TestedRow) -> Result<TestedRule, TestedError> {
+    fn try_from(
+        TestedRow { repo, globs, run }: TestedRow,
+    ) -> Result<TestedRule, TestedError> {
         if run.trim().is_empty() {
             return Err(TestedError::NoRun(repo));
         }

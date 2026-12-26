@@ -1,19 +1,40 @@
 //! How CI ended on a pull request, and what is left to do once it passed or a review came in after it.
 
-use crate::hook::left::{Left, Reviewed};
-use crate::hook::linked::Linked;
-use crate::hook::logged::Untold;
-use crate::hook::notices::Teller;
-use crate::hook::notices::told::Told;
-use co_core::{PullRequestRef, Sha};
-use co_github::{Answers, Ci, GitHub, GitHubError, Outcome, RequiredChecks};
+use crate::hook::{
+    left::{
+        Left,
+        Reviewed,
+    },
+    linked::Linked,
+    logged::Untold,
+    notices::{
+        Teller,
+        told::Told,
+    },
+};
+use co_core::{
+    PullRequestRef,
+    Sha,
+};
+use co_github::{
+    Answers,
+    Ci,
+    GitHub,
+    GitHubError,
+    Outcome,
+    RequiredChecks,
+};
 use std::slice;
 
 impl<G: GitHub> Teller<G> {
     /// Tells the member `linked` names what CI's end on `pr` asks of it, where the company opened it: red checks, a draft
     /// to make ready, or the merge line to send. Passed CI that waits for a review asks nothing of it. Each reviewer its
     /// head left behind hears that it passed.
-    pub(crate) fn ended(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+    pub(crate) fn ended(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+    ) -> Result<(), Untold> {
         let ci = self.ci(pr).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: GitHub was not read");
             Untold
@@ -30,7 +51,9 @@ impl<G: GitHub> Teller<G> {
                 failing: ci.failing,
                 failed: ci.failed,
             }),
-            (true, Some(Outcome::Passed)) if ci.draft => Some(Told::Draft { head: ci.head }),
+            (true, Some(Outcome::Passed)) if ci.draft => {
+                Some(Told::Draft { head: ci.head })
+            }
             _ => None,
         };
         let said = told.map_or(Ok(()), |told| self.say(linked, &pr.to_string(), &told));
@@ -46,7 +69,11 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, where the checks that
     /// its base's rules require passed, or all of them, or its head runs none: once for a head.
-    pub(crate) fn complete(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+    pub(crate) fn complete(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+    ) -> Result<(), Untold> {
         let read = self
             .reads
             .checks
@@ -75,12 +102,24 @@ impl<G: GitHub> Teller<G> {
             self.co.display(),
             ci.head
         );
-        self.say(linked, &pr.to_string(), &Told::Complete { head: ci.head, left })
+        self.say(
+            linked,
+            &pr.to_string(),
+            &Told::Complete {
+                head: ci.head,
+                left,
+            },
+        )
     }
 
     /// The member that takes the merge line of `pr` at `head`, by name; none where a review is still to come, no task
     /// tells it, it is over, or its merge line was sent. Untold where the task or GitHub did not read.
-    fn merger(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha) -> Result<Option<String>, Untold> {
+    fn merger(
+        &self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+        head: &Sha,
+    ) -> Result<Option<String>, Untold> {
         let set = self.reads.settings.now();
         let config = &set.config;
         let reviewed = self.reads.staff.read(|index, roster| {

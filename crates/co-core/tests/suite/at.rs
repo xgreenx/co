@@ -2,8 +2,10 @@
 
 use co_core::At;
 use jiff::Timestamp;
-use std::error::Error;
-use std::time::Duration;
+use std::{
+    error::Error,
+    time::Duration,
+};
 
 #[test]
 fn a_moment_writes_back_as_it_was_read() -> Result<(), Box<dyn Error>> {
@@ -22,7 +24,10 @@ fn a_moment_writes_back_as_it_was_read() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_moment_is_a_json_string_in_the_same_form() -> Result<(), Box<dyn Error>> {
     let at: At = serde_json::from_str(r#""2026-12-17T10:33:00+00:00""#)?;
-    assert_eq!(serde_json::to_string(&at)?, r#""2026-12-17T10:33:00+00:00""#);
+    assert_eq!(
+        serde_json::to_string(&at)?,
+        r#""2026-12-17T10:33:00+00:00""#
+    );
     Ok(())
 }
 
@@ -40,15 +45,25 @@ fn a_new_moment_drops_what_is_finer_than_a_second() -> Result<(), Box<dyn Error>
 }
 
 #[test]
-fn an_exact_moment_keeps_microseconds_and_drops_what_is_finer() -> Result<(), Box<dyn Error>> {
+fn an_exact_moment_keeps_microseconds_and_drops_what_is_finer()
+-> Result<(), Box<dyn Error>> {
     for (moment, written) in [
-        ("2026-12-17T10:33:00.482113789Z", "2026-12-17T10:33:00.482113+00:00"),
+        (
+            "2026-12-17T10:33:00.482113789Z",
+            "2026-12-17T10:33:00.482113+00:00",
+        ),
         (
             "2026-12-17T12:33:00.000001999+02:00",
             "2026-12-17T10:33:00.000001+00:00",
         ),
-        ("2026-12-17T10:33:00.000000999Z", "2026-12-17T10:33:00+00:00"),
-        ("1969-12-31T23:59:59.5000005Z", "1969-12-31T23:59:59.500000+00:00"),
+        (
+            "2026-12-17T10:33:00.000000999Z",
+            "2026-12-17T10:33:00+00:00",
+        ),
+        (
+            "1969-12-31T23:59:59.5000005Z",
+            "1969-12-31T23:59:59.500000+00:00",
+        ),
     ] {
         let at = At::exact(moment.parse::<Timestamp>()?);
         assert_eq!(at.to_string(), written, "{moment}");
@@ -81,20 +96,32 @@ fn a_text_in_another_form_is_refused() {
 
 #[test]
 fn moments_compare_by_instant_across_offsets() -> Result<(), Box<dyn Error>> {
-    assert!("2026-12-17T10:33:00+02:00".parse::<At>()? < "2026-12-17T09:33:00+00:00".parse::<At>()?);
+    assert!(
+        "2026-12-17T10:33:00+02:00".parse::<At>()?
+            < "2026-12-17T09:33:00+00:00".parse::<At>()?
+    );
     assert_eq!(
         "2026-12-17T12:33:00+02:00".parse::<At>()?,
         "2026-12-17T10:33:00+00:00".parse::<At>()?
     );
-    assert!("2026-12-17T10:33:00+00:00".parse::<At>()? < "2026-12-17T10:33:00.000001+00:00".parse::<At>()?);
+    assert!(
+        "2026-12-17T10:33:00+00:00".parse::<At>()?
+            < "2026-12-17T10:33:00.000001+00:00".parse::<At>()?
+    );
     Ok(())
 }
 
 #[test]
 fn a_span_moves_a_moment_to_the_second_at_its_offset() -> Result<(), Box<dyn Error>> {
     let at: At = "2026-12-17T10:33:00+00:00".parse()?;
-    assert_eq!((at + Duration::from_secs(120)).to_string(), "2026-12-17T10:35:00+00:00");
-    assert_eq!((at - Duration::from_secs(120)).to_string(), "2026-12-17T10:31:00+00:00");
+    assert_eq!(
+        (at + Duration::from_secs(120)).to_string(),
+        "2026-12-17T10:35:00+00:00"
+    );
+    assert_eq!(
+        (at - Duration::from_secs(120)).to_string(),
+        "2026-12-17T10:31:00+00:00"
+    );
     assert_eq!(
         (at + Duration::from_millis(1_500)).to_string(),
         "2026-12-17T10:33:01+00:00"
@@ -144,6 +171,9 @@ fn a_moment_gives_its_instant() -> Result<(), Box<dyn Error>> {
     let utc: At = "2026-12-17T12:00:00+00:00".parse()?;
     let east: At = "2026-12-17T14:00:00+02:00".parse()?;
     let expected: Timestamp = "2026-12-17T12:00:00Z".parse()?;
-    assert_eq!((Timestamp::from(utc), Timestamp::from(east)), (expected, expected));
+    assert_eq!(
+        (Timestamp::from(utc), Timestamp::from(east)),
+        (expected, expected)
+    );
     Ok(())
 }

@@ -1,21 +1,66 @@
 //! What the lint says of a request's change, and which author hears of it, over a repository whose Rust code lies in a
 //! folder of its own.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Done, PrState, Repo, RunError, Sha};
-use co_fixtures::github::{FakeGitHub, Repo as _, TRUNK};
-use co_fixtures::tasks::{REPO, URL, commit_id};
-use co_github::{Copies, FetchLogin, Mirrors, PullRequest, Source};
-use co_lints::{Answers, Reader, Sides};
+use co_core::{
+    Done,
+    PrState,
+    Repo,
+    RunError,
+    Sha,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        Repo as _,
+        TRUNK,
+    },
+    tasks::{
+        REPO,
+        URL,
+        commit_id,
+    },
+};
+use co_github::{
+    Copies,
+    FetchLogin,
+    Mirrors,
+    PullRequest,
+    Source,
+};
+use co_lints::{
+    Answers,
+    Reader,
+    Sides,
+};
 use co_messages::members::KeptStaff;
-use co_watch::callersindex::{Reviewed, UnderReview};
-use co_watch::duty::{Duty as _, Tell};
-use co_watch::lints::{LintAsk, Linted, Linter, Lints, LintsTold};
+use co_watch::{
+    callersindex::{
+        Reviewed,
+        UnderReview,
+    },
+    duty::{
+        Duty as _,
+        Tell,
+    },
+    lints::{
+        LintAsk,
+        Linted,
+        Linter,
+        Lints,
+        LintsTold,
+    },
+};
 use jiff::Timestamp;
 
 use crate::duties::Desk;
@@ -138,7 +183,9 @@ impl Case {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
             unread: false,
         };
-        let tells = duty.pass(&mut self.told, Timestamp::UNIX_EPOCH).expect("a pass");
+        let tells = duty
+            .pass(&mut self.told, Timestamp::UNIX_EPOCH)
+            .expect("a pass");
         (tells, duty.unread)
     }
 }
@@ -166,7 +213,9 @@ fn a_change_is_read_wherever_its_rust_lies() {
 fn a_change_without_rust_says_nothing_and_a_file_that_does_not_read_refuses_nothing() {
     let case = Case::new();
     assert_eq!(case.says(&case.push("README.md", "fn (\n")), None);
-    let linted = case.says(&case.push("onchain/new.rs", "fn (\n")).expect("it is told");
+    let linted = case
+        .says(&case.push("onchain/new.rs", "fn (\n"))
+        .expect("it is told");
     assert!(
         !linted.refused && linted.says.contains("onchain/new.rs does not read"),
         "{}",
@@ -178,7 +227,8 @@ fn a_change_without_rust_says_nothing_and_a_file_that_does_not_read_refuses_noth
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {
     let case = Case::new();
-    fs::remove_file(case.origin().join("onchain/program/src/lib.rs")).expect("it was there");
+    fs::remove_file(case.origin().join("onchain/program/src/lib.rs"))
+        .expect("it was there");
     let head = case.push("onchain/program/src/rows.rs", "pub fn old(row: &Row) {}\n");
     assert_eq!(case.says(&head), None);
 }
@@ -206,8 +256,15 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
         tell.text
     );
     assert_eq!(case.pass(&head), (Vec::new(), false), "the same head");
-    let mended = case.push("onchain/program/src/next.rs", "impl Row { pub fn next(&self) {} }\n");
-    assert_eq!(case.pass(&mended), (Vec::new(), false), "a head that adds none");
+    let mended = case.push(
+        "onchain/program/src/next.rs",
+        "impl Row { pub fn next(&self) {} }\n",
+    );
+    assert_eq!(
+        case.pass(&mended),
+        (Vec::new(), false),
+        "a head that adds none"
+    );
 }
 
 /// Break: take a head for read whose commit nobody could fetch.
@@ -229,7 +286,9 @@ fn a_stranger_s_request_from_the_repository_s_own_branch_is_passed_over() {
     let mut case = Case::new();
     let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
     let mut open = case.open.0.lock().expect("the requests");
-    open.iter_mut().flatten().for_each(|request| request.ours = false);
+    open.iter_mut()
+        .flatten()
+        .for_each(|request| request.ours = false);
     drop(open);
     assert_eq!(case.pass(&head), (Vec::new(), false));
     assert_eq!(case.told, LintsTold::default(), "it was not read");
@@ -253,5 +312,8 @@ fn a_stranger_s_request_is_not_read() {
         })
     };
     assert_eq!(of("stranger", false), None);
-    assert_eq!(of("the-app", true).expect("it is read").head, commit_id("a"));
+    assert_eq!(
+        of("the-app", true).expect("it is read").head,
+        commit_id("a")
+    );
 }

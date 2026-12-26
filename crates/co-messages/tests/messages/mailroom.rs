@@ -1,23 +1,56 @@
 //! The daemon's log: a start from the store's history writes the genesis line, every later line chains to the one
 //! before, and a start over a log another hand changed stops at the line it changed.
 
-use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write,
+    path::PathBuf,
+    process::Command,
+    sync::{
+        Arc,
+        Barrier,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
 use co_core::At;
-use co_messages::messages::inbox::Inbox;
-use co_messages::messages::mailroom::{History, Line, Mailroom, MailroomError, Writer, Written};
-use co_messages::messages::record::{Genesis, MessageId, Read, Record, Sent};
-use co_messages::messages::room::Room;
-use co_messages::messages::{HELD, WATCHER};
-use sha2::{Digest, Sha256};
+use co_messages::messages::{
+    HELD,
+    WATCHER,
+    inbox::Inbox,
+    mailroom::{
+        History,
+        Line,
+        Mailroom,
+        MailroomError,
+        Writer,
+        Written,
+    },
+    record::{
+        Genesis,
+        MessageId,
+        Read,
+        Record,
+        Sent,
+    },
+    room::Room,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 use tempfile::TempDir;
 
 const AT: &str = "2026-12-17T16:00:00+00:00";
@@ -95,8 +128,10 @@ impl Log {
     /// One started from [`history`] with three messages appended after its genesis line.
     pub(crate) fn started() -> Log {
         let log = Log::new();
-        let room = Room::of(Mailroom::start(&log.path, &history(), at()).expect("a start"));
-        room.add(vec![sent(3, DEV, LEAD), read(2, DEV)]).expect("an append");
+        let room =
+            Room::of(Mailroom::start(&log.path, &history(), at()).expect("a start"));
+        room.add(vec![sent(3, DEV, LEAD), read(2, DEV)])
+            .expect("an append");
         room.add(vec![sent(4, LEAD, DEV)]).expect("an append");
         log
     }
@@ -219,7 +254,10 @@ fn a_line_edited_outside_the_daemon_stops_the_start_at_that_line() {
     found[2] = found[2].replace(r#""reader": "local_dev""#, r#""reader": "local_lead""#);
     log.write(&found);
     let error = Mailroom::open(&log.path).expect_err("a broken chain");
-    assert!(matches!(error, MailroomError::Broken { line: 3, .. }), "{error}");
+    assert!(
+        matches!(error, MailroomError::Broken { line: 3, .. }),
+        "{error}"
+    );
 }
 
 #[test]
@@ -244,7 +282,10 @@ fn a_line_added_by_another_hand_stops_the_start_at_that_line() {
         found.push(forged);
         log.write(&found);
         let error = Mailroom::open(&log.path).expect_err("a broken chain");
-        assert!(matches!(error, MailroomError::Broken { line: 5, .. }), "{error}");
+        assert!(
+            matches!(error, MailroomError::Broken { line: 5, .. }),
+            "{error}"
+        );
     }
 }
 
@@ -255,7 +296,10 @@ fn a_line_removed_from_the_daemons_file_stops_the_start_where_it_was() {
     found.remove(2);
     log.write(&found);
     let error = Mailroom::open(&log.path).expect_err("a broken chain");
-    assert!(matches!(error, MailroomError::Broken { line: 3, .. }), "{error}");
+    assert!(
+        matches!(error, MailroomError::Broken { line: 3, .. }),
+        "{error}"
+    );
 }
 
 #[test]
@@ -305,7 +349,8 @@ fn a_torn_last_line_is_moved_aside_and_the_log_goes_on_from_the_line_before() {
 }
 
 #[test]
-fn an_append_onto_a_tail_this_mailroom_did_not_write_is_refused_and_the_next_start_keeps_every_line_it_wrote() {
+fn an_append_onto_a_tail_this_mailroom_did_not_write_is_refused_and_the_next_start_keeps_every_line_it_wrote()
+ {
     let log = Log::started();
     let room = log.opened();
     room.add(vec![sent(5, LEAD, DEV)]).expect("an append");
@@ -317,7 +362,9 @@ fn an_append_onto_a_tail_this_mailroom_did_not_write_is_refused_and_the_next_sta
         .open(log.current())
         .and_then(|mut file| file.write_all(torn))
         .expect("a torn write");
-    let error = room.add(vec![sent(6, LEAD, DEV)]).expect_err("the tail is not its own");
+    let error = room
+        .add(vec![sent(6, LEAD, DEV)])
+        .expect_err("the tail is not its own");
     let size = |n: usize| u64::try_from(n).expect("a size");
     assert!(
         matches!(error, MailroomError::Length { wrote, found, .. }
@@ -359,7 +406,10 @@ fn two_starts_at_once_leave_one_log_that_opens_and_refuse_the_other() {
             .filter(|result| matches!(result, Err(MailroomError::Started { .. })))
             .count();
         assert_eq!(
-            (results.iter().filter(|result| result.is_ok()).count(), refused),
+            (
+                results.iter().filter(|result| result.is_ok()).count(),
+                refused
+            ),
             (1, 1),
             "round {round}: {results:?}"
         );
@@ -377,7 +427,8 @@ fn a_start_cut_before_its_log_appeared_is_not_started_and_the_next_start_finishe
     fs::remove_file(log.current()).expect("the log taken away");
     assert!(!Mailroom::started(&log.path));
     Mailroom::open(&log.path).expect_err("no log to open");
-    let room = Room::of(Mailroom::start(&log.path, &history(), at()).expect("the next start"));
+    let room =
+        Room::of(Mailroom::start(&log.path, &history(), at()).expect("the next start"));
     assert_eq!(room.unread(DEV), [id(2)]);
 }
 
@@ -413,7 +464,8 @@ fn a_message_that_names_a_member_twice_reaches_its_inbox_once() {
 }
 
 #[test]
-fn a_file_whose_first_line_chains_from_the_start_but_is_no_genesis_line_or_that_is_empty_is_refused() {
+fn a_file_whose_first_line_chains_from_the_start_but_is_no_genesis_line_or_that_is_empty_is_refused()
+ {
     let body = sent(1, LEAD, DEV).line().expect("a line");
     let forged = chained(&body, &[0; 32]);
     for lines in [vec![forged], Vec::new()] {
@@ -425,15 +477,21 @@ fn a_file_whose_first_line_chains_from_the_start_but_is_no_genesis_line_or_that_
 }
 
 #[test]
-fn a_start_that_stopped_before_its_log_appeared_starts_again_from_the_history_it_is_given() {
+fn a_start_that_stopped_before_its_log_appeared_starts_again_from_the_history_it_is_given()
+ {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("messages");
     fs::create_dir(&path).expect("a folder");
-    fs::write(path.join("0001.jsonl"), b"{\"v\": 1, \"kind\": \"se").expect("a cut history");
-    fs::write(path.join("genesis.jsonl"), b"{\"v\": 1, \"kind\": \"gen").expect("a cut genesis line");
+    fs::write(path.join("0001.jsonl"), b"{\"v\": 1, \"kind\": \"se")
+        .expect("a cut history");
+    fs::write(path.join("genesis.jsonl"), b"{\"v\": 1, \"kind\": \"gen")
+        .expect("a cut genesis line");
     let room = Room::of(Mailroom::start(&path, &history(), at()).expect("a start"));
     assert_eq!(room.unread(DEV), vec![id(2)]);
-    assert_eq!(fs::read(path.join("0001.jsonl")).expect("the history"), history().log);
+    assert_eq!(
+        fs::read(path.join("0001.jsonl")).expect("the history"),
+        history().log
+    );
     assert!(
         !path.join("genesis.jsonl").exists(),
         "the genesis line is in the log alone"
@@ -442,7 +500,8 @@ fn a_start_that_stopped_before_its_log_appeared_starts_again_from_the_history_it
 }
 
 #[test]
-fn a_read_marks_only_the_readers_unread_messages_it_names_and_answers_them_in_log_order() {
+fn a_read_marks_only_the_readers_unread_messages_it_names_and_answers_them_in_log_order()
+{
     let log = Log::started();
     let room = log.opened();
     room.add(vec![sent(5, LEAD, DEV), sent(6, LEAD, DEV)])
@@ -468,13 +527,17 @@ fn a_read_that_names_nothing_unread_of_the_readers_appends_nothing() {
         .expect("a read");
     assert_eq!(marked, Vec::<MessageId>::new());
     assert_eq!(log.lines(), before);
-    assert_eq!(room.mark_read(DEV, &[], at()).expect("a read"), Vec::<MessageId>::new());
+    assert_eq!(
+        room.mark_read(DEV, &[], at()).expect("a read"),
+        Vec::<MessageId>::new()
+    );
     assert_eq!(room.unread(DEV), vec![id(4)]);
 }
 
 /// Break: leave a read message's entry in the inbox's id index; its read asks then stop counting toward `load`.
 #[test]
-fn a_backlog_read_in_one_call_marks_every_message_read_in_log_order_and_reopens_the_same() {
+fn a_backlog_read_in_one_call_marks_every_message_read_in_log_order_and_reopens_the_same()
+{
     let log = Log::started();
     let room = log.opened();
     let backlog: Vec<Record> = (5..=404).map(|n| sent(n, LEAD, DEV)).collect();
@@ -505,10 +568,14 @@ fn ids(messages: &[Sent]) -> Vec<MessageId> {
 fn a_members_messages_are_every_one_to_or_from_it_read_or_not_from_the_history_on() {
     let log = Log::started();
     let room = log.opened();
-    room.add(vec![sent(5, LEAD, "local_other")]).expect("an append");
+    room.add(vec![sent(5, LEAD, "local_other")])
+        .expect("an append");
     let mine = room.written().messages(DEV).expect("a read");
     assert_eq!(ids(&mine), [id(1), id(2), id(3), id(4)]);
-    assert_eq!(ids(&room.written().messages("local_other").expect("a read")), [id(5)]);
+    assert_eq!(
+        ids(&room.written().messages("local_other").expect("a read")),
+        [id(5)]
+    );
 }
 
 /// Whether the owner's hold was told, and to whom, is read from the watcher's lines alone. Breaks: count another
@@ -547,7 +614,11 @@ fn the_watcher_s_texts_since_a_moment_name_who_heard_each() {
         .read(|mailroom| mailroom.watcher_lines(at() + Duration::from_secs(60)))
         .heard()
         .expect("a read of the watcher's lines alone");
-    let heard = |to: &[&str]| to.iter().map(|to| (*to).to_owned()).collect::<HashSet<String>>();
+    let heard = |to: &[&str]| {
+        to.iter()
+            .map(|to| (*to).to_owned())
+            .collect::<HashSet<String>>()
+    };
     assert_eq!(
         told,
         HashMap::from([
@@ -607,10 +678,16 @@ fn a_message_line_edited_or_cut_since_it_was_read_refuses_its_show() {
     let last = kept.len() - 1;
     kept[last] = kept[last].replacen("message 6", "massage 6", 1);
     log.write(&kept);
-    assert!(matches!(shown(6), Err(MailroomError::Rewritten { line: 6, .. })));
+    assert!(matches!(
+        shown(6),
+        Err(MailroomError::Rewritten { line: 6, .. })
+    ));
     assert_eq!(shown(5).map(|m| m.id).expect("an untouched line"), id(5));
     log.write(&kept[..last - 1]);
-    assert!(matches!(shown(5), Err(MailroomError::Rewritten { line: 5, .. })));
+    assert!(matches!(
+        shown(5),
+        Err(MailroomError::Rewritten { line: 5, .. })
+    ));
 }
 
 #[test]
@@ -651,7 +728,10 @@ fn a_daemons_file_cut_below_what_was_written_is_refused_not_read_short() {
     let written = room.written();
     let kept = log.lines();
     log.write(&kept[..kept.len() - 1]);
-    assert!(matches!(written.messages(DEV), Err(MailroomError::Length { .. })));
+    assert!(matches!(
+        written.messages(DEV),
+        Err(MailroomError::Length { .. })
+    ));
 }
 
 #[test]
@@ -663,7 +743,10 @@ fn a_line_rewritten_in_place_at_the_same_length_refuses_the_read() {
     let last = kept.len() - 1;
     kept[last] = kept[last].replacen("message 4", "massage 4", 1);
     log.write(&kept);
-    assert!(matches!(written.messages(DEV), Err(MailroomError::Broken { .. })));
+    assert!(matches!(
+        written.messages(DEV),
+        Err(MailroomError::Broken { .. })
+    ));
 }
 
 /// Breaks: read the lines a block cuts in two as two; read on once enough is found; read what another hand appended.
@@ -697,7 +780,10 @@ fn the_newest_messages_are_read_from_the_end_and_no_further_than_asked() {
     };
     let all = newest(9).expect("a read");
     assert_eq!(ids(&all), [id(9), id(7), id(4), id(3), id(2), id(1)]);
-    assert!(all[..2].iter().all(|sent| sent.text == text), "a text cut short");
+    assert!(
+        all[..2].iter().all(|sent| sent.text == text),
+        "a text cut short"
+    );
     let history = log.path.join("0001.jsonl");
     fs::write(&history, format!("no record of {DEV}\n")).expect("a write");
     assert_eq!(ids(&newest(1).expect("a read")), [id(9)]);
@@ -712,7 +798,10 @@ fn a_history_rewritten_after_the_start_refuses_the_read() {
     let history = log.path.join("0001.jsonl");
     let text = fs::read_to_string(&history).expect("the history");
     fs::write(&history, text.replacen("message 1", "massage 1", 1)).expect("a write");
-    assert!(matches!(written.messages(DEV), Err(MailroomError::History { .. })));
+    assert!(matches!(
+        written.messages(DEV),
+        Err(MailroomError::History { .. })
+    ));
 }
 
 /// Break: let the lock go by closing its file, and a child that starts at that moment keeps it.
@@ -721,7 +810,10 @@ fn one_writer_holds_a_mailroom_until_it_lets_go() {
     let folder = tempfile::tempdir().expect("a folder");
     let messages = folder.path().join("messages");
     let first = Writer::hold(&messages).expect("the first writer");
-    assert!(matches!(Writer::hold(&messages), Err(MailroomError::Held { .. })));
+    assert!(matches!(
+        Writer::hold(&messages),
+        Err(MailroomError::Held { .. })
+    ));
     drop(first);
     let going = AtomicBool::new(true);
     thread::scope(|scope| {
@@ -758,15 +850,23 @@ fn a_history_with_blank_lines_and_no_last_end_starts_opens_and_reads() {
 
     let room = log.opened();
     assert_eq!(room.unread(DEV), vec![id(2)]);
-    assert_eq!(ids(&room.written().messages(DEV).expect("a read")), [id(1), id(2)]);
+    assert_eq!(
+        ids(&room.written().messages(DEV).expect("a read")),
+        [id(1), id(2)]
+    );
 }
 
 #[test]
-fn a_history_line_that_is_no_record_refuses_the_start_at_its_number_counting_blank_lines() {
+fn a_history_line_that_is_no_record_refuses_the_start_at_its_number_counting_blank_lines()
+{
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("messages");
-    let error = Mailroom::start(&path, &ragged("{\"v\": 1, \"kind\": \"se"), at()).expect_err("no record");
-    assert!(matches!(error, MailroomError::Line { line: 5, .. }), "{error}");
+    let error = Mailroom::start(&path, &ragged("{\"v\": 1, \"kind\": \"se"), at())
+        .expect_err("no record");
+    assert!(
+        matches!(error, MailroomError::Line { line: 5, .. }),
+        "{error}"
+    );
 }
 
 /// A line of a kind that only a later co writes, such as a new stop. Break: refuse a kind this co does not know, and no
@@ -775,9 +875,12 @@ fn a_history_line_that_is_no_record_refuses_the_start_at_its_number_counting_bla
 fn a_line_of_a_later_cos_kind_is_read_past_and_the_log_goes_on() {
     let log = Log::started();
     let mut found = log.lines();
-    let (_, last) = found[found.len() - 1].rsplit_once(r#", "chain": ""#).expect("a chain");
+    let (_, last) = found[found.len() - 1]
+        .rsplit_once(r#", "chain": ""#)
+        .expect("a chain");
     let before = hex::decode(last.trim_end_matches(r#""}"#)).expect("a hash");
-    let later = format!(r#"{{"v": 1, "kind": "of_a_later_co", "by": "{DEV}", "at": "{AT}"}}"#);
+    let later =
+        format!(r#"{{"v": 1, "kind": "of_a_later_co", "by": "{DEV}", "at": "{AT}"}}"#);
     found.push(chained(&later, &before));
     log.write(&found);
 
@@ -795,7 +898,13 @@ fn a_moved_ask_leaves_the_first_queue_and_its_answer_reaches_who_asked() {
     const NEXT: &str = "local_next";
     let queues = |room: &Room| {
         room.read(|mailroom| {
-            [DEV, NEXT, LEAD].map(|member| mailroom.inbox(member).queue().map(|ask| ask.id).collect::<Vec<_>>())
+            [DEV, NEXT, LEAD].map(|member| {
+                mailroom
+                    .inbox(member)
+                    .queue()
+                    .map(|ask| ask.id)
+                    .collect::<Vec<_>>()
+            })
         })
     };
     let log = Log::started();

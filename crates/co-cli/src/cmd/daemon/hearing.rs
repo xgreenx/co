@@ -2,32 +2,76 @@
 //! roster, a member's quiet window from its roles, a person's stop from the members' transcripts, and a watcher's wake
 //! from the environment of the member's live claude.
 
-use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap};
-use std::fmt;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    cell::OnceCell,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+        SystemTime,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::{Clock, CompanySession, Home, MANAGER, Refusal, SessionRecords, Sessions, SessionsError};
-use co_messages::door::Chats;
-use co_messages::members::{KeptStaff, Members};
-use co_messages::messages::record::Sent;
-use co_messages::messages::{HELD, WATCHER};
-use co_messages::msg::held::Present;
-use co_messages::msg::prompt::SLOW_POST;
-use co_messages::msg::stands::Stops;
-use co_messages::msg::wait::{Heard, Hearing};
-use co_session::conversation::{Conversations, Reads};
-use co_session::cuts::{Spent, Stopped};
-use co_session::prompt::Prompted;
-use co_session::transcript::Transcript;
-use co_session::typed::Typed;
+use co_core::{
+    Clock,
+    CompanySession,
+    Home,
+    MANAGER,
+    Refusal,
+    SessionRecords,
+    Sessions,
+    SessionsError,
+    company::OWNER,
+};
+use co_messages::{
+    door::Chats,
+    members::{
+        KeptStaff,
+        Members,
+    },
+    messages::{
+        HELD,
+        WATCHER,
+        record::Sent,
+    },
+    msg::{
+        held::Present,
+        prompt::SLOW_POST,
+        stands::Stops,
+        wait::{
+            Heard,
+            Hearing,
+        },
+    },
+};
+use co_session::{
+    conversation::{
+        Conversations,
+        Reads,
+    },
+    cuts::{
+        Spent,
+        Stopped,
+    },
+    prompt::Prompted,
+    transcript::Transcript,
+    typed::Typed,
+};
 use co_staff::wakes::Wakes;
-use co_watch::ring::RingState;
-use co_watch::state::StateError;
+use co_watch::{
+    ring::RingState,
+    state::StateError,
+};
 use thiserror::Error;
 
 use crate::cmd::counted::Counted;
@@ -106,7 +150,11 @@ impl StopParts {
 
 impl fmt::Display for StopParts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ring {:?}, staff {:?}, {}", self.ring, self.staff, self.spent)
+        write!(
+            f,
+            "ring {:?}, staff {:?}, {}",
+            self.ring, self.staff, self.spent
+        )
     }
 }
 
@@ -130,7 +178,11 @@ pub struct StoreHearing {
 
 impl StoreHearing {
     /// The hearing of the company whose members `staff` keeps, for the user whose home is `home`.
-    pub fn of(home: &Home, staff: Arc<KeptStaff>, clock: Arc<dyn Clock + Send + Sync>) -> StoreHearing {
+    pub fn of(
+        home: &Home,
+        staff: Arc<KeptStaff>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> StoreHearing {
         StoreHearing {
             staff,
             records: SessionRecords(home.claude_sessions()),
@@ -182,19 +234,30 @@ impl StoreHearing {
             Stop::Unread(why) => Some(format!(
                 "cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"
             )),
-            Stop::Stands(stopped, company) => Some(stopped.line(|one| company.directory.label(one).to_owned())),
+            Stop::Stands(stopped, company) => {
+                Some(stopped.line(|one| company.directory.label(one).to_owned()))
+            }
         }
     }
 
     /// When a person's stop of `member`, named `name`, began; none while no stop stands. Refused while it cannot be
     /// told, and while its conversations cannot be read at all, which no lift ends.
-    pub fn stop_began(&self, member: &CompanySession, name: &str) -> Result<Option<SystemTime>, Refusal> {
+    pub fn stop_began(
+        &self,
+        member: &CompanySession,
+        name: &str,
+    ) -> Result<Option<SystemTime>, Refusal> {
         match self.stop(member) {
             Stop::Free => Ok(None),
-            Stop::Stands(Stopped::By { at, .. } | Stopped::Unread { at: Some(at), .. }, _) => Ok(Some(at)),
-            Stop::Stands(Stopped::Unread { at: None, why }, _) => Err(Refusal::new(format!(
-                "{name}'s conversations cannot be read ({why}): lift it once they read"
-            ))),
+            Stop::Stands(
+                Stopped::By { at, .. } | Stopped::Unread { at: Some(at), .. },
+                _,
+            ) => Ok(Some(at)),
+            Stop::Stands(Stopped::Unread { at: None, why }, _) => {
+                Err(Refusal::new(format!(
+                    "{name}'s conversations cannot be read ({why}): lift it once they read"
+                )))
+            }
             Stop::Unread(why) => Err(Refusal::new(format!(
                 "cannot tell whether a stop of {name} stands: {why}"
             ))),
@@ -208,15 +271,23 @@ impl StoreHearing {
             .company()
             .ok_or_else(|| Refusal::of(Untold::Store(self.staff.root().to_owned())))?;
         let state = RingState::read(&self.ringer)?;
-        let Some(claude) = state.current(&self.records.all()?, &company.directory, member) else {
+        let Some(claude) =
+            state.current(&self.records.all()?, &company.directory, member)
+        else {
             return Ok(Vec::new());
         };
-        let unread = |e: &dyn fmt::Display| Refusal::new(format!("your conversation does not read: {e}"));
-        let Some(transcript) = Transcript::of_session(&self.projects, &claude).map_err(|e| unread(&e))? else {
+        let unread = |e: &dyn fmt::Display| {
+            Refusal::new(format!("your conversation does not read: {e}"))
+        };
+        let Some(transcript) =
+            Transcript::of_session(&self.projects, &claude).map_err(|e| unread(&e))?
+        else {
             return Ok(Vec::new());
         };
-        let conversations = Conversations::of(&transcript, &self.reads).map_err(|e| unread(&e))?;
-        let typed = Typed::past(conversations.transcripts(), &HashMap::new(), &self.co).map_err(|e| unread(&e))?;
+        let conversations =
+            Conversations::of(&transcript, &self.reads).map_err(|e| unread(&e))?;
+        let typed = Typed::past(conversations.transcripts(), &HashMap::new(), &self.co)
+            .map_err(|e| unread(&e))?;
         Ok(typed.prompts)
     }
 
@@ -251,9 +322,11 @@ impl StoreHearing {
                 return Stop::Unread(e.into());
             }
         };
-        let counted = Counted::of(&state, records, &company.directory, &[member.as_str()]);
+        let counted =
+            Counted::of(&state, records, &company.directory, &[member.as_str()]);
         parts.ring = parts.lap();
-        let staff = counted.staff(&company.roster, self.projects.clone(), self.co.clone());
+        let staff =
+            counted.staff(&company.roster, self.projects.clone(), self.co.clone());
         let now = SystemTime::from(self.clock.now());
         parts.staff = parts.lap();
         let cuts = staff.at(now, &self.reads);
@@ -295,7 +368,9 @@ struct Look<'h> {
 impl Look<'_> {
     /// The session records, read at the first ask of this look.
     fn records(&self) -> Result<&Sessions, &SessionsError> {
-        self.records.get_or_init(|| self.hearing.records.all()).as_ref()
+        self.records
+            .get_or_init(|| self.hearing.records.all())
+            .as_ref()
     }
 }
 
@@ -310,7 +385,8 @@ impl Heard for Look<'_> {
             return true;
         }
         let managers = company.directory.roles.get(MANAGER);
-        managers.is_some_and(|managers| managers.contains(&sent.sender)) || sent.sender == WATCHER && sent.text == *HELD
+        managers.is_some_and(|managers| managers.contains(&sent.sender))
+            || sent.sender == WATCHER && sent.text == *HELD
     }
 
     fn quiet(&self, member: &CompanySession) -> Duration {
@@ -329,7 +405,8 @@ impl Heard for Look<'_> {
     /// A stop that stands, or one that cannot be told: the member is kept from its mail either way.
     fn stopped(&self, member: &CompanySession) -> bool {
         !matches!(
-            self.hearing.stop_in(self.company.clone(), self.records(), member),
+            self.hearing
+                .stop_in(self.company.clone(), self.records(), member),
             Stop::Free
         )
     }

@@ -1,18 +1,39 @@
 //! `co agent`: hands one narrow job, read on standard input, to a small agent and prints only its answer. What it spent
 //! goes to standard error and to the calling session's jobs, which `co usage` counts.
 
-use std::fmt;
-use std::io::{self, Read, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::{
+    fmt,
+    io::{
+        self,
+        Read,
+        Write,
+    },
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{Refusal, System};
+use co_core::{
+    Refusal,
+    System,
+};
 use co_messages::queue::QueueCheck;
-use co_staff::agent::{Folders, Job, Model};
-use co_usage::{JobSpend, Jobs};
+use co_staff::agent::{
+    Folders,
+    Job,
+    Model,
+};
+use co_usage::{
+    JobSpend,
+    Jobs,
+};
 
-use crate::{Checked, Command as CliCommand, Company, Context};
+use crate::{
+    Checked,
+    Command as CliCommand,
+    Company,
+    Context,
+};
 
 /// `co agent [--model sonnet|haiku] [--web] [--dir <folder>]...`, the job on standard input.
 #[derive(Debug, Args)]
@@ -34,7 +55,11 @@ impl CliCommand for AgentArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co agent: {e}"));
         let mut text = String::new();
         io::stdin()
@@ -47,10 +72,13 @@ impl CliCommand for AgentArgs {
         };
         let home = ctx.company.home()?;
         let folders = Folders::of(&dirs, home).map_err(|e| refused(&e))?;
-        let job = Job::of(text, self.model, self.web, folders).map_err(|e| refused(&e))?;
+        let job =
+            Job::of(text, self.model, self.web, folders).map_err(|e| refused(&e))?;
         let answered = job.answer(&System::default(), home, ctx.company.env());
         let printed = match &answered {
-            Ok(answer) => ctx.out.write_all(format!("{}\n", answer.text.trim_end()).as_bytes()),
+            Ok(answer) => ctx
+                .out
+                .write_all(format!("{}\n", answer.text.trim_end()).as_bytes()),
             Err(_) => Ok(()),
         };
         let spent = match &answered {

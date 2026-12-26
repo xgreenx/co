@@ -2,9 +2,14 @@
 //! and prints how many came out byte-equal and the first lines that did not. It reads the files in place and writes
 //! nothing beside them: `cargo run --example roundtrip -- <messages folder>/*.jsonl`.
 
-use std::fs;
-use std::io::{self, Write};
-use std::process::ExitCode;
+use std::{
+    fs,
+    io::{
+        self,
+        Write,
+    },
+    process::ExitCode,
+};
 
 use co_messages::messages::record::Record;
 
@@ -22,11 +27,19 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        for (number, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
+        for (number, line) in text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+        {
             lines += 1;
-            let written = serde_json::from_str::<Record>(line).and_then(|record| record.line());
+            let written =
+                serde_json::from_str::<Record>(line).and_then(|record| record.line());
             if written.as_deref().ok() != Some(line) {
-                differ.push(format!("{path}:{}: {line}\n  wrote {written:?}", number + 1));
+                differ.push(format!(
+                    "{path}:{}: {line}\n  wrote {written:?}",
+                    number + 1
+                ));
             }
         }
     }

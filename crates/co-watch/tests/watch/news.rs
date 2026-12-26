@@ -1,13 +1,28 @@
 //! What has a duty look before its time.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
-use std::thread;
+use std::{
+    sync::{
+        Arc,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
+        mpsc,
+    },
+    thread,
+};
 
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::room::Room;
-use co_watch::duty::News as _;
-use co_watch::duty::news::{Bell, CountNews};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    room::Room,
+};
+use co_watch::duty::{
+    News as _,
+    news::{
+        Bell,
+        CountNews,
+    },
+};
 
 use crate::moves::room;
 
@@ -56,7 +71,9 @@ fn a_wait_ends_once_its_count_is_another() {
             looked.recv().expect("a look");
             room.wake();
         }
-        looked.recv().expect("a look after a wake that moved nothing");
+        looked
+            .recv()
+            .expect("a look after a wake that moved nothing");
         count.store(8, Ordering::SeqCst);
         room.wake();
         assert_eq!(waits.join().expect("the wait"), 8);

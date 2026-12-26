@@ -1,11 +1,18 @@
 //! How long the rows of a take may take, by their points.
 
-use std::error::Error;
-use std::fs;
+use std::{
+    error::Error,
+    fs,
+};
 
 use co_core::Build;
-use co_ledger::gripes::Minutes;
-use co_ledger::times::{TimeGiven, Times};
+use co_ledger::{
+    gripes::Minutes,
+    times::{
+        TimeGiven,
+        Times,
+    },
+};
 use co_store::Plan;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -68,7 +75,9 @@ fn rows_taken_together_add_up_and_one_without_a_time_is_named() -> Outcome {
             "`times.toml` has no time for the points of R0.\n".to_owned(),
         ),
     ] {
-        let mut plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
+        let mut plan =
+            "| row | owner | files | points | state |\n|---|---|---|---|---|\n"
+                .to_owned();
         for (at, points) in points.iter().enumerate() {
             plan += &format!("| R{at}. bake | dev-a | r{at}.rs | {points} | open |\n");
         }

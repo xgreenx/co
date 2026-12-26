@@ -1,33 +1,91 @@
 //! `co pr merge`: the pull requests that merge lines ask for, or one at a named head.
 
-use std::cell::RefCell;
-use std::process::ExitCode;
-use std::sync::Arc;
+use std::{
+    cell::RefCell,
+    process::ExitCode,
+    sync::Arc,
+};
 
 use clap::Args;
-use co_core::company::{OWNER, REPOSITORY};
-use co_core::daemon::ask;
-use co_core::{Acts, DecisionId, MANAGER, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha, TEAM_LEAD};
-use co_github::{AskAgain, Gh, Lent};
-use co_messages::envelope::MessageId;
-use co_messages::messages::record::{IdError, MergeLine};
-use co_messages::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, QueueCheck};
-use co_review::company::Company;
-use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading, Trunk};
-use co_store::settings::Settings;
-use co_store::task::Tasks as _;
-use co_watch::conflicts::given::{GivenRoute, Landed};
-use co_watch::event::{GitHubEvent, GitHubRoute};
-use co_watch::leftapprovals::LeftApprovals;
+use co_core::{
+    Acts,
+    DecisionId,
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    SECURITY_AUDITOR,
+    Sha,
+    TEAM_LEAD,
+    company::{
+        OWNER,
+        REPOSITORY,
+    },
+    daemon::ask,
+};
+use co_github::{
+    AskAgain,
+    Gh,
+    Lent,
+};
+use co_messages::{
+    envelope::MessageId,
+    messages::record::{
+        IdError,
+        MergeLine,
+    },
+    queue::{
+        Item,
+        LastMergeLinesRoute,
+        MergeLinesRoute,
+        QueueCheck,
+    },
+};
+use co_review::{
+    company::Company,
+    merge::{
+        Attempt,
+        MergeRequest,
+        Merged,
+        Merging,
+        Reading,
+        Trunk,
+    },
+};
+use co_store::{
+    settings::Settings,
+    task::Tasks as _,
+};
+use co_watch::{
+    conflicts::given::{
+        GivenRoute,
+        Landed,
+    },
+    event::{
+        GitHubEvent,
+        GitHubRoute,
+    },
+    leftapprovals::LeftApprovals,
+};
 use thiserror::Error;
 
 use super::Post;
-use crate::about::About;
-use crate::cmd::doers::CompanyDoers;
-use crate::cmd::msg::{ANSWER, Print};
-use crate::cmd::settings::head::HeadCheck;
-use crate::cmd::settings::staff::OfPlace;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::{
+        doers::CompanyDoers,
+        msg::{
+            ANSWER,
+            Print,
+        },
+        settings::{
+            head::HeadCheck,
+            staff::OfPlace,
+        },
+    },
+};
 
 /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
 /// one at the head you name. Each merges by its repo's method in build/approvals.toml as origin/main has it now, a
@@ -102,7 +160,11 @@ impl Command for MergeArgs {
         )
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         if place.copy_folder().is_some() {
             return Err(Refusal::new(
@@ -152,7 +214,10 @@ impl MergeArgs {
             mends: _,
         } = self;
         if !re.is_empty() && (url.is_some() || at.is_some()) {
-            return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
+            return (
+                Vec::new(),
+                vec![Refusal::new(format!("{}.", MergeArgs::EITHER))],
+            );
         }
         if *joint && !re.is_empty() {
             let refusal = Refusal::new(
@@ -209,7 +274,12 @@ impl MergeArgs {
 
     /// Merges each PR asked in `co`, printing where each stood and the merges through `post`; refused with why each of
     /// the others did not merge. The daemon hears of each merge at once and answers its line.
-    fn act(self, co: &mut Company<'_>, post: Post<'_, '_>, github: &Arc<Gh>) -> Result<(), Refusal> {
+    fn act(
+        self,
+        co: &mut Company<'_>,
+        post: Post<'_, '_>,
+        github: &Arc<Gh>,
+    ) -> Result<(), Refusal> {
         if self.read.is_some() && self.re.len() > 1 {
             return Err(Refusal::new(
                 "--read is for what one PR stopped on: name its merge line alone.",
@@ -221,13 +291,17 @@ impl MergeArgs {
             ));
         }
         if self.mends.is_some() && self.re.len() > 1 {
-            return Err(Refusal::new("--mends is what one PR mends: name its merge line alone."));
+            return Err(Refusal::new(
+                "--mends is what one PR mends: name its merge line alone.",
+            ));
         }
         let lines = match self.re.is_empty() {
             true => match (&self.url, self.joint) {
                 (Some(pr), false) => {
                     let daemon = post.place.daemon();
-                    let lines = daemon.and_then(|daemon| Ok(ask::<LastMergeLinesRoute>(daemon, pr, ANSWER)?));
+                    let lines = daemon.and_then(|daemon| {
+                        Ok(ask::<LastMergeLinesRoute>(daemon, pr, ANSWER)?)
+                    });
                     lines.or_else(|why| {
                         post.out.print(format_args!(
                             "whether its merge line says --joint is not known: {why}\n"
@@ -242,10 +316,18 @@ impl MergeArgs {
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
         let settings = Settings::of(co.build)?;
-        let doers = CompanyDoers::installed(github, co.build, &settings, &place.records_home()?, &place.state_dir()?)?
-            .signed_by(place.app());
+        let doers = CompanyDoers::installed(
+            github,
+            co.build,
+            &settings,
+            &place.records_home()?,
+            &place.state_dir()?,
+        )?
+        .signed_by(place.app());
         let mains = place.mains().or_else(|why| {
-            out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
+            out.print(format_args!(
+                "whether a main branch is red is not known: {why}\n"
+            ))?;
             Ok::<_, Refusal>(Vec::new())
         })?;
         let checkout = place.main_checkout()?;
@@ -280,8 +362,9 @@ impl MergeArgs {
                 unknown.push(looked.pr);
             }
         }
-        let (unread, requests): (Vec<_>, Vec<_>) =
-            requests.into_iter().partition(|request| unknown.contains(&&request.pr));
+        let (unread, requests): (Vec<_>, Vec<_>) = requests
+            .into_iter()
+            .partition(|request| unknown.contains(&&request.pr));
         refused.extend(unread.iter().map(|request| {
             Refusal::new(format!(
                 "{} is not merged while GitHub doesn't tell what approval stands there.",
@@ -305,7 +388,12 @@ impl MergeArgs {
             );
             let _ = out.borrow_mut().print(said);
         };
-        for Attempt { request, state, merged } in co.merge(by, &requests, before) {
+        for Attempt {
+            request,
+            state,
+            merged,
+        } in co.merge(by, &requests, before)
+        {
             let mut out = out.borrow_mut();
             if let Some(state) = state {
                 out.print(state)?;
@@ -324,9 +412,12 @@ impl MergeArgs {
                     for line in unnamed.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
                     }
-                    let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
+                    let login =
+                        by.map(|login| format!(", as {login}")).unwrap_or_default();
                     if approved {
-                        out.print(format_args!("approved {pr} at {sha} from {OWNER}'s account\n"))?;
+                        out.print(format_args!(
+                            "approved {pr} at {sha} from {OWNER}'s account\n"
+                        ))?;
                     }
                     out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                     if let Some(yes) = yes {

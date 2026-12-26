@@ -1,19 +1,40 @@
 //! The disk space duty: tells the manager and a team lead that the disk fills up, with the work folders that took the
 //! most in the last day. It deletes nothing.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    os::unix::fs::MetadataExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_sys::{Bytes, FreeSpace as _, OwnSpace as _};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
+    OwnSpace as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    Tell,
+};
 
 /// How a message of this duty begins; how much is free follows.
 pub const ABOUT_THE_DISK: &str = "**The disk has ";
@@ -99,7 +120,11 @@ impl<D: Disk> Duty for DiskSpace<D> {
     type Told = DiskSpaceTold;
     type Error = io::Error;
 
-    fn pass(&mut self, told: &mut DiskSpaceTold, now: Timestamp) -> io::Result<Vec<Tell>> {
+    fn pass(
+        &mut self,
+        told: &mut DiskSpaceTold,
+        now: Timestamp,
+    ) -> io::Result<Vec<Tell>> {
         let free = self.disk.free()?;
         if free > ROOMY {
             told.mark = None;
@@ -116,8 +141,9 @@ impl<D: Disk> Duty for DiskSpace<D> {
         let written = Written::since(&self.work, now - LATELY)?;
         if !written.0.is_empty() {
             let work = self.work.display();
-            text +=
-                &format!(" The folders of `{work}` that took the most in the last day, without what clones share:\n");
+            text += &format!(
+                " The folders of `{work}` that took the most in the last day, without what clones share:\n"
+            );
         }
         for (folder, bytes) in written.largest(NAMED) {
             text += &format!("\n- `{}`: {}", folder.display(), Bytes(bytes));
@@ -155,14 +181,23 @@ impl Written {
             path: work.to_path_buf(),
             changed: true,
         }];
-        while let Some(Unopened { owner, path, changed }) = folders.pop() {
-            let Ok(entries) = fs::read_dir(path) else { continue };
+        while let Some(Unopened {
+            owner,
+            path,
+            changed,
+        }) = folders.pop()
+        {
+            let Ok(entries) = fs::read_dir(path) else {
+                continue
+            };
             for entry in entries.flatten() {
                 let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
                 if !changed && !is_folder {
                     continue;
                 }
-                let Ok(found) = entry.metadata() else { continue };
+                let Ok(found) = entry.metadata() else {
+                    continue
+                };
                 let lately = found.mtime() >= since.as_second();
                 if found.is_dir() {
                     let owner = match owner.components().count() {
@@ -174,7 +209,9 @@ impl Written {
                         path: entry.path(),
                         changed: lately,
                     });
-                } else if found.is_file() && lately && (found.nlink() == 1 || linked.insert((found.dev(), found.ino())))
+                } else if found.is_file()
+                    && lately
+                    && (found.nlink() == 1 || linked.insert((found.dev(), found.ino())))
                 {
                     let own = entry.path().own_space().unwrap_or(found.blocks() * BLOCK);
                     if own > 0 {

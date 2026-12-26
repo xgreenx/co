@@ -1,12 +1,28 @@
 //! A day's text, and the session that reads it: what stays out, what stops it, and what the session is given.
 
-use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    io,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::{Approvals, Build, Config, StaffLimits, System};
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+    StaffLimits,
+    System,
+};
 use co_fixtures::settings::settings;
-use co_reader::{Day, DayReader, DayText, Key, Read, Row, Voice};
+use co_reader::{
+    Day,
+    DayReader,
+    DayText,
+    Key,
+    Read,
+    Row,
+    Voice,
+};
 use regex::Regex;
 
 use crate::caught::Caught;
@@ -33,12 +49,17 @@ fn member(from: &str, to: &str) -> Voice {
 }
 
 fn day(rows: Vec<Row>, left_out: &[&str]) -> Day {
-    let left_out: Vec<Regex> = left_out.iter().map(|out| Regex::new(out).expect("a pattern")).collect();
+    let left_out: Vec<Regex> = left_out
+        .iter()
+        .map(|out| Regex::new(out).expect("a pattern"))
+        .collect();
     Day::of(rows, &left_out)
 }
 
 fn approvals() -> Approvals {
-    Config::load(&Build::compiled()).expect("the build files").approvals
+    Config::load(&Build::compiled())
+        .expect("the build files")
+        .approvals
 }
 
 fn text(rows: Vec<Row>, left_out: &[&str]) -> String {
@@ -83,8 +104,13 @@ fn the_oldest_rows_go_where_the_text_costs_too_much() {
     ];
     let day = day(rows, &[]);
     // A row of 131 characters costs four hundredths of a cent.
-    let DayText { text, since, rows, .. } = day.text(0.0005);
-    assert_eq!(text, format!("[2026-12-25T07:00:00Z] owner:\n{}\n\n", "b".repeat(100)));
+    let DayText {
+        text, since, rows, ..
+    } = day.text(0.0005);
+    assert_eq!(
+        text,
+        format!("[2026-12-25T07:00:00Z] owner:\n{}\n\n", "b".repeat(100))
+    );
     assert_eq!(since, "2026-12-25T07:00:00Z".parse().ok());
     assert_eq!(rows, 2);
 }
@@ -152,7 +178,9 @@ fn a_turn_beside_a_word_for_a_secret_stays_out() {
         ),
     ] {
         let DayText {
-            text, beside_secrets, ..
+            text,
+            beside_secrets,
+            ..
         } = day(rows, left_out).text(DOLLARS);
         let told: Vec<&str> = text
             .split("\n\n")
@@ -169,7 +197,9 @@ fn a_turn_beside_a_word_for_a_secret_stays_out() {
 #[test]
 fn a_new_company_s_settings_find_every_kind_of_key() {
     let sample = Build::at(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sample/build"));
-    let approvals = Config::load(&sample).expect("the sample's settings").approvals;
+    let approvals = Config::load(&sample)
+        .expect("the sample's settings")
+        .approvals;
     let mix = "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY1zA2bC3dE4fG5hJ6kL7m";
     let cut = |length: usize| &mix[..length];
     let login = |name: &str, host: &str| [name, host].join("@");
@@ -205,7 +235,11 @@ fn a_new_company_s_settings_find_every_kind_of_key() {
             format!("one\n{key}\nthree"),
             format!("one\n> {begins}\n> {ends}\nthree"),
         ] {
-            assert_eq!(Key::find(&text, &approvals).map(|key| key.line), Some(2), "{kind}");
+            assert_eq!(
+                Key::find(&text, &approvals).map(|key| key.line),
+                Some(2),
+                "{kind}"
+            );
         }
     }
     for plain in [
@@ -225,7 +259,10 @@ fn a_key_is_found_by_its_shape_and_line_however_it_is_broken() {
     for text in [
         format!("one\ntwo {KEY}\nthree"),
         format!("one\n{}\n{}\nthree", &KEY[..20], &KEY[20..]),
-        format!("one\n> {ten}\n>   {twenty}\r\n  {thirty} \n| {}\nthree", &KEY[30..]),
+        format!(
+            "one\n> {ten}\n>   {twenty}\r\n  {thirty} \n| {}\nthree",
+            &KEY[30..]
+        ),
         format!("one\n{}\n{}", &KEY[..20], &KEY[20..]),
     ] {
         let key = Key {
@@ -234,7 +271,8 @@ fn a_key_is_found_by_its_shape_and_line_however_it_is_broken() {
         };
         assert_eq!(Key::find(&text, &approvals), Some(key), "{text}");
     }
-    let of_a_note = Key::find("one\nmade-up-token=\nkTBGzvAmwufUxbvJDCTba1B2", &approvals);
+    let of_a_note =
+        Key::find("one\nmade-up-token=\nkTBGzvAmwufUxbvJDCTba1B2", &approvals);
     assert_eq!(of_a_note.map(|key| key.line), Some(2));
     let to_its_edge = Key::find("one\nmade-up-seal-\n12345678\nthree", &approvals);
     assert_eq!(to_its_edge.map(|key| key.line), Some(2));
@@ -263,15 +301,32 @@ fn read(claude: &Caught, said: &str) -> Read {
 /// every process of the machine may read.
 #[test]
 fn a_session_without_a_tool_reads_a_day_and_none_starts_over_a_key() -> io::Result<()> {
-    let listing = Caught::printing(r#"{"result":" 1. Merge it. ","total_cost_usd":0.5}"#)?;
-    assert!(matches!(read(&listing, "Merge it."), Read::Listed { ideas, dollars: 0.5, .. } if ideas == "1. Merge it."));
+    let listing =
+        Caught::printing(r#"{"result":" 1. Merge it. ","total_cost_usd":0.5}"#)?;
+    assert!(
+        matches!(read(&listing, "Merge it."), Read::Listed { ideas, dollars: 0.5, .. } if ideas == "1. Merge it.")
+    );
     let argv = listing.argv()?;
-    let after = |flag: &str| argv.iter().skip_while(|word| *word != flag).nth(1).map(String::as_str);
-    assert_eq!((after("--tools"), after("--max-budget-usd")), (Some(""), Some("3")));
+    let after = |flag: &str| {
+        argv.iter()
+            .skip_while(|word| *word != flag)
+            .nth(1)
+            .map(String::as_str)
+    };
+    assert_eq!(
+        (after("--tools"), after("--max-budget-usd")),
+        (Some(""), Some("3"))
+    );
     assert!(!argv.iter().any(|word| word.contains("Merge it.")));
-    assert!(!listing.environment()?.iter().any(|line| line.contains("secret")));
+    assert!(
+        !listing
+            .environment()?
+            .iter()
+            .any(|line| line.contains("secret"))
+    );
     let given = listing.given().unwrap_or_default();
-    let start = "[2026-12-25T06:00:00Z] owner:\nMerge it.\n\n\n---\n\nAbove is what was said";
+    let start =
+        "[2026-12-25T06:00:00Z] owner:\nMerge it.\n\n\n---\n\nAbove is what was said";
     assert!(given.starts_with(start), "{given}");
 
     let idle = Caught::printing("")?;
@@ -280,7 +335,10 @@ fn a_session_without_a_tool_reads_a_day_and_none_starts_over_a_key() -> io::Resu
     assert_eq!(idle.given(), None);
 
     for answer in ["no answer", r#"{"is_error":true,"result":"x"}"#] {
-        assert_eq!(read(&Caught::printing(answer)?, "Hi."), Read::Unanswered(Some(0)));
+        assert_eq!(
+            read(&Caught::printing(answer)?, "Hi."),
+            Read::Unanswered(Some(0))
+        );
     }
     Ok(())
 }

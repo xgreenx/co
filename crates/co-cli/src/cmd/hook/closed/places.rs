@@ -1,19 +1,51 @@
 //! Where the rules with a `**` close a path now, listed ahead: one line has no time to look at every depth.
 
-use std::ffi::OsString;
-use std::fs::{self, File, Metadata};
-use std::io;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::{
+    ffi::OsString,
+    fs::{
+        self,
+        File,
+        Metadata,
+    },
+    io,
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Globs, IfThere as _, Refusal, Replace as _};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Globs,
+    IfThere as _,
+    Refusal,
+    Replace as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::folders::{Course, Folders, Last, Walk};
-use super::kinds::Kinds;
-use super::{Closed, Disk, Rule, WILDCARDS, is_deep};
+use super::{
+    Closed,
+    Disk,
+    Rule,
+    WILDCARDS,
+    folders::{
+        Course,
+        Folders,
+        Last,
+        Walk,
+    },
+    is_deep,
+    kinds::Kinds,
+};
 
 /// The list, in the daemon's own folder.
 const FILE: &str = "closed-places.json";
@@ -73,14 +105,16 @@ impl Sought {
 
     fn closes(&self, path: &Path, name: &str) -> bool {
         self.last.holds(name)
-            && path
-                .strip_prefix(&self.deep.start)
-                .is_ok_and(|below| self.ends.holds(&below.to_string_lossy().to_lowercase()))
+            && path.strip_prefix(&self.deep.start).is_ok_and(|below| {
+                self.ends.holds(&below.to_string_lossy().to_lowercase())
+            })
     }
 }
 
 /// The paths at any depth that end in `rest`.
-pub(crate) fn ending(rest: &str) -> Result<Globs, <Globs as TryFrom<Vec<String>>>::Error> {
+pub(crate) fn ending(
+    rest: &str,
+) -> Result<Globs, <Globs as TryFrom<Vec<String>>>::Error> {
     Globs::try_from(vec![format!("**/{rest}")])
 }
 
@@ -172,7 +206,8 @@ impl Places {
         let file = state.join(FILE);
         let unsaved = |why: String| Refusal::new(format!("{}: {why}", file.display()));
         let bytes = serde_json::to_vec(self).map_err(|e| unsaved(e.to_string()))?;
-        file.replace_with(&bytes).map_err(|e| unsaved(e.to_string()))
+        file.replace_with(&bytes)
+            .map_err(|e| unsaved(e.to_string()))
     }
 
     /// The places at any depth below `folder` that end in `rest`. None where the list doesn't say: it was made for
@@ -184,20 +219,27 @@ impl Places {
             let within = small.strip_prefix(&rule.rest)?;
             let known = within.is_empty() || within.starts_with('/');
             let within = rest.get(rest.len().checked_sub(within.len())?..)?;
-            (known && folder.starts_with(&rule.start) && !within.contains(WILDCARDS)).then_some((rule, within))
+            (known && folder.starts_with(&rule.start) && !within.contains(WILDCARDS))
+                .then_some((rule, within))
         })?;
         let mut at = rule.start.clone();
         for part in folder.strip_prefix(&rule.start).ok()?.components() {
-            if matches!(part, Component::Normal(name) if PASSED.iter().any(|passed| name == *passed)) {
+            if matches!(part, Component::Normal(name) if PASSED.iter().any(|passed| name == *passed))
+            {
                 return None;
             }
             at.push(part);
             let stands = fs::symlink_metadata(&at).ok()?;
             let made = Timestamp::try_from(stands.created().ok()?).ok()?;
-            let older = made < self.began && self.mark.as_ref().map_or(!NUMBERS, |mark| mark.follows(&stands));
+            let older = made < self.began
+                && self
+                    .mark
+                    .as_ref()
+                    .map_or(!NUMBERS, |mark| mark.follows(&stands));
             // A new name in it changes both; the folder's own new place, which keeps the rest, changes one.
             let changed = Places::changed(&stands)?;
-            let named = (stands.ctime(), stands.ctime_nsec()) == (stands.mtime(), stands.mtime_nsec());
+            let named = (stands.ctime(), stands.ctime_nsec())
+                == (stands.mtime(), stands.mtime_nsec());
             let moved = changed >= self.began && !named;
             if stands.is_symlink() || !older || moved {
                 return None;
@@ -246,14 +288,19 @@ impl Closed {
                 rules.push(deep);
             }
         }
-        let sought = rules.iter().cloned().map(Sought::of).collect::<Result<Vec<_>, _>>()?;
+        let sought = rules
+            .iter()
+            .cloned()
+            .map(Sought::of)
+            .collect::<Result<Vec<_>, _>>()?;
         let disk = Disk::beside(self);
         let starts = rules.iter().map(|rule| &rule.start);
         let within = |start: &PathBuf| {
             let mut others = rules.iter().map(|rule| &rule.start);
             others.any(|other| other != start && start.starts_with(other))
         };
-        let mut starts: Vec<PathBuf> = starts.filter(|start| !within(start)).cloned().collect();
+        let mut starts: Vec<PathBuf> =
+            starts.filter(|start| !within(start)).cloned().collect();
         starts.sort();
         starts.dedup();
         let course = Course {
@@ -261,7 +308,10 @@ impl Closed {
             shut: disk.shut.clone(),
             passed: PASSED.map(str::to_owned).to_vec(),
         };
-        let last = self.state.as_deref().and_then(|state| Last::read(state, &course));
+        let last = self
+            .state
+            .as_deref()
+            .and_then(|state| Last::read(state, &course));
         let mut folders = Folders::begun(now, course, &starts);
         let before = last.as_ref().map(Last::starts).unwrap_or_default();
         // Each folder left to go into, with its place in this tree and in the last one.
@@ -281,7 +331,9 @@ impl Closed {
                 .zip(then)
                 .zip(stands.as_ref())
                 .map(|((last, then), stands)| last.known(&folder, then, stands));
-            let (kept, before) = known.map(|known| (known.names, known.below)).unwrap_or_default();
+            let (kept, before) = known
+                .map(|known| (known.names, known.below))
+                .unwrap_or_default();
             let (names, whole) = match kept {
                 Some(names) => (names, true),
                 None => {
@@ -302,10 +354,16 @@ impl Closed {
             for (name, is_folder) in names {
                 let path = folder.join(&name);
                 let small = name.to_string_lossy().to_lowercase();
-                let mut closing = sought.iter().filter(|sought| sought.closes(&path, &small)).peekable();
+                let mut closing = sought
+                    .iter()
+                    .filter(|sought| sought.closes(&path, &small))
+                    .peekable();
                 let closed = closing.peek().is_some();
                 let shut = closing.any(|sought| sought.deep.folder);
-                let goes_in = is_folder && !shut && !PASSED.iter().any(|passed| name == *passed) && disk.is_open(&path);
+                let goes_in = is_folder
+                    && !shut
+                    && !PASSED.iter().any(|passed| name == *passed)
+                    && disk.is_open(&path);
                 if closed {
                     let kinds = if shut { Kinds::of(&path) } else { None };
                     places.push(Place {
@@ -318,7 +376,10 @@ impl Closed {
                 }
             }
             // A name that is no text has none in the tree: its folder is opened each time.
-            let texts: Option<Vec<String>> = below.iter().map(|(_, name)| name.to_str().map(str::to_owned)).collect();
+            let texts: Option<Vec<String>> = below
+                .iter()
+                .map(|(_, name)| name.to_str().map(str::to_owned))
+                .collect();
             let stands = stands.as_ref().filter(|_| whole && texts.is_some());
             let lossy = || {
                 below

@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use co_core::Refusal;
-use co_watch::callersindex::Reviewed;
-use co_watch::lints::Lints;
+use co_watch::{
+    callersindex::Reviewed,
+    lints::Lints,
+};
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;

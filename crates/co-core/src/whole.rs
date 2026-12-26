@@ -1,6 +1,9 @@
 //! What a lock guards, whichever thread panicked while it held it.
 
-use std::sync::{LockResult, PoisonError};
+use std::sync::{
+    LockResult,
+    PoisonError,
+};
 
 /// The answer of a lock or of a wait on one.
 pub trait Whole<G> {

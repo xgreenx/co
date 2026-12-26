@@ -1,18 +1,37 @@
 //! Which rows can be taken and which are offered while a hold leaves some out, and what comes back once it is lifted.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::Arc,
+};
 
-use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::offer::LiveOffers;
-use co_core::{Build, Home};
+use co_cli::cmd::{
+    daemon::Daemon,
+    offer::LiveOffers,
+};
+use co_core::{
+    Build,
+    Home,
+};
 use co_fixtures::store::git;
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::Room;
-use co_watch::duty::Duty as _;
-use co_watch::resolved::{Resolved, ResolvedTold};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+};
+use co_watch::{
+    duty::Duty as _,
+    resolved::{
+        Resolved,
+        ResolvedTold,
+    },
+};
 use jiff::Timestamp;
 
 use crate::held_but::Case;
@@ -30,13 +49,16 @@ impl Offers {
     fn new() -> Offers {
         let case = Case::new();
         git(case.folder.suite().root(), &["init", "-q", "-b", "tasks"]);
-        fs::write(case.folder.root().join(".git"), "gitdir: ../.git\n").expect("the store's link to its repository");
+        fs::write(case.folder.root().join(".git"), "gitdir: ../.git\n")
+            .expect("the store's link to its repository");
         let history = History {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
         let started = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
-        let mailroom = Mailroom::start(&case.home.path().join("messages"), &history, started).expect("a mailroom");
+        let mailroom =
+            Mailroom::start(&case.home.path().join("messages"), &history, started)
+                .expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
         let mut offers = Offers {
             duty: Offers::duty(&case, &room),
@@ -51,7 +73,8 @@ impl Offers {
     fn duty(case: &Case, room: &Arc<Room>) -> Resolved<LiveOffers> {
         let build = Build::compiled();
         let store = Some(case.folder.root().to_owned());
-        let daemon = Daemon::at(&build, Home::at(case.home.path()), store).expect("a daemon");
+        let daemon =
+            Daemon::at(&build, Home::at(case.home.path()), store).expect("a daemon");
         let kept = Arc::new(KeptStaff::of(Arc::clone(case.folder.shared().reading())));
         daemon.resolved(room, &kept)
     }
@@ -67,7 +90,10 @@ impl Offers {
         git(root, &["add", "-A"]);
         let message = format!("{}: plan.md", self.case.task);
         git(root, &["commit", "-q", "--allow-empty", "-m", &message]);
-        let tells = self.duty.pass(&mut self.told, Timestamp::now()).expect("a pass");
+        let tells = self
+            .duty
+            .pass(&mut self.told, Timestamp::now())
+            .expect("a pass");
         let rows = tells.iter().filter_map(|tell| {
             let before = tell.text.split_once(" is free for a ")?.0;
             Some(before.rsplit(' ').next()?.to_owned())
@@ -81,7 +107,10 @@ impl Offers {
 fn while_work_is_held_only_a_row_left_out_is_taken() {
     let case = Case::new();
     case.plans();
-    case.co("dev-1", &["take", &case.task, "Page", "--alone", "the page first"]);
+    case.co(
+        "dev-1",
+        &["take", &case.task, "Page", "--alone", "the page first"],
+    );
     case.holds(&["Fee"]);
 
     let report = case.home.path().join("report.md");
@@ -89,7 +118,9 @@ fn while_work_is_held_only_a_row_left_out_is_taken() {
     let report = report.display().to_string();
     case.co(
         "dev-1",
-        &["finish", &case.task, "Page", "--result", &report, "--part", "1=done"],
+        &[
+            "finish", &case.task, "Page", "--result", &report, "--part", "1=done",
+        ],
     );
     case.co("dev-2", &["take", &case.task, "Fee"]);
     let why = case.refused("dev-1", &["take", &case.task, "Docs"]);

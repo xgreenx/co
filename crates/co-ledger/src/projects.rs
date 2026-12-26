@@ -1,9 +1,20 @@
 //! `projects.toml`: the repositories that make each project.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
-use co_core::{Build, ConfigError, Globs, Repo};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Build,
+    ConfigError,
+    Globs,
+    Repo,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The file's name in the build folder.
 const FILE: &str = "projects.toml";
@@ -25,7 +36,9 @@ pub struct Projects(BTreeMap<ProjectName, Globs>);
 co_core::checked_text!(
     ProjectName,
     |text| {
-        let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
+        let spelt = |c: char| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.'
+        };
         !text.is_empty() && text.chars().all(spelt)
     },
     ProjectNameError,

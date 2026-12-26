@@ -1,13 +1,26 @@
 //! A file of the company as origin's main holds it. An edit that nobody merged changes nothing here.
 
-use std::fmt::Display;
-use std::path::PathBuf;
-use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt::Display,
+    path::PathBuf,
+    str::FromStr,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::Serves;
-use co_core::{Env, Refusal, Whole as _};
-use co_slack::{RulesRoute, SettingsRoute, SlackSettings};
+use co_core::{
+    Env,
+    Refusal,
+    Whole as _,
+    daemon::Serves,
+};
+use co_slack::{
+    RulesRoute,
+    SettingsRoute,
+    SlackSettings,
+};
 
 use crate::main_head::MainHead;
 
@@ -83,10 +96,14 @@ impl<T: FromStr<Err: Display> + Clone> Merged<T> {
             return Ok(None);
         }
         let text = head.file(&commit, self.path)?;
-        let value = text
-            .parse()
-            .map_err(|e| Refusal::new(format!("{} at {commit} does not read: {e}", self.path)))?;
-        Ok(Some(Read { commit, text, value }))
+        let value = text.parse().map_err(|e| {
+            Refusal::new(format!("{} at {commit} does not read: {e}", self.path))
+        })?;
+        Ok(Some(Read {
+            commit,
+            text,
+            value,
+        }))
     }
 }
 

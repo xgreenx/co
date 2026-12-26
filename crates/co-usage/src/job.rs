@@ -1,11 +1,19 @@
 //! What each member's `co agent` jobs spent, one line per job in a log of the member's own.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_sys::PlainFile as _;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::tokens::Tokens;
 
@@ -53,7 +61,8 @@ impl Jobs {
 
     /// The logs of the jobs `session` ran.
     pub fn logs(&self, session: &str) -> [PathBuf; 2] {
-        self.folders().map(|folder| folder.join(Jobs::name(session)))
+        self.folders()
+            .map(|folder| folder.join(Jobs::name(session)))
     }
 
     fn name(session: &str) -> String {

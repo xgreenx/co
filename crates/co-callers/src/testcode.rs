@@ -1,15 +1,25 @@
 //! Which code serves tests alone: files beside the program's own, and what an attribute marks inside one.
 
-use crate::added::indent;
-use crate::texts::Texts;
-use co_core::pattern;
-use co_core::regex::Regex;
-use std::collections::{BTreeSet, HashMap};
-use std::ops::RangeInclusive;
-use std::sync::LazyLock;
+use crate::{
+    added::indent,
+    texts::Texts,
+};
+use co_core::{
+    pattern,
+    regex::Regex,
+};
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    ops::RangeInclusive,
+    sync::LazyLock,
+};
 
 /// The attributes of a test and of what is compiled for tests alone.
-static ATTRIBUTE: LazyLock<Regex> = pattern!(r"^\s*#\[(?:cfg\((?:all\()?test\b|(?:\w+::)*test\b|rstest\b|test_case\b)");
+static ATTRIBUTE: LazyLock<Regex> =
+    pattern!(r"^\s*#\[(?:cfg\((?:all\()?test\b|(?:\w+::)*test\b|rstest\b|test_case\b)");
 /// A module that stands in a file of its own.
 static MODULE: LazyLock<Regex> = pattern!(r"^\s*(?:pub(?:\([^)]*\))? )?mod (\w+);");
 
@@ -28,7 +38,9 @@ impl<'t> TestCode<'t> {
         let mut code = TestCode::default();
         for (file, text) in texts {
             let lines: Vec<&str> = text.lines().collect();
-            let marked = (0..).zip(&lines).filter(|(_, line)| ATTRIBUTE.is_match(line));
+            let marked = (0..)
+                .zip(&lines)
+                .filter(|(_, line)| ATTRIBUTE.is_match(line));
             for (at, _) in marked {
                 code.mark(file, &lines, at);
             }
@@ -50,12 +62,14 @@ impl<'t> TestCode<'t> {
         });
         let Some((item, head)) = item else { return };
         if let Some(module) = MODULE.captures(head).and_then(|found| found.get(1)) {
-            self.modules.insert(format!("{}/{}", folder(file), module.as_str()));
+            self.modules
+                .insert(format!("{}/{}", folder(file), module.as_str()));
             return;
         }
         let whole = head.trim_end().ends_with([';', '}']);
         let more = lines.iter().skip(item + 1).position(|line| {
-            let closes = line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
+            let closes =
+                line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
             closes && indent(line) <= indent(head)
         });
         let last = if whole {
@@ -71,7 +85,9 @@ impl<'t> TestCode<'t> {
     /// Whether the line `line` of `file` serves tests alone.
     pub(crate) fn holds(&self, file: &str, line: u32) -> bool {
         let marked = self.lines.get(file);
-        self.is_file(file) || marked.is_some_and(|marked| marked.iter().any(|lines| lines.contains(&line)))
+        self.is_file(file)
+            || marked
+                .is_some_and(|marked| marked.iter().any(|lines| lines.contains(&line)))
     }
 
     /// Whether all of `file` does.

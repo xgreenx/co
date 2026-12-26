@@ -3,18 +3,41 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{PrState, PullRequestRef, Refusal, Sha};
-use co_github::{Ancestry as _, Holds};
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Sha,
+    daemon::ask,
+};
+use co_github::{
+    Ancestry as _,
+    Holds,
+};
 use co_messages::queue::QueueCheck;
-use co_review::change::Checkout;
-use co_review::company::CompanyError;
-use co_review::state::{Head, JustPushed, StateRoute};
+use co_review::{
+    change::Checkout,
+    company::CompanyError,
+    state::{
+        Head,
+        JustPushed,
+        StateRoute,
+    },
+};
 use co_watch::calls::CallsRoute;
 
-use crate::cmd::msg::{ANSWER, Print};
-use crate::cmd::settings::kept::KeptChecks;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::{
+        msg::{
+            ANSWER,
+            Print,
+        },
+        settings::kept::KeptChecks,
+    },
+};
 
 /// Where a PR stands, in one short block: state, head, base, whether it merges now, checks, each reviewer's last
 /// verdict and the head it judged, and what people of the repo wrote since the last push.
@@ -34,7 +57,9 @@ impl StateArgs {
 
     /// The commit that `here` pushed to `told`'s branch after `told`; none where it pushed none. It asks no remote.
     fn pushed_after(here: &Checkout, told: &Head) -> Option<Sha> {
-        let pushed = here.named(&format!("refs/remotes/origin/{}", told.branch)).ok()??;
+        let pushed = here
+            .named(&format!("refs/remotes/origin/{}", told.branch))
+            .ok()??;
         let pushed = pushed.parse().ok()?;
         Self::follows(here, &told.sha, &pushed).then_some(pushed)
     }
@@ -49,7 +74,8 @@ impl StateArgs {
 
     /// Whether `later` is another commit than `before` and holds it, as `here` knows.
     fn follows(here: &Checkout, before: &Sha, later: &Sha) -> bool {
-        before != later && matches!(here.holds(later.as_str(), before.as_str()), Ok(Holds::Yes))
+        before != later
+            && matches!(here.holds(later.as_str(), before.as_str()), Ok(Holds::Yes))
     }
 }
 
@@ -58,7 +84,11 @@ impl Command for StateArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let url = &self.url;
         let place = &ctx.company;
         let github = place.github()?.with_reserve();

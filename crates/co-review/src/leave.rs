@@ -1,21 +1,49 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and what the row waits for since, so the member
 //! who goes on with it reads where it stands; or it gives the row back as it is, with one sentence why.
 
-use std::collections::{BTreeMap, HashMap};
-use std::iter;
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    iter,
+    path::Path,
+    time::Duration,
+};
 
 use co_core::{
-    At, Command, CommandRunner, Env, Left, PrRowLeft, PullRequestRef, PushRef, QuestionId, Refusal, Repo, TaskId,
+    At,
+    Command,
+    CommandRunner,
+    Env,
+    Left,
+    PrRowLeft,
+    PullRequestRef,
+    PushRef,
+    QuestionId,
+    Refusal,
+    Repo,
+    TaskId,
 };
-use co_store::called::called;
-use co_store::roster::Roster;
-use co_store::store::Write;
-use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{LastPlanned, OwnerCell, Plan, Row};
+use co_store::{
+    LastPlanned,
+    OwnerCell,
+    Plan,
+    Row,
+    called::called,
+    roster::Roster,
+    store::Write,
+    task::{
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 
-use crate::company::{Company, CompanyError};
+use crate::company::{
+    Company,
+    CompanyError,
+};
 
 /// How long git has for each question about the clone.
 const GIT_DEADLINE: Duration = Duration::from_secs(30);
@@ -113,7 +141,11 @@ impl Leaving {
 
     /// It with the branch of the clone at `folder`, refused while the clone holds a change or a commit no remote has,
     /// and for a folder in no clone or on no branch of `origin`: the one who goes on reads only what is pushed.
-    pub fn from_clone(mut self, folder: &Path, runner: &dyn CommandRunner) -> Result<Leaving, Refusal> {
+    pub fn from_clone(
+        mut self,
+        folder: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<Leaving, Refusal> {
         let git = |args: &[&str]| {
             let command = Command::git(args, GIT_DEADLINE)
                 .cwd(folder)
@@ -127,7 +159,9 @@ impl Leaving {
             )));
         }
         let text = |args: &[&str]| -> Result<String, Refusal> {
-            Ok(String::from_utf8_lossy(&git(args)?.checked()?.stdout).trim().to_owned())
+            Ok(String::from_utf8_lossy(&git(args)?.checked()?.stdout)
+                .trim()
+                .to_owned())
         };
         let changed = text(&["--no-optional-locks", "status", "--porcelain"])?;
         if let Some(line) = changed.lines().next() {
@@ -136,7 +170,8 @@ impl Leaving {
                 folder.display()
             )));
         }
-        let unpushed = text(&["log", "--format=%h %s", "-1", "HEAD", "--not", "--remotes"])?;
+        let unpushed =
+            text(&["log", "--format=%h %s", "-1", "HEAD", "--not", "--remotes"])?;
         if !unpushed.is_empty() {
             return Err(Refusal::new(format!(
                 "{} holds commits no remote has, the newest {unpushed}; push them, then let the row go.",
@@ -144,8 +179,15 @@ impl Leaving {
             )));
         }
         // The branch as origin holds it, by the name it has there, and only while it is at this commit.
-        let upstream = text(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).unwrap_or_default();
-        let at_head = text(&["rev-parse", "@{upstream}"]).ok() == text(&["rev-parse", "HEAD"]).ok();
+        let upstream = text(&[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ])
+        .unwrap_or_default();
+        let at_head =
+            text(&["rev-parse", "@{upstream}"]).ok() == text(&["rev-parse", "HEAD"]).ok();
         let branch = upstream
             .strip_prefix("origin/")
             .filter(|name| !name.is_empty() && at_head);
@@ -186,7 +228,12 @@ impl Company<'_> {
 
     /// The row of `plan` that `words` name, with the owner cell its take by `name` replaced; refused where `name`
     /// took no such row.
-    fn taken(task_id: &TaskId, plan: &Plan, words: &[&str], name: &str) -> Result<(Row, String), Refusal> {
+    fn taken(
+        task_id: &TaskId,
+        plan: &Plan,
+        words: &[&str],
+        name: &str,
+    ) -> Result<(Row, String), Refusal> {
         let row = Company::one_row(task_id, plan, words)?;
         match row.took(name).filter(|_| !name.is_empty()) {
             Some(was) => {
@@ -206,7 +253,12 @@ impl Company<'_> {
     /// its summary and what the row waits for, in one write. An open request that is for other rows too goes on without
     /// this one; one for this row alone stays its request, for whoever takes it next. Refused where the owner's stop
     /// holds the row and such a request would go on without it.
-    pub fn leave(&mut self, task_id: &TaskId, named: &str, leaving: Leaving) -> Result<(Task, Row), CompanyError> {
+    pub fn leave(
+        &mut self,
+        task_id: &TaskId,
+        named: &str,
+        leaving: Leaving,
+    ) -> Result<(Task, Row), CompanyError> {
         let store = self.store;
         store.write(|write| {
             // A stop is written under the same lock, so none comes between this read and the let-go.
@@ -242,7 +294,9 @@ impl Company<'_> {
                 left.back = Some(why);
             }
             let shared = task.unsettled_links().map(|(pr, _)| (pr, task.rows_of(pr)));
-            let shared = shared.filter(|(_, rows)| rows.len() > 1 && rows.iter().any(|one| one == going.id()));
+            let shared = shared.filter(|(_, rows)| {
+                rows.len() > 1 && rows.iter().any(|one| one == going.id())
+            });
             let shared: Vec<&PullRequestRef> = shared.map(|(pr, _)| pr).collect();
             let id = going.id().to_owned();
             for pr in &shared {
@@ -270,9 +324,9 @@ impl Company<'_> {
         goes_on: Option<String>,
     ) -> Result<BTreeMap<PullRequestRef, String>, Refusal> {
         let me = task.member_of(&self.session).unwrap_or(&self.session.id);
-        let mine = task
-            .unsettled_links()
-            .filter(|(pr, by)| *by == me && matches!(task.rows_of(pr), [only] if only == row));
+        let mine = task.unsettled_links().filter(|(pr, by)| {
+            *by == me && matches!(task.rows_of(pr), [only] if only == row)
+        });
         let mine: Vec<&PullRequestRef> = mine.map(|(pr, _)| pr).collect();
         match (mine.first(), goes_on) {
             (None, None) => Ok(BTreeMap::new()),
@@ -298,15 +352,18 @@ impl Company<'_> {
                     )))
                 }
                 Some(member)
-                    if mine
-                        .iter()
-                        .any(|pr| task.is_reviewer(pr, task.member_id(&member.session))) =>
+                    if mine.iter().any(|pr| {
+                        task.is_reviewer(pr, task.member_id(&member.session))
+                    }) =>
                 {
                     Err(Refusal::new(format!(
                         "{name} reviewed your request for row {row}, so it can't become its author: name another member."
                     )))
                 }
-                Some(_) => Ok(mine.into_iter().map(|pr| (pr.clone(), name.clone())).collect()),
+                Some(_) => Ok(mine
+                    .into_iter()
+                    .map(|pr| (pr.clone(), name.clone()))
+                    .collect()),
                 None => Err(Refusal::new(format!("{name} is no member of the staff."))),
             },
         }
@@ -314,7 +371,12 @@ impl Company<'_> {
 
     /// Gives back the row that the take of `left.name` at `taken` holds: its owner cell reads again what the take
     /// replaced, and the task records `left`, in one write; refused where that take no longer holds it.
-    pub fn take_back(&mut self, task_id: &TaskId, taken: Option<At>, left: Left) -> Result<(Task, Row), CompanyError> {
+    pub fn take_back(
+        &mut self,
+        task_id: &TaskId,
+        taken: Option<At>,
+        left: Left,
+    ) -> Result<(Task, Row), CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
@@ -331,7 +393,13 @@ impl Company<'_> {
 
     /// The owner cell of `row` once the member `name`, whose take replaced the cell `was`, gave it back: one that was meant
     /// for that member is free for its role. Refused where the row is that member's alone.
-    fn given_back(roster: &Roster, task_id: &TaskId, row: &Row, was: &str, name: &str) -> Result<String, Refusal> {
+    fn given_back(
+        roster: &Roster,
+        task_id: &TaskId,
+        row: &Row,
+        was: &str,
+        name: &str,
+    ) -> Result<String, Refusal> {
         let cell = OwnerCell::try_from(was).ok();
         Ok(match cell.filter(|cell| cell.begun_by(name)) {
             Some(OwnerCell::Wish(_)) => {
@@ -352,7 +420,12 @@ impl Company<'_> {
     }
 
     /// Writes the let-go `left` of the open row that its `row` names by the first words of its label.
-    fn let_go(&mut self, write: &mut Write<'_>, task_id: &TaskId, left: Left) -> Result<(Task, Row), CompanyError> {
+    fn let_go(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &TaskId,
+        left: Left,
+    ) -> Result<(Task, Row), CompanyError> {
         let words: Vec<&str> = left.row.split_whitespace().collect();
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let roster = self.staff()?;
@@ -380,6 +453,9 @@ impl Company<'_> {
             row: row.id().to_owned(),
             ..left
         };
-        Ok((self.append(write, task_id.as_str(), left.into(), None)?, row))
+        Ok((
+            self.append(write, task_id.as_str(), left.into(), None)?,
+            row,
+        ))
     }
 }

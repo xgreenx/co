@@ -3,11 +3,19 @@
 
 use std::sync::Arc;
 
-use co_core::{CompanySession, Refusal};
+use co_core::{
+    CompanySession,
+    Refusal,
+};
 use co_store::store::ReadStore;
 
-use crate::answer::{Answer, Asking};
-use crate::envelope::StandsRoute;
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::StandsRoute,
+};
 
 /// A person's stop of a member, as co-session's cuts of the transcripts judge it.
 pub trait Stops: Send + Sync {
@@ -27,10 +35,9 @@ pub struct Standing {
 impl Answer<StandsRoute> for Standing {
     /// The owner's hold while it stands, whoever asks; else a person's stop of the asking member; else none.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<String>, Refusal> {
-        let roster = self
-            .store
-            .roster()
-            .map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
+        let roster = self.store.roster().map_err(|e| {
+            Refusal::new(format!("the daemon cannot read the roster: {e}"))
+        })?;
         if let Some(hold) = roster.full_hold() {
             return Ok(Some(hold.to_string()));
         }

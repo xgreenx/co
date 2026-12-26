@@ -2,11 +2,20 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{PullRequestRef, Sha};
+use co_core::{
+    PullRequestRef,
+    Sha,
+};
 use serde::Deserialize;
 
-use crate::github::graphql::{Fragment, Nodes, Oid};
-use crate::github::pull_request::Merged;
+use crate::github::{
+    graphql::{
+        Fragment,
+        Nodes,
+        Oid,
+    },
+    pull_request::Merged,
+};
 
 /// The PRs each of a PR's commits belongs to.
 #[derive(Debug, Deserialize)]
@@ -53,20 +62,26 @@ impl Fragment for MergedBelowRaw {
 impl MergedBelowRaw {
     /// The merged PRs among them, each once, but for `pr` itself and those of another repository.
     pub(crate) fn others(self, pr: &PullRequestRef) -> Vec<Merged> {
-        let holders = self.commits.nodes.into_iter().flat_map(|held| held.commit.prs.nodes);
+        let holders = self
+            .commits
+            .nodes
+            .into_iter()
+            .flat_map(|held| held.commit.prs.nodes);
         let ours = holders.filter(|holder| {
             let of = holder.base_repository.as_ref();
             of.is_some_and(|of| of.name_with_owner.eq_ignore_ascii_case(pr.repo.as_str()))
         });
-        let merged = ours.filter(|holder| holder.number != pr.number).filter_map(|holder| {
-            let merged = Merged {
-                number: holder.number,
-                head: holder.head_ref_oid,
-                base: holder.base_ref_name,
-                landed: holder.merge_commit?.oid,
-            };
-            Some((merged.number, merged))
-        });
+        let merged =
+            ours.filter(|holder| holder.number != pr.number)
+                .filter_map(|holder| {
+                    let merged = Merged {
+                        number: holder.number,
+                        head: holder.head_ref_oid,
+                        base: holder.base_ref_name,
+                        landed: holder.merge_commit?.oid,
+                    };
+                    Some((merged.number, merged))
+                });
         merged.collect::<BTreeMap<_, _>>().into_values().collect()
     }
 }

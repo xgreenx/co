@@ -1,16 +1,48 @@
 //! The answer to `order.run`: a manager has a workflow run started again or stopped. The daemon reads the run first,
 //! acts by the login that merges, writes the order down before its start, and answers with what GitHub showed.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
-use crate::answer::{Answer, Asking};
-use crate::members::Staff;
-use crate::messages::record::{MessageId, OrderStarted};
-use crate::msg::order::{OnRun, RunOrder, RunOrderRoute};
-use crate::send::Sending;
-use co_core::{Acts, Conclusion, Doer, Kind, Refusal, Repo, RunRef, Sha};
-use co_github::{Act, Acting, ActionsRun, AskAgain, Gh, Mirrors, RunStatus, Seen};
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    members::Staff,
+    messages::record::{
+        MessageId,
+        OrderStarted,
+    },
+    msg::order::{
+        OnRun,
+        RunOrder,
+        RunOrderRoute,
+    },
+    send::Sending,
+};
+use co_core::{
+    Acts,
+    Conclusion,
+    Doer,
+    Kind,
+    Refusal,
+    Repo,
+    RunRef,
+    Sha,
+};
+use co_github::{
+    Act,
+    Acting,
+    ActionsRun,
+    AskAgain,
+    Gh,
+    Mirrors,
+    RunStatus,
+    Seen,
+};
 
 /// The folder of the workflows, in which a start again looks for calls of another repository's workflows.
 const WORKFLOWS: &[&str] = &[".github"];
@@ -28,7 +60,8 @@ const STARTER_VARIABLE: &str = concat!("GITHUB_TRIGGERING", "_ACTOR");
 /// matches it.
 const WHOLE_CONTEXT: &str = r"tojson[[:space:]]*\([[:space:]]*github[[:space:]]*\)";
 /// A call of a reusable workflow of a repository named by its owner and name, as `git grep -E` matches it.
-const CALLED: &str = r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
+const CALLED: &str =
+    r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
 
 /// The daemon's answer to managers' orders on runs.
 pub struct RunOrders {
@@ -61,7 +94,10 @@ trait OrderSeen {
 impl OrderSeen for Seen {
     fn ends_order(&self) -> bool {
         match self {
-            Seen::Done { .. } | Seen::Runs { .. } | Seen::NotDone { .. } | Seen::Unknown { until: None, .. } => true,
+            Seen::Done { .. }
+            | Seen::Runs { .. }
+            | Seen::NotDone { .. }
+            | Seen::Unknown { until: None, .. } => true,
             Seen::Waits { .. } | Seen::Unknown { until: Some(_), .. } => false,
         }
     }
@@ -71,10 +107,11 @@ impl RunOrders {
     /// The run `order` is about: the one the message it answers names, which a link of its own may only repeat.
     fn run(&self, asking: &Asking, order: &RunOrder) -> Result<RunRef, Refusal> {
         let Some(re) = order.re else {
-            return order
-                .run
-                .clone()
-                .ok_or_else(|| Refusal::new("an order names a run by its link, or answers a message with --re"));
+            return order.run.clone().ok_or_else(|| {
+                Refusal::new(
+                    "an order names a run by its link, or answers a message with --re",
+                )
+            });
         };
         let line = self.sending.room.read(|mailroom| mailroom.line(re));
         let line = line.ok_or_else(|| Refusal::new(format!("{re} is no message")))?;
@@ -91,10 +128,16 @@ impl RunOrders {
         let run = match (named.next(), named.next()) {
             (Some(run), None) => run,
             (None, _) => return Err(Refusal::new(format!("{re} names no run"))),
-            (Some(_), Some(_)) => return Err(Refusal::new(format!("{re} names several runs: name one by its link"))),
+            (Some(_), Some(_)) => {
+                return Err(Refusal::new(format!(
+                    "{re} names several runs: name one by its link"
+                )))
+            }
         };
         match &order.run {
-            Some(given) if *given != run => Err(Refusal::new(format!("{re} asks for {run}, not for {given}"))),
+            Some(given) if *given != run => Err(Refusal::new(format!(
+                "{re} asks for {run}, not for {given}"
+            ))),
             _ => Ok(run),
         }
     }
@@ -105,14 +148,23 @@ impl RunOrders {
         let file = now.workflow();
         let deploys = self.deploys.contains(&(run.repo.clone(), file.to_owned()));
         if !now.head_repo.eq_ignore_ascii_case(&run.repo.to_string()) {
-            Some(format!("{run} runs code of {}, another repository", now.head_repo))
+            Some(format!(
+                "{run} runs code of {}, another repository",
+                now.head_repo
+            ))
         } else if now.conclusion == Some(Conclusion::ActionRequired) {
-            Some(format!("{run} waits for a person's approval of its first run"))
+            Some(format!(
+                "{run} waits for a person's approval of its first run"
+            ))
         } else if now.status == RunStatus::Waiting {
             Some(format!("{run} waits for an environment's approval"))
         } else if deploys {
-            Some(format!("{run} is of {file}, which deploys: its owner starts it"))
-        } else if does == OnRun::Stop && !(self.stops)().contains(&(run.repo.clone(), file.to_owned())) {
+            Some(format!(
+                "{run} is of {file}, which deploys: its owner starts it"
+            ))
+        } else if does == OnRun::Stop
+            && !(self.stops)().contains(&(run.repo.clone(), file.to_owned()))
+        {
             Some(format!(
                 "{run} is of {file}, which `[[stops]]` in runs.toml doesn't name: its owner stops it"
             ))
@@ -136,7 +188,11 @@ impl RunOrders {
             // Both in any case: expressions are read so, and so are a Windows runner's variables.
             let named = ["-l", "-i", "-E", "-e", STARTER, "-e", WHOLE_CONTEXT];
             let mut naming = copy.grep(head, EXPRESSIONS, &named)?;
-            naming.extend(copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER_VARIABLE])?);
+            naming.extend(copy.grep(
+                head,
+                TREE,
+                &["-l", "-i", "-F", "-e", STARTER_VARIABLE],
+            )?);
             naming.sort();
             naming.dedup();
             let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;
@@ -144,7 +200,11 @@ impl RunOrders {
         });
         let (naming, calls) = match found {
             Ok(found) => found,
-            Err(error) => return Some(format!("the workflows of {run} at {head} can't be read: {error}")),
+            Err(error) => {
+                return Some(format!(
+                    "the workflows of {run} at {head} can't be read: {error}"
+                ))
+            }
         };
         if !naming.is_empty() {
             return Some(format!(
@@ -159,7 +219,10 @@ impl RunOrders {
                 .trim_start()
                 .trim_start_matches(['\'', '"']);
             let mut parts = called.splitn(3, '/');
-            let (owner, name) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+            let (owner, name) = (
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default(),
+            );
             !format!("{owner}/{name}").eq_ignore_ascii_case(run.repo.as_str())
         };
         calls.iter().find(|call| elsewhere(call)).map(|call| {
@@ -186,11 +249,20 @@ impl RunOrders {
     }
 
     /// Starts `act` as `doer`, ordered by `asking` in answer to `re`, and reads what became of it.
-    fn start(&self, asking: &Asking, act: &Act, doer: &Doer, re: Option<MessageId>) -> Result<Seen, Refusal> {
+    fn start(
+        &self,
+        asking: &Asking,
+        act: &Act,
+        doer: &Doer,
+        re: Option<MessageId>,
+    ) -> Result<Seen, Refusal> {
         let before = self.acting.before(act, doer, false).map_err(Refusal::of)?;
-        let n = self
-            .sending
-            .starts_order(asking.name.as_str(), act.clone(), before.clone(), re)?;
+        let n = self.sending.starts_order(
+            asking.name.as_str(),
+            act.clone(),
+            before.clone(),
+            re,
+        )?;
         let mut seen = self.acting.start(act, doer, &before);
         if !seen.ends_order() {
             self.again.until(|| {
@@ -207,8 +279,15 @@ impl RunOrders {
 
 impl Answer<RunOrderRoute> for Arc<RunOrders> {
     fn answer(&self, asking: &Asking, order: RunOrder) -> Result<Seen, Refusal> {
-        if !self.staff.reach()?.directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("only a manager orders a run started again or stopped"));
+        if !self
+            .staff
+            .reach()?
+            .directory
+            .is_manager(asking.member.as_str())
+        {
+            return Err(Refusal::new(
+                "only a manager orders a run started again or stopped",
+            ));
         }
         let run = self.run(asking, &order)?;
         let doer = self.acts.of_member(Kind::Merge, &run.repo);
@@ -218,7 +297,9 @@ impl Answer<RunOrderRoute> for Arc<RunOrders> {
                 run.repo
             )));
         }
-        if order.does == OnRun::Stop && !(self.stops)().iter().any(|(repo, _)| *repo == run.repo) {
+        if order.does == OnRun::Stop
+            && !(self.stops)().iter().any(|(repo, _)| *repo == run.repo)
+        {
             return Err(Refusal::new(format!(
                 "a run of {} is stopped only where `[[stops]]` in runs.toml names its workflow",
                 run.repo

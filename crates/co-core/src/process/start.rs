@@ -1,6 +1,9 @@
 //! A process by its pid and when it started.
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::Pid;
 

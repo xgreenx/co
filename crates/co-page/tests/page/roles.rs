@@ -1,21 +1,55 @@
 //! `page.roles`: what it says of each role, and which parts of a prompt it keeps off the page.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Effort, MemberName, StaffLimits};
-use co_fixtures::github::Repo as _;
-use co_fixtures::roles::{ORG, REVIEWER, ROLES};
-use co_fixtures::settings::configured;
-use co_page::link::PrLink;
-use co_page::roles::{ALWAYS, Commits, PromptPart, RoleSetup, RoleSetups, Setups};
-use co_shown::{Line, Passage};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER as STAFF};
-use co_store::store::CURRENT;
+use co_core::{
+    Build,
+    Config,
+    Effort,
+    MemberName,
+    StaffLimits,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    github::Repo as _,
+    roles::{
+        ORG,
+        REVIEWER,
+        ROLES,
+    },
+    settings::configured,
+};
+use co_page::{
+    link::PrLink,
+    roles::{
+        ALWAYS,
+        Commits,
+        PromptPart,
+        RoleSetup,
+        RoleSetups,
+        Setups,
+    },
+};
+use co_shown::{
+    Line,
+    Passage,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER as STAFF,
+    },
+    store::CURRENT,
+};
 
-use crate::day::{Page, at};
+use crate::day::{
+    Page,
+    at,
+};
 
 /// The developer's prompt at first.
 const PROMPT: &str = "\
@@ -51,7 +85,12 @@ impl Company {
         company.write("skills/unused/SKILL.md", "");
         let root = company.0.home.path();
         root.init("main");
-        root.run(&["remote", "add", "origin", "https://github.com/acme/shop.git"]);
+        root.run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/shop.git",
+        ]);
         company.prompt(PROMPT, "Write the roles (#7)");
         company
     }
@@ -83,7 +122,10 @@ impl Company {
             };
             hired.line().expect("a line") + "\n"
         });
-        self.write(&format!("tasks/{STAFF}/{CURRENT}"), &lines.collect::<String>());
+        self.write(
+            &format!("tasks/{STAFF}/{CURRENT}"),
+            &lines.collect::<String>(),
+        );
     }
 
     fn setups(&self) -> Setups {
@@ -109,7 +151,9 @@ impl Company {
     /// The developer's setup.
     fn developer(&self) -> RoleSetup {
         let mut roles = self.setups().roles.into_iter();
-        roles.find(|role| role.id.as_str() == "developer").expect("the role")
+        roles
+            .find(|role| role.id.as_str() == "developer")
+            .expect("the role")
     }
 
     /// The developer's prompt, each part its heading and text, `-` for one held back.
@@ -143,19 +187,30 @@ fn a_role_says_how_it_is_set_up() {
     let description = developer.description.as_ref().map(Line::as_str);
     assert_eq!(description, Some("Writes code: tests first."));
     assert_eq!(developer.model.as_str(), "opus");
-    assert_eq!((developer.effort, reviewer.effort), (Effort::Medium, Effort::Xhigh));
+    assert_eq!(
+        (developer.effort, reviewer.effort),
+        (Effort::Medium, Effort::Xhigh)
+    );
     assert_eq!(texts(&developer.tools), ["Read", "Edit"]);
     assert_eq!(texts(&developer.skills), ["tests-first"]);
     let opens = |role: &RoleSetup| {
         let opens = role.opens.iter();
-        opens.map(|open| open.what.as_str().to_owned()).collect::<Vec<_>>()
+        opens
+            .map(|open| open.what.as_str().to_owned())
+            .collect::<Vec<_>>()
     };
     assert_eq!(opens(developer), ["roles/THINKING.md §1"]);
     assert_eq!(opens(reviewer), ["roles/THINKING.md §1", "roles/HABITS.md"]);
     assert_eq!(reviewer.reviews, []);
     let reviews = developer.reviews.iter();
     let reviews: Vec<_> = reviews
-        .map(|review| (review.asked.as_str(), texts(&review.any_of), review.paths.len()))
+        .map(|review| {
+            (
+                review.asked.as_str(),
+                texts(&review.any_of),
+                review.paths.len(),
+            )
+        })
         .collect();
     assert_eq!(
         reviews,
@@ -176,7 +231,10 @@ fn a_role_says_how_it_is_set_up() {
 fn a_prompt_is_cut_at_its_headings_past_its_head() {
     let company = Company::open();
     let code = "Load `tests-first`:\n\n```sh\n# not a heading\n```";
-    let parts = ["1 Developer|You write code.".to_owned(), format!("2 Tests|{code}")];
+    let parts = [
+        "1 Developer|You write code.".to_owned(),
+        format!("2 Tests|{code}"),
+    ];
     assert_eq!(company.parts(), parts);
 }
 
@@ -184,9 +242,15 @@ fn a_prompt_is_cut_at_its_headings_past_its_head() {
 #[test]
 fn a_part_that_names_a_listed_thing_is_held() {
     let company = Company::open();
-    company.prompt("# Work\n\nSee task\n8 first.\n\n# Rest\n\nSleep.\n", "Two parts");
+    company.prompt(
+        "# Work\n\nSee task\n8 first.\n\n# Rest\n\nSleep.\n",
+        "Two parts",
+    );
     assert_eq!(company.parts(), ["1 |-", "1 Rest|Sleep."]);
-    company.prompt("# T-0004\n\nIts plan.\n\n## Rows\n\nPrices\n\n# Rest\n", "A row below");
+    company.prompt(
+        "# T-0004\n\nIts plan.\n\n## Rows\n\nPrices\n\n# Rest\n",
+        "A row below",
+    );
     assert_eq!(company.parts(), ["1 T-0004|Its plan.", "2 |-", "1 Rest|"]);
 }
 
@@ -194,7 +258,10 @@ fn a_part_that_names_a_listed_thing_is_held() {
 #[test]
 fn parts_that_name_a_listed_thing_together_are_all_held() {
     let company = Company::open();
-    company.prompt("# Plan\n\nT-0004 is next.\n\n# Rows\n\nPrices\n", "A row in two parts");
+    company.prompt(
+        "# Plan\n\nT-0004 is next.\n\n# Rows\n\nPrices\n",
+        "A row in two parts",
+    );
     assert_eq!(company.parts(), ["1 |-", "1 |-"]);
     assert_eq!(company.developer().title.as_str(), "Developer");
 }
@@ -272,7 +339,12 @@ fn a_commit_is_read_once_and_the_next_one_shows() {
             .expect("a subject")]),
         ["Newest"]
     );
-    assert!(developer.members.iter().all(|member| member.current == Some(false)));
+    assert!(
+        developer
+            .members
+            .iter()
+            .all(|member| member.current == Some(false))
+    );
 }
 
 /// Break: take a merge's own subject for the change's, or show the number of a listed pull request.
@@ -293,7 +365,10 @@ fn a_change_says_what_it_does_and_where_it_came_from() {
             number,
         })
     };
-    assert_eq!(changed("Tests first (#12)"), (Some("Tests first".into()), pr(12)));
+    assert_eq!(
+        changed("Tests first (#12)"),
+        (Some("Tests first".into()), pr(12))
+    );
     let merge = "Merge pull request #13 from ada/tests\n\nTests before code";
     assert_eq!(changed(merge), (Some("Tests before code".into()), pr(13)));
     assert_eq!(changed("By hand"), (Some("By hand".into()), None));
@@ -304,7 +379,11 @@ fn a_change_says_what_it_does_and_where_it_came_from() {
 #[test]
 fn a_role_without_a_prompt_is_counted() {
     let company = Company::open();
-    company.0.home.path().run(&["rm", "-q", ".claude/agents/reviewer.md"]);
+    company
+        .0
+        .home
+        .path()
+        .run(&["rm", "-q", ".claude/agents/reviewer.md"]);
     company.prompt("# Developer\n", "One left");
     let Setups { roles, unread } = company.setups();
     assert_eq!((roles.len(), unread), (1, 1));

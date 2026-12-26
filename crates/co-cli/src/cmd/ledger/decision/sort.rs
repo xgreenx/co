@@ -3,14 +3,34 @@
 use std::collections::BTreeSet;
 
 use clap::Args;
-use co_core::{DecisionId, Refusal};
-use co_ledger::decisions::{Ends, Ledger, Level, Reach, Settles as _, Sorting};
-use co_ledger::{Projects, Signature};
+use co_core::{
+    DecisionId,
+    Refusal,
+};
+use co_ledger::{
+    Projects,
+    Signature,
+    decisions::{
+        Ends,
+        Ledger,
+        Level,
+        Reach,
+        Settles as _,
+        Sorting,
+    },
+};
 use serde::Deserialize;
 
-use super::{ForRows, ReachFlags, Until, Whom};
-use crate::cmd::ledger::Pen;
-use crate::cmd::msg::BodyFile;
+use super::{
+    ForRows,
+    ReachFlags,
+    Until,
+    Whom,
+};
+use crate::cmd::{
+    ledger::Pen,
+    msg::BodyFile,
+};
 
 /// `co decision sort`.
 #[derive(Debug, Args)]
@@ -80,13 +100,17 @@ impl DecisionSort {
                 replaced_by,
             } in &sorted
             {
-                let unknown = replaced_by.iter().find(|new| ledger.recorded(**new).is_none());
+                let unknown = replaced_by
+                    .iter()
+                    .find(|new| ledger.recorded(**new).is_none());
                 if !seen.insert(*id) {
                     refused.push(format!("{id}: named twice"));
                     continue;
                 }
                 let line = match unknown {
-                    Some(new) => Err(Refusal::new(format!("{new} is no decision of the ledger"))),
+                    Some(new) => {
+                        Err(Refusal::new(format!("{new} is no decision of the ledger")))
+                    }
                     None => sorting
                         .reach
                         .check(&*write, &projects)
@@ -109,14 +133,21 @@ impl DecisionSort {
                 }
             }
             if !refused.is_empty() {
-                return Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))));
+                return Err(Refusal::new(format!(
+                    "nothing is written:\n{}",
+                    refused.join("\n")
+                )));
             }
             write.add_rows(&lines, "decisions sorted")?;
             let after = Ledger::of(write)?;
             let mut ended = Vec::new();
-            for Sorted { id, replaced_by, .. } in &sorted {
+            for Sorted {
+                id, replaced_by, ..
+            } in &sorted
+            {
                 if !replaced_by.is_empty() && after.replacing(*id).is_empty() {
-                    let news: Vec<String> = replaced_by.iter().map(ToString::to_string).collect();
+                    let news: Vec<String> =
+                        replaced_by.iter().map(ToString::to_string).collect();
                     let why = format!("replaced by {}", news.join(", "));
                     ended.push(after.end(
                         *id,
@@ -149,11 +180,12 @@ impl DecisionSort {
     /// What the flags or the file name, each line of the file read and its faults named together.
     fn sorted(self) -> Result<Vec<Sorted>, Refusal> {
         let Some(file) = self.file else {
-            let id = self.id.ok_or_else(|| Refusal::new("name the decision: P-…"))?;
-            let reach = self
-                .reach
-                .reach(None)?
-                .ok_or_else(|| Refusal::new("say --for and --ends, and for a task --rows N1,N2 or all"))?;
+            let id = self
+                .id
+                .ok_or_else(|| Refusal::new("name the decision: P-…"))?;
+            let reach = self.reach.reach(None)?.ok_or_else(|| {
+                Refusal::new("say --for and --ends, and for a task --rows N1,N2 or all")
+            })?;
             if let Some(settles) = &self.settles {
                 settles.as_str().decided()?;
             }
@@ -181,7 +213,10 @@ impl DecisionSort {
         }
         match refused.is_empty() {
             true => Ok(sorted),
-            false => Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n")))),
+            false => Err(Refusal::new(format!(
+                "nothing is written:\n{}",
+                refused.join("\n")
+            ))),
         }
     }
 }
@@ -209,12 +244,23 @@ impl TryFrom<FileLine> for Sorted {
             LevelName::Company => Whom::Wider(Level::Company),
         };
         let replaced_by = line.replaced_by.clone().unwrap_or_default();
-        let ends = match line.ends.parse::<Ends>().map_err(|error| named(error.to_string()))? {
-            Ends::Replaced if matches!(whom, Whom::Task(_)) && !replaced_by.is_empty() => Ends::Task,
+        let ends = match line
+            .ends
+            .parse::<Ends>()
+            .map_err(|error| named(error.to_string()))?
+        {
+            Ends::Replaced
+                if matches!(whom, Whom::Task(_)) && !replaced_by.is_empty() =>
+            {
+                Ends::Task
+            }
             ends => ends,
         };
         let rows = match (&line.row, &whom) {
-            (Some(rows), _) => Some(rows.parse::<ForRows>().map_err(|error| named(error.to_string()))?),
+            (Some(rows), _) => Some(
+                rows.parse::<ForRows>()
+                    .map_err(|error| named(error.to_string()))?,
+            ),
             (None, Whom::Wider(_)) => None,
             (None, _) => Some(ForRows::All),
         };
@@ -223,9 +269,14 @@ impl TryFrom<FileLine> for Sorted {
             rows,
             ends: Some(Until(ends)),
         };
-        let reach: Option<Reach> = flags.reach(None).map_err(|error| named(error.to_string()))?;
+        let reach: Option<Reach> = flags
+            .reach(None)
+            .map_err(|error| named(error.to_string()))?;
         if let Some(settles) = &line.settles {
-            settles.as_str().decided().map_err(|error| named(error.to_string()))?;
+            settles
+                .as_str()
+                .decided()
+                .map_err(|error| named(error.to_string()))?;
         }
         Ok(Sorted {
             id: line.id,

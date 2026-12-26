@@ -2,19 +2,47 @@
 //! them. What `lanes.toml` has the queue start goes into it, as `co run add` puts it there; a light command starts at
 //! once, and the rest is refused, but for a stand-in's call, which starts it at once.
 
-use std::env;
-use std::io::{self, Write as _};
-use std::iter;
-use std::process::{self, ExitCode};
+use std::{
+    env,
+    io::{
+        self,
+        Write as _,
+    },
+    iter,
+    process::{
+        self,
+        ExitCode,
+    },
+};
 
-use clap::{Args, Subcommand};
-use co_core::{Env, GitDir, Refusal, TaskId};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    Env,
+    GitDir,
+    Refusal,
+    TaskId,
+};
 use co_messages::queue::QueueCheck;
-use co_run::{CommandLine as _, Lanes, PastBuilds as _};
+use co_run::{
+    CommandLine as _,
+    Lanes,
+    PastBuilds as _,
+};
 
-use super::{AddArgs, Added, Queue};
-use crate::cmd::roles::CHECKOUT;
-use crate::{Checked, Command as CliCommand, Context};
+use super::{
+    AddArgs,
+    Added,
+    Queue,
+};
+use crate::{
+    Checked,
+    Command as CliCommand,
+    Context,
+    cmd::roles::CHECKOUT,
+};
 
 /// The programs co starts with their own words.
 #[derive(Debug, Subcommand)]
@@ -161,7 +189,11 @@ impl Program {
             .chain(words.into_iter().cloned())
             .collect();
         let (first, before) = self.start();
-        let started = || iter::once(first).chain(before.iter().copied()).map(str::to_owned);
+        let started = || {
+            iter::once(first)
+                .chain(before.iter().copied())
+                .map(str::to_owned)
+        };
         let Some(at) = line.verb_at(self.valued()) else {
             return Asked {
                 verb: None,
@@ -213,11 +245,19 @@ impl Asked {
 
     /// The word that has rustup start the toolchain which formats this folder's repository, by `lanes`: for `cargo fmt`
     /// that names none itself.
-    fn formatter(&self, program: Program, lanes: &Lanes) -> Result<Option<String>, Refusal> {
-        if program != Program::Cargo || self.verb.as_deref() != Some("fmt") || !self.toolchain.is_empty() {
+    fn formatter(
+        &self,
+        program: Program,
+        lanes: &Lanes,
+    ) -> Result<Option<String>, Refusal> {
+        if program != Program::Cargo
+            || self.verb.as_deref() != Some("fmt")
+            || !self.toolchain.is_empty()
+        {
             return Ok(None);
         }
-        let folder = env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let folder = env::current_dir()
+            .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let repo = GitDir::of(&folder).and_then(|git| git.origin());
         Ok(repo
             .and_then(|repo| lanes.formatter(&repo).map(str::to_owned))
@@ -226,7 +266,9 @@ impl Asked {
 
     /// Whether it asks for help, or with no command for a version or a list.
     fn asks(&self) -> bool {
-        let asks = |word: &str| HELP.contains(&word) || (self.verb.is_none() && ALONE.contains(&word));
+        let asks = |word: &str| {
+            HELP.contains(&word) || (self.verb.is_none() && ALONE.contains(&word))
+        };
         self.command
             .iter()
             .take_while(|word| *word != "--")
@@ -250,7 +292,11 @@ impl CliCommand for StartCommand {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let (
             program,
             StartArgs {
@@ -262,7 +308,11 @@ impl CliCommand for StartCommand {
         ) = self.parts();
         let asked = program.asked(&words);
         let name = program.name();
-        if let Some(owners) = asked.verb.as_deref().filter(|verb| program.owners().contains(verb)) {
+        if let Some(owners) = asked
+            .verb
+            .as_deref()
+            .filter(|verb| program.owners().contains(verb))
+        {
             return Err(Refusal::new(format!(
                 "`{name} {owners}` acts in the owner's name: it needs the owner's yes, and they run it themselves"
             )));
@@ -270,7 +320,10 @@ impl CliCommand for StartCommand {
         let lanes = Lanes::of(ctx.company.build())?;
         let judged = asked.judged();
         if !lanes.queues(&judged) {
-            let light = asked.verb.as_deref().is_none_or(|verb| program.light().contains(&verb));
+            let light = asked
+                .verb
+                .as_deref()
+                .is_none_or(|verb| program.light().contains(&verb));
             // A stand-in sits where the real program stood, so what the queue does not take runs as it ran before.
             if stand_in || light || asked.asks() || lanes.free(&judged) {
                 let formatter = asked.formatter(program, &lanes)?;
@@ -304,12 +357,18 @@ impl CliCommand for StartCommand {
         let added = add.run(&Queue::of(&ctx.company)?)?;
         let (said, code) = match &added {
             Added::Queued(_) if stand_in => (
-                format!("{added}{name}: no result yet: the run is in the queue, and a message tells its end\n"),
+                format!(
+                    "{added}{name}: no result yet: the run is in the queue, and a message tells its end\n"
+                ),
                 ExitCode::from(QUEUED),
             ),
             // GitHub's jobs give the result that the script waits for.
-            Added::Answered(answer) if stand_in && !answer.passed() => (added.to_string(), ExitCode::FAILURE),
-            Added::Queued(_) | Added::Answered(_) => (added.to_string(), ExitCode::SUCCESS),
+            Added::Answered(answer) if stand_in && !answer.passed() => {
+                (added.to_string(), ExitCode::FAILURE)
+            }
+            Added::Queued(_) | Added::Answered(_) => {
+                (added.to_string(), ExitCode::SUCCESS)
+            }
         };
         ctx.out
             .write_all(said.as_bytes())
@@ -342,7 +401,12 @@ impl HereAndNow for process::Command {
         // `bin/co` set the variable for this call alone: a co the program runs from another checkout serves its own.
         let started = self.env_clear().envs(env).env_remove(CHECKOUT).status();
         match started {
-            Ok(status) => ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)),
+            Ok(status) => ExitCode::from(
+                status
+                    .code()
+                    .and_then(|code| u8::try_from(code).ok())
+                    .unwrap_or(1),
+            ),
             Err(error) => {
                 // Standard error may be closed; the exit code still says it did not start.
                 writeln!(io::stderr(), "co {name}: {error}").ok();

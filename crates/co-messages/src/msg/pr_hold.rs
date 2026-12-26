@@ -1,22 +1,58 @@
 //! `pr.hold`, `pr.unhold` and `pr.holds`: any member keeps one pull request from merging, whatever head it is at, until
 //! that member or a manager lets it go. A hold for another member's finding ends by the word of that one.
 
-use co_core::{At, MANAGER, PullRequestRef, Refusal};
-use co_store::called::called;
-use co_store::roster::Directory;
+use co_core::{
+    At,
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+};
 
-use crate::answer::{Answer, Asking};
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{MessageId, PrHold, PrUnhold, Record, Sent};
-use crate::messages::room::Room;
-use crate::queue::{Finding, HeldPr, HoldPr, HoldRoute, HoldsRoute, UnholdPr, UnholdRoute};
-use crate::send::Sending;
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            MessageId,
+            PrHold,
+            PrUnhold,
+            Record,
+            Sent,
+        },
+        room::Room,
+    },
+    queue::{
+        Finding,
+        HeldPr,
+        HoldPr,
+        HoldRoute,
+        HoldsRoute,
+        UnholdPr,
+        UnholdRoute,
+    },
+    send::Sending,
+};
 
 impl Answer<HoldRoute> for Sending {
     /// Holds it for the caller, whoever else holds it; a second hold of the caller's for the same finder takes the first
     /// one's place, so none for another's finding goes by a new one of the caller's own.
     /// Refused without a reason that others can read, which is all that the stopped merge can tell.
-    fn answer(&self, asking: &Asking, HoldPr { pr, reason, finding }: HoldPr) -> Result<(), Refusal> {
+    fn answer(
+        &self,
+        asking: &Asking,
+        HoldPr {
+            pr,
+            reason,
+            finding,
+        }: HoldPr,
+    ) -> Result<(), Refusal> {
         let reason = self.secrets.reason(&reason)?;
         let hold = PrHold {
             pr,
@@ -24,7 +60,8 @@ impl Answer<HoldRoute> for Sending {
             at: self.clock.now().into(),
             reason,
             finder: match finding {
-                Some(finding) => Some(self.finder(finding)?).filter(|finder| finder != asking.member.as_str()),
+                Some(finding) => Some(self.finder(finding)?)
+                    .filter(|finder| finder != asking.member.as_str()),
                 None => None,
             },
         };
@@ -33,7 +70,9 @@ impl Answer<HoldRoute> for Sending {
                 |_: &Mailroom| Ok::<_, Refusal>((vec![Record::PrHeld(hold)], ())),
                 |_, ()| (),
             )
-            .map_err(|e| e.or(|unlogged| Refusal::new(format!("it is not held: {unlogged}"))))
+            .map_err(|e| {
+                e.or(|unlogged| Refusal::new(format!("it is not held: {unlogged}")))
+            })
     }
 }
 
@@ -61,14 +100,18 @@ impl Sending {
     }
 
     /// The message `id`, named as a yes to `caller` about `pr`.
-    fn yes(&self, id: MessageId, caller: &str, pr: &PullRequestRef) -> Result<Yes, Refusal> {
+    fn yes(
+        &self,
+        id: MessageId,
+        caller: &str,
+        pr: &PullRequestRef,
+    ) -> Result<Yes, Refusal> {
         let sent = self.said(id)?;
         let names = |text: &str| PullRequestRef::linked(text).any(|linked| linked == *pr);
         let about = names(&sent.text)
             || match sent.reply {
-                Some(asked) => {
-                    Some(self.said(asked)?).is_some_and(|asked| asked.sender == caller && names(&asked.text))
-                }
+                Some(asked) => Some(self.said(asked)?)
+                    .is_some_and(|asked| asked.sender == caller && names(&asked.text)),
                 None => false,
             };
         Ok(Yes {
@@ -99,21 +142,30 @@ impl Letting<'_> {
     /// Whether the message named is a word of `finder`'s about the pull request since `hold` was set: one from before
     /// cannot be about it.
     fn is_yes(&self, hold: &PrHold, finder: &str) -> bool {
-        self.yes
-            .is_some_and(|yes| yes.fits && yes.sent.sender == finder && yes.sent.at >= hold.at)
+        self.yes.is_some_and(|yes| {
+            yes.fits && yes.sent.sender == finder && yes.sent.at >= hold.at
+        })
     }
 
     /// Whether `hold` ends by the caller's word.
     fn ends(&self, hold: &PrHold) -> bool {
         self.manager
             || match hold.finder.as_deref() {
-                Some(finder) => finder == self.caller || hold.by == self.caller && self.is_yes(hold, finder),
+                Some(finder) => {
+                    finder == self.caller
+                        || hold.by == self.caller && self.is_yes(hold, finder)
+                }
                 None => hold.by == self.caller,
             }
     }
 
     /// Why none of `holds` on `pr` ends.
-    fn refusal(&self, pr: &PullRequestRef, holds: &[PrHold], directory: &Directory) -> Refusal {
+    fn refusal(
+        &self,
+        pr: &PullRequestRef,
+        holds: &[PrHold],
+        directory: &Directory,
+    ) -> Refusal {
         if holds.is_empty() {
             return Refusal::new(format!("nobody holds {pr}."));
         }
@@ -134,7 +186,9 @@ impl Letting<'_> {
                 called(MANAGER)
             ));
         }
-        let standing = holds.iter().map(|hold| HeldPr::of(hold, directory).to_string());
+        let standing = holds
+            .iter()
+            .map(|hold| HeldPr::of(hold, directory).to_string());
         Refusal::new(format!(
             "none of its holds is yours: whoever set one lets it go, or the {}.\n{}",
             called(MANAGER),
@@ -146,11 +200,17 @@ impl Letting<'_> {
 impl Answer<UnholdRoute> for Sending {
     /// Ends the caller's holds, or every hold for a manager, and answers those it ended. One for another's finding ends
     /// by that one's call, or with a message of theirs. Refused with who has to speak when none is the caller's to end.
-    fn answer(&self, asking: &Asking, UnholdPr { pr, yes }: UnholdPr) -> Result<Vec<HeldPr>, Refusal> {
+    fn answer(
+        &self,
+        asking: &Asking,
+        UnholdPr { pr, yes }: UnholdPr,
+    ) -> Result<Vec<HeldPr>, Refusal> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
-        let yes = yes.map(|id| self.yes(id, asking.member.as_str(), &pr)).transpose()?;
+        let yes = yes
+            .map(|id| self.yes(id, asking.member.as_str(), &pr))
+            .transpose()?;
         let letting = Letting {
             caller: asking.member.as_str(),
             manager: directory.is_manager(asking.member.as_str()),
@@ -160,12 +220,16 @@ impl Answer<UnholdRoute> for Sending {
             .append(
                 |mailroom: &Mailroom| {
                     let holds = mailroom.pr_holds(&pr);
-                    let ended: Vec<&PrHold> = holds.iter().filter(|hold| letting.ends(hold)).collect();
+                    let ended: Vec<&PrHold> =
+                        holds.iter().filter(|hold| letting.ends(hold)).collect();
                     if ended.is_empty() {
                         return Err(letting.refusal(&pr, holds, directory));
                     }
                     let records = ended.iter().map(|hold| {
-                        let word = hold.finder.as_deref().filter(|finder| letting.is_yes(hold, finder));
+                        let word = hold
+                            .finder
+                            .as_deref()
+                            .filter(|finder| letting.is_yes(hold, finder));
                         Record::PrUnheld(PrUnhold {
                             pr: pr.clone(),
                             holder: hold.by.clone(),
@@ -180,13 +244,19 @@ impl Answer<UnholdRoute> for Sending {
                 },
                 |_, ended| ended,
             )
-            .map_err(|e| e.or(|unlogged| Refusal::new(format!("it is held still: {unlogged}"))))
+            .map_err(|e| {
+                e.or(|unlogged| Refusal::new(format!("it is held still: {unlogged}")))
+            })
     }
 }
 
 impl Answer<HoldsRoute> for Sending {
     /// The holds that stand on the pull requests asked, for any caller, in the order asked and then set.
-    fn answer(&self, _asking: &Asking, prs: Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal> {
+    fn answer(
+        &self,
+        _asking: &Asking,
+        prs: Vec<PullRequestRef>,
+    ) -> Result<Vec<HeldPr>, Refusal> {
         Ok(self.room.held(&self.staff.reach()?.directory, &prs))
     }
 }
@@ -205,7 +275,11 @@ impl Room {
 
 impl Mailroom {
     /// [`Room::held`], for a caller that reads the mailroom already.
-    pub(crate) fn held(&self, directory: &Directory, prs: &[PullRequestRef]) -> Vec<HeldPr> {
+    pub(crate) fn held(
+        &self,
+        directory: &Directory,
+        prs: &[PullRequestRef],
+    ) -> Vec<HeldPr> {
         prs.iter()
             .flat_map(|pr| self.pr_holds(pr))
             .map(|hold| HeldPr::of(hold, directory))

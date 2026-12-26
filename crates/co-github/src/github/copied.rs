@@ -2,7 +2,10 @@
 
 use co_core::Sha;
 
-use crate::github::pull_request::{Compare, FileDiff};
+use crate::github::pull_request::{
+    Compare,
+    FileDiff,
+};
 
 /// git's call for the files between two commits, each with its patch. What a setting could change is said here.
 pub(crate) const DIFF: [&str; 19] = [
@@ -88,7 +91,11 @@ impl FileDiff {
         fields: &mut impl Iterator<Item = &'p [u8]>,
         patches: &mut impl Iterator<Item = Patch<'p>>,
     ) -> Option<FileDiff> {
-        let entry: Vec<&str> = str::from_utf8(entry).ok()?.strip_prefix(':')?.split(' ').collect();
+        let entry: Vec<&str> = str::from_utf8(entry)
+            .ok()?
+            .strip_prefix(':')?
+            .split(' ')
+            .collect();
         let [was, is, old, new, kind] = entry[..] else {
             return None;
         };
@@ -114,7 +121,11 @@ impl FileDiff {
         };
         let same_mode = was == is || [was, is].contains(&NO_FILE);
         let patch = patch.text().filter(|_| same_mode && status != "changed");
-        let signed = |text: &String| text.split('\n').filter(|line| line.starts_with(['+', '-'])).count() as u64;
+        let signed = |text: &String| {
+            text.split('\n')
+                .filter(|line| line.starts_with(['+', '-']))
+                .count() as u64
+        };
         Some(FileDiff {
             filename,
             status: match (status, is) {

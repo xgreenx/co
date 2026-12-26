@@ -1,15 +1,33 @@
 //! Everybody who touched a pull request, read whole or not at all.
 
-use co_core::{At, PullRequestRef, Sha};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    PullRequestRef,
+    Sha,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::github::Result;
-use crate::github::error::GitHubError;
-use crate::github::graphql::{Author, CommentRaw, Fragment, GitActor, Post};
-use crate::github::login::Login;
-use crate::github::pull_request::{Association, Note};
-use crate::github::reader::Reader;
-use crate::github::stamp::Stamp;
+use crate::github::{
+    Result,
+    error::GitHubError,
+    graphql::{
+        Author,
+        CommentRaw,
+        Fragment,
+        GitActor,
+        Post,
+    },
+    login::Login,
+    pull_request::{
+        Association,
+        Note,
+    },
+    reader::Reader,
+    stamp::Stamp,
+};
 
 /// A commit of a pull request, a merge among them.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,7 +164,11 @@ impl TouchedRaw {
     }
 
     /// Adds the next page of the commits; an error where it adds none, or where a push came since the first page.
-    pub(crate) fn add(&mut self, CommitsAt { node }: CommitsAt, pr: &PullRequestRef) -> Result<()> {
+    pub(crate) fn add(
+        &mut self,
+        CommitsAt { node }: CommitsAt,
+        pr: &PullRequestRef,
+    ) -> Result<()> {
         let shown = self.commits.list.nodes.len();
         if node.head_ref_oid != self.head_ref_oid || node.commits.list.nodes.is_empty() {
             return Err(GitHubError::Cut {

@@ -2,15 +2,36 @@
 
 use std::collections::BTreeMap;
 
-use co_core::company::OWNER_LOGIN;
-use co_core::{Conclusion, Repo, RunRef, Sha};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Conclusion,
+    Repo,
+    RunRef,
+    Sha,
+    company::OWNER_LOGIN,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::act::{Act, ActError, Before, OnGitHub, Ready, Stood, WorkflowFile};
-use crate::github::acts::Triggered;
-use crate::github::error::GitHubError;
-use crate::github::gh::Sign;
-use crate::{AskAgain, Gh};
+use crate::{
+    AskAgain,
+    Gh,
+    act::{
+        Act,
+        ActError,
+        Before,
+        OnGitHub,
+        Ready,
+        Stood,
+        WorkflowFile,
+    },
+    github::{
+        acts::Triggered,
+        error::GitHubError,
+        gh::Sign,
+    },
+};
 
 /// An act on a run.
 #[derive(Clone, Copy, Debug)]
@@ -145,7 +166,9 @@ impl<'a> OnRun<'a> {
         let (link, _, run) = run.read();
         let on = format!("on {}, not on {head}", run.head_sha);
         match run.completed() {
-            true => Stood::Never(format!("it ran {on}, and ended as {}: {link}", run.state())),
+            true => {
+                Stood::Never(format!("it ran {on}, and ended as {}: {link}", run.state()))
+            }
             false => Stood::Unclear {
                 why: format!("it runs {on}: {link}"),
                 again: true,
@@ -156,7 +179,12 @@ impl<'a> OnRun<'a> {
     /// Why the act can't be done now.
     fn stops(self, github: &Gh, before: &Before) -> Result<Vec<String>, GitHubError> {
         Ok(match self {
-            OnRun::Start { repo, branch, head, .. } => github.branch_stop(repo, branch, head)?.into_iter().collect(),
+            OnRun::Start {
+                repo, branch, head, ..
+            } => github
+                .branch_stop(repo, branch, head)?
+                .into_iter()
+                .collect(),
             OnRun::Rerun { run, attempt, head } => {
                 let now = github.run(run)?;
                 let mut stops = now.moved(attempt, head);
@@ -181,7 +209,8 @@ impl<'a> OnRun<'a> {
             } => {
                 let mut stops = github.run(run)?.moved(attempt, head);
                 // GitHub tells the right to approve of the login that reads, which is the owner's.
-                let owner = before.by.as_deref() == Some(&*OWNER_LOGIN) && !before.program;
+                let owner =
+                    before.by.as_deref() == Some(&*OWNER_LOGIN) && !before.program;
                 stops.extend(github.approval_stop(run, environment, owner)?);
                 stops
             }
@@ -190,7 +219,12 @@ impl<'a> OnRun<'a> {
 }
 
 impl OnGitHub for OnRun<'_> {
-    fn before(&self, github: &Gh, _: AskAgain, before: Before) -> Result<Before, ActError> {
+    fn before(
+        &self,
+        github: &Gh,
+        _: AskAgain,
+        before: Before,
+    ) -> Result<Before, ActError> {
         let before = match *self {
             OnRun::Start { repo, workflow, .. } => {
                 let runs = github.dispatched(repo, &workflow.to_string())?;
@@ -212,8 +246,15 @@ impl OnGitHub for OnRun<'_> {
         }
     }
 
-    fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError> {
-        let waits = |stops: Vec<String>| Stood::Waits((!stops.is_empty()).then(|| stops.join(" ")));
+    fn stood(
+        &self,
+        github: &Gh,
+        before: &Before,
+        link: Option<&str>,
+    ) -> Result<Stood, GitHubError> {
+        let waits = |stops: Vec<String>| {
+            Stood::Waits((!stops.is_empty()).then(|| stops.join(" ")))
+        };
         match *self {
             OnRun::Start {
                 repo,
@@ -224,7 +265,11 @@ impl OnGitHub for OnRun<'_> {
             } => {
                 let given = link.and_then(|link| link.parse::<RunRef>().ok());
                 if let Some(run) = given.filter(|run| run.repo == *repo) {
-                    return Ok(OnRun::started(github.triggered(&run)?, head, before.program));
+                    return Ok(OnRun::started(
+                        github.triggered(&run)?,
+                        head,
+                        before.program,
+                    ));
                 }
                 let runs = github.dispatched(repo, &workflow.to_string())?;
                 let mut new = runs.into_iter().filter(|run| {
@@ -238,7 +283,9 @@ impl OnGitHub for OnRun<'_> {
                     // back as the act's, its success would count.
                     (Some(run), None) => match OnRun::started(run, head, true) {
                         Stood::Runs { link, .. } if !before.program => Stood::Unclear {
-                            why: format!("{link} goes on, and GitHub doesn't tell the inputs it was started with"),
+                            why: format!(
+                                "{link} goes on, and GitHub doesn't tell the inputs it was started with"
+                            ),
                             again: true,
                         },
                         stood => stood,
@@ -254,10 +301,19 @@ impl OnGitHub for OnRun<'_> {
                 let new = now.attempt().checked_sub(u64::from(attempt));
                 Ok(match new {
                     Some(0) => waits(self.stops(github, before)?),
-                    Some(1) if now.head() == head && before.names(&now.by()) => OnRun::went(now, false),
-                    Some(1) | None => Stood::Never(format!("attempt {} is by {}: {run}", now.attempt(), now.by())),
+                    Some(1) if now.head() == head && before.names(&now.by()) => {
+                        OnRun::went(now, false)
+                    }
+                    Some(1) | None => Stood::Never(format!(
+                        "attempt {} is by {}: {run}",
+                        now.attempt(),
+                        now.by()
+                    )),
                     Some(_) => Stood::Unclear {
-                        why: format!("the run is at attempt {} already: {run}", now.attempt()),
+                        why: format!(
+                            "the run is at attempt {} already: {run}",
+                            now.attempt()
+                        ),
                         again: false,
                     },
                 })
@@ -268,15 +324,22 @@ impl OnGitHub for OnRun<'_> {
                 Ok(match (now.attempt == u64::from(attempt), now.completed()) {
                     (true, false) => waits(self.stops(github, before)?),
                     // GitHub names nobody for a cancel: the run's end is all it shows of one.
-                    (true, true) if now.conclusion == Some(Conclusion::Cancelled) => Stood::Done { link, by: None },
-                    (true, true) => Stood::Never(format!("the run ended as {} before its cancel: {link}", now.state())),
+                    (true, true) if now.conclusion == Some(Conclusion::Cancelled) => {
+                        Stood::Done { link, by: None }
+                    }
+                    (true, true) => Stood::Never(format!(
+                        "the run ended as {} before its cancel: {link}",
+                        now.state()
+                    )),
                     (false, _) => Stood::Unclear {
                         why: format!("the run is at attempt {} now: {link}", now.attempt),
                         again: false,
                     },
                 })
             }
-            OnRun::Approve { run, environment, .. } => {
+            OnRun::Approve {
+                run, environment, ..
+            } => {
                 let mut answers = github.approvals(run)?;
                 for old in &before.approvals {
                     if let Some(at) = answers.iter().position(|answer| answer == old) {
@@ -286,12 +349,18 @@ impl OnGitHub for OnRun<'_> {
                 answers.retain(|answer| answer.environment == environment);
                 Ok(match answers.as_slice() {
                     [] => waits(self.stops(github, before)?),
-                    [answer] if answer.approved && before.names(&answer.by) => Stood::Done {
-                        link: run.to_string(),
-                        by: Some(answer.by.clone()),
-                    },
+                    [answer] if answer.approved && before.names(&answer.by) => {
+                        Stood::Done {
+                            link: run.to_string(),
+                            by: Some(answer.by.clone()),
+                        }
+                    }
                     [answer] => {
-                        let said = if answer.approved { "approved" } else { "rejected" };
+                        let said = if answer.approved {
+                            "approved"
+                        } else {
+                            "rejected"
+                        };
                         Stood::Never(format!("{} {said} {environment}: {run}", answer.by))
                     }
                     _ => Stood::Unclear {
@@ -303,7 +372,13 @@ impl OnGitHub for OnRun<'_> {
         }
     }
 
-    fn send(&self, github: &Gh, again: AskAgain, sign: Sign<'_>, _: Ready<'_>) -> Result<Option<String>, GitHubError> {
+    fn send(
+        &self,
+        github: &Gh,
+        again: AskAgain,
+        sign: Sign<'_>,
+        _: Ready<'_>,
+    ) -> Result<Option<String>, GitHubError> {
         match *self {
             OnRun::Start {
                 repo,
@@ -318,13 +393,20 @@ impl OnGitHub for OnRun<'_> {
                     inputs,
                     return_run_details: true,
                 };
-                let route = format!("repos/{repo}/actions/workflows/{workflow}/dispatches");
+                let route =
+                    format!("repos/{repo}/actions/workflows/{workflow}/dispatches");
                 let out = github.write("POST", &route, &start, sign)?;
                 // Without its number the run is looked for in the workflow's list.
-                let Ok(Started { workflow_run_id: id }) = serde_json::from_str(&out) else {
+                let Ok(Started {
+                    workflow_run_id: id,
+                }) = serde_json::from_str(&out)
+                else {
                     return Ok(None);
                 };
-                let run = RunRef { repo: repo.clone(), id };
+                let run = RunRef {
+                    repo: repo.clone(),
+                    id,
+                };
                 // GitHub may not show a run yet that it has just made.
                 let mut made = github.triggered(&run);
                 if made.is_err() {
@@ -354,15 +436,23 @@ impl OnGitHub for OnRun<'_> {
                 github.write("POST", &route, &Nothing {}, sign)?;
                 Ok(Some(run.to_string()))
             }
-            OnRun::Approve { run, environment, .. } => {
+            OnRun::Approve {
+                run, environment, ..
+            } => {
                 let waits = github.waits(run)?;
-                if let Some(waiting) = waits.into_iter().find(|waiting| waiting.name == environment) {
+                if let Some(waiting) = waits
+                    .into_iter()
+                    .find(|waiting| waiting.name == environment)
+                {
                     let approved = Approved {
                         environment_ids: [waiting.id],
                         state: "approved",
                         comment: "",
                     };
-                    let route = format!("repos/{}/actions/runs/{}/pending_deployments", run.repo, run.id);
+                    let route = format!(
+                        "repos/{}/actions/runs/{}/pending_deployments",
+                        run.repo, run.id
+                    );
                     github.write("POST", &route, &approved, sign)?;
                 }
                 Ok(None)

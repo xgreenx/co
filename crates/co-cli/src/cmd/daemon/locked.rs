@@ -1,19 +1,37 @@
 //! The sessions whose commands start under the lock of macOS, and those under the lock that closes reading alone,
 //! written down for the script that starts them.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_command::lock::{LockFolder, LockedMembers};
-use co_core::{Build, Home, Refusal, SessionRecords};
+use co_command::lock::{
+    LockFolder,
+    LockedMembers,
+};
+use co_core::{
+    Build,
+    Home,
+    Refusal,
+    SessionRecords,
+};
 use co_messages::members::KeptStaff;
-use co_watch::duty::{Duty, Tell};
-use co_watch::ring::RingState;
+use co_watch::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    ring::RingState,
+};
 use jiff::Timestamp;
 
-use crate::cmd::hook::repaired::{FILE, ShellToml};
+use crate::cmd::hook::repaired::{
+    FILE,
+    ShellToml,
+};
 
 /// How long after a look the next one is, where neither the table nor a session's record changed: a member hired
 /// into a session that runs already changes neither.
@@ -34,18 +52,35 @@ impl LockedSessions {
     /// conversation the member runs, ran last or joined with. The table alone says who is free, a manager too.
     fn ids(&self, who: &LockedMembers) -> Result<[BTreeSet<String>; 2], Refusal> {
         let directory = self.staff.members()?.directory;
-        let records = SessionRecords(self.home.claude_sessions()).all().map_err(Refusal::of)?;
-        let ringer = RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
+        let records = SessionRecords(self.home.claude_sessions())
+            .all()
+            .map_err(Refusal::of)?;
+        let ringer =
+            RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
         let [mut held, mut left] = [BTreeSet::new(), BTreeSet::new()];
         for (member, role) in &directory.staff {
             let name = directory.names.get(member).unwrap_or(member);
-            let ids = if who.holds(name, role) { &mut held } else { &mut left };
+            let ids = if who.holds(name, role) {
+                &mut held
+            } else {
+                &mut left
+            };
             ids.insert(member.clone());
-            ids.extend(ringer.current(&records, &directory, member).map(|id| id.to_string()));
-            let joined = directory.aliases.iter().filter(|(_, runs_as)| *runs_as == member);
+            ids.extend(
+                ringer
+                    .current(&records, &directory, member)
+                    .map(|id| id.to_string()),
+            );
+            let joined = directory
+                .aliases
+                .iter()
+                .filter(|(_, runs_as)| *runs_as == member);
             ids.extend(joined.map(|(conversation, _)| conversation.clone()));
             let ran = records.0.iter().filter(|record| record.runs_for(member));
-            ids.extend(ran.flat_map(|record| record.conversations()).map(str::to_owned));
+            ids.extend(
+                ran.flat_map(|record| record.conversations())
+                    .map(str::to_owned),
+            );
         }
         Ok([held, left])
     }
@@ -67,12 +102,18 @@ impl Duty for LockedSessions {
         if let Some(lock) = shell.lock {
             let [held, left] = self.ids(&lock.who)?;
             // Without `[lock.readers]` those the lock leaves out stand outside it.
-            let readers = if lock.readers.is_some() { left } else { BTreeSet::new() };
+            let readers = if lock.readers.is_some() {
+                left
+            } else {
+                BTreeSet::new()
+            };
             let folder = LockFolder::of(&self.home).map_err(Refusal::of)?;
             // A session on both lists is held whole, so one that becomes a reader is never on neither in between.
             let readers = readers.iter().map(String::as_str);
             folder.readers(readers).map_err(Refusal::of)?;
-            folder.sessions(held.iter().map(String::as_str)).map_err(Refusal::of)?;
+            folder
+                .sessions(held.iter().map(String::as_str))
+                .map_err(Refusal::of)?;
         }
         Ok(Vec::new())
     }

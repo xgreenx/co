@@ -11,11 +11,53 @@ mod serve;
 mod templates;
 mod work;
 
-pub use catalog::{Catalog, CatalogError, MODELS, Pin, Position, Read, Role, Section};
-pub use compose::{AGENTS, Compose, Member, Reviewer};
-pub use members::{Members, Pins};
-pub use personality::{Checkout, EXPORT, KEEP, PROMPTS, Personality, PersonalityError, STAMP};
-pub use pins::{Change, Committed, PinStateError, PinStates, TaskPin};
-pub use serve::{Pass, Roles, Served};
-pub use templates::{Part, Templates};
-pub use work::{Folder, Folders, WorkError};
+pub use catalog::{
+    Catalog,
+    CatalogError,
+    MODELS,
+    Pin,
+    Position,
+    Read,
+    Role,
+    Section,
+};
+pub use compose::{
+    AGENTS,
+    Compose,
+    Member,
+    Reviewer,
+};
+pub use members::{
+    Members,
+    Pins,
+};
+pub use personality::{
+    Checkout,
+    EXPORT,
+    KEEP,
+    PROMPTS,
+    Personality,
+    PersonalityError,
+    STAMP,
+};
+pub use pins::{
+    Change,
+    Committed,
+    PinStateError,
+    PinStates,
+    TaskPin,
+};
+pub use serve::{
+    Pass,
+    Roles,
+    Served,
+};
+pub use templates::{
+    Part,
+    Templates,
+};
+pub use work::{
+    Folder,
+    Folders,
+    WorkError,
+};

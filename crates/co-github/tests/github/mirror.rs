@@ -1,17 +1,37 @@
 //! What git alone says of a merge, and the commits of a base.
 
-use std::env;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::{
+    env,
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+};
 
 use co_core::PullRequestRef;
-use co_fixtures::Suite;
-use co_fixtures::github::{Answer, Repo as _, ScriptedGh};
-use co_fixtures::store::command;
-use co_github::{FetchLogin, Merging, Mirrors, Source, TakenBack};
+use co_fixtures::{
+    Suite,
+    github::{
+        Answer,
+        Repo as _,
+        ScriptedGh,
+    },
+    store::command,
+};
+use co_github::{
+    FetchLogin,
+    Merging,
+    Mirrors,
+    Source,
+    TakenBack,
+};
 
-use crate::{repo, sha};
+use crate::{
+    repo,
+    sha,
+};
 
 /// Break: take every exit but zero for a conflict.
 #[test]
@@ -58,7 +78,8 @@ fn many_merges_each_have_their_answer_and_one_that_fails_holds_up_no_other() {
     let theirs = commit("a.txt", "theirs\n");
     let lacking = sha(&"f".repeat(40));
     let heads = [&beside, &lacking, &theirs, &lacking, &beside];
-    let merges = Merging::all(&at.join(".git"), &heads.map(|head| (&ours, head))).expect("git runs");
+    let merges = Merging::all(&at.join(".git"), &heads.map(|head| (&ours, head)))
+        .expect("git runs");
     let told: Vec<_> = merges
         .iter()
         .map(|merging| match merging {
@@ -68,7 +89,11 @@ fn many_merges_each_have_their_answer_and_one_that_fails_holds_up_no_other() {
         })
         .collect();
     assert_eq!(told, ["clean", "failed", "a.txt", "failed", "clean"]);
-    assert!(Merging::all(&at.join(".git"), &[]).expect("nothing to run").is_empty());
+    assert!(
+        Merging::all(&at.join(".git"), &[])
+            .expect("nothing to run")
+            .is_empty()
+    );
 }
 
 /// The request's own repository, as GitHub names a branch's.
@@ -91,7 +116,15 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
     // A merge of `theirs` into `ours` that leaves `files` so.
     let merged = |ours: &str, theirs: &str, files: &[(&str, &str)]| {
         at.run(&["checkout", "-q", "--detach", ours]);
-        at.run(&["merge", "-q", "--no-commit", "--no-ff", "-s", "ours", theirs]);
+        at.run(&[
+            "merge",
+            "-q",
+            "--no-commit",
+            "--no-ff",
+            "-s",
+            "ours",
+            theirs,
+        ]);
         commit(files)
     };
     commit(&[("a.txt", "one\n"), ("b.txt", "b\n")]);
@@ -104,7 +137,11 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
     let mended = [("a.txt", "both\n"), ("c.txt", "c\n")];
     let once = merged(&pressed, &base, &mended);
     let twice = merged(&once, &tip, &[("d.txt", "d\n")]);
-    let hidden = merged(&pressed, &base, &[mended[0], mended[1], ("b.txt", "more\n")]);
+    let hidden = merged(
+        &pressed,
+        &base,
+        &[mended[0], mended[1], ("b.txt", "more\n")],
+    );
     let above_it = merged(&hidden, &tip, &[("d.txt", "d\n")]);
     let clean_and_more = merged(&once, &tip, &[("d.txt", "d\n"), ("a.txt", "more\n")]);
     at.run(&["checkout", "-q", "--detach", &once]);
@@ -134,14 +171,38 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
             r#"{"full_name":"eve/site"}"#,
             false,
         ),
-        ("one merge in a fork that is gone", &once, "open", "null", false),
+        (
+            "one merge in a fork that is gone",
+            &once,
+            "open",
+            "null",
+            false,
+        ),
         ("one merge of a closed one", &once, "closed", SITE, false),
         ("two merges", &twice, "open", SITE, true),
         ("a line more in another file", &hidden, "open", SITE, false),
-        ("the same below a clean merge", &above_it, "open", SITE, false),
-        ("a line more in a clean merge", &clean_and_more, "open", SITE, false),
+        (
+            "the same below a clean merge",
+            &above_it,
+            "open",
+            SITE,
+            false,
+        ),
+        (
+            "a line more in a clean merge",
+            &clean_and_more,
+            "open",
+            SITE,
+            false,
+        ),
         ("a plain commit", &plain, "open", SITE, false),
-        ("a branch that is not the base", &foreign, "open", SITE, false),
+        (
+            "a branch that is not the base",
+            &foreign,
+            "open",
+            SITE,
+            false,
+        ),
     ];
     for (why, head, state, repo, covered) in cases {
         let to = format!("+{head}:refs/pull/12/head");
@@ -150,9 +211,15 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
             r#"{{"state":"{state}","merged":false,"merged_by":null,"head":{{"sha":"{head}","repo":{repo}}},"base":{{"ref":"main"}},
                 "mergeable_state":"clean","draft":false,"node_id":"PR_12"}}"#
         ))]);
-        let request = "https://github.com/acme/site/pull/12".parse().expect("a pull request");
+        let request = "https://github.com/acme/site/pull/12"
+            .parse()
+            .expect("a pull request");
         let found = mirrors.mended(&script.gh(), &request, &sha(&pressed), "main");
-        assert_eq!(found.expect("git answers"), covered.then(|| sha(head)), "{why}");
+        assert_eq!(
+            found.expect("git answers"),
+            covered.then(|| sha(head)),
+            "{why}"
+        );
     }
 }
 
@@ -186,7 +253,9 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
         "a", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
     ]
     .map(|name| (format!("{name}.txt"), format!("{name}\n")));
-    let good = good.each_ref().map(|(file, text)| (file.as_str(), text.as_str()));
+    let good = good
+        .each_ref()
+        .map(|(file, text)| (file.as_str(), text.as_str()));
     let start = commit(&good);
     let of = |landed: &str, head: &str| Undone {
         landed: landed.to_owned(),
@@ -209,11 +278,16 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     at.run(&["checkout", "-q", "main"]);
     let land = |own: &str, moment: &str| {
         let mut copied = command(&at);
-        let copied = copied.args(["cherry-pick", own]).env("GIT_COMMITTER_DATE", moment);
+        let copied = copied
+            .args(["cherry-pick", own])
+            .env("GIT_COMMITTER_DATE", moment);
         assert!(copied.output().expect("git runs").status.success(), "{own}");
         at.head()
     };
-    let rebased = of(&land(&format!("{start}..{two}"), "2026-05-04T10:00:00Z"), &two);
+    let rebased = of(
+        &land(&format!("{start}..{two}"), "2026-05-04T10:00:00Z"),
+        &two,
+    );
 
     // Two commits with a merge of the base between them, which land as one.
     on(&rebased.landed);
@@ -270,11 +344,13 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     let both = on_the_tip(&[("e.txt", "e\n"), ("g.txt", "g\n")]);
     let last_alone = on_the_tip(&[("g.txt", "g\n")]);
     let its_own = on_the_tip(&[("h.txt", "h\n"), ("i.txt", "i\n")]);
-    let and_another_s = on_the_tip(&[("f.txt", "f\n"), ("h.txt", "h\n"), ("i.txt", "i\n")]);
+    let and_another_s =
+        on_the_tip(&[("f.txt", "f\n"), ("h.txt", "h\n"), ("i.txt", "i\n")]);
     let upper_alone = on_the_tip(&[("l.txt", "l\n")]);
     let last_pushed = on_the_tip(&[("p.txt", "p\n")]);
     let both_rebased = on_the_tip(&[("m.txt", "m\n"), ("n.txt", "n\n")]);
-    let and_the_lower = on_the_tip(&[("j.txt", "j\n"), ("k.txt", "k\n"), ("l.txt", "l\n")]);
+    let and_the_lower =
+        on_the_tip(&[("j.txt", "j\n"), ("k.txt", "k\n"), ("l.txt", "l\n")]);
     at.run(&["branch", "-f", "main", &tip]);
 
     let origin = suite.root().join("acme/site.git");
@@ -288,13 +364,29 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
             login: FetchLogin::Nobody,
         },
     };
-    let request: PullRequestRef = "https://github.com/acme/site/pull/12".parse().expect("a pull request");
+    let request: PullRequestRef = "https://github.com/acme/site/pull/12"
+        .parse()
+        .expect("a pull request");
     let undone = "https://github.com/acme/site/pull/11";
     let elsewhere = "https://github.com/acme/other/pull/11";
     let cases = [
         ("the whole of it", &whole, undone, &squashed, true, true),
-        ("from an older base", &from_below, undone, &squashed, true, true),
-        ("of a merge commit", &of_the_joined, undone, &joined, true, true),
+        (
+            "from an older base",
+            &from_below,
+            undone,
+            &squashed,
+            true,
+            true,
+        ),
+        (
+            "of a merge commit",
+            &of_the_joined,
+            undone,
+            &joined,
+            true,
+            true,
+        ),
         ("a line more", &more, undone, &squashed, true, false),
         ("a part of it", &part, undone, &squashed, true, false),
         (
@@ -315,7 +407,14 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
             true,
             false,
         ),
-        ("another repository's", &whole, elsewhere, &squashed, true, false),
+        (
+            "another repository's",
+            &whole,
+            elsewhere,
+            &squashed,
+            true,
+            false,
+        ),
         ("of a rebase", &both, undone, &rebased, true, true),
         (
             "the last commit of a rebase",
@@ -325,14 +424,60 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
             true,
             false,
         ),
-        ("of one that took the base in", &its_own, undone, &updated, true, true),
-        ("another's with it", &and_another_s, undone, &updated, true, false),
-        ("of one on another", &upper_alone, undone, &upper, true, true),
-        ("the one below with it", &and_the_lower, undone, &upper, true, false),
-        ("the one below, rebased", &both_rebased, undone, &above, true, false),
-        ("the last one pushed", &last_pushed, undone, &pushed, true, false),
+        (
+            "of one that took the base in",
+            &its_own,
+            undone,
+            &updated,
+            true,
+            true,
+        ),
+        (
+            "another's with it",
+            &and_another_s,
+            undone,
+            &updated,
+            true,
+            false,
+        ),
+        (
+            "of one on another",
+            &upper_alone,
+            undone,
+            &upper,
+            true,
+            true,
+        ),
+        (
+            "the one below with it",
+            &and_the_lower,
+            undone,
+            &upper,
+            true,
+            false,
+        ),
+        (
+            "the one below, rebased",
+            &both_rebased,
+            undone,
+            &above,
+            true,
+            false,
+        ),
+        (
+            "the last one pushed",
+            &last_pushed,
+            undone,
+            &pushed,
+            true,
+            false,
+        ),
     ];
-    let look = |head: &str, undone: &str, of: &Undone, merged: bool, said: Option<&str>| {
+    let look = |head: &str,
+                undone: &str,
+                of: &Undone,
+                merged: bool,
+                said: Option<&str>| {
         let Undone {
             landed,
             head: theirs,
@@ -354,7 +499,8 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
             undone: &undone.parse().expect("a pull request"),
             said: said.map(|at| at.parse().expect("a moment")),
         };
-        let found = mirrors.takes_back(&script.gh(), (&request, &sha(head)), "main", back);
+        let found =
+            mirrors.takes_back(&script.gh(), (&request, &sha(head)), "main", back);
         found.expect("git answers")
     };
     for (why, head, undone, of, merged, takes_back) in cases {
@@ -376,7 +522,8 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
     origin.run(&["init", "-q", "--bare", "-b", "main"]);
     let work = suite.root().join("work");
     work.init("main");
-    let commit = |subject: &str| work.run(&["commit", "-q", "--allow-empty", "-m", subject]);
+    let commit =
+        |subject: &str| work.run(&["commit", "-q", "--allow-empty", "-m", subject]);
     commit("The start");
     let start = work.head();
     commit("Squashed (#10)");
@@ -403,10 +550,15 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
         },
     };
     let mirror = mirrors.of(&repo("acme/site"));
-    mirror.fetch(&["main".to_owned()].into(), &[].into()).expect("a fetch");
+    mirror
+        .fetch(&["main".to_owned()].into(), &[].into())
+        .expect("a fetch");
     let tip = mirror.base("main").expect("the base");
     let found = mirror.landings(&sha(&start), &tip).expect("the landings");
-    let found: Vec<Option<u64>> = found.into_iter().map(|one| one.pr.map(|pr| pr.number)).collect();
+    let found: Vec<Option<u64>> = found
+        .into_iter()
+        .map(|one| one.pr.map(|pr| pr.number))
+        .collect();
     assert_eq!(found, [Some(10), Some(11), None]);
 }
 
@@ -436,7 +588,9 @@ fn a_fetch_has_the_user_s_home_only_where_that_signs_in() {
             },
         };
         let mirror = mirrors.of(&repo("acme/site"));
-        mirror.fetch(&["main".to_owned()].into(), &[].into()).expect("a fetch");
+        mirror
+            .fetch(&["main".to_owned()].into(), &[].into())
+            .expect("a fetch");
         let home = fs::read_to_string(&seen).expect("the home");
         (home, mirror.git_dir().display().to_string())
     };

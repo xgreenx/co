@@ -1,12 +1,28 @@
 //! git in one folder, as the commands run it there: the main checkout, a checkout or a history that an update makes, or
 //! the repository of a push.
 
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    path::Path,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner as _, Done, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, System};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Done,
+    Env,
+    GitDir,
+    ORIGIN_MAIN,
+    Refusal,
+    Repo,
+    Sha,
+    System,
+};
 use co_github::FetchesMain as _;
-use co_store::origin::{Origin, REWRITES};
+use co_store::origin::{
+    Origin,
+    REWRITES,
+};
 
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -39,7 +55,9 @@ impl<'a> GitIn<'a> {
     /// The repository that the folder's origin names.
     pub(crate) fn repository(&self) -> Result<Repo, Refusal> {
         let ours = GitDir::of(self.folder).and_then(|git| git.origin());
-        ours.ok_or_else(|| Refusal::new("the main checkout's origin is no repository on GitHub"))
+        ours.ok_or_else(|| {
+            Refusal::new("the main checkout's origin is no repository on GitHub")
+        })
     }
 
     /// The commit of origin's main after a fetch now, from the company's address.
@@ -58,7 +76,9 @@ impl<'a> GitIn<'a> {
     /// The commit that `rev` names in the folder.
     pub(crate) fn commit(&self, rev: &str) -> Result<Sha, Refusal> {
         let told = self.git(&["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?;
-        told.trim().parse().map_err(|e| Refusal::new(format!("{rev}: {e}")))
+        told.trim()
+            .parse()
+            .map_err(|e| Refusal::new(format!("{rev}: {e}")))
     }
 
     /// The commit at the end of `branch` of `remote` now; none without that branch.
@@ -94,7 +114,10 @@ impl<'a> GitIn<'a> {
     /// The same, given `input`.
     pub(crate) fn fed(&self, args: &[&str], input: &str) -> Result<String, Refusal> {
         let failed = |why: String| Refusal::new(format!("git {}: {why}", args.join(" ")));
-        let done = self.ended(args, input)?.checked().map_err(|e| failed(e.to_string()))?;
+        let done = self
+            .ended(args, input)?
+            .checked()
+            .map_err(|e| failed(e.to_string()))?;
         String::from_utf8(done.stdout).map_err(|e| failed(e.to_string()))
     }
 

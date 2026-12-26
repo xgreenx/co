@@ -2,9 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::role::{BadRoleName, RoleNames};
+use crate::role::{
+    BadRoleName,
+    RoleNames,
+};
 
 /// `roles.toml` as written.
 #[derive(Deserialize)]
@@ -24,7 +30,9 @@ impl TryFrom<RolesFile> for Roles {
     type Error = BadRoleName;
 
     fn try_from(RolesFile { role }: RolesFile) -> Result<Roles, BadRoleName> {
-        let called = role.iter().map(|(key, prompt)| (key.clone(), prompt.called.clone()));
+        let called = role
+            .iter()
+            .map(|(key, prompt)| (key.clone(), prompt.called.clone()));
         let names = RoleNames::of(called.collect())?;
         Ok(Roles { role, names })
     }

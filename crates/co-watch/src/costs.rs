@@ -6,30 +6,60 @@ mod compared;
 mod ran;
 mod table;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::ops::AddAssign;
-use std::path::PathBuf;
-use std::process;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    ops::AddAssign,
+    path::PathBuf,
+    process,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Home, IfThere as _, Refusal};
-use co_github::{Part, Work};
+use co_core::{
+    Home,
+    IfThere as _,
+    Refusal,
+};
+use co_github::{
+    Part,
+    Work,
+};
 use co_messages::members::KeptStaff;
-use co_sys::{Process, Spent, Used};
+use co_sys::{
+    Process,
+    Spent,
+    Used,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-pub use compared::{Compared, Costed};
+pub use compared::{
+    Compared,
+    Costed,
+};
 pub use ran::Ran;
 pub use table::Table;
 
-use crate::checks::Worked;
-use crate::duty::{Duty, Tell};
-use crate::program::Program;
-use crate::state::{StateError, StateFile};
+use crate::{
+    checks::Worked,
+    duty::{
+        Duty,
+        Tell,
+    },
+    program::Program,
+    state::{
+        StateError,
+        StateFile,
+    },
+};
 
 /// The folder of the hours in co's state.
 const FOLDER: &str = "costs";
@@ -200,7 +230,10 @@ impl Hours {
         StateFile::open(self.path(hour))
     }
 
-    fn first_full<'k>(&self, hours: impl IntoIterator<Item = &'k Kept>) -> Result<Option<Hour>, StateError> {
+    fn first_full<'k>(
+        &self,
+        hours: impl IntoIterator<Item = &'k Kept>,
+    ) -> Result<Option<Hour>, StateError> {
         for hour in hours {
             let file = self.file(hour)?;
             if file.state().is_full() {
@@ -213,8 +246,13 @@ impl Hours {
     /// The newest version's last full hour, or the one that goes on while it has none; none before the first.
     pub fn newest(&self) -> Result<Option<Hour>, StateError> {
         let kept = self.kept()?;
-        let Some(newest) = kept.last() else { return Ok(None) };
-        let own = kept.iter().rev().filter(|hour| hour.version == newest.version);
+        let Some(newest) = kept.last() else {
+            return Ok(None)
+        };
+        let own = kept
+            .iter()
+            .rev()
+            .filter(|hour| hour.version == newest.version);
         match self.first_full(own)? {
             Some(full) => Ok(Some(full)),
             None => Ok(Some(self.file(newest)?.state().clone())),
@@ -225,14 +263,17 @@ impl Hours {
     /// there. No other hour is read.
     pub fn compared(&self, version: &str) -> Result<Option<Compared>, StateError> {
         let kept = self.kept()?;
-        let Some(now) = self.first_full(kept.iter().filter(|hour| hour.version == version))? else {
+        let Some(now) =
+            self.first_full(kept.iter().filter(|hour| hour.version == version))?
+        else {
             return Ok(None);
         };
         let mut looked = BTreeSet::from([version]);
         let before = || kept.iter().filter(|hour| hour.began < now.began);
         for earlier in before().rev() {
             if looked.insert(&earlier.version)
-                && let Some(before) = self.first_full(before().filter(|hour| hour.version == earlier.version))?
+                && let Some(before) = self
+                    .first_full(before().filter(|hour| hour.version == earlier.version))?
             {
                 return Ok(Some(Compared { before, now }));
             }
@@ -315,7 +356,12 @@ pub struct CostsTold {
 
 impl Costs {
     /// The duty of the program `serving`, which starts at `until` and keeps its hours under `home`.
-    pub fn of(home: &Home, serving: Serving, staff: Arc<KeptStaff>, until: Timestamp) -> Costs {
+    pub fn of(
+        home: &Home,
+        serving: Serving,
+        staff: Arc<KeptStaff>,
+        until: Timestamp,
+    ) -> Costs {
         Costs {
             hours: Hours::of(home),
             ran: Ran::of(home),
@@ -335,11 +381,15 @@ impl Costs {
         let mut kept = self.hours.kept()?;
         let newest = kept.pop();
         for old in kept {
-            if Duration::try_from(self.until.duration_since(old.began)).is_ok_and(|age| age > KEPT) {
+            if Duration::try_from(self.until.duration_since(old.began))
+                .is_ok_and(|age| age > KEPT)
+            {
                 fs::remove_file(self.hours.path(&old)).if_there()?;
             }
         }
-        if let Some(newest) = newest.filter(|newest| newest.version == self.serving.version) {
+        if let Some(newest) =
+            newest.filter(|newest| newest.version == self.serving.version)
+        {
             let file = self.hours.file(&newest)?;
             if !file.state().is_full() {
                 return Ok(file);
@@ -354,7 +404,9 @@ impl Costs {
 
     /// Writes down what was counted until `now`; whether that hour is full.
     fn write(&mut self, now: Timestamp) -> Result<bool, CostsError> {
-        let own = Process(process::id().cast_signed()).spent().ok_or(CostsError::Untold)?;
+        let own = Process(process::id().cast_signed())
+            .spent()
+            .ok_or(CostsError::Untold)?;
         let asked = Used::by_the_process();
         let mut file = match self.open.take() {
             Some(file) => file,
@@ -374,8 +426,14 @@ impl Costs {
             own: own.own.saturating_sub(self.spent.own),
             used: asked - self.used,
         };
-        let served = Duration::try_from(now.duration_since(self.until)).unwrap_or_default();
-        hour.add(served, whole, Work::take(), self.ran.take(&self.serving.version)?);
+        let served =
+            Duration::try_from(now.duration_since(self.until)).unwrap_or_default();
+        hour.add(
+            served,
+            whole,
+            Work::take(),
+            self.ran.take(&self.serving.version)?,
+        );
         (self.until, self.spent, self.used) = (now, own, asked);
         file.save(&hour)?;
         let full = hour.is_full();
@@ -390,7 +448,11 @@ impl Duty for Costs {
     type Told = CostsTold;
     type Error = CostsError;
 
-    fn pass(&mut self, told: &mut CostsTold, now: Timestamp) -> Result<Vec<Tell>, CostsError> {
+    fn pass(
+        &mut self,
+        told: &mut CostsTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, CostsError> {
         self.due |= self.write(now)?;
         if !self.due || told.compared.contains(&self.serving.version) {
             return Ok(Vec::new());

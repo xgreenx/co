@@ -1,11 +1,22 @@
 //! What went wrong in a row's work, by the records the company has of it: what its end asks its owner about.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::{Body, Decision, PullRequestRef, RoleKey, Subject};
+use co_core::{
+    Body,
+    Decision,
+    PullRequestRef,
+    RoleKey,
+    Subject,
+};
 use co_store::task::Task;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 /// How long a round or the red runs of a row take before they are asked about.
 const LONG: SignedDuration = SignedDuration::from_mins(30);
@@ -125,16 +136,25 @@ pub enum What {
 impl fmt::Display for Met {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.what {
-            What::Round { pr, by, findings: 0 } => write!(f, "{by} asked for changes on {pr}")?,
-            What::Round { pr, by, findings } => {
-                write!(f, "{by} asked for changes on {pr}, with {findings} finding(s)")?
-            }
+            What::Round {
+                pr,
+                by,
+                findings: 0,
+            } => write!(f, "{by} asked for changes on {pr}")?,
+            What::Round { pr, by, findings } => write!(
+                f,
+                "{by} asked for changes on {pr}, with {findings} finding(s)"
+            )?,
             What::TakenBack { pr, by } => write!(f, "{by} took a yes on {pr} back")?,
             What::Overlooked { pr, by, finding } => {
                 return write!(f, "you said yes to {pr}, and {by} found there: {finding}");
             }
-            What::OwnBack { pr } => return write!(f, "you took your yes on {pr} back at the same commit"),
-            What::Again { command, times } => write!(f, "`{command}` ended red {times} times")?,
+            What::OwnBack { pr } => {
+                return write!(f, "you took your yes on {pr} back at the same commit")
+            }
+            What::Again { command, times } => {
+                write!(f, "`{command}` ended red {times} times")?
+            }
             What::Red { times } => write!(f, "{times} runs ended red")?,
         }
         write!(f, ": {} min", self.took.as_mins())
@@ -179,7 +199,11 @@ impl Work<'_> {
 
     fn reviews(self) -> Vec<Met> {
         let Work {
-            task, owner, prs, now, ..
+            task,
+            owner,
+            prs,
+            now,
+            ..
         } = self;
         let mut met = Vec::new();
         // Each reviewer's last word on each pull request, by member and position: none after a yes.
@@ -191,7 +215,9 @@ impl Work<'_> {
             if let Body::PrSettled(end) = &event.body {
                 settled.insert(&end.url, at);
             }
-            let Body::Verdict(verdict) = &event.body else { continue };
+            let Body::Verdict(verdict) = &event.body else {
+                continue
+            };
             let Subject::PullRequest(pr) = &verdict.subject else {
                 continue;
             };
@@ -241,7 +267,9 @@ impl Work<'_> {
             *times += 1;
             *took = took.saturating_add(run.took);
         }
-        let (again, rest): (Vec<_>, Vec<_>) = by_command.into_iter().partition(|(_, (times, _))| *times >= AGAIN);
+        let (again, rest): (Vec<_>, Vec<_>) = by_command
+            .into_iter()
+            .partition(|(_, (times, _))| *times >= AGAIN);
         let mut met: Vec<Met> = again
             .into_iter()
             .map(|(command, (times, took))| Met {
@@ -255,7 +283,9 @@ impl Work<'_> {
         let times = rest.iter().map(|(_, (times, _))| times).sum();
         let took = rest
             .iter()
-            .fold(SignedDuration::ZERO, |all, (_, (_, took))| all.saturating_add(*took));
+            .fold(SignedDuration::ZERO, |all, (_, (_, took))| {
+                all.saturating_add(*took)
+            });
         if took >= LONG {
             met.push(Met {
                 what: What::Red { times },
@@ -268,7 +298,12 @@ impl Work<'_> {
 
 impl Open {
     /// What it came to once its reviewer said yes, or its row ended, at `until`; none where it is not worth a question.
-    fn ended(self, (pr, member, _): Place<'_>, names: &BTreeMap<&str, &str>, until: Timestamp) -> Option<Met> {
+    fn ended(
+        self,
+        (pr, member, _): Place<'_>,
+        names: &BTreeMap<&str, &str>,
+        until: Timestamp,
+    ) -> Option<Met> {
         // A no on a request that is settled ends as it begins.
         let took = until.max(self.since).duration_since(self.since);
         let by = names.get(member).copied().unwrap_or(member).to_owned();

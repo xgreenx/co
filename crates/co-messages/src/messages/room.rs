@@ -1,19 +1,63 @@
 //! The mailroom as the daemon's answers share it: one lock around it, and every waiter woken after each change. A
 //! daemon serves before its log is open; every answer waits until it is.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::process;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Instant;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    process,
+    sync::{
+        Arc,
+        Condvar,
+        Mutex,
+        MutexGuard,
+        OnceLock,
+        atomic::{
+            AtomicBool,
+            AtomicU64,
+            Ordering,
+        },
+    },
+    time::Instant,
+};
 
-use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId, Whole as _};
+use co_core::{
+    At,
+    Deadline as _,
+    PullRequestRef,
+    Refusal,
+    RunRef,
+    Sha,
+    TaskId,
+    Whole as _,
+};
 use co_github::RunStand;
-use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::{Needed, Stands};
+use co_store::{
+    Needed,
+    Stands,
+    raised::{
+        TaskQuestions,
+        TellsQuestions,
+    },
+};
 
-use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, MessageId, Met, Record, Sent, Settling, Until};
+use super::{
+    mailroom::{
+        Mailroom,
+        MailroomError,
+        Tail,
+    },
+    record::{
+        Ending,
+        MessageId,
+        Met,
+        Record,
+        Sent,
+        Settling,
+        Until,
+    },
+};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -160,7 +204,9 @@ impl Room {
         // Set under the lock the waiters look under, so none looks between the set and the wake and sleeps past it.
         let looking = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
         if self.mailroom.set(opened).is_err() {
-            tracing::warn!("co daemon: a second mailroom was opened into the room and dropped");
+            tracing::warn!(
+                "co daemon: a second mailroom was opened into the room and dropped"
+            );
         }
         self.opened.notify_all();
         drop(looking);
@@ -291,7 +337,12 @@ impl Room {
     /// Marks read, in one append, each of `reader`'s unread messages that `ids` names, and answers them in the order
     /// logged. An id of another member's message, of one read already or of none marks nothing; with none to mark,
     /// nothing is appended.
-    pub fn mark_read(&self, reader: &str, ids: &[MessageId], at: At) -> Result<Vec<MessageId>, MailroomError> {
+    pub fn mark_read(
+        &self,
+        reader: &str,
+        ids: &[MessageId],
+        at: At,
+    ) -> Result<Vec<MessageId>, MailroomError> {
         self.append(
             |mailroom| Ok(mailroom.marking_read(reader, ids, at)),
             |_, marked| marked,
@@ -302,7 +353,12 @@ impl Room {
     /// Logs that `pr` settled as `how` says, read from GitHub at `at`, which returns each ask parked until then to its
     /// member's queue and answers or ends each open merge line naming it; whether it logged. A pull request no ask
     /// waits on logs nothing.
-    pub fn settle(&self, pr: &PullRequestRef, at: At, how: Settling) -> Result<bool, MailroomError> {
+    pub fn settle(
+        &self,
+        pr: &PullRequestRef,
+        at: At,
+        how: Settling,
+    ) -> Result<bool, MailroomError> {
         self.settle_beside(pr, at, how, &BTreeSet::new())
     }
 
@@ -330,7 +386,8 @@ impl Room {
     pub fn meet(&self, needs: &[Needed], at: At) -> Result<(), MailroomError> {
         let staged = |mailroom: &Mailroom| {
             let over = needs.iter().filter(|one| one.stands != Stands::Open);
-            let waited = over.filter(|one| mailroom.needs().any(|need| *need == one.need));
+            let waited =
+                over.filter(|one| mailroom.needs().any(|need| *need == one.need));
             let met = waited.map(|one| {
                 Record::Met(Met {
                     until: Until::Need(one.need.clone()),
@@ -345,16 +402,32 @@ impl Room {
 
     /// Logs that `ending` of `pr` came at `at`, which takes each item waiting on it off the owner's list and tells the
     /// managers who added them. A pull request no item waits on logs nothing.
-    pub fn end_items(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Result<(), MailroomError> {
-        self.append(|mailroom| Ok((mailroom.ending(pr, ending, at), ())), |_, ()| ())
-            .map_err(Unappended::flat)
+    pub fn end_items(
+        &self,
+        pr: &PullRequestRef,
+        ending: &Ending,
+        at: At,
+    ) -> Result<(), MailroomError> {
+        self.append(
+            |mailroom| Ok((mailroom.ending(pr, ending, at), ())),
+            |_, ()| (),
+        )
+        .map_err(Unappended::flat)
     }
 
     /// Logs what `run`, which stands as `now` at `at`, changes: the items it ends, off the owner's list, and its end after
     /// an approval, each told to the managers who added them. A run that changes none logs nothing.
-    pub fn run_moved(&self, run: &RunRef, now: &RunStand, at: At) -> Result<(), MailroomError> {
-        self.append(|mailroom| Ok((mailroom.run_moved(run, now, at), ())), |_, ()| ())
-            .map_err(Unappended::flat)
+    pub fn run_moved(
+        &self,
+        run: &RunRef,
+        now: &RunStand,
+        at: At,
+    ) -> Result<(), MailroomError> {
+        self.append(
+            |mailroom| Ok((mailroom.run_moved(run, now, at), ())),
+            |_, ()| (),
+        )
+        .map_err(Unappended::flat)
     }
 
     /// Appends `records` as they are.
@@ -366,7 +439,10 @@ impl Room {
 
     /// The message logged as `id`.
     #[cfg(feature = "test-helpers")]
-    #[expect(clippy::panic, reason = "a test that reads a message nobody logged fails")]
+    #[expect(
+        clippy::panic,
+        reason = "a test that reads a message nobody logged fails"
+    )]
     pub fn logged(&self, id: MessageId) -> Sent {
         self.read(|mailroom| mailroom.line(id))
             .unwrap_or_else(|| panic!("{id} is not logged"))
@@ -384,13 +460,22 @@ impl Room {
     /// The first `Some` that `ready` finds, looking now and after each change, or `None` once `deadline` passes. The
     /// lock is let go while it waits, and `ready` runs under it. Every wait ends by its deadline, so a waiter whose
     /// caller hung up holds its thread no longer than that.
-    pub fn wait<T>(&self, deadline: Instant, ready: impl FnMut(&Mailroom) -> Option<T>) -> Option<T> {
+    pub fn wait<T>(
+        &self,
+        deadline: Instant,
+        ready: impl FnMut(&Mailroom) -> Option<T>,
+    ) -> Option<T> {
         self.wait_holding(deadline, ready, ())
     }
 
     /// [`Room::wait`] for `member`, which counts as waiting until it returns, so a send to it says its session took the
     /// ring. The count ends before the mailroom's lock is let go, so no send after the wait found sees it.
-    pub fn wait_as<T>(&self, member: &str, deadline: Instant, ready: impl FnMut(&Mailroom) -> Option<T>) -> Option<T> {
+    pub fn wait_as<T>(
+        &self,
+        member: &str,
+        deadline: Instant,
+        ready: impl FnMut(&Mailroom) -> Option<T>,
+    ) -> Option<T> {
         self.wait_holding(deadline, ready, ParkedWait::of(self, member))
     }
 
@@ -444,7 +529,10 @@ impl Room {
                 drop(opening);
                 return opened;
             }
-            opening = self.opened.wait(opening).unwrap_or_else(|_| Room::poisoned());
+            opening = self
+                .opened
+                .wait(opening)
+                .unwrap_or_else(|_| Room::poisoned());
         }
     }
 
@@ -453,7 +541,9 @@ impl Room {
     /// what the daemon's other locks hold is put there whole or read again from its file, so an answer after a panic
     /// takes it as it stands.
     fn poisoned() -> ! {
-        tracing::error!("co daemon: an answer panicked holding the mailroom; stopping, to fold it again from the log");
+        tracing::error!(
+            "co daemon: an answer panicked holding the mailroom; stopping, to fold it again from the log"
+        );
         process::abort()
     }
 }

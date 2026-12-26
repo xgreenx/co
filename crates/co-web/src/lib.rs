@@ -28,8 +28,20 @@ mod stumble;
 mod web_page;
 
 pub use door::AtDoor;
-pub use entry::{PageAddress, Tried};
+pub use entry::{
+    PageAddress,
+    Tried,
+};
 pub use follow::PAGES;
-pub use served::{PageSocket, Served};
-pub use server::{CONNECTIONS, Server};
-pub use web_page::{WebPage, WebPageError};
+pub use served::{
+    PageSocket,
+    Served,
+};
+pub use server::{
+    CONNECTIONS,
+    Server,
+};
+pub use web_page::{
+    WebPage,
+    WebPageError,
+};

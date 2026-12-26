@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::messages::record::{OrderEnded, OrderStarted};
+use crate::messages::record::{
+    OrderEnded,
+    OrderStarted,
+};
 
 /// The orders of the log.
 #[derive(Debug, Default)]

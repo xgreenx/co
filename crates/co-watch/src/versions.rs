@@ -2,19 +2,50 @@
 //! the report its own check keeps at each run on `main`. It says what is pinned, not what runs. The report is read at an
 //! ask, once the last look is [`PERIOD`] old; a look that fails leaves the last report standing, with the reason. Each text leaves as the owner's page may show it.
 
-use std::collections::BTreeMap;
-use std::slice;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, PullRequestRef, Refusal, RunRef, Whole as _};
-use co_github::{GitHub, GitHubError, WorkflowRun};
-use co_shown::{Line, PageScreen, Places, Screens, VersionsReport};
-use jiff::Timestamp;
-use jiff::civil::Date;
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Build,
+    Clock,
+    PullRequestRef,
+    Refusal,
+    RunRef,
+    Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+    WorkflowRun,
+};
+use co_shown::{
+    Line,
+    PageScreen,
+    Places,
+    Screens,
+    VersionsReport,
+};
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
 
 /// How long a look at the runs stands.
 pub const PERIOD: Duration = Duration::from_secs(15 * 60);
@@ -49,7 +80,8 @@ impl Document {
     pub fn told(&self) -> Option<String> {
         let report = self.report.as_ref()?;
         let [first, second] = &report.places;
-        let version = |of: &Option<Line>| of.as_ref().map_or("none".to_owned(), Line::to_string);
+        let version =
+            |of: &Option<Line>| of.as_ref().map_or("none".to_owned(), Line::to_string);
         let image = |image: &Image| {
             let (of_first, of_second) = (version(&image.first), version(&image.second));
             format!("{}: {first} {of_first}, {second} {of_second}\n", image.name)
@@ -223,10 +255,13 @@ impl RawImage {
             releases,
             mut rest,
         } = self;
-        let state = Gap::of(&state, places).ok_or_else(|| format!("{name} has the unknown state {state:?}"))?;
+        let state = Gap::of(&state, places)
+            .ok_or_else(|| format!("{name} has the unknown state {state:?}"))?;
         let mut newest = |place: &str| match rest.remove(place) {
             Some(RawField::Pins(pins)) => Ok(pins.newest),
-            Some(RawField::Other(_)) | None => Err(format!("{name} says nothing of {place}")),
+            Some(RawField::Other(_)) | None => {
+                Err(format!("{name} says nothing of {place}"))
+            }
         };
         let (first, second) = (newest(&places.first)?, newest(&places.second)?);
         Ok(Pinned {
@@ -250,10 +285,10 @@ impl Pinned {
             .flat_map(|hold| [&hold.reason, &hold.owner, &hold.link]);
         let tags = self.releases.iter().map(|release| &release.tag);
         let texts = texts.into_iter().flatten().chain(held).chain(tags);
-        if judge
-            .screen
-            .names(texts.map(String::as_str), slice::from_ref(&judge.source.repository))
-        {
+        if judge.screen.names(
+            texts.map(String::as_str),
+            slice::from_ref(&judge.source.repository),
+        ) {
             return None;
         }
         let newest = |version: &Option<String>| judge.line(version.as_deref()?);
@@ -334,12 +369,18 @@ impl<G: GitHub> Versions<G> {
     }
 
     /// The newest run on `main` that ended, whatever its conclusion: the check reports the gaps it fails on.
-    fn newest(&self, source: &VersionsReport) -> Result<Option<WorkflowRun>, GitHubError> {
+    fn newest(
+        &self,
+        source: &VersionsReport,
+    ) -> Result<Option<WorkflowRun>, GitHubError> {
         let mut newest: Option<WorkflowRun> = None;
         for event in EVENTS {
-            let runs = self
-                .github
-                .runs(&source.repository, &source.workflow, event, Some("main"))?;
+            let runs = self.github.runs(
+                &source.repository,
+                &source.workflow,
+                event,
+                Some("main"),
+            )?;
             let ended = runs.into_iter().filter(|run| run.conclusion.is_some());
             newest = newest.into_iter().chain(ended).max_by_key(|run| run.id);
         }
@@ -347,7 +388,11 @@ impl<G: GitHub> Versions<G> {
     }
 
     /// The newest report, `last` where no run ended since; a rerun keeps its run's id and starts anew.
-    fn look(&self, source: &VersionsReport, last: Option<&Read>) -> Result<Option<Read>, GitHubError> {
+    fn look(
+        &self,
+        source: &VersionsReport,
+        last: Option<&Read>,
+    ) -> Result<Option<Read>, GitHubError> {
         let Some(newest) = self.newest(source)? else {
             return Ok(last.cloned());
         };
@@ -355,7 +400,9 @@ impl<G: GitHub> Versions<G> {
             repo: source.repository.clone(),
             id: newest.id,
         };
-        if let Some(last) = last.filter(|last| last.run == run && last.at == newest.started) {
+        if let Some(last) =
+            last.filter(|last| last.run == run && last.at == newest.started)
+        {
             return Ok(Some(last.clone()));
         }
         let text = self.github.run_file(&run, &source.artifact, MOST)?;
@@ -363,12 +410,18 @@ impl<G: GitHub> Versions<G> {
             what: format!("the report of {run}"),
             answer,
         };
-        let report: Report = serde_json::from_str(&text).map_err(|error| shape(error.to_string()))?;
+        let report: Report =
+            serde_json::from_str(&text).map_err(|error| shape(error.to_string()))?;
         if report.schema != SCHEMA {
             return Err(shape(format!("schema {}", report.schema)));
         }
-        let images = report.images.into_iter().map(|image| image.at(&source.places));
-        let images = images.collect::<Result<Vec<Pinned>, String>>().map_err(shape)?;
+        let images = report
+            .images
+            .into_iter()
+            .map(|image| image.at(&source.places));
+        let images = images
+            .collect::<Result<Vec<Pinned>, String>>()
+            .map_err(shape)?;
         Ok(Some(Read {
             run,
             at: newest.started,
@@ -407,8 +460,9 @@ impl<G: GitHub + Send + Sync> Serves for Versions<G> {
 
     /// Refused where the page's settings do not read, or name no report.
     fn serve(&self, (): ()) -> Result<Document, Refusal> {
-        self.document()?
-            .ok_or_else(|| Refusal::new("versions.read: page.toml names no report of versions"))
+        self.document()?.ok_or_else(|| {
+            Refusal::new("versions.read: page.toml names no report of versions")
+        })
     }
 }
 
@@ -438,9 +492,15 @@ impl<G: GitHub> Versions<G> {
                 run: read.run.clone(),
                 at: read.at,
                 places: [first, second],
-                images: read.images.iter().filter_map(|image| image.shown(&judge)).collect(),
+                images: read
+                    .images
+                    .iter()
+                    .filter_map(|image| image.shown(&judge))
+                    .collect(),
             }),
-            failed: kept.failed.as_ref().map(|why| Failed { why: judge.line(why) }),
+            failed: kept.failed.as_ref().map(|why| Failed {
+                why: judge.line(why),
+            }),
         }))
     }
 }

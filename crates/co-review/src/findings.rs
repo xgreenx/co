@@ -19,27 +19,57 @@
 //!  "lifts": [{"by": "dev-2", "given": "2026-12-17T10:33:00+00:00", "prior": [{"finding": 1, "fixed": true}]}]}
 //! ```
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{At, Decision, Fix, Refusal, Scope, Sha, TEAM_LEAD, Tags, Trigger};
+use co_core::{
+    At,
+    Decision,
+    Fix,
+    Refusal,
+    Scope,
+    Sha,
+    TEAM_LEAD,
+    Tags,
+    Trigger,
+};
 use co_store::called::called;
-use serde::de::{DeserializeOwned, IntoDeserializer};
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::{
+        DeserializeOwned,
+        IntoDeserializer,
+    },
+};
 use thiserror::Error;
 
-use crate::answers::{Entry, Given, GivenTrace, Own};
-use crate::back::Back;
-use crate::fence::VerdictText;
-use crate::verdict::Said;
+use crate::{
+    answers::{
+        Entry,
+        Given,
+        GivenTrace,
+        Own,
+    },
+    back::Back,
+    fence::VerdictText,
+    verdict::Said,
+};
 
 /// What separates the paths a `where` names, besides white space: `a.py:12, b.py:30 (its caller)`.
 const SEPARATORS: &str = ",;()`'\"";
 /// The characters after which Unicode begins a new line.
-const BREAKS: [char; 7] = ['\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+const BREAKS: [char; 7] = [
+    '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
+];
 /// The tags the thread prints under a finding's text, which a line of the text must not forge.
 const TAGS: [&str; 2] = ["Trigger:", "Fix:"];
 
@@ -187,22 +217,32 @@ impl Place<'_> {
             return None;
         }
         let starts = self.0.char_indices().map(|(at, _)| at);
-        starts.filter(|&at| self.0[at..].starts_with(path)).find(|&at| {
-            let rest = self.0[at + path.len()..].trim_start_matches('.');
-            self.0[..at].chars().next_back().is_none_or(Self::separates)
-                && rest.chars().next().is_none_or(|c| c == ':' || Self::separates(c))
-        })
+        starts
+            .filter(|&at| self.0[at..].starts_with(path))
+            .find(|&at| {
+                let rest = self.0[at + path.len()..].trim_start_matches('.');
+                self.0[..at].chars().next_back().is_none_or(Self::separates)
+                    && rest
+                        .chars()
+                        .next()
+                        .is_none_or(|c| c == ':' || Self::separates(c))
+            })
     }
 
     /// The first file it names: of `files`, the one it names earliest; else its first word before a `:line`.
     fn first<'f>(&self, files: &'f [String]) -> Option<&'f str> {
-        let named = files.iter().filter_map(|file| Some((self.names(file)?, file.as_str())));
+        let named = files
+            .iter()
+            .filter_map(|file| Some((self.names(file)?, file.as_str())));
         named.min_by_key(|(at, _)| *at).map(|(_, file)| file)
     }
 
     /// Its first word before a `:line`.
     fn word(&self) -> Option<&str> {
-        let word = self.0.split(Self::separates).find(|word| !word.is_empty())?;
+        let word = self
+            .0
+            .split(Self::separates)
+            .find(|word| !word.is_empty())?;
         Some(
             word.split_once(':')
                 .map_or(word, |(path, _)| path)
@@ -238,7 +278,9 @@ impl Finding {
 
     /// Whether `where` names a file of the diff, itself or as the caller it reaches the code through.
     fn reaches(&self, files: &[String]) -> bool {
-        files.iter().any(|file| Place(&self.place.0).names(file).is_some())
+        files
+            .iter()
+            .any(|file| Place(&self.place.0).names(file).is_some())
     }
 }
 
@@ -268,19 +310,27 @@ pub struct Prior {
 impl Prior {
     /// The messages that `these` name as the team lead's word on a finding they leave open.
     fn decided(these: &[Prior]) -> impl Iterator<Item = &str> {
-        these.iter().filter_map(|p| p.decided.as_ref()).map(|id| id.0.as_str())
+        these
+            .iter()
+            .filter_map(|p| p.decided.as_ref())
+            .map(|id| id.0.as_str())
     }
 
     /// `these` as the thread shows them, a line each. `said` holds the team lead's words that they name.
     fn judged(these: &[Prior], said: &[Said<'_>]) -> String {
         let judged = these.iter().map(|p| match (p.fixed, p.again, &p.decided) {
             (true, ..) => format!("- {}: fixed", p.finding),
-            (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
+            (false, Some(again), _) => {
+                format!("- {}: not fixed, finding {again} carries it on", p.finding)
+            }
             (false, None, Some(id)) => {
                 let word = said.iter().find(|word| word.id() == id.0);
                 let title = word.map_or(called(TEAM_LEAD), Said::title);
                 let word = word.map_or_else(|| id.to_string(), Said::to_string);
-                format!("- {}: not fixed, the {title:#} leaves it open in {word}", p.finding)
+                format!(
+                    "- {}: not fixed, the {title:#} leaves it open in {word}",
+                    p.finding
+                )
             }
             (false, None, None) => format!("- {}: not fixed", p.finding),
         });
@@ -353,7 +403,11 @@ impl Findings {
                     source,
                 };
             }
-            let at = if at == "." { String::new() } else { format!(".{at}") };
+            let at = if at == "." {
+                String::new()
+            } else {
+                format!(".{at}")
+            };
             FindingsError::Field { at, source }
         })?;
         json.end().map_err(|source| FindingsError::Json {
@@ -405,7 +459,8 @@ impl Findings {
 
     /// Every message it names as the team lead's word, over a finding of the reviewer's own or of another member.
     pub fn words(&self) -> impl Iterator<Item = &str> {
-        self.decided().chain(self.lifts.iter().flat_map(Lift::decided))
+        self.decided()
+            .chain(self.lifts.iter().flat_map(Lift::decided))
     }
 
     /// The `changes` of other members that it ends.
@@ -440,7 +495,11 @@ impl Findings {
         if let Some(why) = self.unjudged(&self.prior, "your own", files, before) {
             return Some(why);
         }
-        let kept = self.findings.iter().filter(|finding| finding.tags().kept()).count();
+        let kept = self
+            .findings
+            .iter()
+            .filter(|finding| finding.tags().kept())
+            .count();
         match self.decision.0 {
             Decision::Approve if kept > 0 => Some(Refusal::new(format!(
                 "approve with {kept} finding(s) that count (realistic, or a small fix): the decision is changes"
@@ -454,15 +513,31 @@ impl Findings {
 
     /// Why `lift` does not judge each finding of `before`, the last `changes` of the member it names, as `prior` has to
     /// judge the reviewer's own.
-    pub(crate) fn unlifted(&self, lift: &Lift, files: &[String], before: &[Tags]) -> Option<Refusal> {
+    pub(crate) fn unlifted(
+        &self,
+        lift: &Lift,
+        files: &[String],
+        before: &[Tags],
+    ) -> Option<Refusal> {
         self.unjudged(&lift.prior, &format!("{}'s", lift.by()), files, before)
     }
 
     /// Why `prior` does not judge each finding of `before`, which is `whose`, once, or an open one is carried on by no
     /// finding of this review in its file, or two by one.
-    fn unjudged(&self, prior: &[Prior], whose: &str, files: &[String], before: &[Tags]) -> Option<Refusal> {
+    fn unjudged(
+        &self,
+        prior: &[Prior],
+        whose: &str,
+        files: &[String],
+        before: &[Tags],
+    ) -> Option<Refusal> {
         let numbers: Vec<usize> = prior.iter().map(|p| p.finding).collect();
-        let stray = Numbers::distinct(numbers.iter().copied().filter(|n| !(1..=before.len()).contains(n)));
+        let stray = Numbers::distinct(
+            numbers
+                .iter()
+                .copied()
+                .filter(|n| !(1..=before.len()).contains(n)),
+        );
         if !stray.is_empty() {
             return Some(Refusal::new(format!(
                 "prior names finding(s) {}, and {whose} last verdict on the PR holds {} typed finding(s)",
@@ -472,9 +547,15 @@ impl Findings {
         }
         let twice = Numbers::repeated(numbers.iter().copied());
         if !twice.is_empty() {
-            return Some(Refusal::new(format!("prior judges finding(s) {twice} more than once")));
+            return Some(Refusal::new(format!(
+                "prior judges finding(s) {twice} more than once"
+            )));
         }
-        let unjudged = Numbers((1..=before.len()).filter(|n| !numbers.contains(n)).collect());
+        let unjudged = Numbers(
+            (1..=before.len())
+                .filter(|n| !numbers.contains(n))
+                .collect(),
+        );
         if !unjudged.is_empty() {
             return Some(Refusal::new(format!(
                 "prior does not judge finding(s) {unjudged} of {whose} last changes: one entry each, fixed or not"
@@ -496,7 +577,10 @@ impl Findings {
             if p.fixed || p.decided.is_some() {
                 continue;
             }
-            let Some(again) = p.again.filter(|again| (1..=self.findings.len()).contains(again)) else {
+            let Some(again) = p
+                .again
+                .filter(|again| (1..=self.findings.len()).contains(again))
+            else {
                 return Some(Refusal::new(format!(
                     "prior finding {} is not fixed: name the finding of this review that carries it on, again: 1 to \
                      {}, or the message in which the team lead leaves it open, decided",
@@ -517,7 +601,8 @@ impl Findings {
                 )));
             }
         }
-        let twice = Numbers::repeated(prior.iter().filter(|p| !p.fixed).filter_map(|p| p.again));
+        let twice =
+            Numbers::repeated(prior.iter().filter(|p| !p.fixed).filter_map(|p| p.again));
         if !twice.is_empty() {
             return Some(Refusal::new(format!(
                 "prior carries more than one finding on as finding(s) {twice}"
@@ -550,9 +635,15 @@ impl Findings {
             let held = if c.held { "held because" } else { "not held:" };
             format!("- {}: {held} {}", c.name, c.why)
         });
-        parts.push(format!("Components:\n{}", components.collect::<Vec<_>>().join("\n")));
+        parts.push(format!(
+            "Components:\n{}",
+            components.collect::<Vec<_>>().join("\n")
+        ));
         if !self.prior.is_empty() {
-            parts.push(format!("Prior findings:\n{}", Prior::judged(&self.prior, said)));
+            parts.push(format!(
+                "Prior findings:\n{}",
+                Prior::judged(&self.prior, said)
+            ));
         }
         for lift in &self.lifts {
             let judged = Prior::judged(&lift.prior, said);

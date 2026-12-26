@@ -1,10 +1,28 @@
 //! What the owner reads before a press, the mark that ties the press to it, and an act as it is stored.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_github::MergeMethod;
-use co_messages::button::list::{ListPress, MOST, NoList, Pick};
-use co_messages::button::{Act, Meaning, Press, Ready, Sent, Shown, ShownPart, Stand, WorkflowFile};
+use co_messages::button::{
+    Act,
+    Meaning,
+    Press,
+    Ready,
+    Sent,
+    Shown,
+    ShownPart,
+    Stand,
+    WorkflowFile,
+    list::{
+        ListPress,
+        MOST,
+        NoList,
+        Pick,
+    },
+};
 use serde::Deserialize;
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
@@ -13,7 +31,9 @@ const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
 /// The merge of a request that ends at `head`.
 fn merge(head: &str, how: MergeMethod, approves: bool) -> Act {
     Act::Merge {
-        pr: "https://github.com/acme/site/pull/12".parse().expect("a pull request"),
+        pr: "https://github.com/acme/site/pull/12"
+            .parse()
+            .expect("a pull request"),
         head: head.parse().expect("a sha"),
         base: "main".to_owned(),
         how,
@@ -68,7 +88,9 @@ fn a_mark_is_another_one_as_soon_as_the_act_differs() {
         alone(publish("sha256:5d", false)),
         alone(publish("sha256:5c", true)),
     ];
-    let marks = all.iter().map(|shown| shown.mark().expect("a mark").to_string());
+    let marks = all
+        .iter()
+        .map(|shown| shown.mark().expect("a mark").to_string());
     assert_eq!(marks.collect::<BTreeSet<String>>().len(), all.len());
     let told = Shown::of(
         act(),
@@ -85,7 +107,9 @@ fn a_mark_is_another_one_as_soon_as_the_act_differs() {
 /// Break: leave a part of an act out of its facts, and a page that knows no act does not show it.
 #[test]
 fn the_facts_say_every_part_of_an_act() {
-    let texts = |shown: &Shown| -> Vec<String> { shown.facts.iter().map(|fact| fact.text.clone()).collect() };
+    let texts = |shown: &Shown| -> Vec<String> {
+        shown.facts.iter().map(|fact| fact.text.clone()).collect()
+    };
     let shown = Shown::of(
         publish("sha256:5c", true),
         vec![ShownPart::new("By", "ada")],
@@ -126,15 +150,21 @@ struct Item {
 #[test]
 fn an_act_nobody_here_knows_leaves_its_item_without_a_button() {
     let read = |act: &str| -> Option<Act> {
-        let item: Item = serde_json::from_str(&format!(r#"{{"what":"Look.","act":{act}}}"#)).expect("the item reads");
+        let item: Item =
+            serde_json::from_str(&format!(r#"{{"what":"Look.","act":{act}}}"#))
+                .expect("the item reads");
         assert_eq!(item.what, "Look.");
         item.act
     };
     let known = start("env", "a");
-    assert_eq!(read(&serde_json::to_string(&known).expect("its JSON")), Some(known));
+    assert_eq!(
+        read(&serde_json::to_string(&known).expect("its JSON")),
+        Some(known)
+    );
     assert_eq!(read(r#"{"does":"paint","wall":"north"}"#), None);
-    let more =
-        format!(r#"{{"does":"approve","pr":"https://github.com/acme/site/pull/12","head":"{HEAD}","as":"bob"}}"#);
+    let more = format!(
+        r#"{{"does":"approve","pr":"https://github.com/acme/site/pull/12","head":"{HEAD}","as":"bob"}}"#
+    );
     assert_eq!(read(&more), None);
     assert_eq!(read("null"), None);
 }
@@ -144,7 +174,9 @@ fn an_act_nobody_here_knows_leaves_its_item_without_a_button() {
 fn a_workflow_s_file_is_a_bare_name() {
     for name in ["release.yml", "ci-2.main_x.yaml"] {
         assert_eq!(
-            name.parse::<WorkflowFile>().expect("a workflow's file").to_string(),
+            name.parse::<WorkflowFile>()
+                .expect("a workflow's file")
+                .to_string(),
             name
         );
     }
@@ -175,7 +207,10 @@ fn a_list_holds_each_item_once_and_not_too_many() {
             item,
             mark: mark.clone(),
         });
-        ListPress { items: picks.collect() }.check()
+        ListPress {
+            items: picks.collect(),
+        }
+        .check()
     };
     let most = u32::try_from(MOST).expect("a small number");
     assert_eq!(list(vec![1, 2, 1]), Err(NoList::Twice(1)));
@@ -194,9 +229,15 @@ fn a_button_that_can_be_pressed_says_so_beside_what_is_read() {
         mark: mark.clone(),
     });
     let wire = serde_json::to_string(&stand).expect("its JSON");
-    assert!(wire.starts_with(r#"{"is":"ready","shown":{"act":{"does":"#), "{wire}");
+    assert!(
+        wire.starts_with(r#"{"is":"ready","shown":{"act":{"does":"#),
+        "{wire}"
+    );
     assert!(wire.ends_with(&format!(r#""mark":"{mark}"}}"#)), "{wire}");
-    assert_eq!(serde_json::from_str::<Stand>(&wire).expect("it reads"), stand);
+    assert_eq!(
+        serde_json::from_str::<Stand>(&wire).expect("it reads"),
+        stand
+    );
 }
 
 /// Break: let one kind of press read as another, or take a field nobody reads, and a page starts what it did not ask.
@@ -212,16 +253,22 @@ fn a_page_sends_one_press_of_a_known_kind() {
     let one = format!(r#"{{"send":"press","item":4,"mark":"{mark}"}}"#);
     assert_eq!(read(&one).expect("a press"), Sent::Press(press.clone()));
     let older = format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#);
-    assert!(matches!(read(&older).expect("a press"), Sent::Press(press) if press.item == 4));
-    let list =
-        format!(r#"{{"send":"press_list","items":[{{"item":4,"mark":"{mark}"}},{{"item":2,"mark":"{mark}"}}]}}"#);
+    assert!(
+        matches!(read(&older).expect("a press"), Sent::Press(press) if press.item == 4)
+    );
+    let list = format!(
+        r#"{{"send":"press_list","items":[{{"item":4,"mark":"{mark}"}},{{"item":2,"mark":"{mark}"}}]}}"#
+    );
     let items = [4, 2].map(|item| Pick {
         item,
         mark: mark.clone(),
     });
-    let expected = ListPress { items: items.into() };
+    let expected = ListPress {
+        items: items.into(),
+    };
     assert_eq!(read(&list).expect("a list"), Sent::PressList(expected));
-    let on = format!(r#"{{"send":"go_on","list":1,"press":{{"item":4,"mark":"{mark}"}}}}"#);
+    let on =
+        format!(r#"{{"send":"go_on","list":1,"press":{{"item":4,"mark":"{mark}"}}}}"#);
     assert_eq!(read(&on).expect("a step"), Sent::GoOn { list: 1, press });
     let skip = r#"{"send":"skip","list":1,"item":4}"#;
     assert_eq!(read(skip).expect("a step"), Sent::Skip { list: 1, item: 4 });

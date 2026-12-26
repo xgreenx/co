@@ -3,21 +3,65 @@
 //! each message is shaped, with the mailroom's lock let go; under it run only the fold's reads and the read marks'
 //! append.
 
-use std::collections::VecDeque;
-use std::sync::Arc;
-
-use co_core::{At, Clock, Fold as _, MemberName, PullRequestRef, Refusal};
-use jiff::{SignedDuration, Timestamp};
-
-use crate::answer::{Answer, Asking};
-use crate::envelope::{
-    EndedRoute, FindAsk, FindRoute, FoundMail, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute,
+use std::{
+    collections::VecDeque,
+    sync::Arc,
 };
-use crate::members::{Reach, Staff};
-use crate::messages::record::{MergeLine, Sent};
-use crate::messages::room::Room;
-use crate::msg::delivered::{Deliveries, Seen};
-use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing, StandingLinesRoute};
+
+use co_core::{
+    At,
+    Clock,
+    Fold as _,
+    MemberName,
+    PullRequestRef,
+    Refusal,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::{
+        EndedRoute,
+        FindAsk,
+        FindRoute,
+        FoundMail,
+        InboxAsk,
+        InboxRoute,
+        MessageId,
+        ReadRoute,
+        Received,
+        ShowRoute,
+    },
+    members::{
+        Reach,
+        Staff,
+    },
+    messages::{
+        record::{
+            MergeLine,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::delivered::{
+        Deliveries,
+        Seen,
+    },
+    queue::{
+        Item,
+        LastMergeLinesRoute,
+        MergeLinesRoute,
+        OpenRoute,
+        Owing,
+        StandingLinesRoute,
+    },
+};
 
 /// How much older than a message logged before it one may be: each gets its time before it waits for its place in the
 /// log.
@@ -49,14 +93,21 @@ impl Reading {
     }
 
     /// `messages` as their recipients receive them, each recipient labelled as `reach` names it.
-    pub(crate) fn received(reach: &Reach, messages: &[Sent]) -> Result<Vec<Received>, Refusal> {
-        messages.iter().map(|sent| Self::shown(reach, sent)).collect()
+    pub(crate) fn received(
+        reach: &Reach,
+        messages: &[Sent],
+    ) -> Result<Vec<Received>, Refusal> {
+        messages
+            .iter()
+            .map(|sent| Self::shown(reach, sent))
+            .collect()
     }
 
     /// `sent` as its recipients receive it, each labelled as `reach` names it.
     fn shown(reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
-        Received::of(sent, &reach.directory)
-            .map_err(|e| Refusal::new(format!("message {} cannot be shown: {e}", sent.id)))
+        Received::of(sent, &reach.directory).map_err(|e| {
+            Refusal::new(format!("message {} cannot be shown: {e}", sent.id))
+        })
     }
 }
 
@@ -64,12 +115,18 @@ impl FindAsk {
     /// Whether it describes `message`; its own words are case-folded.
     fn describes(&self, message: &Received) -> bool {
         let from = |member: &MemberName| message.message.envelope.name == *member;
-        let to = |member: &MemberName| message.labels.iter().any(|label| label == member.as_str());
+        let to = |member: &MemberName| {
+            message.labels.iter().any(|label| label == member.as_str())
+        };
         let text = message.message.text.fold();
-        self.with.as_ref().is_none_or(|member| from(member) || to(member))
+        self.with
+            .as_ref()
+            .is_none_or(|member| from(member) || to(member))
             && self.from.as_ref().is_none_or(from)
             && self.to.as_ref().is_none_or(to)
-            && self.since.is_none_or(|since| Timestamp::from(message.at) >= since)
+            && self
+                .since
+                .is_none_or(|since| Timestamp::from(message.at) >= since)
             && self.words.iter().all(|word| text.contains(word))
     }
 
@@ -129,17 +186,23 @@ impl Answer<InboxRoute> for Reading {
     /// the log's files once the lock is let go; with `after`, only those numbered above it. What its conversation read
     /// since it was delivered is read first.
     fn answer(&self, asking: &Asking, ask: InboxAsk) -> Result<Vec<Received>, Refusal> {
-        self.deliveries.settle(asking, Seen::In(None), &self.room, self.now());
+        self.deliveries
+            .settle(asking, Seen::In(None), &self.room, self.now());
         let reach = self.reach()?;
         let member = asking.member.as_str();
         let mut messages = if ask.all {
             let written = self.room.read(|mailroom| mailroom.written());
-            written
-                .messages(member)
-                .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))?
+            written.messages(member).map_err(|e| {
+                Refusal::new(format!("the daemon's log cannot be read: {e}"))
+            })?
         } else {
-            self.room
-                .read(|mailroom| mailroom.inbox(member).unread().cloned().collect::<Vec<Sent>>())
+            self.room.read(|mailroom| {
+                mailroom
+                    .inbox(member)
+                    .unread()
+                    .cloned()
+                    .collect::<Vec<Sent>>()
+            })
         };
         if let Some(after) = ask.after {
             messages.retain(|sent| sent.id > after);
@@ -159,13 +222,18 @@ impl Answer<ShowRoute> for Reading {
             .message(id)?
             .filter(|sent| sent.opens_to(member))
             .ok_or_else(|| Refusal::new(format!("no message {id} of yours")))?;
-        Received::of(&found, &reach.directory).map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
+        Received::of(&found, &reach.directory)
+            .map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
     }
 }
 
 impl Answer<ReadRoute> for Reading {
     /// Marks read each of the caller's unread messages `ids` names, in one append, and answers those it marked.
-    fn answer(&self, asking: &Asking, ids: Vec<MessageId>) -> Result<Vec<MessageId>, Refusal> {
+    fn answer(
+        &self,
+        asking: &Asking,
+        ids: Vec<MessageId>,
+    ) -> Result<Vec<MessageId>, Refusal> {
         let at = self.now();
         self.room
             .mark_read(asking.member.as_str(), &ids, at)
@@ -178,14 +246,19 @@ impl Answer<EndedRoute> for Reading {
     /// message the turn took.
     fn answer(&self, asking: &Asking, (): ()) -> Result<(), Refusal> {
         self.room.serve();
-        self.deliveries.settle(asking, Seen::Ended, &self.room, self.now());
+        self.deliveries
+            .settle(asking, Seen::Ended, &self.room, self.now());
         Ok(())
     }
 }
 
 impl Answer<MergeLinesRoute> for Reading {
     /// The lines in the order asked, for any caller: a line names a pull request and a head, never its author's words.
-    fn answer(&self, _asking: &Asking, ids: Vec<MessageId>) -> Result<Vec<MergeLine>, Refusal> {
+    fn answer(
+        &self,
+        _asking: &Asking,
+        ids: Vec<MessageId>,
+    ) -> Result<Vec<MergeLine>, Refusal> {
         Ok(self.room.read(|mailroom| {
             ids.into_iter()
                 .filter_map(|id| mailroom.merge_line(id))
@@ -197,7 +270,11 @@ impl Answer<MergeLinesRoute> for Reading {
 
 impl Answer<LastMergeLinesRoute> for Reading {
     /// For any caller, as [`MergeLinesRoute`] is.
-    fn answer(&self, _asking: &Asking, pr: PullRequestRef) -> Result<Vec<MergeLine>, Refusal> {
+    fn answer(
+        &self,
+        _asking: &Asking,
+        pr: PullRequestRef,
+    ) -> Result<Vec<MergeLine>, Refusal> {
         Ok(self
             .room
             .read(|mailroom| mailroom.last_merge_lines(&pr).cloned().collect()))
@@ -207,7 +284,9 @@ impl Answer<LastMergeLinesRoute> for Reading {
 impl Answer<StandingLinesRoute> for Reading {
     /// For any caller, as [`MergeLinesRoute`] is.
     fn answer(&self, _asking: &Asking, (): ()) -> Result<Vec<MergeLine>, Refusal> {
-        Ok(self.room.read(|mailroom| mailroom.unstarted_lines().cloned().collect()))
+        Ok(self
+            .room
+            .read(|mailroom| mailroom.unstarted_lines().cloned().collect()))
     }
 }
 
@@ -218,13 +297,17 @@ impl Answer<OpenRoute> for Reading {
     /// task whose close left it owing its answer on what it learned, which `co memory learned` clears.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
         let now = self.now();
-        let looked = self.deliveries.settle(asking, Seen::In(None), &self.room, now);
+        let looked = self
+            .deliveries
+            .settle(asking, Seen::In(None), &self.room, now);
         let (unread, asks) = self.room.read(|mailroom| {
             let inbox = mailroom.inbox(asking.member.as_str());
             let unread: Vec<Sent> = inbox.unread().cloned().collect();
             let asks: Vec<Item> = inbox
                 .queue()
-                .filter(|ask| mailroom.gates(ask.id) && !unread.iter().any(|sent| sent.id == ask.id))
+                .filter(|ask| {
+                    mailroom.gates(ask.id) && !unread.iter().any(|sent| sent.id == ask.id)
+                })
                 .filter_map(|ask| {
                     Some(Item::Ask {
                         id: ask.id,
@@ -243,7 +326,10 @@ impl Answer<OpenRoute> for Reading {
                 at: sent.at,
                 wake: sent.wakes(),
                 quiet: sent.quiet(),
-                landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
+                landed: looked
+                    .transcript
+                    .clone()
+                    .filter(|_| looked.landed.contains(&sent.id)),
             })
         });
         let learned = self.owing.learned(asking.member.as_str())?;

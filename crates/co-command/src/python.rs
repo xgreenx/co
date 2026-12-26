@@ -68,7 +68,10 @@ impl<'a> Pattern<'a> {
     }
 
     /// The pattern for `regex`, which reads it unless it looks around or refers back.
-    #[expect(clippy::expect_used, reason = "only patterns written in this workspace come here")]
+    #[expect(
+        clippy::expect_used,
+        reason = "only patterns written in this workspace come here"
+    )]
     pub(crate) fn plain(self, whole: bool) -> Regex {
         Regex::new(&self.translated(whole)).expect("a valid pattern")
     }

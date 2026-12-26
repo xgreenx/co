@@ -4,11 +4,16 @@ use std::collections::BTreeSet;
 
 use co_core::Build;
 
-use co_store::roster::Roster;
-use co_store::store::Store;
-use co_store::task::Tasks;
+use co_store::{
+    roster::Roster,
+    store::Store,
+    task::Tasks,
+};
 
-use super::expected::{Expected, FILE};
+use super::expected::{
+    Expected,
+    FILE,
+};
 use crate::Company;
 
 /// The names of a company's staff.
@@ -28,7 +33,11 @@ pub enum StaffRoll {
 
 impl From<&Roster> for StaffRoll {
     fn from(roster: &Roster) -> StaffRoll {
-        let now: BTreeSet<String> = roster.members().iter().map(|member| member.name.clone()).collect();
+        let now: BTreeSet<String> = roster
+            .members()
+            .iter()
+            .map(|member| member.name.clone())
+            .collect();
         let left = roster
             .former()
             .map(|(_, name)| name.to_owned())
@@ -43,7 +52,11 @@ impl StaffRoll {
     /// that tries a version.
     pub fn of(store: &(impl Tasks + ?Sized)) -> StaffRoll {
         match Roster::of(store) {
-            Ok(roster) if roster.members().is_empty() && roster.former().next().is_none() => StaffRoll::Unread,
+            Ok(roster)
+                if roster.members().is_empty() && roster.former().next().is_none() =>
+            {
+                StaffRoll::Unread
+            }
             Ok(roster) => StaffRoll::from(&roster),
             Err(error) => {
                 tracing::warn!(%error, "co settings: the staff did not read; its members are not asked");
@@ -64,13 +77,20 @@ impl StaffRoll {
 impl StaffRoll {
     /// Each line of `build/limits.toml`, and of the `[[limits]]` of `expected`, that names somebody who neither is on
     /// the staff nor left it, each logged; none where the staff is unread. It is told, and refuses nothing.
-    pub(crate) fn strangers(&self, build: &Build, expected: Option<&Expected>) -> Option<Vec<String>> {
+    pub(crate) fn strangers(
+        &self,
+        build: &Build,
+        expected: Option<&Expected>,
+    ) -> Option<Vec<String>> {
         let StaffRoll::Known { now, left } = self else {
             return None;
         };
         let known = |name: &str| now.contains(name) || left.contains(name);
         // A `limits.toml` that does not read is told where the tables are.
-        let limits = build.limits().map(|limits| limits.limits).unwrap_or_default();
+        let limits = build
+            .limits()
+            .map(|limits| limits.limits)
+            .unwrap_or_default();
         let limited: Vec<String> = limits
             .iter()
             .map(|limit| limit.member.as_str())
@@ -78,10 +98,9 @@ impl StaffRoll {
             .map(|name| format!("build/limits.toml: {name} is no member of the staff"))
             .collect();
         let named = expected.map(Expected::members).unwrap_or_default();
-        let cases = named
-            .into_iter()
-            .filter(|name| !known(name))
-            .map(|name| format!("build/{FILE}: [[limits]] names {name}, no member of the staff"));
+        let cases = named.into_iter().filter(|name| !known(name)).map(|name| {
+            format!("build/{FILE}: [[limits]] names {name}, no member of the staff")
+        });
         let strangers: Vec<String> = limited.into_iter().chain(cases).collect();
         for stranger in &strangers {
             tracing::warn!(%stranger, "co settings: the settings name somebody the staff lacks");

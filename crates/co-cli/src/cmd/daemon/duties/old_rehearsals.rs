@@ -1,9 +1,13 @@
 use co_core::Refusal;
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::serves::Serves;
-use crate::cmd::update::duties::OldRehearsals;
+use crate::cmd::{
+    daemon::{
+        common::Common,
+        serves::Serves,
+    },
+    update::duties::OldRehearsals,
+};
 
 impl Starting<'_> {
     /// Starts [`OldRehearsals`], for the company's daemon on macOS alone, where rehearsals run.

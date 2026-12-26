@@ -4,14 +4,23 @@
 //! folder, out of every commit, or in the root of a store with no git; past [`JOURNAL_LIMIT`] bytes the next write
 //! starts it anew.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::PathBuf,
+};
 
-use co_core::{FileStamp, IfThere as _};
+use co_core::{
+    FileStamp,
+    IfThere as _,
+};
 
-use super::files::OnDisk;
-use super::{ReadStore, Store, StoreError};
+use super::{
+    ReadStore,
+    Store,
+    StoreError,
+    files::OnDisk,
+};
 
 /// The journal's file.
 pub const JOURNAL: &str = "co-written";

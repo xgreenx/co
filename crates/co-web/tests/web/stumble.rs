@@ -1,23 +1,48 @@
 //! What a page tells of its own faults: taken in the page's own names, or refused whole.
 
-use std::env;
-use std::num::NonZeroU32;
-use std::process::Command;
+use std::{
+    env,
+    num::NonZeroU32,
+    process::Command,
+};
 
-use co_core::Way;
-use co_core::daemon::Reply;
+use co_core::{
+    Way,
+    daemon::Reply,
+};
 use co_fixtures::logs::Warnings;
-use co_page::follow::{FollowRoute, Followed};
-use co_page::stumble::{Engine, ErrorName, Pressed, Spot, Stumble, StumbleRoute, Stumbled};
+use co_page::{
+    follow::{
+        FollowRoute,
+        Followed,
+    },
+    stumble::{
+        Engine,
+        ErrorName,
+        Pressed,
+        Spot,
+        Stumble,
+        StumbleRoute,
+        Stumbled,
+    },
+};
 use co_web::WebPage;
 use tempfile::TempDir;
 
-use super::web_page::Laid;
-use super::{Company, OWNER, Page, SAFARI, cookie, marks};
+use super::{
+    Company,
+    OWNER,
+    Page,
+    SAFARI,
+    cookie,
+    marks,
+    web_page::Laid,
+};
 
 /// Set in the child that reads its own log.
 const CHILD: &str = "CO_TEST_STUMBLE_CHILD";
-const LOGGED: &str = "stumble::each_fault_is_a_line_of_the_log_without_a_word_of_the_browser_s";
+const LOGGED: &str =
+    "stumble::each_fault_is_a_line_of_the_log_without_a_word_of_the_browser_s";
 const JSON: &str = "Content-Type: application/json\r\n";
 const PICTURE: &str = r#"{"stumbles":[{"kind":"picture","times":1}]}"#;
 
@@ -34,7 +59,8 @@ impl Installed {
 
     fn page(&self, company: Company) -> Page {
         let commit = "1".repeat(40).parse().expect("a commit");
-        let page = WebPage::read(&self.0.path().join(WebPage::folder(&commit))).expect("a page");
+        let page =
+            WebPage::read(&self.0.path().join(WebPage::folder(&commit))).expect("a page");
         Page::laid(Way::Inside, Some(page), company)
     }
 }
@@ -100,10 +126,17 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
 
     let other = page.post("/stumble", &headers(), &named("another", "gone.js"));
     assert_eq!(other.status, "HTTP/1.1 204 No Content");
-    assert!(company.asked::<StumbleRoute>().is_empty(), "a page of other files");
+    assert!(
+        company.asked::<StumbleRoute>().is_empty(),
+        "a page of other files"
+    );
     let early = page.post("/stumble", &headers(), PICTURE);
     assert_eq!(early.status, "HTTP/1.1 204 No Content");
-    assert_eq!(company.asked::<StumbleRoute>().len(), 1, "a page without its sum yet");
+    assert_eq!(
+        company.asked::<StumbleRoute>().len(),
+        1,
+        "a page without its sum yet"
+    );
 }
 
 /// Breaks, each in turn: ignore an unknown field, take a file the page has not or that is no script, take the faults of a
@@ -112,9 +145,13 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
 fn what_does_not_fit_is_refused_whole() {
     let company = company();
     let installed = Installed::open();
-    let error =
-        |more: &str| format!(r#"{{"stumbles":[{{"kind":"picture","times":1}},{{"kind":"error","times":1{more}}}]}}"#);
-    let at = |file: &str| error(&format!(r#","at":{{"file":"{file}","line":1,"column":1}}"#));
+    let error = |more: &str| {
+        format!(
+            r#"{{"stumbles":[{{"kind":"picture","times":1}},{{"kind":"error","times":1{more}}}]}}"#
+        )
+    };
+    let at =
+        |file: &str| error(&format!(r#","at":{{"file":"{file}","line":1,"column":1}}"#));
     let many = format!(
         r#"{{"stumbles":[{}]}}"#,
         [r#"{"kind":"picture","times":1}"#; 21].join(",")
@@ -135,21 +172,36 @@ fn what_does_not_fit_is_refused_whole() {
         (&own, at("stranger.js"), bad),
         (&own, at("/main.js"), bad),
         (&own, at("deep/er/look.css"), bad),
-        (&own, r#"{"stumbles":[{"kind":"picture","times":0}]}"#.to_owned(), bad),
         (
             &own,
-            r#"{"stumbles":[{"kind":"slow","press":"merge","ms":1,"times":1}]}"#.to_owned(),
+            r#"{"stumbles":[{"kind":"picture","times":0}]}"#.to_owned(),
+            bad,
+        ),
+        (
+            &own,
+            r#"{"stumbles":[{"kind":"slow","press":"merge","ms":1,"times":1}]}"#
+                .to_owned(),
             bad,
         ),
         (&own, r#"{"stumbles":[]}"#.to_owned(), bad),
         (&own, many, bad),
-        (&format!("{own}Content-Encoding: gzip\r\n"), PICTURE.to_owned(), bad),
+        (
+            &format!("{own}Content-Encoding: gzip\r\n"),
+            PICTURE.to_owned(),
+            bad,
+        ),
         (&cookie(), PICTURE.to_owned(), "403 Forbidden"),
         (&JSON.to_owned(), PICTURE.to_owned(), "403 Forbidden"),
     ] {
         // A page of its own each, so that no list is the eleventh.
-        let answer = installed.page(company.clone()).post("/stumble", headers, &body);
-        assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{headers}{body}");
+        let answer = installed
+            .page(company.clone())
+            .post("/stumble", headers, &body);
+        assert_eq!(
+            answer.status,
+            format!("HTTP/1.1 {status}"),
+            "{headers}{body}"
+        );
         assert_eq!(answer.body, "", "{body}");
     }
     // Its body never comes: a server that waits for it gives no answer.
@@ -212,11 +264,21 @@ fn each_fault_is_a_line_of_the_log_without_a_word_of_the_browser_s() {
         "a daemon that does not answer"
     );
     let text = log.text();
-    let lines: Vec<&str> = text.lines().filter(|line| line.contains("the page stumbled")).collect();
-    let [error, picture] = lines[..] else { panic!("{text}") };
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("the page stumbled"))
+        .collect();
+    let [error, picture] = lines[..] else {
+        panic!("{text}")
+    };
     assert!(
-        error.contains("main.js:210:7") && error.contains("WebKit") && error.contains("1111111"),
+        error.contains("main.js:210:7")
+            && error.contains("WebKit")
+            && error.contains("1111111"),
         "{text}"
     );
-    assert!(picture.contains("drawing") && !text.contains("Mozilla"), "{text}");
+    assert!(
+        picture.contains("drawing") && !text.contains("Mozilla"),
+        "{text}"
+    );
 }

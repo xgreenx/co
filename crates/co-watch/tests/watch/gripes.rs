@@ -2,12 +2,27 @@
 
 use std::sync::Arc;
 
-use co_core::{Approvals, Build, Config};
-use co_ledger::gripes::{End, Minutes, Named, Naming, Which};
-use co_ledger::{Gripes, Signature};
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+};
+use co_ledger::{
+    Gripes,
+    Signature,
+    gripes::{
+        End,
+        Minutes,
+        Named,
+        Naming,
+        Which,
+    },
+};
 use co_messages::messages::record::Wake;
-use co_watch::duty::Passed;
-use co_watch::gripes::TopGripes;
+use co_watch::{
+    duty::Passed,
+    gripes::TopGripes,
+};
 
 use crate::duties::Desk;
 
@@ -30,7 +45,12 @@ impl Desk {
         self.store
             .write(|write| {
                 let gripes = Gripes::of(write).unwrap();
-                let named = gripes.name(Which::New, naming, &self.approvals(), |_| unreachable!());
+                let named = gripes.name(
+                    Which::New,
+                    naming,
+                    &self.approvals(),
+                    |_| unreachable!(),
+                );
                 let Named::Recorded { line, .. } = named.unwrap() else {
                     panic!("a new gripe is recorded")
                 };
@@ -85,13 +105,20 @@ fn the_manager_hears_the_five_dearest_open_gripes_once_a_day() {
                 by: "boss",
                 at: DAY.parse().unwrap(),
             };
-            let ended = Gripes::of(write)
-                .unwrap()
-                .end("G-0007".parse().unwrap(), no, by, &desk.approvals());
+            let ended = Gripes::of(write).unwrap().end(
+                "G-0007".parse().unwrap(),
+                no,
+                by,
+                &desk.approvals(),
+            );
             write.add_rows(&[ended.unwrap().1], "gripe ended")
         })
         .unwrap();
-    assert_eq!(desk.griped("2026-12-22T18:00:00Z"), None, "a second pass of one day");
+    assert_eq!(
+        desk.griped("2026-12-22T18:00:00Z"),
+        None,
+        "a second pass of one day"
+    );
     let told = desk.griped("2026-12-23T00:00:00Z").expect("the next day");
     let ids: Vec<&str> = told
         .lines()
@@ -100,6 +127,9 @@ fn the_manager_hears_the_five_dearest_open_gripes_once_a_day() {
         .collect();
     assert_eq!(ids, ["G-0006", "G-0005", "G-0004", "G-0003", "G-0002"]);
     assert!(told.contains("7 open"), "{told}");
-    assert!(told.ends_with("1 more of tasks that stay with their members"), "{told}");
+    assert!(
+        told.ends_with("1 more of tasks that stay with their members"),
+        "{told}"
+    );
     assert!(!told.contains("the safe"), "{told}");
 }

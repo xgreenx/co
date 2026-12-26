@@ -1,13 +1,25 @@
 //! The webhook's secret, which signs every delivery, and the signature a delivery carries.
 
 use co_sys::PlainFile as _;
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::{
+    Hmac,
+    KeyInit,
+    Mac,
+};
 use sha2::Sha256;
-use std::fmt;
-use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
+use std::{
+    fmt,
+    io::{
+        self,
+        Read,
+    },
+    os::unix::fs::PermissionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+};
 
 /// The secret's length: 64 hex characters.
 const SECRET_LEN: usize = 64;
@@ -60,14 +72,18 @@ impl Secret {
     /// characters. A pipe is opened without waiting for a writer, then refused as no file.
     pub fn read(path: &Path) -> Result<Secret, SecretError> {
         let unread = |source: io::Error| match source.raw_os_error() {
-            Some(libc::ELOOP) => SecretError::Link { path: path.to_owned() },
+            Some(libc::ELOOP) => SecretError::Link {
+                path: path.to_owned(),
+            },
             _ => SecretError::Unread {
                 path: path.to_owned(),
                 source,
             },
         };
         let Some(mut file) = path.open_plain().map_err(unread)? else {
-            return Err(SecretError::NotAFile { path: path.to_owned() });
+            return Err(SecretError::NotAFile {
+                path: path.to_owned(),
+            });
         };
         let mode = file.metadata().map_err(unread)?.permissions().mode() & 0o777;
         if mode & 0o077 != 0 {
@@ -78,13 +94,17 @@ impl Secret {
         }
         let mut key = [0; SECRET_LEN];
         let mut more = [0; 1];
-        let not_hex = || SecretError::NotHex { path: path.to_owned() };
+        let not_hex = || SecretError::NotHex {
+            path: path.to_owned(),
+        };
         match file.read_exact(&mut key) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Err(not_hex()),
             Err(e) => return Err(unread(e)),
         }
-        if file.read(&mut more).map_err(unread)? != 0 || !key.iter().all(u8::is_ascii_hexdigit) {
+        if file.read(&mut more).map_err(unread)? != 0
+            || !key.iter().all(u8::is_ascii_hexdigit)
+        {
             return Err(not_hex());
         }
         Ok(Secret(key))

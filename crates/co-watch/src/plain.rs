@@ -3,11 +3,20 @@
 //! then never makes the watcher read another file, such as a key, or hang.
 
 #[cfg(target_os = "macos")]
-use std::fs::{File, Metadata, OpenOptions};
-use std::io;
+use std::fs::{
+    File,
+    Metadata,
+    OpenOptions,
+};
 #[cfg(target_os = "macos")]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::os::unix::fs::{
+    MetadataExt,
+    OpenOptionsExt,
+};
+use std::{
+    io,
+    path::Path,
+};
 
 /// A regular file or a folder, opened by its path.
 #[derive(Debug)]
