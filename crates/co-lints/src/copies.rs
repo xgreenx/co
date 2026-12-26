@@ -62,8 +62,10 @@ impl Tongue {
         while let Some(word) = words.next() {
             let begins = word.line != last;
             last = word.line;
-            // `import("./page")` in a script is a call.
-            let called = words.peek().is_some_and(|next| next.text == "(");
+            // `import("./page")` and `import.meta` in a script bring no name in.
+            let called = words
+                .peek()
+                .is_some_and(|next| ["(", "."].contains(&next.text));
             skips |= begins && word.text == uses && !called;
             // A formatter puts a comma behind the last of a list that it breaks into lines.
             let closes = |next: &&Word<'_>| [")", "]", "}"].contains(&next.text);

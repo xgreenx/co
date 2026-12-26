@@ -159,6 +159,21 @@ fn what_only_looks_alike_is_no_copy() {
     }
 }
 
+/// Breaks: take `import.meta` for a line that names what a file uses; or a constant for what a generated file says of
+/// itself.
+#[test]
+fn what_only_looks_like_an_import_or_a_generated_file_is_compared() {
+    for head in ["import.meta.env {", "const MARK = `do not edit` {"] {
+        let text = block(head);
+        let changed = [("here.ts", None, Some(&*text))];
+        assert_eq!(
+            found(COPIED, &changed, &[("there.ts", &text)]),
+            ["here.ts:1: 10 lines stand at there.ts:1 too"],
+            "{head}"
+        );
+    }
+}
+
 /// Breaks: cut a comment or a text in quotes wrong, and the block after it differs from the one that stood.
 #[test]
 fn comments_and_quotes_do_not_hide_a_copy() {
