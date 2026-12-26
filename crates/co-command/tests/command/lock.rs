@@ -201,7 +201,8 @@ fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> 
     Ok(())
 }
 
-/// An open folder opens no narrower place in it. Break: write the open paths last, and the lead reads the inner word.
+/// An open folder opens no narrower place in it, nor lets one move or be linked out. Breaks, each in turn: write the open
+/// paths last, and the lead reads the inner word; close only its reading again, and `mv` takes it out.
 #[test]
 #[cfg(target_os = "macos")]
 fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
@@ -219,8 +220,16 @@ fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
         home.runs("lead", "cat keys/shut/word")?,
         (true, "made up".to_owned())
     );
-    let (_, said) = home.runs("lead", "cat keys/shut/inner/word")?;
-    assert!(!said.contains("made up"), "{said}");
+    for line in [
+        "cat keys/shut/inner/word",
+        "mv keys/shut/inner/word moved; cat moved",
+        "ln keys/shut/inner/word linked; cat linked",
+        "mv keys/shut/inner gone; cat gone/word",
+        "mv keys/shut gone; cat gone/inner/word",
+    ] {
+        let (_, said) = home.runs("lead", line)?;
+        assert!(!said.contains("made up"), "{line}: {said}");
+    }
     Ok(())
 }
 
