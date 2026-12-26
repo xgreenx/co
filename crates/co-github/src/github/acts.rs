@@ -18,7 +18,6 @@ use serde::{
 use crate::{
     RunApproval,
     github::{
-        GitHub as _,
         Result,
         actions::ActionsRun,
         api::Api,
@@ -31,6 +30,7 @@ use crate::{
             Approval,
             ApprovalState,
             CommitName,
+            MergeBase,
             Run,
         },
     },
@@ -238,7 +238,10 @@ impl Gh {
             Some(last) if last == *commit => return Ok(Placed::Last),
             Some(last) => last,
         };
-        Ok(match self.contains(repo, commit, last.as_str())? {
+        let shared: MergeBase = self
+            .api
+            .seen(&format!("repos/{repo}/compare/{commit}...{last}"))?;
+        Ok(match shared.merge_base_commit.sha == *commit {
             true => Placed::Behind(last),
             false => Placed::Elsewhere,
         })
