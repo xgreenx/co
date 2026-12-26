@@ -12,6 +12,7 @@ pub mod fresh;
 pub mod gaps;
 mod givesback;
 pub mod hearing;
+pub mod idlelints;
 pub mod installed;
 pub mod locked;
 pub mod managers;
@@ -729,7 +730,11 @@ impl Daemon {
             .looking(second_look);
         Ok(Daemon {
             known,
-            linter: Linter { copies, reader },
+            linter: Linter {
+                copies,
+                reader,
+                build: build.clone(),
+            },
             refused,
             asked,
             carry: Arc::new(carry),

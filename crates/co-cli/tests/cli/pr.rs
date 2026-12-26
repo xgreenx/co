@@ -67,6 +67,12 @@ use co_github::{
     GitHubReadRoute,
     Read,
 };
+use co_lints::{
+    Find,
+    Found,
+    LintName,
+    Linted,
+};
 use co_messages::{
     envelope::{
         Kind,
@@ -116,7 +122,6 @@ use co_watch::{
     lints::{
         LintAsk,
         LintRoute,
-        Linted,
     },
 };
 use serde::{
@@ -2111,15 +2116,25 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         home: home.path(),
         tasks: joining.case.folder.root(),
     };
+    let lint: LintName = "free-function".parse().expect("a lint's name");
     let mut answers = vec![
-        Some(Linted {
-            refused: true,
-            says: "- a/b.rs:2: fn next belongs on Row\n".to_owned(),
-        }),
-        Some(Linted {
-            refused: false,
-            says: "- a/c.rs does not read\n".to_owned(),
-        }),
+        Linted {
+            read: [lint.clone()].into(),
+            finds: vec![Found {
+                lint,
+                file: "a/b.rs".to_owned(),
+                find: Find {
+                    line: 2,
+                    key: "fn next".to_owned(),
+                    says: "fn next belongs on Row".to_owned(),
+                },
+            }],
+            unread: Vec::new(),
+        },
+        Linted {
+            unread: vec!["a/c.rs does not read".to_owned()],
+            ..Linted::default()
+        },
     ]
     .into_iter();
     stand_in.serve(move |asked: Request<LintAsk>| {
@@ -2137,7 +2152,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft: it adds free functions that belong on a type.\n- a/b.rs:2: fn next belongs on Row";
+    let held = "stays a draft until each of these is mended:\n- a/b.rs:2: fn next belongs on Row";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
@@ -2147,7 +2162,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     );
     let said = ready();
     assert!(
-        said.contains("were not looked at") && said.contains("no App token"),
+        said.contains("did not look at it") && said.contains("no App token"),
         "{said}"
     );
 }
