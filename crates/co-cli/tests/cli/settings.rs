@@ -4,17 +4,20 @@ use std::env;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use co_cli::cmd::settings::head::HeadCheck;
+use co_cli::provenance::Provenance;
 use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
-use co_core::{Acts, Build, Home};
+use co_core::{Acts, Build, Env, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
+use co_review::merge::{Files, HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
@@ -37,6 +40,7 @@ public = ["ada/co"]
 [owner]
 name = "Lin"
 login = "lin"
+email = "lin@users.noreply.github.com"
 
 [app]
 login = "lin-app"
@@ -129,8 +133,8 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
     Ok(())
 }
 
-/// A checkout of the sample company, with a search that holds back each text with `zebra` in it.
-struct Checkout(TempDir);
+/// A checkout of the sample company, and the home that `co settings check` runs in.
+struct Checkout(TempDir, TempDir);
 
 impl Checkout {
     fn open() -> Result<Checkout, Box<dyn Error>> {
@@ -142,10 +146,15 @@ impl Checkout {
             .arg(dir.path())
             .status()?;
         assert!(copied.success());
-        dir.path()
-            .join("build/names.sh")
-            .script("#!/bin/sh\n! grep -q zebra\n")?;
-        Ok(Checkout(dir))
+        Ok(Checkout(dir, tempfile::tempdir()?))
+    }
+
+    /// The skill `name` in its home, whose text is `text`.
+    fn skill(self, name: &str, text: &str) -> Result<Checkout, Box<dyn Error>> {
+        let folder = self.1.path().join(".claude/skills").join(name);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("SKILL.md"), text)?;
+        Ok(self)
     }
 
     /// `file` with `from` written over by `to`.
@@ -157,6 +166,14 @@ impl Checkout {
         Ok(self)
     }
 
+    /// A `build/co/Cargo.toml` that pins a version of co.
+    fn pin(&self) -> Result<(), Box<dyn Error>> {
+        let folder = self.0.path().join("build/co");
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("Cargo.toml"), "")?;
+        Ok(())
+    }
+
     /// What `co settings check` prints of it.
     fn said(&self) -> Result<String, Box<dyn Error>> {
         let installed = Installed::with(&settings("office"))?;
@@ -166,6 +183,7 @@ impl Checkout {
         let ran = Command::new(installed.program()?)
             .args(["settings", "check"])
             .arg(self.0.path())
+            .env("HOME", self.1.path())
             .env("PATH", env::join_paths(folders)?)
             .output()?;
         let said = String::from_utf8(ran.stdout)?;
@@ -178,6 +196,25 @@ impl Checkout {
             String::from_utf8_lossy(&ran.stderr)
         );
         Ok(said)
+    }
+
+    /// `co settings lay` of it with `args`: what it printed.
+    fn lay(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let installed = Installed::with(&settings("office"))?;
+        let ran = Command::new(installed.program()?)
+            .args(["settings", "lay"])
+            .args(args)
+            .arg(self.0.path())
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        Ok(String::from_utf8(ran.stdout)?)
+    }
+
+    /// Makes it a git repository.
+    fn git(&self) -> Result<&Checkout, Box<dyn Error>> {
+        let made = Command::new("git").args(["init", "-q"]).arg(self.0.path()).status()?;
+        assert!(made.success());
+        Ok(self)
     }
 
     /// The faults among it.
@@ -229,10 +266,43 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
         ),
         ("gives = \"taken\"", "gives = { over = \"off\" }", "dev-1 takes it"),
         ("held = false", "held = true", "\"The page loads faster.\" goes out"),
+        (
+            "The page loads faster.",
+            "your-company loads faster.",
+            "\"your-company loads faster.\" is held back",
+        ),
     ] {
         let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
         assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
     }
+    Ok(())
+}
+
+/// Breaks: take only the lines that `co hook settings` prints; or take a startup's program from the folder the session
+/// starts in, where a branch can bring one.
+#[test]
+fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
+    let (startup, main) = (
+        r#"\"$CLAUDE_PROJECT_DIR\"/bin/co "#,
+        r#"\"$HOME/your-company/bin/co\" "#,
+    );
+    let program = r#"\"$HOME/your-company/bin/co-current\" "#;
+    let direct = |startup_runs: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let checkout = Checkout::open()?;
+        let path = checkout.0.path().join(".claude/settings.json");
+        let text = fs::read_to_string(&path)?;
+        assert_eq!((text.matches(startup).count(), text.matches(main).count()), (1, 8));
+        let of_main = format!(r#"CO_CHECKOUT=\"$HOME/your-company\" {program}"#);
+        fs::write(&path, text.replace(main, &of_main).replace(startup, startup_runs))?;
+        let mut faults = checkout.faults()?;
+        faults.retain(|fault| fault.contains("hook"));
+        Ok(faults)
+    };
+    let of_project = format!(r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" {program}"#);
+    assert_eq!(direct(&of_project)?, Vec::<String>::new());
+    let planted = r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" \"$CLAUDE_PROJECT_DIR/bin/co-current\" "#;
+    let [fault] = direct(planted)?.try_into().map_err(|faults| format!("{faults:?}"))?;
+    assert!(fault.contains("prints it: SessionStart for startup: "), "{fault}");
     Ok(())
 }
 
@@ -267,11 +337,23 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
         ),
         (
             "build/git-hooks/public.config",
-            "[cC][oO]",
-            "co",
-            "it is not what `co hook clones` prints",
+            "# Written",
+            "# Changed",
+            "build/git-hooks/public.config: it is not the text co lays; `co settings lay` lays it",
         ),
         ("build/limits.toml", "", "limit = 1\n", "build/limits.toml: "),
+        (
+            "build/expected.toml",
+            "texts = [\"agents\"",
+            "texts = [\"docs/flow.md\", \"agents\"",
+            "build/expected.toml: texts: docs/flow.md is not in the checkout",
+        ),
+        (
+            "build/expected.toml",
+            "files = [\"docs/org.md\"]\ngives = \"company\"",
+            "files = [\"docs/org.md\"]\napprove = { role = \"develoer\", check = \"tests\" }\ngives = \"person\"",
+            "`approve` names develoer, no role of build/roles.toml",
+        ),
         (
             roles,
             "[role.reviewer]\ntitle = \"Reviewer\"\ncard = \"reviewer\"",
@@ -297,6 +379,168 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             "{file}: {told}: {faults:#?}"
         );
     }
+    Ok(())
+}
+
+/// A file co lays that is missing or another is laid again, each by its new text, and one that stands stays. Break:
+/// lay only where none stands, or lay over each.
+#[test]
+fn co_lays_each_of_its_files_that_is_missing_or_another() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    fs::remove_file(root.join("bin/co"))?;
+    fs::write(root.join("build/slack/sandbox"), "(version 1)\n")?;
+    assert_eq!(checkout.faults()?.len(), 2);
+
+    assert_eq!(checkout.lay(&[])?, "bin/co\nbuild/slack/sandbox\n");
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    assert_eq!(checkout.lay(&[])?, "");
+    Ok(())
+}
+
+/// A company set up before co laid its launcher has its only program at `bin/co`. Break: lay over whatever stands
+/// there.
+#[test]
+fn co_never_lays_over_a_program_at_the_launchers_path() -> Outcome {
+    let checkout = Checkout::open()?;
+    let launcher = checkout.0.path().join("bin/co");
+    launcher.copy_of(Path::new("/usr/bin/true"))?;
+    let program = fs::read(&launcher)?;
+
+    assert_eq!(checkout.lay(&[])?, "");
+    assert_eq!(fs::read(&launcher)?, program);
+    assert!(!checkout.0.path().join("bin/co-current").exists());
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 1, "{faults:#?}");
+    assert!(
+        faults[0].starts_with("- bin/co: it is a program, which co never lays over"),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// Break: compare the text alone.
+#[test]
+fn a_launcher_that_can_t_be_run_is_a_fault() -> Outcome {
+    let checkout = Checkout::open()?;
+    let launcher = checkout.0.path().join("bin/co");
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644))?;
+    assert_eq!(
+        checkout.faults()?,
+        ["- bin/co: it can't be run; `co settings lay` lays it"]
+    );
+    Ok(())
+}
+
+/// Each `co` command and option that a text `build/expected.toml` names holds in code is one of this program's, else it
+/// is a fault at its file and line; a folder named `co`, a placeholder and the words `co claude` hands on are no command.
+/// Breaks: leave `Texts::unknown` out of `Found::commands`; or walk on past a command that passes its words on.
+#[test]
+fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
+    let brief = "Read `co msg sned <id>`, then `co take <task> <row> --fast`, `co run add --taks T-1 -- cargo test`.\n\
+                 Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `git -C co status`, `co msg <what> again`, `co version`, `co claude -p --model haiku`, `co claude --model haiku -p`.\n";
+    let checkout = Checkout::open()?
+        .turned("build/templates/brief/developer.md", "", brief)?
+        .turned("build/templates/card/stop.md", "", "Then `$co order --al`.\n")?;
+    let file = "build/templates/brief/developer.md";
+    assert_eq!(
+        checkout.faults()?,
+        [
+            format!("- {file}:1: `msg sned <id>`: co msg has no command sned"),
+            format!("- {file}:1: `take <task> <row> --fast`: co take has no option --fast"),
+            format!("- {file}:1: `run add --taks T-1 -- cargo test`: co run add has no option --taks"),
+            "- build/templates/card/stop.md:1: `order --al`: co order has no option --al".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
+/// The hooks git runs in the checkout's repository are co's: one missing and somebody's own are faults, and `co
+/// settings lay --hooks` lays the missing ones beside somebody's. Break: leave the hooks out of `Found::laid`, or lay
+/// over somebody's hook.
+#[test]
+fn the_hooks_git_runs_are_cos_and_somebody_s_own_stays() -> Outcome {
+    let checkout = Checkout::open()?;
+    checkout.git()?;
+    checkout.pin()?;
+    let hooks = checkout.0.path().join(".git/hooks");
+    let own = "#!/bin/sh\nmake check\n";
+    hooks.join("pre-push").script(own)?;
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 3, "{faults:#?}");
+    assert!(
+        faults[2].ends_with("pre-push: it is somebody's own, which co leaves; `co settings lay --hooks` lays co's"),
+        "{faults:#?}"
+    );
+
+    let laid = checkout.lay(&["--hooks"])?;
+    assert_eq!(laid.lines().count(), 2, "{laid}");
+    assert_eq!(fs::read_to_string(hooks.join("pre-push"))?, own);
+    assert_eq!(checkout.faults()?.len(), 1);
+    Ok(())
+}
+
+/// A company without `build/co/Cargo.toml` has no pin for the hooks after a merge or a rebase to update to: only the
+/// pre-push hook is asked for and laid. Break: ask for every hook whatever the checkout holds.
+#[test]
+fn a_company_without_a_pin_needs_the_pre_push_hook_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    checkout.git()?;
+    let faults = checkout.faults()?;
+    assert_eq!(faults.len(), 1, "{faults:#?}");
+    assert!(faults[0].contains("pre-push: it is missing"), "{faults:#?}");
+
+    let laid = checkout.lay(&["--hooks"])?;
+    assert!(laid.ends_with("pre-push\n") && laid.lines().count() == 1, "{laid}");
+    assert!(checkout.faults()?.is_empty());
+    Ok(())
+}
+
+/// A company whose settings name no `[owner] email`, as before co laid the clones' settings, still runs, and so does the
+/// check: the one laid file that holds the address is told as not laid and is no fault, and `co settings lay` leaves it.
+/// Break: refuse settings without the key; or check that file whatever the settings hold.
+#[test]
+fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Outcome {
+    let email = "email = \"your-login@users.noreply.github.com\"\n";
+    let checkout = Checkout::open()?.turned("build/company.toml", email, "")?;
+    let config = checkout.0.path().join("build/git-hooks/program/config");
+    let before = fs::read(&config)?;
+    let installed = Installed::with(&settings("office").replace("email = \"lin@users.noreply.github.com\"\n", ""))?;
+    let run = |args: &[&str]| -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new(installed.program()?)
+            .args(["settings"])
+            .args(args)
+            .arg(checkout.0.path())
+            .env("HOME", checkout.1.path())
+            .output()?)
+    };
+
+    let checked = run(&["check"])?;
+    let said = String::from_utf8(checked.stdout)?;
+    assert!(!said.lines().any(|line| line.starts_with("- ")), "{said}");
+    assert!(
+        said.contains("build/git-hooks/program/config: co lays it once `email` under `[owner]`"),
+        "{said}"
+    );
+    let laid = run(&["lay"])?;
+    assert!(laid.status.success(), "{}", String::from_utf8_lossy(&laid.stderr));
+    assert!(String::from_utf8(laid.stdout)?.is_empty());
+    assert_eq!(fs::read(&config)?, before);
+    Ok(())
+}
+
+/// A skill lies in the home, no part of the checkout: a command it names that this program lacks is told apart, and the
+/// checkout has no fault. Break: add the skills' lines to `Found::wrong`.
+#[test]
+fn a_skill_s_stale_command_is_told_apart_and_no_fault() -> Outcome {
+    let skill = "# Rust\n\n```sh\n~/your-company/bin/co roles sync --pinned abc\n```\n";
+    let checkout = Checkout::open()?.skill("rust", skill)?;
+    let home = checkout.1.path().display().to_string();
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    let told = format!(
+        "In a skill: {home}/.claude/skills/rust/SKILL.md:4: `roles sync --pinned abc`: co roles sync has no option --pinned"
+    );
+    assert!(checkout.said()?.contains(&told), "{}", checkout.said()?);
     Ok(())
 }
 
@@ -415,10 +659,15 @@ fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
         whole.clone(),
         format!("../{name}/notes.md"),
         "linked.md".to_owned(),
+        "l1".to_owned(),
         format!("{whole}.gone"),
     ] {
         let checkout = Checkout::open()?;
         symlink(&file, checkout.0.path().join("linked.md"))?;
+        symlink(&file, checkout.0.path().join("l41"))?;
+        for hop in 1..41 {
+            symlink(format!("l{}", hop + 1), checkout.0.path().join(format!("l{hop}")))?;
+        }
         fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
         let read_by = format!("[read-by]\n\"ideas.toml\" = {path:?}\n\n[[text]]");
         let faults = checkout
@@ -530,7 +779,7 @@ fn every_wrong_line_is_told_at_once() -> Outcome {
 /// every role's rules for a line that names one.
 #[test]
 fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
-    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ command = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
+    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ call = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
     let told = |fires: &str| -> Result<Vec<String>, Box<dyn Error>> {
         Checkout::open()?
             .turned("build/triggers.toml", "rule = []\n", rules)?
@@ -744,8 +993,8 @@ fn a_copy_of_a_build_s_program_serves_the_sample_by_the_note_of_its_place() -> O
 }
 
 /// `co update` writes the settings its own program lacks, as origin's main holds them, and starts again with them: here
-/// it then stops, as the checkout is off main. Asked for a name alone, it prints that. Breaks: refuse the update like any
-/// other command; or start it again with `update` alone.
+/// it then stops, as the checkout is off main. Asked to try a program alone, it looks for that one. Breaks: refuse the
+/// update like any other command; or start it again with `update` alone.
 #[test]
 fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
     let installed = Installed::open()?;
@@ -768,17 +1017,13 @@ fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
 
     fs::remove_file(installed.file()?)?;
-    fs::create_dir(root.join("build/co"))?;
-    let pin = format!("[dependencies]\nco-cli = {{ git = \"https://github.com/ada/co\", rev = \"{BUILD}\" }}\n");
-    fs::write(root.join("build/co/Cargo.toml"), pin)?;
     let ran = Command::new(installed.program()?)
-        .args(["update", "name", "."])
+        .args(["update", "try", "no-program"])
         .env("HOME", &root)
         .current_dir(&root)
         .output()?;
     let said = String::from_utf8(ran.stderr)?;
-    let named = String::from_utf8(ran.stdout)?;
-    assert!(ran.status.success() && named.starts_with("co-"), "{named}{said}");
+    assert!(said.contains("no-program") && !said.contains("is on aside"), "{said}");
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
     Ok(())
 }
@@ -948,5 +1193,259 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
         assert!(ran.err.contains("approvals.toml"), "{stopped:?}: {}", ran.err);
     }
     assert!(!company.tasks().join("T-0001").exists());
+    Ok(())
+}
+
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or leave out a place that is not there.
+#[test]
+fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/gone\"]\n";
+    fs::write(checkout.0.path().join("build/shell.toml"), table)?;
+    let home = tempfile::tempdir()?;
+    fs::create_dir(home.path().join("shut"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let co = |args: &[&str], root: Option<&Path>| -> Result<(String, String), Box<dyn Error>> {
+        let ran = Command::new(installed.program()?)
+            .args(args)
+            .args(root)
+            .env("HOME", home.path())
+            .output()?;
+        Ok((String::from_utf8(ran.stdout)?, String::from_utf8(ran.stderr)?))
+    };
+    let root = Some(checkout.0.path());
+    let parts = home.path().canonicalize()?.join(".local/state/co/lock");
+    let differs = "it is not as co lays it";
+    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 3);
+
+    let (script, open) = co(&["settings", "lay", "--lock"], root)?;
+
+    assert_eq!(script, format!("{}\n", parts.join("run").display()), "{open}");
+    assert_eq!(
+        open,
+        "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
+    );
+    let said = co(&["settings", "check"], root)?.0;
+    assert!(
+        !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
+        "{said}"
+    );
+    symlink("/", home.path().join("shut/out"))?;
+    let laid = Command::new(installed.program()?)
+        .args(["settings", "lay", "--lock"])
+        .args(root)
+        .env("HOME", home.path())
+        .output()?;
+    assert_eq!(laid.status.code(), Some(1), "a link leads out");
+    assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
+    let profile = fs::read_to_string(parts.join("profile.sb"))?;
+    assert!(
+        profile.contains("/shut\")") && profile.contains("/gone\")"),
+        "{profile}"
+    );
+    for (turn, off) in [("off", true), ("on", false)] {
+        co(&["lock", turn], None)?;
+        assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
+        assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
+    }
+    Ok(())
+}
+
+/// A repository of the sample company, and the main checkout that clones it, as a merge into it finds them.
+struct Origin {
+    folder: TempDir,
+    sample: Checkout,
+}
+
+impl Origin {
+    /// The sample's files, committed.
+    fn open() -> Result<Origin, Box<dyn Error>> {
+        let sample = Checkout::open()?;
+        let origin = sample.0.path();
+        Origin::git(origin, &["init", "--quiet", "--initial-branch=main"])?;
+        Origin::git(origin, &["add", "--all"])?;
+        Origin::git(origin, &["commit", "--quiet", "--message", "the sample"])?;
+        let folder = tempfile::tempdir()?;
+        let cloned = Command::new("git")
+            .args(["clone", "--quiet"])
+            .arg(origin)
+            .arg(folder.path().join("main"))
+            .status()?;
+        assert!(cloned.success());
+        Ok(Origin { folder, sample })
+    }
+
+    /// Runs git with `words` in `folder`.
+    fn git(folder: &Path, words: &[&str]) -> Result<String, Box<dyn Error>> {
+        let ran = Command::new("git")
+            .args(["-c", "user.name=Lin", "-c", "user.email=lin@example.com", "-C"])
+            .arg(folder)
+            .args(words)
+            .output()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        Ok(String::from_utf8(ran.stdout)?.trim().to_owned())
+    }
+
+    /// A commit on top of `from` whose `file` begins with `text`, `main` moving to it where `from` is main: its sha.
+    fn commit(&self, from: &str, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+        let origin = self.sample.0.path();
+        if from != "main" {
+            Origin::git(origin, &["checkout", "--quiet", "--detach", from])?;
+        }
+        let path = origin.join(file);
+        let was = fs::read_to_string(&path).unwrap_or_default();
+        fs::write(&path, format!("{text}{was}"))?;
+        Origin::git(origin, &["add", "--", file])?;
+        Origin::git(origin, &["commit", "--quiet", "--message", file])?;
+        let sha = Origin::git(origin, &["rev-parse", "HEAD"])?;
+        Origin::git(origin, &["checkout", "--quiet", "main"])?;
+        Ok(sha)
+    }
+
+    /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
+    /// tells where the merge passes, else its faults or why it refused.
+    fn lets(&self, pr: &str, sha: &str) -> Result<Result<Files, String>, Box<dyn Error>> {
+        let checkout = self.folder.path().join("main");
+        let check = HeadCheck {
+            repository: "your-login/your-company",
+            checkout: &checkout,
+            home: &Home::at(self.sample.1.path()),
+            env: &Env::current(),
+        };
+        let request = MergeRequest {
+            pr: pr.parse()?,
+            sha: sha.parse()?,
+            joint: false,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        Ok(match check.lets(&request) {
+            Ok(Files::Faulty(faults)) => Err(faults),
+            Ok(lets) => Ok(lets),
+            Err(why) => Err(why.to_string()),
+        })
+    }
+}
+
+/// The company's pull request that a test asks to merge.
+const COMPANY: &str = "https://github.com/your-login/your-company/pull/5";
+/// A brief line naming a command co doesn't have, and the fault the check tells of it.
+const STALE: (&str, &str) = (
+    "Read `co msg sned <id>`.\n",
+    "build/templates/brief/developer.md:1: `msg sned <id>`: co msg has no command sned",
+);
+
+/// A merge into the company's repository checks the tree it makes with a freshly fetched main: a head from before a
+/// mend of main merges, one that conflicts with main does not, and one into another repository is not checked. Breaks:
+/// let `HeadCheck::lets` pass every request; or check the head's own tree in place of the merge's.
+#[test]
+fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    assert_eq!(
+        origin.lets(COMPANY, &Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?,)?,
+        Ok(Files::Pass(None))
+    );
+
+    let stale = origin.commit("main~0", brief, STALE.0)?;
+    let refused = origin
+        .lets(COMPANY, &stale)?
+        .expect_err("a stale command stops the merge");
+    assert!(refused.contains(STALE.1), "{refused}");
+    assert_eq!(
+        origin.lets("https://github.com/lin/other/pull/2", &stale)?,
+        Ok(Files::Elsewhere)
+    );
+
+    let faulty = origin.commit("main", brief, STALE.0)?;
+    let behind = origin.commit(&faulty, "docs/org.md", "A line.\n")?;
+    let mended = fs::read_to_string(origin.sample.0.path().join(brief))?.replacen(STALE.0, "", 1);
+    fs::write(origin.sample.0.path().join(brief), mended)?;
+    Origin::git(
+        origin.sample.0.path(),
+        &["commit", "--quiet", "--all", "--message", "mended"],
+    )?;
+    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(Files::Pass(None)));
+
+    let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
+    let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
+    let refused = origin.lets(COMPANY, &ours)?.expect_err("a conflict stops the merge");
+    assert!(
+        refused.contains("conflicts with main") && refused.contains("docs/org.md"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// A fault that main has stops no merge and is told, wherever its file is laid; one the merge adds stops it. Breaks:
+/// refuse every fault of the merge; or compare faults with the folder they name.
+#[test]
+fn a_fault_of_main_stops_no_merge() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    origin.commit("main", brief, STALE.0)?;
+    origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
+    let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
+    let told = origin.lets(COMPANY, &clean)?.map_err(|why| format!("refused: {why}"))?;
+    assert!(matches!(told, Files::Pass(Some(told)) if told.contains(STALE.1)));
+
+    let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
+    let refused = origin.lets(COMPANY, &added)?.expect_err("a new fault stops the merge");
+    assert!(refused.contains("co order has no option --al"), "{refused}");
+    let had = refused
+        .split_once("Main has these already, which stop no merge:")
+        .map(|(_, had)| had);
+    assert!(had.is_some_and(|had| had.contains(STALE.1)), "{refused}");
+    Ok(())
+}
+
+/// A key that this program does not know stops the merge that brings it, by the key and the program's version: once merged
+/// it would stop every command. Breaks: compare the merge's faults with nothing; or name no version, and nobody knows
+/// what the request waits for; or name main's commit, and its author hears of the same fault each time main moves.
+#[test]
+fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() -> Outcome {
+    let origin = Origin::open()?;
+    let later = origin.commit("main~0", "build/company.toml", "\nof_a_later_version = true\n")?;
+    let refused = origin
+        .lets(COMPANY, &later)?
+        .expect_err("a key nobody reads stops the merge");
+    assert!(refused.contains("of_a_later_version"), "{refused}");
+    let runs = format!("of {}, which runs here", Provenance::here());
+    assert!(refused.contains(&runs), "{refused}");
+    Origin::git(
+        origin.sample.0.path(),
+        &["commit", "--quiet", "--allow-empty", "--message", "main moves"],
+    )?;
+    let again = origin.lets(COMPANY, &later)?.expect_err("it still does");
+    assert_eq!(again, refused, "the same fault is told once");
+    Ok(())
+}
+
+/// Every file of the merge is laid, whatever its `.gitattributes` asks of an archive, and a link as a file that leads
+/// nowhere. Breaks: lay the tree by `git archive`; or lay links as links.
+#[test]
+fn a_head_hides_no_file_from_the_check() -> Outcome {
+    let origin = Origin::open()?;
+    let stale = origin.commit("main~0", "docs/stale.md", STALE.0)?;
+    let hidden = origin.commit(&stale, ".gitattributes", "docs/stale.md export-ignore\n")?;
+    let refused = origin
+        .lets(COMPANY, &hidden)?
+        .expect_err("a file kept from an archive is checked");
+    assert!(refused.contains("docs/stale.md:1: `msg sned <id>`"), "{refused}");
+
+    let sample = origin.sample.0.path();
+    Origin::git(sample, &["checkout", "--quiet", "--detach", "main"])?;
+    fs::remove_file(sample.join("build/roles.toml"))?;
+    symlink(
+        origin.folder.path().join("main/build/roles.toml"),
+        sample.join("build/roles.toml"),
+    )?;
+    Origin::git(sample, &["commit", "--quiet", "--all", "--message", "a link"])?;
+    let linked = Origin::git(sample, &["rev-parse", "HEAD"])?;
+    Origin::git(sample, &["checkout", "--quiet", "main"])?;
+    let refused = origin.lets(COMPANY, &linked)?.expect_err("a link leads to no file");
+    assert!(refused.contains("roles.toml"), "{refused}");
     Ok(())
 }

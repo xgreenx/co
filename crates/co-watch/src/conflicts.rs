@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Refuses, Repo, Sha, Whole as _, WrittenOut};
+use co_core::{MANAGER, PrState, PullRequestRef, Refuses, Repo, Sha, Whole as _, WrittenOut};
 use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
@@ -26,7 +26,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
@@ -80,9 +80,10 @@ pub struct ConflictNews {
 }
 
 /// What [`ConflictNews`] heard and the duty has not looked at yet.
+#[derive(Clone)]
 pub struct ConflictsHeard {
     shared: Arc<Mutex<Shared>>,
-    bell: Mutex<Option<Receiver<()>>>,
+    bell: Arc<Mutex<Option<Receiver<()>>>>,
 }
 
 impl ConflictNews {
@@ -97,7 +98,7 @@ impl ConflictNews {
         };
         let heard = ConflictsHeard {
             shared,
-            bell: Mutex::new(Some(rung)),
+            bell: Arc::new(Mutex::new(Some(rung))),
         };
         (news, heard)
     }
@@ -106,7 +107,7 @@ impl ConflictNews {
 impl Hears for ConflictNews {
     fn hear(&self, event: &GitHubEvent) {
         let mut shared = self.shared.lock().whole();
-        match (event.kind, event.number, &event.branch) {
+        match (event.kind, event.request(), &event.branch) {
             (Kind::Push, _, Some(branch)) => {
                 let base = (event.repo.clone(), branch.clone());
                 if !shared.watched.contains(&base) {
@@ -114,11 +115,8 @@ impl Hears for ConflictNews {
                 }
                 shared.due.bases.insert(base);
             }
-            (Kind::PullRequest, Some(number), _) => {
-                shared.due.requests.insert(PullRequestRef {
-                    repo: event.repo.clone(),
-                    number,
-                });
+            (Kind::PullRequest, Some(request), _) => {
+                shared.due.requests.insert(request);
             }
             _ => return,
         }
@@ -247,17 +245,6 @@ impl fmt::Display for Told<'_> {
         }
         Ok(())
     }
-}
-
-/// Why a pass looked at nothing.
-#[derive(Debug, Error)]
-pub enum ConflictsError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
 }
 
 /// Why a merge was not tried.
@@ -395,12 +382,19 @@ impl<G: GitHub> Conflicts<G> {
         let mirror = self.mirrors.of(repo);
         let held = told.0.iter().filter(|(pr, _)| pr.repo == *repo);
         let (requests, bases) = held.map(|(pr, held)| (pr.number, held.base.clone())).unzip();
-        mirror.fetch(&bases, &requests)?;
+        let gone = mirror.fetch(&bases, &requests)?;
+        // GitHub gives a request whose base is deleted another one, so it is asked anew where each of them stands.
+        let held = told.0.iter().filter(|(pr, _)| pr.repo == *repo);
+        let moved = held.filter(|(_, held)| gone.contains(&held.base));
+        due.extend(moved.map(|(pr, _)| pr.clone()));
         let mut tell = Vec::new();
         due.retain(|pr| {
             let Some(request) = told.0.get_mut(pr) else {
                 return false;
             };
+            if gone.contains(&request.base) {
+                return true;
+            }
             match request.look(&mirror, pr.number, now) {
                 Ok(true) => tell.push(pr.clone()),
                 Ok(false) => {}
@@ -421,7 +415,7 @@ impl<G: GitHub> Conflicts<G> {
         whole: bool,
         told: &mut ConflictsTold,
         now: Timestamp,
-    ) -> Result<Vec<Tell>, ConflictsError> {
+    ) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
@@ -457,9 +451,6 @@ impl<G: GitHub> Conflicts<G> {
                 Ok(conflicts) => found.extend(conflicts),
                 Err(error) => {
                     tracing::warn!(%error, %repo, "co daemon: the requests of a repository were not tried");
-                    // One whose base is deleted fails the fetch of all, so GitHub is asked anew where each stands.
-                    let held = told.0.keys().filter(|pr| pr.repo == repo);
-                    requests.extend(held.cloned());
                 }
             }
             due.requests.extend(requests);
@@ -607,18 +598,26 @@ impl Again {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     const NAME: &'static str = "conflicts";
+    const EVERY: Duration = WHOLE.unsigned_abs();
+    const PAUSE: Duration = AGAIN;
 
     type Told = ConflictsTold;
-    type Error = ConflictsError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        let again = self.again.as_ref().map(|again| again.wait);
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let whole = self.left.as_ref().map(|(_, whole)| *whole + WHOLE);
-        // Overdue only where no pass could run, which is no reason to turn without a pause.
-        let whole =
-            whole.map(|whole| Duration::try_from(whole.duration_since(now)).map_or(AGAIN, |left| left.max(AGAIN)));
-        let blocked = self.left.as_ref().filter(|(left, _)| left.untold()).map(|_| BLOCKED);
-        again.into_iter().chain(whole).chain(blocked).min().unwrap_or(AGAIN)
+        let again = self.again.as_ref().map(|again| now + again.wait);
+        let blocked = self
+            .left
+            .as_ref()
+            .filter(|(left, _)| left.untold())
+            .map(|_| now + BLOCKED);
+        whole
+            .into_iter()
+            .chain(again)
+            .chain(blocked)
+            .min()
+            .or(Some(now + AGAIN))
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -626,7 +625,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
-    fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, ConflictsError> {
+    fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let mut due = mem::take(&mut self.heard.shared.lock().whole().due);
         let last = self
             .left

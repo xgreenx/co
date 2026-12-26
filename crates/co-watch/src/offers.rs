@@ -8,19 +8,18 @@ use std::time::{Duration, Instant};
 use std::{io, mem};
 
 use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha, Whole as _};
-use co_github::{GitHub, GitHubError};
+use co_github::GitHub;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::presses::PressedAct;
 use co_messages::messages::record::{MergeLine, PrHold};
 use co_messages::messages::room::{Part, Room};
-use co_messages::msg::merge::Whose;
+use co_messages::msg::merge::{Returned, Whose};
 use co_messages::send::Sending;
 use jiff::{SignedDuration, Timestamp};
-use thiserror::Error;
 
 use crate::conflicts::WHOLE;
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
@@ -91,12 +90,7 @@ impl Hears for OfferNews {
             return;
         }
         let mut named = self.named();
-        if let Some(number) = event.number {
-            named.requests.insert(PullRequestRef {
-                repo: event.repo.clone(),
-                number,
-            });
-        }
+        named.requests.extend(event.request());
         if let Some(head) = &event.head {
             named.commits.insert((event.repo.clone(), head.clone()));
         }
@@ -231,17 +225,6 @@ pub struct Offers<G, J> {
     read: BTreeMap<PullRequestRef, Read>,
 }
 
-/// Why a pass offered nothing.
-#[derive(Debug, Error)]
-pub enum OffersError {
-    /// The tasks did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the heads.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-}
-
 impl<G, J> Offers<G, J> {
     /// One that has read nothing yet.
     pub fn of(staff: Arc<KeptStaff>, sending: Sending, github: Arc<G>, judge: J, news: OfferNews) -> Offers<G, J> {
@@ -290,7 +273,11 @@ impl<G, J: Judges> Offers<G, J> {
             Whose::Company => Ok(None),
             Whose::NotYet => Ok(Some(WHOLE)),
             Whose::Untold => Ok(Some(AGAIN)),
-            Whose::Unsaid => self.sending.return_merge(line).map(|()| Some(WHOLE)),
+            Whose::Unsaid => self.sending.return_merge(line, Returned::Unsaid).map(|()| Some(WHOLE)),
+            Whose::Faulty(why) => self
+                .sending
+                .return_merge(line, Returned::Faulty(&why))
+                .map(|()| Some(WHOLE)),
             Whose::Owner(offer) => self.sending.offer_merge(line, *offer).map(|_| Some(WHOLE)),
         }
     }
@@ -298,22 +285,20 @@ impl<G, J: Judges> Offers<G, J> {
 
 impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
     const NAME: &'static str = "offers";
+    const EVERY: Duration = IDLE;
+    const PAUSE: Duration = PAUSE;
     type Told = ();
-    type Error = OffersError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        let left = |read: &Read| read.again.map(|again| again - now.duration_since(read.at));
-        let next = self.read.values().filter_map(left).min();
-        next.map_or(IDLE, |left| {
-            Duration::try_from(left).map_or(PAUSE, |left| left.max(PAUSE))
-        })
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.read.values().filter_map(|read| Some(read.at + read.again?)).min()
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(Moved::of(self.news.clone()))))
     }
 
-    fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, OffersError> {
+    fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let mut due = Subject::followed(&self.sending.room, &self.staff)?;
         let named = mem::take(&mut *self.news.named());
         self.read.retain(|pr, _| due.contains_key(pr));

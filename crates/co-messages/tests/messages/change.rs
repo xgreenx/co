@@ -2,13 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, RowMoved, TakeSaid, Taken,
-    TaskId, WordId,
+    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState,
+    PullRequestRef, Refusal, Resumed, RowCancelled, RowMoved, TakeSaid, Taken, TaskId, WordId,
 };
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
@@ -20,7 +21,7 @@ use co_messages::messages::room::Room;
 use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, Said, Word, Words, WorkNotices};
 use co_store::Plan;
 use co_store::log::LogRow as _;
-use co_store::order::{Base, Change as Order, Orders, Stamp, Subtask};
+use co_store::order::{Base, Change as Order, Orders, Placed, Stamp, Subtask};
 use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::StoreError;
 use co_store::task::{Step, Task, TaskFile, Tasks as _};
@@ -262,6 +263,7 @@ fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
         at: "2026-12-17T10:00:00+00:00".parse().expect("a time"),
         by: "local_manager".to_owned(),
         base: Base::default(),
+        word: None,
     };
     let row = |name: &str| Subtask {
         task: desk.task.clone(),
@@ -312,6 +314,107 @@ fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
     );
     let log = store.text_at("order/events.jsonl").expect("the log");
     assert_eq!(log.lines().count(), 5);
+}
+
+/// A press puts a task or a row at its place at once, and a form that comes again writes no second line. Breaks: count the
+/// place from 0; leave out one of the four words; or write another line for the same word.
+#[test]
+fn a_press_puts_a_task_and_a_row_at_a_place() {
+    let desk = Desk::open();
+    desk.plans(&["A | dev-1 | open", "B | dev-1 | open", "C | dev-1 | open"]);
+    let other: TaskId = desk.tasks.staffed().id.parse().expect("a task's id");
+    let task = desk.task.clone();
+    let row = |row: &str| row.parse().expect("a row");
+    let at = |place| NonZeroUsize::new(place).expect("a place");
+    let none = Base::default();
+    let one: Base = "1".parse().expect("a base");
+    let words = [
+        Word::PlaceTask {
+            task: other.clone(),
+            at: at(1),
+            base: none,
+        },
+        Word::PlaceRow {
+            task: task.clone(),
+            row: row("C"),
+            at: at(2),
+            base: none,
+        },
+        Word::SetRow {
+            task: task.clone(),
+            row: row("B"),
+            at: at(1),
+            base: none,
+        },
+    ];
+    for (form, word) in (1..).zip(words) {
+        let said = desk.words.press("this Mac, Safari", form, word).expect("a word");
+        for _ in 0..2 {
+            assert_eq!(desk.applied(&said).expect("the order"), Applied::Order);
+        }
+    }
+    let placed = || {
+        let store = desk.tasks.store();
+        let orders = Orders::of(&**store.reading()).expect("the orders");
+        let tasks = orders.placed_tasks(store.tasks().expect("the tasks").iter());
+        let plan = store.text(&task.to_string(), TaskFile::Plan).expect("the plan");
+        let rows = Plan::from(plan.as_str()).rows();
+        let own = orders.placed_rows(&desk.stands(), &task, rows.clone());
+        let all = orders.placed_all([(&desk.stands(), rows)]);
+        let names = |rows: Vec<Placed<Subtask>>| rows.into_iter().map(|one| one.key.row).collect::<Vec<_>>();
+        (
+            tasks.into_iter().map(|one| one.key).collect::<Vec<_>>(),
+            names(own),
+            names(all),
+        )
+    };
+    let texts = |rows: [&str; 3]| rows.map(str::to_owned).to_vec();
+    let tasks = vec![other, task.clone()];
+    assert_eq!(
+        placed(),
+        (tasks.clone(), texts(["A", "C", "B"]), texts(["B", "A", "C"]))
+    );
+
+    let back = Word::UnsetRow {
+        task: task.clone(),
+        row: row("B"),
+        base: one,
+    };
+    let said = desk.words.press("this Mac, Safari", 4, back).expect("a word");
+    desk.applied(&said).expect("the order");
+    assert_eq!(placed(), (tasks, texts(["A", "C", "B"]), texts(["A", "C", "B"])));
+    let log = desk.tasks.store().text_at("order/events.jsonl").expect("the log");
+    assert_eq!(log.lines().count(), 4);
+}
+
+/// Breaks: write over an order that the owner has not read; put a row that is over; or take back a place that none has.
+#[test]
+fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
+    let desk = Desk::open();
+    desk.plans(&["A | dev-1 | open", "B | dev-1 | open", "D | dev-1 | done"]);
+    let place = |form, name: &str| {
+        let word = Word::PlaceRow {
+            task: desk.task.clone(),
+            row: name.parse().expect("a row"),
+            at: NonZeroUsize::MIN,
+            base: Base::default(),
+        };
+        let said = desk.words.press("this Mac, Safari", form, word).expect("a word");
+        desk.applied(&said).map_err(|why| why.to_string())
+    };
+    let closed = format!("{}/D is no open row", desk.task);
+    assert_eq!(place(1, "D"), Err(closed));
+    assert_eq!(place(2, "B"), Ok(Applied::Order));
+    let old = "the order changed since you read it; the list shows it as it is now".to_owned();
+    assert_eq!(place(3, "A"), Err(old));
+    let unset = Word::UnsetRow {
+        task: desk.task.clone(),
+        row: "B".parse().expect("a row"),
+        base: Base::default(),
+    };
+    let said = desk.words.press("this Mac, Safari", 4, unset).expect("a word");
+    let refused = desk.applied(&said).map_err(|why| why.to_string());
+    assert_eq!(refused, Err(format!("{}/B has no place of its own", desk.task)));
 }
 
 /// The daemon can end between the word and its change, so the page sends the form again. Break: change whatever the log
@@ -755,4 +858,126 @@ fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
     desk.apply(&back).expect("the undo");
     let (text, _) = desk.tell(&back).expect("a notice");
     assert!(text.contains("took back the move of row Menu"), "{text}");
+}
+
+impl Desk {
+    fn cancel(&self, row: &str) -> Word {
+        let (task, row) = (self.task.clone(), row.parse().expect("a row's name"));
+        Word::Cancel { task, row }
+    }
+
+    /// The state that the plan has of each row.
+    fn states(&self) -> Vec<String> {
+        let text = self.tasks.store().text(&self.task.to_string(), TaskFile::Plan);
+        let rows = Plan::from(text.expect("the plan").as_str()).rows();
+        rows.into_iter().map(|row| row.state.expect("a state")).collect()
+    }
+}
+
+/// Breaks: drop the row in the log alone; write the cancel twice; give every row the state `open` back; or leave the row
+/// cancelled after the undo.
+#[test]
+fn a_cancel_drops_its_row_and_the_undo_gives_it_its_state_back() {
+    let desk = Desk::open();
+    desk.plans(&["Menu. draw | dev-1 | open", "Till. count | dev-1 | held (the bank)"]);
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, desk.cancel("Till"))
+        .expect("a word");
+    for _ in 0..2 {
+        let task = desk.apply(&said).expect("the cancel");
+        let cancelled = RowCancelled {
+            row: "Till".into(),
+            state: Some("held (the bank)".into()),
+            word: id("W-0001"),
+        };
+        assert_eq!(last(&task), ("owner", &cancelled.into()));
+        assert_eq!(task.cancelled.keys().collect::<Vec<_>>(), ["Till"]);
+        assert_eq!(desk.states(), ["open", "dropped"]);
+    }
+    let lines = desk.stands().events.len();
+
+    let task = desk.press(2, undo("W-0001")).expect("the undo");
+    assert_eq!(desk.states(), ["open", "held (the bank)"]);
+    assert!(task.cancelled.is_empty());
+    assert_eq!(task.events.len(), lines + 1);
+}
+
+/// Breaks: cancel a row that is done, that nobody planned, or whose request is open; or give back one that the plan has
+/// otherwise by now.
+#[test]
+fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
+    let desk = Desk::open();
+    let rows = [
+        "Menu. draw | dev-1 | done",
+        "Till. count | dev-1 | open",
+        "Lamp. hang | dev-1 | open",
+    ];
+    desk.plans(&rows);
+    let url: PullRequestRef = "https://github.com/acme/shop/pull/7".parse().expect("a request");
+    let link = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    desk.write("local_developer", link.into());
+    let named = PrRow {
+        url: url.clone(),
+        row: "Till".into(),
+        beside: Vec::new(),
+    };
+    desk.write("local_developer", named.into());
+    let refused = |form, word| desk.press(form, word).expect_err("a refusal").to_string();
+    let states = || desk.states();
+
+    let task = &desk.task;
+    assert_eq!(refused(1, desk.cancel("Menu")), format!("{task} has no open row Menu"));
+    assert_eq!(refused(2, desk.cancel("Door")), format!("{task} has no open row Door"));
+    let open = refused(3, desk.cancel("Till"));
+    assert!(open.contains(&format!("Till has an open request: {url}")), "{open}");
+    assert_eq!(states(), ["done", "open", "open"]);
+
+    let settled = PrSettled {
+        url,
+        state: PrState::Closed,
+    };
+    desk.write("local_developer", settled.into());
+    desk.press(4, desk.cancel("Till"))
+        .expect("the cancel once the request is closed");
+    desk.plans(&[rows[0], "Till. count | dev-1 | done", rows[2]]);
+    let since = refused(5, undo("W-0004"));
+    assert!(since.contains("the plan says `done` of Till"), "{since}");
+    assert_eq!(states(), ["done", "done", "open"]);
+}
+
+/// Breaks: tell the member that took the row nothing, so it works on; or leave out a row that waits for it.
+#[test]
+fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
+    let desk = Desk::open();
+    let rows = "| Menu. draw | dry-developer (took; was free (developer)) |  | open |\n| Till. count | free (developer) | Menu | open |\n\
+                | Lamp. hang | free (developer) | any | open |\n";
+    let plan = desk.tasks.root().join(desk.task.to_string()).join("plan.md");
+    fs::write(
+        plan,
+        format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}"),
+    )
+    .expect("a plan");
+    let taken = Taken {
+        role: "developer".into(),
+        member: "local_developer".into(),
+        name: "dry-developer".into(),
+        row: "Menu".into(),
+        repos: Vec::new(),
+        said: TakeSaid::default(),
+    };
+    desk.write("local_developer", taken.into());
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, desk.cancel("Menu"))
+        .expect("a word");
+    desk.apply(&said).expect("the cancel");
+    let (text, to) = desk.tell(&said).expect("a notice");
+    assert!(text.contains("cancelled row Menu of T-0001 (W-0001)"), "{text}");
+    assert!(text.ends_with("names it no more: T-0001/Till."), "{text}");
+    assert_eq!(to, ["local_developer", "local_team-lead"]);
+    assert_eq!(desk.tell(&said), None);
 }

@@ -191,6 +191,7 @@ impl Case {
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
+            fresh_reviews: None,
             allowance: 5,
             questions: Box::new(Untold),
             work: PathBuf::new(),
@@ -345,17 +346,10 @@ fn a_lift_clears_the_hold() {
             .to_vec(),
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         },
-        later: None,
-    };
-    let told = Told {
-        later: Some(SentTo {
-            id: "M-0008".parse::<MessageId>().expect("an id"),
-            ..told.sent.clone()
-        }),
-        ..told
     };
     case.daemon(Some(told));
     case.conversation(&[(
@@ -387,8 +381,7 @@ fn a_lift_clears_the_hold() {
     assert_eq!((lifted.code, lifted.err.as_str()), (Some(0), ""));
     assert_eq!(
         lifted.out,
-        "lifted\nsent M-0007 to every live member: dry-developer, dry-team-lead; rang the session of dry-developer\n\
-         sent M-0008 to the others, with their next work: dry-developer, dry-team-lead; rang the session of dry-developer\n"
+        "lifted\nsent M-0007 to every live member: dry-developer, dry-team-lead; rang the session of dry-developer\n"
     );
     assert_eq!(case.roster().hold, None);
     assert_eq!(case.ringer_held(), Some(false));
@@ -718,4 +711,43 @@ fn words_typed_to_one_lead_do_not_end_the_hold_of_all_work() {
     let chat = case.co("team-lead", &["staff", "lift", "--body-file", "-"], "go on");
     assert_eq!(chat.code, Some(1), "{}", chat.out);
     assert!(case.roster().hold.is_some(), "typed to one lead: {}", chat.err);
+}
+
+/// Breaks: ask for the owner's whole message; or take a decision that another replaced.
+#[test]
+fn a_decision_on_words_typed_after_the_hold_lets_a_row_go_on() {
+    let case = Case::new();
+    case.daemon(None);
+    case.conversation(&[
+        (
+            "0a1b2c3d-0000-4000-8000-000000000001",
+            "2026-12-17T10:30:00.000Z",
+            "stop all but the first",
+        ),
+        (
+            "0a1b2c3d-0000-4000-8000-000000000002",
+            "2099-01-01T00:00:00.000Z",
+            "7: the lamp goes on. And buy milk.",
+        ),
+    ]);
+    let root = case.folder.root();
+    let rows = "| task | owner | state |\n|---|---|---|\n| First | dev-1 | open |\n| Lamp | dev-1 | open |\n";
+    fs::write(root.join("T-0001/plan.md"), rows).expect("a plan");
+    let decision = |id: &str, replaces: &str| {
+        format!(
+            r#"{{"v":1,"kind":"added","id":"{id}","at":"2099-01-01T00:01:00+00:00","said":"2099-01-01T00:00Z","words":"the lamp goes on","settles":"The lamp goes on.","task":"T-0001","source":".tasks/T-0001/intake.md:1"{replaces}}}"#
+        ) + "\n"
+    };
+    fs::create_dir_all(root.join("decisions")).expect("the decisions' folder");
+    let log = decision("P-0001", "") + &decision("P-0002", r#","supersedes":"P-0001""#);
+    fs::write(root.join("decisions/events.jsonl"), log).expect("the decisions");
+
+    let hold = ["staff", "hold", "--body-file", "-", "--except", "T-0001/First"];
+    assert_eq!(case.co("manager", &hold, "stop all but the first").code, Some(0));
+    let lets = |id: &str| case.co("manager", &["staff", "let", "T-0001/Lamp", "--decision", id], "");
+    assert_eq!(lets("P-0001").code, Some(1));
+    let ran = lets("P-0002");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let hold = case.roster().hold.expect("the hold stands");
+    assert!(!hold.holds("T-0001", "Lamp") && !hold.holds("T-0001", "First"));
 }

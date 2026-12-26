@@ -33,7 +33,6 @@ use thiserror::Error;
 
 use super::catalog::{Pin, Section};
 use super::pins::PinStateError;
-use crate::knowledge::KnowledgeError;
 
 /// The folder of a checkout that holds the exports and the task pins' prompts.
 pub const EXPORT: &str = "personality";
@@ -105,9 +104,6 @@ pub enum PersonalityError {
     /// GitHub cannot say whether a task pin is on origin's main.
     #[error(transparent)]
     PinState(#[from] PinStateError),
-    /// The owner's rules in the export cannot be read.
-    #[error(transparent)]
-    Knowledge(#[from] KnowledgeError),
     /// The store's tasks cannot be read.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -156,8 +152,7 @@ impl Git<'_> {
         env.0
             .entry(OsString::from("GIT_SSH_COMMAND"))
             .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
-        let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
-        let mut command = Command::new(argv, DEADLINE).env(env);
+        let mut command = Command::git(&args, DEADLINE).env(env);
         if let Some(cwd) = self.cwd {
             command = command.cwd(cwd);
         }

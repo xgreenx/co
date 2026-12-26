@@ -8,6 +8,7 @@ mod docker_disk;
 mod docker_tests;
 mod mcp_server;
 mod role_pin;
+mod same_copy;
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
@@ -23,6 +24,7 @@ use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::day::DAY;
 use crate::dockerkeep::DockerHeard;
 use crate::duty::{Duty, News, RETRY, Tell};
 use crate::tried::Tried;
@@ -31,9 +33,10 @@ use daemon_cost::{Judged, Looked};
 pub use daemon_cost::{Costs, DaemonCost, OwnCosts};
 pub use deployed_image::DeployedImage;
 pub use docker_disk::DockerDisk;
-pub use docker_tests::{DockerTests, TestsError, TestsOf};
+pub use docker_tests::{DockerTests, LabelsNow, TestsError, TestsOf};
 pub use mcp_server::{McpServer, McpServerError};
 pub use role_pin::{RolePin, RolePinError};
+pub use same_copy::SameCopy;
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
@@ -82,6 +85,8 @@ pub enum Work {
     McpServer(Box<McpServer>),
     /// Looks whether a deployment runs the newest image, and that one keeps up with its base.
     DeployedImage(Box<DeployedImage>),
+    /// Looks whether a copy of files is the same as they are.
+    SameCopy(SameCopy),
 }
 
 /// A row as it is written: `run`, or the key of one of co's own checks.
@@ -96,6 +101,7 @@ struct Written {
     role_pin: Option<RolePin>,
     mcp_server: Option<McpServer>,
     deployed_image: Option<DeployedImage>,
+    same_copy: Option<SameCopy>,
     every: Every,
     needs: Option<Needs>,
     to: String,
@@ -107,7 +113,7 @@ pub enum NoCheck {
     /// It names none, or more than one.
     #[error(
         "the check {0} has to hold exactly one of `run`, `docker_disk`, `docker_tests`, `daemon_cost`, `role_pin`, \
-         `mcp_server` and `deployed_image`"
+         `mcp_server`, `deployed_image` and `same_copy`"
     )]
     NotOne(String),
     /// It says what a check of co's own needs, which that check knows itself.
@@ -128,6 +134,7 @@ impl TryFrom<Written> for Check {
             role_pin,
             mcp_server,
             deployed_image,
+            same_copy,
             every,
             needs,
             to,
@@ -143,6 +150,7 @@ impl TryFrom<Written> for Check {
             role_pin.map(Work::RolePin),
             mcp_server.map(Box::new).map(Work::McpServer),
             deployed_image.map(Box::new).map(Work::DeployedImage),
+            same_copy.map(Work::SameCopy),
         ];
         let mut works = works.into_iter().flatten();
         let (Some(work), None) = (works.next(), works.next()) else {
@@ -233,8 +241,8 @@ pub struct Checks<R> {
     docker: Option<DockerHeard>,
     /// What co's own checks look at.
     own: OwnChecks,
-    /// How long after the last pass the next check is due.
-    next: Duration,
+    /// When the next check is due, as the last pass saw it.
+    next: Option<Timestamp>,
     /// The checks the last pass ran.
     tried: Vec<Tried>,
 }
@@ -251,7 +259,7 @@ impl<R> Checks<R> {
             env,
             docker: None,
             own,
-            next: RETRY,
+            next: None,
             tried: Vec::new(),
         }
     }
@@ -276,7 +284,8 @@ impl<R> Checks<R> {
             | Work::DaemonCost(_)
             | Work::RolePin(_)
             | Work::McpServer(_)
-            | Work::DeployedImage(_) => true,
+            | Work::DeployedImage(_)
+            | Work::SameCopy(_) => true,
         }
     }
 }
@@ -346,6 +355,11 @@ impl<R: CommandRunner> Checks<R> {
             }
             Work::DeployedImage(image) => {
                 let text = image.wrong(&self.runner, &self.env, &*self.own.github, now);
+                Found::Said(cut(&text), Ran::At(now))
+            }
+            Work::SameCopy(copy) => {
+                let home = self.own.tests.home.path();
+                let text = copy.differing(home, &self.runner, &self.env, DEADLINE)?;
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::DockerTests(tests) => {
@@ -441,10 +455,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
     /// The record `checks` is that of co 0.3.0, which reads times alone in it: under a name of its own, what this duty
     /// remembers of a bar stops no check of that version.
     const NAME: &'static str = "company-checks";
+    const EVERY: Duration = DAY;
     type Told = ChecksTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
         self.next
     }
 
@@ -505,7 +520,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 }
             }
         }
-        self.next = next;
+        self.next = (next < Duration::MAX).then(|| now + next);
         self.tried = tried;
         Ok(tells)
     }

@@ -4,18 +4,23 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write as _};
+use std::os::fd::AsFd as _;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, MANAGER, Refusal, Repo, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
+use co_command::names::{Going, Names};
+use co_core::company::PUBLIC_REPOSITORIES;
+use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Goes, Lane, Lanes, Out, Parts, Place, Places, Runs, RunsError, Seen, State, Stop,
-    Turn, What,
+    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Machine, Out, Parts, Place, Places, Quiet, Runs,
+    RunsError, Search, Seen, Sends, Starts, State, Stays, Stop, Turn, What,
 };
+use co_shown::PageFile;
 use co_store::Plan;
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
@@ -27,6 +32,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
+pub mod start;
 pub(crate) mod stopped;
 
 use stopped::Stopped;
@@ -53,6 +59,9 @@ pub enum RunCommand {
     /// What a run's own process does.
     #[command(name = TURN, hide = true)]
     Turn(TurnArgs),
+    /// Makes the call to the other machine for the process at the other end of standard input, a socket.
+    #[command(hide = true)]
+    Call,
 }
 
 /// `co run add`.
@@ -328,13 +337,73 @@ impl<'c, 'e> Queue<'c, 'e> {
         said.map(Some).map_err(Refusal::from)
     }
 
-    /// Whether the other machine takes `what`, by its repository's script; a run that stays here is asked nothing.
-    fn goes(&self, what: &What) -> Result<Goes, Refusal> {
-        let script = match what.lane {
-            Lane::Away => self.script(what.repo.as_ref(), Lane::Away)?,
-            Lane::Short | Lane::Main => None,
+    /// Where `what` runs, by the settings of what may leave. Without them the script finds out at the run's turn.
+    fn goes(&self, what: &What, lanes: &Lanes) -> Goes {
+        let Some(leaves) = lanes.leaving().filter(|_| what.lane == Lane::Away) else {
+            return Goes::There;
         };
-        Ok(script.map_or(Goes::There, |script| Goes::ask(&script, what, &System::default())))
+        let away = Away {
+            leaves,
+            github: GITHUB,
+            search: self,
+            runner: &System::default(),
+        };
+        away.goes(what, SystemClock.now().into())
+    }
+
+    /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
+    /// Tests called by name, the step between two changes, go all the same.
+    fn unnamed(&self, files: &Files, command: &[String]) -> Result<(), Refusal> {
+        let public = |repo: &Repo| PUBLIC_REPOSITORIES.iter().any(|public| repo.to_string() == *public);
+        if !files.repo.as_ref().is_some_and(public) || files.lane(command) == Lane::Short {
+            return Ok(());
+        }
+        let names = Names::of(self.company.build(), self.company.home()?, self.company.env().clone())?;
+        let finds = names.files(&files.clone, files.paths()?)?;
+        if finds.is_empty() {
+            return Ok(());
+        }
+        Err(Refusal::new(format!("not queued: {}", names.told(&finds, Going::Kept))))
+    }
+
+    /// Where the runs of `repo` start in `lane`.
+    fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts<'_>, Refusal> {
+        let lanes = Lanes::of(self.company.build())?;
+        if let Some((leaves, folder)) = repo.filter(|_| lane == Lane::Away).and_then(|repo| lanes.sends(repo)) {
+            let machine = match folder {
+                Some(folder) => match self.company.calls()? {
+                    Some(door) => Ok(Machine::through(door)),
+                    None => Machine::of(&self.company.home()?.path().join(folder)),
+                },
+                None => Err(Stays::Here("`machine` of `[leaves]` names no other machine".to_owned())),
+            };
+            return Ok(Starts::There(Box::new(Sends {
+                leaves: leaves.clone(),
+                github: GITHUB,
+                search: self,
+                runner: Box::new(System::default()),
+                machine,
+            })));
+        }
+        if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
+            return Ok(Starts::Copy(Box::new(copies)));
+        }
+        Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
+    }
+
+    /// Makes the call to the other machine for the process at the other end of standard input.
+    fn call(&self) -> Result<ExitCode, Refusal> {
+        let lanes = Lanes::of(self.company.build())?;
+        let folder = lanes
+            .machine()
+            .ok_or_else(|| Refusal::new("`machine` of `[leaves]` names no other machine"))?;
+        let machine = Machine::of(&self.company.home()?.path().join(folder))
+            .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
+        let caller = io::stdin().as_fd().try_clone_to_owned().map(UnixStream::from);
+        caller
+            .and_then(|caller| machine.relays(&caller))
+            .map_err(|error| Refusal::new(format!("co run call: {error}")))?;
+        Ok(ExitCode::SUCCESS)
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
@@ -344,6 +413,18 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(None);
         };
         Ok(Some(self.company.main_checkout()?.join(script)))
+    }
+}
+
+impl Search for Queue<'_, '_> {
+    fn finds(&self, clone: &Path, base: &Sha, commit: &Sha) -> Result<Option<String>, String> {
+        let company = self.company;
+        let home = company.home().map_err(|error| error.to_string())?;
+        let names = Names::of(company.build(), home, company.env().clone()).map_err(|error| error.to_string())?;
+        // A remote of no clone, so that only `base` counts as sent.
+        let push = format!("refs/heads/changes {commit} refs/heads/changes {base}\n");
+        let finds = names.push(clone, "away", &push).map_err(|error| error.to_string())?;
+        Ok((!finds.is_empty()).then(|| finds.to_string()))
     }
 }
 
@@ -381,6 +462,12 @@ impl AddArgs {
         self.mac.as_deref().map(|reason| lanes.stays(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
+        // One sent back by the other machine runs in the main lane.
+        let back = queue.starts(files.repo.as_ref(), Lane::Main)?;
+        if matches!(back, Starts::Copy(_)) {
+            files.builds(&self.command)?;
+            queue.unnamed(&files, &self.command)?;
+        }
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => return Err(Refusal::new(format!("no `--mac` here: {why}"))),
             why => self.server.or(why),
@@ -413,16 +500,13 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
+        let first = queue.starts(what.repo.as_ref(), lane)?;
         // A repository's own script says where its runs start: at the top of the tree.
-        let starts = match what.repo.as_ref().and_then(|repo| lanes.script(repo, lane)) {
-            Some(_) => what.clone.clone(),
-            None => what.clone.join(&what.folder),
+        let starts = match first {
+            Starts::Script(_) => what.clone.clone(),
+            Starts::Folder | Starts::Copy(_) | Starts::There(_) => what.clone.join(&what.folder),
         };
-        // One sent back by the other machine runs in the main lane.
-        let copied = [lane, Lane::Main].iter().all(|lane| {
-            let repo = what.repo.as_ref();
-            repo.is_some_and(|repo| lanes.script(repo, *lane).is_some())
-        });
+        let copied = ![&first, &back].iter().any(|starts| matches!(starts, Starts::Folder));
         let keep = if copied {
             "on the files as they are now; keep the folder until it ends"
         } else {
@@ -447,7 +531,19 @@ impl AddArgs {
                 Told(said).to_string()
             }
         };
-        let here = match queue.goes(&what)? {
+        let new = match (&what.repo, lanes.leaving()) {
+            (Some(repo), Some(leaves)) if lane == Lane::Away && leaves.changes_of(repo) => what.new_files()?,
+            _ => Vec::new(),
+        };
+        let untold = match new.is_empty() {
+            true => String::new(),
+            false => format!("git does not know {} yet; it goes with the run\n", new.join(", ")),
+        };
+        let goes = match &first {
+            Starts::There(sends) => sends.goes(&what, SystemClock.now().into()),
+            _ => queue.goes(&what, &lanes),
+        };
+        let here = match goes {
             Goes::There => String::new(),
             Goes::Here(why) if what.server.is_some() => format!("it waits for the other machine: {why}\n"),
             Goes::Here(why) => format!("it runs on this machine: {why}\n"),
@@ -464,7 +560,7 @@ impl AddArgs {
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "{github}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
+            "{github}{untold}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
         ))
@@ -474,7 +570,10 @@ impl AddArgs {
 impl ListArgs {
     fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let now: At = SystemClock.now().into();
-        let mut seen = queue.runs.all()?;
+        let mut seen = match self.all {
+            true => queue.runs.all(),
+            false => queue.runs.unsettled(),
+        }?;
         let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
         let away = seen.iter().filter(|seen| seen.state.open()).map(|seen| &seen.entry);
@@ -525,6 +624,7 @@ impl fmt::Display for Listed<'_> {
             added,
             started,
             place,
+            quiet,
             shut,
             ended,
             ..
@@ -535,6 +635,9 @@ impl fmt::Display for Listed<'_> {
         write!(f, "{id} {} {minutes} min, {} lane", self.seen.state, what.lane)?;
         if let Some(place) = place.filter(|place| *place > 1) {
             write!(f, ", place {place}")?;
+        }
+        if *quiet {
+            f.write_str(", quiet")?;
         }
         if shut.is_some() {
             f.write_str(", until the other machine answers another run or a new one is added")?;
@@ -648,19 +751,27 @@ impl TurnArgs {
             serde_json::from_str(&self.entry).map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
-        let (places, least) = if what.command.is_empty() {
-            (Places::default(), None)
+        let (places, least, quiet, silence) = if what.command.is_empty() {
+            (Places::default(), None, Quiet::default(), None)
         } else {
             let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
-            (lanes.places(), lanes.programs_need_gb())
+            let quiet = lanes.quiet(PageFile::quiet(queue.company.build())?);
+            (
+                lanes.places(),
+                lanes.programs_need_gb(),
+                quiet,
+                lanes.silence(&what.command),
+            )
         };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
             what: what.clone(),
             said: Cell::new(false),
         };
-        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
+        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
+            .heeding(quiet)
+            .ended_after(silence);
         while turn.wait(places, &stop, &Changes, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {
@@ -671,12 +782,14 @@ impl TurnArgs {
                 Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
             }
             if let Some(least) = least.filter(|_| turn.lane() != Lane::Away)
-                && let Err(error) = queue.runs.spare_programs(least)
+                && let Err(error) = queue
+                    .runs
+                    .spare_programs(SystemClock.now().into(), || queue.runs.short_of(least))
             {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
-            let script = queue.script(what.repo.as_ref(), turn.lane())?;
-            let Some(back) = turn.run(script, &SystemClock)? else {
+            let starts = queue.starts(what.repo.as_ref(), turn.lane())?;
+            let Some(back) = turn.run(starts, &SystemClock)? else {
                 break;
             };
             turn = back;
@@ -699,6 +812,7 @@ impl CliCommand for RunCommand {
             RunCommand::Out(args) => args.run(&queue)?,
             RunCommand::Hold(args) => args.run(&queue)?,
             RunCommand::Turn(args) => return args.run(&queue),
+            RunCommand::Call => return queue.call(),
         };
         ctx.out
             .write_all(said.as_bytes())

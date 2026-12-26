@@ -212,6 +212,7 @@ fn line(text: &str) -> Word {
 fn about(id: &str, text: &str) -> Word {
     Word::About {
         task: task(id),
+        row: None,
         text: text.to_owned(),
     }
 }
@@ -324,29 +325,29 @@ fn each_form_makes_its_sentence() {
         task: "T-0001".parse().expect("a task"),
         row: "Fee".parse().expect("a row"),
     };
-    assert!(!cancel.by_program());
+    assert!(cancel.undoable(), "the press drops the row itself");
     assert_eq!(desk.sentence(19, cancel), "Cancel Fee of T-0001.");
     let orders = [
         (
             r#"{"says":"place_task","task":"T-0001","at":3,"base":4}"#,
-            "Put T-0001 at place 3 of all tasks (base 4).",
+            "Put T-0001 at place 3 of all tasks.",
         ),
         (
             r#"{"says":"place_row","task":"T-0001","row":"Fee","at":2,"base":0}"#,
-            "Put Fee at place 2 in T-0001 (base none).",
+            "Put Fee at place 2 in T-0001.",
         ),
         (
             r#"{"says":"set_row","task":"T-0001","row":"Fee","at":1,"base":1}"#,
-            "Set Fee of T-0001 to place 1 of all subtasks (base 1).",
+            "Set Fee of T-0001 to place 1 of all subtasks.",
         ),
         (
             r#"{"says":"unset_row","task":"T-0001","row":"Fee","base":2}"#,
-            "Take the place of its own back from Fee of T-0001 (base 2).",
+            "Take the place of its own back from Fee of T-0001.",
         ),
     ];
     for (form, (text, sentence)) in (20..).zip(orders) {
         let word: Word = serde_json::from_str(text).expect("a word");
-        assert!(!word.by_program(), "the manager writes the orders: {text}");
+        assert!(word.by_program(), "the press writes the order itself: {text}");
         assert_eq!(desk.sentence(form, word), sentence);
     }
     let zeroth = r#"{"says":"place_task","task":"T-0001","at":0,"base":4}"#;
@@ -492,6 +493,28 @@ fn a_word_that_cannot_hold_is_refused_before_it_is_written() {
     ));
     assert_eq!(desk.log(), "");
     desk.say(1, line(&"é".repeat(4_000))).expect("as long as it may be");
+}
+
+/// Break: check the task of the kinds that change one alone, and a place or a cancel goes for a task that ended.
+#[test]
+fn a_word_that_names_an_ended_task_is_refused_whatever_its_kind() {
+    let desk = Desk::open();
+    let row = r#""row":"Oven""#;
+    for kind in [
+        r#""says":"assign","member":"ada""#.to_owned(),
+        r#""says":"free","on":true"#.to_owned(),
+        r#""says":"orbit","to":"now""#.to_owned(),
+        format!(r#""says":"row_orbit",{row},"to":"now""#),
+        format!(r#""says":"cancel",{row}"#),
+        r#""says":"place_task","at":1,"base":1"#.to_owned(),
+        format!(r#""says":"place_row",{row},"at":1,"base":1"#),
+        format!(r#""says":"set_row",{row},"at":1,"base":1"#),
+        format!(r#""says":"unset_row",{row},"base":1"#),
+        r#""says":"pause","on":true"#.to_owned(),
+    ] {
+        let word: Word = serde_json::from_str(&format!(r#"{{{kind},"task":"T-0002"}}"#)).expect(&kind);
+        assert!(matches!(desk.say(1, word), Err(NotSaid::NotOpen(_))), "{kind}");
+    }
 }
 
 /// Break: let any word be taken back, and a message to a member is, though it was read.

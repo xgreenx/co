@@ -12,13 +12,13 @@ use std::slice;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, Routing, Sha, ShortSha as _};
+use co_core::{Decision, MANAGER, PrState, PullRequestRef, Routing, Sha, ShortSha as _};
 use co_github::github::{ByPr, GitHub};
-use co_github::{Carry, CarryError, GitHubError, KeptCarry};
+use co_github::{Carry, CarryError, KeptCarry};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
-use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_messages::msg::notices::WatcherSends;
 use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
@@ -26,9 +26,8 @@ use co_store::roster::Roster;
 use co_store::task::Task;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
 
 /// How often the requests are read with no change of a task, at least: a hold ends without one.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -88,20 +87,6 @@ impl Rung {
     fn same(&self, other: &Rung) -> bool {
         (&self.lead, &self.sha, &self.decide) == (&other.lead, &other.sha, &other.decide)
     }
-}
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum LeadLastError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-    /// An ask was not taken back.
-    #[error(transparent)]
-    Taking(#[from] NoticeError),
 }
 
 /// What a request that waits for its lead alone waits for.
@@ -232,7 +217,7 @@ struct Open {
     /// Whether its reviewers are called, its lead among them.
     called: bool,
     /// Its task, where that changed since the last look.
-    task: Option<Task>,
+    task: Option<Arc<Task>>,
 }
 
 impl Open {
@@ -244,7 +229,7 @@ impl Open {
         looked: &Looked,
     ) -> Vec<Open> {
         let mut open = Vec::new();
-        for task in index.tasks() {
+        for task in &index.shared() {
             let events = task.events.len();
             for (pr, author) in task.unsettled_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
@@ -262,7 +247,7 @@ impl Open {
                         .to_owned(),
                     events,
                     called: task.linked_at(pr).is_some_and(|at| routing.calls_reviewers(at)),
-                    task: (!same).then(|| task.clone()),
+                    task: (!same).then(|| Arc::clone(task)),
                 });
             }
         }
@@ -306,21 +291,22 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "lead-last";
+    const EVERY: Duration = EVERY;
+    const PAUSE: Duration = PAUSE;
     type Told = LeadLastTold;
-    type Error = LeadLastError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        self.looked.next.map_or(EVERY, |next| {
-            Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.clamp(PAUSE, EVERY))
-        })
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.looked.next
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(TaskNews::of(&self.sends.room))))
     }
 
-    fn pass(&mut self, told: &mut LeadLastTold, now: Timestamp) -> Result<Vec<Tell>, LeadLastError> {
+    fn pass(&mut self, told: &mut LeadLastTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));

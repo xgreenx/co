@@ -1,5 +1,6 @@
 //! `page.day`: which events it answers, to whom, and what it keeps off the page.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -210,6 +211,8 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
+        back: Vec::new(),
     }
 }
 

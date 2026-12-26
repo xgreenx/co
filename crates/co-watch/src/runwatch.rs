@@ -65,7 +65,7 @@ static TALLY: LazyLock<Regex> = pattern!(
 /// The longest name or line taken from a log, in bytes.
 const NAME: usize = 200;
 /// The colour codes a step printed.
-static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
+pub(crate) static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
 /// What a held row compares between failures: a count that moved is the same alert.
 static DIGITS: LazyLock<Regex> = pattern!(r"\d+");
 
@@ -451,9 +451,22 @@ impl JobLog<'_> {
         if let Some(place) = under.as_deref().and_then(|line| ERROR_PLACE.captures(line)) {
             error = format!("{} {error}", &place[1]);
         }
-        error.retain(|c| !c.is_control());
-        error.truncate(error.floor_char_boundary(NAME));
-        Some(error)
+        Some(JobLog::short(error))
+    }
+
+    /// The last line that says anything; none of an empty log.
+    pub fn last_line(&self) -> Option<String> {
+        self.lines()
+            .filter(|line| !line.trim().is_empty())
+            .last()
+            .map(JobLog::short)
+    }
+
+    /// `line` as a message has room for it.
+    fn short(mut line: String) -> String {
+        line.retain(|c| !c.is_control());
+        line.truncate(line.floor_char_boundary(NAME));
+        line
     }
 
     /// How many tests ended; none where no runner summed them up.
@@ -926,12 +939,9 @@ impl<R: RunReads> Runs<R> {
 
 impl<R: RunReads + Send + 'static> Duty for Runs<R> {
     const NAME: &'static str = "runs";
+    const EVERY: Duration = RUN_WATCH;
     type Told = RunsTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        RUN_WATCH
-    }
 
     /// Tells each failed or passing run a row's read names to the row's address as a notice, and each billing block
     /// that asks to the managers as a message that waits on an answer, recording each row beside the other rows of its

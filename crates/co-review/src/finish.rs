@@ -12,15 +12,23 @@ use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
 use co_store::called::called;
+use co_store::order::Subtask;
 use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks};
-use co_store::{Plan, Row, Wait, Waits};
+use co_store::{LastPlanned, Plan, Row, Wait, Waits};
+use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, not_one};
-use crate::plan::{HandFile, LastPlanned, Planned};
+use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, What, Work};
+use crate::plan::{HandFile, Planned};
 
+pub(crate) mod fault;
+pub(crate) mod met;
 mod seen;
 mod whole;
+use fault::Speaker;
+use met::Asked;
+pub use met::{MetAnswer, MetAnswerError};
 pub use seen::{LiveLook, LiveLookError};
 pub use whole::{Part, PartError};
 
@@ -88,6 +96,10 @@ pub struct Done<'a> {
     pub seen: Option<&'a LiveLook>,
     /// How the sentences of its text stand.
     pub parts: &'a [Part],
+    /// What it says of what went wrong.
+    pub met: &'a [MetAnswer],
+    /// The machine's runs; none where nobody keeps them.
+    pub runs: Option<&'a dyn TellsRuns>,
 }
 
 /// How a row ends.
@@ -196,7 +208,7 @@ impl fmt::Display for Closed {
                 "Its text names {pr}, open and linked by nobody in {task}: link it if it is yours."
             )?;
         }
-        Ok(())
+        writeln!(f, "What was bad or slow? co gripe \"<one line>\" --lost 40m")
     }
 }
 
@@ -254,10 +266,14 @@ impl<'t> Requests<'t> {
         }
     }
 
-    /// Those the store has as open, less those that name no row where `rowless` is false.
+    /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
+    /// company opened holds a row only where it is linked for it: the owner linked it to review it.
     fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
         let open = self.task.unsettled_links().map(|(pr, _)| pr);
-        open.filter(move |pr| self.own(pr).unwrap_or(rowless))
+        open.filter(move |pr| {
+            let rowless = rowless && self.task.self_reviewer(pr) == Some(self.owner);
+            self.own(pr).unwrap_or(rowless)
+        })
     }
 
     /// Those merged, less those that an earlier end of the row left, or of any row where they name none. Of its owner's
@@ -344,7 +360,7 @@ struct Owner<'a> {
 
 /// A row about to end, with what tells whether it can.
 #[derive(Clone, Copy)]
-struct Ending<'a> {
+pub(crate) struct Ending<'a> {
     task: &'a Task,
     row: &'a Row,
     /// Its owner; none where its owner cell names no member of the task or the staff.
@@ -495,11 +511,16 @@ impl Company<'_> {
             How::Done(_) | How::Dropped(_) => States { settled: Vec::new() },
         };
         let told = self.questions_of(&store.tasks()?.tasks)?;
+        // The queue's files are read before the store is locked.
+        let runs = match how {
+            How::Done(done) if !row.closed() => self.runs(&task, &row, done)?,
+            How::Done(_) | How::Dropped(_) => RowRuns::default(),
+        };
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
             let tasks = write.tasks()?.tasks;
-            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), write.now(), &told)?;
+            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), &told)?;
             let row = Company::one_row(
                 task_id,
                 &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
@@ -525,7 +546,9 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let (state, results, dropped, parts, beside) = match how {
+            let own = task.member_of(&self.session).unwrap_or(&self.session.id);
+            let by = task.name_of(own, &staff).to_owned();
+            let (state, results, dropped, parts, beside, met) = match how {
                 How::Done(done) => {
                     for proof in done.results {
                         self.holds(proof, &states)?;
@@ -540,8 +563,23 @@ impl Company<'_> {
                     };
                     let results = ending.results(done.results)?;
                     let whole = ending.whole(done)?;
-                    ending.told(done, &results, &whole)?;
-                    ("done", results, None, whole.parts, ending.beside())
+                    let asked = Asked::of(self.met(&ending, &results, &runs.red, write.now()), done.met)?;
+                    ending.told(done, &results, &whole, &asked)?;
+                    let met = {
+                        let waits = format!("row {} of {task_id} does not end yet.", row.id());
+                        let speaker = Speaker {
+                            by: &by,
+                            row: Some(Subtask {
+                                task: task_id.clone(),
+                                row: row.id().to_owned(),
+                            }),
+                            tasks: &tasks,
+                            waits: &waits,
+                        };
+                        self.said(write, &speaker, asked)?
+                    };
+                    self.count_waits(write, runs.waited)?;
+                    ("done", results, None, whole.parts, ending.beside(), met)
                 }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
@@ -551,6 +589,7 @@ impl Company<'_> {
                         "dropped",
                         Vec::new(),
                         Some(because.trim().to_owned()),
+                        Vec::new(),
                         Vec::new(),
                         Vec::new(),
                     )
@@ -574,8 +613,6 @@ impl Company<'_> {
                 },
                 file.name(),
             )?;
-            let own = task.member_of(&self.session).unwrap_or(&self.session.id);
-            let by = task.name_of(own, &staff).to_owned();
             self.end_built(write, task_id, &by, (&held, &now))?;
             let finished = Finished {
                 row: row.id().to_owned(),
@@ -583,15 +620,11 @@ impl Company<'_> {
                 dropped,
                 seen,
                 parts: parts.clone(),
+                met,
             };
             let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(
-                &write.tasks()?.tasks,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let after = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), &told)?;
             let kept = Kept {
                 task: task_id.as_str(),
                 row: &row,
@@ -615,6 +648,7 @@ impl Company<'_> {
                     before: held,
                     after: now,
                     owes: Vec::new(),
+                    lost: Vec::new(),
                 },
                 task,
                 row,
@@ -625,6 +659,54 @@ impl Company<'_> {
                 named,
             })))
         })
+    }
+
+    /// The runs of this session's member for `row` of `task` since it was taken; none where nobody took it.
+    fn runs(&self, task: &Task, row: &Row, done: Done<'_>) -> Result<RowRuns, CompanyError> {
+        let (Some(runs), Some(take)) = (done.runs, task.take_of(row)) else {
+            return Ok(RowRuns::default());
+        };
+        let staff = self.staff()?;
+        let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
+        let since = Timestamp::from(take.at);
+        let last = task.events.iter().rev().find(|event| {
+            matches!(&event.body, Body::Finished(end) if end.row != row.id()) && task.member_id(&event.session) == own
+        });
+        Ok(runs.runs(RunsOf {
+            owner: task.name_of(own, &staff),
+            task: &task.id,
+            row: row.id(),
+            since,
+            rowless_since: last.map_or(since, |end| since.max(end.at.into())),
+        }))
+    }
+
+    /// What went wrong on the way to `results`, by the reviews and the `red` runs. Nothing where another than the row's
+    /// owner ends it, who can't say why.
+    fn met(&self, ending: &Ending<'_>, results: &[String], red: &[RedRun], now: Timestamp) -> Vec<Met> {
+        let own = ending.task.member_of(&self.session).unwrap_or(&self.session.id);
+        if ending.owner.is_none_or(|owner| owner.id != own) {
+            return Vec::new();
+        }
+        let prs: Vec<PullRequestRef> = results.iter().filter_map(|result| result.parse().ok()).collect();
+        // The command goes into the task's log, which is pushed.
+        let secret = |command: &str| self.config.approvals.secret(command).is_some();
+        let work = Work {
+            task: ending.task,
+            owner: own,
+            prs: &prs,
+            red,
+            now,
+        };
+        let mut met = work.met();
+        for Met { what, .. } in &mut met {
+            if let What::Again { command, .. } = what
+                && secret(command)
+            {
+                *command = "a command that holds a credential".to_owned();
+            }
+        }
+        met
     }
 
     /// The one row of `plan` that `words` name.

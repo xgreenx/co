@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use co_core::{At, Clock as _};
-use co_core::{Build, Config, DecisionId, Refusal, SystemClock, WATCHER};
+use co_core::{Build, Config, DecisionId, Refusal, SystemClock};
 use co_github::Carry;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken, Wanted};
 use co_messages::msg::question::{Decides, OwnersAnswer};
@@ -82,13 +82,11 @@ impl Decides for LedgerDecides {
                 config: &self.config,
                 build: &self.build,
                 store: self.store.as_ref(),
-                session: Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                },
+                session: Session::watcher(),
                 carry: Box::new(None::<Carry<'_>>),
                 holds: Box::new(Untold),
                 questions: Box::new(Untold),
+                stages: Box::new(Untold),
             };
             // The decision stands; its page is printed again with the task's next change.
             if let Err(error) = company.print_decisions(write, about.task.as_str()) {

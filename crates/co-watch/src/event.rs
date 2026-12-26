@@ -91,6 +91,14 @@ impl By {
 }
 
 impl GitHubEvent {
+    /// The pull request or issue it names; none where it names none.
+    pub fn request(&self) -> Option<PullRequestRef> {
+        Some(PullRequestRef {
+            repo: self.repo.clone(),
+            number: self.number?,
+        })
+    }
+
     /// The news that `pr` merged at `head`, from the command that merged it.
     pub fn merged(pr: &PullRequestRef, head: &Sha) -> GitHubEvent {
         GitHubEvent {

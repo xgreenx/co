@@ -193,6 +193,11 @@ fn with(field: &str, answer: &str) -> String {
         .collect()
 }
 
+/// What a saved note's answer says after the places its event would have come at.
+fn answer(said: &str) -> &str {
+    said.find("kept ").map_or(said, |at| &said[at..])
+}
+
 fn place(entry: &str, quote: &str) -> Place {
     Place {
         session: ID.to_owned(),
@@ -225,7 +230,12 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     );
     assert_eq!(member.notes()?.waiting().count(), 0);
 
-    assert_eq!(member.propose(GOOD, true)?, KEPT);
+    let saved = member.propose(GOOD, true)?;
+    assert!(
+        saved.starts_with("In the last days it would have come at 1 of 4 calls"),
+        "{saved}"
+    );
+    assert_eq!(answer(&saved), KEPT);
     let again = member.propose("The App can't push a change to a workflow file.", false)?;
     assert!(
         again.starts_with("The notes nearest to it:\n  N-0001: The App can't push"),
@@ -244,8 +254,31 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     assert_eq!(kept.note.form.learned_in.as_deref(), Some("ada/company"));
     let log = fs::read_to_string(member.home.path().join("proposed.jsonl"))?;
     assert_eq!(log.lines().count(), 4, "{log}");
-    assert_eq!(member.propose(GOOD, true)?, KEPT);
+    assert_eq!(answer(&member.propose(GOOD, true)?), KEPT);
     assert_eq!(member.notes()?.waiting().count(), 1, "sent again, kept once");
+    Ok(())
+}
+
+/// A note without an event is not kept, whatever reason stands in its place, and the member is asked what co could do by
+/// itself. Break: take a topic, a message or a form that names nothing for an event.
+#[test]
+fn a_note_that_no_event_brings_is_not_kept() -> Outcome {
+    let member = Member::new()?;
+    let bare = with("on", "").replace("on: \n", "");
+    let topic = with(
+        "on",
+        "topic\ntopic: Git\nquestion: Who pushes it?\nunseen: it is a choice while one works",
+    );
+    for form in [topic, with("on", "message"), with("on", ""), bare] {
+        for save in [false, true] {
+            let refused = member.propose(&form, save).expect_err("no event").to_string();
+            assert!(
+                refused.contains("Could co do the right thing by itself") && refused.contains("co gripe"),
+                "{refused}"
+            );
+        }
+    }
+    assert_eq!(member.notes()?.waiting().count(), 0);
     Ok(())
 }
 
@@ -337,12 +370,10 @@ fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
     let elsewhere = sent("https://github.com/eve/company/pull/7", by("eve", false, true)).expect_err("eve's own");
     let said = "\n- source: eve/company is no repository of ours: check it in the code and name the file";
     assert!(elsewhere.reason().contains(said), "{}", elsewhere.reason());
-    assert_eq!(sent(link, by("bo", false, true))?, KEPT);
-    assert_eq!(
-        sent("https://github.com/acme/site/pull/7", by("bo", false, true))?,
-        KEPT
-    );
-    assert_eq!(sent(link, by(&BOT_LOGIN, true, false))?, KEPT);
+    assert_eq!(answer(&sent(link, by("bo", false, true))?), KEPT);
+    let ours = sent("https://github.com/acme/site/pull/7", by("bo", false, true))?;
+    assert_eq!(answer(&ours), KEPT);
+    assert_eq!(answer(&sent(link, by(&BOT_LOGIN, true, false))?), KEPT);
     let silent = Member::new()?
         .propose(&quoted(link), true)
         .expect_err("no such pull request");
@@ -395,20 +426,18 @@ fn a_credential_is_written_nowhere() -> Outcome {
     Ok(())
 }
 
-/// A file's words, a search's two ends, a question and a line the writer can't show are kept as they are; the writer's
-/// own words give way to the ruling they name. Breaks: quote the call as if it had answered; or keep a note under a topic
-/// without the reason why nothing brings it.
+/// A file's words, a search's two ends and a line the writer can't show are kept as they are; the writer's own words give
+/// way to the ruling they name. Break: quote the call as if it had answered.
 #[test]
 fn each_kind_of_line_is_kept() -> Outcome {
     let member = Member::new()?;
-    let topic = "text: Merge main instead of a rebase.\non: topic\ntopic: Git\nquestion: How does a branch follow main?\n\
-                 unseen: it is a choice while one works\n\
-                 without: a workflow file\nwithout: refusing to allow\nsource: ada/company/docs/git.md\n\
-                 quote: merge main into the branch\ntouches: none\nroles: all\nrepositories: all\n";
-    let silent = topic.replace("unseen: it is a choice while one works\n", "");
-    let refused = member.propose(&silent, false).expect_err("no reason").to_string();
-    assert!(refused.contains("- unseen: it has no answer"), "{refused}");
-    assert_eq!(member.propose(topic, false)?, KEPT);
+    let search = with("source", "ada/company/docs/git.md")
+        .replace("quote:", "quote: merge main into the branch")
+        .replace(
+            "without: [remote rejected] … (refusing to allow a GitHub App",
+            "without: a workflow file\nwithout: refusing to allow",
+        );
+    member.propose(&search, true)?;
     let own = with("source", "session").replace("quote:", "quote: as D-001 says");
     member.propose(&own, true)?;
     let ran = with("source", "session")
@@ -416,7 +445,6 @@ fn each_kind_of_line_is_kept() -> Outcome {
         .replace("without: [", "without: can't show it: it was in another session [");
     member.propose(&ran, true)?;
     let notes = member.notes()?;
-    assert!(notes.waiting().all(|standing| !standing.lacks_moment()));
     let forms: Vec<_> = notes.waiting().map(|standing| &standing.note.form).collect();
     assert!(
         matches!(&forms[0].without, Without::Steps { count: 2, .. }),
@@ -462,7 +490,7 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
     let told = member.propose(GOOD, false)?;
     assert!(told.contains(&of_developers), "{told}");
     assert!(!told.contains("MANAGER.md") && !told.contains("team-lead.md"), "{told}");
-    assert_eq!(member.propose(GOOD, true)?, KEPT);
+    assert_eq!(answer(&member.propose(GOOD, true)?), KEPT);
     Ok(())
 }
 
@@ -513,7 +541,7 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
     write("docs/rules.md", "- Push nothing on a Friday.\n")?;
     let rule = |name: &str, live: bool| {
         format!(
-            "[[rule]]\nname = \"{name}\"\nwhen = [{{ command = \"git push\" }}]\n\
+            "[[rule]]\nname = \"{name}\"\nwhen = [{{ call = \"git push\" }}]\n\
              say = {{ live = {live}, line = \"Push by its full name: {name}.\" }}\n"
         )
     };
@@ -542,9 +570,7 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
 #[test]
 fn a_word_has_the_forms_its_or_lines_give() -> Outcome {
     let answers = Answers::from("on: answer\nhas: a GitHub App\nor: an OAuth\n  App\nhas: workflow\nseen: x\n");
-    let When::Event { event, .. } = answers.when().map_err(|wrong| wrong.to_string())? else {
-        return Err("no event".into());
-    };
+    let When { event, .. } = answers.when().map_err(|wrong| wrong.to_string())?;
     let forms: Vec<_> = event.has.iter().map(|any| any.forms().join("|")).collect();
     assert_eq!(forms, ["a GitHub App|an OAuth App", "workflow"]);
     let alone = Answers::from("on: answer\nhas:\nor: x\nseen: x").when();

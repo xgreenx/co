@@ -9,29 +9,25 @@ use std::time::{Duration, Instant};
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
-use co_github::github::GitHub;
-use co_ledger::Projects;
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
-use co_review::decided::Holdings as _;
-use co_review::split::{Splits as _, UNREAD};
 use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
-use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
-use co_store::queue::{Queue, QueueRoute};
-use co_store::raised::TellsQuestions as _;
-use co_store::roster::{Directory, Roster};
+use co_store::queue::Queue;
+use co_store::roster::Roster;
 use co_store::store::{ReadStore, Store};
-use co_store::task::{NoCarry, Task, TaskFile, Tasks, Telling};
+use co_store::task::{NoCarry, Task, TaskFile, Tasks as _, Telling};
 use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
+use co_watch::queues::{QueueRoute, Queued};
 use co_watch::stillneeded::{Asking, Kept, Stops};
 use co_watch::watcher::{Input, Next, Watch};
 
+use crate::cmd::msg::ANSWER;
 use crate::cmd::order::{MoveArgs, OrderArgs};
 use crate::cmd::slack::handed::HandedFile;
 use crate::main_head::MainHead;
@@ -42,9 +38,6 @@ use crate::{Checked, Command, Company, Context};
 const LIST: Duration = Duration::from_secs(50);
 /// How long the publisher's notice to the managers may take.
 const TELL_DEADLINE: Duration = Duration::from_secs(10);
-/// How long `co queue` waits for the daemon: it folds every task's log and asks GitHub which earlier heads each
-/// waiting PR's head carries.
-const QUEUE: Duration = Duration::from_secs(50);
 
 /// `task`, `queue` and `publish`: the task store's commands.
 #[derive(Debug, Subcommand)]
@@ -73,6 +66,8 @@ pub enum TaskCommand {
     Quiet,
     /// say whether an open task that nothing moves is still needed (its team lead or manager)
     Needed(NeededArgs),
+    /// give an open task another title, in plain words (its manager or team lead)
+    Title(TitleArgs),
     /// put an open task first or last among the tasks, or an open row of one first or last in it (manager)
     Move(MoveArgs),
     /// let a task be told of in the chat (its manager or team lead)
@@ -206,51 +201,6 @@ pub struct ShowArgs {
     pub id: TaskId,
 }
 
-impl ShowArgs {
-    /// The task's page, with what the owner decided for all of it. One whose texts stay with its members is refused to
-    /// any other caller, a member that left the staff too.
-    fn page(&self, company: &Company<'_>) -> Result<String, Refusal> {
-        let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
-        let store = company.reader()?;
-        let id = self.id.as_str();
-        let task = store.load(id).map_err(|e| refused(&e))?;
-        let closed = company.build().closed_tasks().map_err(|e| refused(&e))?;
-        let staff = Directory::load(store).map_err(|e| refused(&e))?;
-        if !staff.shows(&task, company.session()?, &closed) {
-            return Err(refused(&format!("{id} stays with its members")));
-        }
-        let github = company.pr_states()?;
-        let github = github.as_ref().map(|github| github as &dyn GitHub);
-        let questions = task
-            .id
-            .parse()
-            .map_err(|e| refused(&e))
-            .and_then(|id| company.of(&[id]));
-        let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
-        let page = Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))?;
-        let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
-        let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
-        let split = match task.last_split() {
-            Some(last) => {
-                let plan = store.text(id, TaskFile::Plan).map_err(|e| refused(&e))?;
-                let split = company.looking()?.split_of(&self.id, &plan);
-                let split = split.inspect_err(|error| tracing::warn!(%error, "co task show: the counts of its split"));
-                let split = split.map_or(UNREAD.to_owned(), |split| split.to_string());
-                let answer = match &last.answer {
-                    Some(why) => format!(
-                        "- First: {}\n- Side by side: {}\n- Tests: {}\n",
-                        why.first, why.beside, why.tests
-                    ),
-                    None => "- Nobody said yet why no other split is faster.\n".to_owned(),
-                };
-                format!("The split of its rows, as the plan stands:\n{split}What its planner said of it:\n{answer}")
-            }
-            None => String::new(),
-        };
-        Ok(format!("{page}{split}{}", decided.page()))
-    }
-}
-
 /// `co task quiet`: each open task as the question whether it is still needed reads it.
 struct Quieted(Vec<QuietTask>);
 
@@ -330,23 +280,24 @@ pub struct QueueArgs {
 
 impl QueueArgs {
     /// The review queue: folded here with no carry on a `CO_STORE` folder, whose PRs GitHub does not hold, else
-    /// the daemon's, which reads each PR's carry from GitHub.
-    fn read(&self, company: &Company<'_>) -> Result<Queue, Refusal> {
+    /// the daemon's, which holds what GitHub last told of each PR.
+    fn read(&self, company: &Company<'_>) -> Result<Queued, Refusal> {
         match company.copy_folder() {
             Some(_) => {
                 let limits = company
                     .build()
                     .limits()
                     .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
-                Queue::read(company.reader()?, &limits, &mut NoCarry)
-                    .map_err(|e| Refusal::new(format!("co queue: {e}")))
+                let queue = Queue::read(company.reader()?, &limits, &mut NoCarry, &|_| false)
+                    .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                Ok(Queued { queue, behind: None })
             }
-            None => Ok(daemon::ask::<QueueRoute>(company.daemon()?, &(), QUEUE)?),
+            None => Ok(daemon::ask::<QueueRoute>(company.daemon()?, &(), ANSWER)?),
         }
     }
 
     /// `queue` as this command prints it: JSON on one line, else a line per seat type with its waiting PRs.
-    fn printed(&self, queue: &Queue) -> Result<String, Refusal> {
+    fn printed(&self, queue: &Queued) -> Result<String, Refusal> {
         if self.json {
             let json = serde_json::to_string(queue).map_err(|e| Refusal::new(format!("co queue: {e}")))?;
             return Ok(format!("{json}\n"));
@@ -371,6 +322,28 @@ impl TellArgs {
         ctx.out
             .write_all(format!("{} is {telling}\n", self.id).as_bytes())
             .map_err(|e| Refusal::new(format!("co task: {e}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co task title <id> <title>`.
+#[derive(Debug, Args)]
+pub struct TitleArgs {
+    /// the task
+    pub id: TaskId,
+    /// its new title: what it is for, in words a reader outside it knows
+    pub title: String,
+}
+
+impl TitleArgs {
+    /// Writes the title through `ctx`'s store as the caller's.
+    fn run(self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let mut co = company.acting(company.store(checked)?)?;
+        let task = co.retitle(self.id.as_str(), &self.title)?;
+        ctx.out
+            .write_all(format!("{}: {}\n", task.id, task.title).as_bytes())
+            .map_err(|e| Refusal::new(format!("co task title: {e}")))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -464,6 +437,7 @@ impl Command for TaskArgs {
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Order(order) => order.queue(),
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Title(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::KeepBack(_)) => QueueCheck::Stop(Stop::Hold),
             TaskArgs::Task(TaskCommand::Release(_)) => QueueCheck::Forward,
@@ -487,7 +461,7 @@ impl Command for TaskArgs {
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Show(show)) => {
-                let page = show.page(&ctx.company)?;
+                let page = ctx.company.page_of(&show.id)?;
                 ctx.out
                     .write_all(page.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task show: {e}")))?;
@@ -504,6 +478,7 @@ impl Command for TaskArgs {
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Needed(needed)) => needed.run(ctx, &checked),
+            TaskArgs::Task(TaskCommand::Title(title)) => title.run(ctx, &checked),
             TaskArgs::Queue(args) => {
                 let printed = args.printed(&args.read(&ctx.company)?)?;
                 ctx.out

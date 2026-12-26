@@ -1,0 +1,103 @@
+//! What a member does next, and how its requests stand.
+
+use std::sync::{Arc, Mutex};
+
+use co_ledger::decisions::KeptLedger;
+use co_messages::answer::Served;
+use co_review::state::StateRoute;
+use co_watch::conflicts::given::{GivenRoute, Givens};
+use co_watch::crowded::CrowdRoute;
+use co_watch::duty::Records;
+use co_watch::next::{NextRoute, Nexts};
+
+use super::Handlers;
+use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::fresh::Freshness;
+use crate::cmd::daemon::moving::Moving;
+use crate::cmd::daemon::news::News;
+use crate::cmd::daemon::own_runs::OwnRuns;
+use crate::cmd::daemon::pieces::Pieces;
+use crate::cmd::daemon::rests::Rests;
+use crate::cmd::daemon::states::States;
+use crate::cmd::daemon::{Daemon, MIRRORS};
+
+impl Common<'_> {
+    /// The handlers of a member's next piece, its rest and its news, of where a request stands, and of the
+    /// App's tokens for its calls.
+    pub fn work(&self) -> Handlers {
+        let Daemon { home, store, id, .. } = self.daemon;
+        let identify = &self.identify;
+        let sending = self.sending();
+        let reading = self.reading();
+        let questioning = self.questioning();
+        let moving = Moving {
+            room: self.room.clone(),
+            runs: Arc::new(OwnRuns::of(home.clone())),
+        };
+        let looks = || {
+            let staff = Arc::clone(&self.staff) as _;
+            self.daemon.looks(&self.room, &self.github, staff)
+        };
+        let pieces = Pieces {
+            looks: looks(),
+            store: Arc::clone(&self.daemon.store),
+            moving: moving.clone(),
+            identify: identify.clone(),
+            on_the_way: Mutex::default(),
+        };
+        let states = States {
+            looks: looks(),
+            standings: Arc::clone(&self.standings),
+        };
+        let news = News {
+            looks: looks(),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
+        let rests = Rests {
+            looks: looks(),
+            store: Arc::clone(&self.daemon.store),
+            room: self.room.clone(),
+            moving,
+            identify: identify.clone(),
+            said: Mutex::default(),
+        };
+        let freshness = Freshness {
+            looks: looks(),
+            room: self.room.clone(),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            work: self.daemon.home.work(),
+        };
+        let nexts = Nexts {
+            store: Arc::clone(store.reading()),
+            standings: Arc::clone(&self.standings),
+            holds: Arc::new(sending),
+            items: Arc::new(reading.clone()),
+            questions: Arc::new(questioning.clone()),
+            raised: Arc::new(questioning),
+            ledger: KeptLedger::of(Arc::clone(store.reading())),
+            taken: Arc::new(reading),
+            records: Records::of(home, id),
+        };
+        let givens = Givens {
+            records: Records::of(home, id),
+            mirrors: self.daemon.mirrors(MIRRORS),
+        };
+        let tokens = self.daemon.tokens(identify.clone());
+        vec![
+            Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
+            Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
+            Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
+            Arc::new(rests),
+            Arc::new(freshness),
+            Arc::new(pieces),
+            Arc::new(news),
+            Arc::new(tokens),
+        ]
+    }
+}

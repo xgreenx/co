@@ -8,6 +8,7 @@ pub mod ancestry;
 pub(crate) mod api;
 pub mod checkout;
 pub mod commit;
+pub mod counts;
 pub mod error;
 pub mod gate;
 pub mod gh;
@@ -36,7 +37,7 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::commit::Commit;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull,
     Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::record::HeadRecord;
@@ -69,8 +70,6 @@ pub trait GitHub: Sync {
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>>;
     /// Each PR's state.
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
-    /// Each PR's state and opener.
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>>;
     /// The base branch of each PR, with the commit GitHub compares it with.
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
     /// `pr` as one answer shows it; none where GitHub does not show it, or it has no commit.
@@ -135,6 +134,8 @@ pub trait GitHub: Sync {
     fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>>;
     /// The open and merged pull requests of `repo` that changed last, up to a hundred.
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
+    /// The open pull requests of `repo`, up to a hundred, the one that changed last first.
+    fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>>;
     /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
     fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.

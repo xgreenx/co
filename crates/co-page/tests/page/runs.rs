@@ -54,8 +54,9 @@ struct Queue {
 }
 
 impl RunQueue for Queue {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
-        let runs: Vec<(Entry, State)> = self.runs.iter().filter(|run| asked(run.0.id)).cloned().collect();
+    fn runs(&self, from: u64, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+        let named = |run: &&(Entry, State)| run.0.id >= from && asked(run.0.id);
+        let runs: Vec<(Entry, State)> = self.runs.iter().filter(named).cloned().collect();
         self.read
             .lock()
             .expect("the numbers")
@@ -96,6 +97,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         process: None,
         started,
         place: None,
+        quiet: false,
         shut: None,
         ended,
         end,

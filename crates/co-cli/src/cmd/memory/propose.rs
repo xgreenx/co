@@ -15,9 +15,8 @@ use std::{env, fs, io, iter};
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, NoteId, Refusal, RoleNames};
-use co_ledger::Signature;
 use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
-use co_ledger::notes::{Event, Form, Needed, NoteMoment, Notes, Source, State, Without};
+use co_ledger::notes::{Event, Form, Needed, Notes, Source, State, Without};
 use co_memory::search::Bm25;
 use co_reader::Screen;
 use co_roles::roles::Catalog;
@@ -251,7 +250,7 @@ pub struct Proposal<'p> {
     pub body: &'p str,
     /// The task it works on.
     pub task: Option<String>,
-    /// Whether it saw where its event would have come.
+    /// Whether to keep it: the member saw where its event would have come.
     pub save: bool,
 }
 
@@ -278,7 +277,7 @@ impl Proposal<'_> {
     pub fn of(self, company: &Company<'_>, store: &Store, folder: &Path) -> Result<String, Refusal> {
         let refused = |what: &str, error: &dyn Error| Refusal::new(format!("{what}: {error}"));
         let transcripts = Transcripts::of(company, store)?;
-        let session = company.conversation()?;
+        let session = company.conversation(store)?;
         let session = session.ok_or_else(|| Refusal::new("run it inside your Claude Code session"))?;
         let id = session.parse::<SessionId>().map_err(|e| refused("your session", &e))?;
         let transcript = Transcript::of_session(&transcripts.projects, &id)
@@ -345,21 +344,17 @@ impl Proposal<'_> {
             }
             .to_string());
         }
-        let (mut form, moment) = checks.form(&answers).inspect_err(|back| {
+        let (event, mut form) = checks.form(&answers).inspect_err(|back| {
             if let Back::Wrong(wrong) = back {
                 desk.log(Outcome::Back {
                     fields: wrong.iter().map(|wrong| wrong.field.name()).collect(),
                 });
             }
         })?;
-        // `--save` comes after an answer that showed them.
-        let already = match self.save {
-            true => String::new(),
-            false => checks.told.nearest(answers.note(), &form.roles).to_string(),
-        };
-        if let (Needed::Event(event), false) = (&form.needed, self.save) {
-            let told = Told::of(event, desk.transcripts, &desk.screen)
-                .map_err(|error| Refusal::new(format!("the members' transcripts do not read: {error}")))?;
+        let told = Told::of(&event, desk.transcripts, &desk.screen)
+            .map_err(|error| Refusal::new(format!("the members' transcripts do not read: {error}")))?;
+        if !self.save {
+            let already = checks.told.nearest(answers.note(), &form.roles);
             desk.log(Outcome::Shown);
             return Ok(format!("{already}{told}{AFTER_TOLD}"));
         }
@@ -373,27 +368,14 @@ impl Proposal<'_> {
             }
             let (standing, line) = notes.add(form, &desk.by, self.task, desk.now)?;
             write.add_rows(&[line], "note")?;
-            if let Some(moment) = moment {
-                let signature = Signature {
-                    by: &desk.by,
-                    at: desk.now,
-                };
-                let (_, line) =
-                    Notes::of(&*write)?.give_moment(standing.note.id, moment, signature, desk.screen.approvals)?;
-                write.add_rows(&[line], "note")?;
-            }
             Ok::<_, Refusal>(standing)
         })?;
         let id = kept.note.id;
         desk.log(Outcome::Kept { id });
-        let already = match already.is_empty() {
-            true => already,
-            false => format!("{already}If one does: co note end {id} --because …\n"),
-        };
         let learned = desk.workplace.as_ref();
         let learned = learned.map_or_else(String::new, |place| format!("learned in {place}\n"));
         Ok(format!(
-            "kept {id}\n{learned}{already}Run `co memory read {id}` in the background: it tells you what its reader says.\n"
+            "{told}kept {id}\n{learned}Run `co memory read {id}` in the background: it tells you what its reader says.\n"
         ))
     }
 }
@@ -423,9 +405,9 @@ impl Checks<'_> {
         }
     }
 
-    /// The form `answers` give, once every line they name stands where they say, and beside one under a topic why no
-    /// program sees its moment; else everything wrong with them.
-    pub fn form(&self, answers: &Answers) -> Result<(Form, Option<NoteMoment>), Back> {
+    /// The form `answers` give and the event that brings it, once every line they name stands where they say; else
+    /// everything wrong with them.
+    pub fn form(&self, answers: &Answers) -> Result<(Event, Form), Back> {
         let mut reading = Reading::default();
         let text = reading.part(answers.text());
         let when = reading.part(answers.when());
@@ -437,7 +419,7 @@ impl Checks<'_> {
         let repositories = reading.part(answers.repositories());
 
         let mut sought = Sought::default();
-        if let Some(When::Event {
+        if let Some(When {
             event,
             seen: Some(line),
         }) = &when
@@ -457,11 +439,7 @@ impl Checks<'_> {
         }
         let stood = self.witness.find(&sought)?;
 
-        let moment = match &when {
-            Some(When::Topic { unseen, .. }) => Some(NoteMoment::Unseen { why: unseen.clone() }),
-            _ => None,
-        };
-        let needed = when.map(|when| stood.needed(when)).and_then(|read| reading.part(read));
+        let event = when.map(|when| stood.event(when)).and_then(|read| reading.part(read));
         let without = harm
             .map(|harm| self.without(harm, &stood))
             .and_then(|read| reading.part(read));
@@ -471,13 +449,13 @@ impl Checks<'_> {
             Some(Ok(source)) => Some(source),
             None => None,
         };
-        let first = text.zip(needed).zip(without).zip(source);
+        let first = text.zip(event).zip(without).zip(source);
         let rest = program.zip(touches).zip(roles).zip(repositories);
         match first.zip(rest) {
-            Some(((((text, needed), without), source), (((program, touches), roles), repositories))) => Ok((
-                Form {
+            Some(((((text, event), without), source), (((program, touches), roles), repositories))) => {
+                let form = Form {
                     text,
-                    needed,
+                    needed: Needed::Event(event.clone()),
                     program,
                     without,
                     source,
@@ -485,9 +463,9 @@ impl Checks<'_> {
                     roles,
                     repositories,
                     learned_in: None,
-                },
-                moment,
-            )),
+                };
+                Ok((event, form))
+            }
             None => Err(reading.0.into()),
         }
     }

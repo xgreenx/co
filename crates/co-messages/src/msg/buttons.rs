@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use co_core::{Repo, Sha, Whole as _};
+use co_core::{PullRequestRef, Repo, Sha, Whole as _};
 use jiff::Timestamp;
 
 use crate::awaited::Item;
@@ -16,9 +16,11 @@ use crate::messages::presses::PressedAct;
 use crate::messages::record::PrHold;
 use crate::messages::room::{Part, Room};
 use crate::msg::press::{NotPressed, Pressing};
+use crate::msg::requests::Stood;
 
-/// The buttons of the owner's list, each read from GitHub when it is new, when an event names it, when a press
-/// on it was refused and every [`KeptButtons::PERIOD`]. A press never relies on it: it reads GitHub itself.
+/// The buttons of the owner's list. One that is about a pull request is read when it is new and when that moved, by
+/// what the daemon keeps of it. GitHub is asked for the others: when one is new, when an event names it, when a press
+/// on it was refused and every [`KeptButtons::PERIOD`]. A press never relies on any of this: it reads GitHub itself.
 pub struct KeptButtons {
     pressing: Pressing,
     kept: Mutex<BTreeMap<u32, Kept>>,
@@ -67,13 +69,15 @@ impl Subject {
         Some(press.stand(None))
     }
 
-    /// Whether an event on `repo`, its pull request `number` or its commit `head` may move the button.
-    fn named(&self, repo: &Repo, number: Option<u64>, head: Option<&Sha>) -> bool {
-        let Some(act) = &self.item.button else {
-            return false;
-        };
-        let pr = act.pr().map(|pr| pr.number);
-        act.repo() == repo && ((pr.is_some() && pr == number) || head == Some(act.head()))
+    /// The pull request the button is about; none for one that starts a run or publishes a release.
+    fn pr(&self) -> Option<&PullRequestRef> {
+        self.item.button.as_ref()?.pr()
+    }
+
+    /// Whether an event on `repo` and its commit `head` may move the button, which is about no pull request.
+    fn named(&self, repo: &Repo, head: Option<&Sha>) -> bool {
+        let about = |act: &Act| act.pr().is_none() && act.repo() == repo && head == Some(act.head());
+        self.item.button.as_ref().is_some_and(about)
     }
 }
 
@@ -89,13 +93,15 @@ pub struct Standing {
 /// What GitHub last told of a button.
 struct Kept {
     subject: Subject,
+    /// How its pull request stood when the button was read; none for one about no pull request.
+    stood: Option<Stood>,
     /// The last stand, and when GitHub told it.
     told: Option<(Stand, Timestamp)>,
     /// What GitHub had told of it when the room last heard.
     shown: Option<Stand>,
     asked: Timestamp,
-    /// When it is read again.
-    due: Timestamp,
+    /// When it is read again though nothing moved; none for one that its pull request moves.
+    due: Option<Timestamp>,
 }
 
 impl Kept {
@@ -107,13 +113,14 @@ impl Kept {
 }
 
 impl KeptButtons {
-    /// How long a stand is kept before GitHub is read again without an event: a branch that moves on or a
+    /// How long the stand of a button about no pull request is kept before GitHub is read again without an event: a
     /// deployment's approval may send none.
     pub const PERIOD: Duration = Duration::from_secs(5 * 60);
-    /// How long after a read that failed, or that found a stop which was not there before, GitHub is read again: it may
-    /// still have been working out whether a pull request merges.
+    /// How long after a read that failed, or of a button about no pull request that found a stop which was not there
+    /// before, it is read again.
     pub const AGAIN: Duration = Duration::from_secs(60);
-    /// The least time between two reads of one button, so that the many events of one CI run cost few.
+    /// The least time between two reads of one button about no pull request, so that the many events of one CI run cost
+    /// few.
     pub const GAP: Duration = Duration::from_secs(10);
     /// How old a stand may be. An older one is no answer.
     pub const STALE: Duration = Duration::from_secs(15 * 60);
@@ -156,21 +163,31 @@ impl KeptButtons {
         })
     }
 
-    /// Takes in an event on `repo`, its pull request `number` or its commit `head`: a button it may move is read soon.
-    pub fn hear(&self, repo: &Repo, number: Option<u64>, head: Option<&Sha>) {
-        self.read_soon(|subject| subject.named(repo, number, head));
+    /// Takes in an event on `repo` and its commit `head`: a button it may move is read soon, but for one that its pull
+    /// request moves.
+    pub fn hear(&self, repo: &Repo, head: Option<&Sha>) {
+        self.read_soon(|subject| subject.named(repo, head));
     }
 
     /// Reads the buttons of `items` soon: a press on them was refused, so they may stand otherwise than the owner read.
     pub fn refused(&self, items: &[u32]) {
-        self.read_soon(|subject| items.contains(&subject.item.n));
+        let of_items = |subject: &Subject| items.contains(&subject.item.n);
+        let prs: Vec<PullRequestRef> = self
+            .kept()
+            .values()
+            .filter(|one| of_items(&one.subject))
+            .filter_map(|one| one.subject.pr().cloned())
+            .collect();
+        prs.iter().for_each(|pr| self.pressing.requests.ask(pr));
+        self.read_soon(|subject| of_items(subject) && subject.pr().is_none());
     }
 
     fn read_soon(&self, about: impl Fn(&Subject) -> bool) {
         let mut kept = self.kept();
         let mut found = false;
         for one in kept.values_mut().filter(|one| about(&one.subject)) {
-            one.due = one.due.min(one.asked + KeptButtons::GAP);
+            let soon = one.asked + KeptButtons::GAP;
+            one.due = Some(one.due.map_or(soon, |due| due.min(soon)));
             found = true;
         }
         drop(kept);
@@ -178,6 +195,19 @@ impl KeptButtons {
             self.news.fetch_add(1, Ordering::SeqCst);
             self.pressing.room.wake();
         }
+    }
+
+    /// How the pull request of `subject` stands; none where the button is not to be read at `now`: it is not due and
+    /// stands as it was read, or GitHub has told nothing yet of its pull request.
+    fn due(&self, subject: &Subject, now: Timestamp) -> Option<Option<Stood>> {
+        let stood = match subject.pr() {
+            Some(pr) => Some(self.pressing.requests.stood(pr)?),
+            None => None,
+        };
+        let kept = self.kept();
+        let read = kept.get(&subject.item.n).filter(|kept| kept.subject == *subject);
+        let waits = read.is_some_and(|kept| kept.stood == stood && kept.due.is_none_or(|due| due > now));
+        (!waits).then_some(stood)
     }
 
     /// Reads each button that is due, and forgets those off the list; answers when the next is due.
@@ -192,16 +222,16 @@ impl KeptButtons {
         let asks_github = subjects.into_iter().filter(|subject| subject.logged().is_none());
         for subject in asks_github {
             let now = self.pressing.clock.now();
-            let waits = self
-                .kept()
-                .get(&subject.item.n)
-                .is_some_and(|kept| kept.subject == subject && kept.due > now);
-            if !waits {
-                self.read(subject, now);
+            if let Some(stood) = self.due(&subject, now) {
+                self.read(subject, stood, now);
             }
         }
-        let latest = self.pressing.clock.now() + KeptButtons::PERIOD;
-        self.kept().values().map(|kept| kept.due).fold(latest, Timestamp::min)
+        let now = self.pressing.clock.now();
+        let latest = now + KeptButtons::PERIOD;
+        let kept = self.kept();
+        // One that is due and was not read waits for what is kept to tell of its pull request.
+        let due = kept.values().filter_map(|kept| kept.due).filter(|due| *due > now);
+        due.fold(latest, Timestamp::min)
     }
 
     /// Reads the buttons as they come due, for as long as the daemon runs.
@@ -209,7 +239,8 @@ impl KeptButtons {
         let room = &self.pressing.room;
         let state = |mailroom: &Mailroom| {
             let news = self.news.load(Ordering::SeqCst);
-            (mailroom.list_changes(), room.moves(Part::Conflicts), news)
+            let requests = self.pressing.requests.moves();
+            (mailroom.list_changes(), room.moves(Part::Conflicts), news, requests)
         };
         loop {
             let read = room.read(state);
@@ -219,32 +250,36 @@ impl KeptButtons {
         }
     }
 
-    /// Asks GitHub where the button of `subject` stands, and counts in the room a stand that is another one.
-    fn read(&self, subject: Subject, asked: Timestamp) {
+    /// Reads where the button of `subject` stands, its pull request by how it `stood` as the daemon keeps it, and
+    /// counts in the room a stand that is another one.
+    fn read(&self, subject: Subject, stood: Option<Stood>, asked: Timestamp) {
         let n = subject.item.n;
-        self.begin(subject.clone(), asked);
-        let read = self.pressing.stand(&subject.item);
+        self.begin(subject.clone(), stood, asked);
+        let read = match stood {
+            Some(_) => self.pressing.kept_stand(&subject.item),
+            None => self.pressing.stand(&subject.item),
+        };
         let now = self.pressing.clock.now();
         let mut kept = self.kept();
         let Some(one) = kept.get_mut(&n) else { return };
-        let mut wait = KeptButtons::PERIOD;
+        let mut wait = stood.is_none().then_some(KeptButtons::PERIOD);
         match read {
             Ok(Some(stand)) => {
                 let known = one.told.as_ref().is_some_and(|(told, _)| *told == stand);
                 if matches!(stand, Stand::Stopped { .. } | Stand::Held { .. }) && !known {
-                    wait = KeptButtons::AGAIN;
+                    wait = wait.map(|_| KeptButtons::AGAIN);
                 }
                 one.told = Some((stand, now));
             }
-            // The item lost its button meanwhile, and the next look forgets it.
+            // The item lost its button meanwhile, and the next look forgets it; or what is kept does not tell yet.
             Ok(None) => {}
             Err(error) => {
                 KeptButtons::warn(n, &error);
-                wait = KeptButtons::AGAIN;
+                wait = Some(KeptButtons::AGAIN);
             }
         }
         // An event during the read is of something GitHub may not have told in it.
-        one.due = one.due.min(now + wait);
+        one.due = one.due.into_iter().chain(wait.map(|wait| now + wait)).min();
         let last = one.last(now);
         let moved = last != one.shown;
         one.shown = last;
@@ -254,18 +289,20 @@ impl KeptButtons {
         }
     }
 
-    /// Notes that GitHub is asked at `asked`, keeping what it told of the same `subject` before.
-    fn begin(&self, subject: Subject, asked: Timestamp) {
+    /// Notes that `subject`, whose pull request `stood` so, is read at `asked`, keeping what was told of the same
+    /// before.
+    fn begin(&self, subject: Subject, stood: Option<Stood>, asked: Timestamp) {
         let n = subject.item.n;
         let mut kept = self.kept();
         let before = kept.remove(&n).filter(|kept| kept.subject == subject);
         let (told, shown) = before.map_or((None, None), |kept| (kept.told, kept.shown));
         let one = Kept {
             subject,
+            stood,
             told,
             shown,
             asked,
-            due: asked + KeptButtons::PERIOD,
+            due: None,
         };
         kept.insert(n, one);
     }

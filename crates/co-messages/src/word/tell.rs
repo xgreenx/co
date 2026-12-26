@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _, WordId};
 use co_store::Row;
+use co_store::order::Subtask;
 use co_store::roster::Directory;
 use co_store::task::Task;
 
@@ -46,7 +47,12 @@ impl WorkNotices {
         let directory = &reach.directory;
         let news = match applied {
             Applied::Task(task) => News::paused(said.id, task, directory),
-            Applied::Row { task, row: Some(row) } => News::moved(said.id, task, row, directory),
+            Applied::Row {
+                task,
+                row: Some(row),
+                waiting,
+            } => News::moved(said.id, task, row, directory)
+                .or_else(|| News::cancelled(said.id, task, row, waiting, directory)),
             _ => None,
         };
         let Some(News { address, to, text }) = news else {
@@ -125,6 +131,38 @@ impl News {
             address: format!("those at work on {name} of {id}"),
             to: leads.map(|(member, _)| member.clone()).chain(holder).collect(),
             text: format!("{text} It stays with {}: a move stops nobody.", take.name),
+        })
+    }
+
+    /// Whether `word` cancelled `row` of `task`, for which `waiting` wait, or took that back: for the team leads of the task
+    /// and the member who took it.
+    fn cancelled(word: WordId, task: &Task, row: &Row, waiting: &[Subtask], directory: &Directory) -> Option<News> {
+        let ends = task.events.iter().find_map(|event| match &event.body {
+            Body::RowCancelled(cancelled) if cancelled.word == word => Some(cancelled.state.is_some()),
+            _ => None,
+        })?;
+        let (id, name) = (&task.id, row.id());
+        let text = match ends {
+            true => format!("{OWNER} cancelled row {name} of {id} ({word}): nobody works on it any more."),
+            false => format!("{OWNER} took back the cancel of row {name} of {id} ({word}): it goes on as before."),
+        };
+        let waiting: Vec<String> = waiting.iter().map(ToString::to_string).collect();
+        let text = match waiting.is_empty() {
+            true => text,
+            false => format!(
+                "{text} These wait for it and never begin until their `after` names it no more: {}.",
+                waiting.join(", ")
+            ),
+        };
+        let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
+        let holder = task.take_of(row).and_then(|take| directory.resolve(&take.name).ok());
+        Some(News {
+            address: format!("those at work on {name} of {id}"),
+            to: leads
+                .map(|(member, _)| member.clone())
+                .chain(holder.into_iter().flatten())
+                .collect(),
+            text,
         })
     }
 }

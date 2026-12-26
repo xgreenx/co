@@ -1,6 +1,7 @@
 //! Which repositories merge a complete line by themselves, and which changes stay a person's: approvals.toml's
 //! `[gate.merge.self]`.
 
+use jiff::SignedDuration;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -14,10 +15,16 @@ use crate::subject::Repo;
 #[serde(deny_unknown_fields)]
 pub(crate) struct SelfMerges {
     repos: Vec<Repo>,
+    /// Whether the settings check of a merge stands for a check on GitHub, where GitHub requires none.
+    #[serde(default)]
+    settings_check: bool,
     /// The importances of routing.toml that a person merges.
     by_hand: Vec<String>,
     /// The paths that a person merges whatever their importance.
     by_hand_paths: Globs,
+    /// How long a request rests before it merges, such as `5m`: until then a member can still hold it.
+    #[serde(default)]
+    wait: SignedDuration,
     /// The jobs whose failure on the default branch keeps only some requests.
     #[serde(default)]
     after_merge: Vec<AfterMerge>,
@@ -67,22 +74,13 @@ pub enum ByHand {
 impl SelfMerges {
     /// The path rules of its importances, from `routing`. An error for an importance that is not there.
     fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
-        let unknown = self
-            .by_hand
-            .iter()
-            .filter(|name| !routing.importance.contains_key(*name));
-        let unknown: Vec<String> = unknown.cloned().collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "[gate.merge.self] by_hand importance",
-                named: unknown,
-                known: routing.importance.keys().cloned().collect(),
-            });
-        }
-        let rules = routing
-            .paths
-            .iter()
-            .filter(|rule| self.by_hand.contains(&rule.importance));
+        ConfigError::unless_known(
+            "[gate.merge.self] by_hand importance",
+            &self.by_hand,
+            routing.importance.keys(),
+        )?;
+        let paths = routing.paths.iter();
+        let rules = paths.filter(|rule| self.by_hand.contains(&rule.importance));
         self.rules = Some(rules.cloned().collect());
         Ok(())
     }
@@ -130,6 +128,16 @@ impl MergeTable {
     /// The repositories whose complete merge lines may merge by themselves.
     pub fn by_itself(&self) -> &[Repo] {
         self.by_itself.as_ref().map_or(&[], |table| &table.repos)
+    }
+
+    /// Whether the settings check of a merge stands for a check on GitHub, where GitHub requires none.
+    pub fn takes_settings_check(&self) -> bool {
+        self.by_itself.as_ref().is_some_and(|table| table.settings_check)
+    }
+
+    /// How long after its line, and after the last verdict on it, a request merges by itself at the earliest.
+    pub fn wait_by_itself(&self) -> SignedDuration {
+        self.by_itself.as_ref().map_or(SignedDuration::ZERO, |table| table.wait)
     }
 
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs

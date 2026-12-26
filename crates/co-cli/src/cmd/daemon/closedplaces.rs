@@ -60,11 +60,12 @@ impl ClosedPlaces {
 
 impl Duty for ClosedPlaces {
     const NAME: &'static str = "closed places";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = Refusal;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        self.serves(now).unwrap_or(EVERY)
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        Some(now + self.serves(now)?)
     }
 
     fn follows(&self) -> Vec<PathBuf> {

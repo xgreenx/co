@@ -1,19 +1,23 @@
-//! The reminders `co remind` keeps: each open one is told to the manager as its day starts.
+//! The reminders `co remind` keeps: each open one of the owner's is told to the manager as its day starts, and each later
+//! look to its member, from its day on each day until it ends.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::MANAGER;
-use co_ledger::{LogError, Reminder, Reminders};
+use co_ledger::reminders::Look;
+use co_ledger::{Reminder, Reminders};
 use co_messages::messages::record::Wake;
+use co_store::roster::RosterError;
 use co_store::store::ReadStore;
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::day::NextDay as _;
-use crate::duty::{Duty, Tell};
+use crate::day::{DAY, NextDay as _};
+use crate::duty::{Duty, PassError, Tell};
 
 /// The due reminders duty: one pass as each UTC day starts. A reminder added or moved to a day already told of is
 /// not told: the manager wrote it that day.
@@ -47,17 +51,43 @@ impl DueReminders {
     }
 }
 
+impl DueReminders {
+    /// What asks for each of the later looks due by `today`: their writer, or a member of their role once they are gone.
+    fn looks(&self, reminders: &Reminders, today: Date) -> Result<Vec<Tell>, RosterError> {
+        let due = reminders.looks().into_iter();
+        let due: Vec<(&Reminder, &Look)> = due.filter(|(reminder, _)| reminder.due.date() <= today).collect();
+        if due.is_empty() {
+            return Ok(Vec::new());
+        }
+        let roster = self.store.roster()?;
+        let tells = due.into_iter().map(|(Reminder { id, text, .. }, Look { row, by, role })| {
+            let address = match roster.member(by) {
+                Some(_) => by,
+                None => role,
+            };
+            let text = format!(
+                "The later look at {row} is due, {id}: {text}\nLook once, some 15 minutes. It still works: `co remind done \
+                 {id} --seen \"<what you looked at and the number>\"`. It does not: `co remind done {id} --fails \"<the \
+                 finding>\"`, which the lead of its task hears."
+            );
+            Tell::notice(address, text, Wake::Now)
+        });
+        Ok(tells.collect())
+    }
+}
+
 impl Duty for DueReminders {
     const NAME: &'static str = "reminders";
+    const EVERY: Duration = DAY;
     type Told = RemindersTold;
-    type Error = LogError;
+    type Error = PassError;
 
-    /// Until the next UTC day starts.
-    fn every(&self, now: Timestamp) -> Duration {
-        now.until_next_day()
+    /// When the next UTC day starts.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        now.next_day()
     }
 
-    fn pass(&mut self, told: &mut RemindersTold, now: Timestamp) -> Result<Vec<Tell>, LogError> {
+    fn pass(&mut self, told: &mut RemindersTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let (today, last) = (now.utc_day(), told.at.map(|at| at.utc_day()));
         let reminders = Reminders::of(&*self.store)?;
         let mut text = String::new();
@@ -68,10 +98,16 @@ impl Duty for DueReminders {
             }
         }
         told.at = Some(now);
+        // Once a day, however often the daemon starts.
+        let mut tells = match last.is_none_or(|last| today > last) {
+            true => self.looks(&reminders, today)?,
+            false => Vec::new(),
+        };
         if text.is_empty() {
-            return Ok(Vec::new());
+            return Ok(tells);
         }
         let text = format!("Reminders due. End each with `co remind done <id>` or `co remind move <id> <day>`:{text}");
-        Ok(vec![Tell::notice(MANAGER, text, Wake::Now)])
+        tells.push(Tell::notice(MANAGER, text, Wake::Now));
+        Ok(tells)
     }
 }

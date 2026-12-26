@@ -9,8 +9,8 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, CompanyRoles, ConfigError, MANAGER, Minute, Refusal, Refuses, StaffLimits, StoreJson, TEAM_LEAD, WordId,
-    json_lines,
+    At, Build, CompanyRoles, ConfigError, MANAGER, Minute, Proc, Refusal, Refuses, SessionRecords, StaffLimits,
+    StoreJson, TEAM_LEAD, WordId, json_lines,
 };
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
@@ -24,6 +24,7 @@ use crate::store::StoreError;
 use crate::task::{Staffing, Task, Tasks};
 use proof::{Proven, Unlifted};
 
+mod callers;
 mod directory;
 mod hire;
 mod proof;
@@ -31,6 +32,7 @@ mod seating;
 mod session;
 mod stop;
 
+pub use callers::Callers;
 pub use directory::{Directory, DirectoryError};
 pub use hire::Hire;
 pub use proof::Proof;
@@ -95,6 +97,8 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Except::is_empty")]
         except: Except,
     },
+    /// Rows that go on beside those the standing hold excepts; an older co passes it over, and they stay held.
+    LetGo(LetGo),
     /// A revoke of the owner's the watcher read in a member's conversation.
     Revoked {
         /// When the owner typed it.
@@ -271,6 +275,25 @@ pub struct Hold {
     pub except: Except,
 }
 
+/// Rows the owner let go on while a hold of his stands: when it was recorded, and what shows his words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LetGo {
+    /// When it was recorded.
+    pub at: At,
+    /// The prompt, or the number of the owner's word.
+    pub entry: String,
+    /// His words for it.
+    pub words: String,
+    /// The rows.
+    pub rows: Except,
+}
+
+impl From<LetGo> for Change {
+    fn from(let_go: LetGo) -> Change {
+        Change::LetGo(let_go)
+    }
+}
+
 impl From<Hold> for Change {
     /// The staff log's line that starts the hold.
     fn from(hold: Hold) -> Change {
@@ -373,6 +396,8 @@ pub struct Roster {
     pub running: BTreeMap<String, Running>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
+    /// The prompts and words that let rows go on under a hold: none of them lifts the hold itself.
+    let_by: BTreeSet<String>,
     /// By session, when the owner last said that its stop is lifted.
     pub lifted: BTreeMap<String, At>,
     /// The owner's revokes, each prompt once, in the order first read.
@@ -411,6 +436,14 @@ impl Roster {
     /// The roster the store's log records.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Roster, RosterError> {
         Change::log_text(tasks)?.parse()
+    }
+
+    /// The Claude conversation that the session above `chain`'s command runs, by `records` and by what this log says the
+    /// session began last ([`SessionRecords::conversation`]).
+    pub fn conversation(&self, records: &SessionRecords, chain: &[Proc]) -> Option<String> {
+        let (session, _) = records.claude_session(chain)?;
+        let began = self.running.get(&session).map(|running| running.conversation.as_str());
+        records.conversation(chain, began)
     }
 
     fn apply(&mut self, change: Change) {
@@ -464,16 +497,7 @@ impl Roster {
                         self.last_held = Some(at);
                         self.stretch = Some(at);
                     }
-                    Some(standing) if standing.except != except => {
-                        let ended = self.stretch.map(|began| EndedHold {
-                            began,
-                            ended: at,
-                            except: standing.except,
-                        });
-                        self.ended_holds.extend(ended);
-                        self.stretch = Some(at);
-                    }
-                    Some(_) => {}
+                    Some(standing) => self.turns(standing.except, &except, at),
                 }
                 let hold = Hold {
                     at,
@@ -483,6 +507,18 @@ impl Roster {
                 };
                 self.unlifted.add(&hold);
                 self.hold = Some(hold);
+            }
+            Change::LetGo(LetGo { at, entry, rows, .. }) => {
+                // A hold of every turn says that nothing goes on: no row loosens it.
+                if let Some(mut hold) = self.hold.take() {
+                    if !hold.of_every_turn() {
+                        let except = hold.except.with(&rows);
+                        let before = mem::replace(&mut hold.except, except);
+                        self.turns(before, &hold.except, at);
+                        self.let_by.insert(entry);
+                    }
+                    self.hold = Some(hold);
+                }
             }
             Change::Quiet(quieted) => self.quiet.push(quieted),
             Change::Began(Began {
@@ -537,6 +573,20 @@ impl Roster {
             }
             Change::Other => {}
         }
+    }
+
+    /// Ends the stretch of the standing hold under `before` at `at`, where `after` names other rows and tasks.
+    fn turns(&mut self, before: Except, after: &Except, at: At) {
+        if before == *after {
+            return;
+        }
+        let ended = self.stretch.map(|began| EndedHold {
+            began,
+            ended: at,
+            except: before,
+        });
+        self.ended_holds.extend(ended);
+        self.stretch = Some(at);
     }
 
     /// Notes that `session` left a place on the staff: it is fired unless it holds another.
@@ -623,12 +673,37 @@ impl Roster {
         })
     }
 
+    /// The `rows` that go on from `now` beside those the standing hold excepts, on `proof`, said after that hold. One prompt
+    /// or word may let several go.
+    pub fn let_go(&self, proof: &Proof<'_>, rows: Except, now: Timestamp) -> Result<LetGo, Refusal> {
+        let Some(hold) = &self.hold else {
+            return Err(Refusal::new("no hold stands"));
+        };
+        if hold.of_every_turn() {
+            return Err(Refusal::new(format!(
+                "{hold}: it stops every turn, so no row goes on by its name. Say the hold again with --except"
+            )));
+        }
+        if rows.within(&hold.except) {
+            let named: Vec<&str> = rows.names().collect();
+            return Err(Refusal::new(format!("{} goes on already", named.join(", "))));
+        }
+        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &self.lifts)?;
+        Ok(LetGo {
+            at: At::exact(now),
+            entry,
+            words,
+            rows,
+        })
+    }
+
     /// The hold's end at `now`, on `proof`, said after the hold; each prompt or word lifts once.
     pub fn lift(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Change, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
         };
-        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &self.lifts)?;
+        let used = self.lifts.union(&self.let_by).cloned().collect();
+        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &used)?;
         Ok(Change::Lifted {
             at: At::exact(now),
             entry,

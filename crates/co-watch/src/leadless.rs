@@ -11,14 +11,13 @@ use co_core::{FileStamp, MANAGER, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::Plan;
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Step, Task, TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, PassError, Tell};
 
 /// How long the duty sleeps when the store says nothing: a change it missed is told after a day at most.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -46,17 +45,6 @@ pub enum Lack {
 pub struct LeadlessTold {
     #[serde(default)]
     told: BTreeMap<String, BTreeSet<Lack>>,
-}
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum LeadlessError {
-    /// The tasks or a plan did not read.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The roster did not read.
-    #[error(transparent)]
-    Roster(#[from] RosterError),
 }
 
 impl Leadless {
@@ -106,12 +94,9 @@ impl Lack {
 
 impl Duty for Leadless {
     const NAME: &'static str = "leadless";
+    const EVERY: Duration = IDLE;
     type Told = LeadlessTold;
-    type Error = LeadlessError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        IDLE
-    }
+    type Error = PassError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(Changes {
@@ -122,9 +107,9 @@ impl Duty for Leadless {
         })))
     }
 
-    fn pass(&mut self, told: &mut LeadlessTold, _: Timestamp) -> Result<Vec<Tell>, LeadlessError> {
+    fn pass(&mut self, told: &mut LeadlessTold, _: Timestamp) -> Result<Vec<Tell>, PassError> {
         let tasks = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let mut now = BTreeMap::new();
         let mut list = String::new();
         for task in &tasks {
@@ -180,7 +165,7 @@ struct Changes {
 }
 
 impl Changes {
-    fn look(&self) -> Result<Seen, LeadlessError> {
+    fn look(&self) -> Result<Seen, PassError> {
         let stands = |task: &Arc<Task>| {
             let path = self.store.root().join(&task.id).join(TaskFile::Plan.to_string());
             let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
@@ -197,7 +182,7 @@ impl Changes {
             Ok((task.id.clone(), stands))
         };
         let tasks = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         Ok(Seen {
             tasks: tasks
                 .iter()

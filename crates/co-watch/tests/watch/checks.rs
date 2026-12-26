@@ -77,11 +77,16 @@ impl Checkout {
 
 /// A company whose tests leave no container, and the cost of this test program.
 fn own() -> OwnChecks {
+    own_at(Path::new("/nowhere"))
+}
+
+/// The same with its home at `home`.
+fn own_at(home: &Path) -> OwnChecks {
     OwnChecks {
         tests: TestsOf {
-            home: Home::at("/nowhere"),
+            home: Home::at(home),
             store: Arc::new(ReadStore::folder("/nowhere")),
-            labels: None,
+            labels: Box::new(|| Ok(None)),
         },
         costs: Box::new(OwnCosts),
         github: Arc::new(FakeGitHub::default()),
@@ -459,6 +464,57 @@ fn a_docker_that_answers_but_not_what_it_keeps_is_a_failed_check() {
     }
 }
 
+/// Breaks: tell a copy that is the same; pass over a file that is gone, which the program names beside its answer; tell what
+/// a program that failed printed; or keep its colours.
+#[test]
+fn a_copy_that_differs_is_told_with_its_mend_and_a_failed_look_without_its_words() {
+    let checkout = Checkout::new();
+    let home = checkout.root().join("home");
+    let folder = home.join("menus");
+    fs::create_dir_all(&folder).expect("the copy's folder");
+    let row = r#"
+[[check]]
+name = "menus"
+every = "1d"
+to = "manager"
+same_copy = { folder = "menus", run = ["/bin/sh", "compare", "--look"], same = "Nothing changed", mend = "Copy it." }
+"#;
+    let place = folder.display();
+    let differs = format!("The copy in {place} differs. Copy it.\n");
+    let failed = format!(
+        "`/bin/sh compare --look` in {place} failed, so nobody knows whether the copy there is the same. Run it there and \
+         read why. Copy it."
+    );
+    for (program, said) in [
+        ("echo 'Nothing changed: it matches.'", None),
+        (
+            r"printf 'Changes:\n \033[31mM\033[m soup.md\n'; echo $1",
+            Some(format!("{differs}Changes:\n M soup.md\n--look")),
+        ),
+        (
+            "echo 'Nothing changed: it matches.'; echo 'gone: tea.md' >&2",
+            Some(format!("{differs}Nothing changed: it matches.\ngone: tea.md")),
+        ),
+        ("echo 'the key of the safe'; exit 1", Some(failed)),
+    ] {
+        fs::write(folder.join("compare"), program).expect("the program");
+        let mut duty = Checks::new(
+            checkout.load(row).expect("the check"),
+            checkout.root().to_owned(),
+            System::default(),
+            Env::current(),
+            own_at(&home),
+        );
+        let tells = duty.pass(&mut ChecksTold::default(), at(NOON)).expect("a pass");
+        let said: Vec<Tell> = said
+            .into_iter()
+            .map(|said| Tell::notice(MANAGER, said, Wake::Now))
+            .collect();
+        assert_eq!(tells, said, "{program}");
+        assert_eq!(duty.tried()[0].failed, None, "{program}");
+    }
+}
+
 /// Breaks: take the program where a row names two works; let `needs` stand beside a check of co's own; give a figure a
 /// default; or pass over an unknown key.
 #[test]
@@ -507,6 +563,10 @@ fn a_row_names_one_check_with_all_its_figures() {
             "no address",
         ),
         ("deployed_image = { called = \"the oven\" }", "pods"),
+        (
+            "same_copy = { folder = \"menus\", run = [\"compare\"], same = \"Same.\" }",
+            "mend",
+        ),
     ] {
         let refused = row(work).expect_err(work);
         assert!(refused.contains(says), "{work}: {refused}");

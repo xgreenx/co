@@ -7,13 +7,15 @@ sample = true
 repository = "your-login/your-company"
 # The repository that holds co's own code.
 program = "xgreenx/co"
-# Your own repositories that strangers read. What is sent there with `gh`, and to `program`, passes `build/names.sh` first.
+# Your own repositories that strangers read. What is sent there with `gh`, and to `program`, passes `co names` first.
 public = []
 
 [owner]
 # What co calls you, and your GitHub login.
 name = "Owner"
 login = "your-login"
+# The address your commits carry in the clones of `public`: GitHub's `<id>+<login>@users.noreply.github.com`.
+email = "your-login@users.noreply.github.com"
 
 # The members' own GitHub App. Without one, any name stands here.
 [app]

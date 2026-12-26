@@ -3,7 +3,7 @@
 //! turn.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
+use std::ops::Range;
 
 use co_core::{At, PullRequestRef, Refusal};
 use jiff::Timestamp;
@@ -61,7 +61,7 @@ impl Except {
     }
 
     /// Whether `row` of `task` goes on, by its own name or with its whole task.
-    fn lets(&self, task: &str, row: &str) -> bool {
+    pub fn lets(&self, task: &str, row: &str) -> bool {
         self.whole(task) || self.0.contains(&format!("{task}/{row}"))
     }
 
@@ -76,8 +76,13 @@ impl Except {
             .filter_map(move |named| named.strip_prefix(task)?.strip_prefix('/'))
     }
 
+    /// What goes on here, and what `more` names beside it.
+    pub(crate) fn with(&self, more: &Except) -> Except {
+        self.0.union(&more.0).cloned().collect()
+    }
+
     /// Whether all that goes on here goes on under `other` too.
-    pub(crate) fn within(&self, other: &Except) -> bool {
+    pub fn within(&self, other: &Except) -> bool {
         self.names().all(|named| match named.split_once('/') {
             Some((task, row)) => other.lets(task, row),
             None => other.whole(named),
@@ -105,6 +110,37 @@ impl EndedHold {
     /// Whether it held every row of `task` while it stood.
     pub fn holds_all(&self, task: &str) -> bool {
         !self.except.touches(task)
+    }
+}
+
+impl Roster {
+    /// When a hold of the owner's stopped `row` of `task`; one that stands has no end yet.
+    pub fn held_times(&self, task: &str, row: &str) -> Vec<Range<Timestamp>> {
+        let ended = self.ended_holds.iter().filter(|hold| hold.holds(task, row));
+        let stands = self.hold.iter().filter(|hold| hold.holds(task, row));
+        ended
+            .map(|hold| hold.began.into()..hold.ended.into())
+            .chain(stands.map(|hold| hold.at.into()..Timestamp::MAX))
+            .collect()
+    }
+}
+
+impl Roster {
+    /// Who goes on with the pull request `pr`, by session and name: the member that linked it to one of the `open`
+    /// tasks. None for one that no such task links or that somebody outside the company opened, and where the task is
+    /// paused or a hold of the owner's stops the request.
+    pub fn goes_on<'t>(
+        &self,
+        open: impl IntoIterator<Item = &'t Task>,
+        pr: &PullRequestRef,
+    ) -> Option<(&'t str, &'t str)> {
+        open.into_iter().find_map(|task| {
+            let member = task.self_reviewer(pr)?;
+            let stops = |hold: &Hold| hold.holds_request(&task.id, task.rows_of(pr));
+            let rests = task.paused.is_some() || self.hold.as_ref().is_some_and(stops);
+            let name = task.names.get(member).map_or(member, String::as_str);
+            (!rests).then_some((member, name))
+        })
     }
 }
 
@@ -154,15 +190,6 @@ impl Standing {
         match Roster::of(tasks) {
             Ok(roster) => roster.hold.map_or(Standing::Going, Standing::Held),
             Err(error) => Standing::Unread(error),
-        }
-    }
-
-    /// Whether a hold stops `row` of `task`; an unread staff log stops every row.
-    pub fn holds(&self, task: &str, row: &str) -> bool {
-        match self {
-            Standing::Going => false,
-            Standing::Held(hold) => hold.holds(task, row),
-            Standing::Unread(_) => true,
         }
     }
 
@@ -216,23 +243,5 @@ impl Roster {
             ))),
             None => Ok(()),
         }
-    }
-
-    /// How long holds stopped `row` of `task` between `from` and `to`, the one that stands counted to `to`.
-    pub fn held_for(&self, task: &str, row: &str, from: Timestamp, to: Timestamp) -> Duration {
-        let standing = self
-            .hold
-            .iter()
-            .filter(|hold| hold.holds(task, row))
-            .filter_map(|_| self.stretch.map(|began| (Timestamp::from(began), to)));
-        let ended = self
-            .ended_holds
-            .iter()
-            .filter(|ended| ended.holds(task, row))
-            .map(|ended| (Timestamp::from(ended.began), Timestamp::from(ended.ended)));
-        ended
-            .chain(standing)
-            .filter_map(|(began, ended)| Duration::try_from(ended.min(to).duration_since(began.max(from))).ok())
-            .sum()
     }
 }

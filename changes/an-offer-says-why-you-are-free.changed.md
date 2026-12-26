@@ -1,0 +1,1 @@
+- **An offer and the next piece begin with why their reader is free,** "You are free: your 2 open pieces wait for others (Fee for its review, Menu for a version).", and end with what goes first when a review sends one back.

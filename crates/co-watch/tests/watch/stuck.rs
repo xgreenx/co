@@ -128,7 +128,7 @@ fn a_question_is_told_once_when_it_stood_five_minutes() {
     assert_eq!(window.duty.every(now), Duration::from_secs(60));
 
     let text = "**dry-peer is stuck at a question in its own window since 2026-12-18 10:00 UTC** and goes on only once a \
-                person answers it there. It holds up a call of Bash that runs `git`, `tee`, `make`. Unread there: 6.";
+                person answers it there. It holds up a call of Bash that names `git`, `tee`, `make`. Unread there: 6.";
     let told = ["dry-team-lead", "manager"].map(|to| (to.to_owned(), text.to_owned()));
     assert_eq!(window.turn("2026-12-18T10:05:00Z"), told);
     assert_eq!(window.turn("2026-12-18T10:30:00Z"), none);

@@ -9,7 +9,7 @@ use crate::headchecks::{HeadChecks, PERIOD};
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError, KeptCarry, News, Outcome, Title};
+use co_github::{ByPr, Checks, Ci, GitHub, GitHubError, KeptCarry, News, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::buttons::KeptButtons;
@@ -95,32 +95,6 @@ impl Titled {
     }
 }
 
-/// How a head's checks stand together.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Checks {
-    /// Every check passed.
-    Passing,
-    /// One failed.
-    Failing,
-    /// None failed and one has not ended.
-    Pending,
-    /// No check ran.
-    #[default]
-    None,
-}
-
-impl From<&Ci> for Checks {
-    fn from(ci: &Ci) -> Checks {
-        match ci.outcome() {
-            Some(Outcome::Passed) => Checks::Passing,
-            Some(Outcome::Failed) => Checks::Failing,
-            None if ci.state.is_some() => Checks::Pending,
-            None => Checks::None,
-        }
-    }
-}
-
 impl Standing {
     /// A PR in `state`, its head's checks as `ci` holds them.
     fn of(state: PrState, ci: Option<&Ci>) -> Standing {
@@ -158,9 +132,9 @@ pub trait Hears: Send + Sync {
 }
 
 impl Hears for KeptButtons {
-    /// Has each button read again soon whose act is on the PR or the commit `event` names.
+    /// Has each button about no PR read again soon whose act is on the commit `event` names.
     fn hear(&self, event: &GitHubEvent) {
-        KeptButtons::hear(self, &event.repo, event.number, event.head.as_ref());
+        KeptButtons::hear(self, &event.repo, event.head.as_ref());
     }
 }
 

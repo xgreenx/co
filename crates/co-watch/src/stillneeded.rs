@@ -21,7 +21,7 @@ use co_store::raised::{Answer, TellsQuestions as _};
 use co_store::roster::{EndedHold, Hold, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Task, TaskFile, Tasks as _, Telling};
-use co_store::{Label, Need, Plan, What};
+use co_store::{Label, Plan};
 use co_usage::stamp::UtcDay as _;
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
@@ -126,8 +126,6 @@ pub enum Spared {
     Owner,
     /// It was moved to [`Orbit::Later`].
     Later,
-    /// A row waits for this day, the nearest ahead: in its `after` cell or the reason it is held.
-    Day(Date),
     /// Somebody said that it is needed; it rests until this day.
     Needed(Date),
 }
@@ -140,7 +138,6 @@ impl fmt::Display for Spared {
             Spared::Stopped => write!(f, "stopped by {OWNER}"),
             Spared::Owner => write!(f, "waits for {OWNER}"),
             Spared::Later => f.write_str("moved to later"),
-            Spared::Day(day) => write!(f, "waits for {day}"),
             Spared::Needed(day) => write!(f, "needed, not asked about before {day}"),
         }
     }
@@ -215,28 +212,7 @@ impl Kept<'_> {
         if let Some((at, _)) = needed {
             return Some(Spared::Needed((at + REST).utc_day()));
         }
-        self.waits_for(now.utc_day()).map(Spared::Day)
-    }
-
-    /// The nearest day after `today` that an unfinished row waits for, by its `after` cell or the reason it is held.
-    fn waits_for(&self, today: Date) -> Option<Date> {
-        let rows = self.plan.open_rows().into_iter();
-        let days = rows.flat_map(|row| {
-            let named = row.needs.iter().map(|need| need.what.clone());
-            let held = row.on_hold().into_iter().flat_map(|reason| {
-                let words = reason.split(|c: char| c.is_whitespace() || ",;()[]`*".contains(c));
-                words
-                    .map(|word| Need::of(word.trim_end_matches(['.', ':'])).what)
-                    .collect::<Vec<_>>()
-            });
-            named.chain(held).collect::<Vec<_>>()
-        });
-        days.filter_map(|what| match what {
-            What::Day(day) => Some(day),
-            What::Row { .. } | What::Request(_) | What::Release(_) | What::Draft(_) | What::Question { .. } => None,
-        })
-        .filter(|day| *day > today)
-        .min()
+        None
     }
 
     /// The question to the owner, for `id`, whose `intake` says what it is for; `last` moved it, and `unsure` says
@@ -389,10 +365,7 @@ impl<O: Owner> StillNeeded<O> {
             let questions = self.sends.room.of(&id)?;
             let words = questions.answer(&question).and_then(Answer::words);
             if words.is_some_and(|words| words.starts_with("yes")) {
-                let session = Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                };
+                let session = Session::watcher();
                 let writer = Writer {
                     session: &session,
                     routing: &self.routing,
@@ -471,17 +444,14 @@ impl<O: Owner> StillNeeded<O> {
 
 impl<O: Owner> Duty for StillNeeded<O> {
     const NAME: &'static str = "still-needed";
+    const EVERY: Duration = EVERY;
     type Told = StillNeededTold;
     type Error = StillNeededError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
-
     fn pass(&mut self, told: &mut StillNeededTold, now: Timestamp) -> Result<Vec<Tell>, StillNeededError> {
         self.answered(told, now)?;
-        let roster = Roster::of(&*self.store)?;
-        let stops = Stops::from(&roster);
+        let roster = self.store.roster()?;
+        let stops = Stops::from(&*roster);
         let listed: BTreeSet<String> = self.sends.room.read(|mailroom| {
             let details = mailroom.awaited_items().filter_map(|item| item.details.as_ref());
             details

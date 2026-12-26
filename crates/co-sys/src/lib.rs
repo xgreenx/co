@@ -1,6 +1,6 @@
 //! The operating system calls no safe crate offers, each behind a safe function with typed arguments, the free space of a
-//! disk, the lock of a file, a regular file by its path and a folder of the user's own. Each `unsafe` block carries a
-//! `// SAFETY:` line, which clippy requires.
+//! disk, the bytes that files take, the lock of a file, a regular file by its path and a folder of the user's own. Each
+//! `unsafe` block carries a `// SAFETY:` line, which clippy requires.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -19,6 +19,7 @@ mod lock;
 mod notifications;
 mod process;
 mod session;
+mod size;
 mod space;
 mod thread;
 
@@ -29,5 +30,6 @@ pub use lock::FileLock;
 pub use notifications::Notifications;
 pub use process::{Entry, Process};
 pub use session::NewSession;
+pub use size::Size;
 pub use space::{Bytes, FreeSpace, OwnSpace};
 pub use thread::ThisThread;

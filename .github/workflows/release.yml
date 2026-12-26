@@ -19,20 +19,49 @@ env:
   # `yes`: a version publishes itself, marked as a pre-release until a person takes the mark off. `no`: it stays a draft,
   # which a person publishes.
   VERSIONS_PUBLISH: 'yes'
-  # `yes`: each state of main is built and publishes itself. `no`: a push that changes no number builds nothing.
-  MAIN_PUBLISHES: 'no'
+  # `yes`: each state of main is built and publishes itself, but for those that come while a version is on its way. `no`: a
+  # push that changes no number builds nothing.
+  MAIN_PUBLISHES: 'yes'
   CARGO_TERM_COLOR: always
 
 jobs:
-  # A newer push stops it for a state of main, and never for a version.
+  # A version is tested here: no newer push drops this run.
   ci:
     name: ci
     needs: number
-    concurrency:
-      group: release-ci-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
-      cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
-    if: needs.number.outputs.build == 'yes'
+    if: needs.number.outputs.version == 'yes'
     uses: ./.github/workflows/ci.yml
+
+  # A state of main is tested by the run of `ci.yml` that the same push starts. GitHub drops that run where a newer push
+  # comes while it waits, and then this state is not built.
+  tested:
+    name: Tested
+    needs: number
+    if: needs.number.outputs.version == 'no' && needs.number.outputs.build == 'yes'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.tests.outputs.passed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Wait for the run of its tests
+        id: tests
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            run=$(gh run list --workflow ci.yml --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+            [ -z "$run" ] || break
+            sleep 10
+          done
+          [ -n "$run" ]
+          if gh run watch "$run" --exit-status --interval 30 > /dev/null; then
+            echo passed=yes >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::its tests did not pass, or gave way to a newer push: this state of main is not built"
+          fi
 
   number:
     name: The number
@@ -53,6 +82,7 @@ jobs:
         id: number
         env:
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           number() {
             git show "$1:crates/co-cli/Cargo.toml" | sed -nE '/^\[package\]/,/^\[/s/^version = "([^"]*)"$/\1/p'
@@ -63,7 +93,14 @@ jobs:
           [[ "$now" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           # The first run of this workflow builds the number it finds.
           if [ "$now" = "$before" ] && git cat-file -e "$BEFORE:.github/workflows/release.yml"; then
-            { echo version=no; echo "build=$MAIN_PUBLISHES"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
+            build=$MAIN_PUBLISHES
+            # A version that is on its way has no release yet, or a draft, which GitHub does not show by its tag. It gets
+            # the machines alone.
+            if ! gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/$now"; then
+              echo "::notice::$now is not published yet, so this state of main is not built"
+              build=no
+            fi
+            { echo version=no; echo "build=$build"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
             exit
           fi
           newest=$(grep -m1 '^## ' CHANGELOG.md)
@@ -74,14 +111,17 @@ jobs:
           { echo version=yes; echo build=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
 
   # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
-  # on no output. A state of main is tried once, and a newer push stops it. A version is tried twelve times, one after
-  # the other, and nothing stops it. A try that had a machine is the last, whatever its result.
+  # on no output. A state of main is tried once. A version is tried three times, one after the other; where none had a
+  # machine, a person runs the workflow's run again. No newer push stops a build that goes on; of the states of main that
+  # wait for it the newest alone stays. A try that had a machine is the last, whatever its result. The build waits for the
+  # tests of its commit.
   build:
     name: Build
-    needs: [ci, number]
+    needs: [ci, tested, number]
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.tested.outputs.passed == 'yes') }}
     concurrency:
       group: release-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
-      cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 45
     outputs: &outputs
@@ -143,7 +183,7 @@ jobs:
               # The newest part of the changes, without its heading.
               awk '/^## / { part++; next } part == 1' "$GITHUB_WORKSPACE/CHANGELOG.md"
             else
-              echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted once five newer ones are out."
+              echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted after a day."
             fi
           } > "$RUNNER_TEMP/notes.md"
           mv "$RUNNER_TEMP/notes.md" .
@@ -183,103 +223,13 @@ jobs:
     env: *env
     steps: *steps
 
-  build-fourth:
-    name: Build, fourth try
-    needs: [number, build-third]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-third.result) && !needs.build-third.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-fifth:
-    name: Build, fifth try
-    needs: [number, build-fourth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-fourth.result) && !needs.build-fourth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-sixth:
-    name: Build, sixth try
-    needs: [number, build-fifth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-fifth.result) && !needs.build-fifth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-seventh:
-    name: Build, seventh try
-    needs: [number, build-sixth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-sixth.result) && !needs.build-sixth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-eighth:
-    name: Build, eighth try
-    needs: [number, build-seventh]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-seventh.result) && !needs.build-seventh.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-ninth:
-    name: Build, ninth try
-    needs: [number, build-eighth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-eighth.result) && !needs.build-eighth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-tenth:
-    name: Build, tenth try
-    needs: [number, build-ninth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-ninth.result) && !needs.build-ninth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-eleventh:
-    name: Build, eleventh try
-    needs: [number, build-tenth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-tenth.result) && !needs.build-tenth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-twelfth:
-    name: Build, twelfth try
-    needs: [number, build-eleventh]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-eleventh.result) && !needs.build-eleventh.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
   # helps then: the version needs a new number.
   publish:
     name: Publish
-    needs: [ci, number, build, build-second, build-third, build-fourth, build-fifth, build-sixth, build-seventh, build-eighth, build-ninth, build-tenth, build-eleventh, build-twelfth]
-    if: ${{ !cancelled() && needs.ci.result == 'success' && join(needs.*.outputs.sha256, '') != '' }}
+    needs: [ci, tested, number, build, build-second, build-third]
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.tested.outputs.passed == 'yes') && join(needs.*.outputs.sha256, '') != '' }}
     concurrency:
       # Of the states of main one is published at a time; a version waits for nothing.
       group: publish-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
@@ -369,11 +319,13 @@ jobs:
             echo "$TAG stays a draft until a person publishes it" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Delete the states of main but the last five
+      # One that a company serves has lost its mark as a pre-release, and stays.
+      - name: Delete the states of main that are older than a day
         if: needs.number.outputs.version == 'no'
         run: |
-          gh release list --limit 100 --json tagName,isDraft,createdAt --jq '
-              [.[] | select(.tagName | test("^main-[0-9a-f]{8}$"))] | sort_by(.createdAt) | reverse | .[5:][]
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease,createdAt --jq '
+              .[] | select(.tagName | test("^main-[0-9a-f]{8}$"))
+              | select(.isPrerelease and (.createdAt | fromdate) < now - 86400)
               | "\(.tagName) \(.isDraft)"' |
             while read -r tag draft; do
               # A draft has no tag yet.

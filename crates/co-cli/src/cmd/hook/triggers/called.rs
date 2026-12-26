@@ -2,17 +2,17 @@
 
 use std::borrow::Cow;
 use std::iter;
-use std::path::PathBuf;
-
-use co_usage::shell::Ran;
+use std::path::{Path, PathBuf};
 
 use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::heard::commands;
 use crate::cmd::hook::triggers::event::Event;
 use crate::cmd::hook::triggers::exit::FailedText;
 
 /// How a tool result opens in a transcript when its output went to a file.
 const PERSISTED: &str = "<persisted-output>";
+
+/// The endings of the files that hold a program.
+const PROGRAMS: [&str; 9] = ["py", "sh", "js", "mjs", "ts", "rb", "pl", "rs", "zsh"];
 
 /// A tool call with its output, as `co hook post` reads one, and the search a ToolSearch call names.
 pub(crate) struct Call {
@@ -36,26 +36,30 @@ impl Call {
         iter::once(call).chain(messages).collect()
     }
 
-    /// The commands a Bash call ran.
-    pub(crate) fn ran(&self) -> Vec<Ran> {
-        self.tool
-            .tool_input
-            .command
-            .as_deref()
-            .map(Ran::all)
-            .unwrap_or_default()
+    /// The command line of a Bash call, as it stands; empty for another tool's.
+    pub(crate) fn line(&self) -> &str {
+        self.tool.tool_input.command.as_deref().unwrap_or_default()
     }
 
-    /// The path of each file it wrote.
-    pub(crate) fn wrote(&self) -> Vec<String> {
-        let ran = self
+    /// The path of the file its tool wrote.
+    pub(crate) fn wrote(&self) -> Option<Cow<'_, str>> {
+        Some(self.tool.written()?.to_string_lossy())
+    }
+
+    /// The text that may hold a program: what a tool writes to a program's file, and the command line.
+    pub(crate) fn programs(&self) -> impl Iterator<Item = &str> {
+        let given = &self.tool.tool_input;
+        let programs = self
             .tool
-            .tool_input
-            .command
-            .as_deref()
-            .map(commands)
-            .unwrap_or_default();
-        self.tool.files_written(&ran)
+            .written()
+            .and_then(Path::extension)
+            .is_some_and(|ending| PROGRAMS.iter().any(|program| ending == *program));
+        [&given.content, &given.new_string]
+            .into_iter()
+            .flatten()
+            .filter(move |_| programs)
+            .map(String::as_str)
+            .chain([self.line()])
     }
 
     /// Whether its output went to a file.
@@ -74,9 +78,8 @@ impl Call {
         parts.into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
 
-    /// The tool's name and each path, pattern, skill, search and command line the call names, a command line without
-    /// the text of its here-documents, which the shell never runs.
-    pub(crate) fn names(&self) -> impl Iterator<Item = Cow<'_, str>> {
+    /// The tool's name and each path, pattern, skill, search and command line the call names.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         let given = &self.tool.tool_input;
         let named = [
             &given.file_path,
@@ -86,12 +89,10 @@ impl Call {
             &given.skill,
             &self.query,
         ];
-        let command = given.command.as_deref().map(Ran::without_heredocs);
         [self.tool.tool_name.as_str()]
             .into_iter()
             .chain(named.into_iter().flatten().map(String::as_str))
-            .map(Cow::from)
-            .chain(command.map(Cow::from))
+            .chain(given.command.as_deref())
     }
 
     /// The tool's output; a failed call's is its error, without the line that names a command's exit code.

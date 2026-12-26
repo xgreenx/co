@@ -1,18 +1,20 @@
 //! The merge or the approval of a pull request as the owner reads it before a press: what it does, what to read first,
 //! and what stops it.
 
+use std::sync::OnceLock;
+
 use co_core::{Critical, PrState, PullRequestRef, Ruling};
 use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
 use co_store::store::ReadStore;
-use co_store::task::{Judge, NoReviews, Task, Tasks as _};
+use co_store::task::{Carries, ChangedPaths, Judge, NoReviews, Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
 use crate::plain::Plain as _;
-use crate::state::State;
+use crate::state::{Kept, State};
 
 /// What stands on the requests that a joint one brings in.
 #[derive(Default)]
@@ -135,6 +137,37 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         buttons: &Buttons,
         act: &Act,
     ) -> Result<Option<Look>, CompanyError> {
+        self.look_by(github, buttons, act, |company, pr| company.state(github, pr).map(Some))
+    }
+
+    /// [`Company::before_press`] by what was `kept` of GitHub's answers and by the `files` as it listed them: `github`
+    /// is asked only for what neither tells. None where a verdict on the pull request was carried by nobody yet.
+    pub fn kept_press<F: ChangedPaths, C: Carries>(
+        &mut self,
+        github: &impl GitHub,
+        buttons: &Buttons,
+        act: &Act,
+        (kept, files): (Kept<'_, F, C>, Option<Vec<FileDiff>>),
+    ) -> Result<Option<Look>, CompanyError> {
+        self.look_by(github, buttons, act, |company, pr| {
+            let Some(mut state) = company.kept_state(pr, kept)? else {
+                return Ok(None);
+            };
+            state.files = OnceLock::from(files);
+            company.judge_pin(github, pr, &state);
+            Ok(Some(state))
+        })
+    }
+
+    /// `act` as its owner reads it before a press, its pull request as `state` has it; none for an act that is no pull
+    /// request's, and where `state` gives none.
+    fn look_by(
+        &mut self,
+        github: &impl GitHub,
+        buttons: &Buttons,
+        act: &Act,
+        state: impl FnOnce(&mut Self, &PullRequestRef) -> Result<Option<State>, CompanyError>,
+    ) -> Result<Option<Look>, CompanyError> {
         let (pr, head, merges, approves) = match act {
             Act::Merge {
                 pr,
@@ -148,7 +181,9 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 return Ok(None);
             }
         };
-        let state = self.state(github, pr)?;
+        let Some(state) = state(self, pr)? else {
+            return Ok(None);
+        };
         if let Some(why) = state.left(pr, head) {
             let why = match state.standing.merge.state {
                 PrState::Open => format!(

@@ -754,6 +754,40 @@ fn one_entry_speaks_for_several_calls_and_names_its_commit() -> Outcome {
     Ok(())
 }
 
+/// An answer names a commit of the request by its first digits, and the record holds all of them. Breaks: take one that
+/// the request does not hold, or one of two.
+#[test]
+fn an_answer_names_its_commit_by_the_first_digits() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.push(HEAD, TWO);
+    case.link("developer", None)?;
+    let named = |mended: &'static str| Entry {
+        place: Place::Several(&[1, 2]),
+        mended: Some(mended),
+        ..ANSWERS[0]
+    };
+    let refused = |case: &Case, mended| {
+        case.link("developer", Some(&[named(mended)]))
+            .err()
+            .map(|why| why.to_string())
+    };
+    let none = refused(&case, "0123456").ok_or("no commit begins so")?;
+    assert!(
+        none.contains("no commit of") && none.contains("begins with 0123456"),
+        "{none}"
+    );
+    assert!(refused(&case, &HEAD[..6]).is_some_and(|why| why.contains("7 to 40 hex digits")));
+    let twin = format!("{}{}", &HEAD[..7], "0".repeat(33));
+    case.github.older.insert(URL.to_owned(), vec![commit_id(&twin)]);
+    assert!(refused(&case, &HEAD[..7]).is_some_and(|why| why.contains("several commits")));
+
+    case.github.older.clear();
+    case.link("developer", Some(&[named(&HEAD[..7])]))?;
+    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
+    Ok(())
+}
+
 /// A merge of the approves alone waits for the judgement, at a head nobody was asked at too.
 ///
 /// Break: read only heads the log holds.
@@ -1163,6 +1197,30 @@ fn a_lot_asks_half_of_the_requests_one_question_in_place_of_the_sets() -> Outcom
         case.push(HEAD, &["struct Row;"]);
         case.branch(URL, branch);
         assert_eq!(case.link("developer", None)?, "", "no set fits it");
+    }
+    Ok(())
+}
+
+/// Breaks: leave out of one half a set that both are asked, or ask one of them the other sets too.
+#[test]
+fn a_set_for_both_halves_is_asked_beside_the_lot_s_question() -> Outcome {
+    let expected = [
+        &[
+            "1. the change (stored-shape: src/net.rs:1): old-reader, old-rows",
+            "2. the change: simpler",
+        ][..],
+        &["1. the change: simpler", "2. the change: once-more"],
+    ];
+    for (branch, expected) in BRANCHES.into_iter().zip(expected) {
+        let mut case = Case::by_lot(1)?;
+        let lot = "by_lot = { text = \"Look once more.\", each = 1 }\n[[set]]";
+        let both = SETS
+            .replacen("[[set]]", lot, 1)
+            .replace("any = true", "any = true\nboth_halves = true");
+        case.set("questions.toml", &both)?;
+        case.push(HEAD, &["#[derive(Serialize)]", "struct Row;"]);
+        case.branch(URL, branch);
+        assert_eq!(places(&case.link("developer", None)?), expected, "{branch}");
     }
     Ok(())
 }

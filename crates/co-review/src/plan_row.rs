@@ -3,6 +3,7 @@
 
 use co_core::{Refusal, TaskId};
 use co_store::Plan;
+use co_store::steps::{GivenSteps, RowList};
 use co_store::task::Tasks as _;
 use co_store::{NewCell, RowError};
 
@@ -21,6 +22,8 @@ pub struct RowWrite<'a> {
     pub cells: &'a [NewCell],
     /// What comes behind the text of its first cell; of a new row, that text.
     pub more: Option<&'a str>,
+    /// The steps in which it is built, where they come with it.
+    pub steps: Option<&'a GivenSteps>,
 }
 
 impl RowWrite<'_> {
@@ -57,20 +60,27 @@ impl Company<'_> {
         split: SplitAnswer<'_>,
     ) -> Result<Planned, CompanyError> {
         let store = self.store;
+        let steps = row.steps.map(|steps| RowList {
+            row: row.row.to_owned(),
+            steps: steps.clone(),
+        });
+        fn over<'t>(task: &'t TaskId, text: &'t str, split: SplitAnswer<'t>, steps: &'t [RowList]) -> Rewrite<'t> {
+            Rewrite {
+                task_id: task,
+                file: HandFile::Plan,
+                text,
+                base: None,
+                same: &[],
+                split,
+                steps,
+            }
+        }
+        let steps = steps.as_slice();
+        let text = row.over(&store.text(task.as_str(), HandFile::Plan.file())?)?;
+        let known = self.known_for(&over(task, &text, split, steps))?;
         let planned = store.write(|write| {
             let held = write.text(task.as_str(), HandFile::Plan.file())?;
-            let text = row.over(&held)?;
-            self.planned(
-                write,
-                &Rewrite {
-                    task_id: task,
-                    file: HandFile::Plan,
-                    text: &text,
-                    base: None,
-                    same: &[],
-                    split,
-                },
-            )
+            self.written(write, &over(task, &row.over(&held)?, split, steps), known)
         });
         planned.map_err(|error| self.counted(error))
     }

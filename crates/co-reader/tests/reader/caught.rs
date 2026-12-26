@@ -17,7 +17,9 @@ impl Caught {
     pub(crate) fn printing(answer: &str) -> io::Result<Caught> {
         let folder = tempfile::tempdir()?;
         let program = folder.path().join("claude");
-        let script = format!("#!/bin/sh\n/bin/cat > \"$PATH/given\"\n/usr/bin/env > \"$PATH/env\"\necho '{answer}'\n");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PATH/argv\"\n/bin/cat > \"$PATH/given\"\n/usr/bin/env > \"$PATH/env\"\necho '{answer}'\n"
+        );
         fs::write(&program, script)?;
         fs::set_permissions(&program, Permissions::from_mode(0o700))?;
         Ok(Caught(folder))
@@ -32,6 +34,17 @@ impl Caught {
     pub(crate) fn env(&self) -> Env {
         let path = self.0.path().into();
         Env([("PATH".into(), path), ("GH_TOKEN".into(), OsString::from("secret"))].into())
+    }
+
+    /// What the session was given on its input; none where it never started.
+    pub(crate) fn given(&self) -> Option<String> {
+        fs::read_to_string(self.0.path().join("given")).ok()
+    }
+
+    /// The words of its command line.
+    pub(crate) fn argv(&self) -> io::Result<Vec<String>> {
+        let argv = fs::read_to_string(self.0.path().join("argv"))?;
+        Ok(argv.lines().map(str::to_owned).collect())
     }
 
     /// The lines of the environment the session ran in.

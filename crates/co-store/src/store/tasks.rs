@@ -10,7 +10,7 @@ use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing,
 use super::{CURRENT, ReadStore, Store, StoreError, Write};
 use crate::Template;
 use crate::index::Index;
-use crate::roster::Session;
+use crate::roster::{FOLDER, Roster, RosterError, Session};
 use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, Tasks};
 
 /// The folder of the templates a new task's hand-written files start from, in the build folder.
@@ -132,6 +132,24 @@ impl ReadStore {
         Ok(Arc::clone(&index))
     }
 
+    /// The roster as the store holds it now, read again once its file changed.
+    pub fn roster(&self) -> Result<Arc<Roster>, RosterError> {
+        if self.git {
+            self.check_out()?;
+        }
+        let path = self.root.join(FOLDER).join(CURRENT);
+        let mut kept = self.roster.lock().whole();
+        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        if let Some((at, roster)) = kept.as_ref()
+            && *at == stamp
+        {
+            return Ok(Arc::clone(roster));
+        }
+        let roster = Arc::new(Roster::of(self)?);
+        *kept = Some((stamp, Arc::clone(&roster)));
+        Ok(roster)
+    }
+
     /// How each task's log stands, by the task's id.
     pub(crate) fn stamps(&self) -> Result<BTreeMap<String, FileStamp>, StoreError> {
         if self.git {
@@ -141,7 +159,7 @@ impl ReadStore {
         for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
             let path = self.root.join(&id).join(CURRENT);
             let read = match fs::metadata(&path) {
-                Ok(file) if file.is_file() => FileStamp::of(&path),
+                Ok(file) if file.is_file() => FileStamp::told_by(&file).map(Some),
                 Ok(_) => Ok(None),
                 // A name that is no folder holds no log.
                 Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
@@ -190,17 +208,6 @@ impl ReadStore {
 }
 
 impl Store {
-    /// Opens a task: its hand-written files from the build's templates, and its creation as the first event.
-    pub fn create(
-        &self,
-        title: &str,
-        repos: &[String],
-        writer: Writer<'_, impl Carries + ?Sized>,
-        build: &Build,
-    ) -> Result<Task, LoadError> {
-        self.write(|write| write.create(title, repos, writer, build))
-    }
-
     /// Writes the event `decide` takes from the task's state under the store lock; a refusal from it writes nothing. A
     /// message or a PR verdict also appends `text` to the PR's thread, in the same commit.
     pub fn append<E: From<LoadError> + From<StoreError>>(

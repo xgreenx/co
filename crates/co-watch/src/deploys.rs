@@ -12,8 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, WATCHER,
-    Whole as _,
+    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, Whole as _,
 };
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -101,9 +100,10 @@ pub struct RunNews {
 }
 
 /// What [`RunNews`] heard and the duty has not taken yet.
+#[derive(Clone)]
 pub struct Heard {
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
-    bell: Mutex<Option<Receiver<()>>>,
+    bell: Arc<Mutex<Option<Receiver<()>>>>,
 }
 
 impl RunNews {
@@ -128,7 +128,7 @@ impl RunNews {
         };
         let heard = Heard {
             started,
-            bell: Mutex::new(Some(rung)),
+            bell: Arc::new(Mutex::new(Some(rung))),
         };
         (news, heard)
     }
@@ -414,10 +414,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
                 return Ok(());
             }
             let writer = Writer {
-                session: &Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                },
+                session: &Session::watcher(),
                 routing: &self.routing,
                 carry: &mut NoCarry,
             };
@@ -429,15 +426,13 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
 impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for Deploys<G, S> {
     const NAME: &'static str = "deploys";
+    const EVERY: Duration = EVERY;
 
     type Told = DeploysTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        match self.underway.starts_unseen() {
-            true => STEPS,
-            false => EVERY,
-        }
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.underway.starts_unseen().then(|| now + STEPS)
     }
 
     /// The first call takes the bell.

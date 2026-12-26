@@ -16,6 +16,7 @@ pub mod board;
 pub mod by_id;
 pub mod called;
 pub mod goal;
+pub mod hooks;
 pub mod index;
 pub mod log;
 pub mod order;
@@ -33,7 +34,8 @@ pub mod task;
 mod template;
 
 pub use plan::{
-    Label, Need, Needed, NewCell, NewCellError, NoOwner, OffScale, Outside, OwnerCell, Plan, Points, Row, RowError,
-    RowState, Stands, TableLine, Typed, Untyped, Wait, Waits, What, unmarked,
+    DROPPED, Label, Lacks, LastPlanned, Need, Needed, NewCell, NewCellError, Next, NoOwner, OffScale, Outside,
+    OwnerCell, Plain, Plan, Points, Requested, Row, RowChange, RowError, RowRequest, RowState, Served, Stage, Stands,
+    Stood, TableLine, Typed, Untyped, Wait, Waits, What, unmarked,
 };
 pub use template::{Template, TemplateError};

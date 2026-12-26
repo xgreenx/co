@@ -6,23 +6,29 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::Subcommand;
-use co_command::ghapp::{App, AppConfig, GhApp, Operation};
+use co_command::ghapp::{AppConfig, Operation};
 use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
+use co_core::daemon::ask;
 use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
-use co_github::GitHub as _;
+use co_core::{Command as Run, CommandRunner as _, System};
+use co_github::crowd::Few;
+use co_github::{GitHub as _, MainRow};
 use co_messages::queue::QueueCheck;
+use co_watch::crowded::{CrowdAsk, CrowdRoute};
 
 use crate::cmd::env_file::EnvFile;
 use crate::{Checked, Command, Company, Context};
 
+mod git;
 mod push_stop;
 
-use push_stop::PushStopArgs;
+use git::GitArgs;
 
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
@@ -32,13 +38,13 @@ pub enum ShimsArgs {
     /// settings, and when the file they include for the clones of public repositories is not the one co prints. Without
     /// `app.toml` the company has no App, and neither is said.
     Shims,
-    /// The GitHub App's installation tokens: GH_TOKEN for gh, and git's credential helper.
+    /// The GitHub App's logins: gh's, and git's credential helper.
     #[command(subcommand)]
     GhApp(GhAppArgs),
-    /// Asked by the git shim with git's words before it runs them: refused where the owner's stop holds the push they
-    /// make.
-    #[command(hide = true)]
-    PushStop(PushStopArgs),
+    /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports alone and traces that hide
+    /// credentials. Refused: a push that skips its search or that the owner's stop holds, and, in the company's checkout,
+    /// what would change its settings or push past the check of its address.
+    Git(GitArgs),
 }
 
 impl Command for ShimsArgs {
@@ -46,7 +52,7 @@ impl Command for ShimsArgs {
         match self {
             // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
             // `shims` before it reads anything.
-            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::PushStop(_) => QueueCheck::Read,
+            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::Git(_) => QueueCheck::Read,
         }
     }
 
@@ -97,7 +103,7 @@ impl Command for ShimsArgs {
                 Ok(ExitCode::SUCCESS)
             }
             ShimsArgs::GhApp(call) => Ok(call.run(&ctx.company)),
-            ShimsArgs::PushStop(push) => push.run(&ctx.company),
+            ShimsArgs::Git(call) => call.run(&ctx.company),
         }
     }
 }
@@ -139,11 +145,6 @@ impl Checkout {
 /// A call of `gh-app`, as `bin/gh-app` takes it.
 #[derive(Debug, Subcommand)]
 pub enum GhAppArgs {
-    /// Print an installation token for one repository: GH_TOKEN for gh.
-    Token {
-        /// owner/name
-        repo: String,
-    },
     /// git's credential helper; git runs it, with get, store or erase. It gives the App's token where `acts.toml` has
     /// the App push, and nothing where it names the owner.
     GitCredential {
@@ -166,8 +167,7 @@ impl GhAppArgs {
     fn run(self, company: &Company<'_>) -> ExitCode {
         let (env, build) = (company.env(), company.build());
         let answered = match self {
-            GhAppArgs::Token { repo } => Self::answer(&GhApp::Token(repo), build, &mut io::stdin()),
-            GhAppArgs::GitCredential { operation } => Self::credential(operation, env, build),
+            GhAppArgs::GitCredential { operation } => Self::credential(&operation, company),
             GhAppArgs::Gh { args } => {
                 return RealGh {
                     args,
@@ -188,25 +188,20 @@ impl GhAppArgs {
         }
     }
 
-    /// Answers `call` with the App `build`'s `app.toml` names.
-    fn answer(call: &GhApp, build: &Build, input: &mut dyn Read) -> Result<(), Refusal> {
-        let app = App::new(AppConfig::load(build)?);
-        Ok(call.answer(&app, &Acts::installed(build), input, &mut io::stdout())?)
-    }
-
     /// Answers git's helper call. A push to a repository strangers read gets a login only from a clone that searches
     /// it: `git push` runs no hook, and says nothing, where its settings name none.
-    fn credential(operation: Operation, env: &Env, build: &Build) -> Result<(), Refusal> {
+    fn credential(operation: &Operation, company: &Company<'_>) -> Result<(), Refusal> {
+        let build = company.build();
         let mut request = String::new();
         io::stdin()
             .read_to_string(&mut request)
             .map_err(|e| Refusal::new(format!("git's request: {e}")))?;
-        if operation == Operation::Get {
+        if *operation == Operation::Get {
             let search = PushSearch::of(build)?;
             let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
-            search.check(&request, &cwd, env)?;
+            search.check(&request, &cwd, company.env())?;
         }
-        Self::answer(&GhApp::Credential(operation), build, &mut request.as_bytes())
+        Ok(operation.answer(&company.app(), &Acts::installed(build), &request, &mut io::stdout())?)
     }
 }
 
@@ -226,6 +221,12 @@ impl CoCommand {
         !own.exe.is_empty() && parent.exe == own.exe && words.eq(self.0.iter().copied())
     }
 }
+
+/// How long git may take to name the files a branch changes.
+const CHANGED: Duration = Duration::from_secs(10);
+
+/// How long the daemon may take to judge a pull request: it may have to ask GitHub first.
+const JUDGED: Duration = Duration::from_secs(30);
 
 /// A call of the real gh.
 struct RealGh<'a> {
@@ -260,16 +261,17 @@ impl RealGh<'_> {
     /// Runs `real` from the folder `cwd` in place of this process, as [`RealGh::run`] says; returns only why it
     /// could not.
     fn exec(&self, real: &str, cwd: &str) -> String {
-        let public = match Public::of(self.build) {
+        // gh finds its settings and its login under HOME, which a command can set for itself.
+        let home = match Home::of_user() {
+            Ok(home) => home,
+            Err(e) => return format!("this user's home folder: {e}"),
+        };
+        let public = match Public::of(self.build, &home) {
             Ok(public) => public,
             Err(e) => return format!("the public repositories, in build/company.toml: {e}"),
         };
-        // gh finds its settings and its login under HOME, which a command can set for itself.
         let mut env = self.env.clone();
-        match Home::of_user() {
-            Ok(home) => env.0.insert("HOME".into(), home.path().into()),
-            Err(e) => return format!("this user's home folder: {e}"),
-        };
+        env.0.insert("HOME".into(), home.path().into());
         let acts = Acts::installed(self.build);
         let shim = Shim {
             real,
@@ -278,7 +280,7 @@ impl RealGh<'_> {
             public: public.as_ref(),
             acts: &acts,
         };
-        let Advice { lines, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
+        let Advice { lines, text, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
             Ok(advice) => advice,
             Err(e) => return format!("standard input could not be kept for gh: {e}"),
         };
@@ -288,15 +290,18 @@ impl RealGh<'_> {
                 Err(e) => return e.to_string(),
             };
             input = kept;
-            if let Some(why) = opening.and_then(|opening| self.stays_draft(&opening)) {
-                return why;
+            if let Some(opening) = opening {
+                let text = text.unwrap_or_default();
+                if let Some(why) = self.stays_draft(&opening).or_else(|| self.goes_into(&opening, &text)) {
+                    return why;
+                }
             }
         }
         for line in lines {
             // Standard error may be closed; gh still runs.
             writeln!(io::stderr(), "gh-app: {line}").ok();
         }
-        shim.exec_gh(&self.args, input, &mut io::stdin(), self.build)
+        shim.exec_gh(&self.args, input, &mut io::stdin(), &self.company.app())
             .to_string()
     }
 
@@ -316,6 +321,77 @@ impl RealGh<'_> {
         })
     }
 
+    /// Why a member's call that opens a pull request with `text` does not run: its repository has as many ready or
+    /// finished as it may have, and it goes into the nearest one. It runs where that does not read, which standard
+    /// error says.
+    fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
+        self.crowded(opening, text).unwrap_or_else(|why| {
+            // Standard error may be closed; gh still runs.
+            writeln!(
+                io::stderr(),
+                "gh-app: the other open requests were not looked at: {why}"
+            )
+            .ok();
+            None
+        })
+    }
+
+    /// The same for `opening`, in a repository whose main branch is watched or in which the caller works on a task.
+    fn crowded(&self, opening: &Opening, text: &str) -> Result<Option<String>, Refusal> {
+        let Some(repo) = &opening.repo else {
+            return Ok(None);
+        };
+        let co = self.company.looking()?;
+        let rows = MainRow::all(self.build)?;
+        let watched = rows.iter().any(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
+        if !watched && !co.works_in(repo)? {
+            return Ok(None);
+        }
+        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+        let own = match &opening.kind {
+            OpeningKind::Ready(named) => {
+                let repo = named.as_ref().map(|_| repo.parse()).transpose()?;
+                let github = self.company.github()?;
+                Some(github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?.reference)
+            }
+            OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => None,
+        };
+        let files = match own {
+            Some(_) => Vec::new(),
+            None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
+        };
+        let change = CrowdAsk {
+            repo: repo.parse()?,
+            own,
+            files,
+            text: text.to_owned(),
+        };
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
+        Ok(crowded.map(|why| format!("nothing is opened. {why}")))
+    }
+
+    /// The paths that the commits of the folder `cwd` change since they left origin's `base`.
+    fn changed(&self, cwd: &Path, base: &str) -> Result<Vec<String>, Refusal> {
+        let git = self
+            .env
+            .which_real("git", cwd)
+            .ok_or_else(|| Refusal::new("no git on PATH besides its shim"))?;
+        let since = format!("origin/{base}...HEAD");
+        let argv = [
+            &git.display().to_string(),
+            "diff",
+            "--name-only",
+            "--no-ext-diff",
+            &since,
+        ]
+        .map(str::to_owned);
+        let done = System::default().run(&Run::new(argv, CHANGED).cwd(cwd))?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// The same for `opening`, of a member's call.
     fn unasked(&self, opening: &Opening) -> Result<Option<String>, Refusal> {
         let co = self.company.looking()?;
@@ -333,6 +409,7 @@ impl RealGh<'_> {
                  which ask its author the questions on it first"
                     .to_owned(),
             )),
+            OpeningKind::Drafted => Ok(None),
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;

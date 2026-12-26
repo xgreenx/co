@@ -18,6 +18,7 @@ use co_messages::messages::room::{Mending, Part};
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::Pressing;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
+use co_messages::msg::requests::Stood;
 use co_messages::word::Worded;
 
 use crate::press::{HEAD, PART, PR, Page, hold, lifted, merge, runs};
@@ -26,10 +27,26 @@ use crate::signed_in::Desk;
 use crate::traffic::Screened;
 use crate::word_mail::Post;
 
-/// A pull request no button is about.
-const OTHER: u64 = 13;
+/// A commit no button is about.
+const OTHER: &str = "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d";
 
-/// The buttons kept of a page whose item 1 merges a pull request.
+/// When GitHub told first of the pull requests, and when it did again.
+const NOON: &str = "2026-05-04T12:00:00Z";
+const LATER: &str = "2026-05-04T12:05:00Z";
+
+/// A run that is started once more.
+const RUN: &str = "https://github.com/acme/site/actions/runs/7";
+
+/// The start of [`RUN`] once more, an act about no pull request.
+fn rerun() -> Act {
+    Act::Rerun {
+        run: RUN.parse().expect("a run"),
+        attempt: 1,
+        head: HEAD.parse().expect("a commit"),
+    }
+}
+
+/// The buttons kept of a page whose item 1 has one.
 struct List {
     page: Page,
     clock: Arc<Hands>,
@@ -37,8 +54,16 @@ struct List {
 }
 
 impl List {
+    /// Item 1 merges a pull request, of which GitHub told at noon.
     fn open() -> List {
-        let page = Page::with(merge(false), vec![runs()]);
+        let list = List::of(merge(false));
+        list.told(NOON, NOON);
+        list
+    }
+
+    /// Item 1 does `act`, and GitHub told of no pull request yet.
+    fn of(act: Act) -> List {
+        let page = Page::with(act, vec![runs()]);
         let clock = Arc::new(Hands::at("2026-05-04T12:00:00Z".parse().expect("a time")));
         let pressing = Pressing {
             clock: clock.clone(),
@@ -46,6 +71,15 @@ impl List {
         };
         let buttons = Arc::new(KeptButtons::of(pressing));
         List { page, clock, buttons }
+    }
+
+    /// GitHub told that each pull request stands since `since` as it does, the last time at `read`.
+    fn told(&self, since: &str, read: &str) {
+        let at = |text: &str| text.parse().expect("a time");
+        *self.page.world.stood.lock().expect("how it stood") = Some(Stood {
+            since: at(since),
+            read: at(read),
+        });
     }
 
     /// Lets `time` pass, then reads what is due.
@@ -108,10 +142,10 @@ impl List {
         *self.page.world.silent.lock().expect("the silence") = silent;
     }
 
-    /// An event on pull request `number`.
-    fn event(&self, number: u64) {
-        let act = merge(false);
-        self.buttons.hear(act.repo(), Some(number), None);
+    /// An event on the commit `head`.
+    fn event(&self, head: &str) {
+        let head = head.parse().expect("a commit");
+        self.buttons.hear(merge(false).repo(), Some(&head));
     }
 
     /// Puts item 2 on the list, whose button does `act`.
@@ -136,7 +170,7 @@ impl List {
 /// list again for nothing; give the button another mark before the read, and a press from then is refused.
 #[test]
 fn the_list_is_shown_from_the_last_read_and_only_another_stand_moves_it() {
-    let list = List::open();
+    let list = List::of(rerun());
     assert!(list.is_unread(1));
     let unread = list.mark(1);
     list.after(Duration::ZERO);
@@ -241,28 +275,22 @@ fn a_press_shows_at_once_and_asks_github_nothing() {
 /// and each costs a read of the whole list.
 #[test]
 fn an_event_has_its_own_buttons_read_once_a_gap() {
-    let list = List::open();
+    let list = List::of(rerun());
     list.after(Duration::ZERO);
     list.event(OTHER);
     list.after(KeptButtons::GAP);
     assert_eq!(list.looked(), 1);
 
     for _ in 0..3 {
-        list.event(12);
+        list.event(HEAD);
     }
     list.after(Duration::ZERO);
     assert_eq!(list.looked(), 2);
-    list.event(12);
+    list.event(HEAD);
     list.after(KeptButtons::GAP - Duration::from_secs(1));
     assert_eq!(list.looked(), 2);
     list.after(Duration::from_secs(1));
     assert_eq!(list.looked(), 3);
-
-    let act = merge(false);
-    list.buttons
-        .hear(act.repo(), None, Some(&HEAD.parse().expect("a commit")));
-    list.after(KeptButtons::GAP);
-    assert_eq!(list.looked(), 4);
 }
 
 /// Break: tell the kept buttons nothing of a refused press, and the page offers the same press for minutes, refused each
@@ -305,18 +333,53 @@ fn a_refused_press_has_its_button_read_again_soon() {
         "{answer:?}"
     );
     assert!(list.is_ready(1));
-    list.after(KeptButtons::GAP);
+    assert_eq!(
+        *list.page.world.anew.lock().expect("the pull requests"),
+        [PR.parse().expect("a pull request")]
+    );
+    list.told(NOON, LATER);
+    list.after(Duration::ZERO);
     let why = vec!["A check is red.".to_owned()];
     assert_eq!(list.stand(1), Stand::Stopped { why });
+}
+
+/// Breaks: read it by a clock of its own, and GitHub is asked twice for the same; read it before GitHub told of its
+/// pull request; pass over that it was told again, and a review that no state shows closes the button for good; or
+/// never ask again after a read that failed.
+#[test]
+fn a_button_on_a_pull_request_is_read_when_that_moved_and_by_no_clock() {
+    let list = List::of(merge(false));
+    list.after(Duration::ZERO);
+    assert!(list.is_unread(1));
+    assert_eq!(list.looked(), 0);
+    list.told(NOON, NOON);
+    list.after(Duration::ZERO);
+    assert!(list.is_ready(1));
+    list.event(HEAD);
+    list.after(KeptButtons::PERIOD);
+    assert_eq!(list.looked(), 1);
+    list.told(NOON, LATER);
+    list.after(Duration::ZERO);
+    assert_eq!(list.looked(), 2);
+    list.silent(true);
+    list.told(LATER, LATER);
+    list.after(Duration::ZERO);
+    list.after(KeptButtons::AGAIN - Duration::from_secs(1));
+    assert_eq!(list.looked(), 3);
+    list.silent(false);
+    list.after(Duration::from_secs(1));
+    list.after(KeptButtons::PERIOD);
+    assert_eq!(list.looked(), 4);
+    assert!(list.is_ready(1));
 }
 
 /// Break: put the next read a whole period after this one whatever came meanwhile, and what the event told of waits for
 /// it.
 #[test]
 fn an_event_during_a_read_is_not_lost() {
-    let list = List::open();
+    let list = List::of(rerun());
     let buttons = list.buttons.clone();
-    let event = move || buttons.hear(merge(false).repo(), Some(12), None);
+    let event = move || buttons.hear(merge(false).repo(), Some(&HEAD.parse().expect("a commit")));
     *list.page.world.meanwhile.lock().expect("what happens") = Some(Box::new(event));
     list.after(Duration::ZERO);
     assert_eq!(list.looked(), 1);
@@ -328,7 +391,7 @@ fn an_event_during_a_read_is_not_lost() {
 /// for as long. Read a known stop as often, and each stopped item costs five times the reads.
 #[test]
 fn a_new_stop_is_read_again_soon_and_a_known_one_is_not() {
-    let list = List::open();
+    let list = List::of(rerun());
     list.stops("GitHub is still working out whether it merges.");
     list.after(Duration::ZERO);
     list.after(KeptButtons::AGAIN);
@@ -341,7 +404,7 @@ fn a_new_stop_is_read_again_soon_and_a_known_one_is_not() {
 /// read that fails, and one lost answer closes every button.
 #[test]
 fn a_stand_outlives_a_lost_answer_but_not_a_long_silence() {
-    let list = List::open();
+    let list = List::of(rerun());
     list.after(Duration::ZERO);
     list.silent(true);
     list.after(KeptButtons::PERIOD);

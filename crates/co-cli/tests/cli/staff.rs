@@ -407,7 +407,7 @@ fn a_member_reads_the_owners_hold_before_its_card() -> Outcome {
     let at: At = "2026-12-17T10:00:00+00:00".parse()?;
     hall.hire(at)?;
     let card = hall.card("developer", true)?;
-    assert!(card.text.contains(PIN) && card.text.contains(CO), "{}", card.text);
+    assert!(card.text.contains(&format!("`{CO} roles card`")), "{}", card.text);
     let asked = hall.daemon.asked.get();
     let held = Change::Held {
         at,
@@ -528,6 +528,7 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
         let fresh = FreshStart {
             served,
             roster: &roster,
+            reviews: None,
         };
         let input: StartInput = serde_json::from_str(json)?;
         Ok(input.began(&fresh, "local_developer", at))

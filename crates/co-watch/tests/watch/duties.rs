@@ -4,10 +4,12 @@
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::env;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::process;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,7 @@ use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::TaskFolder;
 use co_github::{Carry, KeptCarry, Known};
 use co_messages::envelope::MessageId;
@@ -29,10 +32,10 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
 use co_watch::checks::ChecksTold;
-use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
+use co_watch::duty::{CALM, Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
 use co_watch::runwatch::{Runs, RunsTold};
 use co_watch::tried::Tried;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
@@ -59,7 +62,7 @@ const MORNING: &str = "2026-12-06T07:05:00Z";
 /// The staffed task's team lead and manager (co-fixtures' `TaskFolder::staffed`).
 const LEAD: &str = "local_team-lead";
 const MANAGER: &str = "local_manager";
-const DEVELOPER: &str = "local_developer";
+pub(crate) const DEVELOPER: &str = "local_developer";
 const PEER: &str = "local_peer";
 /// How long a test waits for a duty's thread before it fails.
 const BOUND: Duration = Duration::from_secs(10);
@@ -199,12 +202,9 @@ struct ScriptTold {
 
 impl Duty for Script {
     const NAME: &'static str = "script";
+    const EVERY: Duration = Duration::from_secs(60);
     type Told = ScriptTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        Duration::from_secs(60)
-    }
 
     fn pass(&mut self, told: &mut ScriptTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         if told.told {
@@ -354,9 +354,8 @@ impl Desk {
 
     /// The asks that wait in the developer's queue now.
     pub(crate) fn queue(&self) -> Vec<MessageId> {
-        let now = self.now.now().into();
         self.room
-            .read(|mailroom| mailroom.inbox(DEVELOPER).queue(now).map(|ask| ask.id).collect())
+            .read(|mailroom| mailroom.inbox(DEVELOPER).queue().map(|ask| ask.id).collect())
     }
 
     /// The id of the message logged next.
@@ -574,12 +573,9 @@ struct Trying(Vec<Tried>);
 
 impl Duty for Trying {
     const NAME: &'static str = "trying";
+    const EVERY: Duration = RETRY;
     type Told = ();
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        RETRY
-    }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         Ok(Vec::new())
@@ -707,11 +703,15 @@ fn a_duty_s_thread_takes_its_first_turn_at_once_and_ends_when_stopped() {
 }
 
 /// News of the test's own.
-struct Posts(Receiver<()>);
+struct Posts {
+    posts: Receiver<()>,
+    /// Dropped with it, once nobody hears it any more.
+    _heard: Option<Sender<()>>,
+}
 
 impl News for Posts {
     fn wait(&mut self) -> io::Result<()> {
-        self.0.recv().map_err(io::Error::other)
+        self.posts.recv().map_err(io::Error::other)
     }
 }
 
@@ -723,12 +723,9 @@ struct Heard {
 
 impl Duty for Heard {
     const NAME: &'static str = "heard";
+    const EVERY: Duration = BOUND.saturating_mul(100);
     type Told = ();
     type Error = mpsc::SendError<()>;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        BOUND * 100
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         let news = self.news.lock().expect("the news").take();
@@ -747,13 +744,142 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     let desk = Desk::new();
     let (post, posts) = mpsc::channel();
     let (passes, passed) = mpsc::channel();
-    let news = Mutex::new(Some(Posts(posts)));
+    let news = Mutex::new(Some(Posts { posts, _heard: None }));
     let mut running = Running::default();
     running.start(&desk.duties, Heard { news, passes }).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
     post.send(()).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
     running.stop();
+}
+
+/// [`Heard`], which rests after each pass.
+struct Rests(Heard);
+
+impl Duty for Rests {
+    const REST: Duration = Duration::from_millis(300);
+    const NAME: &'static str = "rests";
+    const EVERY: Duration = Heard::EVERY;
+    type Told = ();
+    type Error = mpsc::SendError<()>;
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        self.0.news()
+    }
+
+    fn pass(&mut self, told: &mut (), now: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        self.0.pass(told, now)
+    }
+}
+
+/// Breaks: start a pass at each piece of news, and the second comes before the rest is over; keep the news of the rest for
+/// later passes, and more than two run.
+#[test]
+fn news_that_comes_while_a_duty_rests_brings_one_pass_after_the_rest() {
+    let desk = Desk::new();
+    let (post, posts) = mpsc::channel();
+    let (passes, passed) = mpsc::channel();
+    let news = Mutex::new(Some(Posts { posts, _heard: None }));
+    let mut running = Running::default();
+    let started = Instant::now();
+    running.start(&desk.duties, Rests(Heard { news, passes })).unwrap();
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    for _ in 0..5 {
+        post.send(()).unwrap();
+    }
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    assert!(started.elapsed() >= Rests::REST, "{:?}", started.elapsed());
+    running.stop();
+    assert_eq!(passed.try_iter().count(), 0, "one pass answered all five");
+}
+
+/// A duty whose every way to hear of a change fails, and its passes with them.
+struct Deaf;
+
+impl Duty for Deaf {
+    const NAME: &'static str = "deaf";
+    const EVERY: Duration = BOUND.saturating_mul(100);
+    type Told = ();
+    type Error = io::Error;
+
+    fn follows(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/no/such/folder/file")]
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Err(io::Error::other("no news"))
+    }
+
+    fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        Err(io::Error::other("no pass"))
+    }
+}
+
+/// A reader of the log knows a warning by its words, so a second duty that fails is a new one there.
+/// Break: name the duty in a field alone.
+#[test]
+fn a_warning_of_a_duty_that_fails_names_it_in_its_words() {
+    let desk = Desk::new();
+    let (passed, turn) = Warnings::during(|| desk.duties.turn(&mut Deaf));
+    assert!(matches!(passed, Passed::Failed));
+    let mut running = Running::default();
+    let (started, start) = Warnings::during(|| running.start(&desk.duties, Deaf));
+    started.unwrap();
+    running.stop();
+    for (log, words) in [
+        (&turn, "duties: the turn of deaf failed; what it told stands"),
+        (&start, "duties: no change there brings deaf a pass"),
+        (&start, "duties: no news there brings deaf a pass"),
+    ] {
+        assert!(log.contains(words), "{words}: {log}");
+    }
+}
+
+/// Set in the child that the next test runs itself in: the lines come from threads of the duty's own.
+const CHILD: &str = "CO_TEST_NEWS_CHILD";
+const TEST: &str = "duties::news_that_ends_is_a_warning_only_while_its_duty_runs";
+
+/// The daemon stops its duties and starts them anew at each change of its settings, and what told them of news goes with
+/// them. Breaks: warn of news that ended with its duty; say nothing of news that ended before it.
+#[test]
+fn news_that_ends_is_a_warning_only_while_its_duty_runs() {
+    if env::var_os(CHILD).is_none() {
+        let ran = process::Command::new(env::current_exe().expect("this program"))
+            .args(["--exact", TEST])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test in its own process");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let log = Warnings::everywhere();
+    let heard_no_more = || log.text().matches("the news of heard is heard no more").count();
+    for (stops, warnings) in [(true, 0), (false, 1)] {
+        let desk = Desk::new();
+        let (post, posts) = mpsc::channel();
+        let (passes, passed) = mpsc::channel();
+        let (hearing, ended) = mpsc::channel();
+        let news = Mutex::new(Some(Posts {
+            posts,
+            _heard: Some(hearing),
+        }));
+        let mut running = Running::default();
+        running.start(&desk.duties, Heard { news, passes }).unwrap();
+        assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+
+        if stops {
+            running.stop();
+            drop(post);
+            assert_eq!(ended.recv_timeout(BOUND), Err(RecvTimeoutError::Disconnected));
+        } else {
+            drop(post);
+            assert_eq!(ended.recv_timeout(BOUND), Err(RecvTimeoutError::Disconnected));
+            running.stop();
+        }
+
+        assert_eq!(heard_no_more(), warnings, "{}", log.text());
+    }
 }
 
 /// One kubectl run, as the runner saw it: its argv and its deadline.
@@ -877,4 +1003,57 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
         serde_json::to_string(&record.told.runs).expect("the record writes"),
         format!(r#"{{"{REPO}":{{"live.yml:schedule":[27,28]}}}}"#)
     );
+}
+
+/// A duty whose next look is at the moment it holds, and whose passes all fail.
+struct Due(Option<Timestamp>, Sender<()>);
+
+impl Duty for Due {
+    const NAME: &'static str = "due";
+    const EVERY: Duration = Duration::from_secs(60);
+    const PAUSE: Duration = Duration::from_millis(50);
+    type Told = ();
+    type Error = io::Error;
+
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.0
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, io::Error> {
+        self.1.send(()).map_err(io::Error::other)?;
+        Err(io::Error::other("the source does not read"))
+    }
+}
+
+/// Breaks: wait past [`Duty::EVERY`]; or run again without a pause where the moment is past already.
+#[test]
+fn the_next_look_is_at_its_moment_within_the_pause_and_the_pace() {
+    let now: Timestamp = MORNING.parse().unwrap();
+    let (passed, _) = mpsc::channel();
+    let wait = |next: Option<i64>| {
+        Due(
+            next.map(|seconds| now + SignedDuration::from_secs(seconds)),
+            passed.clone(),
+        )
+        .every(now)
+    };
+    assert_eq!(wait(None), Duration::from_secs(60));
+    assert_eq!(wait(Some(20)), Duration::from_secs(20));
+    assert_eq!(wait(Some(3_600)), Duration::from_secs(60));
+    assert_eq!(wait(Some(-3_600)), Duration::from_millis(50));
+}
+
+/// A duty whose moment passed while its source does not read runs again, though not before [`CALM`] is over.
+/// Break: wait [`Duty::PAUSE`] alone after a failed turn, and it runs each second for as long as the fault lasts.
+#[test]
+fn a_duty_that_fails_past_its_moment_is_looked_at_again_in_a_minute() {
+    let desk = Desk::new();
+    let (passed, passes) = mpsc::channel();
+    let mut due = Due(Some(Timestamp::UNIX_EPOCH), passed);
+    for _ in 0..2 {
+        let turn = desk.duties.turn(&mut due);
+        assert_eq!(turn, Passed::Failed);
+        assert_eq!(turn.wait(due.every(desk.duties.clock.now())), CALM);
+    }
+    assert_eq!(passes.try_iter().count(), 2);
 }

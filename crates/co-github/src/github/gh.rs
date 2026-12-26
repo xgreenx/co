@@ -10,7 +10,9 @@ use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
-use co_core::{Clock as _, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _};
+use co_core::{
+    Clock as _, Conclusion, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _,
+};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -18,16 +20,17 @@ use tempfile::TempDir;
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::Api;
 use crate::github::commit::{Commit, MAIN};
+use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
-    NEWEST, NewestRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
+    NEWEST, NewestRaw, OPEN, OpenRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
 };
 use crate::github::listed::ViewedPr;
-use crate::github::pause::{Pauses, Quota};
+use crate::github::pause::Pauses;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull,
     Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
@@ -77,6 +80,7 @@ impl Gh {
             api: Api {
                 tool: Tool::new(gh),
                 pauses: Pauses::default(),
+                counts: Counts::default(),
                 tokens: None,
                 reserve: false,
             },
@@ -116,6 +120,14 @@ impl Gh {
                 tokens: Some(Box::new(tokens)),
                 ..self.api
             },
+            ..self
+        }
+    }
+
+    /// The same, counting its calls in `counts`.
+    pub fn counted_in(self, counts: Counts) -> Self {
+        Self {
+            api: Api { counts, ..self.api },
             ..self
         }
     }
@@ -172,7 +184,9 @@ impl Gh {
         };
         let args = ["api", "-X", method, route, "--input", "-"];
         let command = self.api.tool.command(&args).env(env).input(body).hold(sign.lock);
-        command.answer(&self.api.tool.process)
+        let answer = command.answer(&self.api.tool.process);
+        self.api.counts.note(Payer::writes(route, sign.token), &args, &answer);
+        answer
     }
 
     /// The head GitHub holds for the PR now.
@@ -214,9 +228,9 @@ impl GitHub for Gh {
         if let Some(repo) = repo {
             args.extend(["--repo", repo.as_str()]);
         }
-        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
+        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
         args.extend(["--json", fields]);
-        let out = self.api.pauses.ask(None, Quota::GraphQl, || {
+        let out = self.api.unpaused(None, &args, || {
             self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
         })?;
         let viewed: ViewedPr = Api::read("gh pr view", &out)?;
@@ -279,14 +293,6 @@ impl GitHub for Gh {
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
-        Ok(self
-            .links(prs)?
-            .into_iter()
-            .map(|(pr, link)| (pr, link.state))
-            .collect())
-    }
-
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
         self.api.each::<StateRaw, _>(prs)
     }
 
@@ -502,7 +508,15 @@ impl GitHub for Gh {
             .api
             .of(repo)
             .jobs(&format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100"))?;
-        Ok(jobs.into_iter().map(JobAttempt::from).collect())
+        let mut attempts: Vec<JobAttempt> = jobs.into_iter().map(JobAttempt::from).collect();
+        let cut = |job: &&mut JobAttempt| job.machine && job.conclusion == Some(Conclusion::Cancelled);
+        for job in attempts.iter_mut().filter(cut) {
+            // GitHub ends one that hangs and one that a person stops alike; its note tells them apart.
+            if self.annotations(repo, job.id)?.iter().any(Annotation::over_time) {
+                job.conclusion = Some(Conclusion::TimedOut);
+            }
+        }
+        Ok(attempts)
     }
 
     fn job_log(&self, repo: &Repo, job: u64) -> Result<String> {
@@ -535,6 +549,11 @@ impl GitHub for Gh {
         let most = Opened::MOST.to_string();
         let asked = ["--limit", &most, "--json", Opened::FIELDS];
         self.api.of(repo).json(&[&words[..], &asked].concat())
+    }
+
+    fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
+        let found: OpenRaw = self.api.repository(repo, OPEN, &[])?;
+        Ok(found.of(repo))
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {

@@ -1,0 +1,179 @@
+//! The trial of a program on a store of its own: this build passes it, and a build that does one thing wrong fails at the
+//! step that does it.
+//!
+//! macOS only: the daemon names its callers by `LOCAL_PEERTOKEN` and answers no one it cannot name.
+
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::PathBuf;
+use std::process::Command as Process;
+
+use co_cli::cmd::update::trial::{Trial, Tries as _};
+use co_core::Home;
+use co_fixtures::Program as _;
+use co_fixtures::github::Repo as _;
+use co_fixtures::renamed::Renamed;
+use co_sys::FileLock;
+use tempfile::TempDir;
+
+use crate::ran::short_home;
+
+/// A company whose program is tried, and the home of the trial.
+struct Tried {
+    company: Renamed,
+    home: TempDir,
+}
+
+impl Tried {
+    /// One whose program is this build.
+    fn open() -> Tried {
+        let company = Renamed::open().expect("a company");
+        // A program finds the main checkout by the repository that its tables lie in, and a task's pin on origin's main there.
+        let folder = company.at(".");
+        folder.init("main");
+        folder.commit_all("the company");
+        folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let program = company.at("bin/co");
+        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        Tried {
+            company,
+            home: short_home(),
+        }
+    }
+
+    /// One whose program is this build, but for the calls that begin with `call`: they run `instead`.
+    fn faulty(call: &str, instead: &str) -> Tried {
+        let tried = Tried::open();
+        let at = |name: &str| tried.company.at(name);
+        fs::create_dir(at("bin/real")).expect("a folder");
+        // A program reads the tables beside its folder.
+        symlink(at("build"), at("bin/build")).expect("the tables");
+        fs::rename(at("bin/co"), at("bin/real/co")).expect("the program");
+        // The daemon knows a member's session by a program of this name.
+        fs::hard_link(at("bin/real/co"), at("bin/real/claude")).expect("the member's program");
+        for name in ["co", "claude"] {
+            fs::copy(at("bin/co.toml"), at(&format!("bin/real/{name}.toml"))).expect("its settings");
+        }
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in\n\"{call}\"*) {instead} ;;\n*) exec \"${{0%/*}}/real/${{0##*/}}\" \"$@\" ;;\nesac\n"
+        );
+        at("bin/co").script(&script).expect("the wrong program");
+        tried
+    }
+
+    /// Tries it: why it failed.
+    fn run(&self) -> Result<(), String> {
+        let trial = Trial(Home::at(self.home.path()));
+        trial.run(&self.company.at("bin/co")).map_err(|e| e.to_string())
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.home.path().join(".cache/co-trial")
+    }
+}
+
+/// Breaks: leave the folder of a trial that passed; try the program that runs the command in place of the one it names.
+#[test]
+fn this_build_passes_its_trial_and_nothing_of_it_stays() {
+    let tried = Tried::open();
+    let program = tried.company.at("bin/co");
+    let command = |named: &str| {
+        Process::new(&program)
+            .args(["update", "try", named])
+            .current_dir(tried.company.at("bin"))
+            .env("HOME", tried.home.path())
+            .output()
+            .expect("the command")
+    };
+
+    let ran = command("co");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let why = String::from_utf8_lossy(&ran.stderr);
+    assert!(said.ends_with("/bin/co passed its trial\n"), "{said}{why}");
+    assert!(!tried.folder().exists());
+    assert!(!tried.company.at("bin/claude").exists() && !tried.company.at("bin/claude.toml").exists());
+
+    assert!(!command("another").status.success());
+}
+
+/// Break: copy the program over what stands there.
+#[test]
+fn a_claude_beside_the_program_stays_as_it_is_and_refuses_the_trial() {
+    let tried = Tried::open();
+    let own = tried.company.at("bin/claude");
+    fs::write(&own, "somebody's own").expect("their program");
+
+    let why = tried.run().expect_err("a name that is taken");
+
+    assert!(why.contains("bin/claude stands there already"), "{why}");
+    assert_eq!(fs::read_to_string(&own).expect("their program"), "somebody's own");
+}
+
+/// Break: take no lock, or take the folder away before it.
+#[test]
+fn a_second_trial_leaves_the_folder_of_the_first_alone() {
+    let tried = Tried::open();
+    let kept = tried.folder().join("store");
+    fs::create_dir_all(&kept).expect("the first one's store");
+    let first = FileLock::try_open(&tried.folder().with_extension("lock")).expect("the lock");
+    assert!(first.is_some());
+
+    let why = tried.run().expect_err("the first is under way");
+
+    assert!(why.starts_with("another trial is under way"), "{why}");
+    assert!(kept.exists());
+}
+
+/// Fails the trial of a program that runs `instead` for each `call` at the step that `told` begins with, and keeps the
+/// folder.
+fn fails(call: &str, instead: &str, told: &str) {
+    let tried = Tried::faulty(call, instead);
+
+    let why = tried.run().expect_err("a wrong program");
+
+    assert!(why.starts_with(told), "{why}");
+    assert!(
+        why.contains("its folder stays") && tried.folder().join("store").exists(),
+        "{why}"
+    );
+}
+
+/// Break: wait for the daemon's line alone, not for its end.
+#[test]
+fn a_daemon_that_ends_fails_its_trial_with_its_last_line() {
+    fails(
+        "daemon",
+        "echo no socket >&2; exit 1",
+        "daemon: `co daemon` ended before it said `co daemon: serving on `; its last line: no socket",
+    );
+}
+
+/// Break: take an inbox's exit for the message.
+#[test]
+fn an_inbox_without_the_message_fails_the_trial() {
+    fails("msg inbox", "exit 0", "wait: the inbox of trial-a lacks M-");
+}
+
+/// Break: ask nothing of the first take.
+#[test]
+fn a_take_past_an_unread_message_fails_the_trial() {
+    fails("take", "exit 0", "gate: a take with M-");
+}
+
+/// Break: take the hook's exit for the hold.
+#[test]
+fn a_turn_that_ends_past_an_ask_fails_the_trial() {
+    fails("hook stop", "exit 0", "gate: a turn ends with M-");
+}
+
+/// Break: take the verdict's exit for its line in the thread.
+#[test]
+fn a_verdict_that_leaves_no_line_fails_the_trial() {
+    fails("verdict", "exit 0", "verdict: ");
+}
+
+/// Break: start the ringer and wait for nothing.
+#[test]
+fn a_ringer_that_ends_fails_the_trial() {
+    fails("msg ring", "exit 0", "ringer: `co msg ring` ended before it said");
+}

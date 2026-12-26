@@ -39,7 +39,7 @@ mod pr_state;
 mod process;
 mod realpath;
 mod refusal;
-mod replace;
+pub mod replace;
 mod role;
 mod row_id;
 mod scoped;
@@ -64,11 +64,11 @@ pub use deadline::Deadline;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
     EventError, FeatureSaid, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed,
-    Left, Merged, MergesWithoutOwner, Message, Moved, Needed, NewsNamed, PartEnd, Paused, PieceNamed, Pinned,
-    PlanSplit, PrHeld, PrLinked, PrOutside, PrRow, PrRowLeft, PrSettled, PrTagged, PrUntagged, Published, Ran,
-    Released, ReposAdded, ReposRemoved, Resolved, Resumed, RouteName, Routed, RowMoved, RunGranted, Scope, SplitWhy,
-    Standing, StepTaken, Tags, TakeSaid, Taken, Told, Trigger, Unassigned, Unplaced, Verdict, WindowGranted,
-    json_lines,
+    Left, Merged, MergesWithoutOwner, Message, MetEnd, MetSaid, Moved, Needed, NewsNamed, PartEnd, Paused, PieceNamed,
+    Pinned, PlanSplit, PrHeld, PrLinked, PrOutside, PrRow, PrRowLeft, PrSettled, PrTagged, PrUntagged, Published, Ran,
+    Released, ReposAdded, ReposRemoved, Resolved, Resumed, ReviewsJudged, RouteName, Routed, RowCancelled, RowMoved,
+    RunGranted, RunOver, Scope, SplitWhy, Standing, StepTaken, Tags, TakeSaid, Taken, Titled, Told, Trigger,
+    Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
@@ -84,9 +84,9 @@ pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
-    Attendance, CLAUDE_CHILD, Callers, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
-    HoldError, LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart,
-    RunError, SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
+    Attendance, CLAUDE_CHILD, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
+    HoldError, LauncherRecord, LauncherRoots, LimitWindow, OthersClone, Own, Owned, Pid, PlanLimit, Presence, Proc,
+    ProcessStart, Program, RunError, SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};

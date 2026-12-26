@@ -77,6 +77,9 @@ pub struct Entry {
     /// Which of its lane's places it took then, from 1 on.
     #[serde(default)]
     pub place: Option<usize>,
+    /// Whether it went quietly then: by itself, with one job.
+    #[serde(default)]
+    pub quiet: bool,
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
@@ -117,6 +120,8 @@ pub enum End {
     Released,
     /// It went alone and took longer than this, so it was ended.
     Over(SignedDuration),
+    /// It said nothing for this long, so it was ended.
+    Silent(SignedDuration),
 }
 
 impl fmt::Display for End {
@@ -134,6 +139,7 @@ impl fmt::Display for End {
                 f,
                 "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
             ),
+            End::Silent(after) => write!(f, "ended: it said nothing for {after:#}"),
         }
     }
 }

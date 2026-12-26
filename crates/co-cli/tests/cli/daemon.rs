@@ -12,6 +12,7 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
@@ -85,6 +86,10 @@ const RUN_TASKS: &str = "CO_DAEMON_TEST_RUN_TASKS";
 const RUN_ARGS: &str = "CO_DAEMON_TEST_RUN_ARGS";
 /// Set in a co-running child that hands co a standard input: its text.
 const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
+/// The program the co-running child starts; the suite's own where it names none.
+const RUN_PROGRAM: &str = "CO_DAEMON_TEST_RUN_PROGRAM";
+/// The file that takes the errors of a co run, in place of a pipe.
+const RUN_ERRORS: &str = "CO_DAEMON_TEST_RUN_ERRORS";
 /// The line a co-running child prints before what the co binary did.
 const RAN: &str = "co-daemon-test: ran ";
 /// The test whose daemon child starts through `Daemon::of`, its `HOME` a temporary folder.
@@ -386,6 +391,9 @@ struct Lab {
     store: GitStore,
     home: TempDir,
     socket: PathBuf,
+    /// The co its members run where it is an installed one; else the suite's own, whose checkout is the folder the
+    /// tests were built from.
+    installed: Option<PathBuf>,
 }
 
 impl Lab {
@@ -399,7 +407,30 @@ impl Lab {
         let home = short_home();
         let id = StoreId::of(store.root()).unwrap_or_else(|e| panic!("{e}"));
         let socket = Home::at(home.path()).daemon_socket(&id);
-        Lab { store, home, socket }
+        Lab {
+            store,
+            home,
+            socket,
+            installed: None,
+        }
+    }
+
+    /// The same, where the members run a co that is installed in a main checkout of its own, as `co update` leaves one:
+    /// a card's pin is the `origin/main` of that checkout.
+    fn installed() -> Result<Lab, Box<dyn Error>> {
+        let mut lab = Lab::open();
+        let build = lab.main_with(|_| Ok(()))?;
+        let bin = build.with_file_name("bin");
+        fs::create_dir(&bin)?;
+        let program = bin.join(format!("co-{}", "0123456789".repeat(4)));
+        fs::hard_link(env!("CARGO_BIN_EXE_co"), &program)?;
+        // Beside a program the sample's settings are refused.
+        let sample = fs::read_to_string(build.join("company.toml"))?;
+        let settings = sample.replace("\nsample = true\n", "\n");
+        assert_ne!(settings, sample);
+        fs::write(program.with_added_extension("toml"), settings)?;
+        lab.installed = Some(program);
+        Ok(lab)
     }
 
     /// The daemon over the store, under the home.
@@ -421,10 +452,15 @@ impl Lab {
     /// A main checkout under the home whose `origin/main` holds the compiled settings with `page` as `page.toml`; its
     /// settings folder.
     fn main_with_page(&self, page: &str) -> Result<PathBuf, Box<dyn Error>> {
+        self.main_with(|build| fs::write(build.join("page.toml"), page))
+    }
+
+    /// The same with what `change` makes of the settings.
+    fn main_with(&self, change: impl FnOnce(&Path) -> io::Result<()>) -> Result<PathBuf, Box<dyn Error>> {
         let main = self.home.path().join("main");
         let build = main.join("build");
         copy(Build::compiled().path(), &build);
-        fs::write(build.join("page.toml"), page)?;
+        change(&build)?;
         git(&main, &["init", "-q", "-b", "main"]);
         git(&main, &["add", "-A"]);
         git(&main, &["commit", "-q", "-m", "The settings"]);
@@ -507,6 +543,9 @@ impl Lab {
             .env(RUN_SOCKET, &self.socket)
             .env(RUN_TASKS, self.store.root())
             .env(RUN_ARGS, serde_json::to_string(args).unwrap_or_else(|e| panic!("{e}")));
+        if let Some(program) = &self.installed {
+            command.env(RUN_PROGRAM, program);
+        }
         command
     }
 }
@@ -571,14 +610,17 @@ impl Asker {
     fn runs(self, tasks: OsString, args: Vec<String>) {
         let home = self.home.clone();
         drop(self.recorded());
-        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+        let errors = env::var_os(RUN_ERRORS).map(|file| File::create(file).unwrap_or_else(|e| panic!("{e}")));
+        let errors = errors.map_or_else(Stdio::piped, Stdio::from);
+        let program = env::var_os(RUN_PROGRAM).unwrap_or_else(|| env!("CARGO_BIN_EXE_co").into());
+        let mut child = Command::new(program)
             .args(&args)
             .env("HOME", home)
             .env("CO_STORE", tasks)
             .env(CLAUDE_CHILD, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(errors)
             .spawn()
             .unwrap_or_else(|e| panic!("{e}"));
         let stdin = env::var(RUN_STDIN).unwrap_or_default();
@@ -770,6 +812,25 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     );
 }
 
+/// Break: leave the limit of open files as the daemon finds it.
+#[test]
+fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
+    let lab = Lab::open();
+    let _serving = Serving::spawn(
+        Command::new("/bin/sh")
+            .args(["-c", "ulimit -S -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
+            .arg(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
+            .arg(RESTART)
+            .env(SERVE_HOME, lab.home.path())
+            .env(SERVE_TASKS, lab.store.root()),
+    );
+    let held: Vec<UnixStream> = (0..100)
+        .map(|_| UnixStream::connect(&lab.socket).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert_eq!(lab.send("beside a hundred connections").to.len(), 1);
+    drop(held);
+}
+
 /// A daemon ended by SIGTERM, as launchd ends it to restart it, saves its transcript reads before it exits, for the next
 /// daemon to read back. Break: the signal's default ends the process at once and leaves no file.
 #[test]
@@ -923,6 +984,22 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         [(asked.id, at)].into(),
         "the next daemon kept the first delivery's moment"
     );
+}
+
+/// Break: mark a message read once it is printed to the errors, and nobody hears of one that went to a file there.
+#[test]
+fn a_message_printed_to_the_errors_alone_stays_unread() {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let sent = lab.send("the oven is cold");
+    let errors = lab.home.path().join("errors.txt");
+    let mut step = lab.co("local_peer", "", &["remind", "done", "R-9999"]);
+    assert_eq!(Ran::of(step.env(RUN_ERRORS, &errors)).code, Some(1));
+    let printed = fs::read_to_string(&errors).unwrap_or_else(|e| panic!("{e}"));
+    assert!(printed.contains("the oven is cold"), "{printed}");
+    let unread = lab.run(&["msg", "unread"]);
+    assert!(unread.out.contains(&sent.id.to_string()), "{}", unread.out);
+    serving.crash();
 }
 
 /// Through the co binary and a real daemon: dev-2's forward step is refused while a message to it is unread,
@@ -1283,21 +1360,20 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
     let handed = ask("handed");
     read(&handed);
     held_by(&handed);
-    co("local_peer", &["msg", "hand", &handed, "boss", "--body-file", body]).sent();
+    let with_boss = co("local_peer", &["msg", "hand", &handed, "boss", "--body-file", body]).sent();
     assert_eq!(turn_end(), "");
 
     let parked = ask("parked");
     read(&parked);
     held_by(&parked);
     // A park until a pull request reads GitHub, which this daemon reaches through the real gh.
-    let moment = "2099-01-01T00:00:00+00:00";
     let park = co(
         "local_peer",
-        &["msg", "park", &parked, "--until", moment, "--reason", "waits on 12"],
+        &["msg", "park", &parked, "--until", &with_boss, "--reason", "waits on it"],
     );
     assert_eq!(
         (park.code, park.out),
-        (Some(0), format!("parked {parked} until {moment}\n"))
+        (Some(0), format!("parked {parked} until {with_boss}\n"))
     );
     assert_eq!(turn_end(), "");
     serving.crash();
@@ -1435,7 +1511,7 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
 /// Break: give the messages the whole room; beside the rules the output passes the limit.
 #[test]
 fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next_result() {
-    let lab = Lab::open();
+    let lab = Lab::installed().unwrap_or_else(|e| panic!("{e}"));
     let rules = lab.home.path().join(".claude/skills/rust-rules/SKILL.md");
     fs::create_dir_all(rules.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1568,7 +1644,7 @@ struct PostToolUse<'a> {
 /// Break: add the line only beside an answer of the daemon; with the daemon down the member's Rust call adds nothing.
 #[test]
 fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
-    let lab = Lab::open();
+    let lab = Lab::installed().unwrap_or_else(|e| panic!("{e}"));
     let skill = lab.home.path().join(".claude/skills/rust-rules/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1653,7 +1729,7 @@ fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
 /// Break: append a line the file holds; the second start repeats it.
 #[test]
 fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file() -> Result<(), Box<dyn Error>> {
-    let lab = Lab::open();
+    let lab = Lab::installed()?;
     let serving = lab.serving_by_home();
     let card = |session: &str, args: &[&str]| -> PathBuf {
         let file = lab.home.path().join(session);
@@ -1681,7 +1757,7 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file() -> Resul
 /// Break: write it without `--hook`, for every member, or again for the conversation that runs.
 #[test]
 fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>> {
-    let lab = Lab::open();
+    let lab = Lab::installed()?;
     let log = lab.store.root().join("staff").join("events.jsonl");
     let heard = |session: &str| {
         Change::Began(Began {
@@ -1742,7 +1818,7 @@ fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dy
 }
 
 /// `co prs --json` through a real daemon: it reads the board's PR links on standard input and prints the version-1
-/// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Routes::server`; the daemon
+/// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Common::server`; the daemon
 /// refuses the route.
 #[test]
 fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
@@ -1848,7 +1924,7 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the
 /// tally's version-3 document, each standing member live; input that is no tasks and staff is refused. The home holds
 /// no log, so the answer is the same before and after the tally's first pass. Break: no `usage.read` handler in
-/// `Routes::server`; the daemon refuses the route.
+/// `Common::server`; the daemon refuses the route.
 #[test]
 fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
     let lab = Lab::open();
@@ -1936,7 +2012,9 @@ impl Lab {
             routing: &routing,
             carry: &mut NoCarry,
         };
-        let task = store.create("The cart", &[REPO.into()], opens, &build)?.id;
+        let task = store
+            .write(|write| write.create("The cart", &[REPO.into()], opens, &build))?
+            .id;
         let ends = Writer {
             session: &peer,
             routing: &routing,
@@ -1948,6 +2026,7 @@ impl Lab {
             dropped: None,
             seen: None,
             parts: Vec::new(),
+            met: Vec::new(),
         };
         store.append(&task, |_| Ok::<_, LoadError>(finished.into()), ends, None)?;
         Ok(task)
@@ -1983,7 +2062,7 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation() -> Result<(
 /// unknown to `co`.
 #[test]
 fn a_member_that_ended_a_row_begins_an_empty_conversation_and_loses_no_message() -> Result<(), Box<dyn Error>> {
-    let lab = Lab::open();
+    let lab = Lab::installed()?;
     let serving = lab.serving_by_home();
     let hook = |input: String, args: &[&str]| {
         let ran = lab.run_fed(&input, args);

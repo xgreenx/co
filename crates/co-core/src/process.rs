@@ -10,6 +10,7 @@ mod darwin;
 mod launcher;
 #[cfg(target_os = "linux")]
 mod linux;
+mod others;
 mod own;
 mod run;
 mod sessions;
@@ -32,6 +33,7 @@ use crate::lenient::Lenient;
 use crate::pattern;
 
 pub use launcher::{CliTokens, LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
+pub use others::OthersClone;
 pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
 pub use sessions::{Attendance, Presence, Sessions, SessionsError, Wakes};
@@ -281,17 +283,9 @@ impl SessionRecords {
         Some((headless.clone(), Some(headless)))
     }
 
-    /// These records with the harness members' launchers, which name the callers no Claude Code process runs above.
-    pub fn with_launchers(self, launchers: LauncherRoots) -> Callers {
-        Callers {
-            records: self,
-            launchers,
-        }
-    }
-
-    /// The Claude conversation the outermost Claude Code process in `chain` runs: the id its `--resume` or
-    /// `--session-id` names, else its own record's; none when the two name two conversations.
-    pub fn conversation(&self, chain: &[Proc]) -> Option<String> {
+    /// The conversation of the outermost claude in `chain`: its flag's, else its record's. A `/clear` changes only the
+    /// record, a file the user can write: it then counts where `began`, the staff log's last, names the same one.
+    pub fn conversation(&self, chain: &[Proc], began: Option<&str>) -> Option<String> {
         let (p, record) = self.outermost(chain)?;
         let given = |a: &&str| !a.is_empty();
         let argv = p
@@ -300,30 +294,10 @@ impl SessionRecords {
             .or_else(|| p.flag("--session-id").filter(given));
         let recorded = record.session_id.filter(|r| !r.is_empty());
         match (argv, recorded) {
-            (Some(a), Some(r)) if a != r => None,
+            (Some(a), Some(r)) if a != r => began.is_some_and(|began| began == r).then_some(r),
             (Some(a), _) => Some(a.to_owned()),
             (None, r) => r,
         }
-    }
-}
-
-/// Who runs a process: the Claude Code session above it, else the harness member whose launcher it descends from.
-#[derive(Clone)]
-pub struct Callers {
-    /// The records Claude Code keeps of its running claudes.
-    pub records: SessionRecords,
-    /// The harness members' launchers.
-    pub launchers: LauncherRoots,
-}
-
-impl Callers {
-    /// The session id and Claude session id of `chain`'s caller: the outermost Claude Code process's
-    /// ([`SessionRecords::claude_session`]), else the session of the harness member whose launcher is an ancestor
-    /// ([`LauncherRoots::session`]), which runs no Claude conversation.
-    pub fn session(&self, chain: &[Proc]) -> Option<(String, Option<String>)> {
-        self.records
-            .claude_session(chain)
-            .or_else(|| self.launchers.session(chain).map(|id| (id, None)))
     }
 }
 
@@ -342,12 +316,6 @@ impl fmt::Debug for Env {
 }
 
 impl Env {
-    /// This environment for a claude that attaches no files.
-    pub fn attaching_nothing(mut self) -> Env {
-        self.0.insert("CLAUDE_CODE_DISABLE_ATTACHMENTS".into(), "1".into());
-        self
-    }
-
     /// This process's environment, a variable that is not UTF-8 included.
     pub fn current() -> Env {
         Env(env::vars_os().collect())
@@ -359,7 +327,7 @@ impl Env {
         self.real_with(&developer.join("usr/bin"))
     }
 
-    /// PATH without the folders that hold a company shim, which would judge co's own gh and git again; and `tools`,
+    /// PATH without the folders that hold a company shim, which would judge co's own calls again; and `tools`,
     /// where it holds a git, once and right before `/usr/bin`, so git starts without the system's stub.
     pub fn real_with(mut self, tools: &Path) -> Env {
         let path = self
@@ -368,7 +336,7 @@ impl Env {
             .cloned()
             .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
         let mut dirs: Vec<PathBuf> = env::split_paths(&path)
-            .filter(|d| !["gh", "git"].iter().any(|t| d.join(t).is_shim()))
+            .filter(|d| !["gh", "git", "cargo", "forge"].iter().any(|t| d.join(t).is_shim()))
             .collect();
         let system = dirs.iter().position(|d| d == Path::new(SYSTEM_BIN));
         if let Some(system) = system
@@ -447,7 +415,7 @@ impl Env {
 }
 
 /// A program's file.
-trait Program {
+pub trait Program {
     /// Its first bytes, 256 at most.
     fn head(&self) -> io::Result<Vec<u8>>;
 

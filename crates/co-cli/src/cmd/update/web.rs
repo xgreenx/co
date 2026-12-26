@@ -68,8 +68,7 @@ impl Folder {
     /// checkout, so no filter and no hook of that repository runs.
     pub(crate) fn of_page(page: &Commit, into: &Path, env: &Env) -> Result<Folder, String> {
         let git = |args: &[&str]| {
-            let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-            let command = Command::new(argv, FETCH).cwd(into).env(env.clone().real().own_git());
+            let command = Command::git(args, FETCH).cwd(into).env(env.clone().real().own_git());
             let done = System::default().run(&command).and_then(Done::checked);
             done.map(|done| done.stdout).map_err(|e| e.to_string())
         };

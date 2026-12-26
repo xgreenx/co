@@ -9,12 +9,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
+use co_core::company::APP_LOGIN;
 use co_core::{At, Doer, PrState, PullRequestRef, ReleaseRef, Repo as RepoName, RunRef, Sha, Whole as _};
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Commit, Compare,
     FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
-    JobAttempt, Landed, LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
+    JobAttempt, Landed, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, OpenPull,
     Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen,
     Settlement, TakenBack, Tips, Touched, WorkflowRun,
 };
@@ -28,6 +29,8 @@ use crate::{Prepared, Program, store, tasks};
 pub const REPO: &str = tasks::REPO;
 /// The branch the fake's PRs are based on, as GitHub names a repository's default branch.
 pub const TRUNK: &str = "trunk";
+/// GitHub's answer for a request of which one check of an app passed, and no workflow was made.
+pub const SIGNED_OFF: &str = include_str!("../tests/fixtures/github/signed-off.json");
 /// The merge methods of a repository that allows each.
 pub const ALL_METHODS: MergeMethods = MergeMethods {
     rebase: true,
@@ -35,18 +38,24 @@ pub const ALL_METHODS: MergeMethods = MergeMethods {
     squash: true,
 };
 
+/// The login of the company's App.
+pub fn app() -> Login {
+    Login::from(&*APP_LOGIN)
+}
+
 /// An open PR the App opened against `main`, at `head`, with nothing else read.
 pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
     PullRequest {
         reference,
         head_sha: commit_id(head.as_ref()),
         base: "main".into(),
-        author: Login::app(),
+        author: app(),
         bot: true,
         changed_count: 0,
         state: PrState::Open,
         head_branch: String::new(),
         base_sha: None,
+        draft: false,
     }
 }
 
@@ -64,7 +73,7 @@ pub fn ci_at(head: impl AsRef<str>, state: Option<RollupState>, branch: &str, ba
         running: Vec::new(),
         required: Vec::new(),
         tests: Vec::new(),
-        opener: Login::app(),
+        opener: app(),
         branch: branch.into(),
         base: base.into(),
         title: String::new(),
@@ -118,8 +127,6 @@ pub struct FakeGitHub {
     pub reverts: BTreeMap<String, (String, At)>,
     /// Each PR's state by its link.
     pub states: BTreeMap<String, PrState>,
-    /// Each PR's opener and whether it is a bot; a PR not here is the App's.
-    pub openers: BTreeMap<String, (Login, bool)>,
     /// The PRs GitHub marks drafts, by link.
     pub drafts: BTreeSet<String>,
     /// `gh search` results by kind and filter flags joined by a space.
@@ -175,6 +182,10 @@ pub struct FakeGitHub {
     pub opened: BTreeMap<(String, String), Vec<Opened>>,
     /// The open and merged pull requests of each repository, the newest first.
     pub newest_in: BTreeMap<String, Vec<Headline>>,
+    /// The open pull requests of each repository.
+    pub open_in: BTreeMap<String, Vec<OpenPull>>,
+    /// How often it told them.
+    pub open_told: AtomicUsize,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -195,6 +206,8 @@ pub struct FakeGitHub {
     pub settled_first: Mutex<Option<BTreeMap<String, Settlement>>>,
     /// What happens once, while a read of the PRs' states is in flight.
     pub while_settling: Mutex<Option<Meanwhile>>,
+    /// What happens once, while a PR's files are listed.
+    pub while_listing: Mutex<Option<Meanwhile>>,
     /// Each commit's parents, answered before `clone`'s for every sha it names.
     pub parents_of: BTreeMap<String, Vec<String>>,
     /// Whether every parents read fails.
@@ -249,6 +262,10 @@ pub enum Read {
     Search,
     /// A compare of two commits.
     Compare,
+    /// Whether a branch or a head holds a commit.
+    Contains,
+    /// A list of a PR's files.
+    Files,
     /// A batched read.
     Batch(Batch),
 }
@@ -738,9 +755,10 @@ impl Acting for FakeGitHub {
 impl GitHub for FakeGitHub {
     fn pull_request(&self, pr: Option<&str>, _repo: Option<&RepoName>, _cwd: &Path) -> Result<PullRequest> {
         self.pull_reads.fetch_add(1, Ordering::Relaxed);
-        pr.and_then(|pr| self.prs.get(pr))
-            .cloned()
-            .ok_or_else(|| Self::none(format!("no PR {pr:?}")))
+        let asked = pr.and_then(|pr| self.prs.get(pr)).cloned();
+        let mut found = asked.ok_or_else(|| Self::none(format!("no PR {pr:?}")))?;
+        found.draft |= self.drafts.contains(&found.reference.to_string());
+        Ok(found)
     }
 
     fn search(&self, kind: SearchKind, _owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {
@@ -791,30 +809,6 @@ impl GitHub for FakeGitHub {
         self.by_pr(Batch::PrStates, &self.states, prs)
     }
 
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
-        let states = self.pr_states(prs)?;
-        let link = |pr: &PullRequestRef, state: PrState| {
-            let names = |url: &String| url.parse().is_ok_and(|named: PullRequestRef| named == *pr);
-            let opener = self
-                .openers
-                .iter()
-                .find(|(url, _)| names(url))
-                .map(|(_, opener)| opener.clone());
-            let (author, bot) = opener.unwrap_or((Login::app(), true));
-            let draft = self.drafts.iter().any(names);
-            LinkState {
-                state,
-                draft,
-                author,
-                bot,
-            }
-        };
-        Ok(states
-            .into_iter()
-            .map(|(pr, state)| (pr.clone(), link(&pr, state)))
-            .collect())
-    }
-
     fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
         let nth = self.looks_asked.fetch_add(1, Ordering::Relaxed);
         let (asked, url) = (slice::from_ref(pr), pr.to_string());
@@ -861,7 +855,12 @@ impl GitHub for FakeGitHub {
     }
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
+        let meanwhile = self.while_listing.lock().whole().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         self.file_reads.fetch_add(1, Ordering::Relaxed);
+        self.arrive(Read::Files)?;
         let url = pr.to_string();
         let files = self
             .files
@@ -926,6 +925,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn contains(&self, repo: &RepoName, ancestor: &Sha, head: &str) -> Result<bool> {
+        self.arrive(Read::Contains)?;
         let local = self.read(Asked::Contains(repo.to_string(), ancestor.to_string(), head.to_owned()))?;
         if self
             .holds
@@ -1096,6 +1096,14 @@ impl GitHub for FakeGitHub {
         opened
             .cloned()
             .ok_or_else(|| Self::none(format!("no pull requests of {author} in {repo}")))
+    }
+
+    fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
+        if self.hidden.contains(repo) {
+            return Err(Self::none(format!("no repository {repo}")));
+        }
+        self.open_told.fetch_add(1, Ordering::Relaxed);
+        Ok(self.open_in.get(&repo.to_string()).cloned().unwrap_or_default())
     }
 
     fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {

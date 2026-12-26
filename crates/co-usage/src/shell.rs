@@ -2,7 +2,6 @@
 //! comments and heredoc bodies are honoured, and a command inside a quoted substitution is not seen.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::fmt;
 use std::iter;
 use std::mem;
 use std::ptr;
@@ -86,14 +85,6 @@ pub struct Ran {
     pub then: Then,
     /// Whether nothing stands before its program: no `(` or `{`, no word such as `if` or `env`, no variable, no file.
     pub leads: bool,
-}
-
-impl fmt::Display for Ran {
-    /// The program and its arguments, one blank between them.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.program)?;
-        self.args.iter().try_for_each(|arg| write!(f, " {arg}"))
-    }
 }
 
 /// What a line does after a command.

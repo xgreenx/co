@@ -1,6 +1,7 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,7 @@ use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
 use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::carry::FRESH;
 use co_github::{Carry, Compare, KeptCarry, Known, Tips};
-use co_store::queue::{Line, Queue, Queues, Wait};
+use co_store::queue::{Line, Queue, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{ReadStore, Store, Writer};
 use co_store::task::{Ahead as _, Carries, LoadError, NoCarry, Tasks as _};
@@ -105,7 +106,7 @@ impl Case {
             carry: &mut NoCarry,
         };
         let task = store
-            .create("Review queue", &[REPO.into()], writer, &build)
+            .write(|write| write.create("Review queue", &[REPO.into()], writer, &build))
             .expect("a new task")
             .id;
         let case = Case {
@@ -187,6 +188,8 @@ impl Case {
             since_bytes: 0,
             unled: false,
             beside: None,
+            lifts: BTreeMap::new(),
+            back: Vec::new(),
         };
         self.by(who, verdict)
     }
@@ -213,7 +216,7 @@ impl Case {
 
     /// The queue now, its standing members `standing`, read with `carry`.
     fn queue(&self, standing: &Seating, carry: &mut impl Carries) -> Queue {
-        Queue::of(&self.store, standing, carry).expect("the queue")
+        Queue::of(&self.store, standing, carry, &|_| false).expect("the queue")
     }
 
     /// The queue now, with no standing member and the carry of a merge of main.
@@ -324,10 +327,10 @@ fn the_bases_of_all_prs_are_one_read() {
     assert_eq!(github.pulls(), 1);
 }
 
-/// The daemon's queue reads several PRs at once: GitHub here compares only for two at the same time. Break: no read
-/// ahead, and the first compare is asked alone.
+/// A read ahead asks for several PRs at once: GitHub here compares only for two at the same time. Break: look one after
+/// the other, and the first compare is asked alone.
 #[test]
-fn a_queue_reads_several_prs_at_once() {
+fn a_read_ahead_reads_several_prs_at_once() {
     let case = Case::new().link(SECOND);
     let (base, merges) = ("3".repeat(40), ["1", "2"].map(|digit| digit.repeat(40)));
     let mut github = FakeGitHub {
@@ -345,16 +348,15 @@ fn a_queue_reads_several_prs_at_once() {
         case.reviewed(url, merge, AUDITOR);
     }
     let github = Arc::new(github);
-    let queues = Queues {
-        store: Arc::new(ReadStore::folder(case.suite.root().join("tasks"))),
-        carry: Arc::new(KeptCarry::new(
-            github.clone(),
-            Known::new(case.suite.root().join("known")),
-            Carry::monotonic(),
-        )),
-        limits: StaffLimits::default(),
-    };
-    let queue = queues.queue().expect("the queue");
+    let store = ReadStore::folder(case.suite.root().join("tasks"));
+    let carry = KeptCarry::new(
+        github.clone(),
+        Known::new(case.suite.root().join("known")),
+        Carry::monotonic(),
+    );
+    carry.read_ahead(&store).expect("the tasks");
+    let queue = carry.lend(|carry| Queue::read(&store, &StaffLimits::default(), carry, &|_| false));
+    let queue = queue.expect("the queue");
     assert_eq!(queue.unread, []);
     assert_eq!(queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>(), 2);
     let compare = Asked::Compare(REPO.to_owned(), base, merges[0].clone());

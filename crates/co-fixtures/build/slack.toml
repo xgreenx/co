@@ -1,3 +1,7 @@
+# Who may ask and who may give tasks through the company's application in Slack, what an answer may draw on and what it
+# may cost.
+# Without the file, the company has none.
+
 # Who may ask and who may give tasks through the company's application in Slack: `none`, `read` or `write`, which gives
 # tasks too. Without this file the company has no application there.
 [default]

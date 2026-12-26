@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 use std::thread;
 
-use co_command::ghapp::{Age, AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_command::shim::{Advice, GhCall, Place, Prose, Shim, Source, Written};
 use co_core::{Acts, Env};
 use co_fixtures::Program;
@@ -19,12 +19,16 @@ use tempfile::TempDir;
 pub(crate) struct App;
 
 impl Mint for App {
-    fn token(&self, repo: &str) -> Result<String, AppError> {
+    fn token(&self, repo: &str, _: Scope) -> Result<String, AppError> {
         Ok(format!("app-token-for-{repo}"))
     }
 
     fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
         Ok(format!("reads-{account}"))
+    }
+
+    fn forget(&self, _: &str, _: &str) -> Result<(), AppError> {
+        Ok(())
     }
 }
 
@@ -317,7 +321,7 @@ fn gh_reads_the_standard_input_the_shim_read() {
     let args = ["pr", "comment", "9", "--body-file", "-"].owned();
     let given = b"after #5 \xff\n";
     let out = folder.shim(|shim| {
-        let Advice { lines, input } = shim.advice(&args, &mut given.as_slice()).expect("the input kept");
+        let Advice { lines, input, .. } = shim.advice(&args, &mut given.as_slice()).expect("the input kept");
         assert_eq!(lines.len(), 1);
         shim.gh(&args, input, &mut io::empty(), &App)
             .expect("gh")

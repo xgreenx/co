@@ -13,7 +13,7 @@ use std::time::Duration;
 use co_command::ghapp::CurlQuoted;
 use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, Sha, System, checked_text};
 use co_github::{Commit, GitHub, GitHubError};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
@@ -44,22 +44,41 @@ pub(crate) struct Release {
     sha256: BTreeMap<String, Sum>,
 }
 
-/// The number of a version: `0.2.0`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+/// The name of a version, the tag of its release: a number, `0.2.0`, or a state of `main` by the first eight characters of
+/// its commit, `main-1a2b3c4d`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Version(String);
 
 checked_text!(Version, Version::holds, String, |text| format!(
-    "{text:?} is no version, such as \"0.2.0\""
+    "{text:?} is no version, such as \"0.2.0\" or \"main-1a2b3c4d\""
 ));
 
 impl Version {
+    /// What stands before the commit in the name of a state of `main`.
+    const STATE: &str = "main-";
+
     fn holds(text: &str) -> bool {
+        if let Some(commit) = text.strip_prefix(Version::STATE) {
+            return commit.len() == 8 && commit.is_hex();
+        }
         let numbers: Vec<&str> = text.split('.').collect();
         numbers.len() == 3
             && numbers
                 .iter()
                 .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == *number))
+    }
+
+    /// Refuses `commit` where this is a state of `main` whose name has another one. A number says nothing of a commit.
+    fn names(&self, commit: &Sha) -> Result<(), FetchError> {
+        let named = self.0.strip_prefix(Version::STATE);
+        match named.is_none_or(|named| commit.as_str().starts_with(named)) {
+            true => Ok(()),
+            false => Err(FetchError::Misnamed {
+                version: self.to_string(),
+                commit: commit.clone(),
+            }),
+        }
     }
 
     /// The address of its program for this platform among the releases of `repo`.
@@ -93,6 +112,14 @@ pub(crate) enum FetchError {
         /// The version.
         version: String,
         /// The commit it was built of.
+        commit: Sha,
+    },
+    /// The release is a state of `main` that its name gives another commit.
+    #[error("{version} is no release of {commit}: its name has another commit")]
+    Misnamed {
+        /// The version.
+        version: String,
+        /// The commit it should be of.
         commit: Sha,
     },
     /// The pin holds no checksum for the platform this program runs on.
@@ -154,7 +181,10 @@ impl FetchError {
     /// The step of an update that it stops.
     pub(crate) fn step(&self) -> Step {
         match self {
-            FetchError::Stale { .. } | FetchError::NoSum { .. } | FetchError::Absent { .. } => Step::Fetch,
+            FetchError::Stale { .. }
+            | FetchError::Misnamed { .. }
+            | FetchError::NoSum { .. }
+            | FetchError::Absent { .. } => Step::Fetch,
             FetchError::Other { .. } => Step::Checksum,
             FetchError::Unsigned { .. } => Step::Record,
             FetchError::Unwritten { .. } => Step::Other,
@@ -203,6 +233,11 @@ impl Program {
 }
 
 impl Release {
+    /// Its version.
+    pub(crate) fn version(&self) -> &Version {
+        &self.version
+    }
+
     /// Lays the program of `commit` for this platform at `to`, fetched with `env`, once its SHA-256 is the pin's and
     /// `github` shows the signed record of what built it. Without both, no file stands there. One that an update cut
     /// short left there goes first.
@@ -229,6 +264,7 @@ impl Release {
         {
             return Err(FetchError::unwritten(to)(io::ErrorKind::AlreadyExists.into()));
         }
+        version.names(&commit.rev)?;
         let program = Release::program(&version.program(&commit.repo), env)?;
         program.lay(commit, github, to)?;
         Ok(Release {
@@ -275,6 +311,7 @@ impl Release {
             let commit = self.commit.clone();
             return Err(FetchError::Stale { version, commit });
         }
+        self.version.names(rev)?;
         let platform = Release::platform();
         self.sha256
             .get(&platform)

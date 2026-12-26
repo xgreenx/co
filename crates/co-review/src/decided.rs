@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{At, DecisionId, PullRequestRef, Refusal};
+use co_core::{At, DecisionId, PullRequestRef, Refusal, Repo};
 use co_ledger::Projects;
-use co_ledger::decisions::{Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach};
+use co_ledger::decisions::{Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
 use co_store::log::LogRow as _;
 use co_store::store::{ReadStore, Write};
 use co_store::task::{Task, Tasks};
@@ -82,7 +82,7 @@ impl Holdings for ReadStore {
 
     fn whole_task(&self, task: &Task, projects: &Projects) -> Result<WholeTask, CompanyError> {
         let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, day(self.now()));
+        let moment = Moment::at(self, day(self.now())).knowing([(task.id.clone(), task.open())]);
         Ok(WholeTask::of(task, &ledger.holding(task, projects, &moment)))
     }
 }
@@ -132,6 +132,44 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             &Moment::at(self.store.as_ref(), day(self.store.as_ref().now())),
         );
         Ok(Wider(&holding).to_string())
+    }
+
+    /// The owner's decisions that hold for `rows` of `task` in `repo`, a line each: the rows' own, the whole task's, and
+    /// those of the repository and its projects. Where more than [`WIDER_LISTED`] hold for one of these, and for the
+    /// company, they are counted, with the command that prints them. None where their log does not read.
+    pub(crate) fn decided_in(
+        &self,
+        task: &Task,
+        rows: &[RowName],
+        repo: &Repo,
+    ) -> Result<Option<String>, CompanyError> {
+        let Some(ledger) = self.ledger() else {
+            return Ok(None);
+        };
+        let store = self.store.as_ref();
+        let projects = Projects::of(self.build)?;
+        let holding = ledger.holding(task, &projects, &Moment::at(store, day(store.now())));
+        let line = |held: &Held<'_>| format!("- {}: {}\n", held.decision.id, held.decision.settles);
+        let mut lines: String = holding.for_rows(rows).map(line).collect();
+        for (level, count) in holding.wider_counts() {
+            let here = match level {
+                Level::Repository(of) => of == repo,
+                Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
+                Level::Company => true,
+                Level::Task { .. } => false,
+            };
+            match here {
+                false => {}
+                true if count > WIDER_LISTED || *level == Level::Company => {
+                    lines += &format!("- {}\n", Counted { level, count });
+                }
+                true => {
+                    let own = holding.wider.iter().filter(|held| held.reach.level() == level);
+                    lines.extend(own.map(line));
+                }
+            }
+        }
+        Ok(Some(lines))
     }
 
     /// What the owner decided for the whole of `task`, as a member that begins one of its subtasks reads it; none, with a
@@ -262,20 +300,35 @@ impl fmt::Display for WholeTask {
     }
 }
 
+/// How many decisions of a level wider than a task a reviewer's text lists.
+const WIDER_LISTED: usize = 20;
+
+/// How many decisions hold for a level, with the command that prints them.
+struct Counted<'l> {
+    level: &'l Level,
+    count: usize,
+}
+
+impl fmt::Display for Counted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Counted { level, count } = self;
+        let of = match level {
+            Level::Project(name) => format!("project:{name}"),
+            Level::Company => "company".to_owned(),
+            level => level.to_string(),
+        };
+        write!(f, "{count} for {level} (`co decision list --for {of}`)")
+    }
+}
+
 /// The decisions that hold more widely than for one task, counted, each part with the command that prints it.
 struct Wider<'h, 'l>(&'h Holding<'l>);
 
 impl fmt::Display for Wider<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts: Vec<String> = Vec::new();
-        parts.extend(self.0.wider_counts().into_iter().map(|(level, count)| {
-            let of = match level {
-                Level::Project(name) => format!("project:{name}"),
-                Level::Company => "company".to_owned(),
-                level => level.to_string(),
-            };
-            format!("{count} for {level} (`co decision list --for {of}`)")
-        }));
+        let wider = self.0.wider_counts().into_iter();
+        parts.extend(wider.map(|(level, count)| Counted { level, count }.to_string()));
         if self.0.unsorted > 0 {
             parts.push(format!("{} not sorted yet (`co recall` finds them)", self.0.unsorted));
         }

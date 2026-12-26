@@ -1,12 +1,18 @@
 //! A command that sleeps while the turn waits for it.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_command::shim::{Limit, LimitError};
-use co_usage::shell::Ran;
+use co_core::pattern;
+use regex::Regex;
 use serde::Deserialize;
 
 use crate::cmd::hook::triggers::called::Call;
+
+/// A sleep where a command stands: at the start of a line, after an operator, or in a loop's or a branch's body.
+static SLEPT: LazyLock<Regex> =
+    pattern!(r"(?m)(?:^|[;&|(]|\b(?:do|then|else)\b)\s*(?:\S*/)?sleep\s+(\d*\.?\d+[smhd]?)\b");
 
 /// A length of time as `sleep` takes one: seconds, or a number with its unit.
 #[derive(Debug, Deserialize)]
@@ -27,13 +33,7 @@ impl Call {
         if self.tool.tool_input.run_in_background {
             return None;
         }
-        let slept = |ran: Ran| {
-            let times = ran
-                .args
-                .iter()
-                .filter_map(|time| time.parse::<Limit>().ok()?.duration());
-            (ran.program == "sleep").then(|| times.sum())
-        };
-        self.ran().into_iter().filter_map(slept).max()
+        let times = SLEPT.captures_iter(self.line());
+        times.filter_map(|time| time[1].parse::<Limit>().ok()?.duration()).max()
     }
 }

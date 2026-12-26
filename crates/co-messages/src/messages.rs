@@ -3,6 +3,7 @@
 pub mod ended;
 pub mod inbox;
 mod lately;
+pub mod left_open;
 pub mod lists;
 pub mod mailroom;
 pub mod presses;
@@ -22,7 +23,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
+use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, TEAM_LEAD, WordId};
 use co_store::roster::{Directory, Except};
 use co_store::{Need, Needed, Stands};
 use serde::Serialize;
@@ -51,9 +52,25 @@ pub fn held_but(except: &Except) -> String {
     )
 }
 
-/// Whether `text` is the watcher's word of a hold, of either kind.
+/// How the watcher's word of rows that go on beside the others begins, and how it ends.
+static LET_GO: LazyLock<String> = LazyLock::new(|| format!("{OWNER} lets go on too: "));
+const ALL_ELSE: &str = ". What was stopped beside stays stopped until the lift.";
+
+/// The watcher's word when the owner lets `rows` go on beside what a hold told before excepts.
+pub fn let_go(rows: &Except) -> String {
+    let named: Vec<&str> = rows.names().collect();
+    format!("{}{}{ALL_ELSE}", *LET_GO, named.join(", "))
+}
+
+/// The rows that the watcher's word `text` lets go on; none for any other text.
+pub fn lets_go(text: &str) -> Option<Except> {
+    let named = text.strip_prefix(LET_GO.as_str())?.strip_suffix(ALL_ELSE)?;
+    Some(named.split(", ").map(str::to_owned).collect())
+}
+
+/// Whether `text` is the watcher's word of a hold: of either kind, or of rows that go on under it.
 pub fn tells_hold(text: &str) -> bool {
-    text == *HELD || text.starts_with(HELD_BUT.as_str())
+    text == *HELD || text.starts_with(HELD_BUT.as_str()) || lets_go(text).is_some()
 }
 
 /// How long the same text to the same address, unanswered, is the earlier message rather than a new one.
@@ -96,6 +113,20 @@ impl WatcherNotice {
         Ok(WatcherNotice {
             address: MANAGER.to_owned(),
             to: directory.resolve(MANAGER)?,
+            text,
+            at,
+            wake,
+        })
+    }
+
+    /// One to each team lead, or to the managers where the company has none.
+    pub(crate) fn to_leads(directory: &Directory, text: String, at: At, wake: Wake) -> Result<WatcherNotice, Refusal> {
+        let Ok(to) = directory.resolve(TEAM_LEAD) else {
+            return WatcherNotice::to_managers(directory, text, at, wake);
+        };
+        Ok(WatcherNotice {
+            address: TEAM_LEAD.to_owned(),
+            to,
             text,
             at,
             wake,

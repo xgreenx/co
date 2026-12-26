@@ -149,51 +149,59 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 cp -R sample/. /path/to/company/
 ```
 
-Every file of the settings, those it leaves out too, has an example in `crates/co-fixtures/build`:
+Each file of the settings, those it leaves out too, is explained in its example, which the table links to:
 
 | File | What it decides |
 |---|---|
-| `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update`; `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first passes `build/names.sh text`, a program of yours that ends with 1 where it finds a word you don't want read. Without it nothing is sent there |
-| `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
-| `routing.toml` | the triage questions, which reviews a change needs, in `next_piece` which members hear of their next piece of work as a turn ends, and in `news` which hear, as a turn ends, what the tasks they run did that the owner has not been told; from the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role; for a pull request linked from the moment in `reviewers_called` on, `co` calls each reviewer it needs once it is no draft |
-| `approvals.toml` | who merges and releases what, and what no stored text may hold |
-| `app.toml` | the GitHub App's id, key file and installations |
-| `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
-| `asks.toml` | whose turn is held while a reply of theirs asks the owner for something that stands on no item of the owner's list: `holds = ["manager"]`, by role. A manager puts it on the list; any other asks it with `co ask`, and a question it has open counts as listed. A small model call reads each such reply, about a cent or two. Without the file nobody is held |
-| `consents.toml` | the lists whose new entries somebody agrees to before they merge, such as the accepted licences: `repo`, the TOML file in `path`, the key of its `list`, the `topic` of `routing.toml` whose owner answers, and the question in `ask`, `yes`, `no` and `undo`. The author of a pull request that adds an entry gets the `co ask` command at its link and at the push. Without the file nobody is asked |
-| `projects.toml` | the repositories of each project |
-| `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
-| `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
-| `checks.toml`, `checks` | what the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the containers that tests of closed tasks left, and what the daemon itself costs |
-| `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
-| `triggers.toml` | the hints a session gets at a certain command or output |
-| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, or without a list every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one whose check crashes; without the file, none of it happens |
-| `slack.toml` | who may ask and who may give tasks through the company's application in Slack, what an answer may draw on and what it may cost; without the file, the company has none |
-| `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
-| `outside.toml` | the questions about calls to other services: which lines of which languages are such a call, and what each kind of call is asked. `co pr link` prints them for the author, who answers with `--answers`, and one reviewer judges the answers in the findings of `co verdict`; `mode` is `off`, `told`, which refuses nothing, or `held`, where an approve and the merge wait for them; without the file, nobody is asked |
-| `questions.toml` | the questions about a whole change, in sets: each is asked of a change in one of its scopes, such as SQL or a stored shape, or of `any`; the scopes tell by its lines what a change touches. `asked_at_once` says how many questions, those of `outside.toml` first, stand before an author at one time, of a small change and of a large one; `co pr link --all` prints the rest. With `by_lot`, half of the pull requests, drawn by their branches' names, are asked its one question in place of the sets, and `co pr halves` compares how many of each half a review asked for changes. A set with a `role`, such as `security-auditor`, is asked of the reviewers in that role instead: `co verdict <task> <link>` without a decision prints at most `asked_at_once.review` of those that fit the change, and the findings file answers them under `own`. They are counted by role over the pull requests of one row of the plan, or over one that is of no row: the first review gets the role's first `asked_at_once.first` and then those that fit by a scope, each later one what nobody in the role was asked there yet, and once all were asked, the one asked longest ago. A question that led to a finding comes back at the next head. The question `closing` ends every review. Nothing waits for these answers; without the file, only calls are asked about |
-| `scopes.toml` | what a change touches, such as SQL, a lock or a stored shape: each scope names its files and the added or removed lines that tell it |
-| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it (a `localhost` name goes with `http://`), `asked`, the header in which the proxy before the page hands that on, as `Host` or `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and `outside`, the header that marks a request from the open internet; `[site.sign_in]`, without which nobody opens the page: `new` and `known`, how many kinds of proofs a browser shows that never signed in before and one that did, and `providers`, by a name of yours for each, who vouch for an account over OpenID Connect, a passkey being one more kind; a provider has `name`, what its button says, `issuer`, `authorize`, `token` and `client`, as its own documents and your registration there give them, `shows`, if set, `email` or `profile`, what you see of a new account before it joins, and `nonce = false` where its answer repeats none; you register `https://<host>/door/back/<its name here>` there as the address to come back to; and `internet`, if set, the page's address for whoever comes over the open internet, as `page.example:10000`: the proxy brings those requests to a socket of their own, `page-internet.sock` beside `page.sock`, where a browser gets nothing but the sign-in before it is signed in, and you register that address with each provider too; `stumbles`, if set, the member or the role that is told of a fault the open page met, once for each place of a commit's page: every report stands in the log of `co page`; without `page.toml`, the page gets no answer; and, where a company wants its own, the creature of each role and the name of each orbit |
-| `version.toml` | what `co version` runs, each command as a list of its words: `trial`, in a checkout that names the new version, whose program `CO_TRIED` names, before its request is opened; `look`, in the main checkout once it serves; `passed`, once the look is over, with the number in `CO_VERSION`: one that fails is told of and stops nothing. `log` names the daemon's log in the work folder: `file`, `after`, how long it is read after an install, `before`, how long before it a fault has to be missing to count as new, and `starts`, parts of the faults that each start brings. A new fault stops the look until `co version <number> --seen "<why>"` answers it. Without the file only the settings are read |
+| [`company.toml`](crates/co-fixtures/build/company.toml) | the owner, the company's repository, its GitHub App and its folders |
+| [`company.words`](crates/co-fixtures/build/company.words) | the words that name you, one a line, each a regular expression: `co names` finds them, your ids, credentials and paths under `/Users/` in a text, a folder or a push. Without it nothing is sent to a public repository |
+| [`names.toml`](crates/co-fixtures/build/names.toml) | files of others whose own words are no names, and what to write in place of a word |
+| [`roles.toml`](crates/co-fixtures/build/roles.toml), [`templates`](crates/co-fixtures/build/templates), [`briefs`](crates/co-fixtures/build/briefs), `docs/org.md` | the roles, and the texts their prompts are made from |
+| [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
+| [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
+| [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations |
+| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, and what a member never takes |
+| [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
+| [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
+| [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |
+| [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project |
+| [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, and the main branches that are watched |
+| [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
+| [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
+| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
+| [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
+| [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |
+| [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
+| [`memory.toml`](crates/co-fixtures/build/memory.toml), [`notes.toml`](crates/co-fixtures/build/notes.toml), [`reader.toml`](crates/co-fixtures/build/reader.toml) | the notes that members leave each other |
+| [`outside.toml`](crates/co-fixtures/build/outside.toml) | the questions about calls to other services |
+| [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
+| [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
+| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew |
+| [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows, and who gets in |
+| [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
-| `acts/acts.toml`, `acts` | who merges, approves, starts a workflow and publishes a release on GitHub, for a member and for a button of the page, and your own programs that do some of it. `co` reads the folder beside itself, `co-….acts`, where `co update` puts the merged one once it reads; without `co update` copy it yourself: `rm -rf bin/co.acts && cp -R build/acts bin/co.acts`, again after each change |
-| `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers says that nobody wrote it down; a press that comes over the open internet takes the owner's passkey, unless its entry says `passkey = false` |
-| `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
-| `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
-| `harness.toml` | the members that run another vendor's program; a `note` in a member's table is the last line of its card |
+| [`acts/acts.toml`](crates/co-fixtures/build/acts/acts.toml), [`acts`](crates/co-fixtures/build/acts) | who merges, approves, starts a workflow and publishes a release on GitHub |
+| [`buttons.toml`](crates/co-fixtures/build/buttons.toml) | what a merge, a workflow's start, another attempt or an approval does, in a sentence |
+| [`recall.toml`](crates/co-fixtures/build/recall.toml) | the company's own texts that `co recall` searches, beside the owner's decisions |
+| [`wake.toml`](crates/co-fixtures/build/wake.toml) | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
+| [`harness.toml`](crates/co-fixtures/build/harness.toml) | the members that run another vendor's program; a `note` in a member's table is the last line of its card |
 
 1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
    - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
    - **Without an App,** `[app]` in `company.toml` stays: its `login` is the App's name, and any name stands in for it. `since` is the moment from which a comment under your own login counts as yours, not as a member's.
    - **More of the settings:** copy the file from `crates/co-fixtures/build` and replace what is the example's: `grep -rnwiE 'ada|acme' build` finds it. An `alerts.toml` without a cluster says `cluster = []`. A member that runs another vendor's program (`harness.toml`) does not start without an App.
    - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Of these a company needs only `manager`: it has the duties of each one that `roles.toml` leaves out, and without a `reviewer` a developer reads a colleague's pull request by the developer's text. `co` refuses settings that ask a review or an agreement of a role `roles.toml` lacks. Any other role is yours to name. To call one of the nine otherwise, write `called = "captain"` in its row, `[role.team-lead]`: every message, card and page then says captain, and `co` takes either word. Settings, `--json` and what `co` stores keep the key. A new name holds after the next `co update`. Each stands in `roles.toml` and in one row of `docs/org.md`, and has a text of its own in `agents` and a part of its brief in `build/templates/brief/<role>.md`. One that takes tasks or gives verdicts also stands in the list `roles` of `approvals.toml`, beside each rule there that names it.
-2. **Program:** build it in your clone of `co`, or [download it](#download), and put it into the company's `bin` as `co`, where the members' texts name it. For a download, leave out the first line and copy `co-aarch64-apple-darwin` in place of `target/release/co`. The link beside it gives it your settings; it finds the other files in the company's `build`.
+2. **Program:** build it in your clone of `co`, or [download it](#download), and put it into the company's `bin` as `co-current`. For a download, leave out the first line and copy `co-aarch64-apple-darwin` in place of `target/release/co`. The link beside it gives it your settings; it finds the other files in the company's `build`. `settings lay` then writes the files that run before `co` does or without it, with the places of your `company.toml`: `bin/co`, which the members' texts name and which runs `bin/co-current`, the git shim `bin/shims/git`, git's hooks in `build/git-hooks` and the sandbox of the application in Slack. Run it again after a change of `company.toml`.
    ```sh
    cargo build --release --locked -p co-cli
-   mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co
-   ln -s ../build/company.toml /path/to/company/bin/co.toml
+   mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co-current
+   ln -s ../build/company.toml /path/to/company/bin/co-current.toml
+   /path/to/company/bin/co-current settings lay
    /path/to/company/bin/co settings
    ```
+   A company whose program stands at `bin/co` moves it first, with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml` and, where it stands, `mv bin/co.acts bin/co-current.acts`. `settings lay` never writes over a program. The first `co update` puts its own link at `bin/co-current`; `bin/co-current.toml` may go then.
+
    `co settings check` lists all that is wrong in the settings, the hooks of `.claude/settings.json`, the briefs and the short texts, and asks each line of `build/expected.toml`: there you write what your own settings must answer, with a word on each kind of line in the sample's. It ends with 3 where something is wrong.
 
    `co settings` names the first setting that is wrong. With all of them right it prints the files that the daemon reads at its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
@@ -212,7 +220,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
    Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.
 5. **Daemon:** keep `bin/co daemon` running, for example with launchd. It takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. A settings file you left out keeps its part of the daemon off; started with `RUST_LOG=info`, the daemon names those parts in one line. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
-   `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. Sign in with `claude` itself: a wake gets no key or token from your environment.
+   `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
 6. **GitHub App** (optional): with one, the members act on GitHub under its name instead of yours. Without one, go on with step 7. [Make it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) under your account, with read and write access to contents, issues and pull requests and read access to actions and checks, and install it on each account whose repositories the members work in. `app.toml` takes three things from it:
    - `id`, the App ID on the App's page;
    - `key`, the path of the private key you download there;
@@ -238,6 +246,8 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
    Commit and push it, with the two programs of step 6 if you have an App: a member in another clone or worktree has no hooks without them. A session reads its hooks when it starts, so end the first one and go on in it with `claude --resume <its session id>`: it keeps its id, and with it the task.
+
+   Is your `bin/co` a script that starts `bin/co-current`, the program of `co update`? Then a hook may start that at once: `CO_CHECKOUT="$HOME/your-company" "$HOME/your-company/bin/co-current"` in place of `"$HOME/your-company/bin/co"`, and for `roles hook` the same with `CO_CHECKOUT="$CLAUDE_PROJECT_DIR"`. `co settings check` takes both.
 8. **A developer:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
    ```sh
    bin/co staff hire <its session id> developer --name dev-1
@@ -253,7 +263,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
    bin/co staff hire <its session id> reviewer --name rev-1
    ```
 9. **The first merge:** a small change, from its branch to `main`. `gh` has to be signed in. In `approvals.toml`, the repository's `merger` has to be `company`; where it is `owner`, you press the button yourself. The members call `co` by its full path, since they work in clones of the repository.
-   1. **The developer** clones the repository to `<work>/dev-1/<repository>`, `<work>` being the `clones` of `approvals.toml`. It commits the change on a branch, pushes it and opens the pull request. Then, in that clone and on that branch, it links the request to the task and says that it read its own change. The head is the request's last commit, all 40 characters of it:
+   1. **The developer** clones the repository to `<work>/dev-1/<repository>`, `<work>` being the `clones` of `approvals.toml`. It commits the change on a branch, pushes it, opens the pull request and marks it ready with `gh pr ready`, since nobody reviews a draft. Then, in that clone and on that branch, it links the request to the task and says that it read its own change. The head is the request's last commit, all 40 characters of it:
       ```sh
       /path/to/company/bin/co pr link T-0001 <link>
       /path/to/company/bin/co verdict T-0001 <link> approve --sha <the head>
@@ -277,6 +287,8 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
       ```
       `components` lists what the change can affect, at least one, and why each held.
 
+      Where `co` calls the reviewers, an approve also names in `back` the files whose change brings the request back to this reviewer: `"back": ["src/page.rs", "src/sign-in/**"]`, or `"**"` for every file. `co pr diff` offers a list to begin with.
+
       **To ask for changes,** write `"decision": "changes"` and name what is wrong. A component that did not hold has `"held": false` and the number of its finding as `why`:
       ```json
       "findings": [
@@ -295,7 +307,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
       bin/co pr state <link>
       bin/co pr merge <link> --at <the head>
       ```
-      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again. A merge that is the owner's takes `--decision` with the decision that holds their yes; one that does not link the request is shown first. A request that only takes back a merged one, `--reverts <its link>`, passes a red check by such a decision.
+      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again. A merge that is the owner's takes `--decision` with the decision that holds their yes; one that does not link the request is shown first, and an architect and a security auditor beside its author, where the company has them, each name it before, in an approve of the very commit: `co verdict … --checks covers:P-0001`. A request that only takes back a merged one, `--reverts <its link>`, passes a red check by such a decision.
 10. **Search by meaning** (optional): `co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
 
 ## Test
@@ -333,7 +345,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 - **Its list, `page.json`:** `version`, which is 1; `owner`, the document at `/` for the owner; `stranger`, the document that every other browser gets at each address; `open`, the files that load without a sign-in.
 - **The answers:** `GET /answers/<route>`, such as `/answers/page.tasks`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
 - **The headers:** every answer has a `Content-Security-Policy` with which a page loads its scripts, its styles and its answers from its own address alone, shows pictures as `blob:` and stands in no frame. A script or a style inside a document doesn't run.
-- **A new commit goes live** with `co page live`. It takes the newest commit after the one in `web.toml` whose checks passed, opens the pull request that names it and says which approvals to wait for. Run again, it merges, pulls and answers once the page's server serves that commit. A pull that brings another version of `co`, its acts or settings that a service reads only at its start is refused, since it starts every service again.
+- **A new commit goes live** with `co page live`. It takes the newest commit after the one in `web.toml` whose checks passed, opens the draft pull request that names it and says which approvals to wait for; `--row T-0001/Menu` links it to that row and prints the questions its author answers first. Run again, it merges, pulls and answers once the page's server serves that commit. A pull that brings another version of `co`, its acts or settings that a service reads only at its start is refused, since it starts every service again.
 - **Without a page** the answers and the sign-in work as before, every other address gives 404, and `co page` says so in its log as it starts.
 
 ## Licence

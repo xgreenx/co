@@ -8,6 +8,7 @@ use co_core::{At, Every, ForWhom, Moved, Orbit, Paused, PrLinked, PrRow, PrSettl
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::at_rest::Moves;
+use co_review::at_work::SENT_BACK;
 use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
 use co_store::roster::{Change, Roster};
 use co_store::task::Tasks as _;
@@ -76,8 +77,9 @@ fn a_member_that_takes_none_of_many_free_rows_goes_on_once() -> Outcome {
     assert_eq!(
         first.to_string(),
         format!(
-            "Your next piece, which nothing holds: `co take {task} R1`: Work\nGo on with it now. If it can't start, tell \
-             your team lead what it waits for and end the turn: it is not named again today.",
+            "You are free: you have nothing open.\nYour next piece, which nothing holds: `co take {task} R1`: Work\nGo on \
+             with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not named again \
+             today. {SENT_BACK}",
             task = desk.task
         )
     );
@@ -163,32 +165,29 @@ fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name it as long as no other row is free, and each member whose turn ends hears of the same one; leave out what
-/// is on its way, and those whose turns end at once do; or keep that forever, and a piece that got lost reaches nobody.
+/// Breaks: put what is on its way to dev-row before the rest, and two turns that end at once go for one row; or leave out
+/// what somebody else heard of, and dev-two rests beside a free row.
 #[test]
-fn the_only_free_row_is_named_to_one_member_for_ten_minutes() -> Outcome {
-    let mut desk = desk()?.later();
-    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("F", "free (developer)", "any", "open"),
+        ("G", "free (developer)", "any", "open"),
+    ])?;
     let unheard = Beside {
         unheard: true,
         ..Beside::default()
     };
     let piece = desk.piece_beside("dev-row", Ended, &unheard)?.ok_or("none")?;
     let mut second = Beside::default();
-    {
-        let roster = Roster::of(desk.store())?;
-        let member = roster.by_session("local_dev-row").ok_or("no member")?;
-        second.on_the_way.add(piece.given(member), desk.store().now());
-    }
-    let hears = |desk: &Desk, name, beside: &Beside| -> Outcome<Option<String>> {
-        let piece = desk.piece_beside(name, Ended, beside)?;
+    let roster = Roster::of(desk.store())?;
+    let member = roster.by_session("local_dev-row").ok_or("no member")?;
+    second.on_the_way.add(piece.given(member), desk.store().now());
+    let hears = || -> Outcome<Option<String>> {
+        let piece = desk.piece_beside("dev-two", Ended, &second)?;
         Ok(piece.map(|piece| piece.row.id().to_owned()))
     };
-    assert_eq!(hears(&desk, "dev-two", &second)?, None, "on its way to dev-row");
-    assert_eq!(hears(&desk, "dev-row", &second)?.as_deref(), Some("F"), "named again");
-    assert_eq!(hears(&desk, "dev-two", &Beside::default())?, None, "dev-row heard it");
-    desk.go_to(desk.store().now() + SignedDuration::from_mins(11));
-    assert_eq!(hears(&desk, "dev-two", &second)?.as_deref(), Some("F"));
+    assert_eq!([hears()?.as_deref(), hears()?.as_deref()], [Some("G"), Some("F")]);
     Ok(())
 }
 
@@ -205,7 +204,7 @@ fn two_members_that_rest_at_once_hear_of_two_rows() -> Outcome {
     Ok(())
 }
 
-/// Breaks: put a free row before the member's own, or pass over no queued run.
+/// Breaks: put a free row before the member's own, or give one to a member whose own rows wait for a run.
 #[test]
 fn an_own_row_comes_before_a_free_one() -> Outcome {
     let desk = desk()?;
@@ -226,7 +225,7 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
         },
         ..Beside::default()
     };
-    assert_eq!(named(&running)?.as_deref(), Some("F"), "its own rows wait for the run");
+    assert_eq!(named(&running)?, None, "its own rows wait for the run");
     assert_eq!(named(&Beside::default())?.as_deref(), Some("A"));
     Ok(())
 }
@@ -404,31 +403,22 @@ fn a_hold_names_the_rows_it_leaves_out_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a free row to a member whose own rows have all the points it may hold; or count one that is held, and a
-/// member with less hears of none.
+/// Breaks: name a free row to a member that has one of its own to work on; or count one that is held.
 #[test]
-fn a_member_with_all_its_points_in_work_hears_of_no_free_row() -> Outcome {
+fn a_member_with_a_row_in_work_hears_of_no_free_one() -> Outcome {
     let desk = desk()?;
-    let own = |last: &str| -> Outcome {
+    let own = |state: &str| -> Outcome {
         desk.plan(&[
-            ("A", "dev-row", "any", "open"),
-            ("B", "dev-row", "any", "open"),
-            ("C", "dev-row", "any", "open"),
-            ("D", "dev-row", "any", "open"),
-            ("E", "dev-row", "any", last),
+            ("A", "dev-row", "any", state),
+            ("B", "dev-row", "any", "held (until run 128)"),
             ("F", "free (developer)", "any", "open"),
         ])
     };
     own("open")?;
-    let named = || {
-        (0..6)
-            .map(|_| desk.piece("dev-row", Ended))
-            .collect::<Outcome<Vec<_>>>()
-    };
-    let [a, b, c, d, e, f] = ["A", "B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
-    assert_eq!(named()?, [a, b, c, d, e, None]);
-    own("held (until 2099-01-01)")?;
-    assert_eq!(desk.piece("dev-row", Ended)?, f);
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    own("held (until run 128)")?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     Ok(())
 }
 
@@ -440,10 +430,6 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     let desk = desk()?;
     desk.plan(&[
         ("A", "free (developer)", "any", "open"),
-        ("B", "dev-row", "any", "open"),
-        ("C", "dev-row", "any", "open"),
-        ("D", "dev-row", "any", "open"),
-        ("E", "dev-row", "any", "open"),
         ("F", "free (developer)", "any", "open"),
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
@@ -453,8 +439,43 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     desk.write_as("dev-row", PrRow { url, row, beside })?;
     let (url, state) = (pull(FIRST), PrState::Merged);
     desk.write_as("manager", PrSettled { url, state })?;
-    let named: Vec<Option<String>> = (0..6).map(|_| desk.piece("dev-row", Ended)).collect::<Outcome<_>>()?;
-    let [b, c, d, e, f] = ["B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
-    assert_eq!(named, [b, c, d, e, f, None]);
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    Ok(())
+}
+
+/// Breaks: count from the first offer ever, and a lead hears that nobody took the row the moment it is offered anew; begin
+/// anew with each word of a member that leaves the row; or forget who stands before them in the new offer, and that one hears
+/// of the row twice.
+#[test]
+fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
+    let mut desk = desk()?;
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    let first = desk.store().now();
+    let offer = |desk: &Desk, names: &[&str]| -> Outcome {
+        let roster = Roster::of(desk.store())?;
+        let mut co = desk.co("dev-row");
+        let to = names.iter().map(|name| roster.by_session(&format!("local_{name}")));
+        let to: Vec<_> = to.collect::<Option<_>>().ok_or("no member")?;
+        let free = co.free_rows(to[0])?.0;
+        let offers: Vec<_> = to.into_iter().map(|member| (member, vec![&free[0].row])).collect();
+        co.offered(&desk.task, &offers)?;
+        Ok(())
+    };
+    let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {
+        let roster = Roster::of(desk.store())?;
+        let untaken = desk.co("dev-row").untaken(&roster)?;
+        let heard = untaken.iter().map(|one| one.heard.len()).sum();
+        Ok((untaken.iter().map(|one| one.since).collect(), heard))
+    };
+    offer(&desk, &["dev-row", "dev-two"])?;
+    assert_eq!(since(&desk)?, (vec![first], 2));
+    desk.hire("dev-new", "developer", "claude")?;
+    let later = first + SignedDuration::from_mins(10);
+    desk.go_to(later);
+    desk.co("dev-two").pass(desk.id(), &["F"], "no time")?;
+    assert_eq!(since(&desk)?, (vec![first], 2), "a word is no offer");
+    offer(&desk, &["dev-new", "dev-row", "dev-two"])?;
+    assert_eq!(since(&desk)?, (vec![later], 3));
     Ok(())
 }

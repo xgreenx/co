@@ -72,6 +72,12 @@ impl<'lock> Command<'lock> {
         }
     }
 
+    /// git with `args`, given up on past `deadline`.
+    pub fn git(args: impl IntoIterator<Item = impl AsRef<str>>, deadline: Duration) -> Command<'lock> {
+        let args = args.into_iter().map(|arg| arg.as_ref().to_owned());
+        Command::new(["git".to_owned()].into_iter().chain(args), deadline)
+    }
+
     /// Run in `cwd`.
     pub fn cwd(mut self, cwd: impl AsRef<Path>) -> Command<'lock> {
         self.cwd = Some(cwd.as_ref().to_path_buf());
@@ -109,6 +115,13 @@ impl<'lock> Command<'lock> {
     /// Its arguments.
     pub fn argv(&self) -> &[String] {
         &self.argv
+    }
+
+    /// The same command with `argv` in place of its own.
+    #[cfg(feature = "test-helpers")]
+    pub fn with_argv(mut self, argv: impl IntoIterator<Item = String>) -> Command<'lock> {
+        self.argv = argv.into_iter().collect();
+        self
     }
 
     /// How long it may run before it is ended.
@@ -188,6 +201,14 @@ pub enum RunError {
         code: Option<i32>,
         /// What it wrote to standard error.
         stderr: String,
+    },
+    /// Git read nothing of a clone that others write, for it starts in a sandbox alone.
+    #[error("{} is not read, for git starts there in a sandbox alone: {why}", .clone.display())]
+    Unread {
+        /// The clone.
+        clone: PathBuf,
+        /// Why the sandbox did not start.
+        why: String,
     },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]

@@ -8,32 +8,33 @@ use std::sync::Arc;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
-    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Needed, Pinned, PullRequestRef, REVIEWER,
-    Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, TakeSaid,
-    Taken, TaskId, Unassigned,
+    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Needed, OneLine as _, Pinned, PullRequestRef,
+    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD,
+    TakeSaid, Taken, TaskId, Titled, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
-use co_store::order::OrderError;
+use co_store::order::{OrderError, PutError};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{DirectoryError, Member, Roster, RosterError, Session};
 use co_store::steps::StepsError;
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Need, Plan, Row, RowState, Stands, Waits, What};
+use co_store::{LastPlanned, Need, Plan, Row, RowState, Stands, Waits, What};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::allowance::InWork;
+use crate::at_work::Known;
 use crate::beside::{Area, Group};
 use crate::free::FreeRow;
-use crate::holds::Holds;
-use crate::last_row::{Board, Open};
-use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
+use crate::holds::{Holds, TellsStages};
+use crate::live::ReadFirst;
+use crate::plan::{HandFile, Planned, Rewrite};
 use crate::sets::QuestionsError;
 use crate::split::{SplitAnswer, Unanswered};
 use crate::take::{Taker, Takes, Taking};
@@ -91,6 +92,9 @@ pub enum CompanyError {
     /// The company refuses it, for a reason the member reads.
     #[error(transparent)]
     Refused(#[from] Refusal),
+    /// A verdict is refused until its reviewer read something.
+    #[error(transparent)]
+    ReadFirst(#[from] ReadFirst),
     /// The task does not load.
     #[error(transparent)]
     Load(#[from] LoadError),
@@ -103,6 +107,9 @@ pub enum CompanyError {
     /// The orders of the work do not read, or one is not written.
     #[error(transparent)]
     Order(#[from] OrderError),
+    /// A task or a row was not put at its place.
+    #[error(transparent)]
+    Put(#[from] PutError),
     /// The staff's roster does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
@@ -240,6 +247,8 @@ pub struct Company<'a, S = Store> {
     pub holds: Box<dyn Holds + 'a>,
     /// The open questions of a task, which keep it from closing.
     pub questions: Box<dyn TellsQuestions + 'a>,
+    /// How far the open rows are.
+    pub stages: Box<dyn TellsStages + 'a>,
 }
 
 /// The questions that rows wait for, of whoever tells them.
@@ -279,15 +288,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn standing<'r>(&self, roster: &'r Roster) -> Result<&'r Member, Refusal> {
         roster.by_session(&self.session.id).ok_or_else(|| {
             Refusal::new(format!(
-                "session {} is no standing Claude Code member, and only a standing member takes a row.",
+                "session {} is no standing member, and only a standing member takes a row.",
                 self.session.id
             ))
         })
     }
 
     /// The staff as its log stands, refused when this session left it: whatever task still lists it, it writes to none.
-    pub(crate) fn staff(&self) -> Result<Roster, CompanyError> {
-        let roster = Roster::of(self.store.as_ref())?;
+    pub(crate) fn staff(&self) -> Result<Arc<Roster>, CompanyError> {
+        let roster = self.store.as_ref().roster()?;
         match roster.left(&self.session.id) {
             Some(left) => Err(left.refusal().into()),
             None => Ok(roster),
@@ -318,7 +327,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The role this session holds in `task`, refused when it left the staff or holds none, or none of `roles` when any
     /// are named.
     pub(crate) fn member<'t>(&self, task: &'t Task, roles: &[&str]) -> Result<&'t str, CompanyError> {
-        Ok(self.member_in(task, &self.staff()?, roles)?)
+        Ok(self.member_in(task, &*self.staff()?, roles)?)
     }
 
     /// [`Company::member`] with the staff read already.
@@ -404,11 +413,27 @@ impl Company<'_> {
     /// moved, so no write reverts them.
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
-        let planned = store.write(|write| self.planned(write, rewrite));
+        let known = self.known_for(rewrite)?;
+        let planned = store.write(|write| self.written(write, rewrite, known));
         planned.map_err(|error| self.counted(error))
     }
 
-    /// [`Company::plan`] inside `write`.
+    /// [`Company::planned`], refused where it gives a row to a member with a piece in work, as `known` tells it.
+    pub(crate) fn written(
+        &mut self,
+        write: &mut Write<'_>,
+        rewrite: &Rewrite<'_>,
+        known: Option<Known>,
+    ) -> Result<Planned, CompanyError> {
+        if let Some(known) = known
+            && let Some(refusal) = self.hands_to_busy(write, rewrite, known)?
+        {
+            return Err(refusal.into());
+        }
+        self.planned(write, rewrite)
+    }
+
+    /// The write itself, inside `write`.
     pub(crate) fn planned(&mut self, write: &mut Write<'_>, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let task = write.load(rewrite.task_id.as_str())?;
         self.member(&task, rewrite.file.writers())?;
@@ -420,8 +445,8 @@ impl Company<'_> {
             return Err(refusal.into());
         }
         let file = rewrite.file.file();
-        let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
-        let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
+        let roster = task.paused.map(|_| self.store.as_ref().roster()).transpose()?;
+        let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_deref()?);
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
         let others = |id: &str| {
@@ -434,6 +459,9 @@ impl Company<'_> {
             }
             let text = rewrite.over(held)?;
             if let Some(refusal) = rewrite.typed(held, others)? {
+                return Err(refusal.into());
+            }
+            if let Some(refusal) = self.stepless(rewrite, held) {
                 return Err(refusal.into());
             }
             Ok(rewrite.keyed(text, &names))
@@ -451,7 +479,16 @@ impl Company<'_> {
             }
             _ => None,
         };
+        let steps = match rewrite.steps.is_empty() {
+            true => Vec::new(),
+            false => {
+                let held = write.text(id, file)?;
+                self.step_rows(write, rewrite, &over(&held)?)?
+            }
+        };
         let (before, after) = write.replace(id, file, over, file.name())?;
+        let lost = Company::steps_lost(write, rewrite.task_id, &steps)?;
+        write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();
         if let Some(split) = split {
             if split.answer.is_none() {
@@ -470,6 +507,7 @@ impl Company<'_> {
             before,
             after,
             owes,
+            lost,
         })
     }
 }
@@ -634,8 +672,13 @@ impl Company<'_> {
     /// whole.
     pub fn take(&mut self, task_id: &TaskId, wanted: impl Into<Wanted>) -> Result<Took, CompanyError> {
         let wanted = wanted.into();
-        let TakeSaid { alone, because, whole } = &wanted.said;
-        for said in [alone, because, whole].into_iter().flatten() {
+        let TakeSaid {
+            alone,
+            because,
+            whole,
+            mend,
+        } = &wanted.said;
+        for said in [alone, because, whole, mend].into_iter().flatten() {
             if said.trim().is_empty() {
                 return Err(Refusal::new("say why in a few words: it is kept with the take.").into());
             }
@@ -651,15 +694,9 @@ impl Company<'_> {
             .into());
         }
         let store = self.store;
-        let told = self.questions_of(&store.tasks()?.tasks)?;
+        let known = self.known_now()?;
         store.write(|write| {
-            let board = Board::of(
-                self.crew(&roster),
-                Open::of(write)?,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let board = self.board_in(write, &roster, known)?;
             let taking = Taking {
                 member,
                 limits: &limits,
@@ -773,6 +810,11 @@ impl Company<'_> {
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
                 let before = rows().fold(board.in_work(member), |sum, row| sum.without(task_id.as_str(), row));
+                if wanted.said.mend.is_none()
+                    && let Some(refusal) = before.refuses(&task, first)
+                {
+                    return Err(refusal);
+                }
                 let open = plan.open_rows();
                 let on_offer = board.on_offer(member, (&task.id, first.id()), now);
                 let free = FreeRow::among(member, &open, &task, limits, None).filter(|row| {
@@ -780,6 +822,7 @@ impl Company<'_> {
                         && plan.named(&[row.id()]).len() == 1
                         && Company::awaits_answer(waits, &task, row).is_none()
                         && board.goes_on(&task, row)
+                        && board.listed(&task, row)
                         && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
                         && !rows().any(|one| one.line == row.line)
                 });
@@ -841,6 +884,7 @@ impl Company<'_> {
                     alone: said.alone.take(),
                     because: said.because.take(),
                     whole: said.whole.clone().filter(|_| InWork::big(row)),
+                    mend: said.mend.take(),
                 },
             };
             now = self.append(write, task_id.as_str(), taken.into(), None)?;
@@ -1169,6 +1213,28 @@ impl Company<'_> {
         })
     }
 
+    /// Gives an open task the title `title`, for its manager or team lead.
+    pub fn retitle(&mut self, task_id: &str, title: &str) -> Result<Task, CompanyError> {
+        let title = title.trim();
+        self.clean(title)?;
+        if title.is_empty() || !title.is_one_line() {
+            return Err(Refusal::new("a title is one line of words").into());
+        }
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            self.member(&task, &[MANAGER, TEAM_LEAD])?;
+            if !task.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; its title stays as it was.")).into());
+            }
+            if task.title == title {
+                return Ok(task);
+            }
+            let title = title.to_owned();
+            self.append(write, task_id, Titled { title }.into(), None)
+        })
+    }
+
     /// Records whether an open task is still needed: `because` says why, and none that whoever leads it can't say. Its
     /// team lead or its manager alone answers.
     pub fn needed(&mut self, task_id: &str, because: Option<String>) -> Result<Task, CompanyError> {
@@ -1184,7 +1250,7 @@ impl Company<'_> {
             if !task.open() {
                 return Err(Refusal::new(format!("{task_id} is closed")).into());
             }
-            let role = self.role(&task, &self.staff()?).map(str::to_owned);
+            let role = self.role(&task, &*self.staff()?).map(str::to_owned);
             if !matches!(role.as_deref(), Some(MANAGER | TEAM_LEAD)) {
                 let (manager, lead) = (called(MANAGER), called(TEAM_LEAD));
                 return Err(Refusal::new(format!(

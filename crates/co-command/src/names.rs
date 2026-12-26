@@ -1,0 +1,546 @@
+//! The search for this company in what strangers may read: a push, a text or a folder of code.
+//!
+//! A name is a word of `build/company.words`, but for a public repository's own. An id is a decision's, a task's or a
+//! message's; an example has one digit after its zeros, `P-0001`. A credential is what a shape of `approvals.toml` finds.
+//! In a test, an id, a session and a skill count nowhere; a path of a home counts everywhere.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs::{self, FileType};
+use std::io;
+use std::iter;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use co_core::company::{BOT_LOGIN, PUBLIC_REPOSITORIES};
+use co_core::{Build, ConfigError, Env, Home, IfThere as _, Refuses, RunError, pattern};
+use regex::{Match, Regex};
+use serde::Deserialize;
+use sha1::{Digest as _, Sha1};
+use thiserror::Error;
+
+mod credentials;
+mod push;
+mod shapes;
+
+use credentials::Credentials;
+use push::Git;
+use shapes::Shape;
+
+/// The words that name the company, a pattern a line.
+const WORDS: &str = "company.words";
+/// The files of others whose own words may read as a name, and what to write in place of a word.
+const SETTINGS: &str = "names.toml";
+/// The folders a build fills, which git never sends.
+const BUILT: [&str; 2] = ["target", "node_modules"];
+/// GitHub's own address, and what each private one there ends with.
+const GITHUB: &str = "noreply@github.com";
+const PRIVATE: &str = "@users.noreply.github.com";
+
+/// A line's end as JSON and code write it: its last letter is no part of the word after it.
+static ESCAPE: LazyLock<Regex> = pattern!(r"\\(?:[nrt]|u[0-9a-fA-F]{4})");
+/// A line that signs a text.
+static SIGNED: LazyLock<Regex> = pattern!(r"^(?i:[\w-]+-by): (?<name>[^<>]*)<(?<address>[^<>]*)>$");
+/// A test's file, or a sample of the page's answers.
+static TESTS: LazyLock<Regex> = pattern!(r"(?:^|/)(?:tests/|answers/[\p{L}\p{N}_.]+\.json$)");
+/// The name `co` gives a member, `ada-1`.
+static MEMBER: LazyLock<Regex> = pattern!(r"^[a-z]+-\d+$");
+
+/// Why nothing was searched.
+#[derive(Debug, Error)]
+pub enum NamesError {
+    /// A setting that does not read.
+    #[error("nothing was searched: {0}")]
+    Settings(#[from] ConfigError),
+    /// No word names the company, or a line would match every text.
+    #[error("nothing was searched: {WORDS} is empty, or holds a line that is blank or matches the empty text")]
+    NoWords,
+    /// The words make no pattern.
+    #[error("nothing was searched: {WORDS}: {0}")]
+    Words(regex::Error),
+    /// A file or folder that does not read.
+    #[error("nothing was searched: {}: {source}", path.display())]
+    Read {
+        /// The file or folder.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// git gave no answer.
+    #[error("nothing was searched: {0}")]
+    Git(#[from] RunError),
+    /// git's answer, or its line to the hook, has another shape.
+    #[error("nothing was searched: git's {0} does not read")]
+    Shape(&'static str),
+}
+
+impl NamesError {
+    fn read(path: &Path) -> impl FnOnce(io::Error) -> NamesError {
+        let path = path.to_owned();
+        move |source| NamesError::Read { path, source }
+    }
+}
+
+impl Refuses for NamesError {}
+
+/// `names.toml`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamesFile {
+    #[serde(default)]
+    outside: Vec<Outside>,
+    #[serde(default)]
+    instead: BTreeMap<String, String>,
+}
+
+impl NamesFile {
+    /// That of `build`; an empty one where there is none.
+    pub fn of(build: &Build) -> Result<NamesFile, ConfigError> {
+        Ok(build.read_if_there(SETTINGS)?.unwrap_or_default())
+    }
+}
+
+/// A file of others, known by its path and git's name for its bytes.
+#[derive(Debug, Deserialize)]
+struct Outside {
+    path: String,
+    blob: String,
+}
+
+impl Outside {
+    /// git's name for a file's content.
+    fn blob(held: &[u8]) -> String {
+        let mut hash = Sha1::new();
+        hash.update(format!("blob {}\0", held.len()));
+        hash.update(held);
+        hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+/// A name, an id, an address or a credential, and where it stands. A credential's or an address's own text is not told.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Found {
+    place: String,
+    what: What,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum What {
+    Word(String),
+    WordInPath(String),
+    Credential,
+    Address,
+}
+
+impl fmt::Display for Found {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: ", self.place)?;
+        match &self.what {
+            What::Word(word) => f.write_str(word),
+            What::WordInPath(word) => write!(f, "{word}, in its name"),
+            What::Credential => f.write_str("a credential"),
+            What::Address => f.write_str("a mail address that is neither GitHub's private one nor the owner's"),
+        }
+    }
+}
+
+/// Where strangers would read what was searched, and so what to do about a find.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Going {
+    /// Into a public repository, with a push.
+    Pushed,
+    /// Into a text, such as a pull request's.
+    Said,
+    /// Nowhere yet: a folder of the code.
+    Kept,
+}
+
+impl Going {
+    fn way(self) -> &'static str {
+        match self {
+            Going::Pushed => {
+                "nothing was sent: what is pushed there is public. Change the commit itself, a later one does not hide it"
+            }
+            Going::Said => "this text would be public. Say it without the word, the id or the credential",
+            Going::Kept => "a word or an id above belongs in the company's own settings or records",
+        }
+    }
+}
+
+/// Everything found, each place once, in the order read.
+#[derive(Debug, Default)]
+pub struct Finds {
+    seen: HashSet<Found>,
+    all: Vec<Found>,
+}
+
+impl Finds {
+    fn add(&mut self, place: impl Into<String>, what: What) {
+        let found = Found {
+            place: place.into(),
+            what,
+        };
+        if self.seen.insert(found.clone()) {
+            self.all.push(found);
+        }
+    }
+
+    /// Whether nothing was found.
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// Whether somebody's own mail address is among them.
+    fn address(&self) -> bool {
+        self.all.iter().any(|found| found.what == What::Address)
+    }
+
+    /// Whether `word` stands anywhere but in a path.
+    fn holds(&self, word: &str) -> bool {
+        self.all
+            .iter()
+            .any(|found| matches!(&found.what, What::Word(found) if found == word))
+    }
+}
+
+impl fmt::Display for Finds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.all.iter().try_for_each(|found| writeln!(f, "{found}"))
+    }
+}
+
+/// What counts in a line beside a path of a home, which always does.
+#[derive(Clone, Copy, Debug)]
+struct Counts {
+    names: bool,
+    /// Those of decisions, tasks, messages and sessions.
+    ids: bool,
+    skills: bool,
+}
+
+impl Counts {
+    /// In a text that people read.
+    const ALL: Counts = Counts {
+        names: true,
+        ids: true,
+        skills: true,
+    };
+}
+
+/// A file of the code.
+struct File<'f> {
+    /// Where it lies in its repository.
+    path: &'f str,
+    /// How it is told.
+    place: Cow<'f, str>,
+    /// Whether it is one of others, whose own words are no names.
+    outside: bool,
+    /// Whether a push sends it, where a skill's name counts too.
+    sent: bool,
+    text: Cow<'f, str>,
+}
+
+/// The names, shapes and addresses the search knows.
+#[derive(Debug)]
+pub struct Names {
+    words: Regex,
+    /// A public repository's own name, at the start of a text.
+    public: Option<Regex>,
+    credentials: Credentials,
+    outside: Vec<Outside>,
+    /// What to write in place of a word, by the word.
+    instead: BTreeMap<String, String>,
+    /// The company's skills whose names are no single word.
+    skills: HashSet<String>,
+    /// The owner's own address; none where git's settings hold none.
+    owner: Option<String>,
+    /// Who may make and sign a commit under a name of the company's: the owner and the App.
+    signers: Vec<String>,
+    /// How GitHub opens the title of a merge in a public repository; the branch's name follows.
+    merge: Option<Regex>,
+    git: Git,
+}
+
+impl Names {
+    /// Those of the company of `build`, for the owner of `home`. git runs with the variables `env`.
+    pub fn of(build: &Build, home: &Home, env: Env) -> Result<Names, NamesError> {
+        let text = build.text(WORDS)?;
+        let words: Vec<String> = text.lines().map(|word| format!("(?:{word})")).collect();
+        let words = format!(r"(?:^|[^\p{{L}}\p{{N}}_])({})(?:[^\p{{L}}\p{{N}}_]|$)", words.join("|"));
+        let every = |word: &str| word.trim().is_empty() || Regex::new(word).is_ok_and(|word| word.is_match(""));
+        if text.is_empty() || text.lines().any(every) {
+            return Err(NamesError::NoWords);
+        }
+        let public: Vec<String> = PUBLIC_REPOSITORIES.iter().map(|repo| regex::escape(repo)).collect();
+        let owners: BTreeSet<String> = PUBLIC_REPOSITORIES
+            .iter()
+            .filter_map(|repo| Some(regex::escape(repo.split_once('/')?.0)))
+            .collect();
+        let owners: Vec<String> = owners.into_iter().collect();
+        let any = |of: &[String], pattern: String| {
+            let pattern = (!of.is_empty()).then(|| Regex::new(&pattern));
+            pattern.transpose().map_err(NamesError::Words)
+        };
+        let NamesFile { outside, instead } = NamesFile::of(build)?;
+        let git = Git::new(env);
+        let mut signers = vec![BOT_LOGIN.to_string()];
+        signers.extend(git.global("user.name")?);
+        Ok(Names {
+            words: Regex::new(&words).map_err(NamesError::Words)?,
+            public: any(&public, format!(r"^(?i:{})(?:[^\w-]|$)", public.join("|")))?,
+            merge: any(
+                &owners,
+                format!(r"^Merge pull request #\d+ from (?:{})/", owners.join("|")),
+            )?,
+            credentials: Credentials::of(build)?,
+            outside,
+            instead,
+            skills: Names::skills(home)?,
+            owner: git.global("user.email")?,
+            signers,
+            git,
+        })
+    }
+
+    /// The names of the skills under `home`; one of a single word is a word like any other.
+    fn skills(home: &Home) -> Result<HashSet<String>, NamesError> {
+        let path = home.claude_skills();
+        let mut skills = HashSet::new();
+        for folder in fs::read_dir(&path)
+            .if_there()
+            .map_err(NamesError::read(&path))?
+            .into_iter()
+            .flatten()
+        {
+            let folder = folder.map_err(NamesError::read(&path))?;
+            let name = folder.file_name().to_string_lossy().into_owned();
+            if name.contains('-') && folder.path().join("SKILL.md").is_file() {
+                skills.insert(name);
+            }
+        }
+        Ok(skills)
+    }
+
+    /// What its writer reads of `finds`: what to do, where each stands, and what to write in place of a word that
+    /// `names.toml` has another for.
+    pub fn told(&self, finds: &Finds, going: Going) -> String {
+        let mut said = format!("{}\n{finds}", going.way());
+        for (word, instead) in self.instead.iter().filter(|(word, _)| finds.holds(word)) {
+            said.push_str(&format!("In place of `{word}` write {instead}.\n"));
+        }
+        if finds.address() {
+            said.push_str("A contributor's commit goes in by their own request, or is made anew here.\n");
+        }
+        said.truncate(said.trim_end().len());
+        said
+    }
+
+    /// What `text` holds, such as the title and body of a pull request.
+    pub fn text(&self, text: &str) -> Finds {
+        let mut finds = Finds::default();
+        self.read_text("text", text, &mut finds);
+        finds
+    }
+
+    /// What the files below `root` hold, but for a build's folder, the packages a build brings and git's own. A skill's
+    /// name counts in none: an older branch still holds one that the main branch has lost, and has to build.
+    pub fn tree(&self, root: &Path) -> Result<Finds, NamesError> {
+        let mut finds = Finds::default();
+        let mut folders = vec![root.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).map_err(NamesError::read(&folder))? {
+                let entry = entry.map_err(NamesError::read(&folder))?;
+                let (path, name) = (entry.path(), entry.file_name());
+                // `.git` is a file in a worktree and holds the path of its clone.
+                if name == OsStr::new(".git") {
+                    continue;
+                }
+                let kind = entry.file_type().map_err(NamesError::read(&path))?;
+                if !kind.is_dir() {
+                    self.read_kept(root, &path, kind, &mut finds)?;
+                } else if !BUILT.iter().any(|built| name == OsStr::new(built)) {
+                    folders.push(path);
+                }
+            }
+        }
+        Ok(finds)
+    }
+
+    /// What the files at `paths` below `root` hold, counted as [`Names::tree`] counts them.
+    pub fn files(&self, root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Result<Finds, NamesError> {
+        let mut finds = Finds::default();
+        for path in paths {
+            let path = root.join(path);
+            let kind = fs::symlink_metadata(&path)
+                .map_err(NamesError::read(&path))?
+                .file_type();
+            self.read_kept(root, &path, kind, &mut finds)?;
+        }
+        Ok(finds)
+    }
+
+    /// Searches the file of this `kind` at `path` below `root`.
+    fn read_kept(&self, root: &Path, path: &Path, kind: FileType, finds: &mut Finds) -> Result<(), NamesError> {
+        // git sends no pipe or socket, and a read of one waits.
+        if !kind.is_file() && !kind.is_symlink() {
+            return Ok(());
+        }
+        let held = match kind.is_symlink() {
+            // git keeps a link as the path it names.
+            true => fs::read_link(path).map(|to| to.into_os_string().into_encoded_bytes()),
+            false => fs::read(path),
+        };
+        let held = held.map_err(NamesError::read(path))?;
+        let place = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+        let file = File {
+            path: &place,
+            place: Cow::Borrowed(&place),
+            outside: self.outside(&place, || Outside::blob(&held)),
+            sent: false,
+            text: String::from_utf8_lossy(&held),
+        };
+        self.read_file(&file, finds);
+        Ok(())
+    }
+
+    /// Whether the file at `path`, whose bytes git names `blob`, is one of others.
+    fn outside(&self, path: &str, blob: impl FnOnce() -> String) -> bool {
+        let mut listed = self.outside.iter().filter(|file| file.path == path).peekable();
+        listed.peek().is_some() && {
+            let blob = blob();
+            listed.any(|file| file.blob == blob)
+        }
+    }
+
+    /// Each word of `line` that counts.
+    fn words<'t>(&'t self, line: &'t str, counts: Counts) -> Vec<&'t str> {
+        let mut words = Vec::new();
+        if counts.names {
+            let named = |found: Match<'_>| {
+                let public = self.public.as_ref();
+                !public.is_some_and(|public| public.is_match(&line[found.start()..]))
+            };
+            words.extend(taken(&self.words, line, named));
+        }
+        words.extend(Shape::Home.all(line));
+        if counts.ids {
+            words.extend(Shape::Id.all(line));
+            words.extend(Shape::Session.all(line));
+        }
+        if counts.skills {
+            words.extend(Shape::Token.all(line).filter(|word| self.skills.contains(*word)));
+        }
+        words
+    }
+
+    /// Takes the words of `line` into `finds`: as it stands, and as it reads once a program has turned its escapes into
+    /// white space.
+    fn read_line(&self, place: &str, line: &str, counts: Counts, finds: &mut Finds) {
+        for said in readings(line) {
+            for word in self.words(&said, counts) {
+                finds.add(place, What::Word(word.to_owned()));
+            }
+        }
+    }
+
+    /// Takes what a file holds.
+    fn read_file(&self, file: &File<'_>, finds: &mut Finds) {
+        let tests = TESTS.is_match(file.path);
+        let counts = Counts {
+            names: !file.outside,
+            ids: !tests,
+            skills: !tests && file.sent,
+        };
+        for (number, line) in (1..).zip(file.text.lines()) {
+            self.read_line(&format!("{}:{number}", file.place), line, counts, finds);
+        }
+        self.read_credentials(&file.place, &file.text, finds);
+    }
+
+    /// Takes the names in a file's own path.
+    fn read_path(&self, path: &str, finds: &mut Finds) {
+        let counts = Counts {
+            names: true,
+            ids: false,
+            skills: false,
+        };
+        for word in self.words(path, counts) {
+            finds.add(path, What::WordInPath(word.to_owned()));
+        }
+    }
+
+    /// Takes what a text that people read holds, but for the lines that sign it. In its first line an id counts loosely
+    /// spelt too.
+    fn read_text(&self, place: &str, text: &str, finds: &mut Finds) {
+        for (number, line) in (1..).zip(text.lines()) {
+            let place = format!("{place}:{number}");
+            if let Some(signed) = SIGNED.captures(line.trim()) {
+                self.read_person(&place, &signed["name"], &signed["address"], finds);
+                continue;
+            }
+            self.read_line(&place, line, Counts::ALL, finds);
+            if number == 1 {
+                for word in Shape::LooseId.all(line) {
+                    finds.add(place.as_str(), What::Word(word.to_owned()));
+                }
+            }
+        }
+        self.read_credentials(place, text, finds);
+    }
+
+    /// Takes the name of the company's that a commit is made or signed under, and somebody's own mail address.
+    fn read_person(&self, place: &str, name: &str, address: &str, finds: &mut Finds) {
+        let name = name.trim();
+        let owner = self.owner.as_deref() == Some(address);
+        if MEMBER.is_match(name) {
+            finds.add(place, What::Word(name.to_owned()));
+        } else if !self.signers.iter().any(|signer| signer == name) {
+            // A merge the owner makes on GitHub carries the name of their profile there.
+            let counts = Counts {
+                names: !owner,
+                ..Counts::ALL
+            };
+            self.read_line(place, name, counts, finds);
+        }
+        if !owner && address != GITHUB && !address.ends_with(PRIVATE) {
+            finds.add(place, What::Address);
+        }
+    }
+
+    fn read_credentials(&self, place: &str, text: &str, finds: &mut Finds) {
+        for said in readings(text) {
+            for at in self.credentials.places(&said) {
+                let line = said[..at].matches('\n').count() + 1;
+                finds.add(format!("{place}:{line}"), What::Credential);
+            }
+        }
+    }
+}
+
+/// `text` as it stands, and with each escape as white space where it holds one.
+fn readings(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
+    let read = ESCAPE.is_match(text).then(|| ESCAPE.replace_all(text, " "));
+    iter::once(text.into()).chain(read)
+}
+
+/// Each match of the first group of `pattern` in `text` that `counts` takes; the search goes on right behind the start of
+/// one it doesn't. The pattern reads the signs beside the group too, and one sign may stand between two matches.
+fn taken<'t>(
+    pattern: &'t Regex,
+    text: &'t str,
+    counts: impl Fn(Match<'t>) -> bool + 't,
+) -> impl Iterator<Item = &'t str> + 't {
+    let mut at = 0;
+    iter::from_fn(move || {
+        while let Some(found) = pattern.captures_at(text, at).and_then(|read| read.get(1)) {
+            if counts(found) {
+                at = found.end();
+                return Some(found.as_str());
+            }
+            at = found.start() + found.as_str().chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    })
+}

@@ -8,7 +8,7 @@ use co_fixtures::tasks::pull;
 use co_review::company::Took;
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome, Refused as _};
+use crate::fixture::{Desk, Outcome, Refused as _, also};
 
 /// The head of a plan's table.
 const HEAD: &str = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n";
@@ -70,6 +70,45 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: list a row that has no steps where the company asks for them, or keep it back where it does not; give one along
+/// with a take of another.
+#[test]
+fn a_row_without_steps_is_listed_only_where_nobody_asks_for_them() -> Outcome {
+    let rows = [
+        ("Oven: bake it", "developer", "any", "open"),
+        ("Rack: cool it", "developer", "any", "open"),
+        ("Bell: ring it", "developer", "any", "open"),
+    ];
+    let steps = |desk: &Desk, rows: &[&str]| -> Outcome {
+        let line = |row: &&str| {
+            format!(
+                "{{\"at\":\"2026-07-01T10:00:00+00:00\",\"session\":\"local_lead\",\"row\":\"{row}\",\"kind\":\"written\",\
+                 \"steps\":[\"see it\"]}}\n"
+            )
+        };
+        Ok(fs::write(
+            desk.path("steps.jsonl"),
+            rows.iter().map(line).collect::<String>(),
+        )?)
+    };
+    let listed = |desk: &Desk| -> Outcome<Vec<bool>> {
+        let free = desk.free_to("dev-a")?;
+        Ok(["Oven`", "Rack`", "Bell`"].map(|row| free.contains(row)).to_vec())
+    };
+    let calm = desk()?;
+    calm.frees(&calm.task, &rows)?;
+    assert_eq!(listed(&calm)?, [true, true, true]);
+
+    let asking = desk()?.asking_steps();
+    asking.frees(&asking.task, &rows)?;
+    assert_eq!(listed(&asking)?, [false, false, false]);
+    steps(&asking, &["Oven", "Rack"])?;
+    assert_eq!(listed(&asking)?, [true, true, false]);
+    let took = asking.co("dev-a").take(&asking.task.parse()?, "Oven")?;
+    assert!(took.joined.iter().all(|row| row.id() != "Bell"), "{:?}", took.joined);
+    Ok(())
+}
+
 /// A free row that waits for another is given by no take, and neither list names it until that one ended.
 /// Break: list what is free by its owner cell alone after a refused take, and it names a row that a take refuses.
 #[test]
@@ -104,7 +143,7 @@ fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Out
         desk.free_to("dev-a")?,
         format!("Free for you, the one to take first at the top:\n- `co take {task} Later`: Bake more")
     );
-    desk.co("dev-a").take(desk.id(), "Later")?;
+    desk.co("dev-a").take(desk.id(), also("Later"))?;
     Ok(())
 }
 
@@ -119,7 +158,7 @@ fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
     fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
     let first = "Free for you, the one to take first at the top:";
     let free = format!("- `co take {task} B`: Two");
-    assert_eq!(desk.free_to("dev-b")?, format!("{first}\n{free}"));
+    assert_eq!(desk.free_to("dev-b")?, "No row is free for you now.", "it has its own");
     assert_eq!(
         desk.free_to("dev-a")?,
         format!("{first}\n{free}\n- `co take {task} A`: One (It names dev-b, who has not begun it.)")

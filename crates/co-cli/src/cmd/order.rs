@@ -1,5 +1,6 @@
 //! `order`: the orders by which work is offered, printed for all and written by the manager.
 
+use std::io::{self, Write as _};
 use std::num::NonZeroUsize;
 
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
@@ -11,6 +12,7 @@ use co_store::order::{Base, End, Subtask};
 use co_store::store::Store;
 
 use crate::cmd::msg::BodyFile;
+use crate::cmd::pages::{Ordered, Which};
 use crate::{Checked, Company};
 
 /// `co order [<task>]` and `co order set`.
@@ -85,13 +87,16 @@ impl OrderArgs {
                 Ok(co.unset_place(&row, base)?.to_string())
             }
             None => {
-                let co = company.looking()?;
-                let order = match &self.task {
-                    Some(task) => co.row_order(task)?,
-                    None if self.all => co.whole_order()?,
-                    None => co.board_order()?,
+                let which = match self.task {
+                    Some(task) => Which::RowsOf(task),
+                    None if self.all => Which::AllRows,
+                    None => Which::Tasks,
                 };
-                Ok(order.to_string())
+                let Ordered { text, untold } = company.order_of(&which)?;
+                if let Some(why) = untold {
+                    writeln!(io::stderr(), "co order: {why}").ok();
+                }
+                Ok(text)
             }
         }
     }

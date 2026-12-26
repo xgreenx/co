@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use clap::{CommandFactory as _, Parser};
 use co_cli::about::About;
+use co_cli::cmd::self_merge::Hands;
+use co_cli::piped::{Output, Piped};
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
@@ -19,7 +21,7 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, ReadRoute, Received, Sender, ShowRoute};
 use co_messages::messages::held_but;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{MergeLine, Wake};
 use co_messages::queue::{Item, OpenRoute, QueueCheck, Stop};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, Except, FOLDER};
@@ -28,7 +30,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
-use crate::ran::short_home;
+use crate::ran::{Closed, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// How long a test waits for the fake daemon to be asked; a step that never asks fails the test rather than hang it.
@@ -93,9 +95,9 @@ impl<C: Command> Command for Around<C> {
 }
 
 /// A command with the queue check `.0` that hands its own check to `.1`.
-struct Hands(QueueCheck, Step);
+struct HandsCheck(QueueCheck, Step);
 
-impl Command for Hands {
+impl Command for HandsCheck {
     fn queue(&self) -> QueueCheck {
         self.0
     }
@@ -135,12 +137,17 @@ impl Case {
     /// Runs `step` as [`Case::run`]: its exit code or its refusal, and what it printed either way.
     fn printed(&self, step: impl Command) -> (Result<ExitCode, Refusal>, String) {
         let mut out = Vec::new();
+        let ran = self.run_into(&mut out, step);
+        (ran, String::from_utf8(out).expect("text"))
+    }
+
+    /// Runs `step` as [`Case::run`], printing into `out`.
+    fn run_into(&self, out: &mut dyn Output, step: impl Command) -> Result<ExitCode, Refusal> {
         let mut ctx = Context {
             company: Company::new(&self.env, Build::compiled(), SystemClock),
-            out: &mut out,
+            out,
         };
-        let ran = ctx.run(step);
-        (ran, String::from_utf8(out).expect("text"))
+        ctx.run(step)
     }
 
     /// The lines the store's [`NOTES`] log holds.
@@ -283,6 +290,51 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
     assert_eq!(out, "ran\n");
 }
 
+/// Break: mark the message once it was written, and the refusal calls read what nobody saw.
+#[test]
+fn a_message_shown_to_a_reader_that_left_still_holds_the_step() {
+    let case = Case::new("local_developer");
+    let id: MessageId = "M-0001".parse().expect("an id");
+    let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
+    let shown = Received {
+        at,
+        moved_from: None,
+        message: message(id, "Stop: the base is wrong."),
+        labels: vec!["dev-1".to_owned()],
+    };
+    let mut open = vec![Item::Unread {
+        id,
+        from: member_name("dev-2"),
+        at,
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    }];
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(
+        move |request: Request<Option<MailAsk>>| match (request.route.as_str(), request.ask) {
+            (OpenRoute::NAME, None) => Answer::of(&open),
+            (ShowRoute::NAME, Some(MailAsk::Show(_))) => Answer::of(&shown),
+            (ReadRoute::NAME, Some(MailAsk::Read(ids))) => {
+                open.clear();
+                Answer::of(&ids)
+            }
+            (route, _) => Answer::refused(route),
+        },
+    );
+
+    let mut gone = Piped::new(Closed);
+    for _ in 0..2 {
+        let refused = case.run_into(&mut gone, Step(QueueCheck::Forward)).expect_err("unread");
+        assert!(!refused.to_string().contains("now read"), "{refused}");
+    }
+    assert!(case.run(Step(QueueCheck::Forward)).is_err(), "it comes again");
+    assert!(case.run(Step(QueueCheck::Forward)).is_ok(), "the message was read");
+}
+
 /// A forward step on the pull request [`URL`].
 struct Judging {
     /// The roles it heeds.
@@ -362,6 +414,94 @@ fn a_step_on_a_request_goes_on_over_a_message_about_another() {
         assert_eq!(ran.is_ok(), runs, "{out}");
         assert!(out.contains(text), "{out}");
         assert_eq!(out.ends_with("judged\n"), runs, "{out}");
+    }
+}
+
+/// A step on a row of a task.
+struct OnRow {
+    task: TaskId,
+    row: String,
+}
+
+impl Command for OnRow {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Forward
+    }
+
+    fn about(&self) -> Option<About> {
+        Some(About::default().rows([&self.row]).within(&self.task))
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        writeln!(ctx.out, "ran").map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// Breaks: stop every step at the word of a stop; let a row go on that the stop does not name; take a member's text for
+/// `co`'s own word; or take the rows from the word, where the stop that stands says otherwise.
+#[test]
+fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
+    let id: MessageId = "M-0001".parse().expect("an id");
+    let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
+    let only = |row: &str| Except::from([format!("T-0001/{row}")]);
+    let peer = Sender::Member("local_peer".parse().expect("a session"));
+    for (stands, told, sender, row, runs) in [
+        (Some("Oven"), "Oven", Sender::Watcher, "Oven", true),
+        (Some("Oven"), "Oven", Sender::Watcher, "Door", false),
+        (Some("Oven"), "Oven", peer, "Oven", false),
+        (Some("Door"), "Oven", Sender::Watcher, "Oven", false),
+        (None, "Oven", Sender::Watcher, "Oven", false),
+    ] {
+        let case = Case::new("local_developer");
+        if let Some(goes) = stands {
+            let held = Change::Held {
+                at,
+                entry: "stop".to_owned(),
+                words: "stop".to_owned(),
+                except: only(goes),
+            };
+            let line = held.line().expect("a line");
+            let held = |_: &_| Ok::<_, StoreError>(vec![line]);
+            case.folder.store().log(FOLDER, "staff", held).expect("the staff");
+        }
+        let said = format!("{told} from {sender:?} for {row}, {stands:?}");
+        let mut word = message(id, &held_but(&only(told)));
+        word.envelope.sender = sender;
+        let word = Received {
+            at,
+            moved_from: None,
+            message: word,
+            labels: vec!["dev-1".to_owned()],
+        };
+        let mut open = vec![Item::Unread {
+            id,
+            from: member_name("co-watch"),
+            at,
+            wake: Wake::Now,
+            quiet: false,
+            landed: None,
+        }];
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(
+            move |request: Request<Option<MailAsk>>| match (request.route.as_str(), request.ask) {
+                (OpenRoute::NAME, None) => Answer::of(&open),
+                (ShowRoute::NAME, Some(MailAsk::Show(_))) => Answer::of(&word),
+                (ReadRoute::NAME, Some(MailAsk::Read(ids))) => {
+                    open.clear();
+                    Answer::of(&ids)
+                }
+                (route, _) => Answer::refused(route),
+            },
+        );
+        let step = OnRow {
+            task: "T-0001".parse().expect("a task"),
+            row: row.to_owned(),
+        };
+        assert_eq!(case.printed(step).0.is_ok(), runs, "{said}");
     }
 }
 
@@ -489,6 +629,7 @@ fn a_command_says_which_request_and_row_it_is_about() {
     let sha = "a".repeat(40);
     let line: MessageId = "M-0001".parse().expect("an id");
     let oven = "Oven".to_owned();
+    let task: TaskId = "T-0001".parse().expect("a task");
     assert_eq!(
         about(&format!("verdict T-0001 {URL} approve --sha {sha}")),
         Some(one.clone())
@@ -501,11 +642,11 @@ fn a_command_says_which_request_and_row_it_is_about() {
     assert_eq!(about("pr merge --re M-0001"), Some(merge));
     assert_eq!(
         about(&format!("pr link T-0001 {URL} --row Oven")),
-        Some(one.rows([&oven]))
+        Some(one.rows([&oven]).within(&task))
     );
-    assert_eq!(about("take T-0001 Oven"), Some(About::default().rows([&oven])));
+    let row = Some(About::default().rows([&oven]).within(&task));
+    assert_eq!(about("take T-0001 Oven"), row);
     assert_eq!(about("take"), None);
-    let row = Some(About::default().rows([&oven]));
     assert_eq!(about("plan row T-0001/Oven --set points=3"), row);
     assert_eq!(about("plan steps T-0001/Oven --done 1"), row);
     assert_eq!(about("plan T-0001 plan.md --body-file - --base-file plan.md"), None);
@@ -741,7 +882,7 @@ fn a_stop_s_check_runs_no_forward_step() {
     let case = Case::new("local_developer");
     for check in [QueueCheck::Stop(Stop::Hold), QueueCheck::Resolve, QueueCheck::Read] {
         let refused = case
-            .run(Hands(check, Step(QueueCheck::Forward)))
+            .run(HandsCheck(check, Step(QueueCheck::Forward)))
             .expect_err("another level");
         assert_eq!(
             refused.to_string(),
@@ -756,7 +897,7 @@ fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let case = Case::new("local_developer");
     let daemon = case.daemon(Vec::new());
     let (code, out) = case
-        .run(Hands(QueueCheck::Forward, Step(QueueCheck::Forward)))
+        .run(HandsCheck(QueueCheck::Forward, Step(QueueCheck::Forward)))
         .expect("one check");
     assert_eq!(daemon.recv_timeout(ASKED).expect("an ask").route, "queue.open");
     assert!(daemon.try_recv().is_err(), "one ask");
@@ -829,6 +970,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory read N-0001",
                 "memory propose --body-file -",
                 "pr diff https://github.com/ada/company/pull/9",
+                "pr take",
+                "pr take https://github.com/ada/company/pull/9",
                 "wait add ask --recommend yes",
                 "wait edit 1 --why because",
                 "wait done 1",
@@ -871,28 +1014,35 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook triggers --transcript a.jsonl",
                 "hook settings",
                 "hook clones",
-                "gh-app token ada/company",
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
-                "push-stop -- push origin main",
+                "git -- -C clone push origin main",
                 "timeout 30 gh pr merge 1",
                 "claude -p hi",
                 "shims",
+                "names push origin",
+                "names text",
+                "names tree .",
                 "cut",
                 "daemon",
                 "page",
                 "page list",
+                "page door",
                 "page secret mail",
                 "slack --door slack.sock",
                 "slack key",
                 "update",
-                "update name .",
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
+                "update duties 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
+                "update try co",
                 "commands",
                 "settings",
                 "settings acts folder",
                 "settings check folder",
+                "settings lay folder",
                 "settings web folder",
+                "lock off",
+                "lock on",
                 "staff card",
                 "staff list --json",
                 "harness run dev-2",
@@ -909,13 +1059,17 @@ fn each_command_meets_the_queue_as_it_says() {
                 "recall release",
                 "needs",
                 "decision list T-0001",
+                "gripes",
+                "gripes --all",
                 "decision show P-0001",
                 "pr state https://github.com/ada/company/pull/9",
                 "pr halves",
                 "self-merge try https://github.com/ada/company/pull/9",
                 "self-merge list",
+                "self-merge hand",
                 "roles hook",
                 "roles sync",
+                "roles card",
                 "roles release --task T-0001",
                 "roles gen",
                 "roles check",
@@ -928,10 +1082,14 @@ fn each_command_meets_the_queue_as_it_says() {
                 "usage --json",
                 "prs --json",
                 "run add -- cargo test",
+                "cargo +nightly fmt --check",
+                "cargo --task T-0001 --row Docs test --workspace",
+                "forge test",
                 "run list",
                 "run out 1 --because answered",
                 "run hold --front measurement --because quiet",
                 "run turn {}",
+                "run call",
                 "agent",
                 "memory look",
                 "slack look --git git shelf.json",
@@ -944,6 +1102,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "version 0.3.0",
                 "tell T-0001 --body-file -",
                 "task move T-0001 now",
+                "task title T-0001 Postcards",
                 "order set --file - --base none",
                 "order unset T-0001/Menu --base 1",
                 "task release T-0001",
@@ -975,10 +1134,13 @@ fn each_command_meets_the_queue_as_it_says() {
                 "note recheck N-0001 --because w",
                 "note end N-0001 --why wrong --because w",
                 "note moment N-0001 --body-file - --save",
+                "gripe slow --lost 40m --row T-0001/Menu --same G-0001",
+                "gripes end G-0001 --no w",
                 "staff hire local_a1 developer --name dev-1",
                 "staff fire dev-1",
                 "staff quiet on",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
+                "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr merge --re M-0001 M-0002",
                 "pr tag https://github.com/ada/company/pull/9 security",
@@ -1000,6 +1162,7 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Stop(Stop::Hold),
             &[
                 "staff hold --body-file -",
+                "staff let T-0001/Row --decision P-0001",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
                 "self-merge off",
@@ -1021,6 +1184,48 @@ fn each_command_meets_the_queue_as_it_says() {
         .filter(|path| !met.contains(path))
         .collect();
     assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// Each command `co self-merge hand` prints for the lines a person merges is one the program reads, and names those
+/// lines. Break: print the ids without `--re`.
+#[test]
+fn the_merges_a_person_is_handed_are_commands_that_parse() -> Result<(), Box<dyn std::error::Error>> {
+    let line = |id: &str, n: u32| -> Result<MergeLine, Box<dyn std::error::Error>> {
+        Ok(MergeLine {
+            id: id.parse()?,
+            by: "local_developer".to_owned(),
+            pr: format!("https://github.com/ada/company/pull/{n}").parse()?,
+            sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            tested_on: None,
+            joint: false,
+            unnamed: None,
+            by_itself: None,
+            what: None,
+        })
+    };
+    let hands = Hands {
+        ready: vec![
+            (line("M-0001", 1)?, "w".to_owned()),
+            (line("M-0002", 2)?, "w".to_owned()),
+        ],
+        read: vec![(line("M-0003", 3)?, "w".to_owned())],
+        missing: vec![(line("M-0004", 4)?, "w".to_owned())],
+    };
+    let printed = hands.to_string();
+    let mut named = Vec::new();
+    for command in printed.lines().filter(|line| line.starts_with("co ")) {
+        let parsed = Words::try_parse_from(command.split(' ')).unwrap_or_else(|e| panic!("{command}: {e}"));
+        assert_eq!(parsed.area.queue(), QueueCheck::Forward, "{command}");
+        assert!(command.starts_with("co pr merge --re "), "{command}");
+        named.extend(
+            command
+                .split(' ')
+                .filter(|word| word.starts_with("M-"))
+                .map(str::to_owned),
+        );
+    }
+    assert_eq!(named, ["M-0001", "M-0002", "M-0003"], "{printed}");
+    Ok(())
 }
 
 /// A day, a place or a commit that does not read, and a pin with no task to keep it, are refused as the command line is

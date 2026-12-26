@@ -1,3 +1,8 @@
+# The owner, the company's repository, its GitHub App and its folders.
+# `program` is the repository of `co`'s own code, for `co update`.
+# `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first
+# passes `co names text`.
+
 # The settings every build but `co update`'s takes: the tests', the lane's, and one of a clone without a company.
 sample = true
 
@@ -12,6 +17,7 @@ public = ["ada/co", "ada/co-page"]
 # What co prints; in lower case, the word older rows hold for `owner`.
 name = "Ada"
 login = "ada"
+email = "ada@users.noreply.github.com"
 
 [app]
 # `app/<login>` in gh's answers, `<login>[bot]` in the REST API's.

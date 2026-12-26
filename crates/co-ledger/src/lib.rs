@@ -1,4 +1,4 @@
-//! Decisions, the owner's needs list, reminders and notes.
+//! Decisions, the owner's needs list, reminders, notes and gripes.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -13,6 +13,7 @@
 mod consents;
 mod day;
 pub mod decisions;
+pub mod gripes;
 mod guides;
 mod log;
 pub mod needs;
@@ -20,11 +21,14 @@ pub mod notes;
 mod projects;
 pub mod reminders;
 mod signature;
+pub mod stages;
 mod terms;
 mod text;
+pub mod times;
 
 pub use consents::{Consent, ConsentError};
 pub use day::{Day, DayError};
+pub use gripes::Gripes;
 pub use guides::Guide;
 pub use log::LogError;
 pub use projects::{ProjectName, ProjectNameError, Projects};

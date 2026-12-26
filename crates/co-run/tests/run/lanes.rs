@@ -1,7 +1,7 @@
 //! `lanes.toml`: what the queue starts, which reasons go ahead, and the lane of a command.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use co_core::Build;
 use co_fixtures::github::Repo as _;
@@ -51,6 +51,23 @@ fn only_a_listed_program_with_its_first_word_starts() {
         "sh -c all-tests",
     ] {
         assert!(lanes.admits(&words(line)).is_err(), "{line}");
+    }
+}
+
+/// Breaks: end a proof for its silence too; or end any run where the settings say nothing.
+#[test]
+fn a_run_may_be_silent_as_long_as_the_settings_say() {
+    let folder = TempDir::new().expect("a folder");
+    let silent =
+        "programs = [\"cargo test\", \"tamarin-prover\"]\n[silent]\nafter = \"10m\"\nbut = [\"tamarin-prover\"]\n";
+    fs::write(folder.path().join("lanes.toml"), silent).expect("the settings");
+    let limited = Lanes::of(&Build::at(folder.path())).expect("they read");
+    for (settings, line, silence) in [
+        (&limited, "cargo test -p engine", Some(SignedDuration::from_mins(10))),
+        (&limited, "tamarin-prover --prove", None),
+        (&lanes(), "cargo test -p engine", None),
+    ] {
+        assert_eq!(settings.silence(&words(line)), silence, "{line}");
     }
 }
 
@@ -221,6 +238,30 @@ fn a_run_leaves_where_its_repository_has_a_script_for_it() {
         ..engine
     };
     assert!(lanes.leaves(&edited));
+}
+
+/// Break: ask for a script where the settings name the repository themselves.
+#[test]
+fn the_runs_of_a_named_repository_leave_without_a_script() {
+    let folder = TempDir::new().expect("a folder");
+    let leaves =
+        "[leaves]\nmachine = \"work/other\"\nrepositories = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n";
+    fs::write(folder.path().join("lanes.toml"), format!("{SETTINGS}\n{leaves}")).expect("the settings");
+    let lanes = Lanes::of(&Build::at(folder.path())).expect("they read");
+    let of = |repo: &str| repo.parse().expect("a repository");
+    let machine = Machine::new();
+    let other = What {
+        repo: Some(of("ada/other")),
+        ..machine.what(&["cargo", "test"])
+    };
+    assert!(lanes.leaves(&other));
+    let folder = |repo: &str| {
+        lanes
+            .sends(&of(repo))
+            .and_then(|(_, folder)| folder.map(Path::to_owned))
+    };
+    assert_eq!(folder("ada/other"), Some(PathBuf::from("work/other")));
+    assert_eq!(folder("ada/engine"), None);
 }
 
 /// Breaks: read one crate or one suite alone; let a crate alone count as a run that picks nothing.

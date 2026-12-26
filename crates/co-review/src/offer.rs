@@ -11,14 +11,20 @@ use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 
 use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, StopKind};
+use crate::merge::{Files, HeadFiles, MergeRequest, StopKind};
 use crate::plain::Plain as _;
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whose merge `line` asks for, as `github` and the store tell it now. A line counts where the request's own author
     /// sent it for the commit the request ends at. A joint request is nobody's here: it carries what each of its parts
-    /// needs.
-    pub fn whose(&mut self, github: &impl GitHub, buttons: &Buttons, line: &MergeLine) -> Result<Whose, CompanyError> {
+    /// needs. The files its merge makes are checked by `files` last, once nothing else keeps it off the owner's list.
+    pub fn whose(
+        &mut self,
+        github: &impl GitHub,
+        buttons: &Buttons,
+        files: &dyn HeadFiles,
+        line: &MergeLine,
+    ) -> Result<Whose, CompanyError> {
         let pr = &line.pr;
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing
@@ -87,6 +93,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(what) = &line.what else {
             return Ok(Whose::Unsaid);
         };
+        let told = match files.lets(&request) {
+            Ok(Files::Pass(told)) => told,
+            Ok(Files::Elsewhere) => None,
+            Ok(Files::Faulty(why)) => return Ok(Whose::Faulty(why)),
+            Err(error) => {
+                tracing::warn!(%error, %pr, "co_review::offer: the files of its merge are not checked");
+                return Ok(Whose::Untold);
+            }
+        };
         let offer = Offer {
             what: what.to_string(),
             recommend: Self::say("yes")?,
@@ -95,6 +110,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 shown: &shown,
                 at: state.at,
                 checks,
+                told,
             }
             .details(task, why.plain())?,
             act,
@@ -125,13 +141,22 @@ struct Read<'r> {
     /// When.
     at: At,
     checks: RequiredChecks,
+    /// What the check of the files its merge makes tells, where it tells something.
+    told: Option<String>,
 }
 
 impl Read<'_> {
     /// What the owner reads beside the act, which is the owner's for `why`. It stays as written, so what may change
     /// says when it was so.
     fn details(&self, task: TaskId, why: String) -> Result<Details, Refusal> {
-        let Read { pr, shown, at, checks } = self;
+        let Read {
+            pr,
+            shown,
+            at,
+            checks,
+            told,
+        } = self;
+        let told = told.as_deref().map_or(String::new(), |told| format!("\n\n{told}"));
         let at = at.civil().strftime("%-d %B at %H:%M");
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {
@@ -144,7 +169,7 @@ impl Read<'_> {
             task: Some(task),
             step: format!("Ready since {at}."),
             why: format!(
-                "What it does is told in its author's words. Every review it needs approved it. Its checks: {checks}. {pr}"
+                "What it does is told in its author's words. Every review it needs approved it. Its checks: {checks}. {pr}{told}"
             ),
             act: vec!["Press the button.".to_owned()],
             because: "Nothing else is missing for the merge, and nobody had put it on hold by then.".to_owned(),

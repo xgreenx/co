@@ -1,10 +1,13 @@
-//! `decision`, `recall`, `needs`, `remind` and `note`: the owner's decisions word for word, what waits on the owner,
-//! the owner's reminders, and the notes members are shown.
+//! `decision`, `recall`, `needs`, `remind`, `note`, `gripe` and `gripes`: the owner's decisions word for word, what waits
+//! on the owner, the owner's reminders, the notes members are shown, and what cost members time.
 
 pub mod decision;
+pub mod gripes;
 mod known;
+mod remind;
 
 use self::decision::{Added, DecisionCommand};
+use self::gripes::{GripeArgs, GripesArgs, GripesCommand};
 use self::known::Known;
 use super::awaited::Listed;
 use super::hook::heard::Transcripts;
@@ -12,16 +15,15 @@ use super::memory::propose::Told;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
-use co_core::company::{BOARD_ACCOUNTS, OWNER};
+use co_core::company::BOARD_ACCOUNTS;
 use co_core::daemon::{Daemon, ask};
 use co_core::{
     At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, MergeTable, Refusal, ReminderId, Repo, Ruling,
-    StoreJson, TaskId,
+    ScopedAnswer as _, StoreJson, TaskId,
 };
 use co_github::GitHub;
-use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
+use co_ledger::decisions::{Asker, Hits, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
-use co_ledger::reminders::Reminders;
 use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
@@ -29,6 +31,7 @@ use co_messages::queue::QueueCheck;
 use co_reader::Screen;
 use co_review::plan::Planned;
 use co_store::called::called;
+use co_store::order::Subtask;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Judge, Listing, NoReviews, Task, TaskFile, Tasks};
@@ -36,16 +39,17 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::thread;
 
 use crate::about::About;
 use crate::{Checked, Command, Context};
 
-/// `decision`, `recall`, `needs`, `remind` and `note`.
+/// `decision`, `recall`, `needs`, `remind`, `note`, `gripe` and `gripes`.
 #[derive(Debug, Subcommand)]
 pub enum LedgerArgs {
     /// The owner's decisions word for word, which co recall finds (manager).
@@ -55,12 +59,16 @@ pub enum LedgerArgs {
     Recall(RecallArgs),
     /// What waits on the owner: merges, blocking issues, reminders, questions, reviews and our stale PRs.
     Needs(NeedsArgs),
-    /// Dated reminders for the owner (manager).
+    /// Dated reminders for the owner (manager), and later looks at rows that ended (any member).
     #[command(subcommand)]
     Remind(RemindCommand),
     /// Notes members are shown: send one back to its reader, end it, or say what brings it.
     #[command(subcommand)]
     Note(NoteCommand),
+    /// Name what cost you time or was bad in your work, such as a long queue for tests.
+    Gripe(GripeArgs),
+    /// What cost the members time or was bad, the dearest first; `end` answers one (manager).
+    Gripes(GripesArgs),
 }
 
 /// `co recall`.
@@ -109,11 +117,15 @@ pub enum RemindCommand {
 pub struct RemindAdd {
     /// YYYY-MM-DD.
     pub due: Day,
-    /// What to do.
+    /// What to do; for a later look, what to see and the number to compare it with.
     pub text: String,
     /// The issue or PR it is about.
     #[arg(long)]
     pub link: Option<String>,
+    /// The row, such as T-0001/Menu, that is looked at again that day. It is closed or closes without waiting for the
+    /// look; you are asked for it that day, or another member of your role once you are gone.
+    #[arg(long, conflicts_with = "link")]
+    pub row: Option<Subtask>,
 }
 
 /// `co remind move`.
@@ -130,6 +142,12 @@ pub struct RemindMove {
 pub struct RemindDone {
     /// R-….
     pub id: ReminderId,
+    /// Of a later look: it still works, and this was seen.
+    #[arg(long, conflicts_with = "fails")]
+    pub seen: Option<String>,
+    /// Of a later look: it works no more, and why. The lead of the row's task hears it.
+    #[arg(long)]
+    pub fails: Option<String>,
 }
 
 /// The task files recall reads before meetings, in the order ties keep.
@@ -159,8 +177,13 @@ impl Command for LedgerArgs {
         match self {
             LedgerArgs::Recall(_)
             | LedgerArgs::Needs(_)
+            | LedgerArgs::Gripes(GripesArgs { answer: None, .. })
             | LedgerArgs::Decision(DecisionCommand::List(_) | DecisionCommand::Show(_)) => QueueCheck::Read,
-            LedgerArgs::Decision(_) | LedgerArgs::Remind(_) | LedgerArgs::Note(_) => QueueCheck::Forward,
+            LedgerArgs::Decision(_)
+            | LedgerArgs::Remind(_)
+            | LedgerArgs::Note(_)
+            | LedgerArgs::Gripe(_)
+            | LedgerArgs::Gripes(_) => QueueCheck::Forward,
         }
     }
 
@@ -232,7 +255,33 @@ impl Command for LedgerArgs {
                 &company.github()?,
                 company.daemon()?,
             )?,
-            LedgerArgs::Remind(remind) => remind.run(&writes()?)?,
+            LedgerArgs::Remind(remind) => {
+                let reminded = remind.run(&writes()?)?;
+                let mut printed = reminded.to_string();
+                if let Some(broken) = reminded.broken.filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match broken.tell(company) {
+                        Ok(sent) => format!("told: {sent}\n"),
+                        Err(error) => format!("the lead of {} is not told: {error}\n", broken.row),
+                    });
+                }
+                printed
+            }
+            LedgerArgs::Gripe(gripe) => gripe.run(&writes()?)?,
+            LedgerArgs::Gripes(GripesArgs { answer: None, all }) => GripesArgs::list(all, &reads()?)?,
+            LedgerArgs::Gripes(GripesArgs {
+                answer: Some(GripesCommand::End(end)),
+                ..
+            }) => {
+                let answered = end.run(&writes()?)?;
+                let mut printed = answered.to_string();
+                for member in answered.untold().filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match answered.tell(member, company) {
+                        Ok(sent) => format!("told: {sent}\n"),
+                        Err(error) => format!("not told: {member}: {error}\n"),
+                    });
+                }
+                printed
+            }
             LedgerArgs::Note(note) => {
                 let pen = writes()?;
                 note.run(&pen, |event| {
@@ -369,10 +418,26 @@ impl Office<'_> {
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
     fn shown(&self, what: &str, task: &TaskId) -> Result<(), Refusal> {
-        match Staffed::of(self.store, self.build)?.shows(task.as_str(), self.session) {
+        match self.hidden([task.as_str()])?.is_empty() {
             true => Ok(()),
             false => Err(Refusal::new(format!("{what} stays with the members of {task}"))),
         }
+    }
+
+    /// Those of `tasks` whose texts stay with their members, the caller being none. Only where one of them is such a
+    /// task does this read who the members are, which takes every task's log.
+    fn hidden<'t>(&self, tasks: impl IntoIterator<Item = &'t str>) -> Result<BTreeSet<String>, Refusal> {
+        let closed = self.build.closed_tasks()?;
+        let mut hidden: BTreeSet<String> = tasks
+            .into_iter()
+            .filter(|task| closed.named(task).is_some())
+            .map(str::to_owned)
+            .collect();
+        if !hidden.is_empty() {
+            let staffed = Staffed::of(self.store, self.build)?;
+            hidden.retain(|task| !staffed.shows(task, self.session));
+        }
+        Ok(hidden)
     }
 
     /// Today in UTC, against which each end of a decision is held.
@@ -466,6 +531,14 @@ impl Office<'_> {
         }
         Ok(units)
     }
+
+    /// The `limit` best of the records the caller may read, with `mail` its messages among them.
+    fn recalled(&self, recall: &Recall, mail: Option<&[Received]>, limit: usize) -> Result<Hits, Refusal> {
+        let staffed = Staffed::of(self.store, self.build)?;
+        let units = self.units(&staffed, mail)?;
+        let ledger = Ledger::of(self.store)?.shown(|task| staffed.shows(task, self.session));
+        Ok(recall.search(&ledger, &units, &self.asker(&staffed)?, limit))
+    }
 }
 
 impl RecallArgs {
@@ -483,11 +556,13 @@ impl RecallArgs {
             .all
             .then(|| ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
-        let staffed = Staffed::of(office.store, office.build)?;
-        let units = office.units(&staffed, mail.as_deref())?;
-        let ledger = Ledger::of(office.store)?.shown(|task| staffed.shows(task, office.session));
-        let hits = recall.search(&ledger, &units, &office.asker(&staffed)?, self.limit);
-        let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
+        // The notes' model starts as long as all records take: neither waits for the other.
+        let (hits, notes) = thread::scope(|scope| {
+            let notes = scope.spawn(|| known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref()));
+            let hits = office.recalled(&recall, mail.as_deref(), self.limit);
+            (hits, notes.joined())
+        });
+        let hits = hits?;
         let mut printed = notes.nearest + &hits.to_string();
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
@@ -544,36 +619,6 @@ impl NeedsArgs {
                 )
             }
             false => format!("{}{}", Listed(waits.as_deref()), needs.text()),
-        })
-    }
-}
-
-impl RemindCommand {
-    /// Adds, postpones or closes a reminder under the store lock, the caller checked as the manager first.
-    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
-        office.store.write(|write| {
-            office.managers(&format!("reminders for {OWNER} belong"))?;
-            let open = Reminders::of(write)?;
-            let (said, line, kind) = match self {
-                RemindCommand::Add(add) => {
-                    let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
-                    (format!("{} due {}: {}\n", r.id, r.due, r.text), line, "reminder")
-                }
-                RemindCommand::Move(moved) => {
-                    let (r, line) = open.postpone(moved.id, moved.due, office.now)?;
-                    (
-                        format!("{} due {}, postponed {}\n", r.id, r.due, r.postponed),
-                        line,
-                        "reminder moved",
-                    )
-                }
-                RemindCommand::Done(done) => {
-                    let (r, line) = open.close(done.id, office.now)?;
-                    (format!("{} done\n", r.id), line, "reminder done")
-                }
-            };
-            write.add_rows(&[line], kind)?;
-            Ok(said)
         })
     }
 }

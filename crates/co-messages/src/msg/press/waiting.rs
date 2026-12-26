@@ -7,7 +7,6 @@ use std::{fs, io, iter, thread};
 
 use co_core::{At, IfThere as _, Refusal, Replace as _, Sha, Whole as _};
 use co_github::{Act, HeldBack, Seen};
-use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +16,7 @@ use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::{Pressed, Record};
 use crate::msg::press::{Begun, Held, NotPressed, Pressing, Step};
+use crate::msg::requests::Stood;
 
 /// How long a press waits at most.
 const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
@@ -154,7 +154,7 @@ impl WaitingPress {
         if !signed_in(&self.browser)? {
             return Ok(Some("You were signed out while it waited. Press again."));
         }
-        let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
+        let roster = pressing.store.roster().map_err(Refusal::of)?;
         let stopped = roster.was_held_since(self.since);
         Ok(stopped.then_some("All work was stopped while it waited. Press again."))
     }
@@ -163,7 +163,14 @@ impl WaitingPress {
 impl Pressing {
     /// Looks at `press`, whose `act` waits and whose item is `held`: starts it anew on a thread of its own once what it
     /// waits for has passed, and ends it where it can't be done any more.
-    pub(crate) fn go_on_waiting(&self, press: &PressedAct, act: &Act, held: Held, signed_in: &SignedIn<'_>) {
+    /// GitHub is asked where its pull request, which `stood` so, moved since it was asked last.
+    pub(crate) fn go_on_waiting(
+        &self,
+        press: &PressedAct,
+        act: &Act,
+        (held, stood): (Held, Option<Stood>),
+        signed_in: &SignedIn<'_>,
+    ) {
         let n = press.step.n;
         let not_done = |why: &str| Seen::NotDone { why: why.to_owned() };
         let is_done = || match self.acting.seen(act, &press.step.before, None) {
@@ -182,10 +189,18 @@ impl Pressing {
                 return;
             }
         }
+        let button = waiting.step.button.as_ref();
+        let stays = || self.room.read(|mailroom| Self::stays(mailroom, n, button));
+        if self.asked.covers(n, stood) {
+            if let Err(why) = stays() {
+                self.tell(n, not_done(&why.to_string()));
+            }
+            return;
+        }
+        self.asked.note(n, stood);
         let back = self.acting.waits(act, &waiting.step.before);
         if let Some(back) = back.as_ref().filter(|back| !back.may_pass(waiting.tried.as_ref())) {
-            let button = waiting.step.button.as_ref();
-            if let Err(why) = self.room.read(|mailroom| Self::stays(mailroom, n, button)) {
+            if let Err(why) = stays() {
                 return self.tell(n, not_done(&why.to_string()));
             }
             let last = press.seen.as_ref().map(|read| &read.seen);

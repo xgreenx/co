@@ -1,7 +1,7 @@
 //! Bare copies of repositories, in which git alone says what a merge would give. Each holds the bases and the pull
 //! requests' heads it was last asked for, and reads no setting but its own.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,14 @@ const HEADS: &str = "refs/requests/";
 const WRITTEN: &str = "--format=%H %ct %ae %at %s";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
+/// A fetch of what is named and nothing beside it.
+const FETCH: [&str; 5] = [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--no-write-fetch-head",
+];
 
 /// Who signs in for a fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +72,27 @@ impl Source {
             protocol: "https",
             login,
         }
+    }
+
+    /// The copy of `repo` in the bare repository at `path`.
+    fn at(&self, repo: &Repo, path: PathBuf) -> Mirror<'_> {
+        let mut git = Tool::own_git().with_deadline(DEADLINE);
+        if self.login == FetchLogin::Nobody {
+            // The copy's folder holds no `.netrc`.
+            git.env.0.insert("HOME".into(), path.clone().into());
+        }
+        Mirror {
+            source: self,
+            repo: repo.clone(),
+            path,
+            git,
+        }
+    }
+
+    /// Brings `commits` of `repo`, with what they stand on, into the bare repository at `path`, where no ref holds them.
+    pub fn bring(&self, repo: &Repo, commits: &[&Sha], path: &Path) -> Result<()> {
+        let commits: Vec<String> = commits.iter().map(|commit| commit.as_str().to_owned()).collect();
+        self.at(repo, path.to_owned()).asks(&FETCH, &commits).map(drop)
     }
 
     /// The settings of a fetch: this protocol alone and no other address than the one named, every object checked, and
@@ -104,18 +133,7 @@ pub struct Mirrors {
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
-        let path = self.folder.join(format!("{repo}.git"));
-        let mut git = Tool::own_git().with_deadline(DEADLINE);
-        if self.source.login == FetchLogin::Nobody {
-            // The copy's folder holds no `.netrc`.
-            git.env.0.insert("HOME".into(), path.clone().into());
-        }
-        Mirror {
-            source: &self.source,
-            repo: repo.clone(),
-            path,
-            git,
-        }
+        self.source.at(repo, self.folder.join(format!("{repo}.git")))
     }
 
     /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
@@ -224,42 +242,75 @@ impl Ancestry for Mirror<'_> {
 }
 
 impl Mirror<'_> {
-    /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go.
-    pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<()> {
+    /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go. Answers those of `bases`
+    /// that the repository has no longer, of which nothing stays either.
+    pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<BTreeSet<String>> {
         self.open()?;
-        let bases = bases
+        let branches = bases
             .iter()
             .map(|base| (format!("{BASES}{base}"), format!("{BASES}{base}")));
         let heads = requests
             .iter()
             .map(|n| (format!("refs/pull/{n}/head"), format!("{HEADS}{n}")));
-        let wanted: BTreeMap<String, String> = bases.chain(heads).map(|(from, to)| (to, from)).collect();
+        let mut wanted: BTreeMap<String, String> = branches.chain(heads).map(|(from, to)| (to, from)).collect();
+        self.keep(&wanted)?;
+        let mut gone = BTreeSet::new();
+        if let Err(error) = self.bring(&wanted) {
+            // git brings nothing where one branch is not there, such as the base that a merge deleted.
+            gone = self.gone(bases).unwrap_or_default();
+            if gone.is_empty() {
+                return Err(error);
+            }
+            wanted.retain(|to, _| !to.strip_prefix(BASES).is_some_and(|base| gone.contains(base)));
+            self.keep(&wanted)?;
+            self.bring(&wanted)?;
+        }
+        let first = self.path.join(FIRST);
+        if !wanted.is_empty() && !first.exists() {
+            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
+        }
+        Ok(gone)
+    }
+
+    /// Lets go what it holds beside `wanted`.
+    fn keep(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
         let held = self.git(&["for-each-ref", "--format=%(refname)"])?;
         for gone in held.lines().filter(|held| !wanted.contains_key(*held)) {
             self.git(&["update-ref", "-d", gone])?;
         }
+        Ok(())
+    }
+
+    /// Fetches each of `wanted`, by the name it gets here.
+    fn bring(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
         if wanted.is_empty() {
             return Ok(());
         }
+        let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
+        self.asks(&FETCH, &refs).map(drop)
+    }
+
+    /// Those of `bases` that the repository has not.
+    fn gone(&self, bases: &BTreeSet<String>) -> Result<BTreeSet<String>> {
+        let refs: Vec<String> = bases.iter().map(|base| format!("{BASES}{base}")).collect();
+        let stand = self.asks(&["ls-remote", "--quiet"], &refs)?;
+        let stand: BTreeSet<&str> = stand
+            .lines()
+            .filter_map(|line| line.split_once('\t')?.1.strip_prefix(BASES))
+            .collect();
+        let gone = bases.iter().filter(|base| !stand.contains(base.as_str()));
+        Ok(gone.cloned().collect())
+    }
+
+    /// Runs git's `call` against the repository for `refs`.
+    fn asks(&self, call: &[&str], refs: &[String]) -> Result<String> {
         let settings = self.source.settings();
         let mut args: Vec<&str> = settings.iter().flat_map(|one| ["-c", one.as_str()]).collect();
-        args.extend([
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-write-fetch-head",
-        ]);
+        args.extend(call);
         let address = format!("{}{}.git", self.source.address, self.repo);
         args.push(&address);
-        let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
         args.extend(refs.iter().map(String::as_str));
-        self.git(&args)?;
-        let first = self.path.join(FIRST);
-        if !first.exists() {
-            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
-        }
-        Ok(())
+        self.git(&args)
     }
 
     /// The git folder that holds it.
@@ -383,6 +434,12 @@ impl Mirror<'_> {
                 answer: "it lacks one of them".to_owned(),
             }),
         }
+    }
+
+    /// Every commit that the one named `commit` holds, itself too.
+    pub fn history(&self, commit: &str) -> Result<HashSet<Sha>> {
+        let printed = self.git(&["rev-list", "--end-of-options", commit])?;
+        printed.lines().map(|held| self.sha(held)).collect()
     }
 
     /// The commits that brought the base from `since` to `tip`, the oldest first: of a merge its own commit alone.

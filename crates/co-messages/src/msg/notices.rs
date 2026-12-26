@@ -1,4 +1,4 @@
-//! `msg.handover`, `msg.sized`, `msg.limited`, `msg.unheard` and `msg.unpublished`: the ringer's and the publisher's
+//! `msg.handover`, `msg.sized`, `msg.unwoken`, `msg.limited`, `msg.unheard` and `msg.unpublished`: the ringer's and the publisher's
 //! notices from `co-watch`. Each ask names facts the
 //! daemon checks, and the daemon writes the text, so a caller posts nothing of its own as `co-watch`. Beside them, the
 //! watcher's own messages, which the daemon's timed duties send in its process (messages.py's `from_watcher`).
@@ -21,7 +21,7 @@ use thiserror::Error;
 
 use crate::envelope::{
     COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, Recipient, SentTo, SizedAsk,
-    SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, WOKEN_LIMIT,
+    SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, UnwokenAsk, UnwokenRoute, WOKEN_LIMIT,
 };
 use crate::members::{Reach, Staff};
 use crate::messages::WatcherNotice;
@@ -192,6 +192,19 @@ impl WakeNotices {
         self.post(&reach, notice)
     }
 
+    /// Tells the team leads, or the managers of a company without one, that `ask.member`'s wake failed.
+    pub fn unwoken(&self, ask: UnwokenAsk) -> Result<SentTo, NoticeError> {
+        let now: At = self.clock.now().into();
+        let reach = self.member(&ask.member)?;
+        let text = Unwoken {
+            name: reach.directory.label(ask.member.as_str()),
+            member: &ask.member,
+        }
+        .to_string();
+        let notice = WatcherNotice::to_leads(&reach.directory, text, now, Wake::Now)?;
+        self.post(&reach, notice)
+    }
+
     /// Tells `ask.member`, whose last turn its plan's limit ended, to go on.
     pub fn limited(&self, ask: LimitedAsk) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
@@ -280,6 +293,7 @@ impl Handler for WakeNotices {
         &[
             HandoverRoute::NAME,
             SizedRoute::NAME,
+            UnwokenRoute::NAME,
             LimitedRoute::NAME,
             UnheardRoute::NAME,
             UnpublishedRoute::NAME,
@@ -290,6 +304,7 @@ impl Handler for WakeNotices {
         match route {
             HandoverRoute::NAME => HandoverRoute::reply(ask, |ask| self.handover(ask)),
             SizedRoute::NAME => SizedRoute::reply(ask, |ask| self.sized(ask)),
+            UnwokenRoute::NAME => UnwokenRoute::reply(ask, |ask| self.unwoken(ask)),
             LimitedRoute::NAME => LimitedRoute::reply(ask, |ask| self.limited(ask)),
             UnheardRoute::NAME => UnheardRoute::reply(ask, |ask| self.unheard(ask)),
             UnpublishedRoute::NAME => UnpublishedRoute::reply(ask, |ask| self.unpublished(ask)),
@@ -420,6 +435,7 @@ impl WatcherNotice {
                     to,
                     unopened: Vec::new(),
                     passed_over: Vec::new(),
+                    draft: None,
                     question: None,
                     line: None,
                 }
@@ -469,6 +485,23 @@ impl fmt::Display for Large<'_> {
             self.name,
             self.member,
             Grouped(self.tokens),
+        )
+    }
+}
+
+/// What the team leads are told of a wake that failed.
+struct Unwoken<'a> {
+    name: &'a str,
+    member: &'a CompanySession,
+}
+
+impl fmt::Display for Unwoken<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The wake of {} ({}) failed, so its messages wait. The ringer's log holds the reason, at `the wake failed`. \
+             It is woken again every ten minutes. While wakes go on failing for that reason, no other is told.",
+            self.name, self.member,
         )
     }
 }

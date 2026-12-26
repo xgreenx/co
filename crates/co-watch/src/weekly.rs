@@ -8,8 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Body, Build, ConfigError, MANAGER, Minute, OneLine as _, Refusal, TakeSaid, Taken};
+use co_ledger::times::Times;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_run::Runs;
 use co_store::called::called;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
@@ -21,7 +23,8 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
+use crate::rowtimes::RowTimes;
 
 /// How `every` is written: a weekday's full name in any case, then the time.
 const EVERY: &str = "%A %H:%M";
@@ -95,18 +98,41 @@ impl Every {
 pub struct WeeklyRuns {
     schedules: BTreeMap<String, Every>,
     staff: Arc<KeptStaff>,
-    /// The tasks, whose takes a run's message counts.
+    /// The tasks, whose takes and ended rows a run's message counts.
     store: Arc<ReadStore>,
+    /// The queue, for how long a row's runs waited.
+    runs: Runs,
+    /// The settings, whose table of times is read at each run.
+    build: Build,
 }
 
 impl WeeklyRuns {
-    /// The runs `build`'s roles name, told to the members `staff` holds, with the takes of `store`.
-    pub fn of(build: &Build, staff: Arc<KeptStaff>, store: Arc<ReadStore>) -> Result<WeeklyRuns, WeeklyError> {
+    /// The runs `build`'s roles name, told to the members `staff` holds, with the takes and the
+    /// times of `store`'s rows, whose runs waited in `runs`.
+    pub fn of(
+        build: &Build,
+        staff: Arc<KeptStaff>,
+        store: Arc<ReadStore>,
+        runs: Runs,
+    ) -> Result<WeeklyRuns, WeeklyError> {
         Ok(WeeklyRuns {
             schedules: WeeklyRuns::schedules(build)?,
             staff,
             store,
+            runs,
+            build: build.clone(),
         })
+    }
+
+    /// The rows that ended from `since` until `due`, as a paragraph too.
+    fn times(&self, since: Timestamp, due: Timestamp) -> String {
+        let times = || -> Result<RowTimes, PassError> {
+            RowTimes::of(&self.store, &self.runs, Times::of(&self.build)?, &(since..due))
+        };
+        match times() {
+            Ok(times) => times.to_string(),
+            Err(error) => format!("\n\nThe times of that time's rows do not read: {error}"),
+        }
     }
 
     /// The takes from `since` until `due`, as a paragraph behind the run's text: how many rows, and what was said where a
@@ -174,16 +200,14 @@ pub struct WeeklyTold {
 
 impl Duty for WeeklyRuns {
     const NAME: &'static str = "weekly";
+    const EVERY: Duration = WEEK;
     type Told = WeeklyTold;
     type Error = WeeklyError;
 
     /// Until the next due time of any role.
-    fn every(&self, now: Timestamp) -> Duration {
-        let left = |every: &Every| {
-            let since = Duration::try_from(now.duration_since(every.last(now).ok()?)).ok()?;
-            WEEK.checked_sub(since)
-        };
-        self.schedules.values().filter_map(left).min().unwrap_or(WEEK)
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        let next = |every: &Every| Some(every.last(now).ok()? + WEEK);
+        self.schedules.values().filter_map(next).min()
     }
 
     fn pass(&mut self, told: &mut WeeklyTold, now: Timestamp) -> Result<Vec<Tell>, WeeklyError> {
@@ -197,11 +221,12 @@ impl Duty for WeeklyRuns {
                 continue;
             }
             let text = format!(
-                "Weekly run due: cover {} to {} UTC; report to the {}.{}",
+                "Weekly run due: cover {} to {} UTC; report to the {}.{}{}",
                 Minute(since),
                 Minute(due),
                 called(MANAGER),
-                self.takes(since, due)
+                self.takes(since, due),
+                self.times(since, due)
             );
             tells.extend(
                 holders

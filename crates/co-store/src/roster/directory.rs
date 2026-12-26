@@ -114,7 +114,7 @@ impl Directory {
     /// The store's members: its readable tasks' and its roster's.
     pub fn load(store: &ReadStore) -> Result<Directory, DirectoryError> {
         let listing = store.tasks()?;
-        let roster = Roster::of(store)?;
+        let roster = store.roster()?;
         Ok(Directory::of(listing.iter(), &roster))
     }
 
@@ -272,6 +272,13 @@ impl Directory {
             .or_else(|| self.former.get(member))
             .filter(|name| !name.is_empty())
             .map_or(member, String::as_str)
+    }
+
+    /// The session of `recipient`, as a message's record holds it: a session, or in an old record the name of a member,
+    /// whose session now it is; none where nobody on the staff has that name.
+    pub fn recipient(&self, recipient: &str) -> Option<CompanySession> {
+        let named = || self.standing(recipient)?.parse().ok();
+        recipient.parse().ok().or_else(named)
     }
 
     /// The member's name as [`Directory::label`] gives it; its session where a task recorded a text that is no name.

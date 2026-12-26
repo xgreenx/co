@@ -1,7 +1,7 @@
 //! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
 //! through; and git in a folder of the test's.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -16,11 +16,14 @@ use co_core::{
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
 use co_github::Carry;
+use co_ledger::stages::Stages;
 use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
+use co_review::merge::{Files, HeadFiles, MergeRequest};
 use co_review::plan::{HandFile, Rewrite};
 use co_review::split::SplitAnswer;
+use co_review::wanted::Wanted;
 use co_store::log::LogRow as _;
 use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
@@ -108,6 +111,23 @@ pub(crate) struct AskedOf(
     pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
 );
 
+/// `wanted` by a member that has another row in work: the mend of what it broke.
+pub(crate) fn also(wanted: impl Into<Wanted>) -> Wanted {
+    let mut wanted = wanted.into();
+    wanted.said.mend = Some("the bell".to_owned());
+    wanted
+}
+
+/// How far the rows are, as a test sets it.
+#[derive(Default)]
+pub(crate) struct StagesOf(pub(crate) RefCell<Option<Stages>>);
+
+impl TellsStages for &StagesOf {
+    fn stages(&self) -> Option<Stages> {
+        self.0.borrow().clone()
+    }
+}
+
 /// The question `id` to the manager, which blocks nothing and `stands` so.
 pub(crate) fn question(id: &str, stands: Stands) -> Outcome<Raised> {
     Ok(Raised {
@@ -157,6 +177,8 @@ pub(crate) struct Desk {
     pub(crate) holds: Told,
     /// The open questions of every task.
     pub(crate) questions: AskedOf,
+    /// How far the rows are; nobody tells it until a test does.
+    pub(crate) stages: StagesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
     /// The task's id.
@@ -217,6 +239,7 @@ impl Desk {
                 RefCell::new(Vec::new()),
                 RefCell::new(BTreeMap::new()),
             ),
+            stages: StagesOf::default(),
             later: None,
             task,
             id: OnceCell::new(),
@@ -308,7 +331,10 @@ impl Desk {
             routing: &self.config.routing,
             carry: &mut NoCarry,
         };
-        Ok(self.store().create(title, &[REPO.into()], writer, &self.build)?.id)
+        Ok(self
+            .store()
+            .write(|write| write.create(title, &[REPO.into()], writer, &self.build))?
+            .id)
     }
 
     /// `body` appended to the staffed task by the member `key`, as the store takes it with no check.
@@ -389,6 +415,12 @@ impl Desk {
     /// The same desk where a write that splits a plan anew says why no other split is faster.
     pub(crate) fn asking_split(mut self) -> Desk {
         self.config.routing.asks_split = true;
+        self
+    }
+
+    /// The same desk where a row without steps is offered to nobody.
+    pub(crate) fn asking_steps(mut self) -> Desk {
+        self.config.routing.asks_steps = true;
         self
     }
 
@@ -486,6 +518,7 @@ impl Desk {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(&self.holds),
             questions: Box::new(&self.questions),
+            stages: Box::new(&self.stages),
         }
     }
 
@@ -518,6 +551,7 @@ impl Desk {
             base,
             same: &[],
             split: SplitAnswer::Missing,
+            steps: &[],
         }
     }
 
@@ -638,5 +672,29 @@ impl Tree for Path {
     fn put(&self, name: &str, text: &str) -> Outcome {
         fs::write(self.join(name), text)?;
         Ok(())
+    }
+}
+
+/// A check of a merge's files that tells what it holds, and counts how often it was asked.
+pub(crate) struct Checks {
+    tells: Result<Files, String>,
+    /// How often it was asked.
+    pub(crate) asked: Cell<usize>,
+}
+
+impl Checks {
+    /// One that tells `tells`.
+    pub(crate) fn telling(tells: Result<Files, String>) -> Checks {
+        Checks {
+            tells,
+            asked: Cell::new(0),
+        }
+    }
+}
+
+impl HeadFiles for Checks {
+    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
+        self.asked.set(self.asked.get() + 1);
+        self.tells.clone().map_err(Refusal::new)
     }
 }

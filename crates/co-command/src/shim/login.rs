@@ -11,7 +11,7 @@ use co_core::{Account, Acts, Doer, Env, Kind, Repo};
 
 use super::gh::Doing;
 use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
-use crate::ghapp::{Age, Mint};
+use crate::ghapp::{Age, Mint, Scope};
 
 /// What GraphQL calls the merge of a pull request, now or once it can, and of a branch without one.
 const MERGES: [&str; 4] = [
@@ -44,6 +44,14 @@ struct Write {
 }
 
 impl Write {
+    /// What its token has to allow: an extension's calls are not known.
+    fn scope(&self) -> Result<Scope, ShimError> {
+        Ok(match self.extension {
+            Some(_) => Scope::Everything,
+            None => GhCall::of(&self.args)?.scope(),
+        })
+    }
+
     /// Whether `call`, this write, may reach a repository nobody read in its words: an address of a form that is not
     /// known, on a login that opens more than one.
     fn reaches_unread(&self, call: GhCall<'_>) -> bool {
@@ -55,8 +63,10 @@ impl Login {
     /// gh's environment from the shim's own, `env`: with the App's token for the repository, or with none.
     fn env(&self, env: &Env, mint: &impl Mint) -> Result<Env, ShimError> {
         Ok(match self {
-            Login::Write(write) if write.account == Account::App => env.clone().for_gh(Some(&mint.token(&write.repo)?)),
-            Login::Read(account, age) => env.clone().for_gh(mint.reads(account, *age).as_deref()),
+            Login::Write(write) if write.account == Account::App => {
+                env.clone().for_gh(Some(&mint.token(&write.repo, write.scope()?)?))
+            }
+            Login::Read(account, age) => env.clone().for_gh(mint.reads(account, *age).ok().flatten().as_deref()),
             _ => env.clone().for_gh(None),
         })
     }

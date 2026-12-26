@@ -1,0 +1,301 @@
+//! The time of the rows in work: a member whose row has used half of it with no request open, or all of it, is asked once
+//! what holds the row up, beside what `co` saw itself. An ask has the time of one point, from its first read or the end of its
+//! park, and its member is asked once at the end of it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use co_core::{Build, TaskId};
+use co_ledger::gripes::Minutes;
+use co_ledger::times::Times;
+use co_messages::messages::record::{MessageId, Wake};
+use co_messages::messages::room::Room;
+use co_run::Runs;
+use co_store::order::Subtask;
+use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
+use co_store::roster::Roster;
+use co_store::store::ReadStore;
+use co_store::task::{Clock, Task, TaskFile, Tasks as _};
+use co_store::{OwnerCell, Points, Row, Waits};
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use crate::duty::{Duty, PassError, Tell};
+use crate::rowtimes::RowTurns as _;
+use crate::taken::Taken;
+
+/// How often the duty looks: often enough beside the least time that points give.
+const PACE: Duration = Duration::from_secs(5 * 60);
+
+/// The duty: a pass over the taken rows of the open tasks.
+pub struct Overtime {
+    /// The tasks, their plans and the roster.
+    pub store: Arc<ReadStore>,
+    /// The open questions, for which a row waits.
+    pub room: Arc<Room>,
+    /// The queue, for how long a row's runs waited.
+    pub runs: Runs,
+    /// The settings, whose table of times each pass reads.
+    pub build: Build,
+}
+
+/// How much of its time a row has used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Gone {
+    /// Half, with no request open.
+    Half,
+    /// All.
+    All,
+}
+
+/// What the duty keeps between passes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OvertimeTold {
+    /// The takes in work whose member was asked, by task, moment and rows, each with how much of the time was gone. None before the
+    /// first pass, which asks nobody about the time that went before it.
+    #[serde(default)]
+    asked: Option<BTreeMap<String, Gone>>,
+    /// The asks whose member was asked, each until it leaves the member's hands. None before the first pass with them, which
+    /// asks nobody.
+    #[serde(default)]
+    asks: Option<BTreeSet<MessageId>>,
+}
+
+/// What one take gave, against its time.
+struct Used {
+    /// Its rows that are in work, in the plan's order.
+    rows: Vec<Subtask>,
+    given: Minutes,
+    clock: Clock,
+    gone: Gone,
+}
+
+/// The question to its member.
+impl fmt::Display for Used {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Used {
+            rows,
+            given,
+            clock,
+            gone,
+        } = self;
+        let Some(row) = rows.first() else {
+            return Ok(());
+        };
+        let names = rows.iter().map(Subtask::to_string).collect::<Vec<_>>().join(", ");
+        let used = Minutes::from(clock.used());
+        match gone {
+            Gone::Half => write!(
+                f,
+                "The time of {names} is half over: {used} used of {given}, and no request is open. What holds it up, and is there a \
+                 quicker way?"
+            )?,
+            Gone::All => write!(
+                f,
+                "The time of {names} is over: {used} used of {given}. What held it up?"
+            )?,
+        }
+        write!(
+            f,
+            " `co` saw {} in reviews and {} in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m --row \
+             {row}`, so that it is mended for everybody. Leave out no review and no test for the time.",
+            Minutes::from(clock.reviews),
+            Minutes::from(clock.queue)
+        )
+    }
+}
+
+/// An ask that used up its time.
+struct Late {
+    ask: MessageId,
+    from: String,
+    used: Minutes,
+}
+
+/// The question to the member that has `late` in hands, of asks that have `given` each.
+struct AsksOver<'l> {
+    late: &'l [Late],
+    given: Minutes,
+}
+
+impl fmt::Display for AsksOver<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The time of these asks is over, {} each. What holds them up?",
+            self.given
+        )?;
+        for Late { ask, from, used } in self.late {
+            write!(f, "\n- {ask} from {from}, {used} with you")?;
+        }
+        f.write_str(
+            "\nAnswer each now, hand it on, or park it until what it waits for: `co msg park M-… --until <cause> --reason \
+             <why>`. Work that is larger gets a row of a plan, and the ask an answer that names it.",
+        )
+    }
+}
+
+/// What a pass reads once for all rows.
+struct Look {
+    roster: Arc<Roster>,
+    waits: Waits,
+    questions: TaskQuestions,
+}
+
+impl Look {
+    /// Whether the unfinished `row` of `task` is in its member's hands: no hold of the owner's, no wait, no question of its member that
+    /// nobody has answered, and no merged request that waits to be seen live.
+    fn in_hands(&self, task: &Task, row: &Row) -> bool {
+        let taker = match row.cell() {
+            Some(OwnerCell::Took { by, .. }) => task.names.iter().find(|(_, name)| *name == by),
+            _ => None,
+        };
+        let Some((session, _)) = taker else {
+            return false;
+        };
+        let hold = self.roster.hold.as_ref();
+        let held = hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+        let waits = self.waits.wait(&task.id, row).is_some();
+        let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if asker == session);
+        let asks = self.questions.asked(&task.id).any(|raised| asks(&raised.stands));
+        let merged = task.merged_rows(None).contains_key(row.id()) && !Look::open_request(task, row);
+        task.paused.is_none() && !(held || waits || asks || merged)
+    }
+
+    /// Whether a request of `row` is open.
+    fn open_request(task: &Task, row: &Row) -> bool {
+        task.unsettled()
+            .any(|pr| task.rows_of(pr).iter().any(|one| one == row.id()))
+    }
+}
+
+impl Duty for Overtime {
+    const NAME: &'static str = "overtime";
+    const EVERY: Duration = PACE;
+    type Told = OvertimeTold;
+    type Error = PassError;
+
+    fn pass(&mut self, told: &mut OvertimeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+        let Some(times) = Times::of(&self.build)? else {
+            return Ok(Vec::new());
+        };
+        let all = self.store.tasks()?.tasks;
+        let open: Vec<&Arc<Task>> = all.iter().filter(|task| task.open()).collect();
+        let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let questions = self.room.of(&ids)?;
+        let waits = Waits::of(&all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
+        let look = Look {
+            roster: self.store.roster()?,
+            waits,
+            questions,
+        };
+
+        let mut asked = BTreeMap::new();
+        let mut tells = Vec::new();
+        for task in open {
+            let Ok(id) = task.id.parse::<TaskId>() else {
+                continue;
+            };
+            let rows = look.waits.rows(&task.id);
+            // Rows taken together have one time, and one question.
+            let mut takes: BTreeMap<Vec<&str>, Vec<&Row>> = BTreeMap::new();
+            for row in rows.iter().filter(|row| row.unfinished()) {
+                takes.entry(task.taken_with(row.id())).or_default().push(row);
+            }
+            for (together, mut own) in takes {
+                let Some(taken) = together.iter().find_map(|row| Taken::of(task, row)) else {
+                    continue;
+                };
+                let take = taken.take;
+                // Whoever takes them next has a time of their own.
+                let key = format!("{id} {} {}", take.at, together.join(","));
+                let last = told.asked.as_ref().and_then(|asked| asked.get(&key)).copied();
+                // A mark outlasts a wait of its rows.
+                asked.extend(last.map(|gone| (key.clone(), gone)));
+                own.retain(|row| look.in_hands(task, row));
+                let Some(given) = taken.given(&times, rows) else {
+                    continue;
+                };
+                let whole = SignedDuration::from_mins(i64::from(given.0));
+                let clock = |row: &Row, turns| taken.clock(row, &look.roster, turns, now);
+                // The one that waited least tells how long its member could work.
+                let clocks = own.iter().map(|row| (*row, clock(row, Vec::new()).used()));
+                let Some((longest, used)) = clocks.max_by_key(|(_, used)| *used) else {
+                    continue;
+                };
+                let gone = if used >= whole {
+                    Gone::All
+                } else if used + used >= whole && !own.iter().any(|row| Look::open_request(task, row)) {
+                    Gone::Half
+                } else {
+                    continue;
+                };
+                if last.is_some_and(|last| last >= gone) {
+                    continue;
+                }
+                asked.insert(key, gone);
+                if told.asked.is_none() {
+                    continue;
+                }
+                let name = |row: &&Row| Subtask {
+                    task: id.clone(),
+                    row: row.id().to_owned(),
+                };
+                // It reads the files of the runs, so only for a take to ask about.
+                let used = Used {
+                    rows: own.iter().map(name).collect(),
+                    given,
+                    clock: clock(longest, self.runs.turns(task, longest.id())?),
+                    gone,
+                };
+                tells.push(Tell::notice(take.name.clone(), used.to_string(), Wake::Ride));
+            }
+        }
+        told.asked = Some(asked);
+        let stopped = look.roster.hold.as_ref().is_some_and(|hold| hold.except.is_empty());
+        if let Some(given) = times.time(Points::ONE).filter(|_| !stopped) {
+            tells.extend(self.late(&mut told.asks, &look.roster, given, now));
+        }
+        Ok(tells)
+    }
+}
+
+impl Overtime {
+    /// The question to each member of the staff whose asks had `given` and are in its hands still at `now`, but for those `told`.
+    fn late(
+        &self,
+        told: &mut Option<BTreeSet<MessageId>>,
+        roster: &Roster,
+        given: Minutes,
+        now: Timestamp,
+    ) -> Vec<Tell> {
+        let whole = SignedDuration::from_mins(i64::from(given.0));
+        let mut late: BTreeMap<String, Vec<Late>> = BTreeMap::new();
+        self.room.read(|mailroom| {
+            let staff = |member: &str| roster.by_session(member).is_some();
+            for (member, sent, since) in mailroom.in_hands().filter(|(member, ..)| staff(member)) {
+                let used = now.duration_since(since.into());
+                if used >= whole {
+                    late.entry(member.to_owned()).or_default().push(Late {
+                        ask: sent.id,
+                        from: sent.name.clone(),
+                        used: used.into(),
+                    });
+                }
+            }
+        });
+        let over = late.values().flatten().map(|one| one.ask).collect();
+        let before = told.replace(over);
+        let Some(before) = before else {
+            return Vec::new();
+        };
+        late.values_mut()
+            .for_each(|asks| asks.retain(|one| !before.contains(&one.ask)));
+        let asks = late.into_iter().filter(|(_, late)| !late.is_empty());
+        asks.map(|(member, late)| Tell::notice(member, AsksOver { late: &late, given }.to_string(), Wake::Ride))
+            .collect()
+    }
+}

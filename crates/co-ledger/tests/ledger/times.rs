@@ -1,0 +1,90 @@
+//! How long the rows of a take may take, by their points.
+
+use std::error::Error;
+use std::fs;
+
+use co_core::Build;
+use co_ledger::gripes::Minutes;
+use co_ledger::times::{TimeGiven, Times};
+use co_store::Plan;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+const TIMES: &str = "[points]\n0 = \"30m\"\n3 = \"1h\"\n5 = \"1h30m\"\n";
+
+/// Breaks: take a missing file for a table; let points off the scale in, a text that is no time, or an unknown key.
+#[test]
+fn the_settings_give_each_number_of_points_a_time() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let read = || Times::of(&Build::at(folder.path().to_owned()));
+    assert_eq!(read()?, None);
+    for (part, bad) in [
+        ("3 =", "4 ="),
+        ("1h30m", "soon"),
+        ("1h30m", "0m"),
+        ("[points]", "[times]"),
+    ] {
+        fs::write(folder.path().join("times.toml"), TIMES.replace(part, bad))?;
+        read().expect_err(bad);
+    }
+    fs::write(folder.path().join("times.toml"), TIMES)?;
+    assert!(read()?.is_some());
+    Ok(())
+}
+
+/// Breaks: tell the time of the first row alone; pass over a row whose points have no time, or that says no points.
+#[test]
+fn rows_taken_together_add_up_and_one_without_a_time_is_named() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    fs::write(folder.path().join("times.toml"), TIMES)?;
+    let times = Times::of(&Build::at(folder.path().to_owned()))?.ok_or("no times")?;
+    let sentence = "Choose the way of work that delivers the task in time or earlier, with best performance and perfect or \
+                    almost perfect quality.";
+    for (points, minutes, without, told) in [
+        (
+            &["5"][..],
+            90,
+            &[][..],
+            format!("You have 1 h 30 min to finish this task. {sentence}\n"),
+        ),
+        (
+            &["0", "3"],
+            90,
+            &[],
+            format!("You have 1 h 30 min to finish this task. {sentence}\n"),
+        ),
+        (
+            &["3", "13", ""],
+            60,
+            &["R1", "R2"],
+            format!(
+                "You have 1 h to finish this task. {sentence}\n`times.toml` has no time for the points of R1, R2.\n"
+            ),
+        ),
+        (
+            &["13"],
+            0,
+            &["R0"],
+            "`times.toml` has no time for the points of R0.\n".to_owned(),
+        ),
+    ] {
+        let mut plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
+        for (at, points) in points.iter().enumerate() {
+            plan += &format!("| R{at}. bake | dev-a | r{at}.rs | {points} | open |\n");
+        }
+
+        let given = times.given(&Plan::from(plan.as_str()).rows());
+
+        let without = without.iter().map(|&row| row.to_owned()).collect();
+        assert_eq!(
+            given,
+            TimeGiven {
+                minutes: Minutes(minutes),
+                without
+            },
+            "{points:?}"
+        );
+        assert_eq!(given.to_string(), told, "{points:?}");
+    }
+    Ok(())
+}

@@ -1,6 +1,10 @@
 # What this company's settings and texts must answer: `co settings check` asks each line and lists every wrong one. `why`
 # says what a line holds. Each kind has one line at least; a kind or a key that `co` does not know is refused.
 
+# The texts that tell a member which `co` command to run, files or folders of markdown: each command and option they
+# name in code is one of `co`'s.
+texts = ["agents", "build/templates", "docs"]
+
 # Phrases that stand in a text one behind the other (`has`), and ones that don't (`lacks`). `of` is `{ brief = [roles] }`,
 # `"every-brief"`, `{ review = [roles] }` or `{ file = [paths] }`; `between = [from, to]` takes the part between two
 # phrases. Blanks: `{pin}`, `{personality}`, `{pr}`, `{role}`, `{checkout}`, `{work}`, `{owner}`, `{part:shared/tags}`.
@@ -61,7 +65,8 @@ files = ["docs/org.md"]
 gives = "company"
 
 # What a member takes, `"taken"`, or is kept from, `{ over = "<words of the limit>" }`: a `message`, a `row` in some
-# repositories, or `"any"` work at all.
+# repositories, or `"any"` work at all. No table lists the members, so a line that gives `"taken"` holds for a name that
+# nobody has: a member who gets another name gets it here too.
 [[limits]]
 why = "every member works"
 members = ["dev-1"]

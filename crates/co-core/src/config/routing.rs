@@ -89,6 +89,8 @@ pub struct Routing {
     pub topic: IndexMap<String, String>,
     /// Whether a write that opens rows of a plan, or splits them anew, needs the answer why no split is faster.
     pub asks_split: bool,
+    /// Whether a new row of a plan needs the steps in which it is built, and one without them is offered to nobody.
+    pub asks_steps: bool,
     /// Whom `co` names the next piece of work as a turn ends.
     pub next_piece: ForWhom,
     /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
@@ -152,15 +154,8 @@ impl ForWhom {
 impl Routing {
     /// The route the questions answered yes in `yes` take.
     pub fn route(&self, yes: &BTreeSet<String>) -> Result<Route, ConfigError> {
-        let keys: Vec<&str> = self.questions.iter().map(|q| q.key.as_str()).collect();
-        let unknown: Vec<&String> = yes.iter().filter(|y| !keys.contains(&y.as_str())).collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "triage question",
-                named: unknown.into_iter().cloned().collect(),
-                known: keys.into_iter().map(str::to_owned).collect(),
-            });
-        }
+        let keys = self.questions.iter().map(|question| &question.key);
+        ConfigError::unless_known("triage question", yes, keys)?;
         let answers: IndexMap<String, bool> = self
             .questions
             .iter()
@@ -228,6 +223,9 @@ pub(crate) struct RoutingFile {
     /// Off where the file does not hold it.
     #[serde(default)]
     asks_split: bool,
+    /// Off where the file does not hold it.
+    #[serde(default)]
+    asks_steps: bool,
     /// For nobody where the file does not hold it.
     #[serde(default)]
     next_piece: ForWhom,
@@ -311,6 +309,7 @@ impl TryFrom<RoutingFile> for Routing {
             next: raw.escalation.next,
             topic: raw.escalation.topic,
             asks_split: raw.asks_split,
+            asks_steps: raw.asks_steps,
             next_piece: raw.next_piece,
             news: raw.news,
             fresh_start: raw.fresh_start,

@@ -15,6 +15,7 @@ use co_messages::messages::room::{Part, Room};
 use co_store::order::{OrderError, Orders};
 use co_store::raised::{Answer, TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Hold, Roster, RosterError};
+use co_store::steps::Listed;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Need, Needed, Points, Row, RowState, Stands, Wait, Waits, What};
@@ -22,8 +23,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::day::NextDay as _;
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, STORE_REST, Tell};
 
 /// How long the duty sleeps where nothing it hears of brings a pass.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -32,7 +32,7 @@ const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whom an offer of a free row reaches.
 pub enum Offer {
-    /// These hear it; none where each member who can take it is at work or hears of another row now: it hears of its
+    /// These hear it; none where each member who can take it is at work or heard of enough others now: it hears of its
     /// next piece as its turn ends.
     Told(Vec<Tell>),
     /// No member of the staff can ever take it, with why, where there is more to say.
@@ -47,14 +47,17 @@ pub struct Vacancy<'l> {
     pub row: &'l Row,
     /// The member who had it when it came free, by name.
     pub had: Option<&'l str>,
-    /// The sessions of the members who heard of it and did not take it: none of them hears of it again.
+    /// The sessions of the members who heard of it already: none of them hears of it again.
     pub heard: BTreeSet<String>,
 }
 
 /// Offers free rows to the members who can take them.
 pub trait Offering: Send + 'static {
-    /// The offer of each of `rows` now, in their order: each to one member, and no two to the same.
+    /// The offer of each of `rows` now, in their order: each to every idle member who can take it.
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal>;
+
+    /// Whether a row without steps is offered to nobody.
+    fn asks_steps(&self) -> bool;
 }
 
 /// The duty: one pass at each change of an open task's plan.
@@ -82,6 +85,9 @@ pub struct ResolvedTold {
     /// The holds whose lead heard that all they name has ended.
     #[serde(default)]
     lapsed: BTreeSet<Lapsed>,
+    /// The holds for nothing that `co` can see end, which the managers were asked about.
+    #[serde(default)]
+    stuck: BTreeSet<Stuck>,
     /// The tasks without an open row whose lead heard so.
     #[serde(default)]
     bare: BTreeSet<String>,
@@ -113,6 +119,8 @@ enum Mark {
     Ready(String),
     /// It is free and has no points, so nobody is offered it.
     Unpointed,
+    /// It is free and has no steps where they are asked for, so nobody is offered it.
+    Stepless,
 }
 
 impl ResolvedTold {
@@ -153,6 +161,15 @@ struct Lapsed {
     ended: Vec<String>,
 }
 
+/// A row that a person holds, with words that name nothing whose end `co` can see.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Stuck {
+    task: String,
+    row: String,
+    /// Its state, with those words.
+    state: String,
+}
+
 /// Why a pass told nothing.
 #[derive(Debug, Error)]
 pub enum ResolvedError {
@@ -181,16 +198,18 @@ struct Look {
     tasks: Vec<Arc<Task>>,
     /// The orders their work is offered in.
     orders: Orders,
-    roster: Roster,
+    roster: Arc<Roster>,
     waits: Waits,
     /// The open tasks' questions, with their answers.
     questions: TaskQuestions,
     /// What asks are parked until, and how it stands.
     parked: Vec<Needed>,
+    /// The rows with steps; none where a row is offered without them too.
+    listed: Option<Listed>,
 }
 
 impl Look {
-    fn of(store: &ReadStore, room: &Room, now: Timestamp) -> Result<Look, ResolvedError> {
+    fn of(store: &ReadStore, room: &Room, asks_steps: bool) -> Result<Look, ResolvedError> {
         let tasks = store.tasks()?.tasks;
         let open: Vec<TaskId> = tasks
             .iter()
@@ -199,11 +218,12 @@ impl Look {
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
-        let waits = Waits::with(&tasks, |id| store.text(id, TaskFile::Plan), now, &questions, &needs)?;
+        let waits = Waits::with(&tasks, |id| store.text(id, TaskFile::Plan), &questions, &needs)?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
-            roster: Roster::of(store)?,
+            roster: store.roster()?,
+            listed: asks_steps.then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
             waits,
             questions,
@@ -267,11 +287,17 @@ impl Look {
         match self.waits.state(&task.id, row) {
             RowState::Taken(by) | RowState::InReview { by, .. } => Mark::Taken(by.to_owned()),
             RowState::Ready(Some(_)) if row.free_for().is_some() && row.points.is_none() => Mark::Unpointed,
+            RowState::Ready(Some(_)) if row.free_for().is_some() && !self.has_steps(task, row) => Mark::Stepless,
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None) | RowState::Held(_) | RowState::Waits { .. } | RowState::Done | RowState::Dropped => {
                 Mark::Held
             }
         }
+    }
+
+    /// Whether `row` of `task` has steps, or needs none to be offered.
+    fn has_steps(&self, task: &Task, row: &Row) -> bool {
+        self.listed.as_ref().is_none_or(|listed| listed.has(&task.id, row.id()))
     }
 
     /// What rows wait for and never comes.
@@ -317,6 +343,42 @@ impl Look {
             }
         }
         found
+    }
+
+    /// The rows held for nothing whose end `co` can see, so that nobody would hear when one may go on. Under the owner's
+    /// hold or in a task the owner paused, none is until it goes on, but for those `told` before.
+    fn stuck(&self, told: &BTreeSet<Stuck>) -> BTreeSet<Stuck> {
+        let mut found = BTreeSet::new();
+        for task in self.open() {
+            for row in self.rows(task) {
+                let Some(Wait::State(state)) = self.waits.wait(&task.id, row).filter(|wait| !wait.is_followed()) else {
+                    continue;
+                };
+                let hold = self.roster.hold.as_ref();
+                let stopped = task.paused.is_some() || hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+                let one = Stuck {
+                    task: task.id.clone(),
+                    row: row.id().to_owned(),
+                    state,
+                };
+                if !stopped || told.contains(&one) {
+                    found.insert(one);
+                }
+            }
+        }
+        found
+    }
+
+    /// Asks the managers what each of `stuck` waits for.
+    fn unstick<'l>(&self, stuck: impl Iterator<Item = &'l Stuck>) -> Option<Tell> {
+        let rows: String = stuck
+            .map(|one| format!("\n- {} `{}` is {}", one.task, one.row, one.state))
+            .collect();
+        let text = format!(
+            "These rows are held for nothing whose end `co` can see, so nobody hears when one may go on. Name the row, \
+             request, release, run or question that each waits for, or write `open` as its state.{rows}"
+        );
+        (!rows.is_empty()).then(|| Tell::ask(MANAGER, text, Wake::Now))
     }
 
     /// The open tasks that have no open row, so that nobody can begin work on them. Those the owner paused, and every one
@@ -467,6 +529,7 @@ impl Look {
     ) -> Result<Vec<Tell>, Refusal> {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut stepless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for task in self.open() {
             let goes_on = task.paused.is_none() && paused.contains(&task.id);
             for row in self.rows(task) {
@@ -489,6 +552,10 @@ impl Look {
                     (was, Mark::Unpointed) if was != Some(&Mark::Unpointed) => {
                         let rows = unpointed.entry(self.lead(task)).or_default();
                         rows.push(format!("- {} `{id}`", task.id));
+                    }
+                    (was, Mark::Stepless) if was != Some(&Mark::Stepless) => {
+                        let rows = stepless.entry(self.lead(task)).or_default();
+                        rows.push(format!("- `co plan steps {}/{id} --body-file -`", task.id));
                     }
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
@@ -521,6 +588,14 @@ impl Look {
                 "These free rows have no points, and nobody is offered one before it has: write them with `co plan`, on \
                  the scale {}.\n{}",
                 Points::SCALE.map(|number| number.to_string()).join(", "),
+                rows.join("\n")
+            );
+            tells.push(Tell::ask(lead, text, Wake::Now));
+        }
+        for (lead, rows) in stepless {
+            let text = format!(
+                "These free rows have no steps, and nobody is offered one before it has: write how each is built, a line \
+                 a step, the last how one sees that it works.\n{}",
                 rows.join("\n")
             );
             tells.push(Tell::ask(lead, text, Wake::Now));
@@ -650,14 +725,11 @@ impl Look {
 }
 
 impl<O: Offering> Duty for Resolved<O> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "resolved";
+    const EVERY: Duration = PACE;
     type Told = ResolvedTold;
     type Error = ResolvedError;
-
-    /// A day that a row names begins with no change of the store.
-    fn every(&self, now: Timestamp) -> Duration {
-        PACE.min(now.until_next_day())
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(PlanNews {
@@ -669,7 +741,7 @@ impl<O: Offering> Duty for Resolved<O> {
     }
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
-        let look = Look::of(&self.store, &self.room, now)?;
+        let look = Look::of(&self.store, &self.room, self.offers.asks_steps())?;
         self.room.meet(&look.parked, now.into())?;
         let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
         let before = told.before(&marks);
@@ -684,6 +756,8 @@ impl<O: Offering> Duty for Resolved<O> {
             }
         };
         tells.extend(look.let_go(lapsed.difference(&told.lapsed)));
+        let stuck = look.stuck(&told.stuck);
+        tells.extend(look.unstick(stuck.difference(&told.stuck)));
         let bare = look.bare(&told.bare);
         tells.extend(look.unfilled(&bare, &told.bare));
         let ends = look.open().map(|task| (task.id.clone(), Look::ends(task).count()));
@@ -693,6 +767,7 @@ impl<O: Offering> Duty for Resolved<O> {
             waiting: None,
             never,
             lapsed,
+            stuck,
             bare,
             ended: ends.collect(),
             paused: paused.map(|task| task.id.clone()).collect(),
@@ -706,9 +781,9 @@ impl<O: Offering> Duty for Resolved<O> {
 struct Seen {
     /// Each open task's plan file, and whether the owner paused the task.
     plans: BTreeMap<String, (Option<FileStamp>, bool)>,
-    /// How many pull requests the tasks link, how many of these are settled, how many merged, and how many
-    /// releases are out.
-    outside: [usize; 4],
+    /// How many pull requests the tasks link, how many of these are settled, how many merged, how many
+    /// releases are out, and how many runs are over.
+    outside: [usize; 5],
     /// The owner's hold.
     hold: Option<Hold>,
 }
@@ -722,7 +797,7 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, a question ended, the owner's hold began or ended, or an
+/// request linked, settled or opened again, a release published, a run over, a question ended, the owner's hold began or ended, or an
 /// ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
@@ -751,8 +826,9 @@ impl PlanNews {
                 settled.count(),
                 merged.count(),
                 tasks.iter().map(|task| task.published.len()).sum(),
+                tasks.iter().map(|task| task.runs_over.len()).sum(),
             ],
-            hold: Roster::of(&*self.store).ok().and_then(|roster| roster.hold),
+            hold: self.store.roster().ok().and_then(|roster| roster.hold.clone()),
         })
     }
 }

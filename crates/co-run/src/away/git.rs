@@ -1,0 +1,344 @@
+//! What a clone's git holds, read as the commits have it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::path::Path;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use co_core::{At, Command, CommandRunner, Done, Env, IfThere as _, OthersClone, Sha, pattern};
+use jiff::Timestamp;
+use regex::Regex;
+
+use super::Stays;
+
+/// How long git has for each step.
+const DEADLINE: Duration = Duration::from_secs(120);
+
+/// A line of `HEAD`'s log on which the clone left a branch.
+static LEFT: LazyLock<Regex> = pattern!(r"^HEAD@\{(\d+)\} checkout: moving from (\S+) to .*$");
+/// A line of `FETCH_HEAD`: a commit, and the branch it came from.
+static CAME: LazyLock<Regex> = pattern!(r"^(\w+)\t.*branch '([^']+)' of ");
+
+/// The git of a clone. It reads a commit's own files, where a replacement of the clone's could stand for them, and without
+/// the colours that its settings may ask for.
+pub(crate) struct Git<'a> {
+    pub(crate) clone: &'a Path,
+    pub(crate) runner: &'a dyn CommandRunner,
+}
+
+/// A file that differs between two trees, as the second one has it.
+pub(crate) struct Change {
+    pub(crate) mode: String,
+    pub(crate) blob: String,
+    pub(crate) path: String,
+}
+
+impl Git<'_> {
+    /// Runs git with `more` in its environment.
+    fn run(&self, words: &[&str], input: &str, more: Option<(&str, &OsStr)>) -> Result<Done, Stays> {
+        let mut env = Env::current().real().for_repo();
+        env.0.extend(more.map(|(name, value)| (name.into(), value.into())));
+        let settings = [
+            "--no-replace-objects",
+            "-c",
+            "color.ui=false",
+            "-c",
+            "core.quotePath=false",
+        ];
+        let command = Command::git(settings.iter().chain(words), DEADLINE);
+        let done = self.runner.run(&command.cwd(self.clone).env(env).input(input));
+        done.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
+    }
+
+    fn text(done: Done) -> Result<String, Stays> {
+        let done = done.checked();
+        let done = done.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    /// What it says to `words`.
+    pub(crate) fn read(&self, words: &[&str]) -> Result<String, Stays> {
+        self.told(words, "")
+    }
+
+    /// What it says to `words` with `input` on its standard input.
+    fn told(&self, words: &[&str], input: &str) -> Result<String, Stays> {
+        Git::text(self.run(words, input, None)?)
+    }
+
+    /// What it says to `words`; nothing where it ends with 1, by which it says that there is nothing.
+    pub(crate) fn or_none(&self, words: &[&str]) -> Result<String, Stays> {
+        let done = self.run(words, "", None)?;
+        match done.code {
+            Some(1) => Ok(String::new()),
+            _ => Git::text(done),
+        }
+    }
+
+    /// The paths it prints to `words`, each ended by a zero byte.
+    pub(crate) fn names(&self, words: &[&str]) -> Result<BTreeSet<String>, Stays> {
+        Ok(self.read(words)?.split_terminator('\0').map(str::to_owned).collect())
+    }
+
+    fn id(text: &str) -> Result<Sha, Stays> {
+        let id = text.trim().parse();
+        id.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
+    }
+
+    /// The id that `name` stands for.
+    pub(crate) fn sha(&self, name: &str) -> Result<Sha, Stays> {
+        Git::id(&self.read(&["rev-parse", "--verify", name])?)
+    }
+
+    /// Runs git with `words` where no program that the clone names starts for it.
+    fn apart(&self, words: &[&str]) -> Result<Done, Stays> {
+        let words = [&["--no-replace-objects"], words].concat();
+        let done = OthersClone::at(self.clone, self.runner, DEADLINE).git(&words);
+        done.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
+    }
+
+    /// What it writes to `words` for another machine.
+    fn written(&self, words: &[&str]) -> Result<Vec<u8>, Stays> {
+        let done = self.apart(words)?.checked();
+        let done = done.map_err(|error| Stays::Here(format!("git does not write the commit: {error}")))?;
+        Ok(done.stdout)
+    }
+
+    /// The files of `commit` as a tar.
+    pub(crate) fn archive(&self, commit: &Sha) -> Result<Vec<u8>, Stays> {
+        self.written(&["archive", "--format=tar", commit.as_str()])
+    }
+
+    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it.
+    pub(crate) fn difference(&self, base: &Sha, commit: &Sha) -> Result<Vec<u8>, Stays> {
+        self.written(&[
+            "diff",
+            "--binary",
+            "--full-index",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            base.as_str(),
+            commit.as_str(),
+        ])
+    }
+
+    /// The tree of `commit`.
+    pub(crate) fn tree_of(&self, commit: &Sha) -> Result<Sha, Stays> {
+        self.sha(&format!("{commit}^{{tree}}"))
+    }
+
+    /// Whether the clone holds `commit`.
+    pub(crate) fn holds(&self, commit: &Sha) -> Result<bool, Stays> {
+        let name = format!("{commit}^{{commit}}");
+        Ok(!self.or_none(&["rev-parse", "--quiet", "--verify", &name])?.is_empty())
+    }
+
+    /// Whether `commit` is `head` or one before it.
+    fn before(&self, commit: &Sha, head: &Sha) -> Result<bool, Stays> {
+        let asked = ["merge-base", "--is-ancestor", commit.as_str(), head.as_str()];
+        Ok(self.apart(&asked)?.succeeded())
+    }
+
+    /// Whether `commit` goes as its difference from `base`: a difference starts from an earlier commit of the same line,
+    /// its own or that of the shown `main`, and is not empty.
+    pub(crate) fn compares(&self, base: &Sha, commit: &Sha, main: &Sha) -> Result<bool, Stays> {
+        Ok(self.holds(base)?
+            && self.tree_of(base)? != self.tree_of(commit)?
+            && (self.before(base, commit)? || self.before(base, main)?))
+    }
+
+    /// `commit` and those before it that none of `heads` holds. A head that the clone lacks is left out: what it alone
+    /// holds counts as held by none.
+    pub(crate) fn beyond(&self, commit: &Sha, heads: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>, Stays> {
+        let asked = self.but_for(commit.as_str(), heads)?;
+        let held = self.told(&["rev-list", "--stdin"], &asked)?;
+        held.lines().map(Git::id).collect()
+    }
+
+    /// What asks `rev-list` for `name` without what those of `heads` hold that the clone has. A clone that fetches on
+    /// demand would fetch each other one by itself.
+    fn but_for(&self, name: &str, heads: &BTreeSet<Sha>) -> Result<String, Stays> {
+        let asked: String = heads.iter().map(|head| format!("{head}\n")).collect();
+        let here = Some(("GIT_NO_LAZY_FETCH", OsStr::new("1")));
+        let told = Git::text(self.run(&["cat-file", "--batch-check=%(objectname)"], &asked, here)?)?;
+        // Of one that it lacks it says `<id> missing`.
+        let held = told.lines().filter(|line| !line.contains(' '));
+        let held: String = held.map(|head| format!("^{head}\n")).collect();
+        Ok(format!("{name}\n{held}"))
+    }
+
+    /// The commits right below all of `own`.
+    pub(crate) fn below(&self, own: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>, Stays> {
+        let asked: String = own.iter().map(|one| format!("{one}\n")).collect();
+        let lines = self.told(&["rev-list", "--no-walk", "--parents", "--stdin"], &asked)?;
+        let parents = lines.lines().flat_map(|line| line.split(' ').skip(1));
+        let mut below = parents.map(Git::id).collect::<Result<BTreeSet<Sha>, Stays>>()?;
+        below.retain(|parent| !own.contains(parent));
+        Ok(below)
+    }
+
+    /// A file that `git archive` puts through a filter of the clone's.
+    pub(crate) fn filtered(&self, commit: &Sha) -> Result<Option<String>, Stays> {
+        let files = self.read(&["ls-tree", "-r", "-z", "--name-only", commit.as_str()])?;
+        let source = format!("--source={commit}");
+        let told = self.told(&["check-attr", &source, "-z", "--stdin", "filter"], &files)?;
+        let told: Vec<&str> = told.split_terminator('\0').collect();
+        // Each file is three words: its path, the attribute and its value.
+        let filtered = told
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .find(|[_, _, value]| !["unspecified", "unset"].contains(value));
+        Ok(filtered.map(|[path, ..]| (*path).to_owned()))
+    }
+
+    /// The branches that the clone stands on, whose rebase goes on in it, that it left since `since`, and from which a
+    /// commit of `own` was fetched.
+    pub(crate) fn stood(&self, since: At, own: &BTreeSet<Sha>) -> Result<Vec<String>, Stays> {
+        let mut stood = vec![
+            self.or_none(&["symbolic-ref", "--quiet", "--short", "HEAD"])?
+                .trim()
+                .to_owned(),
+        ];
+        for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
+            stood.extend(self.kept(rebase)?.map(|name| name.trim().to_owned()));
+        }
+        let log = self.read(&["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"])?;
+        for left in log.lines().filter_map(|line| LEFT.captures(line)) {
+            // A time that does not read counts as a late one.
+            if left[1]
+                .parse()
+                .map_or(true, |at: i64| at >= Timestamp::from(since).as_second())
+            {
+                stood.push(left[2].to_owned());
+            }
+        }
+        let fetched = self.kept("FETCH_HEAD")?.unwrap_or_default();
+        for came in fetched.lines().filter_map(|line| CAME.captures(line)) {
+            if own.iter().any(|own| own.as_str() == &came[1]) {
+                stood.push(came[2].to_owned());
+            }
+        }
+        Ok(stood)
+    }
+
+    /// The text of a file of git's own; none where there is none.
+    fn kept(&self, name: &str) -> Result<Option<String>, Stays> {
+        // Relative to the clone, or whole in a linked work tree.
+        let path = self.clone.join(self.read(&["rev-parse", "--git-path", name])?.trim());
+        let text = fs::read(&path).if_there();
+        let text = text.map_err(|error| Stays::Here(format!("{} does not read: {error}", path.display())))?;
+        Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))
+    }
+
+    /// The ids of the commits, folders and files of `branches` that none of `heads` holds.
+    pub(crate) fn objects(&self, branches: &[&str], heads: &BTreeSet<Sha>) -> Result<BTreeSet<String>, Stays> {
+        let asked = self.but_for(&branches.join("\n"), heads)?;
+        let held = self.told(&["rev-list", "--objects", "--stdin"], &asked)?;
+        let ids = held.lines().filter_map(|line| line.split(' ').next());
+        Ok(ids.map(str::to_owned).collect())
+    }
+
+    /// The files of `tree`, or of a commit's, by their paths, each with its id.
+    pub(crate) fn files(&self, tree: &Sha) -> Result<BTreeMap<String, String>, Stays> {
+        let entries = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?;
+        // Each is its mode, its kind and its id, then a tab and its path.
+        let files = entries.split_terminator('\0').filter_map(|entry| {
+            let (meta, path) = entry.split_once('\t')?;
+            Some((path.to_owned(), meta.split(' ').nth(2)?.to_owned()))
+        });
+        Ok(files.collect())
+    }
+
+    /// The files that differ from `base` in `tree`.
+    pub(crate) fn changed(&self, base: &Sha, tree: &Sha) -> Result<Vec<Change>, Stays> {
+        let told = self.read(&[
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--raw",
+            "-z",
+            base.as_str(),
+            tree.as_str(),
+        ])?;
+        let told: Vec<&str> = told.split_terminator('\0').collect();
+        let changes = told.as_chunks::<2>().0.iter().map(|[meta, path]| {
+            // The modes before and now, the ids before and now, and the kind of the change.
+            let words: Vec<&str> = meta.split(' ').collect();
+            let [_, mode, _, blob, _] = words[..] else {
+                return Err(Stays::Here(format!("git does not read the commit: {meta:?}")));
+            };
+            Ok(Change {
+                mode: mode.to_owned(),
+                blob: blob.to_owned(),
+                path: (*path).to_owned(),
+            })
+        });
+        changes.collect()
+    }
+
+    /// What each of these files holds, in their order, read by one git for all.
+    pub(crate) fn held<'i>(&self, ids: impl IntoIterator<Item = &'i str>) -> Result<Vec<Vec<u8>>, Stays> {
+        let asked: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
+        let done = self.run(&["cat-file", "--batch"], &asked, None)?.checked();
+        let told = done.map_err(|error| Stays::Here(format!("git does not read the files: {error}")))?;
+        let mut rest = told.stdout.as_slice();
+        let mut held = Vec::new();
+        for id in asked.lines() {
+            let (text, below) =
+                Git::one(rest).ok_or_else(|| Stays::Here(format!("git does not read the file {id}")))?;
+            held.push(text.to_vec());
+            rest = below;
+        }
+        Ok(held)
+    }
+
+    /// The first file of what `cat-file` says, and what stands below it: a line with its id, its kind and its length, the
+    /// file, and the end of a line.
+    fn one(told: &[u8]) -> Option<(&[u8], &[u8])> {
+        let end = told.iter().position(|byte| *byte == b'\n')?;
+        let length: usize = std::str::from_utf8(&told[..end])
+            .ok()?
+            .split(' ')
+            .nth(2)?
+            .parse()
+            .ok()?;
+        let (text, below) = told[end + 1..].split_at_checked(length)?;
+        Some((text, below.strip_prefix(b"\n")?))
+    }
+
+    /// `tree` without the files `left`.
+    pub(crate) fn without(&self, tree: &Sha, left: &[String]) -> Result<Sha, Stays> {
+        if left.is_empty() {
+            return Ok(tree.clone());
+        }
+        let folder = tempfile::tempdir().map_err(|error| Stays::Here(format!("no index for the files: {error}")))?;
+        let index = folder.path().join("index");
+        let index = Some(("GIT_INDEX_FILE", index.as_os_str()));
+        let paths: String = left.iter().map(|path| format!("{path}\0")).collect();
+        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index)?);
+        on(&["read-tree", tree.as_str()], "")?;
+        on(&["update-index", "--force-remove", "-z", "--stdin"], &paths)?;
+        Git::id(&on(&["write-tree"], "")?)
+    }
+
+    /// A commit of `tree` on `base` that no branch holds.
+    pub(crate) fn commit(&self, base: &Sha, tree: &Sha) -> Result<Sha, Stays> {
+        let words = [
+            "commit-tree",
+            "--no-gpg-sign",
+            "-p",
+            base.as_str(),
+            "-m",
+            "Changes",
+            tree.as_str(),
+        ];
+        Git::id(&self.read(&words)?)
+    }
+}

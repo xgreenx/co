@@ -33,7 +33,7 @@ fn verdict(line: &str) -> Verdict {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 55);
+    assert_eq!(lines.len(), 58);
     for line in lines {
         let event = Event::from_json(line).expect("reads").expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
@@ -155,18 +155,20 @@ fn a_verdict_with_fields_nothing_reads_reads_without_them() {
     );
 }
 
-/// `Verdict.covers`: the one decision an approve names; none for two, and none on a changes verdict.
+/// Break: take the first of two decisions, or a text that is no id.
 #[test]
-fn an_approve_names_the_decision_that_covers_it() {
-    let mut v = verdict(json_lines(include_str!("../fixtures/event/unread-fields.jsonl"))[0]);
-    v.checks = vec!["build".into(), "covers:P-0002".into(), "covers:P-0002".into()];
-    assert_eq!(v.covers(), "P-0002".parse().ok());
-    v.checks.push("covers:P-0003".into());
-    assert_eq!(v.covers(), None);
-    assert!(v.claims_cover());
-    v.checks.pop();
-    v.decision = Decision::Changes;
-    assert_eq!(v.covers(), None);
+fn checks_name_the_one_decision_that_covers_a_change() {
+    let covers = |checks: &[&str]| {
+        let checks: Vec<String> = checks.iter().map(|check| (*check).to_owned()).collect();
+        Verdict::covers(&checks)
+    };
+    assert_eq!(
+        covers(&["build", "covers:P-0002", "covers:P-0002"]),
+        "P-0002".parse().ok()
+    );
+    assert_eq!(covers(&["covers:P-0002", "covers:P-0003"]), None);
+    assert_eq!(covers(&["covers:the drop"]), None);
+    assert_eq!(covers(&["build"]), None);
 }
 
 /// A `covers:` check names one decision id in the form the ledger writes it; a check of another kind is not read.
@@ -186,13 +188,13 @@ fn a_covers_check_names_one_decision_id() {
         "covers:P-0002,P-0003",
         "covers:P-0002\n",
     ];
-    let checks: Vec<String> = ["build", "P-42", "cover:P-1"]
-        .into_iter()
-        .chain(named)
-        .chain(misnamed)
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(Verdict::misnamed_covers(&checks), misnamed);
+    let covers = |check: &str| Verdict::covers(&["build".to_owned(), check.to_owned()]).map(|id| id.to_string());
+    for check in named {
+        assert_eq!(covers(check).as_deref(), check.strip_prefix(Verdict::COVERS), "{check}");
+    }
+    for check in misnamed.into_iter().chain(["P-0002", "cover:P-0001"]) {
+        assert_eq!(covers(check), None, "{check:?}");
+    }
 }
 
 /// `fixtures/event/typed.jsonl`: two verdicts as the live logs hold them, a typed review of the whole change and a

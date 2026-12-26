@@ -1,7 +1,17 @@
+# The triage questions, which reviews a change needs, in `next_piece` which members hear of their next piece of work as
+# a turn ends, and in `news` which hear, as a turn ends, what the tasks they run did that the owner has not been told.
+# `asks_steps` refuses a new row of a plan without the steps in which it is built, and offers one without them to
+# nobody.
+# From the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role.
+# For a pull request linked from the moment in `reviewers_called` on, `co` calls each reviewer it needs once it is no
+# draft.
+
 # The sample company's routing: the triage questions, the reviews by path and importance, and who is asked next.
 
 # Whether a write that opens rows of a plan, or splits them anew, needs the answer why no split is faster.
 asks_split = false
+# Whether a new row of a plan comes with the steps in which it is built; one without them is then offered to nobody.
+asks_steps = false
 # The members that hear of their next piece of work as a turn ends: a list of names, or "all".
 next_piece = []
 # The members that begin an empty conversation once a row of their own has ended: a list of names, or "all".

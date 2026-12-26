@@ -3,19 +3,24 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use co_core::{Build, ConfigError, Refusal, Repo};
 use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
+use crate::away::Leaves;
+use crate::copies::{Building, Copies};
 use crate::entry::What;
+use crate::quiet::{Quiet, Quietly};
+use crate::runs::Runs;
+use crate::silent::Silent;
 
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
 
 /// What the queue may start, which reasons go ahead of the others, and how each repository's runs start.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lanes {
     programs: Vec<Program>,
@@ -28,6 +33,8 @@ pub struct Lanes {
     /// How many runs another machine takes at once.
     #[serde(default = "Lanes::one")]
     away: NonZeroUsize,
+    /// What another machine may run; without it the script of each repository alone says no.
+    leaves: Option<Leaves>,
     /// With fewer GB free on the disk, a run here first removes the programs that ended runs built; never without it.
     programs_need_gb: Option<u64>,
     #[serde(default)]
@@ -35,6 +42,14 @@ pub struct Lanes {
     /// What makes only this machine answer a run.
     #[serde(default)]
     mac: Mac,
+    /// How the runs over a copy build.
+    #[serde(default)]
+    copies: Building,
+    /// How a run goes while the machine is kept quiet.
+    #[serde(default)]
+    quiet: Quietly,
+    /// When a run without output is ended; never without it.
+    silent: Option<Silent>,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
 }
@@ -90,7 +105,7 @@ impl Places {
 /// A program the queue may start, with the first word after it where it needs one: `cargo test`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "String")]
-struct Program(Vec<String>);
+pub(crate) struct Program(Vec<String>);
 
 impl From<String> for Program {
     fn from(listed: String) -> Program {
@@ -121,6 +136,9 @@ pub struct Front {
 struct RepoRun {
     /// The script that lays out the tree and runs the command, in the company's checkout.
     run: Option<PathBuf>,
+    /// Whether its runs here go over a copy of the files that `co` keeps, and `run` is not asked.
+    #[serde(default)]
+    copy: bool,
     /// The script that has another machine run the command, in the company's checkout.
     away: Option<PathBuf>,
     /// The check on GitHub that answers some of its runs.
@@ -140,7 +158,7 @@ pub struct Ci {
 }
 
 impl Program {
-    fn starts(&self, command: &[String]) -> bool {
+    pub(crate) fn starts(&self, command: &[String]) -> bool {
         !self.0.is_empty() && command.starts_with(&self.0)
     }
 }
@@ -187,6 +205,7 @@ const VALUED: &[&str] = &[
     "--logfile",
     "--config",
     "-Z",
+    "-C",
     "-D",
 ];
 
@@ -240,14 +259,38 @@ struct Cargo<'c> {
     options: Vec<(&'c str, Option<&'c str>)>,
 }
 
+/// A program's command line, read as cargo or forge reads it.
+pub trait CommandLine {
+    /// Where the program's own command stands: the first word after its name that is neither an option nor the value of
+    /// one of cargo's options or of `valued`.
+    fn verb_at(&self, valued: &[&str]) -> Option<usize>;
+}
+
+impl CommandLine for [String] {
+    fn verb_at(&self, valued: &[&str]) -> Option<usize> {
+        let mut at = 1;
+        while let Some(word) = self.get(at) {
+            if !word.starts_with('-') {
+                return Some(at);
+            }
+            let takes = VALUED.contains(&word.as_str()) || valued.contains(&word.as_str());
+            at += if takes { 2 } else { 1 };
+        }
+        None
+    }
+}
+
 impl<'c> Cargo<'c> {
     fn of(command: &'c [String]) -> Option<Cargo<'c>> {
-        let mut words = command.iter().map(String::as_str);
-        if words.next() != Some("cargo") {
+        if command.first().map(String::as_str) != Some("cargo") {
             return None;
         }
+        let at = command.verb_at(&[])?;
+        let (before, after) = command.split_at(at);
+        let (verb, after) = after.split_first()?;
+        let mut words = before[1..].iter().chain(after).map(String::as_str);
         let mut cargo = Cargo {
-            verb: words.next()?,
+            verb,
             whole: false,
             crates: Vec::new(),
             names: Vec::new(),
@@ -390,17 +433,45 @@ impl Lanes {
         }
     }
 
+    /// How long a run of `command` may say nothing before it is ended; none for as long as it needs.
+    pub fn silence(&self, command: &[String]) -> Option<SignedDuration> {
+        self.silent.as_ref()?.of(command)
+    }
+
     /// The GB that stay free on the disk before any program that a run built.
     pub fn programs_need_gb(&self) -> Option<u64> {
         self.programs_need_gb
     }
 
-    /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
-    /// machine. A program is built where it is started: on this one, unless the code may run on another alone. The script
-    /// says no for files that may not go there.
+    /// What another machine may run; none where the settings don't say it.
+    pub fn leaving(&self) -> Option<&Leaves> {
+        self.leaves.as_ref()
+    }
+
+    /// The folder of the other machine, below the home folder.
+    pub fn machine(&self) -> Option<&Path> {
+        self.leaves.as_ref()?.machine.as_deref()
+    }
+
+    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
+    /// script sends them, or nothing does.
+    pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
+        let leaves = self
+            .leaves
+            .as_ref()
+            .filter(|leaves| leaves.repositories.contains(repo))?;
+        Some((leaves, leaves.machine.as_deref()))
+    }
+
+    /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A
+    /// program is built where it is started: on this one, unless the code may run on another alone. Files that may not go
+    /// there are found at the turn.
     pub fn leaves(&self, what: &What) -> bool {
-        let script = what.repo.as_ref().and_then(|repo| self.script(repo, Lane::Away));
-        script.is_some() && !what.alone && what.mac.is_none() && (what.server.is_some() || !what.builds())
+        let goes = |repo| self.sends(repo).is_some() || self.script(repo, Lane::Away).is_some();
+        what.repo.as_ref().is_some_and(goes)
+            && !what.alone
+            && what.mac.is_none()
+            && (what.server.is_some() || !what.builds())
     }
 
     /// Refuses a command the settings do not list, by its program and first word.
@@ -428,13 +499,19 @@ impl Lanes {
         self.programs.iter().any(|program| program.starts(command))
     }
 
-    /// Whether a member starts `command` through the queue alone: the queue starts it, or the build in it, and the
-    /// settings don't leave it to be started by hand. One that asks for its help, its version or a list of its tests is free.
+    /// Whether a member starts `command` through the queue alone, where the settings name what is started by hand: as
+    /// [`Lanes::queues`] says.
     pub fn queued_only(&self, command: &[String]) -> bool {
+        self.by_hand.is_some() && self.queues(command)
+    }
+
+    /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
+    /// be started by hand. One that asks for its help, its version or a list of its tests is free.
+    pub fn queues(&self, command: &[String]) -> bool {
         let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
         let own = command.iter().take_while(|word| *word != "--");
         let builds = |run: ProgramRun| self.starts(&run.build);
-        let queued = self.by_hand.is_some() && (self.starts(command) || ProgramRun::of(command).is_some_and(builds));
+        let queued = self.starts(command) || ProgramRun::of(command).is_some_and(builds);
         queued && !self.free(command) && !own.into_iter().any(asks)
     }
 
@@ -487,9 +564,20 @@ impl Lanes {
     pub fn script(&self, repo: &Repo, lane: Lane) -> Option<&PathBuf> {
         let scripts = self.repo.get(repo)?;
         match lane {
-            Lane::Short | Lane::Main => scripts.run.as_ref(),
+            Lane::Short | Lane::Main => scripts.run.as_ref().filter(|_| !scripts.copy),
             Lane::Away => scripts.away.as_ref(),
         }
+    }
+
+    /// The copies that the runs of `repo` go over in `lane`, beside the queue `runs`; none where they go elsewhere.
+    pub fn copies(&self, repo: &Repo, lane: Lane, runs: &Runs) -> Option<Copies> {
+        let copied = lane != Lane::Away && self.repo.get(repo)?.copy;
+        copied.then(|| Copies::of(runs, repo, self.copies.clone()))
+    }
+
+    /// How runs go quietly while `file` stands.
+    pub fn quiet(&self, file: Option<PathBuf>) -> Quiet {
+        Quiet::new(file, self.quiet.clone())
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

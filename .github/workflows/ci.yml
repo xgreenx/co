@@ -2,7 +2,9 @@ name: CI
 
 on:
   # `macos.yml` tests main on macOS.
+  # A draft is not tested; it is once it is made ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # `release.yml` builds nothing before this passed.
@@ -17,8 +19,10 @@ on:
 concurrency:
   # A newer push of a pull request stops the run before it. On main one run goes on and the newest push waits; GitHub
   # drops the runs between them. A run started by hand stands alone, and so does one that another workflow calls, whose name
-  # `github.workflow` is then.
-  group: ci-${{ (github.event.pull_request.number && format('{0}-{1}', github.workflow, github.event.pull_request.number)) || (github.event_name == 'push' && github.workflow == 'CI' && github.ref) || github.run_id }}
+  # `github.workflow` is then. A version stands alone too, by the title of its commit: `co` takes none whose run on main was
+  # dropped.
+  group: >-
+    ci-${{ (github.event.pull_request.number && format('{0}-{1}', github.workflow, github.event.pull_request.number)) || (github.event_name == 'push' && github.workflow == 'CI' && !startsWith(github.event.head_commit.message, 'chore: version ') && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -38,6 +42,7 @@ env:
 jobs:
   check:
     name: ${{ matrix.name }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
@@ -67,6 +72,8 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
+              # What a job of the build server makes of its own end, with a stand-in for qemu.
+              python3 -I server/end_test.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,16 +192,17 @@ jobs:
           JOB: ${{ matrix.id }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
-  # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed.
+  # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed. So
+  # on a draft it runs too, under another name, and `ci` is missing there until the draft is ready and tested.
   ci:
-    name: ci
+    name: ${{ github.event.pull_request.draft && 'a draft is not tested' || 'ci' }}
     if: always()
     needs: check
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Lints and tests passed every step
-        if: always()
+        if: ${{ always() && !github.event.pull_request.draft }}
         env:
           LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
         run: |

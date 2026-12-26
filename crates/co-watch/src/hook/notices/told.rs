@@ -2,7 +2,7 @@
 
 use crate::hook::linked::{Linked, since};
 use co_core::{At, Sha, ShortSha as _};
-use co_github::{Login, Outcome, ReviewState};
+use co_github::{Login, ReviewState};
 use co_messages::messages::record::Wake;
 use std::fmt;
 
@@ -47,7 +47,7 @@ pub(crate) enum Topic {
     Comment(String),
     /// A person's commit, by its link.
     Commit(String),
-    /// Passed CI at a head.
+    /// Passed CI at a draft's head.
     Passed(Sha),
     /// Every review in at a head.
     Complete(Sha),
@@ -76,35 +76,25 @@ pub(crate) enum Told {
     Outside { link: String },
     /// A person's commit on the company's PR: its author and its link.
     Committed { author: Login, link: String },
-    /// How CI ended on `head`, each check that failed, and when the first of them did.
-    Ci {
+    /// CI failed on `head`: each check that failed, and when the first of them did.
+    Red {
         head: Sha,
-        outcome: Outcome,
         failing: Vec<String>,
         failed: Option<At>,
-        /// Whether the PR is a draft.
-        draft: bool,
-        /// What is left to do once it passed, in words; none where that was not read, or a merge line was sent.
-        left: Option<String>,
-        /// Whether that is its merge line alone.
-        complete: bool,
     },
-    /// The last review came in at `head`, whose CI ended before; and what is left to do, in words.
+    /// CI passed on `head` of a draft.
+    Draft { head: Sha },
+    /// Every review is in at `head`, whose CI passed or which runs none; and what is left to do, in words.
     Complete { head: Sha, left: String },
 }
 
 impl Told {
-    /// When it reaches the member: passed CI that leaves no merge line to send, a merge none of its own PRs waited on, and
-    /// what comes from outside the repository, ask nothing of it at once.
+    /// When it reaches the member: a draft's passed CI, a merge none of its own PRs waited on, and what comes from outside
+    /// the repository, ask nothing of it at once.
     pub(crate) fn wake(&self) -> Wake {
         match self {
             Told::Merged { freed, .. } if freed.is_empty() => Wake::Ride,
-            Told::Ci {
-                outcome: Outcome::Passed,
-                complete: false,
-                ..
-            }
-            | Told::Outside { .. } => Wake::Ride,
+            Told::Draft { .. } | Told::Outside { .. } => Wake::Ride,
             Told::Merged { .. }
             | Told::OwnerMerged { .. }
             | Told::Closed { .. }
@@ -112,7 +102,7 @@ impl Told {
             | Told::Commented { .. }
             | Told::Committed { .. }
             | Told::Complete { .. }
-            | Told::Ci { .. } => Wake::Now,
+            | Told::Red { .. } => Wake::Now,
         }
     }
 
@@ -126,17 +116,8 @@ impl Told {
             Told::Commented { link, .. } | Told::Outside { link } => Topic::Comment(link.clone()),
             Told::Committed { link, .. } => Topic::Commit(link.clone()),
             Told::Complete { head, .. } => Topic::Complete(head.clone()),
-            Told::Ci {
-                head,
-                outcome: Outcome::Passed,
-                ..
-            } => Topic::Passed(head.clone()),
-            Told::Ci {
-                head,
-                outcome: Outcome::Failed,
-                failed,
-                ..
-            } => Topic::Red {
+            Told::Draft { head } => Topic::Passed(head.clone()),
+            Told::Red { head, failed, .. } => Topic::Red {
                 head: head.clone(),
                 failed: *failed,
             },
@@ -194,13 +175,7 @@ impl Told {
             Told::Committed { author, link } => {
                 format!("{task}: {author} committed to {url}: {link}. Build on it, never overwrite it.")
             }
-            Told::Ci {
-                head,
-                outcome: Outcome::Failed,
-                failing,
-                failed,
-                ..
-            } => {
+            Told::Red { head, failing, failed } => {
                 let failing = if failing.is_empty() {
                     "no check named".to_owned()
                 } else {
@@ -212,15 +187,10 @@ impl Told {
                     since(*failed)
                 )
             }
-            Told::Ci {
-                head,
-                outcome: Outcome::Passed,
-                left,
-                ..
-            } => {
-                let left = left.as_ref().map(|left| format!(". {left}")).unwrap_or_default();
-                format!("{task}: {url}: CI passed at {}{left}", head.short_sha())
-            }
+            Told::Draft { head } => format!(
+                "{task}: {url}: CI passed at {}. It is a draft: `gh pr ready {url}` when it is done.",
+                head.short_sha()
+            ),
             Told::Complete { head, left } => format!("{task}: {url} at {}: {left}", head.short_sha()),
         }
     }

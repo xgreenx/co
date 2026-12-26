@@ -7,15 +7,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
-use co_store::order::{Orders, Places};
+use co_ledger::stages::{Stages, Standing};
+use co_store::order::{Orders, Places, Subtask};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Hold, Member, Roster};
-use co_store::store::{ReadStore, StoreError};
+use co_store::steps::Listed;
+use co_store::store::{ReadStore, StoreError, Write};
 use co_store::task::{Listing, Take, Task, TaskFile, Tasks};
-use co_store::{Row, RowState, Wait, Waits};
+use co_store::{Row, RowState, Stage, Wait, Waits};
 use jiff::Timestamp;
 
 use crate::allowance::InWork;
+use crate::at_work::{AtRest, Known};
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 
@@ -89,6 +92,16 @@ impl fmt::Display for LastRow {
     }
 }
 
+/// Where a member stands among those who can take a free row: fewer open points first, then whoever heard of a piece the
+/// longest ago.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Turn {
+    /// The points of its unfinished rows.
+    points: u32,
+    /// When it last heard of a piece.
+    heard: Option<Timestamp>,
+}
+
 /// An open task with its plan's unfinished rows.
 struct OpenTask<'r> {
     task: Arc<Task>,
@@ -111,14 +124,18 @@ impl OpenTask<'_> {
             .zip(&states)
             .filter_map(|(row, state)| Some((row.id().to_owned(), state.wait()?)))
             .collect();
-        let ready = rows.iter().zip(&states);
-        let ready = ready.filter(|(_, state)| matches!(state, RowState::Taken(_) | RowState::Ready(_)));
         // One whose requests are all merged waits until its change is live: nothing is left to do on it before.
         let merged = self.task.merged_rows(None);
         let in_main = |row: &Row| self.task.take_of(row).is_some() && merged.contains_key(row.id());
-        let ready = ready.filter(|(row, _)| !in_main(row));
         // A row the plan gives it and nobody took reads ready beside its own request.
-        let ready = ready.filter(|(row, _)| !linked.iter().copied().flatten().any(|named| named == row.id()));
+        let asked = |row: &Row| linked.iter().copied().flatten().any(|named| named == row.id());
+        let by_log = |row: &Row, state: &RowState<'_>| {
+            matches!(state, RowState::Taken(_) | RowState::Ready(_)) && !in_main(row) && !asked(row)
+        };
+        let ready = rows.iter().zip(&states).filter(|(row, state)| {
+            let told = board.writes(&self.task, row);
+            told.unwrap_or_else(|| by_log(row, state))
+        });
         Share {
             ready: ready.map(|(row, _)| *row).collect(),
             rows,
@@ -135,7 +152,7 @@ struct Share<'p> {
     rows: Vec<&'p Row>,
     /// Those that wait, each with why.
     waiting: Vec<(String, Wait)>,
-    /// Its rows that wait for nothing and have no pull request that names them, open or merged since their take.
+    /// Its rows that leave it something to write.
     ready: Vec<&'p Row>,
     /// How many of its pull requests are open.
     prs: usize,
@@ -206,16 +223,19 @@ pub(crate) struct Board<'r> {
     /// The points that a member may hold.
     pub(crate) allowance: u8,
     hold: Option<&'r Hold>,
+    /// The rows with steps; none where a row is offered without them too.
+    listed: Option<Listed>,
+    /// How far the rows are, where somebody told it.
+    stages: Option<Stages>,
 }
 
 impl<'r> Board<'r> {
-    /// The open ones of `listing`, each with the plan that `text` reads for its id and its owners among `crew`, at `now`,
+    /// The open ones of `listing`, each with the plan that `text` reads for its id and its owners among `crew`,
     /// with the questions as `told` tells them.
     pub(crate) fn of(
         crew: Crew<'r>,
         Open { mut listing, orders }: Open,
         text: impl Fn(&str) -> Result<String, StoreError>,
-        now: Timestamp,
         told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
         let Crew {
@@ -224,7 +244,7 @@ impl<'r> Board<'r> {
             hold,
         } = crew;
         listing.tasks.sort_by(|one, other| orders.by_task(one, other));
-        let waits = Waits::of(&listing.tasks, text, now, told)?;
+        let waits = Waits::of(&listing.tasks, text, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
@@ -244,7 +264,69 @@ impl<'r> Board<'r> {
             places,
             allowance,
             hold,
+            listed: None,
+            stages: None,
         })
+    }
+
+    /// The same, where a row that is not among `listed` is offered to nobody.
+    pub(crate) fn offering(self, listed: Option<Listed>) -> Board<'r> {
+        Board { listed, ..self }
+    }
+
+    /// The same with how far its rows are.
+    pub(crate) fn told(self, stages: Option<Stages>) -> Board<'r> {
+        Board { stages, ..self }
+    }
+
+    /// How far `row` of `task` is; none where nobody told it.
+    fn standing(&self, task: &Task, row: &Row) -> Option<&Standing> {
+        let subtask = Subtask {
+            task: task.id.parse().ok()?,
+            row: row.id().to_owned(),
+        };
+        self.stages.as_ref()?.rows.get(&subtask)
+    }
+
+    /// Whether `row` of `task` leaves its member something to write now; none where nobody told it.
+    fn writes(&self, task: &Task, row: &Row) -> Option<bool> {
+        self.standing(task, row)?.writes
+    }
+
+    /// The open pieces of `member` that leave it nothing to write, each with what it waits for.
+    pub(crate) fn at_rest(&self, member: &Member) -> AtRest {
+        let of = |open: &OpenTask<'_>| {
+            let share = open.share(member, self);
+            let rests = share.rows.iter().filter(|row| !share.ready.contains(row));
+            let named = rests.map(|row| {
+                let stage = self.standing(&open.task, row).map(|standing| standing.stage);
+                let waits = match stage {
+                    Some(Stage::Stopped) => "the end of the stop",
+                    Some(Stage::Waiting | Stage::NotStarted) => "other work",
+                    Some(Stage::ReadyToMerge) => "its merge",
+                    Some(Stage::Unreleased) => "a version",
+                    Some(Stage::Merged | Stage::Live) => "its last look",
+                    Some(Stage::InReview) => "its review",
+                    Some(Stage::Working) => "you to mark it ready",
+                    None if share.waiting.iter().any(|(id, _)| id == row.id()) => "other work",
+                    None => "its review",
+                };
+                (row.id().to_owned(), waits)
+            });
+            named.collect::<Vec<_>>()
+        };
+        AtRest(self.tasks.iter().flat_map(of).collect())
+    }
+
+    /// Whether `row` of `task` has the steps that an offer needs.
+    pub(crate) fn listed(&self, task: &Task, row: &Row) -> bool {
+        self.listed.as_ref().is_none_or(|listed| listed.has(&task.id, row.id()))
+    }
+
+    /// Whether `row` of `task` may be offered at all: it has points, and steps where they are asked for, and the owner's
+    /// hold lets it go on.
+    fn offered(&self, task: &Task, row: &Row) -> bool {
+        row.points.is_some() && self.listed(task, row) && self.goes_on(task, row)
     }
 
     /// Whether the owner's hold lets `row` of `task` go on.
@@ -252,14 +334,14 @@ impl<'r> Board<'r> {
         self.hold.is_none_or(|hold| !hold.holds(&task.id, row.id()))
     }
 
-    /// The rows of [`FreeRow::among`] that wait for nothing, have points, fit what `member` has in work and are not under
-    /// the owner's hold, those of each task as [`Orders::by_row`] has them.
+    /// The rows of [`FreeRow::among`] that wait for nothing and may be [offered](Board::offered) to `member`, none while it
+    /// has something in work, those of each task as [`Orders::by_row`] has them.
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let in_work = self.in_work(member);
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
-                .filter(|row| row.points.is_some() && in_work.fits(row) && self.goes_on(&open.task, row))
+                .filter(|row| in_work.rows.is_empty() && self.offered(&open.task, row))
                 .filter(|row| self.waits.state(&open.task.id, row).ready())
                 .map(|row| FreeRow {
                     task: open.task.id.clone(),
@@ -328,14 +410,13 @@ impl<'r> Board<'r> {
         open.task.take_of(&one.row)
     }
 
-    /// The rows with points that are free for a role and wait for nothing, each with its task, but for those of a paused
-    /// task or under the owner's hold.
+    /// The rows that are free for a role, wait for nothing and may be [offered](Board::offered), each with its task, but
+    /// for those of a paused task.
     pub(crate) fn vacant(&self) -> impl Iterator<Item = (&Arc<Task>, &Row)> {
         let goes_on = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let rows = goes_on.flat_map(|open| open.rows.iter().map(|row| (&open.task, row)));
         rows.filter(|(task, row)| {
-            let offered = row.points.is_some() && self.goes_on(task, row);
-            offered && row.free_for().is_some() && self.waits.state(&task.id, row).ready()
+            self.offered(task, row) && row.free_for().is_some() && self.waits.state(&task.id, row).ready()
         })
     }
 
@@ -343,6 +424,12 @@ impl<'r> Board<'r> {
     pub(crate) fn events(&self) -> impl Iterator<Item = (&str, &Event)> {
         let tasks = self.tasks.iter().map(|open| &open.task);
         tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
+    }
+
+    /// The points of the unfinished rows that `member` alone owns, those that wait too.
+    fn points(&self, member: &Member) -> u32 {
+        let shares = self.tasks.iter().map(|open| open.share(member, self));
+        shares.flat_map(|share| share.rows).map(InWork::weight).sum()
     }
 
     /// Whether `member` has no row to work on now, of whatever task.
@@ -367,24 +454,85 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Crew::of(roster, self.config.routing.allowance)
     }
 
-    /// The open tasks as the store has them at `now`, with the owners of their rows among `roster`. A turn's end waits
+    /// The rows with steps that `store` holds, of those of `open`; none where a row is offered without them too.
+    pub(crate) fn listed(&self, store: &impl Tasks, open: &Open) -> Option<Listed> {
+        let tasks = open.tasks().iter().map(|task| &**task);
+        self.config.routing.asks_steps.then(|| Listed::of(store, tasks))
+    }
+
+    /// The open tasks as the store has them, with the owners of their rows among `roster`. A turn's end waits
     /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
-    pub(crate) fn board<'r>(&self, roster: &'r Roster, now: Timestamp) -> Result<Board<'r>, CompanyError> {
+    pub(crate) fn board<'r>(&self, roster: &'r Roster) -> Result<Board<'r>, CompanyError> {
         let store = self.store.as_ref();
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.text(id, TaskFile::Plan);
-        Ok(Board::of(self.crew(roster), open, plan, now, &told)?)
+        let listed = self.listed(store, &open);
+        let board = Board::of(self.crew(roster), open, plan, &told)?;
+        Ok(board.offering(listed).told(self.stages.stages()))
+    }
+
+    /// The open tasks as `write` holds them, with the owners of their rows among `roster` and the questions and the
+    /// stages as `known` tells them.
+    pub(crate) fn board_in<'r>(
+        &self,
+        write: &Write<'_>,
+        roster: &'r Roster,
+        known: Known,
+    ) -> Result<Board<'r>, CompanyError> {
+        let open = Open::of(write)?;
+        let listed = self.listed(write, &open);
+        let plan = |id: &str| write.text(id, TaskFile::Plan);
+        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
+        Ok(board.offering(listed).told(known.stages))
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
     /// [`Company::last_row`] counts them, and what it has in work.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeMap<String, InWork>, CompanyError> {
-        let board = self.board(roster, self.store.as_ref().now())?;
-        let busy = roster.members().iter().filter(|member| !board.rests(member));
-        Ok(busy
-            .map(|member| (member.session.clone(), board.in_work(member)))
-            .collect())
+        Ok(self.board(roster)?.busy(roster))
+    }
+
+    /// How each member of `roster` stands, all by one read of the plans.
+    pub fn members_now(&self, roster: &Roster) -> Result<MembersNow, CompanyError> {
+        let board = self.board(roster)?;
+        let members = roster.members().iter();
+        Ok(MembersNow {
+            busy: board.busy(roster),
+            turns: board.turns(roster),
+            rest: members.map(|one| (one.session.clone(), board.at_rest(one))).collect(),
+        })
+    }
+}
+
+/// How the members stand, each by its session.
+pub struct MembersNow {
+    /// What those have in work who have some.
+    pub busy: BTreeMap<String, InWork>,
+    /// Whose turn it is to hear of a free row first: the least of them.
+    pub turns: BTreeMap<String, Turn>,
+    /// Why each is free, as far as it is.
+    pub rest: BTreeMap<String, AtRest>,
+}
+
+impl Board<'_> {
+    /// Each of `roster` with a row to work on now, and what it has in work.
+    fn busy(&self, roster: &Roster) -> BTreeMap<String, InWork> {
+        let busy = roster.members().iter().filter(|member| !self.rests(member));
+        busy.map(|member| (member.session.clone(), self.in_work(member)))
+            .collect()
+    }
+
+    /// Whose turn it is to hear of a free row first.
+    fn turns(&self, roster: &Roster) -> BTreeMap<String, Turn> {
+        let named = self.named(Timestamp::MIN);
+        let heard: BTreeMap<&str, Timestamp> = named.iter().map(|one| (one.member, one.at)).collect();
+        let turn = |member: &Member| Turn {
+            points: self.points(member),
+            heard: heard.get(member.session.as_str()).copied(),
+        };
+        let members = roster.members().iter();
+        members.map(|member| (member.session.clone(), turn(member))).collect()
     }
 }
 
@@ -407,15 +555,9 @@ impl Company<'_> {
         };
         let limits = self.build.limits()?;
         let store = self.store;
-        let told = self.questions_of(&store.tasks()?.tasks)?;
+        let known = self.known_now()?;
         store.write(|write| {
-            let board = Board::of(
-                self.crew(&roster),
-                Open::of(write)?,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let board = self.board_in(write, &roster, known)?;
             let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
             let owns_here = board.tasks.iter().find(here);
             if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &board).rows.is_empty()) {

@@ -10,7 +10,7 @@ use std::time::Duration;
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, Clock as _, PrState, PullRequestRef, SystemClock};
 use co_fixtures::Program as _;
-use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
+use co_fixtures::github::{Answer, SIGNED_OFF, ScriptedGh, ci_at, opened};
 use co_github::{
     Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MainRow,
     MergeStatus, Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
@@ -176,23 +176,6 @@ fn the_states_of_many_prs_are_one_question_and_one_github_cannot_resolve_drops_a
     let query = calls[0].last().expect("the query");
     assert_eq!(query.matches("pullRequest(number:").count(), 100);
     assert!(query.contains("fragment State on PullRequest"));
-}
-
-/// A link carries whether GitHub marks the PR a draft. Breaks: leave `is_draft` out of the link, and the draft reads as
-/// ready; give one PR the answer to another of its batch, and the ready one reads as the draft.
-#[test]
-fn a_link_reads_whether_github_marks_the_pr_a_draft() {
-    let prs = [1, 2].map(|n| reference(&format!("https://github.com/acme/site/pull/{n}")));
-    let field = |i: usize, draft: bool| {
-        format!(
-            r#""p{i}": {{"pullRequest": {{"state": "OPEN", "isDraft": {draft}, "author": {{"login": "x", "__typename": "User"}}}}}}"#
-        )
-    };
-    let reply = format!(r#"{{"data": {{{}, {}}}}}"#, field(0, true), field(1, false));
-    let script = ScriptedGh::new(&[unresolved(reply)]);
-    let links = script.gh().links(&prs).expect("the links");
-    let drafts: Vec<bool> = links.values().map(|link| link.draft).collect();
-    assert_eq!(drafts, [true, false]);
 }
 
 /// One query tells the stacks of all: a PR stands on the open PR its own repository's base branch heads, not on a fork's
@@ -1055,7 +1038,7 @@ fn a_fresh_head_waits_for_its_first_workflow() {
     let ended_ago = |ago: Duration| {
         let ended = SystemClock.now() - ago;
         let script = ScriptedGh::new(&[Answer::ok(
-            include_str!("../checks/signed-off-alone.json").replace("2026-12-25T05:08:16Z", &ended.to_string()),
+            SIGNED_OFF.replace("2026-12-25T05:08:16Z", &ended.to_string()),
         )]);
         let checks = script.gh().checks(slice::from_ref(&pr)).expect("the checks");
         (checks[&pr].required_checks().to_string(), checks[&pr].outcome())

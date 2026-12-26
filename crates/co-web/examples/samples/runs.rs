@@ -70,8 +70,9 @@ impl KnownChecks for Told {
 struct Queue(Vec<(Entry, State)>);
 
 impl RunQueue for Queue {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
-        Ok(self.0.iter().filter(|run| asked(run.0.id)).cloned().collect())
+    fn runs(&self, from: u64, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+        let named = |run: &&(Entry, State)| run.0.id >= from && asked(run.0.id);
+        Ok(self.0.iter().filter(named).cloned().collect())
     }
 }
 
@@ -115,6 +116,7 @@ impl Queue {
             process: None,
             started: started.map(at).transpose()?,
             place: None,
+            quiet: false,
             shut: None,
             ended: ended.map(at).transpose()?,
             end,

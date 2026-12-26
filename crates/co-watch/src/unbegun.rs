@@ -21,9 +21,8 @@ use co_store::index::Index;
 use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, PassError, Tell};
 
 /// How long a member has to begin an ask.
 pub const BEGIN: SignedDuration = SignedDuration::from_mins(10);
@@ -110,17 +109,6 @@ impl Clocks {
 /// The asks told, each once.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UnbegunTold(BTreeSet<Held>);
-
-/// Why a pass stopped.
-#[derive(Debug, Error)]
-pub enum UnbegunError {
-    /// The tasks, the roster or the members' states did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// An ask's move was not logged.
-    #[error(transparent)]
-    Move(#[from] NoticeError),
-}
 
 /// A pull request as the task that links it tells of a review its author asks.
 struct Review {
@@ -265,22 +253,13 @@ impl<A: Attendance> Unbegun<A> {
     }
 
     /// The word to a review's reader, and to the asker of any ask, that `over` waits unbegun.
-    fn tells(
-        &self,
-        over: &Over,
-        review: Option<&Review>,
-        Between { reader, asker }: &Between<'_>,
-        now: Timestamp,
-    ) -> Vec<Tell> {
+    fn tells(&self, over: &Over, review: Option<&Review>, Between { reader, asker }: &Between<'_>) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
         let Some(Review { pr, .. }) = review else {
             let text = format!("{first} has not answered {asked} after ten minutes and is {doing}.");
             return vec![Tell::notice(&asker.session, text, Wake::Ride)];
         };
-        let load = self
-            .sends
-            .room
-            .read(|mailroom| mailroom.inbox(&asker.session).load(now.into()));
+        let load = self.sends.room.read(|mailroom| mailroom.inbox(&asker.session).load());
         let blocked = match asker.state != Presence::Working && load == 0 {
             true => format!("; {} has nothing else to do", asker.name),
             false => String::new(),
@@ -296,12 +275,12 @@ impl<A: Attendance> Unbegun<A> {
 
 impl<A: Attendance> Duty for Unbegun<A> {
     const NAME: &'static str = "unbegun";
+    const EVERY: Duration = IDLE;
     type Told = UnbegunTold;
-    type Error = UnbegunError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        let next = self.clocks.next(now);
-        next.map_or(IDLE, |next| now.duration_until(next).unsigned_abs())
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.clocks.next(now)
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -311,9 +290,9 @@ impl<A: Attendance> Duty for Unbegun<A> {
         })))
     }
 
-    fn pass(&mut self, told: &mut UnbegunTold, now: Timestamp) -> Result<Vec<Tell>, UnbegunError> {
+    fn pass(&mut self, told: &mut UnbegunTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let open: BTreeSet<Held> = self.sends.room.read(|mailroom| {
-            let queues = mailroom.queues(now.into()).into_iter();
+            let queues = mailroom.queues().into_iter();
             let open = queues
                 .flat_map(|(member, asks)| asks.into_iter().map(|ask| (member.to_owned(), ask.id)))
                 .collect();
@@ -383,7 +362,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
                 continue;
             }
             if told.0.insert(held) {
-                tells.extend(self.tells(&over, review.as_ref(), &between, now));
+                tells.extend(self.tells(&over, review.as_ref(), &between));
             }
         }
         Ok(tells)

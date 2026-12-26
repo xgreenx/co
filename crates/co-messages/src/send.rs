@@ -343,6 +343,7 @@ impl Sending {
                 to,
                 unopened,
                 passed_over,
+                draft: None,
                 question: None,
                 line: sent.follows.filter(|_| notice),
             },
@@ -426,7 +427,7 @@ impl Reach {
         limits: &StaffLimits,
     ) -> Result<Dispatched, Refusal> {
         let to = if draft.answer { to } else { self.but_off(to, limits)? };
-        let (address, no_deadline, now) = (draft.address.as_str(), draft.no_deadline, draft.at);
+        let (address, no_deadline) = (draft.address.as_str(), draft.no_deadline);
         let standing: Vec<&str> = to
             .iter()
             .map(String::as_str)
@@ -453,7 +454,7 @@ impl Reach {
             } else {
                 Vec::new()
             };
-            let one = mailroom.dispatch(&able, &spare, now);
+            let one = mailroom.dispatch(&able, &spare);
             return Ok(Dispatched {
                 to: one.map(str::to_owned).into_iter().collect(),
                 passed_over,

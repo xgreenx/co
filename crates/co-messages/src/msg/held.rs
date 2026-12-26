@@ -10,7 +10,7 @@ use co_core::company::OWNER;
 use co_core::{At, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _};
 use co_store::Plan;
 use co_store::called::called;
-use co_store::roster::{Directory, EndedHold, Except, Hold, Roster};
+use co_store::roster::{Directory, Except, Hold, Roster};
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
@@ -20,7 +20,7 @@ use crate::envelope::{HeldRoute, Told};
 use crate::members::Staff;
 use crate::messages::record::Wake;
 use crate::messages::room::Room;
-use crate::messages::{HELD, LIFTED, WatcherNotice, held_but, tells_hold};
+use crate::messages::{HELD, LIFTED, WatcherNotice, held_but, let_go, lets_go, tells_hold};
 
 /// Which members run now, as their session records and the watcher's state say.
 pub trait Present: Send + Sync {
@@ -70,13 +70,16 @@ impl Answer<HeldRoute> for HoldNotices {
 impl HoldNotices {
     /// Under a hold, tells it, with what it lets go on, to every live member and each member a wake runs for; after the
     /// lift, tells it to every live member and each one told of a hold; never the member with session `knows`. A hold
-    /// said again with another list prompts only the members with a row that it starts or stops; the others hear it with
-    /// their next work. None when this word is the last the watcher gave of the hold, or reaches no one.
+    /// said again with another list tells only the members with a row that it starts or stops: to the others nothing
+    /// changes, and a take reads the list itself. None when this word is the last the watcher gave of the hold, or
+    /// reaches no one.
     pub fn tell(&self, knows: Option<&str>) -> Result<Option<Told>, Refusal> {
         let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        let roster =
-            Roster::of(&*self.store).map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
+        let roster = self
+            .store
+            .roster()
+            .map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
         let held_at = roster
             .last_held()
             .ok_or_else(|| Refusal::new(format!("{OWNER} has held no work to tell of")))?;
@@ -94,7 +97,10 @@ impl HoldNotices {
         let last = lines
             .last(|said| tells_hold(said) || said == *LIFTED)
             .map_err(|e| unread(&e))?;
-        if last.as_deref() == Some(text.as_str()) {
+        // What the members heard last, where that hold still stands.
+        let before = last.as_deref().and_then(|last| roster.heard_of(last));
+        let stands = roster.hold.as_ref().map(|hold| &hold.except);
+        if last.as_deref() == Some(text.as_str()) || before.is_some() && before == stands {
             return Ok(None);
         }
         let members: BTreeSet<String> = reach.directory.roles.values().flatten().cloned().collect();
@@ -113,15 +119,7 @@ impl HoldNotices {
             .filter(|member| (live.contains(*member) || more.contains(*member)) && Some(member.as_str()) != knows)
             .cloned()
             .collect();
-        // What the members heard last, where that hold still stands with another list.
-        let before = last.and_then(|last| {
-            roster
-                .ended_holds
-                .iter()
-                .rev()
-                .find(|ended| word(&ended.except) == last)
-        });
-        let post = |to: Vec<String>, many: &str, wake: Wake| -> Result<Option<Told>, Refusal> {
+        let post = |to: Vec<String>, many: &str, text: String| -> Result<Option<Told>, Refusal> {
             let address = match to.as_slice() {
                 [] => return Ok(None),
                 [one] => one.clone(),
@@ -130,58 +128,77 @@ impl HoldNotices {
             let notice = WatcherNotice {
                 address: address.clone(),
                 to,
-                text: text.clone(),
+                text,
                 at: now,
-                wake,
+                wake: Wake::Now,
             };
             let sent = notice.post(&self.room, &reach.directory)?;
-            Ok(Some(Told {
-                address,
-                sent,
-                later: None,
-            }))
+            Ok(Some(Told { address, sent }))
         };
         let told = match (&roster.hold, before) {
             // Members end their turns on a stop of every turn, so a list after one is news to each.
-            (Some(hold), Some(before)) if !hold.of_every_turn() && !before.except.is_empty() => {
-                let changed = self.changed(&reach.directory, &hear, before, hold)?;
-                let (changed, others) = hear.into_iter().partition(|member| changed.contains(member));
-                // Those whose work it changes first: a daemon that ends between the two leaves out no one who must act.
-                let changed = post(changed, CHANGED, Wake::Now)?;
-                let others = post(others, EVERY_LIVE, Wake::Ride)?;
-                match changed {
-                    Some(changed) => Some(Told {
-                        later: others.map(|others| others.sent),
-                        ..changed
-                    }),
-                    None => others,
-                }
+            (Some(hold), Some(before)) if !hold.of_every_turn() && !before.is_empty() => {
+                let (changed, rows) = self.changed(&reach.directory, &hear, before, hold)?;
+                // Rows that go on beside the others are told by their names alone.
+                let text = match before.within(&hold.except) {
+                    true => let_go(&rows),
+                    false => text,
+                };
+                post(changed.into_iter().collect(), CHANGED, text)?
             }
-            _ => post(hear, EVERY_LIVE, Wake::Now)?,
+            _ => post(hear, EVERY_LIVE, text)?,
         };
         drop(turn);
         Ok(told)
     }
 
-    /// Those of `members` that own an open row which `before` held and `hold` lets go on, or the other way round.
+    /// Those of `members` that own an open row which `before` held and `hold` lets go on, or the other way round, and those
+    /// rows.
     fn changed(
         &self,
         directory: &Directory,
         members: &[String],
-        before: &EndedHold,
+        before: &Except,
         hold: &Hold,
-    ) -> Result<BTreeSet<String>, Refusal> {
-        let mut changed = BTreeSet::new();
+    ) -> Result<(BTreeSet<String>, Except), Refusal> {
+        let (mut changed, mut rows) = (BTreeSet::new(), BTreeSet::new());
         for task in self.store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
             let plan = self.store.text(&task.id, TaskFile::Plan)?;
             for row in Plan::from(plan.as_str()).open_rows() {
-                if before.holds(&task.id, row.id()) != hold.holds(&task.id, row.id()) {
-                    let owners = members.iter().filter(|member| row.owned_by(directory.label(member)));
-                    changed.extend(owners.cloned());
+                if before.lets(&task.id, row.id()) == hold.holds(&task.id, row.id()) {
+                    let owners: Vec<&String> = members
+                        .iter()
+                        .filter(|member| row.owned_by(directory.label(member)))
+                        .collect();
+                    if !owners.is_empty() {
+                        rows.insert(format!("{}/{}", task.id, row.id()));
+                    }
+                    changed.extend(owners.into_iter().cloned());
                 }
             }
         }
-        Ok(changed)
+        Ok((changed, rows.into()))
+    }
+}
+
+/// What a word of the watcher's told of the holds.
+trait Heard {
+    /// What went on by the watcher's word `last`: the rows and tasks of the newest list it tells, or, of one that let rows go
+    /// on beside others, those of the first list that held them all.
+    fn heard_of(&self, last: &str) -> Option<&Except>;
+}
+
+impl Heard for Roster {
+    fn heard_of(&self, last: &str) -> Option<&Except> {
+        let stands = self.hold.iter().map(|hold| &hold.except);
+        let mut lists = stands.chain(self.ended_holds.iter().rev().map(|ended| &ended.except));
+        match lets_go(last) {
+            Some(rows) => {
+                let holds = |list: &&Except| rows.within(list);
+                lists.skip_while(|list| !holds(list)).take_while(holds).last()
+            }
+            None => lists.find(|list| word(list) == last),
+        }
     }
 }
 

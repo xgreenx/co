@@ -178,13 +178,13 @@ pub trait KnownChecks: Send + Sync {
 
 /// The queue of this machine's runs.
 pub trait RunQueue: Send + Sync {
-    /// Its runs whose number `asked` names, each with where it stands.
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal>;
+    /// Its runs from number `from` on whose number `asked` names, each with where it stands.
+    fn runs(&self, from: u64, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal>;
 }
 
 impl RunQueue for Runs {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
-        let seen = self.only(asked).map_err(Refusal::of)?;
+    fn runs(&self, from: u64, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+        let seen = self.only(from, asked).map_err(Refusal::of)?;
         Ok(seen
             .into_iter()
             .map(|Seen { entry, state, .. }| (entry, state))
@@ -220,7 +220,9 @@ pub struct RecentRuns {
 /// The runs that ended.
 #[derive(Default)]
 struct Over {
-    /// Each one's number.
+    /// The number below which every run has ended.
+    from: u64,
+    /// The number of each other one.
     ids: BTreeSet<u64>,
     /// Those that an answer may still tell of.
     recent: BTreeMap<u64, (Entry, RunEnd)>,
@@ -248,7 +250,8 @@ impl RecentRuns {
     /// Each run that waits, runs or ended after `since`, by number, with its end.
     fn queued(&self, queue: &dyn RunQueue, since: At) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
         let mut over = self.over.lock().whole();
-        let seen = queue.runs(&|id| !over.ids.contains(&id))?;
+        let seen = queue.runs(over.from, &|id| !over.ids.contains(&id))?;
+        let next = seen.iter().map(|(entry, _)| entry.id + 1).max();
         let mut open = Vec::new();
         for (entry, state) in seen {
             if state.open() {
@@ -260,6 +263,10 @@ impl RecentRuns {
                 over.recent.insert(entry.id, (entry, end));
             }
         }
+        let first = open.iter().map(|(entry, _)| entry.id).min();
+        let from = first.unwrap_or(over.from.max(next.unwrap_or(0)));
+        over.from = from;
+        over.ids = over.ids.split_off(&from);
         over.recent.retain(|_, (_, end)| end.at >= since);
         // A long run may end after many that were asked for later.
         let mut ends: Vec<(At, u64)> = over.recent.iter().map(|(id, (_, end))| (end.at, *id)).collect();
@@ -354,7 +361,7 @@ impl RunEnd {
     fn of(entry: &Entry, state: &State) -> Option<RunEnd> {
         let how = match state {
             State::Ended(End::Passed | End::Released) => How::Passed,
-            State::Ended(End::Failed(_) | End::Over(_)) => How::Failed,
+            State::Ended(End::Failed(_) | End::Over(_) | End::Silent(_)) => How::Failed,
             State::Ended(End::Answered(_)) => How::Answered,
             State::Ended(End::Moved | End::Unstarted(_) | End::Refused) | State::Out { .. } => How::NotRun,
             State::Waiting | State::AtLock | State::Running | State::Died { .. } => return None,

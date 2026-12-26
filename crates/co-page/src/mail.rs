@@ -85,8 +85,8 @@ impl<S: Send + Sync> Serves for Unread<S> {
             all.extend(self.talk.questions(&task));
             all.extend(notes);
             all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
-            let read = upto.of(&task);
-            let counts = |(place, piece): &(&Place, &Piece<'_>)| *place > read && judge.mail(piece).is_some();
+            let counts =
+                |(place, piece): &(&Place, &Piece<'_>)| upto.leaves(&task, place, piece) && judge.mail(piece).is_some();
             let unread = all.iter().filter(counts).count();
             if unread > 0 {
                 tasks.push(TaskMail { task, unread });

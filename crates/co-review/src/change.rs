@@ -7,8 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Refuses, RoleKey, RunError, Sha, System};
-use co_github::{Ancestry, Fork, Holds, Merging};
+use co_core::{Command, CommandRunner, Done, Env, GitDir, Refuses, Repo, RoleKey, RunError, Sha, System};
+use co_github::{Ancestry, Fork, GitHubError, Holds, Merging, PullRequest, Source};
 use co_store::called::called;
 use tempfile::TempDir;
 use thiserror::Error;
@@ -68,6 +68,9 @@ pub enum ChangeError {
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The commits did not come from GitHub.
+    #[error(transparent)]
+    Fetch(#[from] GitHubError),
     /// The folder the diff's repository is made in.
     #[error("the diff's repository cannot be made: {0}")]
     Temp(#[from] io::Error),
@@ -174,6 +177,16 @@ pub struct Step {
     pub diff: Vec<u8>,
 }
 
+impl Step {
+    /// The line that says what it leaves out, where it does; `base` is the base's name.
+    pub(crate) fn left_out(&self, base: &str) -> Option<String> {
+        let merged = self.merged.as_ref()?;
+        Some(format!(
+            "merged since: {merged} of {base}; shown is only what differs from git's own merge"
+        ))
+    }
+}
+
 /// What the since-read cap compares: the read's step and the size of the PR's whole patch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Measure {
@@ -260,6 +273,26 @@ impl Checkout {
     /// Whether `older` is an ancestor of `newer`; a commit the clone lacks is none.
     pub fn ancestor(&self, older: &str, newer: &str) -> Result<bool, ChangeError> {
         Ok(self.holds(newer, older)? == Holds::Yes)
+    }
+
+    /// What `pr` changed from `since` to its head, without what it only merged from its base, for a reviewer that read the
+    /// change up to there.
+    pub fn since(&self, since: &Sha, pr: &PullRequest) -> Result<String, ChangeError> {
+        let head = pr.head_sha.as_str();
+        let start = match &pr.base_sha {
+            Some(tip) => self.merge_base(tip.as_str(), head)?,
+            None => since.to_string(),
+        };
+        let step = self.step(since.as_str(), &start, head)?;
+        let merged = step
+            .left_out(&pr.base)
+            .map(|line| format!("{line}\n"))
+            .unwrap_or_default();
+        let diff = String::from_utf8_lossy(&step.diff);
+        Ok(format!(
+            "since: {since}\nhead: {head}\n{merged}files:\n{}\n{diff}\n",
+            step.files
+        ))
     }
 
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
@@ -453,6 +486,44 @@ impl Borrowed {
 
     fn checkout(&self) -> Checkout {
         Checkout::at(self.path())
+    }
+}
+
+/// A clone that holds the commits a change is read by, or a repository over it that does.
+pub struct AtHand {
+    checkout: Checkout,
+    /// Goes with this, and what was fetched into it.
+    _borrowed: Option<Borrowed>,
+}
+
+impl AtHand {
+    /// `clone` where it holds `commits`. Where it lacks one and is a clone of `repo`, a repository of its own that
+    /// borrows the clone's objects and into which `source` brings them: nothing is written to the clone, and no setting
+    /// of it says where they come from. The clone again where that fails, since its refusal names what it lacks.
+    pub fn of(clone: Checkout, source: &Source, repo: &Repo, commits: &[&Sha]) -> AtHand {
+        let missing = |commit: &&Sha| clone.resolve(commit.as_str()).is_err();
+        let same = || GitDir::of(clone.path()).and_then(|git| git.origin()).as_ref() == Some(repo);
+        let brought = || -> Result<Borrowed, ChangeError> {
+            let borrowed = clone.borrowed()?;
+            source.bring(repo, commits, &borrowed.path())?;
+            Ok(borrowed)
+        };
+        let borrowed = (commits.iter().any(missing) && same())
+            .then(brought)
+            .and_then(|brought| {
+                brought
+                    .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
+                    .ok()
+            });
+        AtHand {
+            checkout: borrowed.as_ref().map_or(clone, Borrowed::checkout),
+            _borrowed: borrowed,
+        }
+    }
+
+    /// Where the change is read.
+    pub fn checkout(&self) -> &Checkout {
+        &self.checkout
     }
 }
 

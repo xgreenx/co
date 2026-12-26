@@ -26,12 +26,15 @@ pub mod cmd {
     pub mod ledger;
     pub mod limits;
     pub mod listening;
+    pub mod lock;
     pub mod memory;
     pub mod msg;
+    pub mod names;
     pub mod note;
     pub mod offer;
     pub mod order;
     pub mod page;
+    pub mod pages;
     pub mod plan_row;
     pub mod prs;
     pub mod question;
@@ -58,7 +61,9 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 pub mod about;
 mod landing;
 pub mod main_head;
+pub mod piped;
 pub mod provenance;
+mod row_runs;
 pub mod unwound;
 pub mod wake;
 
@@ -72,17 +77,18 @@ use std::time::Duration;
 
 use about::About;
 use clap::{Parser, Subcommand};
+use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
     disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
-    limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
-    question::AskArgs, roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs,
-    shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs,
-    word::WordCommand,
+    limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs,
+    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, run::start::StartCommand,
+    self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs,
+    task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
+    update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -99,6 +105,7 @@ use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
+use piped::{Output, Piped};
 use provenance::Provenance;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -149,12 +156,30 @@ pub trait Command: Sized {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal>;
 }
 
+impl<C: Command> Command for Box<C> {
+    fn queue(&self) -> QueueCheck {
+        (**self).queue()
+    }
+
+    fn passes(&self, item: &Item) -> bool {
+        (**self).passes(item)
+    }
+
+    fn about(&self) -> Option<About> {
+        (**self).about()
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        checked.hand(ctx, *self)
+    }
+}
+
 /// What a command reads and where it prints. Two fields, so a command holds the store while it writes its output.
 pub struct Context<'a> {
     /// The company the command runs in: its store, session and config, each read on first use, and the clock.
     pub company: Company<'a>,
     /// Standard output, or the buffer of a caller that runs the command in-process.
-    pub out: &'a mut dyn Write,
+    pub out: &'a mut dyn Output,
 }
 
 /// The company's clock, which its store tells its events' times by.
@@ -176,7 +201,7 @@ pub use gate::Checked;
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
     use super::{About, Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
-    use crate::cmd::msg::{ANSWER, Show};
+    use crate::cmd::msg::{ANSWER, Reads, Show};
     use co_core::System;
     use co_core::daemon::ask;
     use co_messages::envelope::{MessageId, ShowRoute};
@@ -279,14 +304,14 @@ mod gate {
             command.run(self, Checked::at(level))
         }
 
-        /// What of `open` still holds a step on `about`. Each unread message about something else is printed and marked
-        /// read, unless a filter may drop the print: it stays unread then.
+        /// What of `open` still holds a step on `about`. Each unread message about something else is printed, and marked
+        /// read where the caller reads the command's output; else it comes with its next call.
         fn over(&mut self, about: About, open: Vec<Item>) -> Result<Vec<Item>, Refusal> {
             if !open.iter().any(|item| matches!(item, Item::Unread { .. })) {
                 return Ok(open);
             }
             let about = about.whole(&self.company)?;
-            let filtered = self.company.filtered();
+            let reads = self.company.reads();
             let mut held = Vec::new();
             for item in open {
                 let Item::Unread { id, .. } = &item else {
@@ -295,33 +320,38 @@ mod gate {
                 };
                 let shown = ask::<ShowRoute>(self.company.daemon()?, id, ANSWER);
                 let passed = shown.is_ok_and(|received| !about.stopped_by(&received.message));
-                if !passed || !filtered && self.show(*id).is_err() {
+                if !passed || reads != Reads::Nothing && self.show(*id, reads).is_err() {
                     held.push(item);
                 }
             }
             Ok(held)
         }
 
-        /// What `open` refuses a step with: each unread message is printed and marked read, unless a filter may drop
-        /// the print; one that does not print stays unread, and the refusal names it.
+        /// What `open` refuses a step with: each unread message is printed, unless the caller reads nothing of that, and
+        /// marked read where it reads the command's output. The refusal names one that stays unread.
         fn held(&mut self, open: Vec<Item>) -> Held {
-            let filtered = self.company.filtered();
+            let reads = self.company.reads();
             let (shown, open) = open.into_iter().partition(|item| match item {
-                Item::Unread { id, .. } if !filtered => self.show(*id).map_or_else(
-                    |error| {
-                        tracing::warn!(%id, %error, "an unread message does not show");
-                        false
-                    },
-                    |()| true,
-                ),
+                Item::Unread { id, .. } if reads != Reads::Nothing => self.show(*id, reads).unwrap_or_else(|error| {
+                    tracing::warn!(%id, %error, "an unread message does not show");
+                    false
+                }),
                 Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
             });
             Held { shown, open }
         }
 
-        /// Prints the caller's message `id`, then marks it read.
-        fn show(&mut self, id: MessageId) -> Result<(), Refusal> {
-            Show { id }.print(self.company.daemon()?, self.company.home()?, &mut *self.out)
+        /// Prints the caller's message `id` where it `reads` it, and marks it read: whether it did. One printed to the
+        /// errors stays unread, since those may go to a file that nobody opens, and so does one whose reader left.
+        fn show(&mut self, id: MessageId, reads: Reads) -> Result<bool, Refusal> {
+            let (daemon, home) = (self.company.daemon()?, self.company.home()?);
+            match reads {
+                Reads::Out | Reads::Nothing => Show { id }.print(daemon, home, &mut *self.out),
+                Reads::Errors => {
+                    Show { id }.tell(daemon, home, &mut std::io::stderr())?;
+                    Ok(false)
+                }
+            }
         }
     }
 
@@ -583,12 +613,14 @@ impl<'a> Company<'a> {
     }
 
     /// The Claude conversation the command runs in: the one the environment names beside a `CO_STORE` folder, else
-    /// the one the Claude Code process above runs, started or resumed; none outside one.
-    pub fn conversation(&self) -> Result<Option<String>, Refusal> {
+    /// the one the Claude Code process above runs, started, resumed or cleared, as `store`'s staff log knows it; none
+    /// outside one.
+    pub fn conversation(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        Ok(Company::user_records()?.conversation(&Pid::own().ancestors()))
+        let records = Company::user_records()?;
+        Ok(Roster::of(store)?.conversation(&records, &Pid::own().ancestors()))
     }
 
     /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
@@ -731,6 +763,18 @@ impl<'a> Company<'a> {
         Ok(self.daemon.get_or_init(|| socket))
     }
 
+    /// The daemon's door to the other machine; none where the store is a copy, or the daemon has none.
+    pub fn calls(&self) -> Result<Option<PathBuf>, Refusal> {
+        let (id, kind) = self.served()?;
+        if matches!(kind, StoreKind::Copy(_)) {
+            return Ok(None);
+        }
+        let home = kind
+            .home()
+            .map_err(|e| Refusal::new(format!("this user's home folder: {e}")))?;
+        Ok(Some(Calls::socket(&home, &id)).filter(|door| door.exists()))
+    }
+
     /// The store the servers serve, and which one it is.
     fn served(&self) -> Result<(StoreId, StoreKind<'_>), Refusal> {
         let id = StoreId::of(self.reader()?.root())?;
@@ -825,10 +869,13 @@ impl Cli {
         }
         .serve();
         let env = Env::current();
-        let mut out = io::stdout();
+        let mut out: Box<dyn Output> = match &self.command {
+            Area::Wait(wait) if wait.follows() => Box::new(io::stdout()),
+            _ => Box::new(Piped::new(io::stdout())),
+        };
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
-            out: &mut out,
+            out: &mut *out,
         };
         match ctx.run(self.command) {
             Ok(code) => code,
@@ -856,6 +903,9 @@ pub enum Area {
     /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
     #[command(flatten)]
     Shims(ShimsArgs),
+    /// The search for the company in what strangers may read: a push, a text or a folder of code.
+    #[command(subcommand)]
+    Names(NamesArgs),
     /// Runs a command and stops it, with every process of its group, once it ran too long: exit 124 then, the
     /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
     Timeout(TimeoutArgs),
@@ -897,6 +947,8 @@ pub enum Area {
     Update(UpdateArgs),
     /// Bring a version of co live, or go back to the one before, as far as the approvals allow; run it again to go on.
     Version(VersionArgs),
+    /// Switch the lock of macOS that members' commands start under on or off.
+    Lock(LockArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
@@ -930,6 +982,9 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
+    /// `cargo` and `forge`: each with its own words, queued where they compile.
+    #[command(flatten)]
+    Start(StartCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
@@ -945,6 +1000,7 @@ impl Command for Area {
             Area::Ledger(args) => args.queue(),
             Area::Limits(args) => args.queue(),
             Area::Shims(args) => args.queue(),
+            Area::Names(args) => args.queue(),
             Area::Timeout(args) => args.queue(),
             Area::Claude(args) => args.queue(),
             Area::Hook(args) => args.queue(),
@@ -961,6 +1017,7 @@ impl Command for Area {
             Area::Page(args) => args.queue(),
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
+            Area::Lock(args) => args.queue(),
             Area::Commands(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
@@ -972,6 +1029,7 @@ impl Command for Area {
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
+            Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
         }
@@ -998,6 +1056,7 @@ impl Command for Area {
             Area::Ledger(args) => checked.hand(ctx, args),
             Area::Limits(args) => checked.hand(ctx, args),
             Area::Shims(args) => checked.hand(ctx, args),
+            Area::Names(args) => checked.hand(ctx, args),
             Area::Timeout(args) => checked.hand(ctx, args),
             Area::Claude(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
@@ -1014,6 +1073,7 @@ impl Command for Area {
             Area::Page(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
+            Area::Lock(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
@@ -1025,6 +1085,7 @@ impl Command for Area {
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
+            Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
         }

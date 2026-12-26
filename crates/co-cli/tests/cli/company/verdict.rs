@@ -1,0 +1,438 @@
+//! `co verdict`: what it records, prints, answers and refuses.
+
+use super::*;
+use crate::ran::Closed;
+
+/// The daemon hears of each approve and tells the author once the last came. Breaks: tell it of a `changes`; tell it of
+/// the last approve alone, which `co verdict` cannot know for sure; message the team lead, or name the one that merges
+/// for the writer to wake.
+#[test]
+fn an_approve_is_handed_to_the_daemon_and_wakes_nobody_once_the_reviews_are_complete() {
+    let desk = Desk::new();
+    let approved = || desk.sent.1.lock().expect("the queue").approved.len();
+    desk.judge("team-lead", &["changes", "--note", "a name"]);
+    assert_eq!(approved(), 0);
+    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
+    assert_eq!(approved(), 4);
+    let out = desk.approve(&["peer"]);
+    assert_eq!(desk.sent.1.lock().expect("the queue").approved, vec![pull(URL); 5]);
+    assert!(!out.contains("notify ") && !out.contains("sent M-"), "{out}");
+    assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// test_a_message_that_fails_leaves_the_verdict. Breaks: return a failed send, to the developer or to the daemon, as
+/// the command's refusal, and the member reruns a verdict that landed.
+#[test]
+fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
+    let desk = Desk::answering(Some("disk full"));
+    let approved = desk.approve(&["developer", "peer", "security-auditor", "architect"]);
+    assert!(approved.contains("recorded: developer approve"), "{approved}");
+    let out = desk.judge("team-lead", &["changes", "--note", "a name"]);
+    assert_eq!(
+        out,
+        format!(
+            "recorded: team-lead changes on {URL} at {HEAD}\nthread: {path}\n\
+             notify local_developer (dry-developer): your turn: {path} at {}\n",
+            &HEAD[..7],
+            path = desk.thread().display()
+        )
+    );
+    let desk = Desk::answering(Some("disk full"));
+    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
+    let out = desk.approve(&["peer"]);
+    assert!(
+        out.starts_with(&format!("recorded: developer approve on {URL} at {HEAD}\n")),
+        "{out}"
+    );
+    assert!(!out.contains("notify "), "the merge is the author's to ask for: {out}");
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let last = task.verdicts().next_back().expect("a verdict");
+    assert_eq!((last.session, last.body.role.as_str()), ("local_peer", "developer"));
+}
+
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
+/// that the developer was not told, and how to tell it. Breaks: return the failed read as the command's refusal, and the
+/// member reruns a verdict that landed; leave `untold` out, and the reviewer takes the developer for told.
+#[test]
+fn a_carry_github_does_not_tell_leaves_the_verdict() {
+    let mut desk = Desk::answering(None);
+    desk.github.parents_fail = true;
+    let recorded = |out: &str, decision: &str| {
+        let thread = desk.thread();
+        let line = format!(
+            "recorded: developer {decision} on {URL} at {HEAD}\nthread: {}\n",
+            thread.display()
+        );
+        out.strip_prefix(&line).map(str::to_owned)
+    };
+    let out = desk.judge("peer", &["approve"]);
+    assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
+    let out = desk.judge("peer", &["changes", "--note", "a name"]);
+    let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
+                  local_developer --body-file -`\n";
+    let told = recorded(&out, "changes").unwrap_or_default();
+    assert!(told.starts_with(untold), "{out}");
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let last = task.verdicts().next_back().expect("a verdict");
+    assert_eq!(last.session, "local_peer");
+}
+
+/// test_a_pr_a_person_merged_is_no_ones_turn_once_synced: a late verdict on a merged PR wakes no one, the manager
+/// included. Breaks: wake the managers when the turn names nobody, and the manager is asked to act on a merged PR;
+/// say nothing, and the writer cannot tell the PR settled.
+#[test]
+fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "team-lead"]);
+    let settled = Body::from(PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    });
+    desk.case
+        .folder
+        .append(&desk.case.task, &session("local_manager"), settled, None)
+        .expect("settled");
+    let typed = desk.case.saved(
+        "findings.json",
+        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#,
+    );
+    let out = desk
+        .verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
+        .expect("recorded");
+    assert!(!out.contains("notify"), "{out}");
+    assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
+}
+
+/// A verdict on a PR GitHub reports merged, while the task holds no settle for it, wakes no one and records the
+/// settle, so later readers of the task find the PR merged too. Breaks: read only the task's settles, and a post-merge
+/// approve wakes the PR's team lead (issue 772); print the line but record nothing, and the task keeps the PR open.
+#[test]
+fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one() {
+    let mut desk = Desk::new();
+    desk.approve(&["developer", "team-lead"]);
+    desk.github.prs.get_mut(URL).expect("the PR").state = PrState::Merged;
+    let out = desk.judge("peer", &["approve"]);
+    assert!(!out.contains("notify"), "{out}");
+    assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let settled = task.settled.get(&pull(URL)).map(|settled| settled.body.state);
+    assert_eq!(settled, Some(PrState::Merged));
+}
+
+/// A verdict on a commit that the request has left is refused, and what changed since stands above the refusal. Break:
+/// name the two commits alone, and the reviewer has to ask for what lies between; print with it what the request merged from
+/// its base; or tell of an output that takes nothing alone, and the verdict passes for recorded.
+#[test]
+fn a_verdict_on_an_old_head_prints_what_changed_since() {
+    let mut desk = Desk::new();
+    let clone = desk.case.home.path().join("tool");
+    clone.init("main");
+    let commit = |text: &str| {
+        fs::write(clone.join("a.txt"), text).expect("the file");
+        clone.commit_all(text)
+    };
+    commit("zero");
+    clone.run(&["checkout", "-q", "-b", "request"]);
+    let read = commit("one");
+    clone.run(&["checkout", "-q", "main"]);
+    fs::write(clone.join("of-main.txt"), "of main\n").expect("the file");
+    let base = clone.commit_all("the base moves on");
+    clone.run(&["checkout", "-q", "request"]);
+    clone.run(&["merge", "-q", "--no-edit", "main"]);
+    let next = commit("two");
+    let pr = desk.github.prs.get_mut(URL).expect("the PR");
+    (pr.head_sha, pr.base_sha) = (commit_id(&next), Some(commit_id(&base)));
+    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#;
+    let (typed, at) = (desk.case.saved("findings.json", whole), clone.display().to_string());
+    let mut out = Vec::new();
+    let args = [URL, "--sha", &read, "--findings", &typed, "--clone", &at];
+    let refused = desk
+        .verdict_into(&mut out, "peer", &args)
+        .expect_err("an old head")
+        .to_string();
+    assert!(
+        refused.contains(&format!("then approve with --sha {next}. It stands above.")),
+        "{refused}"
+    );
+    let out = String::from_utf8(out).expect("text");
+    assert!(
+        out.starts_with(&format!("since: {read}\nhead: {next}\nmerged since: {base} of ")),
+        "{out}"
+    );
+    assert!(
+        out.contains("\nfiles:\na.txt\n") && !out.contains("of-main.txt"),
+        "{out}"
+    );
+    assert!(out.contains("-one") && out.contains("+two"), "{out}");
+
+    let refused = desk.verdict_into(&mut Closed, "peer", &args).expect_err("nobody reads");
+    assert!(
+        refused.to_string().ends_with(&format!("with --sha {next}")),
+        "{refused}"
+    );
+}
+
+/// Break: end the command where its reader left, and the verdict stands while its author's ask stays open.
+#[test]
+fn a_verdict_nobody_reads_the_end_of_still_answers_its_author() {
+    let desk = Desk::new();
+    desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
+    let args = [URL, "changes", "--sha", HEAD, "--note", "a race"];
+    desk.verdict_into(&mut Piped::new(Closed), "peer", &args)
+        .expect("recorded");
+    assert_eq!(desk.sent.1.lock().expect("the queue").resolved.len(), 1);
+}
+
+/// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
+/// without trimming, and a spaced list records ` lint`; print no `notify` line, and the writer wakes nobody; let the next
+/// verdict through without `--met`, or lose what it says, and nobody answers for what a review missed.
+#[test]
+fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
+    let desk = Desk::new();
+    desk.approve(&["peer", "security-auditor", "team-lead", "architect"]);
+    let out = desk.judge("developer", &["approve", "--checks", "build, lint,,test"]);
+    assert_eq!(
+        out,
+        format!(
+            "recorded: developer approve on {URL} at {HEAD}, checks build, lint, test\nthread: {path}\n",
+            path = desk.thread().display()
+        )
+    );
+    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let owed = format!("\n1. you took your yes on {URL} back at the same commit\n");
+    let (told, asked) = out.split_once("Your reviews missed something:").expect("a question");
+    assert_eq!(
+        told,
+        format!(
+            "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
+             notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
+            &HEAD[..7],
+            path = desk.thread().display()
+        )
+    );
+    assert!(asked.starts_with(&owed), "{asked}");
+    let next = [URL, "approve", "--sha", HEAD];
+    let refused = desk.verdict("peer", &next).expect_err("an answer is owed").to_string();
+    assert!(refused.contains(&owed), "{refused}");
+    let answer = ["--met", "1=once the race shows only under load"];
+    let out = desk.verdict("peer", &[&next[..], &answer].concat()).expect("recorded");
+    assert!(!out.contains("Your reviews missed"), "{out}");
+}
+
+/// A typed approve over a finding the team lead leaves open asks the daemon for the message it names, and prints what
+/// that says. Breaks: take the id without asking, and the review is refused as naming a message nobody read; print
+/// nothing of it, and a wrong number passes unseen.
+#[test]
+fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
+    let desk = Desk::new();
+    let part = r#""components": [{"name": "callers", "held": true, "why": "none changed"}]"#;
+    let review = |file: &str, rest: &str| {
+        let typed = desk
+            .case
+            .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
+        desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
+    };
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    review("changes.json", found).expect("recorded");
+    let left = |id: &str| {
+        format!(
+            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "decided": "{id}"}}]"#
+        )
+    };
+    let refusal = review("unread.json", &left("the lead")).expect_err("no id").to_string();
+    assert!(refusal.starts_with("--findings: decided: "), "{refusal}");
+    let out = review("approve.json", &left("M-0007")).expect("recorded");
+    assert!(
+        out.contains(
+            "\nleft open by M-0007, sent 2026-12-17T16:26:38+00:00: \"Finding 1 stays open.\"\n  Warning: it is older \
+             than the finding, made at "
+        ),
+        "{out}"
+    );
+    let thread = fs::read_to_string(desk.thread()).expect("the thread");
+    assert!(
+        thread.contains("- 1: not fixed, the team lead leaves it open in M-0007"),
+        "{thread}"
+    );
+}
+
+/// Breaks: record a verdict where none is given; ask at another commit than the head; take a command that names a note or
+/// checks for the question; record an approve that leaves its question open.
+#[test]
+fn a_verdict_without_a_decision_asks_the_reviewer_and_records_none() {
+    let desk = Desk::new();
+    let questions = desk.build.join("questions.toml");
+    fs::remove_file(&questions).expect("the shipped questions");
+    let refused = desk.verdict("peer", &[URL]).expect_err("nothing is asked").to_string();
+    assert!(refused.starts_with("name the decision"), "{refused}");
+    fs::write(
+        &questions,
+        r#"author = "Show each."
+asked_at_once = { small = 3, large = 5, lines = 100 }
+[[set]]
+name = "own"
+role = "developer"
+any = true
+[[set.question]]
+name = "case"
+text = "Which input is untried?"
+card = "cards/developer.md:5"
+"#,
+    )
+    .expect("questions of a role");
+    let asked = desk.verdict("peer", &[URL]).expect("the questions");
+    assert!(asked.contains("- case: Which input is untried?\n"), "{asked}");
+    assert_eq!(desk.verdict("peer", &[URL, "--sha", HEAD]).expect("the same"), asked);
+    assert!(!desk.thread().exists(), "no verdict is recorded");
+    assert_eq!(desk.sent.waiting(), 0);
+    let other = desk.verdict("peer", &[URL, "--sha", &"c".repeat(40)]);
+    assert!(other.expect_err("not the head").to_string().contains(" is at "));
+    let noted = desk.verdict("peer", &[URL, "--sha", HEAD, "--note", "a race"]);
+    assert!(
+        noted
+            .expect_err("no decision")
+            .to_string()
+            .starts_with("name the decision")
+    );
+    let refused = desk.verdict("peer", &[URL, "approve", "--sha", HEAD]);
+    let refused = refused.expect_err("a question is open").to_string();
+    assert!(
+        refused.contains("no verdict is recorded: 1 question(s) of your role have no answer."),
+        "{refused}"
+    );
+    assert!(!desk.thread().exists(), "no verdict is recorded");
+}
+
+/// Breaks: record a review of a draft; refuse its author's; lose the words; print none once it is ready; or print them
+/// again after the verdict.
+#[test]
+fn a_review_of_a_draft_is_not_recorded_and_its_words_wait() {
+    let mut desk = Desk::new();
+    desk.github.drafts.insert(URL.to_owned());
+    let refused = desk.verdict("peer", &[URL]).expect_err("a draft").to_string();
+    assert!(refused.contains("is a draft") && !refused.contains("kept"), "{refused}");
+    let early = desk.verdict("peer", &[URL, "changes", "--sha", HEAD, "--note", "a race in the menu"]);
+    let early = early.expect_err("a draft").to_string();
+    assert!(
+        early.contains("is a draft") && early.contains("Your words are kept"),
+        "{early}"
+    );
+    assert!(!desk.thread().exists(), "no verdict is recorded");
+    desk.judge("developer", &["approve"]);
+
+    desk.github.drafts.clear();
+    let offered = desk.verdict("peer", &[URL]).expect("the words");
+    for part in ["a race in the menu", "changes", HEAD] {
+        assert!(offered.contains(part), "{part}: {offered}");
+    }
+    desk.judge("peer", &["approve"]);
+    let none = desk.verdict("peer", &[URL]).expect_err("nothing is kept").to_string();
+    assert!(none.starts_with("name the decision"), "{none}");
+}
+
+/// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
+/// and a route verdict names a file that is no thread.
+#[test]
+fn a_verdict_on_no_pr_prints_only_what_it_recorded() {
+    let desk = Desk::new();
+    let out = desk
+        .verdict("security-auditor", &["route", "approve"])
+        .expect("recorded");
+    assert_eq!(out, "recorded: security-auditor approve on route\n");
+    assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// Breaks: let a `changes` wait on the queue, and a reviewer with an open ask cannot stop a PR; let an approve
+/// skip it, and a member steps forward past its asks; or let a diff wait, and who is asked to read a change can't.
+#[test]
+fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_never() {
+    let suite = TempDir::new().expect("a folder");
+    let changes = suite.path().join("changes.json");
+    fs::write(
+        &changes,
+        r#"{"decision": "changes", "read": "whole", "findings": [], "components": []}"#,
+    )
+    .expect("findings");
+    let typed = changes.display().to_string();
+    let cases: [(&[&str], QueueCheck); 5] = [
+        (&["verdict", "T-0001", URL, "approve"], QueueCheck::Forward),
+        (&["verdict", "T-0001", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
+        (
+            &["verdict", "T-0001", URL, "--findings", &typed],
+            QueueCheck::Stop(Stop::Changes),
+        ),
+        (&["verdict", "T-0001", "route", "approve"], QueueCheck::Forward),
+        (&["pr", "diff", URL], QueueCheck::Resolve),
+    ];
+    for (args, check) in cases {
+        assert_eq!(action(args).queue(), check, "{args:?}");
+    }
+}
+
+/// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; answer each ask that
+/// names the PR, and the lead's question is closed by a verdict that does not answer it; answer the watcher, which reads
+/// nothing; or answer an approve in words, which the daemon tells once the last one came.
+#[test]
+fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
+    for decision in ["approve", "changes"] {
+        let desk = Desk::new();
+        desk.sent.1.lock().expect("the queue").open = vec![
+            review_ask("M-0011", "developer", URL),
+            review_ask("M-0012", "team-lead", URL),
+            review_ask("M-0013", "developer", &format!("https://github.com/{REPO}/pull/10")),
+            watcher_ask("M-0014"),
+        ];
+        let printed = desk.judge("peer", &[decision]);
+        let answer = Resolve::Re {
+            item: "M-0011".parse::<MessageId>().expect("an id"),
+            to: "local_developer".to_owned(),
+            text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
+            notice: true,
+            ask: false,
+            files: Vec::new(),
+        };
+        let queue = desk.sent.1.lock().expect("the queue");
+        let ids = |ids: &[&str]| -> Vec<MessageId> { ids.iter().map(|id| id.parse().expect("an id")).collect() };
+        let (resolved, taken) = match decision {
+            "approve" => (vec![], ids(&["M-0011", "M-0014"])),
+            _ => (vec![answer], ids(&["M-0014"])),
+        };
+        assert_eq!((&queue.resolved, &queue.taken), (&resolved, &taken), "{decision}");
+        let watcher = SETTLED.replace("M-0011 from dry-developer", "M-0014 from co-watch");
+        assert_eq!(settled(&printed), [SETTLED, &watcher], "{decision}");
+    }
+}
+
+/// Breaks: ask after any approve; ask at the `changes` itself.
+#[test]
+fn an_approve_after_the_reviewers_own_changes_asks_the_author_for_a_note() {
+    let desk = Desk::new();
+    let mut texts = Vec::new();
+    for (reviewer, decision) in [("team-lead", "approve"), ("peer", "changes"), ("peer", "approve")] {
+        desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
+        desk.judge(reviewer, &[decision]);
+        let answers = std::mem::take(&mut desk.sent.1.lock().expect("the queue").resolved);
+        texts.extend(answers.into_iter().map(|answer| match answer {
+            Resolve::Re { text, .. } => text.contains("Would one line have saved this round?"),
+            other => panic!("{other:?}"),
+        }));
+    }
+    assert_eq!(texts, [false, true], "the lead's approve is told by the daemon");
+}
+
+/// A `changes` at an earlier commit leaves the author's ask open, for the head has no review yet, and one at the head
+/// answers it. Break: answer the ask whatever commit the verdict names.
+#[test]
+fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
+    let earlier = "b".repeat(40);
+    let mut desk = Desk::new();
+    desk.github.older.insert(URL.to_owned(), vec![commit_id(&earlier)]);
+    desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
+    let printed = desk
+        .verdict("peer", &[URL, "changes", "--sha", &earlier])
+        .expect("recorded");
+    assert!(printed.starts_with(&format!("recorded: developer changes on {URL} at {earlier}\n")));
+    assert!(settled(&printed).is_empty(), "{printed}");
+    assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
+    assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
+}

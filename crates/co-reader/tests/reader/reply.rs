@@ -256,7 +256,10 @@ fn a_session_that_broke_off_or_had_no_look_ups_gives_no_answer() {
         "{unanswered:?}"
     );
     let out_of_money = desk.reply(stream("null")).expect_err("no answer");
-    assert!(out_of_money.spent().is_some_and(|spent| spent.usd > 0.0));
+    assert!(
+        matches!(&out_of_money, ReplyError::Unanswered { spent: Some(spent), .. } if spent.usd > 0.0),
+        "{out_of_money:?}"
+    );
 }
 
 /// Breaks: leave out `--tools` or `--bare`; put the question or the key among the arguments; keep the shelf's file.

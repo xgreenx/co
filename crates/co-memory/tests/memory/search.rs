@@ -37,13 +37,3 @@ fn bm25_counts_a_repeated_query_word_once() {
         index.scored("parser refund", 10)
     );
 }
-
-#[test]
-fn an_added_passage_reweighs_every_word() {
-    let mut index = Bm25::of(["refund parser", "parser"]);
-    let before = index.scored("parser", 10);
-    index.add("parser again");
-    let rebuilt = Bm25::of(["refund parser", "parser", "parser again"]);
-    assert_ne!(index.scored("parser", 10)[..2], before[..]);
-    assert_eq!(index.scored("parser", 10), rebuilt.scored("parser", 10));
-}

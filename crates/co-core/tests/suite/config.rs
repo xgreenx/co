@@ -5,12 +5,15 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::slice;
+use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, Critical, GateName, Group, Groups,
-    MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
+    Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, CredentialShapes, Critical, GateName, Group,
+    Groups, MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
 };
+use jiff::SignedDuration;
+use regex::Regex;
 use serde::Deserialize;
 use tempfile::TempDir;
 use toml::Table;
@@ -70,17 +73,17 @@ impl Rewritten {
 
 /// Break: default to on, or need the line.
 #[test]
-fn a_plan_s_write_asks_about_its_split_only_where_the_routing_table_says_so() {
+fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_says_so() {
     let company = Rewritten::new();
     let asks = || {
-        Config::load(&company.build())
-            .expect("the tables load")
-            .routing
-            .asks_split
+        let routing = Config::load(&company.build()).expect("the tables load").routing;
+        (routing.asks_split, routing.asks_steps)
     };
-    assert!(!asks());
+    assert_eq!(asks(), (false, false));
     company.rewrite("routing.toml", "", "asks_split = true\n");
-    assert!(asks());
+    assert_eq!(asks(), (true, false));
+    company.rewrite("routing.toml", "", "asks_steps = true\n");
+    assert_eq!(asks(), (true, true));
 }
 
 /// Break: take a missing line for every member, or read `all` as the name of one.
@@ -749,7 +752,8 @@ fn a_review_glob_starting_with_a_bang_matches_as_written() {
 }
 
 /// A credential of either kind the list names is found: one by its shape, one by the text its `mixed` group holds, which
-/// counts only with a digit and a letter in it. Break: count a match whatever its group holds.
+/// counts only with a digit and a letter in it, and hides none that begins inside it. Breaks: count a match whatever its
+/// group holds; or go on behind one that does not count.
 #[test]
 fn a_note_s_credentials_are_found() {
     let approvals = Config::load(&Build::compiled())
@@ -758,12 +762,35 @@ fn a_note_s_credentials_are_found() {
     for text in [
         format!("npm_{}", "a1B2c3D4e5F6".repeat(3)),
         "made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
+        "made-up-token=a-word-made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
+        "made-up-token=the-place-of-the-made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
     ] {
         assert!(approvals.note_secret(&text).is_some(), "{text}");
+        assert!(approvals.note_shape(&text).is_some(), "{text}");
     }
     for text in ["npm_config_registry", "made-up-token=the-place-where-it-is-kept"] {
         assert_eq!(approvals.note_secret(text), None, "{text}");
+        assert_eq!(approvals.note_shape(text), None, "{text}");
     }
+}
+
+/// Each credential of a text is found, also by a shape that begins with its `mixed` group, and a long text without one is
+/// read through in no time. Breaks: go on from where the word that does not count begins, which never ends, or from its
+/// second place, which reads the rest anew at each; go on behind it; or stop at the first credential.
+#[test]
+fn a_search_finds_each_credential_and_ends() {
+    let shape = Regex::new("(?P<mixed>[a-z0-9]{2,})").expect("a pattern");
+    let found = CredentialShapes::each(&shape, "é word a1 more b2 é");
+    let found: Vec<&str> = found.map(|found| found.as_str()).collect();
+    assert_eq!(found, ["a1", "b2"]);
+
+    let shape = Regex::new(r"\bsk-(?P<mixed>[0-9A-Za-z_-]{32,})").expect("a pattern");
+    let began = Instant::now();
+    let long = "sk-".repeat(22_000);
+    assert_eq!(CredentialShapes::each(&shape, &long).count(), 0);
+    let ends = format!("{long}é sk-{}", "a1".repeat(16));
+    assert_eq!(CredentialShapes::each(&shape, &ends).count(), 1);
+    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
 }
 
 /// Without its list of credentials nothing loads: each note would pass.
@@ -814,6 +841,12 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     let readme = [("README.md", None)];
 
     let config = with(table).expect("the table loads");
+    assert_eq!(config.approvals.merge.wait_by_itself(), SignedDuration::ZERO);
+    let waits = with(&format!("{table}wait = \"5m\"\n")).expect("the table loads");
+    assert_eq!(waits.approvals.merge.wait_by_itself(), SignedDuration::from_mins(5));
+    assert!(!config.approvals.merge.takes_settings_check());
+    let settings = with(&format!("{table}settings_check = true\n")).expect("the table loads");
+    assert!(settings.approvals.merge.takes_settings_check());
     assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
     assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
     assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
@@ -853,6 +886,22 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
         let refused = with(&wrong).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
     }
+}
+
+/// Break: pass over the path rules in `Config::check`, or name one importance for each of its rules.
+#[test]
+fn a_path_rule_names_an_importance_there_is() {
+    let sample = build();
+    let loaded = Config::load(&sample).expect("the fixture loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let routing = text("routing.toml").replace("importance = \"security\"", "importance = \"secure\"");
+    assert_eq!(routing.matches("\"secure\"").count(), 2);
+    let refused = loaded.with_merge_gate(&text("approvals.toml"), &routing);
+    let why = refused.expect_err("no such importance").to_string();
+    assert!(
+        why.starts_with("no importance of a path rule \"secure\"; known: "),
+        "{why}"
+    );
 }
 
 /// A list whose entries hold a key that a later version brings.

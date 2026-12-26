@@ -11,6 +11,7 @@ use co_core::{
     At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError, PullRequestRef,
     Refusal, RoleKey, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
 };
+use co_github::Step;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
@@ -283,6 +284,17 @@ pub struct Seat {
     pub since: At,
 }
 
+/// A reviewer's `changes` that stands on a PR.
+#[derive(Clone, Copy, Debug)]
+pub struct Asking<'t> {
+    /// Who gave it.
+    pub member: &'t str,
+    /// When.
+    pub at: At,
+    /// What it says.
+    pub verdict: &'t Verdict,
+}
+
 /// A PR head that reviewers sent back: when the last change request there was recorded, and by which positions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Round {
@@ -499,13 +511,39 @@ impl Task {
             .filter(move |(_, verdict)| verdict.role == *role)
     }
 
-    /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes`, which its next
-    /// typed verdict judges; none otherwise.
+    /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes` that nobody lifted,
+    /// which its next typed verdict judges; none otherwise.
     pub fn prior(&self, pr: &PullRequestRef, member: &str, role: &RoleKey) -> &[Tags] {
-        match self.verdicts_of(pr, member, role).last() {
-            Some(last) if last.decision == Decision::Changes => &last.findings,
-            _ => &[],
+        let Some((at, last)) = self.given(pr, member, role).last() else {
+            return &[];
+        };
+        let thread = self.thread(&pr.into());
+        let mut lifts = thread.iter().filter_map(Entry::verdict).filter(|v| v.role == *role);
+        if last.decision != Decision::Changes || lifts.any(|v| v.lifts.get(member) == Some(&at)) {
+            return &[];
         }
+        &last.findings
+    }
+
+    /// Each `changes` in `role` that stands on a PR: the last verdict there of a member other than its author, which no
+    /// other review lifted.
+    pub fn asking(&self, pr: &PullRequestRef, role: &RoleKey) -> Vec<Asking<'_>> {
+        let author = self.self_reviewer(pr);
+        let mut last: IndexMap<&str, Asking<'_>> = IndexMap::new();
+        for entry in self.thread(&pr.into()) {
+            let Some(verdict) = entry.counted().filter(|verdict| verdict.role == *role) else {
+                continue;
+            };
+            for lifted in verdict.lifts.keys() {
+                last.shift_remove(lifted.as_str());
+            }
+            let member = self.member_id(&entry.event.session);
+            let at = entry.event.at;
+            last.insert(member, Asking { member, at, verdict });
+        }
+        let mut asking: Vec<Asking<'_>> = last.into_values().collect();
+        asking.retain(|one| one.verdict.decision == Decision::Changes && Some(one.member) != author);
+        asking
     }
 
     /// Whether `member`'s own last verdict in `role` on a PR approves what its one before asked to change.
@@ -587,6 +625,15 @@ pub struct Turns<'t, 'c, C: Carries + ?Sized> {
 /// The verdicts that count, each by its member and position.
 type Ballots<'t> = IndexMap<(&'t str, &'t str), &'t Verdict>;
 
+/// What a request's verdicts come to at a commit.
+#[derive(Default)]
+pub(crate) struct Tally<'t> {
+    /// Those that count there by what was read.
+    pub(crate) whole: Ballots<'t>,
+    /// The approves given at another commit, each with what the request changes otherwise since.
+    pub(crate) stepped: IndexMap<(&'t str, &'t str), (&'t Verdict, Step)>,
+}
+
 /// Members' seats, each a member in a position.
 type Seats<'t> = IndexSet<(&'t str, &'t str)>;
 
@@ -603,14 +650,38 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// counts too at each commit the thread held when it was given, so one at an older commit takes back its member's
     /// approve. A since-read counts only while its `since_base` is the head of the member's typed verdict
     /// in that position just before it, and as an approve only where each step from the whole read on stayed on the base
-    /// ([`Carries::reads_on`]). One given as the PR's author by a member another has replaced counts nowhere:
+    /// ([`Carries::reads_on`]). One that another member's review lifted counts nowhere, nor does what its giver said
+    /// before it. One given as the PR's author by a member another has replaced counts nowhere:
     /// it was no review then, and is no self-review now.
+    ///
+    /// An approve whose reviewer need not read what changed since counts too ([`Turns::looks`]).
     pub fn ballots(
         &mut self,
         subject: &Subject,
         sha: Option<&Sha>,
         until: Option<usize>,
     ) -> Result<Ballots<'t>, C::Error> {
+        let tally = self.tally(subject, sha, until)?;
+        if tally.stepped.is_empty() {
+            return Ok(tally.whole);
+        }
+        let looks = self.recalls(&tally, (subject, sha), until).looks();
+        let stand = looks.into_iter().filter(|look| look.recall.is_none());
+        let stand: Vec<_> = stand
+            .map(|look| ((look.member, look.verdict.role.as_str()), look.verdict))
+            .collect();
+        // Given before those at the head.
+        Ok(stand.into_iter().chain(tally.whole).collect())
+    }
+
+    /// The verdicts that count by what was read, and the approves of members whose last verdict was given at another
+    /// commit.
+    pub(crate) fn tally(
+        &mut self,
+        subject: &Subject,
+        sha: Option<&Sha>,
+        until: Option<usize>,
+    ) -> Result<Tally<'t>, C::Error> {
         let task = self.task;
         let linked = subject.pull_request().filter(|pr| task.prs.contains_key(*pr));
         let named = linked.zip(sha);
@@ -622,7 +693,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         };
         let thread = task.thread(subject);
         let thread = &thread[..until.map_or(thread.len(), |until| until.min(thread.len()))];
+        let measured = match named {
+            Some((pr, sha)) => self.steps(pr, sha, thread, (&at, &kept))?,
+            None => Vec::new(),
+        };
         let mut latest = IndexMap::new();
+        let mut stepped = IndexMap::new();
         let mut held = BTreeSet::new();
         let mut last: HashMap<(&str, &str), &Verdict> = HashMap::new();
         let mut steps: HashMap<(&str, &str), Vec<(&Verdict, &Verdict)>> = HashMap::new();
@@ -631,6 +707,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
+            for lifted in verdict.lifts.keys() {
+                let seat = (lifted.as_str(), verdict.role.as_str());
+                latest.shift_remove(&seat);
+                stepped.shift_remove(&seat);
+            }
             let key = (task.member_id(&entry.event.session), verdict.role.as_str());
             let steps = steps.entry(key).or_default();
             match verdict.read {
@@ -658,7 +739,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     Some(pr) => self.carry.on_base(pr, verdict)?,
                     None => true,
                 };
-            if !(stands || late || kept.contains(&verdict)) {
+            let step = measured.iter().find(|(given, _)| ptr::eq(*given, verdict));
+            if !(stands || late || kept.contains(&verdict) || step.is_some()) {
                 continue;
             }
             let mut whole = true;
@@ -669,10 +751,44 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             }
             if whole {
                 latest.shift_remove(&key);
-                latest.insert(key, verdict);
+                stepped.shift_remove(&key);
+                match step {
+                    Some((_, step)) => drop(stepped.insert(key, (verdict, step.clone()))),
+                    None => drop(latest.insert(key, verdict)),
+                }
             }
         }
-        Ok(latest)
+        Ok(Tally { whole: latest, stepped })
+    }
+
+    /// Each member's last verdict in `thread`, per position, where it is an approve that neither one of `at` nor `kept`
+    /// makes count, with what the request changes otherwise since; the author's own is none.
+    fn steps(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        thread: &[Entry<'t>],
+        (at, kept): (&BTreeSet<Option<&Sha>>, &[&'t Verdict]),
+    ) -> Result<Vec<(&'t Verdict, Step)>, C::Error> {
+        let task = self.task;
+        let author = task.self_reviewer(pr);
+        let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
+        for entry in thread {
+            if let Some(verdict) = entry.counted() {
+                last.insert((task.member_id(&entry.event.session), verdict.role.as_str()), verdict);
+            }
+        }
+        let mut steps = Vec::new();
+        for ((member, _), verdict) in last {
+            let counts = at.contains(&verdict.sha.as_ref()) || kept.contains(&verdict);
+            if verdict.decision != Decision::Approve || counts || Some(member) == author {
+                continue;
+            }
+            if let Some(step) = self.carry.step(pr, sha, verdict)? {
+                steps.push((verdict, step));
+            }
+        }
+        Ok(steps)
     }
 
     /// The earlier heads whose verdicts count at `sha` of a linked PR, nearest first; none for another subject.
@@ -725,8 +841,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     }
 
     /// Each reviewing member and position whose latest verdict at one commit asks for changes: a member in two
-    /// positions objects in each on its own. Another member's approval of the same position does not lift it. `until`
-    /// as in [`Turns::ballots`].
+    /// positions objects in each on its own. Another member's approval of the same position alone does not lift it: that
+    /// member's review names it in its `lifts`. `until` as in [`Turns::ballots`].
     pub fn objectors(
         &mut self,
         pr: &PullRequestRef,

@@ -5,22 +5,20 @@ use std::fmt;
 
 use crate::{Plan, Row, RowState};
 use co_core::{Body, EveryLine as _};
-use co_github::github::GitHub;
 
-use crate::board::Links;
 use crate::called::{self, called};
 use crate::order::{OrderError, Orders};
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
 use crate::spec::{Building, Spec};
 use crate::store::{ReadStore, StoreError};
-use crate::task::{Task, TaskFile, Tasks as _};
+use crate::task::{NoCarry, Task, TaskFile, Tasks as _};
 
 /// How many ended rows stand there with what was said at their end.
 const ENDED_SHOWN: usize = 5;
 
 /// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on,
-/// its open blockers and how much work its subtasks are. Then the open ones, the rows of the plan `co plan` last wrote,
+/// its open blockers and how much work its subtasks are. Then the open ones, the rows of its plan,
 /// as `co order` orders them, each with its owner and its points, the last ended ones with what was said at their end,
 /// and the features of its `spec.md` that no row builds.
 pub struct Page(String);
@@ -80,6 +78,19 @@ impl fmt::Display for Work {
     }
 }
 
+/// How far the open rows of a task are, in words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowStages {
+    /// How many rows are at each stage.
+    pub sum: String,
+    /// How old this is, in words, where that is worth a word.
+    pub old: Option<String>,
+    /// Why some rows are missing.
+    pub untold: Option<String>,
+    /// Each row that somebody told of, by its id: its stage, what comes next and its requests.
+    pub rows: BTreeMap<String, String>,
+}
+
 /// Why a task has no page.
 #[derive(Debug, thiserror::Error)]
 pub enum PageError {
@@ -95,18 +106,17 @@ pub enum PageError {
 }
 
 impl Page {
-    /// The page of `task` in `store`, its PRs' states read from `github`; without one, each PR shows by
-    /// its turn. Without `questions` it says that they are not known.
+    /// The page of `task` in `store`, from its files alone. Without `questions` or `stages` it says that they are not
+    /// known.
     pub fn of(
         store: &ReadStore,
         task: &Task,
-        github: Option<&dyn GitHub>,
         questions: Option<&TaskQuestions>,
+        stages: Option<&RowStages>,
     ) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
-        let snapshot = store.snapshot()?;
-        let plan = Plan::from(snapshot.planned(&task.id)?.as_str());
-        let orders = Orders::of(&snapshot)?;
+        let plan = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str());
+        let orders = Orders::of(store)?;
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
         if let Some(telling) = task.telling {
             page += &format!("in a chat: {telling}\n");
@@ -121,10 +131,19 @@ impl Page {
             let names: Vec<String> = names.into_iter().map(|name| called(name).to_string()).collect();
             page += &format!("  {}: {}\n", called(role), names.join(", "));
         }
-        let links = github.map_or_else(Links::default, |github| Links::of(github, [task]));
-        let open = links.open(task);
-        page += &format!("pull requests, {} open of {}\n", open.len(), task.prs.len());
-        page.extend(open);
+        page += &format!(
+            "pull requests, {} open of {}\n",
+            task.unsettled().count(),
+            task.prs.len()
+        );
+        let mut carry = NoCarry;
+        let mut turns = task.turns(&mut carry);
+        for pr in task.unsettled() {
+            let Ok(turn) = turns.turn(pr);
+            if let Some(turn) = turn {
+                page += &format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since);
+            }
+        }
         if questions.is_none() {
             page += "whether a question holds it is not known: the daemon did not tell\n";
         }
@@ -142,6 +161,15 @@ impl Page {
             );
         }
         page += &format!("{}\n", Work::of(&plan));
+        page += &match stages {
+            Some(RowStages { sum, untold: None, .. }) if sum.is_empty() => String::new(),
+            Some(RowStages { sum, old, untold, .. }) => {
+                let old = old.as_ref().map(|old| format!(", {old}")).unwrap_or_default();
+                let untold = untold.as_ref().map(|why| format!("; of some it is not known: {why}"));
+                format!("how far they are{old}: {sum}{}\n", untold.unwrap_or_default())
+            }
+            None => "how far they are is not told yet: ask again in a minute\n".to_owned(),
+        };
         let mut rows = plan.open_rows();
         rows.sort_by(|one, other| orders.by_row(task, one, other));
         for row in rows {
@@ -150,6 +178,9 @@ impl Page {
                 .map(|points| format!("  points {points}"))
                 .unwrap_or_default();
             page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
+            if let Some(stage) = stages.and_then(|stages| stages.rows.get(row.id())) {
+                page += &format!("    {stage}\n");
+            }
         }
         let ended = task.events.iter().rev().filter_map(|event| match &event.body {
             Body::Finished(end) if end.seen.is_some() || !end.parts.is_empty() => Some(end),
@@ -171,13 +202,13 @@ impl Page {
             }
         }
         let own = task.id.as_str();
-        let spec: Result<Spec, _> = snapshot.text(own, TaskFile::Spec)?.parse();
+        let spec: Result<Spec, _> = store.text(own, TaskFile::Spec)?.parse();
         let unread = spec.is_err();
         let spec = spec.unwrap_or_default();
         let features = spec.features().len();
         if features > 0 {
-            let text = |id: &str| snapshot.text(id, TaskFile::Plan);
-            let building = Building::of(&BTreeSet::from([own]), &snapshot.tasks()?.tasks, text)?;
+            let text = |id: &str| store.text(id, TaskFile::Plan);
+            let building = Building::of(&BTreeSet::from([own]), &store.tasks()?.tasks, text)?;
             let missing: Vec<&str> = building
                 .missing(own, &spec)
                 .map(|feature| feature.name.as_str())

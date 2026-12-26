@@ -70,6 +70,11 @@ impl Lineup {
         self.tasks.get(id).copied()
     }
 
+    /// How many open rows all tasks have.
+    pub(crate) fn open_rows(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Where the open row `key` stands in its task.
     pub(crate) fn row(&self, key: &Subtask) -> Option<Spot> {
         self.rows.get(key).copied()

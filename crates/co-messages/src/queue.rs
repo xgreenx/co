@@ -129,11 +129,12 @@ pub enum Resolve {
         /// What the caller adds.
         text: String,
     },
-    /// Park the ask until an event: a message's answer, a pull request's merge or close, or a moment.
+    /// Park the ask until an event: a message's answer, a pull request's merge or close, a row done, a question answered, a
+    /// release out or a run over.
     Park {
         /// The ask.
         item: MessageId,
-        /// When it returns.
+        /// What returns it.
         until: Until,
         /// Why it waits.
         reason: String,
@@ -208,6 +209,17 @@ pub struct LastMergeLinesRoute;
 impl Route for LastMergeLinesRoute {
     const NAME: &'static str = "queue.last_merge_lines";
     type Ask = PullRequestRef;
+    type Answer = Vec<MergeLine>;
+    const WRITES: bool = false;
+}
+
+/// `queue.standing_merge_lines`: each member's last merge line on each pull request, but for an answered one and one
+/// whose merge by itself was started at its head.
+pub struct StandingLinesRoute;
+
+impl Route for StandingLinesRoute {
+    const NAME: &'static str = "queue.standing_merge_lines";
+    type Ask = ();
     type Answer = Vec<MergeLine>;
     const WRITES: bool = false;
 }

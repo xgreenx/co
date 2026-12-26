@@ -1,0 +1,296 @@
+//! The question at half of a row's time and at its end: whom it goes to, what it tells, and when nobody is asked.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use co_core::{At, Build};
+use co_messages::messages::WatcherNotice;
+use co_messages::messages::record::{MessageId, Parked, Record, Sent, Wake};
+use co_run::Runs;
+use co_store::roster::{Change, Except};
+use co_store::{Need, Needed, Stands};
+use co_watch::duty::Passed;
+use co_watch::overtime::Overtime;
+
+use crate::duties::Desk;
+
+const TASK: &str = "T-0001";
+const COOK: &str = "local_cook";
+/// The request of the row.
+const URL: &str = "https://github.com/acme/shop/pull/12";
+
+impl Desk {
+    /// A desk where a cook may take rows of the plan, one line each, and a first pass was at ten.
+    fn kitchen(rows: &[&str]) -> Desk {
+        let desk = Desk::new();
+        desk.hire(COOK, "cook", "developer");
+        let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+        fs::write(desk.task_file("plan.md"), format!("{head}{}\n", rows.join("\n"))).unwrap();
+        assert_eq!(desk.asks("10:00"), [""; 0]);
+        desk
+    }
+
+    fn task_file(&self, name: &str) -> PathBuf {
+        self.tasks.root().join(TASK).join(name)
+    }
+
+    /// A line of the log at `clock` by the cook.
+    fn logs(&self, clock: &str, kind: &str, rest: &str) {
+        let mut log = OpenOptions::new()
+            .append(true)
+            .open(self.task_file("events.jsonl"))
+            .unwrap();
+        writeln!(
+            log,
+            r#"{{"v":1,"at":"2026-12-17T{clock}:00+00:00","kind":"{kind}","session":"{COOK}",{rest}}}"#
+        )
+        .unwrap();
+    }
+
+    fn takes(&self, clock: &str, row: &str) {
+        let rest = format!(r#""role":"developer","member":"{COOK}","name":"cook","row":"{row}","repos":[]"#);
+        self.logs(clock, "taken", &rest);
+    }
+
+    /// The cook links the request to `row`.
+    fn requests(&self, clock: &str, row: &str) {
+        self.logs(clock, "pr", &format!(r#""url":"{URL}","author":"""#));
+        self.logs(clock, "pr-row", &format!(r#""url":"{URL}","row":"{row}""#));
+    }
+
+    /// The owner stops all but another row.
+    fn holds(&self, clock: &str) {
+        let held = Change::Held {
+            at: format!("2026-12-17T{clock}:00+00:00").parse().unwrap(),
+            entry: format!("stop {clock}"),
+            words: "stop".to_owned(),
+            except: Except::from([format!("{TASK}/Flour")]),
+        };
+        self.roster(held, "held");
+    }
+
+    fn lifts(&self, clock: &str) {
+        let lifted = Change::Lifted {
+            at: format!("2026-12-17T{clock}:00+00:00").parse().unwrap(),
+            entry: format!("lift {clock}"),
+            words: "go on".to_owned(),
+            stops: None,
+        };
+        self.roster(lifted, "lifted");
+    }
+
+    /// What a pass at `clock` asked the cook, where one point has 15 minutes and three have 40.
+    fn asks(&self, clock: &str) -> Vec<String> {
+        self.at(&format!("2026-12-17T{clock}:00Z"));
+        let [build, queue] = ["build", "queue"].map(|name| self.tasks.root().join(name));
+        for folder in [&build, &queue] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n3 = \"40m\"\n").unwrap();
+        let mut duty = Overtime {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(&self.room),
+            runs: Runs::at(queue).unwrap(),
+            build: Build::at(build),
+        };
+        let Passed::Told(ids) = self.duties.turn(&mut duty) else {
+            panic!("the turn did not run")
+        };
+        let sent = ids.into_iter().map(|id| self.room.logged(id));
+        sent.map(|sent| {
+            assert_eq!((sent.to, sent.notice), (vec![COOK.to_owned()], true));
+            sent.text
+        })
+        .collect()
+    }
+}
+
+impl Desk {
+    /// An ask of the baker's that `reader` reads at `clock`.
+    fn hands(&self, reader: &str, clock: &str, id: &str) -> MessageId {
+        let (id, at) = (id.parse().unwrap(), Desk::moment(clock));
+        let ask = WatcherNotice {
+            address: reader.to_owned(),
+            to: vec![reader.to_owned()],
+            text: "Which flour?".to_owned(),
+            at,
+            wake: Wake::Now,
+        };
+        let sent = Sent {
+            sender: "local_baker".to_owned(),
+            name: "baker".to_owned(),
+            notice: false,
+            ..ask.sent(id)
+        };
+        self.room.add(vec![Record::Sent(sent)]).unwrap();
+        self.room.mark_read(reader, &[id], at).unwrap();
+        id
+    }
+
+    /// The cook parks the ask `id` until run 128.
+    fn waits_for_a_run(&self, clock: &str, id: MessageId) {
+        let parked = Parked {
+            id,
+            by: COOK.to_owned(),
+            at: Desk::moment(clock),
+            until: "run 128".parse().unwrap(),
+            reason: "It weighs the flour.".to_owned(),
+        };
+        self.room.add(vec![parked.into()]).unwrap();
+    }
+
+    fn moment(clock: &str) -> At {
+        format!("2026-12-17T{clock}:00+00:00").parse().unwrap()
+    }
+}
+
+/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked, or of one whose member left; or count the time before the park's
+/// end.
+#[test]
+fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
+    let desk = Desk::kitchen(&[]);
+    let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")].map(|(clock, id)| desk.hands(COOK, clock, id));
+    desk.hands("local_gone", "10:00", "M-200103");
+    desk.waits_for_a_run("10:05", second);
+    assert_eq!(desk.asks("10:14"), [""; 0]);
+    let question = |ask: MessageId, used: &str| {
+        format!(
+            "The time of these asks is over, 15 min each. What holds them up?\n- {ask} from baker, {used} with you\nAnswer \
+             each now, hand it on, or park it until what it waits for: `co msg park M-… --until <cause> --reason <why>`. \
+             Work that is larger gets a row of a plan, and the ask an answer that names it."
+        )
+    };
+    assert_eq!(desk.asks("10:15"), [question(first, "15 min")]);
+    assert_eq!(desk.asks("10:40"), [""; 0]);
+
+    let over = Needed {
+        need: Need::of("run 128"),
+        stands: Stands::Done,
+    };
+    desk.room.meet(&[over], Desk::moment("11:00")).unwrap();
+    assert_eq!(desk.asks("11:14"), [""; 0]);
+    assert_eq!(desk.asks("11:16"), [question(second, "16 min")]);
+}
+
+/// Break: ask at the first pass of asks that lay there before it.
+#[test]
+fn the_first_pass_asks_of_no_ask() {
+    let desk = Desk::new();
+    desk.hire(COOK, "cook", "developer");
+    desk.hands(COOK, "10:00", "M-200101");
+    assert_eq!(desk.asks("12:00"), [""; 0]);
+    assert_eq!(desk.asks("12:05"), [""; 0]);
+}
+
+const OVEN: &str = "| Oven. bake | cook (took; was free (developer)) | a.rs | – | 3 | open |";
+const DOOR: &str = "| Door. open | cook (took; was free (developer)) | b.rs | – | 3 | open |";
+
+/// Breaks: ask at each pass; ask at the end alone; or forget at half what was asked before.
+#[test]
+fn a_member_is_asked_once_at_half_of_the_time_and_once_at_its_end() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    assert_eq!(desk.asks("10:19"), [""; 0]);
+
+    let half = desk.asks("10:20");
+    assert_eq!(
+        half,
+        [
+            "The time of T-0001/Oven is half over: 20 min used of 40 min, and no request is open. What holds it up, and is \
+             there a quicker way? `co` saw 0 min in reviews and 0 min in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m \
+          --row T-0001/Oven`, so that it is mended for everybody. Leave out no review and no test for the time."
+        ]
+    );
+    assert_eq!(desk.asks("10:39"), [""; 0]);
+
+    let end = desk.asks("10:40");
+    assert!(
+        end[0].starts_with("The time of T-0001/Oven is over: 40 min used of 40 min. What held it up?"),
+        "{end:?}"
+    );
+    assert_eq!(desk.asks("12:00"), [""; 0]);
+}
+
+/// Breaks: ask at half beside an open request; or hold the end back for it.
+#[test]
+fn an_open_request_is_an_answer_at_half_and_none_at_the_end() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    desk.requests("10:15", "Oven");
+    assert_eq!(desk.asks("10:30"), [""; 0]);
+    assert_eq!(desk.asks("10:45").len(), 1);
+}
+
+/// Breaks: count the time of the member before for the one that took the row after; or pass over the second because the first
+/// was asked.
+#[test]
+fn whoever_takes_a_row_that_was_let_go_has_the_whole_time() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    assert_eq!(desk.asks("10:38").len(), 1);
+    let left = r#""name":"cook","row":"Oven","waits":[],"done":"","left":"","tried":"","known":"","changes":"""#;
+    desk.logs("10:38", "left", left);
+    desk.takes("10:50", "Oven");
+
+    assert_eq!(desk.asks("11:09"), [""; 0]);
+    assert!(desk.asks("11:10")[0].starts_with("The time of T-0001/Oven is half over: 20 min used of 40 min"));
+    assert!(desk.asks("11:30")[0].starts_with("The time of T-0001/Oven is over: 40 min used of 40 min."));
+}
+
+/// Breaks: give each row of one take its own time alone; or ask once for each of them.
+#[test]
+fn rows_taken_together_have_their_times_together() {
+    let desk = Desk::kitchen(&[OVEN, DOOR]);
+    desk.takes("10:00", "Oven");
+    desk.takes("10:00", "Door");
+    assert_eq!(desk.asks("10:39"), [""; 0]);
+    let half = desk.asks("10:40");
+    assert_eq!(half.len(), 1);
+    assert!(
+        half[0].starts_with("The time of T-0001/Oven, T-0001/Door is half over: 40 min used of 1 h 20 min"),
+        "{half:?}"
+    );
+}
+
+/// Breaks, each in turn: ask about a row that waits for another; one whose merged request waits to be seen live; or the time
+/// that the owner's hold took; or forget over a hold that it was asked.
+#[test]
+fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
+    let waits = OVEN.replace("–", "Flour");
+    let flour = "| Flour. mill | free (developer) | c.rs | – | 3 | open |";
+    let desk = Desk::kitchen(&[&waits, flour]);
+    desk.takes("10:00", "Oven");
+    assert_eq!(desk.asks("11:00"), [""; 0], "it waits");
+
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    desk.requests("10:05", "Oven");
+    desk.logs("10:10", "settled", &format!(r#""url":"{URL}","state":"merged""#));
+    assert_eq!(desk.asks("11:00"), [""; 0], "it merged");
+
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    desk.holds("10:10");
+    assert_eq!(desk.asks("11:00"), [""; 0], "the owner holds it");
+    desk.lifts("11:00");
+    assert_eq!(desk.asks("11:09"), [""; 0], "it had 19 minutes");
+    assert_eq!(desk.asks("11:10").len(), 1);
+    desk.holds("11:11");
+    assert_eq!(desk.asks("11:12"), [""; 0]);
+    desk.lifts("11:13");
+    assert_eq!(desk.asks("11:14"), [""; 0], "it was asked before the hold");
+}
+
+/// Break: ask at the first pass about the time that went before it.
+#[test]
+fn the_first_pass_asks_nobody() {
+    let desk = Desk::new();
+    desk.hire(COOK, "cook", "developer");
+    let head = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+    fs::write(desk.task_file("plan.md"), format!("{head}{OVEN}\n")).unwrap();
+    desk.takes("10:00", "Oven");
+    assert_eq!(desk.asks("12:00"), [""; 0]);
+    assert_eq!(desk.asks("12:05"), [""; 0]);
+}

@@ -279,6 +279,7 @@ impl Reader {
                     note,
                     checks,
                     findings,
+                    back,
                     sha: _,
                     role: _,
                     required: _,
@@ -290,13 +291,14 @@ impl Reader {
                     since_bytes: _,
                     unled: _,
                     beside: _,
+                    lifts: _,
                 } = &**verdict;
                 let did = Did::Judged {
                     pr: subject.pull_request().cloned(),
                     decision: *decision,
                 };
                 let found = findings.iter().flat_map(|tags| [&tags.place, &tags.rule, &tags.text]);
-                let texts = [note].into_iter().chain(checks).chain(found);
+                let texts = [note].into_iter().chain(checks).chain(found).chain(back);
                 let subject = Cow::Owned(subject.to_string());
                 (did, texts.map(|text| text.into()).chain([subject]).collect())
             }
@@ -350,6 +352,8 @@ impl Reader {
             | Body::Paused(_)
             | Body::Resumed(_)
             | Body::Unplaced(_)
+            | Body::RowCancelled(_)
+            | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)
             | Body::KeptBack(_)
@@ -364,6 +368,7 @@ impl Reader {
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::Published(_)
+            | Body::RunOver(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
@@ -382,6 +387,7 @@ impl Reader {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::Finished(_)
+            | Body::ReviewsJudged(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)

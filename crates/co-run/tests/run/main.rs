@@ -2,8 +2,14 @@
 //! tests, and a run taken out. Each command says over a named pipe that it started and goes on when a second one says
 //! so, so no test waits for a time.
 
+mod away;
+mod builds;
+mod door;
 mod lanes;
+mod machine;
+mod there;
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
@@ -17,13 +23,13 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::company::Settings;
-use co_core::{At, Clock as _, Refusal, SystemClock};
-use co_fixtures::Program as _;
+use co_core::{At, Build, Clock as _, Refusal, SystemClock};
 use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
+use co_fixtures::{AnySystem, Program as _};
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Lane, Out, Over, Place, Places, Runs, RunsError, Standing, State, Stop, Turn,
-    What,
+    End, Entry, Files, Follow, GRACE, Lane, Lanes, Out, Over, Place, Places, Reach, Runs, RunsError, Sends, Standing,
+    Starts, State, Stop, Turn, What,
 };
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
@@ -39,10 +45,14 @@ const ENTRY: &str = "CO_RUN_TEST_ENTRY";
 const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
 /// The script that has another machine run the command.
 const AWAY: &str = "CO_RUN_TEST_AWAY";
+/// The folder of a bench whose `call` reaches another machine.
+const THERE: &str = "CO_RUN_TEST_THERE";
 /// How many places the main lane has; one where it is not set.
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
 const AWAY_PLACES: &str = "CO_RUN_TEST_AWAY_PLACES";
+/// How long the run's command may say nothing.
+const SILENCE: &str = "CO_RUN_TEST_SILENCE";
 /// Set where the run's process ends as soon as it has its turn.
 const ENDS: &str = "CO_RUN_TEST_ENDS";
 
@@ -92,7 +102,10 @@ fn a_run() {
     let (stop, news) = (FileStop(folder.clone()), Told(folder));
     let entry: Entry = serde_json::from_str(&var(ENTRY)).expect("a run");
     let queue = Runs::at(runs).expect("the queue");
-    let mut turn = Turn::take(queue, entry, io::stdin()).expect("its place");
+    let silence = std::env::var(SILENCE).ok().map(|time| time.parse().expect("a time"));
+    let mut turn = Turn::take(queue, entry, io::stdin())
+        .expect("its place")
+        .ended_after(silence);
     let of = |name| std::env::var(name).map_or(NonZeroUsize::MIN, |places| places.parse().expect("a number"));
     let places = Places {
         main: of(PLACES),
@@ -103,8 +116,27 @@ fn a_run() {
             std::process::exit(0);
         }
         let script = if turn.lane() == Lane::Away { AWAY } else { SCRIPT };
-        let script = std::env::var_os(script).map(PathBuf::from);
-        let Some(back) = turn.run(script, &SystemClock).expect("an end") else {
+        let there = std::env::var(THERE).ok().filter(|_| turn.lane() == Lane::Away);
+        let github = there.as_ref().map(|there| format!("file://{there}/github"));
+        let starts = match (&there, &github) {
+            (Some(there), Some(github)) => {
+                let lanes = Lanes::of(&Build::at(there)).expect("the settings");
+                Starts::There(Box::new(Sends {
+                    leaves: lanes.leaving().expect("what may leave").clone(),
+                    github,
+                    search: &away::Finds,
+                    runner: Box::new(AnySystem),
+                    machine: Ok(co_run::Machine {
+                        call: Reach::Program(vec![format!("{there}/call")]),
+                        opens: Duration::from_secs(20),
+                        silent: Duration::from_secs(20),
+                        kept: 2_000_000,
+                    }),
+                }))
+            }
+            _ => std::env::var_os(script).map_or(Starts::Folder, |script| Starts::Script(script.into())),
+        };
+        let Some(back) = turn.run(starts, &SystemClock).expect("an end") else {
             break;
         };
         turn = back;
@@ -199,6 +231,22 @@ impl Machine {
         }
     }
 
+    /// The run of [`Machine::talking`] whose command first leaves a server behind, outside its group: both have started.
+    fn leaving(&self, name: &str) -> u64 {
+        let (up, go) = (self.pipe("server.up"), self.pipe("server.go"));
+        let mut what = self.talking(name);
+        let server = format!(
+            "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
+            up.display(),
+            go.display()
+        );
+        what.command[2].insert_str(0, &server);
+        let id = self.add(what);
+        self.started("server");
+        self.started(name);
+        id
+    }
+
     fn add(&self, what: What) -> u64 {
         self.add_with(what, &[])
     }
@@ -227,6 +275,13 @@ impl Machine {
     /// Lets the run's command end.
     fn go(&self, name: &str) {
         fs::write(self.path(&format!("{name}.go")), "go\n").expect("a word");
+    }
+
+    /// Lets a place go. A program that another test starts at that moment holds its lock too, until it is its own.
+    fn leaves(&self, place: Place) {
+        let id = place.id();
+        drop(place);
+        self.ended(id);
     }
 
     /// Waits until the run's process is gone, and says how it stands.
@@ -401,6 +456,7 @@ fn what_a_killed_run_started_keeps_its_place() {
     machine.ended(third);
 }
 
+/// Breaks: leave out the last number given, and the last run is not found; take an empty order for no runs, and none is.
 #[test]
 fn only_the_runs_asked_for_are_read() {
     let machine = Machine::new();
@@ -409,11 +465,19 @@ fn only_the_runs_asked_for_are_read() {
         machine.ended(id);
     }
     let [first, second, third] = ids;
-    let read = machine.runs.only(|id| id != second).expect("the runs");
+    let only = |from| {
+        let read = machine.runs.only(from, |id| id != second).expect("the runs");
+        read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>()
+    };
     assert_eq!(
-        read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(),
-        [first, third]
+        [only(0), only(second), only(third + 1)],
+        [vec![first, third], vec![third], vec![]]
     );
+    fs::remove_file(machine.path(&format!("runs/{first}.json"))).expect("no file");
+    assert_eq!(only(0), [third]);
+    // Whoever gives a number empties the file before they write the next.
+    fs::write(machine.path("runs/order"), "").expect("a file");
+    assert_eq!([only(0), only(third + 1)], [vec![third], vec![]]);
 }
 
 /// Break: keep no run in `Runs::queued` that is over, and each look reads every run there was.
@@ -470,7 +534,7 @@ fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
         }
         // The next in line alone.
         assert_eq!(woken, 1);
-        drop(waiting.pop_front());
+        waiting.pop_front().into_iter().for_each(|place| machine.leaves(place));
     }
 }
 
@@ -515,8 +579,64 @@ fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
     };
     let behind = [longest.id(), first.id()].map(|id| (id, Lane::Main));
     assert_eq!(look(), Standing::Behind(behind.to_vec()));
-    drop(first);
+    machine.leaves(first);
     assert_eq!(look(), Standing::First(1));
+}
+
+/// Breaks: settle no run at an add; settle one that goes on, or one after it; give a number below
+/// it once the last one given is lost.
+#[test]
+fn no_look_opens_a_run_that_was_over_at_the_last_add() {
+    let machine = Machine::new();
+    let numbers = || {
+        let seen = machine.runs.unsettled().expect("the runs");
+        seen.iter().map(|seen| seen.entry.id).collect::<Vec<_>>()
+    };
+    let over = machine.add(machine.what(&["true"]));
+    machine.ended(over);
+    let going = machine.add(machine.talking("going"));
+    machine.started("going");
+    let after = machine.add(machine.what(&["true"]));
+    assert_eq!(numbers(), [going, after]);
+    // It waits for the one that goes on, in the same clone.
+    machine.go("going");
+    machine.ended(going);
+    machine.ended(after);
+    let last = machine.add(machine.what(&["true"]));
+    machine.ended(last);
+    assert_eq!(numbers(), [last]);
+    for id in [over, going, after, last] {
+        fs::remove_file(machine.path(&format!("runs/{id}.json"))).expect("its file");
+    }
+    fs::remove_file(machine.path("runs/order")).expect("the last number");
+    let next = machine.add(machine.what(&["true"]));
+    assert_eq!(next, last);
+    machine.ended(next);
+}
+
+/// Break: settle a run that went alone as soon as it is over.
+#[test]
+fn a_run_that_went_alone_is_read_until_it_makes_no_run_a_further_part() {
+    let machine = Machine::new();
+    let alone = What {
+        alone: true,
+        ..machine.what(&["true"])
+    };
+    let first = machine.add(alone);
+    machine.ended(first);
+    let unsettled = |minutes| {
+        let later = SystemClock.now() + SignedDuration::from_mins(minutes);
+        machine.leaves(
+            machine
+                .runs
+                .add(machine.what(&["true"]), later.into())
+                .expect("a place"),
+        );
+        let seen = machine.runs.unsettled().expect("the runs");
+        seen.iter().any(|seen| seen.entry.id == first)
+    };
+    assert!(unsettled(9));
+    assert!(!unsettled(11));
 }
 
 /// Break: remember no run that is over.
@@ -625,6 +745,47 @@ fn a_run_alone_waits_for_both_lanes_and_holds_both() {
         order[4..],
         ["alone starts", "alone ends", "behind starts", "behind ends"]
     );
+}
+
+/// Breaks: let a quiet run go beside one of the other lane, wait for one that has not started, or wait for one on another
+/// machine.
+#[test]
+fn a_quiet_run_goes_once_nothing_else_runs_here() {
+    let machine = Machine::new();
+    let main = machine.add(machine.talking("main"));
+    machine.started("main");
+    let (waits, away) = (machine.what(&["true"]), machine.what(&["true"]));
+    let now = SystemClock.now().into();
+    // It waits behind the one that runs.
+    let _waits = machine.runs.add(waits, now).expect("a place");
+    let away = What {
+        lane: Lane::Away,
+        ..away
+    };
+    let away = machine.runs.add(away, now).expect("a place");
+    let mut there = away.entry().clone();
+    there.started = Some(now);
+    let file = machine.path(&format!("runs/{}.json", there.id));
+    fs::write(file, serde_json::to_string(&there).expect("a document")).expect("its file");
+
+    let short = What {
+        lane: Lane::Short,
+        ..machine.apart("short")
+    };
+    let short = machine.runs.add(short, now).expect("a place");
+    let standing = |quiet| {
+        let entry = Entry {
+            quiet,
+            ..short.entry().clone()
+        };
+        let stands = machine.runs.standing(&entry, NonZeroUsize::MIN, &mut Over::default());
+        stands.expect("a look")
+    };
+    assert_eq!(standing(false), Standing::First(1));
+    assert_eq!(standing(true), Standing::Behind(vec![(main, Lane::Main)]));
+    machine.go("main");
+    machine.ended(main);
+    assert_eq!(standing(true), Standing::First(1));
 }
 
 /// Breaks: count a run on another machine among those here; have a measurement here wait for it.
@@ -800,6 +961,23 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     machine.go("waits");
     assert_eq!(machine.ended(new), State::Ended(End::Passed));
     assert_eq!(machine.ended(waits), State::Ended(End::Passed));
+}
+
+/// Break: read the folder from its first run on, and a member's end reads every run the machine ever had.
+#[test]
+fn the_runs_since_a_moment_are_read_from_the_newest_back() {
+    let machine = Machine::new();
+    let moment = |hours| At::from(Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours));
+    let ids = [1, 2, 3].map(|hours| {
+        let place = machine.runs.add(machine.what(&["true"]), moment(hours));
+        place.expect("a place").id()
+    });
+    let since = |hours| {
+        let found = machine.runs.added_since(moment(hours)).expect("the runs");
+        found.iter().map(|entry| entry.id).collect::<Vec<_>>()
+    };
+    assert_eq!(since(3), [ids[2]]);
+    assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
 /// Break: hear of runs that are added alone.
@@ -981,6 +1159,24 @@ fn a_run_past_its_part_ends_with_all_it_started() {
     assert!(build.try_lock().is_ok(), "something it started lives on");
 }
 
+/// Breaks: count from its start, or go on counting past a word, and one that goes on talking ends too; or end the command alone, and what it left behind
+/// goes on beside the next run.
+#[test]
+fn a_run_that_says_nothing_for_long_ends_with_all_it_started() {
+    let machine = Machine::new();
+    let silence = Path::new("5s");
+    let talks = machine.what(&["sh", "-c", "for word in 1 2 3 4 5 6 7; do echo $word; sleep 1; done"]);
+    let talks = machine.add_with(talks, &[(SILENCE, silence)]);
+    assert_eq!(machine.ended(talks), State::Ended(End::Passed));
+    let never = machine.pipe("never");
+    let script = format!("echo begun; read word < '{0}' & read word < '{0}'", never.display());
+    let hangs = machine.add_with(machine.what(&["sh", "-c", &script]), &[(SILENCE, silence)]);
+    let after = SignedDuration::from_secs(5);
+    assert_eq!(machine.ended(hangs), State::Ended(End::Silent(after)));
+    let build = File::open(machine.path(&format!("runs/{hangs}.build"))).expect("its lock");
+    assert!(build.try_lock().is_ok(), "something it started lives on");
+}
+
 /// Break: end the run at its part's time whatever its script does, and one that waited for its lock ends without having
 /// run.
 #[test]
@@ -1100,6 +1296,22 @@ fn a_script_gets_the_files_as_they_were_when_the_run_was_added() {
     assert!(output.contains("as added\ncargo test two words at 1\n"), "{output}");
 }
 
+/// Break: give the run's place before the environment it starts with.
+#[test]
+fn a_script_started_from_within_another_run_gets_its_own_place() {
+    let machine = Machine::new();
+    let script = machine.path("script");
+    script.script("#!/bin/sh\necho at $CO_RUN_PLACE\n").expect("a script");
+    let outer = Path::new("9");
+    let run = machine.add_with(
+        machine.what(&["cargo", "test"]),
+        &[(SCRIPT, &script), ("CO_RUN_PLACE", outer)],
+    );
+    assert_eq!(machine.ended(run), State::Ended(End::Passed));
+    let output = machine.output(run);
+    assert!(output.contains("at 1\n"), "{output}");
+}
+
 /// Breaks: name cargo's own path; leave out where cargo put it; keep a test's program; keep those of a build that failed; let the clone's earlier ones
 /// stay; let those of a day ago stay.
 #[test]
@@ -1151,20 +1363,41 @@ fn a_build_keeps_each_program_it_made_until_its_clone_builds_it_again_or_a_day_i
     assert!(programs(second).is_empty());
 }
 
-/// Breaks: let the programs stay on a full disk; remove them on one with room.
+/// The oldest programs go first, one run's after another until the disk has room again, and those that a member had no time
+/// to start yet stay. Breaks: let the programs stay on a full disk; remove them on one with room; remove all at once, or
+/// the newest first; remove those of a run that has just ended.
 #[test]
-fn programs_of_ended_runs_go_once_the_disk_has_too_little_room() {
+fn the_oldest_programs_go_until_the_disk_has_room() {
     let machine = Machine::new();
-    let run = machine.add(machine.what(&["true"]));
-    assert_eq!(machine.ended(run), State::Ended(End::Passed));
-    let folder = machine.path(&format!("runs/{run}.programs"));
-    fs::create_dir(&folder).expect("a folder");
-    fs::write(folder.join("tool"), "built").expect("a program");
+    let runs = [0; 4].map(|_| {
+        let run = machine.add(machine.what(&["true"]));
+        assert_eq!(machine.ended(run), State::Ended(End::Passed));
+        let folder = machine.path(&format!("runs/{run}.programs"));
+        fs::create_dir(&folder).expect("a folder");
+        fs::write(folder.join("tool"), "built").expect("a program");
+        run
+    });
+    let now = SystemClock.now();
+    for (run, hours) in runs.into_iter().zip([3, 9, 6, 1]) {
+        let mut entry = machine.runs.one(run).expect("the run").entry;
+        entry.ended = Some((now - SignedDuration::from_hours(hours)).into());
+        let file = machine.path(&format!("runs/{run}.json"));
+        fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
+    }
+    let stay = || runs.map(|run| machine.runs.programs(run).expect("a folder").len());
 
-    machine.runs.spare_programs(0).expect("the disk");
-    assert_eq!(machine.runs.programs(run).expect("a folder").len(), 1);
-    machine.runs.spare_programs(u64::MAX).expect("the disk");
-    assert!(machine.runs.programs(run).expect("a folder").is_empty());
+    machine.runs.spare_programs(now.into(), || Ok(false)).expect("the disk");
+    assert_eq!(stay(), [1, 1, 1, 1]);
+    let looks = Cell::new(0);
+    let short_twice = || Ok(looks.replace(looks.get() + 1) < 2);
+    machine.runs.spare_programs(now.into(), short_twice).expect("the disk");
+    assert_eq!(stay(), [1, 0, 0, 1]);
+    machine
+        .runs
+        .spare_programs(now.into(), || machine.runs.short_of(u64::MAX))
+        .expect("the disk");
+    assert_eq!(stay(), [0, 0, 0, 1]);
+    assert!(!machine.runs.short_of(0).expect("the disk"));
 }
 
 /// Breaks: take any clone without a repository for a small package; look past a path, a git or a workspace dependency.
@@ -1453,17 +1686,7 @@ fn no_signal_goes_to_a_group_whose_number_another_process_has_by_now() {
 #[test]
 fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
     let machine = Machine::new();
-    let (up, go) = (machine.pipe("server.up"), machine.pipe("server.go"));
-    let mut left = machine.talking("left");
-    let server = format!(
-        "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
-        up.display(),
-        go.display()
-    );
-    left.command[2].insert_str(0, &server);
-    let left = machine.add(left);
-    machine.started("server");
-    machine.started("left");
+    let left = machine.leaving("left");
     let out = Out {
         by: "Grace".to_owned(),
         why: "over".to_owned(),
@@ -1486,6 +1709,24 @@ fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
     assert!(!machine.state(left).open(), "its place is free");
     machine.go("next");
     machine.ended(next);
+}
+
+/// Break: write how the command ended though somebody took the run out, and its place is free under what it left behind.
+#[test]
+fn a_run_taken_out_says_no_end_of_its_own() {
+    let machine = Machine::new();
+    let left = machine.leaving("left");
+    let out = Out {
+        by: "Grace".to_owned(),
+        why: "over".to_owned(),
+        at: At::from(SystemClock.now()),
+    };
+    // As it stands once the word is written and the command alone has heard it.
+    let word = serde_json::to_string(&out).expect("a document");
+    fs::write(machine.path(&format!("runs/{left}.out")), word).expect("its word");
+    machine.go("left");
+    assert_eq!(machine.ended(left), State::Out { out, building: true });
+    machine.go("server");
 }
 
 #[test]
@@ -1529,7 +1770,9 @@ fn a_run_s_files_go_a_week_after_its_end_and_its_number_stays_taken() {
     // The one that waits keeps its files, however long.
     assert_eq!(
         files,
-        ["2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order"]
+        [
+            "2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order", "settled"
+        ]
     );
     assert_eq!((waiting.id(), next.id()), (2, 3));
 }

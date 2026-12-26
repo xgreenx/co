@@ -1,7 +1,7 @@
 # What `co run` may start.
 programs = ["cargo test", "cargo check"]
-# How many long runs go side by side. More than one only with a script that gives each `CO_RUN_PLACE`, 1 for the first,
-# a folder and a build output of its own.
+# How many long runs go side by side. More than one only with `copy = true` for a repository, or with a script that gives
+# each `CO_RUN_PLACE`, 1 for the first, a folder and a build output of its own.
 main = 1
 
 [front.pin]
@@ -15,6 +15,27 @@ part = "20m"
 # What only this machine answers, for `--mac`. Without the list any text is a reason.
 [mac]
 reasons = ["macos"]
+
+# What may leave this machine, for a repository that `repositories` names or with an `away` script: the files of a commit that GitHub shows to a stranger,
+# with changes that the search before a push passes. Without this table that script alone says no, at the run's turn.
+# [leaves]
+#   The other machine, as a folder below the home folder: its IP address in `address`, its host key in `known_hosts`, and in
+#   `job-key` the key that may hand in a job and do nothing else.
+# machine = "work/other-machine"
+#   The repositories whose runs `co` sends there itself.
+# repositories = ["ada/engine"]
+#   The commands whose text is all that is asked for.
+# programs = ["cargo test", "cargo check"]
+#   The repositories whose changes may go before they are pushed.
+# unpushed = ["ada/engine"]
+#   How a part of a branch's name begins whose work nobody outside may see before it is merged.
+# unseen = ["private-"]
+#   The reasons of `[front.*]` whose runs any machine answers.
+# front = ["pin"]
+#   The threads of one place there, the most workers that browser tests may ask for.
+# threads = 4
+#   The files that name packages: where they differ from those of `main`, the run stays.
+# pins = ["package-lock.json"]
 
 # A whole run of a command that `covers` names stays out of the queue until GitHub answered it.
 [repo."ada/engine"]

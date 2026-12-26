@@ -1,0 +1,653 @@
+//! The trial of a program on a store of its own, before anybody is served by it: a manager and two members send, wait,
+//! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
+//! ticks. It starts no claude and reaches neither GitHub nor the company's store.
+
+use std::env;
+use std::fs::{self, File};
+use std::io::{self, BufRead as _, BufReader, Write as _};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command as Process, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use co_core::company::Settings;
+use co_core::{At, Command, CommandRunner as _, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, Sha, System};
+use co_store::log::LogRow as _;
+use co_store::roster::{self, Change};
+use co_sys::FileLock;
+use jiff::Timestamp;
+use rustix::process::{Pid, Signal, kill_process};
+
+use super::fetch::Version;
+use super::version::Tail;
+use crate::unwound::Unwound;
+
+/// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
+const FOLDER: &str = ".cache/co-trial";
+/// Where its processes find the system's tools.
+pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+/// How long one call may take.
+pub(crate) const CALL: Duration = Duration::from_secs(120);
+/// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
+const START: Duration = Duration::from_secs(120);
+/// How long either may take to end once told.
+const END: Duration = Duration::from_secs(10);
+
+/// The two that run beside the steps.
+const DAEMON: [&str; 1] = ["daemon"];
+const RINGER: [&str; 2] = ["msg", "ring"];
+
+/// The task that the manager opens first.
+const TASK: &str = "T-0001";
+/// The one request, and its head.
+const LINK: &str = "https://github.com/trial/trial/pull/1";
+const HEAD: &str = "7e57ed0000000000000000000000000000000001";
+/// Its thread in the task's folder.
+const THREAD: &str = "threads/trial-trial-1.md";
+
+/// Who tries the program of a version.
+pub trait Tries {
+    /// Tries `program`, which reads its settings beside it. Refused at the first step that fails, by its name.
+    fn run(&self, program: &Path) -> Result<(), Refusal>;
+
+    /// Starts the rehearsal of the watcher's duties by `candidate`, which goes on beside the version, its words in `log`.
+    fn rehearse(&self, candidate: &Candidate<'_>, log: &Path) -> Result<(), Refusal>;
+}
+
+/// A version under trial.
+pub struct Candidate<'a> {
+    /// Its number.
+    pub version: &'a Version,
+    /// The commit it was built of.
+    pub commit: &'a Sha,
+    /// Its program, which reads its settings beside it.
+    pub program: &'a Path,
+}
+
+/// The trial in a folder of its own under a home, which holds the last one that failed until the next.
+pub struct Trial(pub Home);
+
+impl Tries for Trial {
+    fn run(&self, program: &Path) -> Result<(), Refusal> {
+        let folder = self.0.path().join(FOLDER);
+        let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+        fs::create_dir_all(folder.parent().unwrap_or(&folder)).map_err(at)?;
+        let Some(_held) = FileLock::try_open(&folder.with_extension("lock")).map_err(at)? else {
+            return Err(Refusal::new(format!(
+                "another trial is under way in {}: try again once it has ended",
+                folder.display()
+            )));
+        };
+        fs::remove_dir_all(&folder).if_there().map_err(at)?;
+        let place = Place {
+            unwound: Unwound::hold().map_err(at)?,
+            claude: program.with_file_name("claude"),
+            program: program.to_owned(),
+            folder: folder.clone(),
+        };
+        let _member = Beside::lay(program, &place.claude)?;
+        place.lay().map_err(at)?;
+        place
+            .steps()
+            .map_err(|why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display())))?;
+        fs::remove_dir_all(&folder).map_err(at)
+    }
+
+    /// Calls `co update duties` of the program that runs, in a group of its own: the end of this command, or of the
+    /// session that called it, does not reach it.
+    fn rehearse(&self, candidate: &Candidate<'_>, log: &Path) -> Result<(), Refusal> {
+        let started = || -> io::Result<()> {
+            let says = File::create(log)?;
+            let mut call = Process::new(env::current_exe()?);
+            call.args([
+                "update",
+                "duties",
+                &candidate.version.to_string(),
+                candidate.commit.as_str(),
+            ])
+            .arg(candidate.program)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(says.try_clone()?)
+            .stderr(says);
+            call.spawn().map(drop)
+        };
+        started().map_err(|e| Refusal::new(format!("the rehearsal of the duties did not start: {e}")))
+    }
+}
+
+/// The files a trial lays beside its program; dropped, it takes them away.
+struct Beside(Vec<PathBuf>);
+
+impl Beside {
+    /// Copies `program` and its settings to `claude`, the name by which the daemon knows a member's session. Refused where
+    /// a file stands there that is no such copy: it is somebody's own. One that a killed trial left is used, and stays.
+    fn lay(program: &Path, claude: &Path) -> Result<Beside, Refusal> {
+        let mut laid = Beside(Vec::new());
+        for (from, to) in [
+            (program.to_owned(), claude.to_owned()),
+            (Settings::beside(program), Settings::beside(claude)),
+        ] {
+            let at = |path: &Path, e: &io::Error| Refusal::new(format!("{}: {e}", path.display()));
+            let bytes = fs::read(&from).map_err(|e| at(&from, &e))?;
+            match File::create_new(&to) {
+                Ok(_) => {
+                    laid.0.push(to.clone());
+                    fs::copy(&from, &to).map_err(|e| at(&to, &e))?;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if fs::read(&to).map_err(|e| at(&to, &e))? != bytes {
+                        return Err(Refusal::new(format!(
+                            "{} stands there already, and the trial needs that name for a copy of the program: try the \
+                             program in a folder of its own",
+                            to.display()
+                        )));
+                    }
+                }
+                Err(e) => return Err(at(&to, &e)),
+            }
+        }
+        Ok(laid)
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            // One that stays is used by the next trial, or refuses it by its name.
+            drop(fs::remove_file(path));
+        }
+    }
+}
+
+/// Who takes part.
+#[derive(Clone, Copy)]
+enum Who {
+    Manager,
+    First,
+    Second,
+}
+
+impl Who {
+    const ALL: [Who; 3] = [Who::Manager, Who::First, Who::Second];
+
+    fn name(self) -> &'static str {
+        match self {
+            Who::Manager => "boss",
+            Who::First => "trial-a",
+            Who::Second => "trial-b",
+        }
+    }
+
+    fn role(self) -> &'static str {
+        match self {
+            Who::Manager => "manager",
+            Who::First | Who::Second => "developer",
+        }
+    }
+
+    fn session(self) -> String {
+        format!("local_{}", self.name())
+    }
+}
+
+/// A trial's folder, which is the home of each of its processes, and the program it tries.
+struct Place {
+    folder: PathBuf,
+    program: PathBuf,
+    /// Its copy that a member's session runs as: the daemon knows a claude by the name of its file.
+    claude: PathBuf,
+    /// The signals that end the trial, so that none of its processes outlives it.
+    unwound: Unwound,
+}
+
+impl Place {
+    fn store(&self) -> PathBuf {
+        self.folder.join("store")
+    }
+
+    fn file(&self, name: &str) -> String {
+        self.folder.join(name).display().to_string()
+    }
+
+    /// Its files, but for those that the store's first commit makes.
+    fn lay(&self) -> io::Result<()> {
+        let home = Home::at(&self.folder);
+        for folder in [
+            home.claude_sessions(),
+            home.watcher(),
+            self.folder.join("bin"),
+            self.store().join(roster::FOLDER),
+        ] {
+            fs::create_dir_all(folder)?;
+        }
+        // The git that the company runs with: the system's own may be older than co needs.
+        let git = Env::current().real_tool("git", &self.folder);
+        symlink(git, self.folder.join("bin/git"))?;
+        for (name, text) in [
+            ("split.toml", include_str!("trial/split.toml")),
+            ("review.json", include_str!("trial/review.json")),
+        ] {
+            fs::write(self.folder.join(name), text)?;
+        }
+        let mut staff = File::create(self.store().join(roster::FOLDER).join("events.jsonl"))?;
+        for who in Who::ALL {
+            let hired = Change::Hired {
+                at: At::from(Timestamp::now()),
+                session: who.session(),
+                name: who.name().to_owned(),
+                role: who.role().to_owned(),
+                harness: roster::CLAUDE.to_owned(),
+            };
+            writeln!(staff, "{}", hired.line()?)?;
+        }
+        Ok(())
+    }
+
+    /// The last lines of its daemon and its ringer, each line named by its log.
+    fn logs(&self) -> String {
+        let of = |args: &[&str]| {
+            let name = Place::log(args);
+            let text = fs::read(self.folder.join(&name)).unwrap_or_default();
+            let text = Tail(&String::from_utf8_lossy(&text)).to_string();
+            text.lines().map(|line| format!("{name}: {line}\n")).collect::<String>()
+        };
+        [of(&DAEMON), of(&RINGER)].concat()
+    }
+
+    /// The file of the log of `co <args>` in its folder.
+    fn log(args: &[&str]) -> String {
+        format!("{}.log", args.join("-"))
+    }
+
+    /// The whole environment of its processes: nothing of the caller's.
+    fn env(&self) -> Env {
+        let path = format!("{}:{TOOLS}", self.file("bin"));
+        let set = [("HOME", self.folder.display().to_string()), ("PATH", path)];
+        Env(set.map(|(name, value)| (name.into(), value.into())).into())
+    }
+
+    fn steps(&self) -> Result<(), Refusal> {
+        let in_step = |step: &str, why: Refusal| Refusal::new(format!("{step}: {why}"));
+        let base = self.first_commit().map_err(|why| in_step("store", why))?;
+        let daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
+        self.plan(&base).map_err(|why| in_step("plan", why))?;
+        self.wait().map_err(|why| in_step("wait", why))?;
+        self.gate().map_err(|why| in_step("gate", why))?;
+        self.verdict().map_err(|why| in_step("verdict", why))?;
+        self.ringer().map_err(|why| in_step("ringer", why))?;
+        drop(daemon);
+        Ok(())
+    }
+
+    /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on origin's main as
+    /// the checkout that holds the program has it: that commit, for a task is pinned to a merged one.
+    fn first_commit(&self) -> Result<String, Refusal> {
+        let git = |folder: &Path, args: &[&str]| {
+            let known = ["git", "-c", "user.name=trial", "-c", "user.email=trial@localhost"];
+            let argv = known.iter().chain(args).map(|arg| (*arg).to_owned());
+            let git = Command::new(argv, CALL).cwd(folder).env(self.env().real());
+            System::default().run(&git).and_then(Done::checked)
+        };
+        let store = self.store();
+        git(&store, &["init", "--quiet"])?;
+        git(&store, &["add", "--all"])?;
+        git(&store, &["commit", "--quiet", "--message", "staff"])?;
+        let checkout = self.program.parent().unwrap_or(&self.program);
+        let base = git(checkout, &["rev-parse", "refs/remotes/origin/main"])?.stdout;
+        let base = String::from_utf8_lossy(&base).trim().to_owned();
+        let gh = self.folder.join("bin/gh");
+        let answers = include_str!("trial/gh.sh");
+        fs::write(
+            &gh,
+            format!("#!/bin/sh\nbase={base}\nhead={HEAD}\nlink={LINK}\n{answers}"),
+        )
+        .and_then(|()| fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)))
+        .map_err(|e| Refusal::new(format!("{}: {e}", gh.display())))?;
+        // macOS checks a new program at its first start. On a busy machine that can take longer than co waits for gh.
+        let first = [
+            gh.display().to_string(),
+            "api".to_owned(),
+            "repos/trial/trial".to_owned(),
+        ];
+        let first = Command::new(first, CALL).cwd(&self.folder).env(self.env().real());
+        System::default().run(&first).and_then(Done::checked)?;
+        Ok(base)
+    }
+
+    fn daemon(&self) -> Result<Running<'_>, Refusal> {
+        let mut daemon = self.starts(&DAEMON)?;
+        daemon.until(&["co daemon: serving on "])?;
+        Ok(daemon)
+    }
+
+    /// Starts `co <args>` over the store; its log goes into the folder too.
+    fn starts(&self, args: &[&str]) -> Result<Running<'_>, Refusal> {
+        let mut command = Process::new(&self.program);
+        command
+            .args(args)
+            .arg("--tasks")
+            .arg(self.store())
+            .current_dir(&self.folder)
+            .env_clear()
+            .envs(self.env().0);
+        let name = format!("co {}", args.join(" "));
+        Running::start(name, command, &self.folder.join(Place::log(args)), &self.unwound)
+    }
+
+    /// The manager opens a task with one free row, and turns the gate on.
+    fn plan(&self, base: &str) -> Result<(), Refusal> {
+        let new = ["task", "new", "Trial", "--repo", "trial/trial", "--pin", base];
+        self.passes(Who::Manager, &new, "")?;
+        let plan = self.store().join(TASK).join("plan.md").display().to_string();
+        let before = self.file("plan.before");
+        fs::copy(&plan, &before).map_err(|e| Refusal::new(format!("{plan}: {e}")))?;
+        let split = self.file("split.toml");
+        let written = ["plan", TASK, "plan.md", "--base-file", &before, "--split-file", &split];
+        let written = [&written[..], &["--body-file", "-"]].concat();
+        self.passes(Who::Manager, &written, include_str!("trial/plan.md"))?;
+        self.passes(Who::Manager, &["msg", "gate", "on"], "")?;
+        Ok(())
+    }
+
+    /// A message ends its member's wait, and the member reads and answers it.
+    fn wait(&self) -> Result<(), Refusal> {
+        self.passes(Who::First, &["msg", "inbox"], "")?;
+        let (waited, asked) = thread::scope(|scope| {
+            let wait = scope.spawn(|| self.passes(Who::First, &["msg", "wait", "--timeout", "1m"], ""));
+            let asked = self.asked(Who::First);
+            (wait.join(), asked)
+        });
+        let asked = asked?;
+        waited.map_err(|_| Refusal::new("the wait's thread panicked"))??;
+        self.reads(Who::First, &asked)?;
+        self.answers(Who::First, &asked)
+    }
+
+    /// An unread message holds a take, and an unanswered one the end of a turn, but no link.
+    fn gate(&self) -> Result<(), Refusal> {
+        let asked = self.asked(Who::Second)?;
+        let take = ["take", TASK, "D"];
+        let refused = self.call(Who::Second, &take, "")?;
+        let said = refused.told();
+        if refused.code != Some(1) || !said.contains(&asked) {
+            return Err(Refusal::new(format!(
+                "a take with {asked} unread is not refused for it: {said}"
+            )));
+        }
+        // The refusal showed the message, which counts as read with it or with the inbox.
+        self.passes(Who::Second, &["msg", "inbox"], "")?;
+        self.passes(Who::Second, &take, "")?;
+        let link = ["pr", "link", TASK, LINK, "--head", HEAD, "--branch", "trial"];
+        self.passes(Who::Second, &link, "")?;
+        let held = self.passes(Who::Second, &["hook", "stop"], include_str!("trial/turn.json"))?;
+        if !(held.contains("\"block\"") && held.contains(&asked)) {
+            return Err(Refusal::new(format!("a turn ends with {asked} unanswered: {held}")));
+        }
+        self.answers(Who::Second, &asked)
+    }
+
+    /// The member's verdict stands in the request's thread.
+    fn verdict(&self) -> Result<(), Refusal> {
+        let review = self.file("review.json");
+        let verdict = ["verdict", TASK, LINK, "--sha", HEAD, "--findings", &review];
+        self.passes(Who::Second, &verdict, "")?;
+        let thread = self.store().join(TASK).join(THREAD);
+        let text = fs::read_to_string(&thread)
+            .if_there()
+            .map_err(|e| Refusal::new(format!("{}: {e}", thread.display())))?
+            .unwrap_or_default();
+        let given = format!("({}) at {}", Who::Second.name(), &HEAD[..7]);
+        if text
+            .lines()
+            .any(|line| line.contains(&given) && line.contains("approve"))
+        {
+            return Ok(());
+        }
+        Err(Refusal::new(format!("{} holds no approve {given}", thread.display())))
+    }
+
+    /// The ringer sees the message of a member that no wake reaches.
+    fn ringer(&self) -> Result<(), Refusal> {
+        let mut ringer = self.starts(&RINGER)?;
+        self.asked(Who::Second)?;
+        ringer.until(&["no wake reaches this member", Who::Second.name()])
+    }
+
+    /// The manager's message to `who`: its id.
+    fn asked(&self, who: Who) -> Result<String, Refusal> {
+        let send = ["msg", "send", who.name(), "--body-file", "-"];
+        let told = self.passes(Who::Manager, &send, "Answer this.\n")?;
+        let id = told.lines().find_map(|line| line.strip_prefix("sent "));
+        id.and_then(|rest| rest.split_whitespace().next())
+            .map(str::to_owned)
+            .ok_or_else(|| Refusal::new(format!("a send names no message: {told}")))
+    }
+
+    fn reads(&self, who: Who, message: &str) -> Result<(), Refusal> {
+        let inbox = self.passes(who, &["msg", "inbox"], "")?;
+        if inbox.contains(&format!("{message} from {}", Who::Manager.name())) {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "the inbox of {} lacks {message}: {inbox}",
+            who.name()
+        )))
+    }
+
+    fn answers(&self, who: Who, message: &str) -> Result<(), Refusal> {
+        let answer = ["msg", "send", Who::Manager.name(), "--re", message, "--body-file", "-"];
+        self.passes(who, &answer, "Answered.\n").map(drop)
+    }
+
+    /// What `co <args>` of `who` said, which must pass.
+    fn passes(&self, who: Who, args: &[&str], input: &str) -> Result<String, Refusal> {
+        let done = self.call(who, args, input)?;
+        let said = done.told();
+        if done.succeeded() {
+            return Ok(said);
+        }
+        let (name, call) = (who.name(), args.join(" "));
+        Err(Refusal::new(format!(
+            "`co {call}` of {name} exited {:?}: {said}",
+            done.code
+        )))
+    }
+
+    /// Runs `co <args>` as a session of `who` does, `input` on its standard input.
+    fn call(&self, who: Who, args: &[&str], input: &str) -> Result<Done, Refusal> {
+        if let Some(signal) = self.unwound.caught() {
+            return Err(Refusal::new(format!("ended by signal {signal}")));
+        }
+        let claude = self.claude.display().to_string();
+        let session = ["/bin/sh", "-c", include_str!("trial/member.sh"), "sh", &claude];
+        let argv = session.iter().chain(args).map(|arg| (*arg).to_owned());
+        let mut env = self.env();
+        env.0.insert("CO_STORE".into(), self.store().into());
+        env.0.insert(HOST_SESSION.into(), who.session().into());
+        let call = Command::new(argv, CALL).cwd(&self.folder).env(env).input(input);
+        Ok(System::default().run(&call)?)
+    }
+}
+
+/// What a call said on both of its outputs.
+pub(crate) trait Told {
+    fn told(&self) -> String;
+}
+
+impl Told for Done {
+    fn told(&self) -> String {
+        format!("{}{}", String::from_utf8_lossy(&self.stdout), self.said())
+    }
+}
+
+/// What a trial hears while it waits for a process.
+enum Heard {
+    /// A line of its log.
+    Line(String),
+    /// The end of its log.
+    End,
+    /// The signal that ends the trial.
+    Signal(i32),
+}
+
+/// A process that runs beside the steps, ended when this drops.
+pub(crate) struct Running<'a> {
+    unwound: &'a Unwound,
+    name: String,
+    child: Child,
+    /// Whether the end of its log was heard, which comes once.
+    ended: bool,
+    heard: Receiver<Heard>,
+    says: mpsc::Sender<Heard>,
+}
+
+impl<'a> Running<'a> {
+    /// Starts `command`, which a message calls `name`; what it says on its standard error goes into `log` too.
+    pub(crate) fn start(
+        name: String,
+        mut command: Process,
+        log: &Path,
+        unwound: &'a Unwound,
+    ) -> Result<Running<'a>, Refusal> {
+        let failed = |e: io::Error| Refusal::new(format!("`{name}` did not start: {e}"));
+        let mut kept = File::create(log).map_err(failed)?;
+        let mut child = command
+            .env("RUST_LOG", "info")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        let (says, heard) = mpsc::channel();
+        let log = child.stderr.take();
+        let running = Running {
+            unwound,
+            child,
+            ended: false,
+            heard,
+            says: says.clone(),
+            name,
+        };
+        thread::spawn(move || {
+            for line in log
+                .into_iter()
+                .flat_map(|log| BufReader::new(log).lines())
+                .map_while(Result::ok)
+            {
+                // The log is for a reader of a trial that failed; the trial goes on without it.
+                writeln!(kept, "{line}").ok();
+                if says.send(Heard::Line(line)).is_err() {
+                    return;
+                }
+            }
+            says.send(Heard::End).ok();
+        });
+        Ok(running)
+    }
+
+    /// Its process.
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Whether it ended by itself.
+    pub(crate) fn has_ended(&mut self) -> bool {
+        self.ended || matches!(self.child.try_wait(), Ok(Some(_)))
+    }
+
+    /// Waits for the line of its log that holds each of `words`.
+    pub(crate) fn until(&mut self, words: &[&str]) -> Result<(), Refusal> {
+        let mut last = String::new();
+        let why = match self.hears(START, |line| {
+            last = line;
+            words.iter().all(|word| last.contains(word))
+        }) {
+            Waited::Heard => return Ok(()),
+            Waited::Passed => format!("ran {START:?}"),
+            Waited::Ended => "ended".to_owned(),
+            Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
+        };
+        let (name, words) = (&self.name, words.join("…"));
+        Err(Refusal::new(format!(
+            "`{name}` {why} before it said `{words}`; its last line: {last}"
+        )))
+    }
+
+    /// Lets it run for `time`.
+    pub(crate) fn runs(&mut self, time: Duration) -> Result<(), Refusal> {
+        let mut last = String::new();
+        let why = match self.hears(time, |line| {
+            last = line;
+            false
+        }) {
+            Waited::Heard | Waited::Passed => return Ok(()),
+            Waited::Ended => "ended".to_owned(),
+            Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
+        };
+        Err(Refusal::new(format!(
+            "`{}` {why} before {time:?} were over; its last line: {last}",
+            self.name
+        )))
+    }
+
+    /// Hands each line of its log to `heard` until that takes one, or `time` is over.
+    fn hears(&mut self, time: Duration, mut heard: impl FnMut(String) -> bool) -> Waited {
+        let says = self.says.clone();
+        let signal = self.unwound.notify(move |signal| {
+            says.send(Heard::Signal(signal)).ok();
+        });
+        let began = Instant::now();
+        let waited = loop {
+            match self.heard.recv_timeout(time.saturating_sub(began.elapsed())) {
+                Ok(Heard::Line(line)) => {
+                    if heard(line) {
+                        break Waited::Heard;
+                    }
+                }
+                Ok(Heard::End) => {
+                    self.ended = true;
+                    break Waited::Ended;
+                }
+                Ok(Heard::Signal(signal)) => break Waited::Signal(signal),
+                Err(_) => break Waited::Passed,
+            }
+        };
+        drop(signal);
+        waited
+    }
+}
+
+/// How a wait on a process ended.
+enum Waited {
+    /// With a line that was waited for.
+    Heard,
+    /// Its time was over.
+    Passed,
+    /// The process ended.
+    Ended,
+    /// By the signal that ends the trial.
+    Signal(i32),
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        // One that ended already takes no signal; one that closed its log alone ends by it.
+        kill_process(Pid::from_child(&self.child), Signal::TERM).ok();
+        let began = Instant::now();
+        while !self.ended {
+            match self.heard.recv_timeout(END.saturating_sub(began.elapsed())) {
+                Ok(Heard::End) => self.ended = true,
+                Ok(_) => {}
+                Err(_) => {
+                    self.child.kill().ok();
+                    break;
+                }
+            }
+        }
+        self.child.wait().ok();
+    }
+}

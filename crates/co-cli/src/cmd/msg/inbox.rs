@@ -1,6 +1,7 @@
 //! `co msg inbox`, `unread`, `prompt`, `show` and `read`: what a session is told, and what it marks read.
 
 use super::{ANSWER, Mail, Print as _};
+use crate::piped::Output;
 use clap::Args;
 use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::{Home, Refusal};
@@ -54,8 +55,9 @@ impl Inbox {
                 .join("\n")
         };
         mail.out.print(shown)?;
-        // Marked once printed: a message whose print failed stays unread, and so does one a filter may have dropped.
-        if !self.all && !messages.is_empty() {
+        // Marked once printed: a message whose print failed or whose reader left stays unread, and so does one a filter may
+        // have dropped.
+        if !self.all && !messages.is_empty() && !mail.out.left() {
             if mail.filtered {
                 mail.out.print(UNMARKED)?;
                 return Ok(ExitCode::SUCCESS);
@@ -197,18 +199,25 @@ impl Show {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Prints the message to `out`, then marks it read.
-    pub(crate) fn print(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Write) -> Result<(), Refusal> {
+    /// Prints the message to `out` and leaves it unread.
+    pub(crate) fn tell(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Write) -> Result<(), Refusal> {
         let message = ask::<ShowRoute>(daemon, &self.id, ANSWER)?;
         let co = home.co();
         out.print(Shown {
             message: &message,
             co: &co,
-        })?;
-        // Marked once printed: a message whose print failed stays unread. One the caller sent, or read before, is none
-        // of its unread messages, so nothing is marked.
+        })
+    }
+
+    /// Prints the message to `out`, then marks it read: whether it did, since one whose reader left stays unread.
+    pub(crate) fn print(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Output) -> Result<bool, Refusal> {
+        self.tell(daemon, home, out)?;
+        if out.left() {
+            return Ok(false);
+        }
+        // One the caller sent, or read before, is none of its unread messages, so nothing is marked.
         ask::<ReadRoute>(daemon, &vec![self.id], ANSWER)?;
-        Ok(())
+        Ok(true)
     }
 }
 

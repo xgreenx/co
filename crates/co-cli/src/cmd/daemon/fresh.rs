@@ -8,7 +8,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_messages::answer::Identify;
 use co_messages::messages::room::Room;
 use co_review::fresh::{Due, FreshAsk, FreshRoute};
-use co_store::roster::{Began, Change, Roster};
+use co_store::roster::{Began, Change};
 use co_store::store::Store;
 use serde_json::value::RawValue;
 
@@ -29,13 +29,13 @@ pub struct Freshness {
 }
 
 impl Freshness {
-    /// The row whose end leaves the conversation of the member that `caller` asks for to nobody. The first ask of a
+    /// What leaves the conversation of the member that `caller` asks for to nobody. The first ask of a
     /// program that clears writes down which conversation the session runs: what the member ends from then on counts.
     fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Due>, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let session = session.as_str();
         let company = self.looks.company();
-        let roster = Roster::of(&**self.store.reading())?;
+        let roster = self.store.reading().roster()?;
         let served = &company.config.routing.fresh_start;
         let Some(member) = roster.by_session(session).filter(|member| served.serves(&member.name)) else {
             return Ok(None);
@@ -64,15 +64,19 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let mut due = company.due_fresh(&roster, &self.work)?.remove(session);
-        if let Some(due) = &mut due
-            && let Some(written) = due.note.written()
-        {
+        let Some(due) = company.due_fresh(&roster, &self.work)?.remove(session) else {
+            return Ok(None);
+        };
+        let left_open = self.room.read(|mailroom| mailroom.left_open(session));
+        let Some(mut due) = due.leaving(left_open) else {
+            return Ok(None);
+        };
+        if let Some(written) = due.note.written() {
             due.read = self
                 .room
                 .read(|mailroom| mailroom.inbox(session).read_since(written.into()));
         }
-        Ok(due)
+        Ok(Some(due))
     }
 }
 

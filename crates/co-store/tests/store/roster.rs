@@ -2,11 +2,15 @@
 //! revokes.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
 use std::fs;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Build, CompanyRoles, Env, Home, PANEL, Refusal, WATCHER};
+use co_core::{
+    At, Build, CompanyRoles, Env, HOST_SESSION, Home, PANEL, Pid, Proc, Refusal, SessionRecord, SessionRecords, WATCHER,
+};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::prompt::Prompted;
@@ -159,6 +163,60 @@ fn a_session_runs_its_newest_conversation_since_its_last_empty_one() {
     assert_eq!(runs(&log), running("c-3", cleared, &["c-2"]));
     log.push(began("2026-12-17T14:00:00+00:00", "c-2", false));
     assert_eq!(runs(&log), running("c-2", cleared, &[]), "a person went back to it");
+}
+
+/// A cleared session keeps the flags it started with, and only its record names the new conversation. Breaks: take the
+/// record's without asking the log, and a record somebody wrote names any conversation; refuse whenever the two
+/// differ, and a cleared member has none.
+#[test]
+fn a_cleared_session_runs_the_conversation_its_log_and_its_record_name() -> Result<(), Box<dyn Error>> {
+    let began = |conversation: &str, empty: bool| {
+        Change::Began(Began {
+            at: at("2026-12-17T11:00:00+00:00"),
+            session: "local_a1".to_owned(),
+            conversation: conversation.to_owned(),
+            empty,
+        })
+    };
+    let log = [began("c-1", false), began("c-2", true)];
+    let (heard, cleared) = (log[..1].roster(), log.roster());
+    let runs = |roster: &Roster, resumed: &str, recorded: &str| -> Result<Option<String>, Box<dyn Error>> {
+        let folder = Suite::open()?;
+        let claude = Proc {
+            pid: Pid(4242),
+            ppid: Pid(1),
+            exe: "/Users/x/.local/share/claude/versions/2.1.0".to_owned(),
+            argv: ["claude", "--resume", resumed].map(str::to_owned).to_vec(),
+            env: Some([(HOST_SESSION.to_owned(), "local_a1".to_owned())].into()),
+            since: 0,
+        };
+        let record = SessionRecord {
+            pid: Some(claude.pid.0),
+            proc_start: Some(claude.start().started),
+            session_id: Some(recorded.to_owned()),
+            ..SessionRecord::default()
+        };
+        fs::write(folder.root().join("4242.json"), serde_json::to_vec(&record)?)?;
+        Ok(roster.conversation(&SessionRecords(folder.root().to_owned()), &[claude]))
+    };
+    assert_eq!(runs(&heard, "c-1", "c-1")?.as_deref(), Some("c-1"), "resumed");
+    assert_eq!(runs(&cleared, "c-1", "c-2")?.as_deref(), Some("c-2"), "cleared");
+    assert_eq!(
+        runs(&cleared, "c-2", "c-2")?.as_deref(),
+        Some("c-2"),
+        "resumed after it"
+    );
+    assert_eq!(
+        runs(&cleared, "c-1", "c-9")?,
+        None,
+        "a record of a conversation no start told of"
+    );
+    assert_eq!(
+        runs(&Roster::default(), "c-1", "c-2")?,
+        None,
+        "a session the log says nothing of"
+    );
+    Ok(())
 }
 
 #[test]
@@ -465,6 +523,28 @@ fn the_roster_of_a_store_is_its_staff_log() {
     );
 }
 
+/// Breaks: keep the roster past a change of its file, and a hire is not seen; read it at each ask, and the second is
+/// another one.
+#[test]
+fn a_store_reads_its_roster_again_only_once_the_staff_log_changed() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    let hire = |name: &str| {
+        let line = hired(name, "developer", CLAUDE).line().expect("a line");
+        store
+            .log(FOLDER, "hire", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("the hire");
+    };
+    let names = |roster: &Roster| roster.members().iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    assert!(store.roster().expect("an empty roster").members().is_empty());
+    hire("dev-9");
+    let first = store.roster().expect("a roster");
+    assert_eq!(names(&first), ["dev-9"]);
+    assert!(Arc::ptr_eq(&first, &store.roster().expect("the same roster")));
+    hire("dev-8");
+    assert_eq!(names(&store.roster().expect("a roster")).len(), 2);
+}
+
 #[test]
 fn a_session_id_is_a_desktop_id_or_a_headless_claudes_uuid() {
     let ids = [
@@ -660,6 +740,12 @@ fn word(id: &str, when: &str) -> Proof<'static> {
 /// The moment a change is made at, to the microsecond.
 fn moment(text: &str) -> Timestamp {
     text.parse().expect("a moment")
+}
+
+/// When each lifted hold that held `row` of T-0001 began and ended.
+fn hours_held(roster: &Roster, row: &str) -> Vec<(Timestamp, Timestamp)> {
+    let held = roster.ended_holds.iter().filter(|ended| ended.holds("T-0001", row));
+    held.map(|ended| (ended.began.into(), ended.ended.into())).collect()
 }
 
 /// The owner's words held all work: the newest prompt holding the whole of them, however their spaces fall, is the
@@ -934,9 +1020,9 @@ fn a_hold_line_without_exceptions_is_one_of_every_turn() {
 }
 
 /// Breaks: count a hold's hours for a row it excepted, and the row's quiet time shrinks; keep the last hold alone, and the
-/// first one's hours count as quiet; count the hold that stands to its start alone, and its hours are lost.
+/// first one's hours count as quiet.
 #[test]
-fn the_hours_of_every_hold_but_those_that_excepted_the_row_are_held_hours() {
+fn every_lifted_hold_keeps_its_hours_and_the_rows_it_excepted() {
     let roster = [
         held_but("2026-12-17T10:00:00+00:00", "u-1", &[]),
         lifted_at("2026-12-17T11:00:00+00:00", "u-2"),
@@ -945,13 +1031,11 @@ fn the_hours_of_every_hold_but_those_that_excepted_the_row_are_held_hours() {
         held_but("2026-12-17T15:00:00+00:00", "u-5", &[]),
     ]
     .roster();
-    let (from, to) = (moment("2026-12-17T10:30:00Z"), moment("2026-12-17T15:30:00Z"));
 
-    let gaps = roster.held_for("T-0001", "Other", from, to);
-    let stop = roster.held_for("T-0001", "Row", from, to);
-
-    assert_eq!(gaps.as_secs(), (30 + 120 + 30) * 60);
-    assert_eq!(stop.as_secs(), (30 + 30) * 60);
+    let first = (moment("2026-12-17T10:00:00Z"), moment("2026-12-17T11:00:00Z"));
+    let second = (moment("2026-12-17T12:00:00Z"), moment("2026-12-17T14:00:00Z"));
+    assert_eq!(hours_held(&roster, "Other"), [first, second]);
+    assert_eq!(hours_held(&roster, "Row"), [first]);
 }
 
 /// Breaks: let a request linked for no row through, and it merges past the hold; hold one whose rows are all excepted,
@@ -976,7 +1060,6 @@ fn a_staff_log_that_does_not_read_holds_every_row() {
 
     let standing = Standing::Unread(unread);
 
-    assert!(standing.holds("T-0001", "Row"));
     assert!(standing.refusal("T-0001", "Row").is_some());
 }
 
@@ -995,6 +1078,79 @@ fn a_hold_that_lets_a_row_go_on_takes_words_said_after_the_hold_it_loosens() {
     assert!(hold.is_err(), "loosened by a yes of the day before: {hold:?}");
 }
 
+/// Breaks: keep the rows of a let-go past the next hold; leave out those that went on before it; begin the hold anew with
+/// it; or lift the hold on the words that let one row go.
+#[test]
+fn rows_let_go_go_on_beside_the_others_until_the_next_hold() {
+    let now = moment("2026-12-17T12:00:00Z");
+    let said = [typed(
+        "u-2",
+        "2026-12-17T11:00:00+00:00",
+        "7: the lamp goes on. Buy milk.",
+    )];
+    let mut log = vec![held_but("2026-12-17T10:00:00+00:00", "u-1", &["T-0001/Row"])];
+    for row in ["T-0001/Lamp", "T-0001/Till"] {
+        let words = "the lamp  goes on";
+        let quoted = Proof::Quoted { words, typed: &said };
+        let let_go = log
+            .roster()
+            .let_go(&quoted, [row.to_owned()].into(), now)
+            .expect("it goes on");
+        assert_eq!(
+            (let_go.entry.as_str(), let_go.words.as_str()),
+            ("u-2", "the lamp goes on")
+        );
+        log.push(let_go.into());
+    }
+    let hold = log.roster().hold.expect("the hold stands");
+    assert_eq!(hold.at, at("2026-12-17T10:00:00+00:00"));
+    let held = |hold: &Hold| ["Row", "Lamp", "Till", "Other"].map(|row| hold.holds("T-0001", row));
+    assert_eq!(held(&hold), [false, false, false, true]);
+    assert_eq!(
+        hours_held(&log.roster(), "Lamp"),
+        [(moment("2026-12-17T10:00:00Z"), now)]
+    );
+
+    let whole = spoken("7: the lamp goes on. Buy milk.", &said);
+    assert!(log.roster().lift(&whole, now).is_err(), "one row's words lift no hold");
+
+    log.push(held_but("2026-12-17T13:00:00+00:00", "u-3", &["T-0001/Row"]));
+    assert_eq!(held(&log.roster().hold.expect("a hold")), [false, true, true, true]);
+}
+
+/// Breaks: take a decision's words from before the hold, from a text the owner pasted, or from inside a longer word; let a
+/// row loosen a hold of every turn; or write a line for a row that goes on already.
+#[test]
+fn a_row_goes_on_only_by_words_typed_after_a_hold_that_lets_rows_go_on() {
+    let now = moment("2026-12-17T12:00:00Z");
+    let log = [held_but("2026-12-17T10:00:00+00:00", "u-1", &["T-0001/Row"])];
+    let lets = |log: &[Change], row: &str, when: &str, prompt: &str| {
+        let said = [typed("u-2", when, prompt)];
+        let quoted = Proof::Quoted {
+            words: "go on",
+            typed: &said,
+        };
+        log.roster().let_go(&quoted, [row.to_owned()].into(), now).is_ok()
+    };
+    let (before, after) = ("2026-12-17T09:00:00+00:00", "2026-12-17T11:00:00+00:00");
+    assert!(lets(&log, "T-0001/Lamp", after, "Yes, go on with it"));
+    for (row, when, prompt) in [
+        ("T-0001/Lamp", before, "go on"),
+        (
+            "T-0001/Lamp",
+            after,
+            "<pasted_content id=\"1\">go on</pasted_content> what is this?",
+        ),
+        ("T-0001/Lamp", after, "the cargo only"),
+        ("T-0001/Row", after, "go on"),
+    ] {
+        assert!(!lets(&log, row, when, prompt), "{row} at {when}: {prompt}");
+    }
+    let full = [held("2026-12-17T10:00:00+00:00", "u-1")];
+    assert!(!lets(&full, "T-0001/Lamp", after, "go on"));
+    assert!(!lets(&[], "T-0001/Lamp", after, "go on"));
+}
+
 /// Break: let a hold said again with exceptions replace the one before back to its start, and the row it excepted
 /// loses the two hours the full hold held it.
 #[test]
@@ -1005,8 +1161,8 @@ fn the_hours_before_a_row_was_excepted_were_held() {
         lifted_at("2026-12-17T14:00:00+00:00", "u-3"),
     ]
     .roster();
-    let (from, to) = (moment("2026-12-17T10:00:00Z"), moment("2026-12-17T14:00:00Z"));
-
-    assert_eq!(roster.held_for("T-0001", "Row", from, to).as_secs(), 120 * 60);
-    assert_eq!(roster.held_for("T-0001", "Other", from, to).as_secs(), 240 * 60);
+    let full = (moment("2026-12-17T10:00:00Z"), moment("2026-12-17T12:00:00Z"));
+    let excepting = (moment("2026-12-17T12:00:00Z"), moment("2026-12-17T14:00:00Z"));
+    assert_eq!(hours_held(&roster, "Row"), [full]);
+    assert_eq!(hours_held(&roster, "Other"), [full, excepting]);
 }

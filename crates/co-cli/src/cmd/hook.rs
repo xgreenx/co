@@ -6,7 +6,7 @@
 //! something and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the
 //! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
 //! failed command's output lost its end.
-//! `hook write` puts a Bash line right that zsh would misread, and refuses a write into Claude Code's own memory
+//! `hook write` labels the containers that a Bash line starts, and refuses a write into Claude Code's own memory
 //! folders. `hook triggers` prints where the plain trigger
 //! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
 //! them, and `hook clones` git's settings for the clones of the repositories strangers read.
@@ -19,13 +19,13 @@ pub mod labelled;
 pub mod lines;
 pub mod longrun;
 pub mod mac;
-pub mod misread;
 pub mod notes;
 pub mod pastqueue;
 pub mod post;
 pub mod refused;
 pub mod repaired;
 pub mod settings;
+pub mod simple;
 pub mod triggers;
 pub mod unlisted;
 pub mod workplace;
@@ -41,8 +41,8 @@ use co_review::at_rest::RestRoute;
 use co_review::fresh::{Due, FreshAsk, FreshRoute};
 use co_review::news::NewsRoute;
 use co_review::next_piece::{PieceAsk, PieceRoute};
-use co_review::passed_on::OverRoute;
 use co_session::transcript::Transcript;
+use co_watch::calls::HearRoute;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{self, Read as _, Write as _};
@@ -90,8 +90,8 @@ pub enum Hook {
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
-    /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call whose line zsh would
-    /// misread, put right, for the members `build/shell.toml` serves. While `build/memory.toml` has `only_way = true`,
+    /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call that starts a container
+    /// without a label with the one of its member's task, for the members `build/shell.toml` serves. While `build/memory.toml` has `only_way = true`,
     /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
     /// a command that names a path `.claude/settings.json` closes. Else nothing.
     Write(WriteHook),
@@ -194,7 +194,7 @@ impl StopHook {
                 self.decide(ctx, &text)
             });
         match decided {
-            Ok(None) => self.over(ctx),
+            Ok(None) => {}
             Ok(Some(reason)) => {
                 let block = Block {
                     decision: "block",
@@ -235,24 +235,13 @@ impl StopHook {
         }
     }
 
-    /// Tells the daemon that nothing keeps the caller's turn going, so the free rows it heard of go to the next member.
-    fn over(&self, ctx: &Context<'_>) {
-        let told = Desk::of(ctx.company.env(), ctx.company.build()).and_then(|desk| {
-            let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
-            Ok(ask::<OverRoute>(&daemon, &(), DEADLINE)?)
-        });
-        if let Err(error) = told {
-            tracing::warn!(%error, "co hook stop: the free rows the caller heard of wait for its next turn");
-        }
-    }
-
     /// What the caller reads when its turn goes on; none when it ends.
     fn decide(&self, ctx: &Context<'_>, text: &str) -> Result<Option<String>, Allowed> {
         let input: StopInput = serde_json::from_str(text).map_err(Allowed::Garbled)?;
         if input.session_id.is_some() {
             let walked = crate::Company::user_records()
                 .ok()
-                .and_then(|records| records.conversation(&Pid::own().ancestors()));
+                .and_then(|records| records.conversation(&Pid::own().ancestors(), None));
             input.matches(walked.as_deref())?;
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
@@ -367,8 +356,9 @@ impl StopInput {
             .flatten()
     }
 
-    /// The caller's next piece of work, which the turn goes on with; none for a conversation that is nearly full, which
-    /// its own summary interrupts soon. It is named once, so it is asked for only where the block that names it follows.
+    /// A review that is open to the caller, else its next piece of work, which the turn goes on with; none for a
+    /// conversation that is nearly full, which its own summary interrupts soon. It is named once, so it is asked for only
+    /// where the block that names it follows.
     fn next_piece(&self, daemon: &impl Daemon) -> Option<String> {
         let read = self.transcript_path.clone().map(|path| Transcript::at(path).context());
         match read {
@@ -378,6 +368,15 @@ impl StopInput {
                 return None;
             }
             _ => {}
+        }
+        // Someone else's request waits for the review: it goes before a piece of its own.
+        let review = ask::<HearRoute>(daemon, &(), DEADLINE)
+            // A daemon of a version before this route refuses it.
+            .inspect_err(|error| tracing::debug!(%error, "co hook stop: no open review was told"))
+            .ok()
+            .flatten();
+        if review.is_some() {
+            return review;
         }
         let when = match self.stop_hook_active {
             true => PieceAsk::KeptGoing,

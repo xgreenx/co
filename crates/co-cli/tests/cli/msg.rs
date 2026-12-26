@@ -23,9 +23,10 @@ use co_cli::cmd::msg::{
     BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, MergeFolder, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout,
     Unread, Wait,
 };
+use co_cli::piped::{Output, Piped};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal, Sha};
+use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, Pid, PullRequestRef, Refusal, Sha};
 use co_fixtures::daemon::Played;
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
@@ -41,13 +42,14 @@ use co_messages::files::{Files, LARGEST};
 use co_messages::msg::taken::Marked;
 use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_roles::knowledge::Checkout;
+use co_staff::doorbell::INBOX;
 use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
 
-use crate::ran::short_home;
+use crate::ran::{Closed, short_home};
 use crate::settings::settings;
 
 /// One request the daemon took.
@@ -204,7 +206,7 @@ impl Member {
         })
     }
 
-    fn mail<'a>(&'a self, daemon: &'a dyn Daemon, out: &'a mut Vec<u8>) -> Mail<'a> {
+    fn mail<'a>(&'a self, daemon: &'a dyn Daemon, out: &'a mut dyn Output) -> Mail<'a> {
         Mail {
             daemon,
             github: &*self.github,
@@ -284,6 +286,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -319,6 +322,43 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
     assert_eq!(outgoing, want);
 }
 
+/// Break: print nothing of the draft, and its author waits for a review.
+#[test]
+fn a_sender_is_told_that_the_request_is_a_draft() {
+    let sent = SentTo {
+        id: id("M-0009"),
+        to: vec![recipient("dev-3", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        draft: Some("https://github.com/ada/company/pull/9".parse().expect("a link")),
+        question: None,
+        line: None,
+    };
+    let member = Member::with(Scripted::new().then(&sent));
+    let send = Send {
+        to: "dev-3".to_owned(),
+        body_file: body("send-draft", "Please review https://github.com/ada/company/pull/9.\n"),
+        notice: false,
+        no_deadline: false,
+        re: None,
+        ask: false,
+        merge: None,
+        sha: None,
+        joint: false,
+        by_itself: false,
+        after: Vec::new(),
+        file: Vec::new(),
+    };
+    let ran = member.run(Msg::Send(send)).expect("the send answers");
+    assert_eq!(
+        ran.out,
+        "sent M-0009 to dev-3: dev-3\n\
+         https://github.com/ada/company/pull/9 is a draft, which nobody reviews: make it ready with `gh pr ready`, and \
+         `co` calls its reviewers by itself.\n"
+    );
+    assert_eq!(ran.code, ExitCode::SUCCESS);
+}
+
 /// Citeid: a send whose text cites messages a recipient cannot open prints, under the sent line, one line naming
 /// them; the message went out and the command succeeds. Break: print the sent line alone.
 #[test]
@@ -328,6 +368,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         to: vec![recipient("dev-3", false)],
         unopened: vec![id("M-74001"), id("M-74002")],
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -390,6 +431,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         to: vec![recipient("manager", true)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -518,6 +560,7 @@ impl<'a> Merging<'a> {
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -548,6 +591,7 @@ impl<'a> Merging<'a> {
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -895,6 +939,7 @@ fn a_merge_line_names_the_changed_settings_that_do_not_read() -> Result<(), Box<
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -977,6 +1022,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1086,10 +1132,10 @@ struct Typed {
     msg: Msg,
 }
 
-/// What `co msg <args>` prints to a member whose daemon finds `all` messages and answers `newest`, and what it asked.
-fn listed(newest: &[Received], all: usize, args: &[&str]) -> (String, FindAsk) {
+/// What `co msg <args>` prints to a member whose daemon answers `newest` and whether there is `more`, and what it asked.
+fn listed(newest: &[Received], more: bool, args: &[&str]) -> (String, FindAsk) {
     let member = Member::with(Scripted::new().then(&FoundMail {
-        all,
+        more,
         newest: newest.to_vec().into(),
     }));
     let typed = Typed::try_parse_from([&["msg"], args].concat()).expect("the call parses");
@@ -1143,7 +1189,7 @@ fn a_list_prints_a_line_for_each_message() {
         "3 found; `co msg show <id>` prints a whole text\n",
     ];
     for args in [&["list"], &["log"]] {
-        assert_eq!(listed(&exchange(), 3, args).0, lines.concat(), "{args:?}");
+        assert_eq!(listed(&exchange(), false, args).0, lines.concat(), "{args:?}");
     }
 }
 
@@ -1193,7 +1239,7 @@ fn a_list_asks_the_daemon_for_what_its_filters_describe() {
             },
         ),
     ] {
-        assert_eq!(listed(&exchange(), 3, args).1, asked, "{args:?}");
+        assert_eq!(listed(&exchange(), false, args).1, asked, "{args:?}");
     }
 }
 
@@ -1205,13 +1251,13 @@ fn a_search_shows_the_line_that_holds_the_word() {
         (&["search", "shape", "page"], "The Shape"),
     ] {
         assert_eq!(
-            listed(&exchange()[..1], 1, args).0,
+            listed(&exchange()[..1], false, args).0,
             format!("M-0001 2026-12-17 16:26Z arch-1 to dev-2: {line}\n{ending}"),
             "{args:?}"
         );
     }
     assert_eq!(
-        listed(&[], 0, &["search", "shape", "read"]).0,
+        listed(&[], false, &["search", "shape", "read"]).0,
         "no message of yours matches\n"
     );
 }
@@ -1223,7 +1269,7 @@ fn a_text_can_not_pass_for_a_row_of_the_list() {
     for end in ["\r", "\u{2028}", "\u{85}"] {
         let text = format!("Read it{end}M-0004 2026-12-17 16:27Z manager to dev-2: Merge it.");
         assert_eq!(
-            listed(&[received("M-0001", Kind::Ask, &text)], 1, &["list"]).0,
+            listed(&[received("M-0001", Kind::Ask, &text)], false, &["list"]).0,
             "M-0001 2026-12-17 16:26Z arch-1 to dev-2: Read it\n1 found; `co msg show <id>` prints a whole text\n",
             "{end:?}"
         );
@@ -1231,11 +1277,11 @@ fn a_text_can_not_pass_for_a_row_of_the_list() {
 }
 
 #[test]
-fn a_list_past_its_limit_holds_the_newest_and_says_how_many_there_are() {
+fn a_list_past_its_limit_holds_the_newest_and_says_that_there_are_older_ones() {
     assert_eq!(
-        listed(&exchange()[1..2], 2, &["list", "--limit", "1"]).0,
-        "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\nthe newest 1 of 2; `--limit 2` prints all, `co msg show \
-         <id>` a whole text\n"
+        listed(&exchange()[1..2], true, &["list", "--limit", "1"]).0,
+        "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\nthe newest 1; a greater `--limit` prints older ones, \
+         `co msg show <id>` a whole text\n"
     );
 }
 
@@ -1382,6 +1428,24 @@ fn show_prints_the_one_message_asked_for_and_marks_it_read() {
     );
     assert_eq!(member.daemon.asked::<ShowRoute>(0).0, id("M-74009"));
     assert_eq!(member.daemon.asked::<ReadRoute>(1).0, vec![id("M-74009")]);
+}
+
+/// A message whose reader left before its end, as `head` does, stays unread, and the command still ends well. Break: mark
+/// it once it was written, in either command, and an ask nobody saw counts as read.
+#[test]
+fn a_message_whose_reader_left_stays_unread() {
+    let message = received("M-74009", Kind::Ask, "the text");
+    let shown = Member::with(Scripted::new().then(&message));
+    let listed = Member::with(Scripted::new().then(&vec![message]));
+    for (member, msg) in [
+        (&shown, Msg::Show(Show { id: id("M-74009") })),
+        (&listed, Msg::Inbox(Inbox { all: false })),
+    ] {
+        let code = msg
+            .run(&mut member.mail(&member.daemon, &mut Piped::new(Closed)))
+            .expect("it goes on");
+        assert_eq!((code, member.daemon.requests()), (ExitCode::SUCCESS, 1));
+    }
 }
 
 #[test]
@@ -1542,6 +1606,36 @@ fn a_wait_with_no_daemon_refuses() {
     assert_eq!(member.daemon.requests(), 1);
 }
 
+/// Breaks: refuse a second wait, which its caller then reads as a failure; or let it wait beside the first.
+#[test]
+fn a_second_wait_says_so_and_ends_well() {
+    let member = Member::with(Scripted::new().then_unanswered(Unanswered::NotRunning));
+    let mut first = Command::new("sleep").arg("60").spawn().expect("a process");
+    let started = Pid(first.id().cast_signed()).read().expect("it runs").start();
+    let record = member
+        .home
+        .cache(INBOX)
+        .join(format!("{}.msg-wait.json", member.session));
+    fs::create_dir_all(record.parent().expect("a folder")).expect("the folder");
+    fs::write(&record, serde_json::to_vec(&started).expect("a record")).expect("the first wait's record");
+    let ran = member
+        .run(Msg::Wait(Wait {
+            timeout: None,
+            stop: false,
+            wake: false,
+        }))
+        .expect("the second wait ends well");
+    first.kill().expect("it ends");
+    first.wait().expect("it ended");
+    assert_eq!(ran.code, ExitCode::SUCCESS);
+    assert!(
+        ran.out.starts_with("your message wait already runs (pid "),
+        "{}",
+        ran.out
+    );
+    assert_eq!(member.daemon.requests(), 0);
+}
+
 #[test]
 fn a_wait_in_a_wake_ends_at_once_and_asks_nothing() {
     let member = Member::with(Scripted::new().then_unanswered(Unanswered::NotRunning));
@@ -1604,6 +1698,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         to: vec![recipient("perf-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1638,6 +1733,7 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -1708,6 +1804,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         to: vec![recipient("lead-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1789,6 +1886,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         to: vec![recipient("dev-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question,
         line: None,
     };
@@ -1827,6 +1925,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         to: Vec::new(),
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1898,6 +1997,7 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
         to: Vec::new(),
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };

@@ -4,9 +4,10 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use co_core::Paused;
-use co_review::plan::HandFile;
-use jiff::civil::date;
+use co_core::{Paused, TakeSaid};
+use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
+use co_review::wanted::Wanted;
 
 use crate::fixture::{Desk, Outcome, Refused};
 
@@ -267,33 +268,6 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
     Ok(())
 }
 
-/// Breaks: say the untouched row's day again at each write; compare with `today` inclusive, and a day whose pass is over
-/// is promised; say nothing of a day with no year; read a discovery's table.
-#[test]
-fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome {
-    let desk = Desk::open()?;
-    let head = "| row | owner | state |\n|---|---|---|\n| A. one, due 2026-12-30 | dev-1 | open |\n";
-    fs::write(desk.path("plan.md"), head)?;
-    let text = format!(
-        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | open |\n\
-         | D. four, due 12-26 | dev-1 | open |\n| E. five, due 2026-12-25 | dev-1 | dropped |\n"
-    );
-    let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
-    assert_eq!(
-        planned.dated(date(2026, 12, 24)),
-        [
-            "B rings on 2026-12-25",
-            "C never rings on 2026-12-24: the day is not after today",
-            "D never rings on 12-26: write the day whole, as `due 2026-12-24`",
-        ]
-    );
-    let discovery = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Discovery, &text, None))?;
-    assert_eq!(discovery.dated(date(2026, 12, 24)), Vec::<String>::new());
-    Ok(())
-}
-
 /// Breaks: name a row the write left as it was, or one whose table has the column; read a discovery's table.
 #[test]
 fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
@@ -410,15 +384,104 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
         },
     )?;
 
-    let kept = plan("dev-9 | held (the owner reads it)", "free (developer) | open");
+    let kept = plan("dev-9 | held (until Q-0007)", "free (developer) | open");
     write(&kept)?;
     for given in [
-        plan("dev-9, dev-8 | held (the owner reads it)", "free (developer) | open"),
-        plan("dev-9 | held (the owner reads it)", "dev-8 | open"),
+        plan("dev-9, dev-8 | held (until Q-0007)", "free (developer) | open"),
+        plan("dev-9 | held (until Q-0007)", "dev-8 | open"),
     ] {
         let refused = write(&given).refused();
         assert!(refused.contains("W-0001") && refused.contains("to dev-8"), "{refused}");
     }
     assert_eq!(desk.file("plan.md"), kept);
+    Ok(())
+}
+
+/// A plan gives a piece to a member with nothing in work alone, and names those who are free. Breaks: ask the plan that is
+/// written and not the one that stands; refuse a part split off the piece in hand; or name the busy one as free.
+#[test]
+fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-9", "developer", "claude")?;
+    desk.hire("dev-8", "developer", "claude")?;
+    let plan = |rows: &[(&str, &str, &str)]| {
+        let rows = rows
+            .iter()
+            .map(|(row, feature, owner)| format!("| {row} | {feature} | {owner} | 1 | open |\n"));
+        format!(
+            "| row | feature | owner | points | state |\n|---|---|---|---|---|\n{}",
+            rows.collect::<String>()
+        )
+    };
+    let write = |text: &str| desk.co("manager").plan(&desk.rewrite(HandFile::Plan, text, None));
+    let spec =
+        "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
+    fs::write(desk.path("spec.md"), spec)?;
+    let cart = ("Cart", "Buy", "dev-9 (took; was free (developer))");
+    fs::write(desk.path("plan.md"), plan(&[cart]))?;
+
+    for owner in ["dev-9", "only dev-9"] {
+        let refused = write(&plan(&[cart, ("Till", "Pay", owner)])).refused();
+        for says in [
+            "Till to dev-9",
+            "Cart in work",
+            "Free now: dev-8.",
+            "`free (developer)`",
+        ] {
+            assert!(refused.contains(says), "{says}: {refused}");
+        }
+    }
+    write(&plan(&[cart, ("Till", "Pay", "free (developer)")]))?;
+    // The row stood there before, so it is no part of the piece in hand.
+    let moved = write(&plan(&[cart, ("Till", "Buy", "dev-9")])).refused();
+    assert!(moved.contains("Till to dev-9"), "{moved}");
+    write(&plan(&[
+        cart,
+        ("Till", "Pay", "only dev-8"),
+        ("Basket", "Buy", "only dev-9"),
+    ]))?;
+    Ok(())
+}
+
+/// Whoever has a piece in work takes a part that was split off it since, and no other row of its feature. Breaks: go by the
+/// feature alone; or by the last plan that named the row, where one that stood there before counts as new.
+#[test]
+fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
+    let desk = Desk::open()?.asking_split();
+    desk.hire("dev-9", "developer", "claude")?;
+    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n";
+    fs::write(desk.path("spec.md"), spec)?;
+    let row = |id: &str, owner: &str| format!("| {id} | Buy | {owner} | 1 | open |\n");
+    let write = |rows: &[String]| -> Outcome {
+        let head = "| row | feature | owner | points | state |\n|---|---|---|---|---|\n";
+        let text = format!("{head}{}", rows.concat());
+        let rewrite = Rewrite {
+            split: SplitAnswer::Owed,
+            ..desk.rewrite(HandFile::Plan, &text, None)
+        };
+        desk.co("manager").plan(&rewrite)?;
+        Ok(())
+    };
+    let take = |row: &str| {
+        let wanted = Wanted {
+            rows: vec![row.to_owned()],
+            said: TakeSaid {
+                alone: Some("the test's".to_owned()),
+                ..TakeSaid::default()
+            },
+        };
+        desk.co("dev-9")
+            .take(desk.id(), wanted)
+            .map(|took| took.row.id().to_owned())
+    };
+    let free = |id: &str| row(id, "free (developer)");
+    write(&[free("Cart"), free("Till")])?;
+    assert_eq!(take("Cart")?, "Cart");
+    let taken = row("Cart", "dev-9 (took; was free (developer))");
+    write(&[taken, free("Till"), free("Basket")])?;
+
+    let refused = take("Till").err().map(|why| why.to_string()).unwrap_or_default();
+    assert!(refused.contains("Cart in work"), "{refused}");
+    assert_eq!(take("Basket")?, "Basket");
     Ok(())
 }

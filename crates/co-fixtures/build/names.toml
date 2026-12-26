@@ -1,0 +1,13 @@
+# May be missing.
+# `[[outside]]` gives the `path` and the `blob` of a file of others, whose own words are no names.
+# `[instead]` says what to write in place of a word.
+
+# A file of others, copied whole, whose own words are no names: at this path, with the bytes that `git hash-object` names
+# so. An id or a credential in it still counts.
+[[outside]]
+path = "web/vendor/hues.js"
+blob = "11b2b2a9cee38c5790811d319414bd6f4973d88b"
+
+# What to write in place of a word.
+[instead]
+Lovelace = "`the owner`"

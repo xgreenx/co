@@ -11,11 +11,11 @@ use co_core::{Cell as _, NoteId, OneLine as _, TaskId, pattern};
 use co_ledger::Signature;
 use co_ledger::notes::{Ending, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::{ReadStore, Write};
-use co_store::{Plan, Row};
+use co_store::{LastPlanned, Plan, Row};
 use regex::Regex;
 
 use crate::company::{Company, CompanyError};
-use crate::plan::{HandFile, LastPlanned, Planned};
+use crate::plan::{HandFile, Planned};
 
 /// The heading of the plan's table of these rows.
 pub const HEADING: &str = "## Notes a program could take the place of";
@@ -189,6 +189,7 @@ impl Company<'_> {
                 before,
                 after,
                 owes: Vec::new(),
+                lost: Vec::new(),
             })
         })
     }

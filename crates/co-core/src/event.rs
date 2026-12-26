@@ -4,7 +4,7 @@
 //! character outside the control range written as itself. Writers at newer commits share the log, so a reader skips a
 //! kind it does not know and fields it does not know, and a field a line predates takes its default.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
@@ -25,7 +25,7 @@ use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
 use crate::role::RoleKey;
-use crate::row_id::{DecisionId, NoteId, WordId};
+use crate::row_id::{DecisionId, NoteId, RowId, WordId};
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, PushRef, ReleaseRef, RunRef, Subject};
 
@@ -227,6 +227,9 @@ pub struct TakeSaid {
     /// Why nobody else can do a part of a big one now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<String>,
+    /// What of its own broke live, which it mends before the piece it has in work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mend: Option<String>,
 }
 
 /// A row of the task's plan ended.
@@ -247,6 +250,37 @@ pub struct Finished {
     /// The sentences of its text, and which of them another row has now; none of a row that was given up.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartEnd>,
+    /// What went wrong in its work, by the company's records, with what its owner said of each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub met: Vec<MetEnd>,
+}
+
+/// One thing that went wrong in a member's work, and what the member said of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetEnd {
+    /// What it was, as the member read it.
+    pub what: String,
+    /// What the member said.
+    pub said: MetSaid,
+}
+
+/// What a member says of a thing that went wrong.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MetSaid {
+    /// It wrote this note for others.
+    Note(NoteId),
+    /// It is a fault, on the list of gripes by this id.
+    Fault(RowId<'G'>),
+    /// It was a single case, for this reason.
+    Once(String),
+}
+
+/// A member said of its own reviews what keeps the next one from what they missed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewsJudged {
+    /// Each thing they missed.
+    pub met: Vec<MetEnd>,
 }
 
 /// How a sentence of a row's text stood when the row ended.
@@ -302,6 +336,9 @@ pub struct PieceNamed {
     pub member: String,
     /// The row's id.
     pub row: String,
+    /// Why it leaves the row to others, in its words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// How the work of a task's plan is split: rows that a write opened or split anew, and why no other split delivers them
@@ -369,6 +406,25 @@ pub struct RowMoved {
     /// The owner's word that says so; none from a command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
+}
+
+/// The task got another title.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Titled {
+    /// The title.
+    pub title: String,
+}
+
+/// The owner cancelled a row of the task's plan, or took that back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowCancelled {
+    /// The row's id.
+    pub row: String,
+    /// What its state cell read before, which the word that takes it back writes again; none where that word is this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The owner's word that says so.
+    pub word: WordId,
 }
 
 /// The owner paused the task: nothing new starts in it.
@@ -470,13 +526,6 @@ pub struct StepTaken {
     /// Why; its prefix says who took it when co did.
     #[serde(default)]
     pub note: String,
-}
-
-impl StepTaken {
-    /// The note of a step co takes because the task's events already decided it.
-    pub const AUTO: &str = "auto:";
-    /// The closing note of a task whose work merged before its steps caught up.
-    pub const FINISHED: &str = "finished:";
 }
 
 /// What a member that works on a task tells the owner, in the task's talk on the page.
@@ -594,6 +643,13 @@ pub struct Published {
     pub release: ReleaseRef,
 }
 
+/// A run of the machine's queue that a row of the plan names is over, or the queue has none of its number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunOver {
+    /// The run's number.
+    pub run: u64,
+}
+
 /// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
@@ -695,38 +751,27 @@ pub struct Verdict {
     /// merge. None for a verdict that counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// The members whose `changes` in its role it lifts, each finding of theirs judged, with when each was given.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lifts: BTreeMap<String, At>,
+    /// The globs of the files whose change after this approve brings the request back to its reviewer; none for one that
+    /// names none, which any change brings back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub back: Vec<String>,
 }
 
 impl Verdict {
     /// The check by which an approve names the owner's decision that covers its change: this and the decision's id.
     pub const COVERS: &str = "covers:";
 
-    /// The `covers:` checks among `checks` that name no decision id, in their order: `covers:P-42`, `covers:the drop`.
-    pub fn misnamed_covers(checks: &[String]) -> Vec<&str> {
-        checks
-            .iter()
-            .filter(|c| {
-                c.strip_prefix(Self::COVERS)
-                    .is_some_and(|id| id.parse::<DecisionId>().is_err())
-            })
-            .map(String::as_str)
-            .collect()
-    }
-
-    /// Whether it names any decision as covering its change, even where it names several.
-    pub fn claims_cover(&self) -> bool {
-        self.checks.iter().any(|c| c.starts_with(Self::COVERS))
-    }
-
-    /// The one decision an approve says covers the change; none for none, for several, or for a text that is no id.
-    pub fn covers(&self) -> Option<DecisionId> {
-        let mut named = self
-            .checks
+    /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
+    pub fn covers(checks: &[String]) -> Option<DecisionId> {
+        let mut named = checks
             .iter()
             .filter_map(|check| check.strip_prefix(Self::COVERS))
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
-        (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+        named.all(|id| id == Some(one)).then_some(one)
     }
 
     /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.
@@ -1114,6 +1159,7 @@ bodies! {
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",
+    RunOver => "run-over",
     PrHeld => "held",
     PrTagged => "tagged",
     PrUntagged => "untagged",
@@ -1136,6 +1182,7 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     Finished => "finished",
+    ReviewsJudged => "reviews-judged",
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
@@ -1147,6 +1194,8 @@ bodies! {
     Resumed => "resumed",
     Unplaced => "unplaced",
     RowMoved => "row-moved",
+    RowCancelled => "row-cancelled",
+    Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",
