@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, PrState, PullRequestRef, Repo, RunError, Sha};
+use co_core::{Command, CommandRunner as _, Done, IfThere as _, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
 use crate::act::TakenBack;
@@ -577,9 +577,15 @@ impl Mirror<'_> {
         })
     }
 
-    /// Whether the copy stands. The file is written last, so one whose making was cut short is made again.
+    /// The file that says that the copy stands. It is written last and removed first, so a copy whose making or removal was
+    /// cut short is made again.
+    fn stands(&self) -> PathBuf {
+        self.path.join("info/attributes")
+    }
+
+    /// Whether the copy stands.
     fn made(&self) -> bool {
-        self.path.join("info/attributes").exists()
+        self.stands().exists()
     }
 
     /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
@@ -589,8 +595,10 @@ impl Mirror<'_> {
             if self.size()? < first.parse().unwrap_or(0) + GROWN {
                 return Ok(());
             }
-            fs::remove_dir_all(&self.path).map_err(|error| self.unmade(&error))?;
+            fs::remove_file(self.stands()).map_err(|error| self.unmade(&error))?;
         }
+        let gone = fs::remove_dir_all(&self.path).if_there();
+        gone.map_err(|error| self.unmade(&error))?;
         self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
         Merging::prepare(&self.path).map_err(|error| self.unmade(&error))
