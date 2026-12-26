@@ -49,6 +49,9 @@ pub struct Stages {
 pub struct Standing {
     /// How far it is.
     pub stage: Stage,
+    /// Whether its member has something to write for it now; none in the answer of an older daemon.
+    #[serde(default)]
+    pub writes: Option<bool>,
     /// How many of its steps are done; none for a row without steps.
     pub steps: Option<StepsDone>,
     /// Its time, and what it used of it; none for one that nobody took or whose points give no time.
@@ -87,11 +90,13 @@ impl From<&Steps> for StepsDone {
 impl Standing {
     /// That of a row that stands as `stood`, with its `requests`, its `steps` and its `time`.
     pub fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>, time: Option<TimeUsed>) -> Standing {
+        let writes = stood.next.writes(requests, steps);
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
         let drafts = requests.iter().filter(|one| one.stands == Requested::Draft);
         Standing {
             stage: stood.next.stage(),
+            writes: Some(writes),
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),

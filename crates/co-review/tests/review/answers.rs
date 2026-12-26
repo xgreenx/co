@@ -754,6 +754,40 @@ fn one_entry_speaks_for_several_calls_and_names_its_commit() -> Outcome {
     Ok(())
 }
 
+/// An answer names a commit of the request by its first digits, and the record holds all of them. Breaks: take one that
+/// the request does not hold, or one of two.
+#[test]
+fn an_answer_names_its_commit_by_the_first_digits() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.push(HEAD, TWO);
+    case.link("developer", None)?;
+    let named = |mended: &'static str| Entry {
+        place: Place::Several(&[1, 2]),
+        mended: Some(mended),
+        ..ANSWERS[0]
+    };
+    let refused = |case: &Case, mended| {
+        case.link("developer", Some(&[named(mended)]))
+            .err()
+            .map(|why| why.to_string())
+    };
+    let none = refused(&case, "0123456").ok_or("no commit begins so")?;
+    assert!(
+        none.contains("no commit of") && none.contains("begins with 0123456"),
+        "{none}"
+    );
+    assert!(refused(&case, &HEAD[..6]).is_some_and(|why| why.contains("7 to 40 hex digits")));
+    let twin = format!("{}{}", &HEAD[..7], "0".repeat(33));
+    case.github.older.insert(URL.to_owned(), vec![commit_id(&twin)]);
+    assert!(refused(&case, &HEAD[..7]).is_some_and(|why| why.contains("several commits")));
+
+    case.github.older.clear();
+    case.link("developer", Some(&[named(&HEAD[..7])]))?;
+    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
+    Ok(())
+}
+
 /// A merge of the approves alone waits for the judgement, at a head nobody was asked at too.
 ///
 /// Break: read only heads the log holds.

@@ -1596,6 +1596,40 @@ fn a_hold_lets_a_request_merge_whose_rows_it_all_leaves_out() -> Outcome {
     Ok(())
 }
 
+/// Break: hold the merge for a changes that another's review ended.
+#[test]
+fn a_changes_that_another_lifted_stops_no_merge() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?.later();
+    let github = github();
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+        decision: None,
+        reverts: None,
+    };
+    let requests = [request.clone(), request];
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    let at_head = |decision| Verdict {
+        sha: Some(commit_id(HEAD)),
+        ..verdict_of("developer", decision)
+    };
+    desk.write_as("developer", at_head(Decision::Changes))?;
+    let lifting = Verdict {
+        lifts: [("local_developer".to_owned(), LATER.parse()?)].into(),
+        ..at_head(Decision::Approve)
+    };
+    desk.write_as("architect", lifting)?;
+    let second = attempts.next().ok_or("the second")?.merged;
+    let refused = second.err().map(|why| why.to_string()).unwrap_or_default();
+    assert!(!refused.contains("asked for changes"), "{refused}");
+    Ok(())
+}
+
 /// Break: check the store only as the PRs are read, and changes recorded while the first of several merges is missed;
 /// pass a reviewer's changes for a merger that read any; or stop at changes given beside the seats.
 #[test]

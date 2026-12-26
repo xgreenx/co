@@ -1,6 +1,7 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -187,6 +188,7 @@ impl Case {
             since_bytes: 0,
             unled: false,
             beside: None,
+            lifts: BTreeMap::new(),
             back: Vec::new(),
         };
         self.by(who, verdict)

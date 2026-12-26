@@ -65,9 +65,9 @@ impl InWork {
         self.rows.len() > 1 && self.points() > u32::from(self.allowance)
     }
 
-    /// Whether an offer names `row`: one of more points than the aim goes to somebody with nothing in work.
-    pub fn fits(&self, row: &Row) -> bool {
-        self.points() == 0 || InWork::weight(row) <= self.left()
+    /// Whether it is nothing: only then does an offer reach the member.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
 }
 

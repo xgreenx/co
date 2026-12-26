@@ -92,6 +92,7 @@ fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body 
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
         back: Vec::new(),
     }
     .into()

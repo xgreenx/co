@@ -394,7 +394,10 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     assert!(said.starts_with(held), "{said}");
     assert!(said.contains(&format!("co pr link {} <link>", task.id)), "{said}");
     let said = open(&["pr", "create", "--draft"])?;
-    assert!(!said.contains(held) && !said.contains("questions were not looked at"), "{said}");
+    assert!(
+        !said.contains(held) && !said.contains("questions were not looked at"),
+        "{said}"
+    );
     let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
     let said = open(&["api", "graphql", "-f", ready])?;
     assert!(said.starts_with("gh-app: nothing is sent: a pull request"), "{said}");

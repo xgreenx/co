@@ -311,7 +311,9 @@ impl Piece<'_> {
                 .map_or_else(String::new, |first| format!("- {first}")),
         };
         // An earlier join that broke off may have written it.
-        if text.contains(&line) {
+        let from = self.own.map(|own| format!(", from {}", own.pr));
+        let written = |had: &str| had == line || from.as_ref().is_some_and(|from| had.ends_with(from));
+        if text.lines().any(written) {
             return text;
         }
         if !text.contains(JOINED) {

@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{PullRequestRef, Refusal};
-use co_github::GitHub;
+use co_core::{PullRequestRef, Refusal, Sha};
+use co_github::{GitHub, Source};
 use co_messages::queue::QueueCheck;
-use co_review::change::Checkout;
+use co_review::change::{AtHand, Checkout};
 use co_review::company::Company;
 use co_review::diff::DiffAsk;
 use co_store::store::ReadStore;
 
+use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
 
@@ -22,7 +23,7 @@ use crate::{Checked, Command, Context};
 pub struct DiffArgs {
     /// PR link.
     pr: PullRequestRef,
-    /// A clone of the PR's repository holding its head; default: the current directory.
+    /// A clone of the PR's repository; default: the current directory. A commit it lacks is fetched beside it.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
     /// Only the change since the head of your own last typed verdict on the PR, while your since-reads in a row
@@ -48,20 +49,21 @@ impl Command for DiffArgs {
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let co = place.reviewing(&github)?;
         let acting = || place.judging(place.store(&checked)?, &github);
-        ctx.out.print(self.diff(&co, acting, &github, &cwd)?)?;
+        let source = Source::github(place.build().fetches_as());
+        ctx.out.print(self.diff(&co, acting, (&github, &source), &cwd)?)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl DiffArgs {
-    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd`, and behind it the
-    /// questions its reader has to answer with a verdict, recorded in what `acting` gives. Why they were not put stands
+    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where the
+    /// clone lacks one, from `source`, and behind it the questions its reader has to answer with a verdict, recorded in what `acting` gives. Why they were not put stands
     /// there in their place: the change is read all the same.
     pub fn diff<'c>(
         self,
         co: &Company<'_, ReadStore>,
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
-        github: &impl GitHub,
+        (github, source): (&impl GitHub, &Source),
         cwd: &Path,
     ) -> Result<String, Refusal> {
         let DiffArgs {
@@ -71,9 +73,11 @@ impl DiffArgs {
             on_behalf,
         } = self;
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
+        let commits: Vec<&Sha> = [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
+        let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits);
         let asked = DiffAsk {
             pr: &pull,
-            clone: &Checkout::at(clone),
+            clone: clone.checkout(),
             since,
             on_behalf: on_behalf.as_deref(),
         };

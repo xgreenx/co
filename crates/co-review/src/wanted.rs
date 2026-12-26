@@ -66,7 +66,11 @@ impl Filled<'_> {
     /// What of the member's words is kept with the take: the answers it asked for. Everything that is missing, where
     /// something is.
     pub(crate) fn asks(self) -> Result<TakeSaid, Refusal> {
-        let (mut kept, mut missing) = (TakeSaid::default(), Vec::new());
+        let mut missing = Vec::new();
+        let mut kept = TakeSaid {
+            mend: self.said.mend.clone(),
+            ..TakeSaid::default()
+        };
         let mut asked = |ask: TakeAsk| {
             let (said, keeps) = match ask {
                 TakeAsk::More(_) => (&self.said.alone, &mut kept.alone),
@@ -126,6 +130,7 @@ impl TakeAsks<'_> {
             ("alone", &said.alone),
             ("because", &said.because),
             ("whole", &said.whole),
+            ("mend", &said.mend),
         ] {
             let asked = self.missing.iter().any(|ask| match ask {
                 TakeAsk::More(_) => flag == "alone" && more.is_none(),
