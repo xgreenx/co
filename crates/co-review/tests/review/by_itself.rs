@@ -1,5 +1,6 @@
 //! What keeps a merge line from merging by itself: a complete one is kept by nothing, and each reason alone keeps it.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
@@ -16,7 +17,8 @@ use co_github::{
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
-use co_review::by_itself::{Found, Leaves, MergeLines};
+use co_review::by_itself::{Found, Judging, Leaves, MergeLines};
+use co_review::merge::{Files, HeadFiles, MergeRequest};
 use co_store::roster::Change;
 
 use crate::fixture::{Desk, LATER, Outcome, RUN, Told};
@@ -89,6 +91,21 @@ struct Complete {
     github: FakeGitHub,
     lines: Lines,
     mains: Vec<MainRow>,
+    files: Checked,
+}
+
+/// A check of a merge's files: what it finds, and how often it was asked.
+#[derive(Default)]
+struct Checked {
+    faulty: Option<String>,
+    asked: Cell<usize>,
+}
+
+impl HeadFiles for Checked {
+    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
+        self.asked.set(self.asked.get() + 1);
+        Ok(self.faulty.clone().map_or(Files::Pass(None), Files::Faulty))
+    }
 }
 
 impl Complete {
@@ -113,6 +130,7 @@ impl Complete {
             github,
             lines: Lines(BTreeMap::from([(URL.to_owned(), vec![line(URL, &[])?])])),
             mains,
+            files: Checked::default(),
         };
         for workflow in ["ci.yml", "macos.yml"] {
             request.pushes(workflow, vec![pushed(1, workflow, Conclusion::Success)?]);
@@ -180,10 +198,19 @@ impl Complete {
         Ok(())
     }
 
+    /// What tells of it besides GitHub and the store.
+    fn judging(&self) -> Judging<'_, Lines, Checked> {
+        Judging {
+            lines: &self.lines,
+            mains: &self.mains,
+            files: &self.files,
+        }
+    }
+
     /// What keeps it from merging by itself, each in words.
     fn found(&self) -> Outcome<Found> {
         let mut co = self.desk.co("manager");
-        Ok(co.by_itself(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?)
+        Ok(co.by_itself(&self.github, &self.judging(), &self.pr.parse()?)?)
     }
 
     fn leaves(&self) -> Outcome<Vec<String>> {
@@ -193,7 +220,7 @@ impl Complete {
     /// What `co self-merge try` finds.
     fn tried(&self) -> Outcome<Found> {
         let mut co = self.desk.co("manager");
-        Ok(co.tried(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?)
+        Ok(co.tried(&self.github, &self.judging(), &self.pr.parse()?)?)
     }
 
     fn told(found: &Found) -> Vec<String> {
@@ -274,6 +301,10 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         }),
     ];
     let others: &[(&str, Edit)] = &[
+        ("build/runs.toml: unknown field `later`", |request| {
+            request.files.faulty = Some("build/runs.toml: unknown field `later`".to_owned());
+            Ok(())
+        }),
         ("all work is held by", Complete::stop_all_work),
         ("is a draft", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
@@ -786,6 +817,25 @@ fn a_hold_stops_a_merge_by_itself_unless_it_leaves_the_requests_row_out() -> Out
             .any(|why| why.contains("held by"));
         assert_eq!(held, !merges);
     }
+    Ok(())
+}
+
+/// A version that takes the files finds nothing, and the same line merges then. Breaks: leave the files unasked; or ask
+/// them of a request that something else keeps, and each look at it lays a whole merge.
+#[test]
+fn faulty_files_keep_a_request_until_the_check_takes_them() -> Outcome {
+    let mut request = Complete::open()?;
+    request.files.faulty = Some("build/runs.toml: unknown field `later`".to_owned());
+    let Standing::Left { why, .. } = request.found()?.standing() else {
+        return Err("faulty files keep it".into());
+    };
+    assert!(why.concat().contains("unknown field `later`"), "{why:?}");
+    request.files = Checked::default();
+    assert!(matches!(request.found()?.standing(), Standing::Merges(_)));
+    assert_eq!(request.files.asked.get(), 1);
+    request.changes("Cargo.lock");
+    assert!(matches!(request.found()?.standing(), Standing::Left { .. }));
+    assert_eq!(request.files.asked.get(), 1, "a person merges it anyway");
     Ok(())
 }
 

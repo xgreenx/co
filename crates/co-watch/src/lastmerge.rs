@@ -26,7 +26,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, STORE_REST, Tell};
 use crate::leadlast::TaskNews;
 
 /// How the question to a row's owner begins; its row and task follow, then ` is merged`.
@@ -186,10 +186,11 @@ impl Merged {
 
     /// The ask that each row of `plan` calls for at `moment`, after the asks `told` made.
     fn asks(&self, plan: &Plan, moment: Moment<'_>, told: Option<&BTreeMap<String, Ask>>) -> BTreeMap<String, Ask> {
+        let rows = plan.unfinished();
         let asks = self.rows.iter().filter_map(|(id, merged)| {
-            let row = plan.unfinished_row(id)?;
+            let row = rows.iter().find(|row| row.id() == id)?;
             let before = told.and_then(|asks| asks.get(id));
-            Some((id.clone(), self.ask(&row, merged, moment, before)?))
+            Some((id.clone(), self.ask(row, merged, moment, before)?))
         });
         asks.collect()
     }
@@ -269,6 +270,7 @@ impl Merged {
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "last-merge";
     type Told = LastMergeTold;
     type Error = LastMergeError;

@@ -6,8 +6,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 use std::{io, slice, thread};
 
+use co_core::company::REPOSITORY;
 use co_core::daemon::Handler;
-use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors, SecondLook};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
@@ -23,7 +24,7 @@ use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Sending;
 use co_messages::word::{FileRooms, Speakers};
-use co_review::by_itself::MergeLines;
+use co_review::by_itself::{Judging, MergeLines};
 use co_review::company::Company;
 use co_review::holds::Holds;
 use co_store::roster::Session;
@@ -38,6 +39,7 @@ use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
 use super::Daemon;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
+use crate::cmd::settings::head::HeadCheck;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::Trials;
@@ -116,8 +118,8 @@ pub struct LiveLines {
     looks: LiveLooks,
     /// The main checkout.
     main: PathBuf,
-    /// The folder that the updates build in, which holds the trials of the versions.
-    builds: PathBuf,
+    /// Whose skills the check of a merge into the company's repository knows.
+    home: Home,
 }
 
 impl LiveLines {
@@ -144,7 +146,8 @@ impl MergeLines for RoomLines<'_> {
 
 impl LineJudges for LiveLines {
     fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let main = MainHead::of(&Env::current(), &self.main);
+        let env = Env::current();
+        let main = MainHead::of(&env, &self.main);
         let head = main.newest()?;
         let config = main.gated_at(&head, &self.looks.config)?;
         let brings = self.brings(pr, &main, &head)?;
@@ -156,7 +159,18 @@ impl LineJudges for LiveLines {
             config: &config,
             ..self.looks.company()
         };
-        let found = company.by_itself(&*self.looks.github, &RoomLines(&self.looks.room), &mains, pr)?;
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &self.main,
+            home: &self.home,
+            env: &env,
+        };
+        let by = Judging {
+            lines: &RoomLines(&self.looks.room),
+            mains: &mains,
+            files: &files,
+        };
+        let found = company.by_itself(&*self.looks.github, &by, pr)?;
         Ok(if brings { found.of_the_daemon() } else { found }.standing())
     }
 
@@ -164,7 +178,8 @@ impl LineJudges for LiveLines {
         let company = self.looks.company();
         if complete.line.by == WATCHER {
             let env = Env::current();
-            Proofs::of(&self.main, &env, &*self.looks.github, &self.builds).merges(complete.act.head())?;
+            Proofs::of(&self.main, &env, &*self.looks.github, &self.home.work().join(BUILDS))
+                .merges(complete.act.head())?;
         }
         Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
     }
@@ -234,7 +249,7 @@ impl Daemon {
             judge: LiveLines {
                 looks: self.looks(room, &github),
                 main: self.main.clone(),
-                builds: self.home.work().join(BUILDS),
+                home: self.home.clone(),
             },
             acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,

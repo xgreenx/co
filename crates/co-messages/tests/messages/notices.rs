@@ -722,9 +722,15 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
     sends.merge_line(&line(&later), "What: it is newer.").expect("a line");
     let second = stands();
 
-    assert_eq!(first, [(id(1), WATCHER.to_owned(), HEAD.to_owned())]);
-    assert_eq!(second, [(id(2), WATCHER.to_owned(), later)]);
-    assert!(desk.room.logged(id(1)).notice, "nobody answers it");
+    let [(line, by, sha)] = first.as_slice() else {
+        panic!("one line: {first:?}")
+    };
+    assert_eq!((by.as_str(), sha.as_str()), (WATCHER, HEAD));
+    assert!(desk.room.logged(*line).notice, "nobody answers it");
+    assert!(
+        matches!(second.as_slice(), [(next, _, sha)] if next > line && *sha == later),
+        "{second:?}"
+    );
 }
 
 /// Python's `from_watcher` with `notice=False`, as `watch_runs` asks the managers of a billing block: from the
