@@ -1,12 +1,12 @@
 //! The ways from what a change changes up to the entry points.
 
 use crate::change::Change;
-use crate::graph::{Caller, Graph};
+use crate::graph::{Graph, Names};
 use crate::index::Index;
-use crate::{Answer, Asked, Changed, Entry, Place, Reaches, Step, Way, texts};
+use crate::{Answer, Asked, Caller, Changed, Entry, Place, Reaches, Step, Way, texts};
 use co_core::{Command, CommandRunner, RunError, Sha};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 use std::time::{Duration, Instant};
 
 /// How long git may take for one diff.
@@ -15,7 +15,7 @@ const GIT: Duration = Duration::from_secs(20);
 const WALK: Duration = Duration::from_secs(2);
 
 impl Index {
-    /// What `asked` reaches, by this index of its base or of a commit shortly before it.
+    /// What `asked` reaches, by this index of its head, its base or a commit shortly before that.
     pub fn reaches(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Answer, RunError> {
         let own = asked.diff(&asked.base, &[], runner)?;
         let own = Change::read(&own);
@@ -23,6 +23,8 @@ impl Index {
         let since;
         let change = if self.commit == asked.base {
             own
+        } else if self.commit == asked.head {
+            own.after()
         } else {
             since = asked.diff(&self.commit, &files, runner)?;
             Change::read(&since).only_with(&own)
@@ -32,8 +34,13 @@ impl Index {
             .iter()
             .filter(|(_, hunks)| hunks.0.iter().any(|hunk| !hunk.added.is_empty()));
         let texts = texts::read(asked.clone, &asked.head, new.map(|(file, _)| *file), runner)?;
-        let behind = asked.since(&self.commit, runner)?;
-        Ok(Answer::Reaches(self.walk(&Graph::of(self, &change, &texts), behind)))
+        let behind = match self.commit == asked.head {
+            true => 0,
+            false => asked.since(&self.commit, runner)?,
+        };
+        Ok(Answer::Reaches(
+            self.walk(&Graph::of(self, &change, &texts, &asked.head), behind),
+        ))
     }
 
     fn walk(&self, graph: &Graph<'_>, behind: u32) -> Reaches {
@@ -50,66 +57,86 @@ impl Index {
                 reaches.left_out.push(name);
                 continue;
             }
+            let above = Above::of(graph, start, false);
             reaches.changed.push(Changed {
                 name,
                 at: graph.place(start),
-                ways: graph.ways(start),
+                body: graph.body(start),
+                callers: graph.direct(start),
+                above: above.below.len(),
+                ways: above.ways,
             });
         }
         reaches
     }
 }
 
-impl Graph<'_> {
-    /// The shortest way from `start` to each entry point above it, the shortest first.
-    fn ways(&self, start: u32) -> Vec<Way> {
-        // By item: the one below it on its way, and how it names that one.
-        let mut below: HashMap<u32, (u32, Caller)> = HashMap::new();
+/// What stands above an item.
+struct Above<'g, 'i> {
+    graph: &'g Graph<'i>,
+    /// Each item above, with the one below it on its way and how it names that one.
+    below: HashMap<u32, (u32, Names)>,
+    /// The shortest way to each entry point, the shortest first.
+    ways: Vec<Way>,
+}
+
+impl<'g, 'i> Above<'g, 'i> {
+    /// All above `start`, or no more than it takes to find the `nearest` entry point.
+    fn of(graph: &'g Graph<'i>, start: u32, nearest: bool) -> Above<'g, 'i> {
+        let mut above = Above {
+            graph,
+            below: HashMap::new(),
+            ways: Vec::new(),
+        };
         let mut near = HashMap::from([(start, 0)]);
         let mut open = BinaryHeap::from([Reverse((0, start))]);
-        let mut ways: Vec<Way> = Vec::new();
         while let Some(Reverse((far, number))) = open.pop() {
             if near.get(&number) != Some(&far) {
                 continue;
             }
-            if let Some((kind, name, tested)) = self.entry(number)
-                && !ways.iter().any(|way| way.entry.kind == kind && way.entry.name == name)
-            {
-                ways.push(Way {
-                    entry: Entry {
-                        kind,
-                        name: name.to_owned(),
-                        at: self.place(number),
-                    },
-                    through: self.steps(number, &below),
-                    tested,
-                });
+            above.arrive(number);
+            if nearest && !above.ways.is_empty() {
+                break;
             }
-            for caller in self.callers(number) {
-                let far = far + caller.how.steps();
-                if near.get(&caller.by).is_none_or(|known| far < *known) {
-                    near.insert(caller.by, far);
-                    below.insert(caller.by, (number, caller));
-                    open.push(Reverse((far, caller.by)));
+            for names in graph.callers(number) {
+                let far = far + names.how.steps();
+                if near.get(&names.by).is_none_or(|known| far < *known) {
+                    near.insert(names.by, far);
+                    above.below.insert(names.by, (number, names));
+                    open.push(Reverse((far, names.by)));
                 }
             }
         }
-        ways
+        above
+    }
+
+    /// Takes in the way to `number`, where that is an entry point with none yet.
+    fn arrive(&mut self, number: u32) {
+        let Some((kind, name, tested)) = self.graph.entry(number) else {
+            return;
+        };
+        if self
+            .ways
+            .iter()
+            .any(|way| way.entry.kind == kind && way.entry.name == name)
+        {
+            return;
+        }
+        let entry = Entry {
+            kind,
+            name: name.to_owned(),
+            at: self.graph.place(number),
+        };
+        let through = self.steps(number);
+        self.ways.push(Way { entry, through, tested });
     }
 
     /// Each caller on the way up to `entry`, that one last.
-    fn steps(&self, entry: u32, below: &HashMap<u32, (u32, Caller)>) -> Vec<Step> {
+    fn steps(&self, entry: u32) -> Vec<Step> {
         let mut steps = Vec::new();
         let mut at = entry;
-        while let Some((next, caller)) = below.get(&at) {
-            steps.push(Step {
-                name: self.name(at).to_owned(),
-                at: Place {
-                    file: self.place(at).file,
-                    line: caller.line,
-                },
-                unsure: caller.how.unsure(),
-            });
+        while let Some((next, names)) = self.below.get(&at) {
+            steps.push(self.graph.step(names));
             at = *next;
         }
         steps.reverse();
@@ -117,7 +144,47 @@ impl Graph<'_> {
     }
 }
 
+impl Graph<'_> {
+    /// Everything that names `start`, by file and line, each with its shortest way.
+    fn direct(&self, start: u32) -> Vec<Caller> {
+        let mut seen = BTreeSet::new();
+        let names = self.callers(start).into_iter().filter(|names| seen.insert(names.by));
+        let mut callers: Vec<Caller> = names
+            .map(|names| {
+                let step = self.step(&names);
+                let way = Above::of(self, names.by, true).ways.pop().map(|mut way| {
+                    way.through.insert(0, step.clone());
+                    way
+                });
+                Caller { step, way }
+            })
+            .collect();
+        callers.sort_by(|one, other| one.step.at.cmp(&other.step.at));
+        callers
+    }
+
+    fn step(&self, names: &Names) -> Step {
+        Step {
+            name: self.name(names.by).to_owned(),
+            at: Place {
+                file: self.place(names.by).file,
+                line: names.line,
+            },
+            body: self.body(names.by),
+            unsure: names.how.unsure(),
+        }
+    }
+}
+
 impl<'d> Change<'d> {
+    /// Itself as the lines after it tell it: for an index that knows them.
+    fn after(mut self) -> Change<'d> {
+        for hunk in self.0.values_mut().flat_map(|hunks| &mut hunks.0) {
+            hunk.old = hunk.new.clone();
+        }
+        self
+    }
+
     /// Its hunks whose new lines `own` changes too.
     fn only_with(mut self, own: &Change<'_>) -> Change<'d> {
         for (file, hunks) in &mut self.0 {

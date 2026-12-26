@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use co_callers::{Answer, Asked, Changed, Index, Kind, Reaches, Shelf, Step, Way};
+use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Step, Way};
 use co_core::{Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, ShortSha as _, System};
 use co_messages::queue::QueueCheck;
 
@@ -161,6 +161,7 @@ impl fmt::Display for Told<'_> {
         }
         for changed in &self.reaches.changed {
             writeln!(f, "{}, {}", changed.name, changed.at)?;
+            self.callers(changed, f)?;
             self.ways(changed, f)?;
         }
         if !self.reaches.left_out.is_empty() {
@@ -183,10 +184,35 @@ impl fmt::Display for Told<'_> {
 }
 
 impl Told<'_> {
+    /// Everything that names `changed`, with where that leads.
+    fn callers(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (changed.callers.len(), changed.above) {
+            (0, _) => return Ok(()),
+            (1, above) => writeln!(f, "  one caller, {above} above in all:")?,
+            (callers, above) => writeln!(f, "  {callers} callers, {above} above in all:")?,
+        }
+        for Caller { step, way } in &changed.callers {
+            let unsure = if step.unsure { ", unsure" } else { "" };
+            let leads = way.as_ref().map_or("no entry point known".to_owned(), |way| {
+                format!("{} `{}`", name(way.entry.kind), way.entry.name)
+            });
+            writeln!(f, "  - {}, {}{unsure}: {leads}", step.name, step.at)?;
+        }
+        if !changed.ways.is_empty() {
+            writeln!(f, "  the shortest way from each entry point:")?;
+        }
+        Ok(())
+    }
+
     /// The ways of `changed` as a tree: what two of them share stands once.
     fn ways(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if changed.ways.is_empty() {
-            return writeln!(f, "  no caller known");
+            let what = if changed.callers.is_empty() {
+                "caller"
+            } else {
+                "entry point"
+            };
+            return writeln!(f, "  no {what} known");
         }
         let mut shown: Vec<&Way> = changed.ways.iter().take(self.most).collect();
         // Ways that share their beginning stand together, in the order of the shortest of them.

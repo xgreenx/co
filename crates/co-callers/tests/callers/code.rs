@@ -355,9 +355,14 @@ impl Post {
         }
     }
 
+    /// The program's text now.
+    pub(crate) fn text(&self) -> String {
+        std::fs::read_to_string(self.folder.path().join(LIB)).expect("the program")
+    }
+
     /// A commit that puts `new` in the place of each `old` in the program.
     pub(crate) fn change(&self, changes: &[(&str, &str)]) -> Sha {
-        let mut text = std::fs::read_to_string(self.folder.path().join(LIB)).expect("the program");
+        let mut text = self.text();
         for (old, new) in changes {
             assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
             text = text.replace(old, new);

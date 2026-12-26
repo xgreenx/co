@@ -3,6 +3,7 @@
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::ops::Range;
 use std::path::Path;
 
 /// A change, from `base` to `head` in the clone.
@@ -31,7 +32,7 @@ pub enum Answer {
 /// The names a change changes and who calls them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaches {
-    /// The commit whose index served: the change's base, or one before it.
+    /// The commit whose index served: the change's head, its base, or one before that.
     pub index: Sha,
     /// How many commits the base holds that the index does not know: calls that they added are missing.
     pub behind: u32,
@@ -48,8 +49,23 @@ pub struct Changed {
     pub name: String,
     /// Where it stands at the change's head.
     pub at: Place,
-    /// The ways up to the entry points, the shortest first; none where no caller is known.
+    /// Its lines there, its comment and attributes included.
+    pub body: Range<u32>,
+    /// Everything that names it outside tests, each with its own way; none where no caller is known.
+    pub callers: Vec<Caller>,
+    /// How many functions and constants stand above it in all.
+    pub above: usize,
+    /// The shortest way up to each entry point, the shortest first; none where no entry point is known.
     pub ways: Vec<Way>,
+}
+
+/// What names a changed name by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caller {
+    /// Where.
+    pub step: Step,
+    /// The shortest way through it to an entry point; none where no entry point is known above it.
+    pub way: Option<Way>,
 }
 
 /// One way from a changed name up to an entry point.
@@ -107,6 +123,8 @@ pub struct Step {
     pub name: String,
     /// Where it calls the step before it.
     pub at: Place,
+    /// Its lines at the change's head, its comment and attributes included.
+    pub body: Range<u32>,
     /// Whether the call goes through a trait or a closure, so that another code may be meant.
     pub unsure: bool,
 }

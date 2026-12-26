@@ -110,12 +110,15 @@ impl Hunk<'_> {
 }
 
 impl Hunks<'_> {
-    /// Where the line `line` stands after them; for a line that is taken out, where the new ones begin.
+    /// Where the line `line` stands after them; for a line that is taken out, the one in its place, or where that was.
     pub(crate) fn moved(&self, line: u32) -> u32 {
         let before = self.0.iter().take_while(|hunk| hunk.old.start <= line).last();
         match before {
             None => line,
-            Some(hunk) if hunk.old.contains(&line) => hunk.new.start,
+            Some(hunk) if hunk.old.contains(&line) => {
+                let last = hunk.new.end.saturating_sub(1).max(hunk.new.start);
+                (hunk.new.start + line - hunk.old.start).min(last)
+            }
             Some(hunk) => line - hunk.old.end + hunk.new.end,
         }
     }
