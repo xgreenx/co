@@ -10,6 +10,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, Presence, Refusal, RowCancelled};
 use co_disk::KindName;
 use co_fixtures::clock::Hands;
+use co_github::Part as Costs;
 use co_ledger::stages::Stages;
 use co_messages::button::Mark;
 use co_messages::messages::record::{Awaited, Record};
@@ -948,4 +949,38 @@ fn the_table_goes_by_the_questions_and_the_owner_s_words() {
     let comment = "M-0001".parse().expect("an id");
     said.answer("W-0001".parse().expect("a word"), comment, "Done.");
     assert_ne!(moved(), asked);
+}
+
+/// The open tasks, and whom each read of them is counted for.
+struct Counted {
+    tasks: <TasksRoute as Route>::Answer,
+    costs: Mutex<Vec<String>>,
+}
+
+impl Serves for Counted {
+    type Route = TasksRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<<TasksRoute as Route>::Answer, Refusal> {
+        self.costs.lock().expect("the parts").push(Costs::here().to_string());
+        Ok(self.tasks.clone())
+    }
+}
+
+/// `co costs` shows it there. Break: read the open tasks on a thread that names no part.
+#[test]
+fn the_reads_beside_the_table_cost_the_route_that_asks() {
+    let desk = Desk::open(BEGAN);
+    let open = Arc::new(Counted {
+        tasks: desk.said.page.tasks().serve(()).expect("the tasks"),
+        costs: Mutex::default(),
+    });
+    let work = OpenWork {
+        table: Arc::new(desk.work_table(Err(UNTOLD))),
+        open: Arc::clone(&open),
+    };
+    Costs::route(StreamRoute::NAME)
+        .does(|| work.tell())
+        .expect("the open work");
+    assert_eq!(*open.costs.lock().expect("the parts"), ["route page.stream"]);
 }
