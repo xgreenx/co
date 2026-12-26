@@ -9,11 +9,12 @@ use co_messages::files::Files;
 use co_messages::members::KeptBlockers;
 use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
+use co_messages::msg::notices::WatcherSends;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::resolve::Resolving;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::queue::{GateRoute, ResolveRoute};
-use co_watch::calls::CalledSends;
+use co_watch::calls::{CalledSends, HearRoute, SeatTakes, TakeRoute};
 
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
@@ -54,12 +55,23 @@ impl Common<'_> {
             sending: sending.clone(),
             board: self.board.clone(),
         };
+        let takes = SeatTakes {
+            board: self.board.clone(),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: self.staff.clone(),
+                clock: self.clock.clone(),
+                limits: self.limits.clone(),
+            },
+        };
         let managers = Arc::new(Managers::of(&sending, home, &state));
         vec![
             Arc::new(Leads(Arc::clone(&managers))),
             managers,
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
+            Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
+            Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),

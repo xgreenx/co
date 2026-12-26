@@ -12,6 +12,7 @@ use clap::Args;
 use co_core::{
     Command, CommandRunner as _, Done, Env, PrState, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
 };
+use co_github::crowd::ALONE;
 use co_github::{Commit, CommitError, GitHub, Landed, PullRequest};
 use co_store::order::Subtask;
 use co_store::store::Store;
@@ -80,7 +81,15 @@ pub struct Offer<'a> {
 }
 
 impl Offer<'_> {
-    /// The words of the gh call that opens it, its text on standard input: as a draft, for its author answers the
+    /// The text the call sends: its own, and why it is joined with no other request, however many are ready.
+    pub fn text(&self) -> String {
+        format!(
+            "{}\n\n{ALONE} what goes live is merged by itself.\n",
+            self.body.trim_end()
+        )
+    }
+
+    /// The words of the gh call that opens it, [`Offer::text`] on standard input: as a draft, for its author answers the
     /// questions on it first.
     pub fn call(&self) -> Vec<String> {
         let Offer {
@@ -155,7 +164,7 @@ pub(crate) struct CompanyRequests<'a> {
 impl Requests for CompanyRequests<'_> {
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let gh = [CompanyRequests::own()?, "gh-app".to_owned(), "gh".to_owned()];
-        let create = Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.body);
+        let create = Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.text());
         let said = self.ran(create)?;
         let link = String::from_utf8_lossy(&said.stdout).trim().to_owned();
         link.parse()

@@ -169,6 +169,23 @@ fn quoted(names: &[String]) -> String {
 
 impl Refuses for ConfigError {}
 
+impl ConfigError {
+    /// An error with each of `names` that is none of `known`; `what` says in it what they are.
+    pub(crate) fn unless_known<'n>(
+        what: &'static str,
+        names: impl IntoIterator<Item = &'n String>,
+        known: impl IntoIterator<Item = &'n String>,
+    ) -> Result<(), ConfigError> {
+        let known: Vec<String> = known.into_iter().cloned().collect();
+        let unknown: BTreeSet<&String> = names.into_iter().filter(|name| !known.contains(name)).collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let named = unknown.into_iter().cloned().collect();
+        Err(ConfigError::Unknown { what, named, known })
+    }
+}
+
 /// The `build/` folder of a company checkout, with the launcher's files as it read them at its start where it
 /// pinned them.
 #[derive(Clone, Debug)]
@@ -538,7 +555,6 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
-        let roles: BTreeSet<&String> = self.approvals.roles.iter().collect();
         let routing = &self.routing;
         let mut named: BTreeSet<&String> = routing.always.iter().flatten().collect();
         named.extend(routing.importance.values().flatten().flatten());
@@ -557,26 +573,9 @@ impl Config {
             named.extend(gate.requires.values().flatten().flatten());
         }
         named.extend(self.approvals.merge.pins.iter().flat_map(|pin| &pin.requires));
-        let unknown: Vec<&&String> = named.iter().filter(|r| !roles.contains(**r)).collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "role of approvals.toml",
-                named: unknown.into_iter().map(|role| (*role).clone()).collect(),
-                known: roles.into_iter().cloned().collect(),
-            });
-        }
-        if let Some(rule) = routing
-            .paths
-            .iter()
-            .find(|r| !routing.importance.contains_key(&r.importance))
-        {
-            return Err(ConfigError::Unknown {
-                what: "importance of a path rule",
-                named: vec![rule.importance.clone()],
-                known: routing.importance.keys().cloned().collect(),
-            });
-        }
-        Ok(())
+        ConfigError::unless_known("role of approvals.toml", named, &self.approvals.roles)?;
+        let ruled = routing.paths.iter().map(|rule| &rule.importance);
+        ConfigError::unless_known("importance of a path rule", ruled, routing.importance.keys())
     }
 }
 
