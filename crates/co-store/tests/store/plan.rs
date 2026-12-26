@@ -78,15 +78,27 @@ fn a_new_row_stands_under_its_headings_in_the_last_table_that_has_them() {
     let text = "| task | owner | files it owns | with | points |\n|---|---|---|---|---|\n| A | ada | a/ | B | 1 |\n\n\
                 | task | owner |\n|---|---|\n| Old | ada |\n";
     assert_eq!(
-        Plan::from(text).with_new_row("New", &cells),
+        Plan::from(text).with_new_row("New", &cells, &[]),
         text.replace("| 1 |\n", "| 1 |\n| New | free \\| mine | src/ |  | 3 |\n")
     );
     let added = "## Rows\n\n| task | points | owner | files |\n|---|---|---|---|\n| New | 3 | free \\| mine | src/ |\n";
     assert_eq!(
-        Plan::from("# T\n").with_new_row("New", &cells),
+        Plan::from("# T\n").with_new_row("New", &cells, &[]),
         format!("# T\n\n{added}")
     );
-    assert_eq!(Plan::from("").with_new_row("New", &cells), added);
+    assert_eq!(Plan::from("").with_new_row("New", &cells, &[]), added);
+
+    let more = [("why", "It is slow."), ("what", "It is fast.")];
+    assert_eq!(
+        Plan::from(text).with_new_row("New", &cells, &more),
+        Plan::from(text).with_new_row("New", &cells, &[]),
+        "a table without columns for them"
+    );
+    let plain = text.replace("| with |", "| what |");
+    assert_eq!(
+        Plan::from(plain.as_str()).with_new_row("New", &cells, &more),
+        plain.replace("| 1 |\n", "| 1 |\n| New | free \\| mine | src/ | It is fast. | 3 |\n")
+    );
 }
 
 /// Break: answer the text as it was where no such cell stands, so a caller takes the write for done.
@@ -414,12 +426,12 @@ fn planned(rows: &[&str]) -> Plan {
 /// What `after`, written over `before` as the plan of T-0001, says that only `co` may, by row id, with the line as it
 /// should read; `T-0002` has the rows `others`.
 fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<Untyped>, Option<String>)> {
-    let other = planned(others);
+    let other = Arc::new(planned(others));
     let plans = |task: &str| {
         Ok::<_, Infallible>(if task == "T-0002" {
             other.clone()
         } else {
-            Plan::from("")
+            Arc::default()
         })
     };
     let Ok(typed) = planned(after).typed(&planned(before), "T-0001", plans);
@@ -683,7 +695,7 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
     let old = Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n");
     let waits =
         Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | waiting on the paint |\n");
-    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
     let Ok(typed) = waits.typed(&old, "T-0001", none);
     assert_eq!(typed, []);
 
@@ -734,7 +746,7 @@ fn taken_rows_of_one_word_are_compared_by_their_whole_first_cell() {
     let with_state = |rows: &[&str]| table("task | owner | after | points | state", rows);
     let shelf = "| Done on Monday: the shelf | dev-1 (took; was free (developer)) | any | 3 | open |";
     let lamp = "| Done on Friday: the lamp | dev-2 (took; was free (developer)) | any | 3 | open |";
-    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
 
     let Ok(typed) = with_state(&[shelf, lamp]).typed(&was, "T-0001", none);
     assert_eq!(typed, []);
@@ -753,7 +765,7 @@ fn a_table_of_open_rows_has_a_column_for_their_state() {
                 .as_str(),
         )
     };
-    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
     let told = |after: Plan, before: &Plan| {
         let Ok(typed) = after.typed(before, "T-0001", none);
         typed.into_iter().map(|one| (one.id, one.why)).collect::<Vec<_>>()
@@ -794,7 +806,7 @@ fn a_new_row_says_how_much_work_it_is() {
         )
     };
     let told = |after: &Plan, before: &Plan| -> Vec<(String, Vec<String>)> {
-        let Ok(typed) = after.typed(before, "T-0001", |_| Ok::<_, Infallible>(Plan::from("")));
+        let Ok(typed) = after.typed(before, "T-0001", |_| Ok::<_, Infallible>(Arc::<Plan>::default()));
         let texts = |why: Vec<Untyped>| why.iter().map(ToString::to_string).collect();
         typed.into_iter().map(|one| (one.id, texts(one.why))).collect()
     };

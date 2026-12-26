@@ -13,10 +13,10 @@ use co_ledger::Projects;
 use co_ledger::decisions::{
     Heard, Held, KeptLedger, Ledger, Level, Line, Moment, OwnRows, ReadLedger, Since, WORDS_DECIDE, Work,
 };
-use co_store::Row;
+use co_store::Plan;
 use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, ReadStore};
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::Tasks as _;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -78,8 +78,6 @@ pub struct StoreDecisions {
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
     ledger: KeptLedger,
-    /// The plans of the open tasks as last read.
-    plans: Mutex<HashMap<TaskId, KeptPlan>>,
     /// Each member's last look for new ones.
     looked: Mutex<HashMap<CompanySession, Looked>>,
 }
@@ -91,14 +89,8 @@ struct Looked {
     log: Option<LogEnd>,
 }
 
-/// A plan as one read found it.
-struct KeptPlan {
-    stamp: FileStamp,
-    rows: Arc<[Row]>,
-}
-
-/// The plan rows of each open task a member is on.
-type Plans = Vec<(TaskId, Arc<[Row]>)>;
+/// The plan of each open task a member is on.
+type Plans = Vec<(TaskId, Arc<Plan>)>;
 
 /// What a member is shown now, and the line that records it.
 struct Look {
@@ -126,7 +118,6 @@ impl StoreDecisions {
             build,
             room,
             clock,
-            plans: Mutex::default(),
             looked: Mutex::default(),
         }
     }
@@ -157,13 +148,12 @@ impl StoreDecisions {
                 .filter_map(|task| Some((task.id.parse().ok()?, task.names.get(member.as_str())?.clone())));
             named.collect()
         })?;
-        let mut kept = self.plans.lock().whole();
         let (mut own, mut plans) = (OwnRows::default(), Vec::new());
         for (task, name) in named {
-            match self.plan(&mut kept, &task) {
-                Ok(rows) => {
-                    own.add(&task, &rows, &name);
-                    plans.push((task, rows));
+            match self.plan(&task) {
+                Ok(plan) => {
+                    own.add(&task, plan.every(), &name);
+                    plans.push((task, plan));
                 }
                 Err(error) => tracing::warn!(%task, %error, "co daemon: a plan does not read; its decisions wait"),
             }
@@ -171,24 +161,13 @@ impl StoreDecisions {
         Ok((own, plans))
     }
 
-    /// The rows of `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped
-    /// before it is read, so one written meanwhile is read again.
-    fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
-        let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
-        let stamp = FileStamp::of(&file)
-            .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?
-            .ok_or_else(|| Refusal::new(format!("{} is missing", file.display())))?;
-        if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
-            return Ok(Arc::clone(&kept.rows));
-        }
+    /// `task`'s plan; refused where its file is missing or empty.
+    fn plan(&self, task: &TaskId) -> Result<Arc<Plan>, Refusal> {
         let plan = self.store.plan(task.as_str())?;
-        let rows: Arc<[Row]> = plan.rows().into();
-        let kept = KeptPlan {
-            stamp,
-            rows: Arc::clone(&rows),
-        };
-        plans.insert(task.clone(), kept);
-        Ok(rows)
+        match plan.text().is_empty() {
+            true => Err(Refusal::new(format!("the plan of {task} is missing or empty"))),
+            false => Ok(plan),
+        }
     }
 
     /// `member`'s look at `now`.
@@ -223,7 +202,7 @@ impl StoreDecisions {
     fn moment(&self, look: &Look, now: Timestamp) -> Moment<'_, ReadStore> {
         look.plans.iter().fold(
             Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date()),
-            |moment, (task, rows)| moment.open(task, Arc::clone(rows)),
+            |moment, (task, plan)| moment.open(task, Arc::clone(plan)),
         )
     }
 

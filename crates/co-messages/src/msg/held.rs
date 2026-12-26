@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::{At, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _};
-
 use co_store::called::called;
 use co_store::roster::{Directory, Except, Hold, Roster};
 use co_store::store::ReadStore;

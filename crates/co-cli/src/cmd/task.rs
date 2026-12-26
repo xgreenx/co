@@ -13,14 +13,13 @@ use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
-use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall, Woke};
 use co_store::queue::Queue;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, Store};
-use co_store::task::{NoCarry, Task, TaskFile, Tasks as _, Telling};
+use co_store::task::{NoCarry, Task, Tasks as _, Telling};
 use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
 use co_watch::queues::{QueueRoute, Queued};
@@ -220,8 +219,7 @@ impl Quieted {
         let (now, stops) = (store.now(), Stops::from(&roster));
         let mut tasks = Vec::new();
         for task in index.open() {
-            let text = store.text(&task.id, TaskFile::Plan).map_err(|e| refused(&e))?;
-            let plan = Plan::from(text.as_str());
+            let plan = store.plan(&task.id).map_err(|e| refused(&e))?;
             let changed = Kept::changed(&store.root().join(&task.id)).map_err(|e| refused(&e))?;
             let kept = Kept {
                 task,

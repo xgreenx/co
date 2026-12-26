@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{MANAGER, Refusal};
+use co_core::MANAGER;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::Row;
@@ -14,10 +14,9 @@ use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::day::NextDay as _;
-use crate::duty::{Duty, RETRY, Tell};
+use crate::day::{DAY, NextDay as _};
+use crate::duty::{Duty, PassError, RETRY, Tell};
 use crate::tried::Tried;
 
 /// The duty: one pass as each UTC day starts, over the plan of each task that closed since the last one.
@@ -39,14 +38,6 @@ pub struct LeftTold {
     /// The tasks whose plan did not read at that pass, each with the last pass that read it.
     #[serde(default)]
     pub unread: BTreeMap<String, Option<Timestamp>>,
-}
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum LeftError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
 }
 
 /// A task as a pass reads it beside its plan.
@@ -89,20 +80,18 @@ impl fmt::Display for Listed<'_> {
 
 impl Duty for LeftRows {
     const NAME: &'static str = "left-rows";
+    const EVERY: Duration = DAY;
     type Told = LeftTold;
-    type Error = LeftError;
+    type Error = PassError;
 
-    /// Until the next UTC day starts, or [`RETRY`] where a plan did not read.
-    fn every(&self, now: Timestamp) -> Duration {
-        let day = now.until_next_day();
-        if self.tried.iter().any(|plan| plan.failed.is_some()) {
-            day.min(RETRY)
-        } else {
-            day
-        }
+    /// When the next UTC day starts, or after [`RETRY`] where a plan did not read.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        let failed = self.tried.iter().any(|plan| plan.failed.is_some());
+        let retry = failed.then(|| now + RETRY);
+        retry.into_iter().chain(now.next_day()).min()
     }
 
-    fn pass(&mut self, told: &mut LeftTold, now: Timestamp) -> Result<Vec<Tell>, LeftError> {
+    fn pass(&mut self, told: &mut LeftTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let tasks: Vec<Planned> = self.staff.read(|index, roster| {
             let closed = index.tasks().filter_map(|task| Planned::of(task, roster));
             closed.collect()

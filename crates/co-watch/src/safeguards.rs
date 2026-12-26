@@ -94,12 +94,9 @@ impl<S: Staffed> Safeguards<S> {
 
 impl<S: Staffed + Send + 'static> Duty for Safeguards<S> {
     const NAME: &'static str = "safeguards";
+    const EVERY: Duration = EVERY;
     type Told = SafeguardsTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     /// Reads each current transcript past its place. A stop is news after the first pass, unless its id was told; in a
     /// transcript met with no place, only a stop dated at or after the last pass is, so a restarted conversation's

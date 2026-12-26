@@ -6,7 +6,6 @@ use std::collections::{BTreeSet, HashMap};
 use co_core::{
     Body, LearnedOwed, MANAGER, PrSettled, PrState, PullRequestRef, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
 };
-
 use co_store::raised::{RaisedId, TaskQuestions};
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, Write, Writer};

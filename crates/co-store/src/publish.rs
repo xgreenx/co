@@ -485,9 +485,9 @@ impl<'s> Publisher<'s> {
         self.lock()
     }
 
-    /// Pushes until origin's branch has every commit, [`TOGETHER`] after the push before at the earliest: a failed push is tried again at [`RETRY`] or at the branch's
-    /// next change, a refused one once a hand merge moved the branch, and `tell` hears of each stall once. It returns
-    /// at once while another publisher holds the lock.
+    /// Pushes until origin's branch has every commit, [`TOGETHER`] after the push before at the earliest: a failed push is
+    /// tried again at [`RETRY`] or at the branch's next change, a refused one once a hand merge moved the branch, and
+    /// `tell` hears of each stall once. It returns at once while another publisher holds the lock.
     pub fn run(&mut self, pause: &mut dyn Pause, tell: &mut dyn FnMut(Stall)) -> Result<(), PublishError> {
         let mut held = self.lock()?;
         while let Some(lock) = held {

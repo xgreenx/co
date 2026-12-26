@@ -7,7 +7,6 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{Approvals, At, DecisionId, Refuses, RowId};
-
 use co_store::log::LogRow;
 use co_store::order::Subtask;
 use co_store::store::StoreError;

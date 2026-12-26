@@ -11,7 +11,7 @@ use co_store::spec::{Building, COLUMNS, FeatureName, Spec};
 use co_store::steps::{GivenSteps, RowList};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Plan, Points, Row};
+use co_store::{Plain, Plan, Points, Row};
 use serde::Deserialize;
 
 use crate::company::{Company, CompanyError, NewTask, Pin};
@@ -63,13 +63,13 @@ struct NewFeature {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(
     untagged,
-    expecting = "`row` is the word of an open row, or a new row's `word`, `text`, `owner`, `files`, `after` and `points`, and `steps`, a list of lines"
+    expecting = "`row` is the word of an open row, or a new row's `word`, `text`, `owner`, `files`, `after`, `points`, `what`, `why` and `gives`, and `steps`, a list of lines"
 )]
 enum BuiltBy {
     /// An open row of the plan, by its first word.
     Standing(String),
     /// A new one.
-    New(NewRow),
+    New(Box<NewRow>),
 }
 
 /// A row a plan gets.
@@ -82,6 +82,12 @@ struct NewRow {
     files: String,
     after: String,
     points: Points,
+    /// What it does, for a reader who does not work on it.
+    what: Option<String>,
+    /// What is wrong without it, for the same reader.
+    why: Option<String>,
+    /// What it brings, for the same reader.
+    gives: Option<String>,
     /// The steps in which it is built.
     steps: Option<GivenSteps>,
 }
@@ -146,7 +152,8 @@ impl FromStr for NewFeatures {
                     "the `area` of `{name}` is a heading of one line."
                 )));
             }
-            if let BuiltBy::New(NewRow { word, .. }) = row
+            if let BuiltBy::New(row) = row
+                && let word = &row.word
                 && word.split_whitespace().count() != 1
             {
                 return Err(Refusal::new(format!("a row is called by one word, not `{word}`.")));
@@ -173,7 +180,7 @@ impl NewFeatures {
     /// The steps that their new rows come with.
     fn steps(&self) -> Vec<RowList> {
         let rows = self.feature.iter().filter_map(|feature| match &feature.row {
-            BuiltBy::New(row) => Some(row),
+            BuiltBy::New(row) => Some(row.as_ref()),
             BuiltBy::Standing(_) => None,
         });
         let list = |row: &NewRow| {
@@ -266,7 +273,9 @@ impl NewFeatures {
                         (COLUMNS[1], name),
                         ("state", "open"),
                     ];
-                    plan.with_new_row(&row.label(decision), &cells)
+                    let plain = row.plain();
+                    let plain = plain.as_ref().map(Plain::cells).unwrap_or_default();
+                    plan.with_new_row(&row.label(decision), &cells, &plain)
                 }
             };
         }
@@ -275,6 +284,16 @@ impl NewFeatures {
 }
 
 impl NewRow {
+    /// What it is in plain words; none where the file says not what it does.
+    fn plain(&self) -> Option<Plain> {
+        let said = |cell: &Option<String>| cell.as_ref().map(|cell| cell.one_line());
+        Some(Plain {
+            what: said(&self.what)?,
+            why: said(&self.why),
+            gives: said(&self.gives),
+        })
+    }
+
     /// Its first cell: its word and first sentence in bold, then the rest, and `decision`, which asks for it.
     fn label(&self, decision: Option<DecisionId>) -> String {
         let text = self.text.one_line();

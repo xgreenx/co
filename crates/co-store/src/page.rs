@@ -115,7 +115,7 @@ impl Page {
         stages: Option<&RowStages>,
     ) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
-        let plan = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str());
+        let plan = store.plan(&task.id)?;
         let orders = Orders::of(store)?;
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
         if let Some(telling) = task.telling {
