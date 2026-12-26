@@ -6,6 +6,7 @@ use std::{io, mem};
 
 use co_core::{Refusal, Whole as _};
 use co_watch::duty::{Duty as _, Tell};
+use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
 use co_watch::prs::Hears as _;
 use co_watch::train::{Drives, End, LastCall, Opened, Train, TrainNews, TrainTold};
@@ -47,7 +48,7 @@ impl Line {
         let folder = TempDir::new().expect("a folder");
         let file = folder.path().join("next.json");
         let repo = |name: &str| name.parse().expect("a repository");
-        let (news, bell) = TrainNews::of(repo("acme/co"), repo("acme/company"));
+        let (news, bell) = TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
         let did = Did::default();
         Line {
             train: Train {
@@ -131,25 +132,34 @@ fn a_request_that_was_opened_is_offered_once() {
     assert_eq!(line.pass().0, ["start"]);
 }
 
-/// Breaks: ring at the start of a run; ring for another repository.
+/// Breaks: ring at the start of a run; ring for another repository, another workflow or another branch.
 #[test]
-fn the_end_of_a_run_of_co_and_a_push_to_the_company_ring() {
+fn the_end_of_a_release_and_a_push_to_the_company_s_main_ring() {
     let line = Line::open();
     let mut bell = line.train.news().expect("a bell").expect("the first call takes it");
-    let ended = |kind, repo| {
-        let mut event = event(kind, repo, "a");
-        event.going = false;
-        event
+    let ended = |repo, workflow: &str| GitHubEvent {
+        going: false,
+        workflow: Some(workflow.to_owned()),
+        ..event(Kind::WorkflowRun, repo, "a")
+    };
+    let pushed = |repo, branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        ..event(Kind::Push, repo, "a")
     };
 
-    line.news.hear(&ended(Kind::WorkflowRun, "acme/co"));
+    line.news.hear(&ended("acme/co", "release.yml"));
     bell.wait().expect("it rang");
-    line.news.hear(&ended(Kind::Push, "acme/company"));
+    line.news.hear(&pushed("acme/company", "main"));
     bell.wait().expect("it rang");
 
-    line.news.hear(&event(Kind::WorkflowRun, "acme/co", "a"));
-    line.news.hear(&ended(Kind::WorkflowRun, "acme/other"));
-    line.news.hear(&ended(Kind::Push, "acme/co"));
+    line.news.hear(&GitHubEvent {
+        going: true,
+        ..ended("acme/co", "release.yml")
+    });
+    line.news.hear(&ended("acme/co", "ci.yml"));
+    line.news.hear(&ended("acme/other", "release.yml"));
+    line.news.hear(&pushed("acme/co", "main"));
+    line.news.hear(&pushed("acme/company", "tasks"));
     drop(line);
     bell.wait().expect_err("nothing rang since");
 }

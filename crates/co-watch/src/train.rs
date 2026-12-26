@@ -23,6 +23,8 @@ use crate::prs::Hears;
 
 /// How often the duty looks with no news, for an event that never came.
 const PACE: Duration = Duration::from_secs(60 * 60);
+/// The branch of the company's repository that names the version.
+const MAIN: &str = "main";
 
 /// A request that the program opened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,10 +80,11 @@ pub trait Drives: Send + 'static {
     fn offer(&self, opened: &Opened) -> Result<(), Refusal>;
 }
 
-/// Hears what may let the program go on: a workflow's end in the repository of `co`, whose release may be out, and a
-/// push to the main branch of the company's, which may name another version.
+/// Hears what may let the program go on: the end of the workflow that releases `co`, and a push to the main branch of the
+/// company's repository, which may name another version.
 pub struct TrainNews {
     program: Repo,
+    releases: String,
     company: Repo,
     bell: SyncSender<()>,
 }
@@ -91,11 +94,17 @@ pub struct TrainNews {
 pub struct TrainBell(Arc<Mutex<Option<Receiver<()>>>>);
 
 impl TrainNews {
-    /// What hears of `program` and `company`, and what the duty waits on.
-    pub fn of(program: Repo, company: Repo) -> (TrainNews, TrainBell) {
+    /// What hears of `program`, whose workflow file `releases` builds a version, and of `company`, and what the duty
+    /// waits on.
+    pub fn of(program: Repo, releases: &str, company: Repo) -> (TrainNews, TrainBell) {
         // One place: news that waits already covers the next.
         let (bell, rung) = mpsc::sync_channel(1);
-        let news = TrainNews { program, company, bell };
+        let news = TrainNews {
+            program,
+            releases: releases.to_owned(),
+            company,
+            bell,
+        };
         (news, TrainBell(Arc::new(Mutex::new(Some(rung)))))
     }
 }
@@ -103,8 +112,10 @@ impl TrainNews {
 impl Hears for TrainNews {
     fn hear(&self, event: &GitHubEvent) {
         let ours = match event.kind {
-            Kind::WorkflowRun => event.repo == self.program && !event.going,
-            Kind::Push => event.repo == self.company,
+            Kind::WorkflowRun => {
+                event.repo == self.program && !event.going && event.workflow.as_ref() == Some(&self.releases)
+            }
+            Kind::Push => event.repo == self.company && event.branch.as_deref() == Some(MAIN),
             _ => false,
         };
         if ours {

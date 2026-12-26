@@ -34,6 +34,7 @@ use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::now::Now;
 use super::{BUILD, Daemon};
+use crate::cmd::update::fetch::Release;
 use crate::provenance::Provenance;
 
 /// The folder of the copy that tells what this program holds, in the daemon's state.
@@ -127,7 +128,7 @@ impl<'d> Common<'d> {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
-        let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, REPOSITORY.parse()?);
+        let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, Release::workflow(), REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
