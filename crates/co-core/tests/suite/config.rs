@@ -8,10 +8,11 @@ use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, Critical, GateName, Group, Groups,
-    MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
+    Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, CredentialShapes, Critical, GateName, Group,
+    Groups, MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
 };
 use jiff::SignedDuration;
+use regex::Regex;
 use serde::Deserialize;
 use tempfile::TempDir;
 use toml::Table;
@@ -770,6 +771,16 @@ fn a_note_s_credentials_are_found() {
         assert_eq!(approvals.note_secret(text), None, "{text}");
         assert_eq!(approvals.note_shape(text), None, "{text}");
     }
+}
+
+/// Each credential of a text is found, also by a shape that begins with its `mixed` group. Breaks: go on from where the
+/// word that does not count begins, which never ends; or stop at the first credential.
+#[test]
+fn a_search_finds_each_credential_and_ends() {
+    let shape = Regex::new("(?P<mixed>[a-z0-9]{2,})").expect("a pattern");
+    let found = CredentialShapes::each(&shape, "é word a1 more b2 é");
+    let found: Vec<&str> = found.map(|found| found.as_str()).collect();
+    assert_eq!(found, ["a1", "b2"]);
 }
 
 /// Without its list of credentials nothing loads: each note would pass.
