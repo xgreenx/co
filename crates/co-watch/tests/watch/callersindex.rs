@@ -284,7 +284,7 @@ fn a_repository_without_the_workflow_has_no_index_and_no_failure() {
     let mut duty = desk.duty(github, &[Desk::commit("a")]);
     assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
     assert_eq!(desk.kept(), Vec::<String>::new());
-    assert_eq!(duty.mains, BTreeMap::from([(desk.repo.clone(), None)]));
+    assert_eq!(duty.mains, BTreeMap::from([(desk.repo, None)]));
 }
 
 /// Break: look at the first repository alone.
