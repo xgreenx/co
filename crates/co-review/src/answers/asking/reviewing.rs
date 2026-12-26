@@ -37,28 +37,28 @@ pub(crate) struct Owned {
 
 /// The questions or the traces of one verdict: what it answers and what it leaves open.
 #[derive(Debug, Default)]
-pub(super) struct Part {
+pub(crate) struct Part {
     /// What the reviewer reads beside its verdict; empty for nothing.
-    pub(super) said: String,
+    pub(crate) said: String,
     /// The answers' lines.
-    pub(super) rows: Vec<AnswerRow>,
+    pub(crate) rows: Vec<AnswerRow>,
     /// What stays open; none for nothing.
-    pub(super) open: Option<Open>,
+    pub(crate) open: Option<Open>,
 }
 
 /// What a verdict left without an answer.
 #[derive(Debug)]
-pub(super) struct Open {
+pub(crate) struct Open {
     /// Its number and name.
-    pub(super) what: String,
+    pub(crate) what: String,
     /// Each of it, and how it is answered.
-    pub(super) list: String,
+    pub(crate) list: String,
 }
 
 /// A reviewer of a change that is not its author.
-pub(super) struct Asker {
+pub(crate) struct Asker {
     task: Task,
-    pub(super) role: RoleKey,
+    pub(crate) role: RoleKey,
     /// The scopes the change is in.
     scopes: Vec<InScope>,
 }

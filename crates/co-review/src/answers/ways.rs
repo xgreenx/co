@@ -70,7 +70,7 @@ impl AskedWay {
     }
 
     /// What it is known by at a later head.
-    pub(super) fn id(&self) -> &CallId {
+    pub(crate) fn id(&self) -> &CallId {
         &self.entry.id
     }
 }
@@ -97,7 +97,7 @@ impl fmt::Display for AskedWay {
 
 impl CallKind {
     /// The kind of an entry point.
-    pub(super) fn entry(kind: Kind) -> CallKind {
+    pub(crate) fn entry(kind: Kind) -> CallKind {
         CallKind::fixed(match kind {
             Kind::Command => "command",
             Kind::Hook => "hook",
@@ -111,25 +111,25 @@ impl CallKind {
 
 /// What following a change came to at one head.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub(super) struct Followed {
+pub(crate) struct Followed {
     /// The ways that no test goes through and nobody is asked about, past the settings' number.
     #[serde(default)]
-    pub(super) past: usize,
+    pub(crate) past: usize,
     /// The ways that a test goes through.
     #[serde(default)]
-    pub(super) tested: usize,
+    pub(crate) tested: usize,
     /// The changed names there was no time for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) left_out: Vec<String>,
+    pub(crate) left_out: Vec<String>,
     /// The changed functions that an entry point leads to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) reached: Vec<Reached>,
+    pub(crate) reached: Vec<Reached>,
 }
 
 impl Followed {
     /// What `reaches` asks of the change's author by the settings `asked`, and what it leaves. A way that two changed names
     /// share is asked about once, with the name nearest to its entry point.
-    pub(super) fn of(reaches: &Reaches, asked: Option<&WaysAsked>) -> (Vec<AskedPoint>, Followed) {
+    pub(crate) fn of(reaches: &Reaches, asked: Option<&WaysAsked>) -> (Vec<AskedPoint>, Followed) {
         let most = asked.map_or(0, |asked| asked.most);
         let all = reaches.changed.iter();
         let mut ways: Vec<(&Changed, &Way)> = all.flat_map(|one| one.ways.iter().map(move |way| (one, way))).collect();

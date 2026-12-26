@@ -20,7 +20,7 @@ const HOW: &str = r#"Answer each trace by its number in the findings file of you
 "traces": [{"trace": 1, "shown": "<file>:<line>", "finding": 1}, {"trace": [2, 3], "cannot": "<why>"}]"#;
 
 /// The traces that a reviewer has still to answer about.
-pub(super) struct Put<'q> {
+pub(crate) struct Put<'q> {
     traced: Traced,
     /// The numbers of those it answered.
     answered: Vec<usize>,
@@ -35,7 +35,7 @@ impl Put<'_> {
         all.filter(|(number, _)| !self.answered.contains(number))
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.open().next().is_none()
     }
 }
@@ -66,7 +66,7 @@ impl fmt::Display for Put<'_> {
 impl Company<'_, Store> {
     /// The traces of the change at `texts` that this session has to answer about as `asker`: those put to it at this head,
     /// else its pick of them, recorded. None where nobody is asked about traces, and where the change can't be followed.
-    pub(super) fn put_traces<'q, G: GitHub>(
+    pub(crate) fn put_traces<'q, G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &'q Questions,
@@ -113,7 +113,7 @@ impl Company<'_, Store> {
     }
 
     /// The answers of the verdict `asked` about the traces that were put to its reviewer.
-    pub(super) fn weighed_traces<G: GitHub>(
+    pub(crate) fn weighed_traces<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         asked: &Judgment<'_>,
