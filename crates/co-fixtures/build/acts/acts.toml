@@ -1,3 +1,9 @@
+# Who merges, approves, starts a workflow and publishes a release on GitHub, for a member and for a button of the page,
+# and your own programs that do some of it.
+# `co` reads the folder beside itself, `co-….acts`, where `co update` puts the merged one once it reads.
+# Without `co update` copy it yourself: `rm -rf bin/co-current.acts && cp -R build/acts bin/co-current.acts`, again
+# after each change.
+
 # Who does each kind of act on GitHub: "app", the company's App; "owner", the account `gh` is signed in with; or
 # "program:<file>", a program in this folder, with " as <login>" behind it where GitHub shows another login for it.
 # One for every repository, or a table by repository with a "*". A kind that is left out stays as it is shown here for "*".
