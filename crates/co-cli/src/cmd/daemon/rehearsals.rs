@@ -39,7 +39,9 @@ impl Serves for Rehearsals {
         }
         let ends = {
             let (under_way, commit) = (Arc::clone(&self.under_way), commit.clone());
-            move || drop(under_way.lock().whole().remove(&commit))
+            move || {
+                under_way.lock().whole().remove(&commit);
+            }
         };
         let started = Process::new(&self.co)
             .args(["update", "duties", &version.to_string(), commit.as_str()])
