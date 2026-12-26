@@ -55,7 +55,7 @@ impl Command for DiffArgs {
         let followed = InClone::at(place, &cwd.join(&self.clone));
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         ctx.out
-            .print(self.diff(&co, acting, (&github, &source), callers, &cwd)?)?;
+            .print(self.diff(&co, acting, (&github, &source, callers), &cwd)?)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -68,8 +68,7 @@ impl DiffArgs {
         self,
         co: &Company<'_, ReadStore>,
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
-        (github, source): (&impl GitHub, &Source),
-        callers: &dyn Callers,
+        (github, source, callers): (&impl GitHub, &Source, &dyn Callers),
         cwd: &Path,
     ) -> Result<String, Refusal> {
         let DiffArgs {
