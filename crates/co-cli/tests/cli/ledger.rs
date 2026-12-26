@@ -11,6 +11,7 @@ use std::{
     },
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
+    slice,
     sync::Arc,
     time::Duration,
 };
@@ -1549,7 +1550,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;
-        store.write(|write| write.add_rows(&[line.clone()], "decision"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
     }
     let first = |key: &str| -> Result<String, Refusal> {
         let recall = RecallArgs {
@@ -1844,7 +1845,7 @@ impl Desk {
         let id = added.note.id;
         self.folder
             .store()
-            .write(|write| write.add_rows(&[first.clone()], "note"))?;
+            .write(|write| write.add_rows(slice::from_ref(&first), "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
             Moving {
@@ -1863,7 +1864,7 @@ impl Desk {
         )?;
         self.folder
             .store()
-            .write(|write| write.add_rows(&[second.clone()], "note"))?;
+            .write(|write| write.add_rows(slice::from_ref(&second), "note"))?;
         Ok(id)
     }
 
