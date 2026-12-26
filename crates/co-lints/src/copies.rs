@@ -46,21 +46,11 @@ use crate::{
 const WORDS: usize = 50;
 /// How many lines a copy has at least. Shorter ones are mostly the first lines of two tests, which nobody would join.
 const LINES: usize = 10;
-/// What a generated file says of itself near its top.
-const GENERATED: [&str; 3] = ["@generated", "DO NOT EDIT", "Code generated"];
-/// The longest text in bytes that a person writes; a longer one is a program's.
-const LONGEST: usize = 1024 * 1024;
-/// How many lines from its top that stands in.
-const TOP: usize = 10;
-
 impl Tongue {
     /// The words of `text` that a copy counts by: none of a generated file, and none of the lines that name what the
     /// file uses, which are alike wherever the same things are used.
     fn counted(self, text: &str) -> Vec<Word<'_>> {
-        let mut top = text.lines().take(TOP);
-        if text.len() > LONGEST
-            || top.any(|line| GENERATED.iter().any(|mark| line.contains(mark)))
-        {
+        if Tongue::is_made(text) {
             return Vec::new();
         }
         let uses = match self {

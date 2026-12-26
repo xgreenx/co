@@ -1,11 +1,37 @@
 //! What the lints over a whole repository find in a change.
 
-use std::collections::BTreeMap;
-
-use co_lints::{
-    Edited,
-    Tree,
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
 };
+
+use co_core::{
+    Done,
+    RunError,
+};
+use co_lints::{
+    Answers,
+    Edited,
+    Reader,
+    Sides,
+};
+
+/// Reads in this process.
+struct Here;
+
+impl Answers for Here {
+    fn answer(&self, files: Vec<u8>) -> Result<Done, RunError> {
+        let mut stdout = Vec::new();
+        Sides::answer(files.as_slice(), &mut stdout).expect("it is read");
+        Ok(Done {
+            program: "here".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout,
+            stderr: Vec::new(),
+        })
+    }
+}
 
 /// A file with its text before and after a change.
 type File<'c> = (&'c str, Option<&'c str>, Option<&'c str>);
@@ -27,11 +53,11 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
         .chain(rest.iter().copied())
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
         .collect();
-    let tree = Tree {
-        changed: &edited,
-        files: &files,
-    };
-    let finds = tree.finds(|lint| lint.as_str() == named);
+    let lint = named.to_owned().try_into().expect("a lint's name");
+    let reader = Reader(Arc::new(Here));
+    let finds = reader
+        .over_tree(&[lint], &edited, files)
+        .expect("it is read");
     finds.iter().map(ToString::to_string).collect()
 }
 
@@ -192,7 +218,33 @@ fn what_stood_before_and_what_others_test_is_not_asked_about() {
             None,
             Some("error Odd();\ncontract GateTest is Test {}\n"),
         )],
+        vec![(
+            GATE,
+            None,
+            Some("// Made by a program. Do not edit.\nerror Odd();\n"),
+        )],
+        vec![(
+            "script/Gate.s.sol",
+            None,
+            Some("contract Deploy is Script {}\n"),
+        )],
     ] {
         assert_eq!(found(UNTESTED, &changed, &[]), [""; 0], "{changed:?}");
     }
+}
+
+/// Breaks: take a script that deploys a contract for its test; or know tests by their folder alone.
+#[test]
+fn a_test_in_another_language_names_a_contract_and_a_script_does_not() {
+    let gated = [(GATE, None, Some("contract Gate {}\n"))];
+    let names = "deploy('Gate');\n";
+    let asks = ["contracts/Gate.sol:1: no test names the contract `Gate`"];
+    assert_eq!(
+        found(UNTESTED, &gated, &[("scripts/build.mjs", names)]),
+        asks
+    );
+    assert_eq!(
+        found(UNTESTED, &gated, &[("src/calls.test.ts", names)]),
+        [""; 0]
+    );
 }
