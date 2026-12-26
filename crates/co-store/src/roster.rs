@@ -659,7 +659,7 @@ impl Roster {
         // Words that let a row go on which the standing hold stops lift a part of it: they come after it, as a lift's do.
         let loosens = self.hold.as_ref().filter(|stands| !except.within(&stands.except));
         let Proven { entry, words, .. } = match loosens {
-            Some(stands) => proof.after_hold(stands, self.unlifted, &self.lifts)?,
+            Some(stands) => proof.after_hold(stands, &self.unlifted, &self.lifts)?,
             None => proof.any()?,
         };
         if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
@@ -673,8 +673,8 @@ impl Roster {
         })
     }
 
-    /// The `rows` that go on from `now` beside those the standing hold excepts, on `proof`, said after that hold. One prompt
-    /// or word may let several go.
+    /// The `rows` that go on from `now` beside those the standing hold excepts, on `proof`, said after the words of that hold.
+    /// One prompt or word may let several go.
     pub fn let_go(&self, proof: &Proof<'_>, rows: Except, now: Timestamp) -> Result<LetGo, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
@@ -688,7 +688,7 @@ impl Roster {
             let named: Vec<&str> = rows.names().collect();
             return Err(Refusal::new(format!("{} goes on already", named.join(", "))));
         }
-        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &self.lifts)?;
+        let Proven { entry, words, .. } = proof.letting(hold, &self.unlifted, &self.lifts)?;
         Ok(LetGo {
             at: At::exact(now),
             entry,
@@ -703,7 +703,7 @@ impl Roster {
             return Err(Refusal::new("no hold stands"));
         };
         let used = self.lifts.union(&self.let_by).cloned().collect();
-        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &used)?;
+        let Proven { entry, words, .. } = proof.after_hold(hold, &self.unlifted, &used)?;
         Ok(Change::Lifted {
             at: At::exact(now),
             entry,

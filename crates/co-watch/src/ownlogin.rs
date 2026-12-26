@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt;
-use std::mem;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,7 +18,8 @@ const EVERY: Duration = Duration::from_secs(60);
 /// How long nobody is told again of an account.
 const QUIET: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The accounts the App gave no reading token for since the last look, each with the last reason. Its clones share them.
+/// The accounts the App gave no reading token for and nobody was told of yet, each with the last reason. Its clones share
+/// them.
 #[derive(Clone, Debug, Default)]
 pub struct Refused(Arc<Mutex<BTreeMap<String, String>>>);
 
@@ -29,8 +29,11 @@ impl Refused {
         self.0.lock().whole().insert(account.to_owned(), why.to_string());
     }
 
-    fn take(&self) -> BTreeMap<String, String> {
-        mem::take(&mut *self.0.lock().whole())
+    /// Those that `told` does not hold; the others are forgotten, since their message is out.
+    fn untold(&self, told: &OwnLoginTold) -> BTreeMap<String, String> {
+        let mut refused = self.0.lock().whole();
+        refused.retain(|account, _| !told.0.contains_key(account));
+        refused.clone()
     }
 }
 
@@ -51,13 +54,11 @@ impl Duty for OwnLogin {
     type Error = Infallible;
 
     fn pass(&mut self, told: &mut OwnLoginTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+        let untold = self.refused.untold(told);
         told.0
             .retain(|_, at| now.duration_since((*at).into()).unsigned_abs() < QUIET);
         let mut tells = Vec::new();
-        for (account, why) in self.refused.take() {
-            if told.0.contains_key(&account) {
-                continue;
-            }
+        for (account, why) in untold {
             tells.extend(Tell::leads(&format!(
                 "**The daemon reads GitHub for `{account}` on the owner's own login:** the App gave no reading token: \
                  {why}. The reads go on and use up the owner's limit. Mend what it names; while it lasts you hear of it \

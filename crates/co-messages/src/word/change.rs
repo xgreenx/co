@@ -552,6 +552,7 @@ impl Changes<'_> {
                 id: said.id,
                 at: said.at,
                 typed: &said.sentence,
+                prompts: &[],
             };
             let lift = roster.lift(&proof, write.now())?;
             write.add_rows(&[lift], "lifted")?;
