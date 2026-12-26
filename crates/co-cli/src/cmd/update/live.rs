@@ -49,7 +49,7 @@ impl LiveArgs {
     /// Goes on from where the page stands, in the company of `ctx`.
     pub(crate) fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
-        let github = ctx.company.github()?;
+        let github = ctx.company.owners_github()?;
         let server = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };

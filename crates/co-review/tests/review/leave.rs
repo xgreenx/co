@@ -94,6 +94,21 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
     Ok(())
 }
 
+/// A member that gave a row back held it all the same, so it vouches for no push of that row's branch. Break: ask the
+/// row's present owner alone.
+#[test]
+fn a_member_that_gave_a_row_back_held_it() -> Outcome {
+    let desk = desk()?;
+    let (task, row) = desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+    let member = |name: &str| {
+        let named = task.names.iter().find(|(_, named)| *named == name);
+        named.map(|(member, _)| member.clone()).expect("a member")
+    };
+    assert!(task.has_held(&row, &member("dev-9")));
+    assert!(!task.has_held(&row, &member("dev-10")));
+    Ok(())
+}
+
 /// The daemon gives a row back by the take it read. Break: leave the take's moment unasked, and it frees a row whose
 /// member took it anew meanwhile.
 #[test]

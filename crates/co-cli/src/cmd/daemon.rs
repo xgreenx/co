@@ -502,7 +502,7 @@ impl Daemon {
         let known = Known::new(state).compared_by(Arc::new(copies));
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::logged(), Counts::default());
-        let github = serves.github(&main, &refused, &asked);
+        let github = Arc::new(serves.github(&main, &refused, &asked));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
@@ -953,6 +953,11 @@ impl Daemon {
         let gh = OwnersGh::of(runner, SystemClock, gh, self.home.path().to_owned());
         OwnersReads {
             gh: (self.serves == Serves::Company).then_some(gh),
+            // A verdict waits for no limit of the App's.
+            github: self
+                .serves
+                .github(&self.main, &self.refused, &self.asked)
+                .with_reserve(),
             build: Build::at(self.main.join(BUILD)),
             installed: Installed { identify },
         }
@@ -960,7 +965,7 @@ impl Daemon {
 
     /// GitHub, as what it serves may reach it.
     pub fn github(&self) -> Arc<Gh> {
-        self.serves.github(&self.main, &self.refused, &self.asked)
+        Arc::new(self.serves.github(&self.main, &self.refused, &self.asked))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

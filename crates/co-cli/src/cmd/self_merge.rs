@@ -17,6 +17,7 @@ use co_messages::queue::{
 };
 use co_review::by_itself::{Found, Hand, Judging, MergeLines};
 use co_review::company::{Company, CompanyError};
+use co_store::task::Tasks as _;
 use jiff::civil::Date;
 
 use crate::cmd::msg::{ANSWER, Print};
@@ -149,7 +150,7 @@ struct Judged {
 impl Judged {
     /// Judges each of `prs`.
     fn of(place: &crate::Company<'_>, prs: &[PullRequestRef]) -> Result<Judged, Refusal> {
-        let github = place.github()?.with_reserve();
+        let github = place.owners_github()?.with_reserve();
         let checkout = place.main_checkout()?;
         let main = MainHead::of(place.env(), &checkout);
         let head = main.newest()?;
@@ -167,14 +168,20 @@ impl Judged {
             env: place.env(),
             staff: &OfPlace(place),
         };
-        let by = Judging {
-            lines: &Told(place),
-            mains: &mains,
-            files: &files,
-            ahead: &co.ahead(&github, prs),
-            own: false,
-        };
-        let found = prs.iter().map(|pr| co.tried(&github, &by, pr)).collect();
+        let ahead = co.ahead(&github, prs);
+        let tasks = co.store.tasks()?;
+        let mut found = Vec::new();
+        for pr in prs {
+            let task = tasks.task_of(&pr.into());
+            let by = Judging {
+                lines: &Told(place),
+                mains: &mains,
+                files: &files,
+                ahead: &ahead,
+                own: main.brings(&head, task.and_then(|task| task.prs.get(pr)).map(String::as_str))?,
+            };
+            found.push(co.tried(&github, &by, pr));
+        }
         Ok(Judged { mains, found })
     }
 }

@@ -89,5 +89,6 @@ pub mod unbegun;
 pub mod unjudged;
 pub mod unnamed;
 pub mod versions;
+pub mod waiting;
 pub mod watcher;
 pub mod weekly;
