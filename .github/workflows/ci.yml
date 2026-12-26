@@ -58,6 +58,10 @@ jobs:
             run: |
               cargo fmt --check
               cargo clippy --locked --all-targets -- -D warnings
+              # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
+              rustup target add aarch64-apple-darwin
+              CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
+                cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
