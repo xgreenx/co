@@ -13,7 +13,7 @@ pub struct Plain {
 
 impl Plain {
     /// That of the row whose cells `get` gives by their headings; none where nobody wrote what it does.
-    pub(super) fn of(get: impl Fn(&str) -> Option<String>) -> Option<Plain> {
+    pub(crate) fn of(get: impl Fn(&str) -> Option<String>) -> Option<Plain> {
         let written = |heading| get(heading).filter(|cell| !cell.is_empty());
         Some(Plain {
             what: written("what")?,
