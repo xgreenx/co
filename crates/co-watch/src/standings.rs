@@ -302,6 +302,11 @@ impl Told {
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
     }
 
+    /// Each repository of which it knows a request.
+    pub(crate) fn repositories(&self) -> BTreeSet<Repo> {
+        self.requests.keys().map(|pr| pr.repo.clone()).collect()
+    }
+
     /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while one of them is
     /// not read yet.
     pub(crate) fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {

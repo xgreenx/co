@@ -1,5 +1,6 @@
 //! The duty that keeps the index of who calls whom at the newest state of main.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::slice;
 use std::sync::Arc;
@@ -23,6 +24,10 @@ use crate::moves::room;
 struct Open(Vec<UnderReview>);
 
 impl Reviewed for Open {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        self.0.iter().map(|request| request.pr.repo.clone()).collect()
+    }
+
     fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
         Some(self.0.clone())
     }
@@ -65,16 +70,7 @@ impl Desk {
             let (head, told) = (Desk::commit(head), Desk::commit(told));
             let index = Desk::index(&told, "");
             github.run_files.insert((*id, format!("callers-{head}")), index);
-            listed.push(WorkflowRun {
-                id: *id,
-                workflow: "callers.yml".to_owned(),
-                head,
-                url: format!("https://github.com/o/r/actions/runs/{id}"),
-                started: At::from(Timestamp::UNIX_EPOCH),
-                changed: At::from(Timestamp::UNIX_EPOCH),
-                conclusion: Some(conclusion.clone()),
-                attempt: 1,
-            });
+            listed.push(Desk::run(*id, &head, conclusion.clone()));
         }
         let asked = ["o/r", "callers.yml", event, branch].map(str::to_owned);
         github.workflow_runs.lock().expect("the runs").insert(asked, listed);
@@ -87,15 +83,29 @@ impl Desk {
         Ok(())
     }
 
+    fn run(id: u64, head: &Sha, conclusion: Conclusion) -> WorkflowRun {
+        WorkflowRun {
+            id,
+            workflow: "callers.yml".to_owned(),
+            head: head.clone(),
+            url: format!("https://github.com/o/r/actions/runs/{id}"),
+            started: At::from(Timestamp::UNIX_EPOCH),
+            changed: At::from(Timestamp::UNIX_EPOCH),
+            conclusion: Some(conclusion),
+            attempt: 1,
+        }
+    }
+
     fn duty(&self, github: FakeGitHub, heads: &[Sha]) -> CallersIndex<FakeGitHub> {
         let open = heads.iter().map(|head| UnderReview {
             pr: self.pr(),
             head: head.clone(),
             base: "main".to_owned(),
         });
+        let (news, heard) = IndexNews::of();
+        news.hear(&Desk::event("o/r", "callers.yml", false));
         CallersIndex {
             github: Arc::new(github),
-            repo: self.repo.clone(),
             state: self.state.path().to_owned(),
             mirrors: Mirrors {
                 folder: self.state.path().join("copies"),
@@ -106,7 +116,25 @@ impl Desk {
                 },
             },
             reviewed: Arc::new(Open(open.collect())),
-            heard: IndexNews::of().1,
+            heard,
+            mains: BTreeMap::new(),
+        }
+    }
+
+    /// What GitHub tells of a run of `workflow` in `repo`, which goes on or ended.
+    fn event(repo: &str, workflow: &str, going: bool) -> GitHubEvent {
+        GitHubEvent {
+            delivery: None,
+            kind: Kind::WorkflowRun,
+            repo: repo.parse().expect("a repository"),
+            number: None,
+            head: None,
+            outside: None,
+            going,
+            change: None,
+            branch: None,
+            workflow: Some(workflow.to_owned()),
+            base: None,
         }
     }
 
@@ -256,6 +284,34 @@ fn a_repository_without_the_workflow_has_no_index_and_no_failure() {
     let mut duty = desk.duty(github, &[Desk::commit("a")]);
     assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
     assert_eq!(desk.kept(), Vec::<String>::new());
+    assert_eq!(duty.mains, BTreeMap::from([(desk.repo.clone(), None)]));
+}
+
+/// Break: look at the first repository alone.
+#[test]
+fn each_repository_whose_workflow_ran_has_its_index() {
+    let desk = Desk::new();
+    let mut github = FakeGitHub::new();
+    let head = Desk::commit("a");
+    for (id, repo) in [(1, "o/r"), (2, "p/q")] {
+        github
+            .run_files
+            .insert((id, format!("callers-{head}")), Desk::index(&head, ""));
+        let asked = [repo, "callers.yml", "push", "main"].map(str::to_owned);
+        let runs = vec![Desk::run(id, &head, Conclusion::Success)];
+        github.workflow_runs.lock().expect("the runs").insert(asked, runs);
+    }
+    let mut duty = desk.duty(github, &[]);
+    let (news, heard) = IndexNews::of();
+    for repo in ["o/r", "p/q"] {
+        news.hear(&Desk::event(repo, "callers.yml", false));
+    }
+    duty.heard = heard;
+    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    assert_eq!(
+        (desk.kept(), desk.kept_in("callers/p/q")),
+        (vec!["a".to_owned()], vec!["a".to_owned()])
+    );
 }
 
 /// Break: ring for a run that goes on, or for another workflow's.
@@ -268,22 +324,9 @@ fn the_end_of_the_workflow_s_run_brings_the_next_pass() {
         ..desk.duty(FakeGitHub::new(), &[])
     };
     let mut bell = duty.news().expect("news").expect("a bell");
-    let event = |workflow: &str, going| GitHubEvent {
-        delivery: None,
-        kind: Kind::WorkflowRun,
-        repo: desk.repo.clone(),
-        number: None,
-        head: None,
-        outside: None,
-        going,
-        change: None,
-        branch: None,
-        workflow: Some(workflow.to_owned()),
-        base: None,
-    };
-    news.hear(&event("callers.yml", true));
-    news.hear(&event("ci.yml", false));
-    news.hear(&event("callers.yml", false));
+    news.hear(&Desk::event("o/r", "callers.yml", true));
+    news.hear(&Desk::event("o/r", "ci.yml", false));
+    news.hear(&Desk::event("o/r", "callers.yml", false));
     bell.wait().expect("the end of the run");
     drop(news);
     assert!(bell.wait().is_err(), "it rang once");

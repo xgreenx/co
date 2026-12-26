@@ -2,7 +2,7 @@
 //! of the repository makes and `co callers of` answers from.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -41,48 +41,68 @@ pub struct UnderReview {
 
 /// Tells the requests under review.
 pub trait Reviewed: Send + Sync {
+    /// Each repository that may have one.
+    fn repositories(&self) -> BTreeSet<Repo>;
+
     /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while they are not
     /// known.
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
 
 impl Reviewed for OpenRequests {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        self.told().repositories()
+    }
+
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
         self.told().under_review(repo)
     }
 }
 
 /// What tells the duty of a run of the workflow that ended.
-pub struct IndexNews(SyncSender<()>);
+pub struct IndexNews {
+    bell: SyncSender<()>,
+    /// The repositories of those runs.
+    of: Arc<Mutex<BTreeSet<Repo>>>,
+}
 
 /// Where the duty hears it.
 #[derive(Clone)]
-pub struct IndexHeard(Arc<Mutex<Option<Receiver<()>>>>);
+pub struct IndexHeard {
+    bell: Arc<Mutex<Option<Receiver<()>>>>,
+    /// The repositories whose runs ended since the start.
+    of: Arc<Mutex<BTreeSet<Repo>>>,
+}
 
 impl IndexNews {
     /// What hears, and what the duty takes from it.
     pub fn of() -> (IndexNews, IndexHeard) {
         // One place: news that waits already covers the next.
         let (bell, rung) = mpsc::sync_channel(1);
-        (IndexNews(bell), IndexHeard(Arc::new(Mutex::new(Some(rung)))))
+        let of = Arc::new(Mutex::default());
+        let heard = IndexHeard {
+            bell: Arc::new(Mutex::new(Some(rung))),
+            of: Arc::clone(&of),
+        };
+        (IndexNews { bell, of }, heard)
     }
 }
 
 impl Hears for IndexNews {
     fn hear(&self, event: &GitHubEvent) {
         if event.kind == Kind::WorkflowRun && !event.going && event.workflow.as_deref() == Some(WORKFLOW) {
+            self.of.lock().whole().insert(event.repo.clone());
             // Full or closed: a look is due already, or nobody looks.
-            let _ = self.0.try_send(());
+            let _ = self.bell.try_send(());
         }
     }
 }
 
-/// The duty: it keeps the index of the newest run on main that passed, and of each head under review.
+/// The duty: it keeps the index of the newest run on the main branch that passed, and of each head under review, for
+/// each repository that has the workflow.
 pub struct CallersIndex<G> {
     /// Tells the runs and gives their files.
     pub github: Arc<G>,
-    /// The repository.
-    pub repo: Repo,
     /// The folder below which the indexes and the traces are kept.
     pub state: PathBuf,
     /// The copies that tell what a request changes. Nobody else fetches into them.
@@ -91,6 +111,15 @@ pub struct CallersIndex<G> {
     pub reviewed: Arc<dyn Reviewed>,
     /// What tells of a run that ended.
     pub heard: IndexHeard,
+    /// The main branch of each repository it asked GitHub about; none for one without the workflow, which is asked again
+    /// once a run of it is heard of, or after the next start.
+    pub mains: BTreeMap<Repo, Option<String>>,
+}
+
+/// The indexes of one repository.
+struct Watched<'d, G> {
+    duty: &'d CallersIndex<G>,
+    repo: &'d Repo,
 }
 
 /// Why no index came.
@@ -121,33 +150,67 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     type Error = CallersIndexError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.0.lock().whole().take();
+        let bell = self.heard.bell.lock().whole().take();
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
     /// One index that does not come keeps none of the others back.
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, CallersIndexError> {
-        let mut kept = self.keep_main();
-        let Some(requests) = self.reviewed.under_review(&self.repo) else {
-            return kept.map(|()| Vec::new());
+        let heard = self.heard.of.lock().whole().clone();
+        self.mains.retain(|repo, main| main.is_some() || !heard.contains(repo));
+        let mut repos = self.reviewed.repositories();
+        repos.extend(heard);
+        repos.extend(self.mains.keys().cloned());
+        let mut kept = Ok(());
+        for repo in repos {
+            kept = kept.and(self.keep(&repo));
+        }
+        kept.map(|()| Vec::new())
+    }
+}
+
+impl<G: GitHub> CallersIndex<G> {
+    fn keep(&mut self, repo: &Repo) -> Result<(), CallersIndexError> {
+        let main = match self.mains.get(repo) {
+            Some(None) => return Ok(()),
+            Some(Some(main)) => main.clone(),
+            None => self.github.repo_default_branch(repo)?,
+        };
+        let runs = self.watched(repo).passed("push", Some(&main))?;
+        self.mains.insert(repo.clone(), runs.is_some().then_some(main));
+        match runs {
+            Some(runs) => self.watched(repo).pass(&runs),
+            None => Ok(()),
+        }
+    }
+
+    fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
+        Watched { duty: self, repo }
+    }
+}
+
+impl<G: GitHub> Watched<'_, G> {
+    /// Keeps what is due, where `main` are the runs on the main branch that passed.
+    fn pass(&self, main: &[WorkflowRun]) -> Result<(), CallersIndexError> {
+        let mut kept = self.keep_main(main);
+        let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
+            return kept;
         };
         let heads: BTreeSet<Sha> = requests.iter().map(|request| request.head.clone()).collect();
         self.shelf().keep_branches(&heads)?;
         let missing = self.missing(heads)?;
         if !missing.is_empty() {
-            for run in self.passed("pull_request", None)? {
+            for run in self.passed("pull_request", None)?.into_iter().flatten() {
                 if missing.contains(&run.head) && !self.shelf().holds(&run.head)? {
                     kept = kept.and(self.keep_branch(&run));
                 }
             }
         }
-        kept.and(self.trace(&requests)).map(|()| Vec::new())
+        kept.and(self.trace(&requests))
     }
-}
 
-impl<G: GitHub> CallersIndex<G> {
     fn shelf(&self) -> Shelf {
-        Shelf::of(&self.state, &self.repo)
+        Shelf::of(&self.duty.state, self.repo)
     }
 
     /// Keeps the traces of each of `requests` at a head that has its own index. One that gets none keeps none of the
@@ -156,7 +219,7 @@ impl<G: GitHub> CallersIndex<G> {
         let shelf = self.shelf();
         let mut due = Vec::new();
         for request in requests {
-            let traces = TraceShelf::of(&self.state, &request.pr);
+            let traces = TraceShelf::of(&self.duty.state, &request.pr);
             if shelf.holds(&request.head)? && !traces.holds(&request.head)? {
                 due.push((request, traces));
             }
@@ -164,7 +227,7 @@ impl<G: GitHub> CallersIndex<G> {
         if due.is_empty() {
             return Ok(());
         }
-        let copy = self.mirrors.of(&self.repo);
+        let copy = self.duty.mirrors.of(self.repo);
         let bases = due.iter().map(|(request, _)| request.base.clone()).collect();
         copy.fetch(&bases, &due.iter().map(|(request, _)| request.pr.number).collect())?;
         let mut kept = Ok(());
@@ -193,8 +256,8 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(())
     }
 
-    fn keep_main(&self) -> Result<(), CallersIndexError> {
-        if let Some(newest) = self.passed("push", Some("main"))?.first()
+    fn keep_main(&self, passed: &[WorkflowRun]) -> Result<(), CallersIndexError> {
+        if let Some(newest) = passed.first()
             && !self.shelf().holds(&newest.head)?
         {
             self.shelf().keep(&self.index(newest)?)?;
@@ -219,17 +282,17 @@ impl<G: GitHub> CallersIndex<G> {
 
     /// The runs of the workflow that `event` started and that passed, the newest first; none where the repository has no
     /// such workflow.
-    fn passed(&self, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>, GitHubError> {
-        let mut runs = match self.github.runs(&self.repo, WORKFLOW, event, branch) {
+    fn passed(&self, event: &str, branch: Option<&str>) -> Result<Option<Vec<WorkflowRun>>, GitHubError> {
+        let mut runs = match self.duty.github.runs(self.repo, WORKFLOW, event, branch) {
             Err(error @ GitHubError::Failed { .. }) if error.answered() => {
                 tracing::info!(repo = %self.repo, %error, "no workflow makes an index of callers");
-                return Ok(Vec::new());
+                return Ok(None);
             }
             runs => runs?,
         };
         runs.retain(|run| run.conclusion == Some(Conclusion::Success));
         runs.sort_by_key(|run| Reverse(run.id));
-        Ok(runs)
+        Ok(Some(runs))
     }
 
     /// The index that `made` has made of its commit.
@@ -238,7 +301,10 @@ impl<G: GitHub> CallersIndex<G> {
             repo: self.repo.clone(),
             id: made.id,
         };
-        let text = self.github.run_file(&run, &format!("callers-{}", made.head), MOST)?;
+        let text = self
+            .duty
+            .github
+            .run_file(&run, &format!("callers-{}", made.head), MOST)?;
         let why = match Index::read(text.as_bytes()) {
             Ok(index) if *index.commit() == made.head => return Ok(index),
             Ok(index) => format!("it is that of {}", index.commit()),
