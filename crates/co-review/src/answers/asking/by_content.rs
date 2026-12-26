@@ -284,10 +284,10 @@ impl Company<'_> {
                 .as_ref()
                 .is_none_or(|named| name.eq_ignore_ascii_case(named))
         });
-        let rules = &self.config.routing.paths;
+        let (rules, path) = (&self.config.routing.paths, path.as_str());
         let ruled = repos.flat_map(|repo| {
-            let own = rules.iter().filter(|rule| rule.matches(repo, &path));
-            own.map(|rule| (rule.importance.clone(), format!("{repo}: {path}")))
+            let own = rules.iter().filter(move |rule| rule.matches(repo, path));
+            own.map(move |rule| (rule.importance.clone(), format!("{repo}: {path}")))
         });
         ruled.collect()
     }
