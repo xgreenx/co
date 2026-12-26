@@ -7,7 +7,6 @@ use std::thread;
 use co_core::{At, CommandRunner, Sha};
 
 use super::git::Git;
-use super::macos::MacCode;
 use super::{Away, Goes, Job, Leaves, Machine, Parcel, Search, Stays};
 use crate::entry::What;
 
@@ -58,13 +57,7 @@ impl Sends<'_> {
         };
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.
-            let unbuilt = both.spawn(|| {
-                let git = Git {
-                    clone: &what.clone,
-                    runner: &*self.runner,
-                };
-                MacCode::unbuilt(&git, &job.commit)
-            });
+            let unbuilt = both.spawn(|| job.unbuilt(&what.clone, &*self.runner));
             let code = machine.run(&job, files, waits, log)?;
             let told = match unbuilt.join() {
                 Ok(Ok(files)) if files.is_empty() => return Ok(code),

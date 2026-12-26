@@ -1,5 +1,6 @@
 //! Which run may leave: clones with a GitHub of the test's own, a folder that shows what was pushed there.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -8,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use co_core::{At, Build, CommandRunner, Done, RunError, Sha, System};
-use co_run::{Away, Goes, Job, Lane, Lanes, Search, Stays, What};
+use co_run::{Away, Files, Goes, Job, Lane, Lanes, Search, Stays, What};
 use tempfile::TempDir;
 
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -225,6 +226,11 @@ impl Bench {
 
     fn job(&self, what: &What) -> Outcome<Job> {
         Ok(self.since(what, LATER)??)
+    }
+
+    /// The files of `what` in which another machine leaves code for macOS unbuilt.
+    fn unbuilt(&self, what: &What) -> Outcome<BTreeSet<String>> {
+        Ok(self.job(what)?.unbuilt(&self.clone, &System::default())?)
     }
 
     fn goes(&self, what: &What) -> Outcome<Goes> {
@@ -565,24 +571,22 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     Ok(())
 }
 
-/// A check after each change of `text` stays where the change says so.
+/// A check goes after each change of `text`, and its job says where another machine leaves code for macOS unbuilt.
 fn checks(text: &str, changes: &[(&str, &str, bool)]) -> Outcome<Bench> {
     let bench = Bench::open()?;
     bench.commit(&[("src/lib.rs", text), ("src/kernel.rs", "fn file() {}\n")])?;
     bench.push("main")?;
     bench.fetched()?;
-    for (before, after, stays) in changes {
+    for (before, after, unbuilt) in changes {
         assert!(text.contains(before), "{before}");
         bench.commit(&[("src/lib.rs", &text.replace(before, after))])?;
         let what = bench.run(&["cargo", "check"])?;
-        match stays {
-            true => drop(bench.stays("a change in src/lib.rs", &what)?),
-            false => drop(
-                bench
-                    .job(&what)
-                    .map_err(|why| format!("{before:?} to {after:?}: {why}"))?,
-            ),
-        }
+        let files = bench.unbuilt(&what)?;
+        assert_eq!(
+            files.contains("src/lib.rs"),
+            *unbuilt,
+            "{before:?} to {after:?}: {files:?}"
+        );
     }
     bench.commit(&[("src/lib.rs", text), ("src/kernel.rs", "fn file() { }\n")])?;
     Ok(bench)
@@ -591,7 +595,7 @@ fn checks(text: &str, changes: &[(&str, &str, bool)]) -> Outcome<Bench> {
 /// Breaks: ask whether the file holds such code; end an item at its arguments; leave out a module's own file; or leave out
 /// what the change takes out.
 #[test]
-fn a_check_stays_where_the_changed_lines_are_for_macos() -> Outcome {
+fn a_job_says_where_the_changed_lines_are_for_macos() -> Outcome {
     let text = format!(
         "fn one() {{}}\n\n{MAC}#[allow(dead_code)]\nfn two(\n    a: u8,\n) -> u8 {{\n    a\n}}\n\n\
          #[cfg(not(target_os = \"macos\"))]\nfn three() {{}}\n\nfn five() -> bool {{\n    cfg!(target_os = \"macos\")\n}}\n\n\
@@ -615,14 +619,15 @@ fn a_check_stays_where_the_changed_lines_are_for_macos() -> Outcome {
             ("fn one() {}\n\n", "", false),
         ],
     )?;
-    bench.stays("a change in src/kernel.rs", &bench.run(&["cargo", "clippy"])?)?;
+    let files = bench.unbuilt(&bench.run(&["cargo", "clippy"])?)?;
+    assert!(files.contains("src/kernel.rs"), "{files:?}");
     Ok(())
 }
 
 /// Breaks: ask for the changed lines alone; or leave out an item's arguments and fields, the end of its arguments, an import,
 /// an attribute over one line or many, or what the change takes out.
 #[test]
-fn a_check_stays_where_code_for_macos_names_what_changes_beside_it() -> Outcome {
+fn a_job_says_where_code_for_macos_names_what_changes_beside_it() -> Outcome {
     let text = format!(
         "use std::fs;\nuse std::path::{{\n    Path,\n    PathBuf,\n}};\n\npub const fn helper(\n    a: u32,\n) -> u32 {{\n    \
          let own = a;\n    own\n}}\n\n#[derive(\n    Clone,\n    Debug,\n)]\n#[repr(C)]\nstruct Entry {{\n    size: u64,\n}}\n\n\
@@ -646,6 +651,25 @@ fn a_check_stays_where_code_for_macos_names_what_changes_beside_it() -> Outcome 
         ],
     )
     .map(drop)
+}
+
+/// Breaks: leave a new file out; tell git of one that it ignores or that browser tests left behind; or put its text into
+/// the index.
+#[test]
+fn a_run_tells_git_of_its_new_files() -> Outcome {
+    let bench = Bench::open()?;
+    fs::write(bench.clone.join(".git/info/exclude"), "*.log\n")?;
+    fs::create_dir_all(bench.clone.join("web/test-results"))?;
+    for file in ["loose.txt", "own.log", "web/test-results/last.json"] {
+        fs::write(bench.clone.join(file), "new\n")?;
+    }
+    let what = bench.of(Files::of(&bench.clone)?.tree)?;
+    assert!(matches!(bench.goes(&what)?, Goes::Not(_)));
+    assert_eq!(what.tell_git()?, ["loose.txt"]);
+    bench.job(&what)?;
+    assert_eq!(bench.git(&["diff", "--cached", "--name-only"])?, "");
+    assert_eq!(what.tell_git()?, [""; 0]);
+    Ok(())
 }
 
 /// Breaks: refuse it as a new file; or leave out a file of such a folder that git knows.

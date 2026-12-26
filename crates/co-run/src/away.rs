@@ -65,6 +65,11 @@ pub struct Leaves {
 }
 
 impl Leaves {
+    /// Whether the changes of `repo` may go before they are pushed.
+    pub fn changes_of(&self, repo: &Repo) -> bool {
+        self.unpushed.contains(repo)
+    }
+
     /// Whether nobody outside may see `branch` yet.
     fn hides(&self, branch: &str) -> bool {
         let hidden = |part: &str| self.unseen.iter().any(|begins| part.starts_with(begins.as_str()));
@@ -128,6 +133,13 @@ pub struct Job {
     pub public: bool,
     /// The words of the command.
     pub command: Vec<String>,
+}
+
+impl Job {
+    /// The files of `clone` in which it changes code that macOS alone compiles, which the other machine does not build.
+    pub fn unbuilt(&self, clone: &Path, runner: &dyn CommandRunner) -> Result<BTreeSet<String>, Stays> {
+        MacCode::unbuilt(&Git { clone, runner }, &self.commit)
+    }
 }
 
 /// The search before a push, for what strangers may not read.
@@ -203,7 +215,7 @@ impl Away<'_> {
         let shows = git.tree_of(&public)? == *tree;
         let goes = match shows {
             true => public,
-            false if !self.leaves.unpushed.contains(repo) => {
+            false if !self.leaves.changes_of(repo) => {
                 return Err(Stays::Here(format!(
                     "what {repo} holds no pushed commit of stays on this machine: git push"
                 )));
@@ -220,7 +232,7 @@ impl Away<'_> {
                 "git writes {file} otherwise than it holds it, by a filter"
             )));
         }
-        Away::mac(&git, &goes, &what.command)?;
+        Away::for_mac(&git, &goes, &what.command)?;
         Ok(Job {
             repo: repo.clone(),
             commit: goes,
@@ -272,18 +284,8 @@ impl Away<'_> {
         Ok(within.into_iter().chain(command.iter().cloned()).collect())
     }
 
-    /// Refuses a change of code that macOS alone compiles, for a command that would compile it, and tests that macOS alone
-    /// runs, picked by their names.
-    fn mac(git: &Git<'_>, commit: &Sha, command: &[String]) -> Result<(), Stays> {
-        if let [program, verb, ..] = command
-            && program == "cargo"
-            && ["check", "clippy"].contains(&verb.as_str())
-            && let Some(file) = MacCode::unbuilt(git, commit)?.first()
-        {
-            return Err(Stays::Here(format!(
-                "it checks a change in {file} of code for macOS alone"
-            )));
-        }
+    /// Refuses tests that macOS alone runs, picked by their names.
+    fn for_mac(git: &Git<'_>, commit: &Sha, command: &[String]) -> Result<(), Stays> {
         let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty()) else {
             return Ok(());
         };
