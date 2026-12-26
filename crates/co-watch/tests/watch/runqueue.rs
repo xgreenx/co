@@ -18,13 +18,8 @@ use co_github::{
 use co_run::{
     Ci,
     Hosted,
-    Job,
-    Runs,
 };
 use co_watch::{
-    event::GitHubEvent,
-    hook::Kind,
-    prs::Hears as _,
     runners::Runners,
     runqueue::{
         Answer,
@@ -36,31 +31,27 @@ use co_watch::{
         Results,
     },
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
 
-const REPO: &str = "ada/engine";
+pub(crate) const REPO: &str = "ada/engine";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-const NAMED: &str = "cargo test -p engine turns";
+pub(crate) const NAMED: &str = "cargo test -p engine turns";
 const WHOLE: &str = "cargo test";
 /// The end of a tests job's log, as `cargo nextest` writes it.
-const LOG: &str = "\
+pub(crate) const LOG: &str = "\
 2026-12-17T10:00:00.0000000Z         PASS [   0.003s] (1/3) engine::suite turns::first
 2026-12-17T10:00:00.1000000Z         FAIL [   0.004s] (2/3) engine::suite turns::second
 2026-12-17T10:00:00.2000000Z         PASS [   0.002s] (3/3) engine::suite brakes::first
 ";
 
 /// GitHub with the runs of one commit.
-struct Case {
-    github: FakeGitHub,
-    repo: Repo,
-    commit: Sha,
+pub(crate) struct Case {
+    pub(crate) github: FakeGitHub,
+    pub(crate) repo: Repo,
+    pub(crate) commit: Sha,
 }
 
 impl Case {
-    fn new() -> Case {
+    pub(crate) fn new() -> Case {
         Case {
             github: FakeGitHub::default(),
             repo: REPO.parse().expect("a repository"),
@@ -70,7 +61,7 @@ impl Case {
 
     /// One more workflow run of the commit, with each job's name, attempt and conclusion; the jobs' ids are the run's
     /// own and those after it.
-    fn run(
+    pub(crate) fn run(
         &mut self,
         id: u64,
         event: RunEvent,
@@ -79,7 +70,7 @@ impl Case {
         let runs = self
             .github
             .head_runs_at
-            .entry((REPO.to_owned(), COMMIT.to_owned()))
+            .entry((REPO.to_owned(), self.commit.to_string()))
             .or_default();
         runs.insert(
             0,
@@ -113,7 +104,7 @@ impl Case {
             .insert((REPO.to_owned(), id), jobs.collect());
     }
 
-    fn log(&mut self, job: u64, text: &str) {
+    pub(crate) fn log(&mut self, job: u64, text: &str) {
         self.github
             .logs
             .insert((REPO.to_owned(), job), text.to_owned());
@@ -340,7 +331,7 @@ fn an_answer_names_the_first_tests_and_counts_the_rest() {
 }
 
 /// The jobs of `macos.yml` that stand in for one another.
-const FIRST: &str = "Tests on macOS";
+pub(crate) const FIRST: &str = "Tests on macOS";
 const SECOND: &str = "Tests on macOS, second try";
 
 impl Case {
@@ -350,14 +341,10 @@ impl Case {
             "starts = []\nbranch = \"macos/\"\njobs = [\"{FIRST}\", \"{SECOND}\"]"
         ))
         .expect("settings");
-        let job = Job {
-            repo: self.repo.clone(),
-            commit: self.commit.clone(),
-            shown: None,
-            command: command.split_whitespace().map(str::to_owned).collect(),
-            hosted: true,
-        };
-        Said::of_pushed(&hosted, &job, &self.github).expect("an answer")
+        let command: Vec<String> =
+            command.split_whitespace().map(str::to_owned).collect();
+        let of = (&self.repo, &self.commit);
+        Said::of_pushed(&hosted, of, &command, &self.github).expect("an answer")
     }
 }
 
@@ -431,47 +418,4 @@ fn a_try_without_a_machine_leaves_the_answer_to_the_next() {
     let jobs = case.github.attempts.get_mut(&(REPO.to_owned(), 7));
     jobs.expect("the jobs")[1].machine = false;
     assert!(matches!(case.pushed(NAMED), Said::Answered(_)));
-}
-
-/// Breaks: write for a commit that no run waits for; write of a run that goes on.
-#[test]
-fn the_end_of_a_workflow_run_wakes_the_run_that_pushed_its_commit() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let runs = Runs::at(folder.path()).expect("the queue");
-    let commit: Sha = COMMIT.parse().expect("a commit");
-    let ended = |going| GitHubEvent {
-        delivery: None,
-        kind: Kind::WorkflowRun,
-        repo: REPO.parse().expect("a repository"),
-        number: None,
-        head: Some(commit.clone()),
-        outside: None,
-        going,
-        change: None,
-        branch: None,
-        workflow: Some("macos.yml".to_owned()),
-        base: None,
-    };
-    runs.hear(&ended(false));
-    assert!(!runs.github(&commit).exists());
-
-    let news = runs.hears_of(&commit, 7).expect("the file");
-    let told = || {
-        std::fs::read_to_string(&news)
-            .expect("its text")
-            .lines()
-            .skip(1)
-            .count()
-    };
-    runs.hear(&ended(true));
-    assert_eq!(told(), 0);
-    runs.hear(&ended(false));
-    assert_eq!(told(), 1);
-
-    let in_days = |days: i64| {
-        let now = Timestamp::now() + SignedDuration::from_hours(24 * days);
-        runs.drop_unheard(now.into()).expect("the folder");
-        news.exists()
-    };
-    assert!(in_days(6) && !in_days(8));
 }

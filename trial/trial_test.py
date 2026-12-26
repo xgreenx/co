@@ -84,9 +84,11 @@ class Project(unittest.TestCase):
         return {str(path.relative_to(self.kept)): path.read_text().strip() for path in self.kept.rglob("*") if path.is_file()}
 
     def test_each_version_back_to_the_last_that_went_live_brings_its_file(self) -> None:
-        """Breaks: stop at the first version; go on past the one that went live; ask 3.0 at this change's path alone."""
+        """Breaks: stop at the first version; go on past the one that went live; ask 3.0 at this change's path alone; name
+        a pre-release as the one that went live."""
         self.assertEqual(self.run_it("versions"), (0, ""))
         self.assertEqual(self.brought(), {"00/3.0": "three", "01/v2/b": "two-b", "02/2.0": "two"})
+        self.assertEqual(trial.live(self.kept).read_text(), "2.0")
 
     def test_the_project_s_command_gets_the_files_after_its_own_words(self) -> None:
         """Break: run it without them, or in the order of their names."""

@@ -53,6 +53,7 @@ const READ_ONLY: &str = "--no-optional-locks";
 const DOUBTFUL: usize = 100;
 
 /// What a write saw of the store before it took the store lock.
+#[derive(Default)]
 pub(crate) struct Look {
     /// What git named as changed while another write was at work: that write's own files, or an edit.
     doubtful: Vec<String>,
