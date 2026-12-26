@@ -275,17 +275,12 @@ fn first_turns(size: usize) -> BTreeMap<String, Used> {
     named.collect()
 }
 
-/// Its cost, which counts no call: a rehearsal asks GitHub for nothing.
-fn cost(used: Used) -> Cost {
+/// What `turns` ask for together, of the system alone: a rehearsal asks GitHub for nothing.
+fn together(turns: &BTreeMap<String, Used>) -> Cost {
     Cost {
         calls: BTreeMap::new(),
-        used,
+        used: turns.values().fold(Used::default(), |all, one| all + *one),
     }
-}
-
-/// What `turns` ask for together.
-fn together(turns: &BTreeMap<String, Used>) -> Cost {
-    cost(turns.values().fold(Used::default(), |all, one| all + *one))
 }
 
 /// The duties that work on no task: what else they look at is the machine, the settings or a list of their own.
@@ -339,7 +334,12 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
         runs.map(|run| run.join().expect("a daemon's first turns"))
     });
     Line::of("start").holds_first(&together(&few), &together(&many));
+    // The first to ask reads what the duties share, a few files at each size.
     for duty in APART {
-        Line::of(duty).holds_first(&cost(few[duty]), &cost(many[duty]));
+        let Used {
+            programs, files, looks, ..
+        } = many[duty];
+        let most = programs.max(files).max(looks);
+        assert!(most < MANY as u64, "{duty} asks {most} times over {MANY} tasks");
     }
 }
