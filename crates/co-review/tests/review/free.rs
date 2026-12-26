@@ -3,6 +3,7 @@
 use std::fs;
 
 use co_core::{Moved, Orbit, PrLinked, PrRow, RowMoved};
+use co_fixtures::orders::Orders as _;
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::Took;
@@ -198,7 +199,7 @@ fn free_rows_go_by_the_orbits_till_the_tasks_have_an_order() -> Outcome {
     let [a, b, c] = [format!("{first} A"), format!("{first} B"), format!("{second} C")];
     assert_eq!(taken()?, [c.clone(), a.clone(), b.clone()]);
 
-    desk.ordered(&[&first, &second], &[])?;
+    desk.store().order_tasks(&[&first, &second]);
     assert_eq!(taken()?, [a, b, c]);
     Ok(())
 }

@@ -5,6 +5,7 @@ use std::fs;
 use std::time::Duration;
 
 use co_core::{At, Every, ForWhom, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState, RowMoved};
+use co_fixtures::orders::Orders as _;
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::at_rest::Moves;
@@ -303,7 +304,8 @@ fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outco
         desk.store().root().join(&second).join("plan.md"),
         kept.map(|line| format!("{line}\n")).collect::<String>(),
     )?;
-    desk.ordered(&[&second, &desk.task], &[(&desk.task, &["C", "A", "B"])])?;
+    desk.store().order_tasks(&[&second, &desk.task]);
+    desk.store().order_rows(&desk.task, &["C", "A", "B"]);
     // A place that a task was given before counts for nothing.
     desk.write_to(
         &second,
@@ -313,7 +315,7 @@ fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outco
             word: None,
         },
     )?;
-    desk.sets_first(&format!("{}/B", desk.task))?;
+    desk.store().put_first(&desk.task, "B");
     for row in ["B", "Till", "C", "A"] {
         assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(row));
     }
@@ -331,7 +333,8 @@ fn a_row_that_waits_is_passed_over_and_keeps_its_place() -> Outcome {
             ("Bread", "free (developer)", "Oven", "open"),
         ]
     };
-    desk.ordered(&[&desk.task], &[(&desk.task, &["Bread", "Late", "Oven"])])?;
+    desk.store().order_tasks(&[&desk.task]);
+    desk.store().order_rows(&desk.task, &["Bread", "Late", "Oven"]);
     desk.plan(&rows("open"))?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("Late"));
     desk.plan(&rows("done"))?;

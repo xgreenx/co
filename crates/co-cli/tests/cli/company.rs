@@ -27,7 +27,7 @@ use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::untaken::LeftFree;
 use co_cli::cmd::offer::LiveOffers;
-use co_cli::piped::Piped;
+use co_cli::piped::{Output, Piped};
 use co_cli::{Command as _, Context};
 use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
@@ -299,6 +299,16 @@ impl Drop for Session {
     }
 }
 
+/// What `co finish` takes for the proof of a row.
+const LEFT: [&str; 6] = [
+    "--result",
+    "https://example.org/left",
+    "--seen",
+    "the page there: it opens",
+    "--part",
+    "1=done",
+];
+
 impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
@@ -490,15 +500,7 @@ impl Case {
 
     /// `row` of the task ended by `key` with a page it leaves.
     fn finished(&self, key: &str, row: &str) -> Ran {
-        let left = [
-            "--result",
-            "https://example.org/left",
-            "--seen",
-            "the page there: it opens",
-            "--part",
-            "1=done",
-        ];
-        self.co(key, &[&["finish", &self.task, row][..], &left].concat(), "")
+        self.co(key, &[&["finish", &self.task, row][..], &LEFT].concat(), "")
     }
 
     /// The brief a member of `role` hears with `rows` its rows of plan.md.
@@ -832,14 +834,20 @@ impl Desk {
 
     /// What `co <args>` prints for the member `local_<key>`.
     pub(crate) fn runs(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
-        let env = self.env(key);
         let mut out = Vec::new();
+        self.runs_into(&mut out, key, args)?;
+        Ok(String::from_utf8(out).expect("text"))
+    }
+
+    /// The same, printed into `out`.
+    fn runs_into(&self, out: &mut dyn Output, key: &str, args: &[&str]) -> Result<(), Refusal> {
+        let env = self.env(key);
         let mut ctx = Context {
             company: co_cli::Company::new(&env, Build::at(&self.build), SystemClock),
-            out: &mut out,
+            out,
         };
         assert_eq!(ctx.run(action(args))?, ExitCode::SUCCESS);
-        Ok(String::from_utf8(out).expect("text"))
+        Ok(())
     }
 
     /// The desk whose daemon refuses each notice with `refusal`, when one is named.
