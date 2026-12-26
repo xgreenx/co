@@ -64,40 +64,41 @@
             "word": "W-0009"
           }
         ],
-        "goal": "Customers can order seeds for a day they choose.",
-        "orbit": "now",
-        "placed": "2026-05-01T08:00:00+00:00",
-        "merges_without_owner": true,
-        "filled": {
-          "done": 18,
-          "all": 25
-        },
-        "spec": null,
-        "prs": [
-          {
-            "owner": "acme",
-            "repo": "site",
-            "number": 12,
-            "registered_by": "dev-1",
-            "move": "merge",
-            "since": "2026-05-04T09:40:00+00:00",
-            "rows": []
-          }
-        ],
-        "decisions": [
-          {
-            "id": "P-0002",
-            "day": "2026-05-04",
-            "text": "Seeds are sold by weight."
+        "more": {
+          "goal": "Customers can order seeds for a day they choose.",
+          "orbit": "now",
+          "placed": "2026-05-01T08:00:00+00:00",
+          "merges_without_owner": true,
+          "filled": {
+            "done": 18,
+            "all": 25
           },
-          {
-            "id": "P-0001",
-            "day": "2026-05-02",
-            "text": "The shop opens in one country first."
-          }
-        ],
-        "blockers": [],
-        "last": "2026-05-04T09:40:00+00:00",
+          "spec": null,
+          "prs": [
+            {
+              "owner": "acme",
+              "repo": "site",
+              "number": 12,
+              "registered_by": "dev-1",
+              "move": "merge",
+              "since": "2026-05-04T09:40:00+00:00",
+              "rows": []
+            }
+          ],
+          "decisions": [
+            {
+              "id": "P-0002",
+              "day": "2026-05-04",
+              "text": "Seeds are sold by weight."
+            },
+            {
+              "id": "P-0001",
+              "day": "2026-05-02",
+              "text": "The shop opens in one country first."
+            }
+          ],
+          "blockers": []
+        },
         "rows": [
           "T-0001/Calendar",
           "T-0001/Basket",
@@ -115,37 +116,38 @@
         "step": "execution",
         "paused": null,
         "cancelled": [],
-        "goal": "Each stop shows the next three buses.",
-        "orbit": "now",
-        "placed": "2026-05-02T08:00:00+00:00",
-        "merges_without_owner": true,
-        "filled": {
-          "done": 9,
-          "all": 20
+        "more": {
+          "goal": "Each stop shows the next three buses.",
+          "orbit": "now",
+          "placed": "2026-05-02T08:00:00+00:00",
+          "merges_without_owner": true,
+          "filled": {
+            "done": 9,
+            "all": 20
+          },
+          "spec": null,
+          "prs": [
+            {
+              "owner": "acme",
+              "repo": "app",
+              "number": 7,
+              "registered_by": "dev-1",
+              "move": "reviewers",
+              "since": "2026-05-04T09:30:00+00:00",
+              "rows": []
+            }
+          ],
+          "decisions": [],
+          "blockers": [
+            {
+              "id": "B1",
+              "by": "dev-2",
+              "what": "Which town comes second?",
+              "to": "owner",
+              "since": "2026-05-04T10:30:00+00:00"
+            }
+          ]
         },
-        "spec": null,
-        "prs": [
-          {
-            "owner": "acme",
-            "repo": "app",
-            "number": 7,
-            "registered_by": "dev-1",
-            "move": "reviewers",
-            "since": "2026-05-04T09:30:00+00:00",
-            "rows": []
-          }
-        ],
-        "decisions": [],
-        "blockers": [
-          {
-            "id": "B1",
-            "by": "dev-2",
-            "what": "Which town comes second?",
-            "to": "owner",
-            "since": "2026-05-04T10:30:00+00:00"
-          }
-        ],
-        "last": "2026-05-04T10:30:00+00:00",
         "rows": [
           "T-0002/Stops",
           "T-0002/Routes",
@@ -181,11 +183,13 @@
         },
         "comments": 0,
         "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "more": {
+          "says": null,
+          "taken": null,
+          "written": null,
+          "on_hold": null,
+          "state": "open"
+        }
       }
     },
     {
@@ -224,11 +228,13 @@
         },
         "comments": 2,
         "unseen": 1,
-        "says": null,
-        "taken": "2026-05-04T09:35:00+00:00",
-        "written": null,
-        "on_hold": null,
-        "state": "taken"
+        "more": {
+          "says": null,
+          "taken": "2026-05-04T09:35:00+00:00",
+          "written": null,
+          "on_hold": null,
+          "state": "taken"
+        }
       }
     },
     {
@@ -260,11 +266,13 @@
         "plain": null,
         "comments": 0,
         "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "more": {
+          "says": null,
+          "taken": null,
+          "written": null,
+          "on_hold": null,
+          "state": "open"
+        }
       }
     },
     {
@@ -287,11 +295,13 @@
         "plain": null,
         "comments": 0,
         "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "more": {
+          "says": null,
+          "taken": null,
+          "written": null,
+          "on_hold": null,
+          "state": "open"
+        }
       }
     },
     {
@@ -323,11 +333,13 @@
         "plain": null,
         "comments": 0,
         "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "more": {
+          "says": null,
+          "taken": null,
+          "written": null,
+          "on_hold": null,
+          "state": "open"
+        }
       }
     },
     {
@@ -351,7 +363,8 @@
         "requests": [],
         "plain": null,
         "comments": 0,
-        "unseen": 0
+        "unseen": 0,
+        "more": null
       }
     },
     {
@@ -376,11 +389,13 @@
         "plain": null,
         "comments": 0,
         "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "more": {
+          "says": null,
+          "taken": null,
+          "written": null,
+          "on_hold": null,
+          "state": "open"
+        }
       }
     },
     {
@@ -416,11 +431,25 @@
         },
         "comments": 0,
         "unseen": 0,
-        "says": null,
-        "taken": null,
-        "written": null,
-        "on_hold": null,
-        "state": "open"
+        "more": {
+          "says": null,
+          "taken": null,
+          "written": null,
+          "on_hold": null,
+          "state": "open"
+        }
+      }
+    },
+    {
+      "last": {
+        "task": "T-0001",
+        "last": "2026-05-04T09:40:00+00:00"
+      }
+    },
+    {
+      "last": {
+        "task": "T-0002",
+        "last": "2026-05-04T10:30:00+00:00"
       }
     },
     {

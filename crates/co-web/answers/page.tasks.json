@@ -140,6 +140,7 @@
         "open_without": 7,
         "done_without": 0
       },
+      "last": "2026-05-04T09:40:00+00:00",
       "goal": "Customers can order seeds for a day they choose.",
       "orbit": "now",
       "placed": "2026-05-01T08:00:00+00:00",
@@ -172,8 +173,7 @@
           "text": "The shop opens in one country first."
         }
       ],
-      "blockers": [],
-      "last": "2026-05-04T09:40:00+00:00"
+      "blockers": []
     },
     {
       "id": "T-0002",
@@ -380,6 +380,7 @@
         "open_without": 11,
         "done_without": 0
       },
+      "last": "2026-05-04T10:30:00+00:00",
       "goal": "Each stop shows the next three buses.",
       "orbit": "now",
       "placed": "2026-05-02T08:00:00+00:00",
@@ -409,8 +410,7 @@
           "to": "owner",
           "since": "2026-05-04T10:30:00+00:00"
         }
-      ],
-      "last": "2026-05-04T10:30:00+00:00"
+      ]
     },
     {
       "id": "T-0003",
@@ -427,6 +427,7 @@
         "open_without": 0,
         "done_without": 0
       },
+      "last": "2026-05-03T08:00:00+00:00",
       "goal": "Families keep their recipes in one place.",
       "orbit": "next",
       "placed": "2026-05-03T08:00:00+00:00",
@@ -438,8 +439,7 @@
       "spec": null,
       "prs": [],
       "decisions": [],
-      "blockers": [],
-      "last": "2026-05-03T08:00:00+00:00"
+      "blockers": []
     },
     {
       "id": "T-0004",
@@ -508,6 +508,7 @@
         "open_without": 3,
         "done_without": 0
       },
+      "last": "2026-05-04T08:00:00+00:00",
       "goal": "The town's old maps can be seen online.",
       "orbit": "later",
       "placed": "2026-05-04T08:00:00+00:00",
@@ -519,8 +520,7 @@
       "spec": null,
       "prs": [],
       "decisions": [],
-      "blockers": [],
-      "last": "2026-05-04T08:00:00+00:00"
+      "blockers": []
     },
     {
       "id": "T-0005",
@@ -537,6 +537,7 @@
         "open_without": 0,
         "done_without": 0
       },
+      "last": "2026-05-01T07:00:00+00:00",
       "goal": null,
       "orbit": null,
       "placed": null,
@@ -545,8 +546,7 @@
       "spec": null,
       "prs": [],
       "decisions": [],
-      "blockers": [],
-      "last": "2026-05-01T07:00:00+00:00"
+      "blockers": []
     }
   ],
   "bases": {
