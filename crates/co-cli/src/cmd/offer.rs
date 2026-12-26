@@ -24,6 +24,9 @@ use jiff::Timestamp;
 use super::daemon::pressing::LiveLooks;
 use super::msg::ring::Machine;
 
+/// What stands between the row of an offer, by its task and its name, and the role it is free for.
+pub const FREE: &str = " is free for a ";
+
 /// The offer of a freed row: the row, its role and its take line, then the row
 /// as written, then the small rows for the same pull request.
 pub struct Offered<'a> {
@@ -42,7 +45,7 @@ impl fmt::Display for Offered<'_> {
         let (task, row) = (self.task, &self.freed.row);
         write!(
             f,
-            "{task} row {} is free for a {}: run `{} take {task} {}{}`.\n{}",
+            "{task} row {}{FREE}{}: run `{} take {task} {}{}`.\n{}",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),

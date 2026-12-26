@@ -4,6 +4,7 @@
 use std::fs;
 use std::time::{Duration, SystemTime};
 
+use co_cli::cmd::offer::FREE;
 use co_cli::cmd::update::duties::{Fault, OldRehearsals, Said, Worked};
 use co_core::{At, Home, WATCHER};
 use co_messages::messages::record::{MessageId, Record, Sent};
@@ -77,6 +78,23 @@ fn a_row_is_asked_at_most_twice_whether_it_is_done() {
 
     assert_eq!(faults([ask("A"), ask("A"), ask("B"), ask("B")]), []);
     assert_eq!(faults([ask("A"), ask("A"), ask("A"), ask("B")]), [Fault::AskedAgain(1)]);
+}
+
+/// Breaks: count offers with the others; count one row's offers to several members together.
+#[test]
+fn a_free_row_is_offered_to_a_member_at_most_twice() {
+    let offer = |member: &str| {
+        let mut offer = sent(WATCHER, format!("T-0001 row Menu{FREE}developer: run it."));
+        if let Record::Sent(sent) = &mut offer {
+            sent.address = member.to_owned();
+        }
+        offer
+    };
+    let members: Vec<String> = (0..11).map(|n| format!("local_{n}")).collect();
+
+    assert_eq!(faults(members.iter().map(|member| offer(member))), []);
+    assert_eq!(faults([offer("a"), offer("a"), offer("b")]), []);
+    assert_eq!(faults([offer("a"), offer("a"), offer("a")]), [Fault::OfferedAgain(1)]);
 }
 
 /// Break: count what the daemon took before it rested.

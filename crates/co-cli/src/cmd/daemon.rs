@@ -1154,18 +1154,18 @@ impl Daemon {
         let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
         let merging = match self.serves {
-            Serves::Rehearsal(_) => Err("a rehearsal merges nothing".to_owned()),
-            Serves::Company | Serves::Copy(_) => self
-                .self_merging(room, &kept, sending.clone(), merges.clone())
-                .map_err(|error| error.to_string()),
+            Serves::Rehearsal(_) => None,
+            Serves::Company | Serves::Copy(_) => Some(self.self_merging(room, &kept, sending.clone(), merges.clone())),
         };
         match merging {
-            Ok(merging) => running.start(&duties, merging).map_err(started)?,
-            Err(error) => {
+            // A rehearsal merges nothing, and that is no news.
+            None => {}
+            Some(Ok(merging)) => running.start(&duties, merging).map_err(started)?,
+            Some(Err(error)) => {
                 tracing::error!(%error, "co daemon: no merge line merges by itself");
                 let unmerged = Unmerged {
                     sending: sending.clone(),
-                    why: error,
+                    why: error.to_string(),
                     news: merges,
                 };
                 running.start(&duties, unmerged).map_err(started)?;

@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use super::fetch::Version;
 use super::trial::{CALL, Running, TOOLS, Told as _};
 use super::{ANSWER, BUILT, CompanyDaemon};
+use crate::cmd::offer::FREE;
 use crate::cmd::settings::Setting;
 use crate::unwound::Unwound;
 
@@ -111,6 +112,8 @@ pub enum Fault {
     ToldAgain(usize),
     /// This many rows were asked more than twice whether they are done.
     AskedAgain(usize),
+    /// This many rows were offered to one member more than twice.
+    OfferedAgain(usize),
     /// The daemon at rest took this much of a core, in percent.
     Restless(u32),
     /// The watch over the runs left no record.
@@ -131,6 +134,7 @@ impl fmt::Display for Fault {
                 f,
                 "the owners of {rows} rows were asked more than twice whether they are done"
             ),
+            Fault::OfferedAgain(offers) => write!(f, "{offers} rows were offered to one member more than twice"),
             Fault::Restless(percent) => write!(
                 f,
                 "the daemon at rest took {percent} % of a core, and {AT_REST} % is the most"
@@ -581,10 +585,12 @@ impl Said {
     }
 
     /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks each row whose requests are
-    /// all merged once more whether it is done; those questions come once, so they count apart.
+    /// all merged once more whether it is done, and each free row goes to members until one takes it: both grow with the
+    /// plans, so they count apart.
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
         let asked = asked.to_string();
         let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut offers: BTreeMap<(&str, &str), usize> = BTreeMap::new();
         let (mut told, mut others) = (0, 0);
         for sent in &self.0 {
             if sent.names(&asked) {
@@ -595,16 +601,20 @@ impl Said {
                 .and_then(|rest| rest.split_once(" is merged"))
             {
                 *rows.entry(row).or_default() += 1;
+            } else if let Some((row, _)) = sent.text.split_once(FREE) {
+                *offers.entry((row, &sent.address)).or_default() += 1;
             } else {
                 others += 1;
             }
         }
         let again = rows.values().filter(|times| **times > TWICE).count();
+        let offered = offers.values().filter(|times| **times > TWICE).count();
         [
             (others > MOST).then_some(Fault::Flood(others)),
             (told == 0).then_some(Fault::Untold),
             (told > TWICE).then_some(Fault::ToldAgain(told)),
             (again > 0).then_some(Fault::AskedAgain(again)),
+            (offered > 0).then_some(Fault::OfferedAgain(offered)),
         ]
         .into_iter()
         .flatten()
