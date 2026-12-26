@@ -92,6 +92,11 @@ pub enum Became {
         /// When that began.
         freeing: At,
     },
+    /// It is measured anew, which takes minutes: `disk.look` says when that is done.
+    Measuring {
+        /// What.
+        measuring: Measured,
+    },
     /// The machine that Docker runs in was asked for it. A start takes minutes, and `disk.look` says what became of it.
     Docker {
         /// What for.
@@ -107,6 +112,14 @@ pub enum Became {
         /// The task.
         seen: TaskId,
     },
+}
+
+/// What a press has measured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Measured {
+    /// The machine's disk.
+    Disk,
 }
 
 /// The owner presses a button or several, says how a list goes on, or says a word; none for a pass that no browser holds.
@@ -129,11 +142,14 @@ impl Route for ChallengeRoute {
     const WRITES: bool = false;
 }
 
-/// What deletes from the machine's disk.
-pub trait FreesDisk: Send + Sync {
+/// What measures the machine's disk and deletes from it.
+pub trait OwnersDisk: Send + Sync {
     /// Begins to delete what the owner read under `marks`, and answers when it began. While one run goes on, that one
     /// answers.
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal>;
+
+    /// Begins to measure, unless that goes on or comes by itself after a run.
+    fn measure(&self) -> Result<(), Refusal>;
 }
 
 /// What keeps how far the owner read.
@@ -169,7 +185,7 @@ pub struct Presses {
     /// How far the owner read.
     pub seen: Arc<dyn KeepsSeen>,
     /// What deletes from the disk.
-    pub disk: Arc<dyn FreesDisk>,
+    pub disk: Arc<dyn OwnersDisk>,
     /// The machine that Docker runs in; none where no settings describe one.
     pub docker: Option<Arc<dyn OwnersMachine>>,
     /// What judges each answer before it leaves.
@@ -246,6 +262,14 @@ impl Presses {
             Sent::FreeDisk { marks } => {
                 return Ok(match self.disk.free(marks) {
                     Ok(freeing) => Became::Freeing { freeing },
+                    Err(why) => Became::Word(Worded::Refused(why.to_string())),
+                });
+            }
+            Sent::MeasureDisk => {
+                return Ok(match self.disk.measure() {
+                    Ok(()) => Became::Measuring {
+                        measuring: Measured::Disk,
+                    },
                     Err(why) => Became::Word(Worded::Refused(why.to_string())),
                 });
             }
