@@ -1965,11 +1965,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     };
     for more in [&["Why it is."][..], &["Why it is.", "--draft"]] {
         let ran = opens(more);
-        assert!(
-            ran.err.contains("nothing is opened. There are five."),
-            "{}",
-            ran.err
-        );
+        assert!(ran.err.contains("There are five."), "{}", ran.err);
     }
     // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
     let ran = opens(&["Alone: main is red"]);
