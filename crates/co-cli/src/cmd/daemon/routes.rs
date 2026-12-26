@@ -79,6 +79,7 @@ use co_page::seen::Seen;
 use co_page::steps::TaskSteps;
 use co_page::stumble::Stumbles;
 use co_page::switches::Switched;
+use co_page::table::WorkTable;
 use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
@@ -809,6 +810,13 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             stages: Arc::clone(&stages),
         });
+        let table = WorkTable {
+            store: Arc::clone(store.reading()),
+            staff: staff.clone(),
+            questions: self.room.clone(),
+            screens: self.screens.clone(),
+            stages: stages.clone(),
+        };
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -854,6 +862,7 @@ impl<'d> Routes<'d> {
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),
             Arc::new(TellsOrders(pages)),
+            Arc::new(table),
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),

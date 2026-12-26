@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use co_core::At;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::entry::{Entry, State};
@@ -92,10 +93,20 @@ impl Parts {
     /// Whether an earlier run of its owner that goes alone was not over [`GAP`] before `entry` was added. That moment is
     /// fixed, so two runs that wait never each find the other ahead.
     pub(crate) fn further(&self, entry: &Entry) -> bool {
-        let since = Timestamp::from(entry.added).checked_sub(GAP).unwrap_or(Timestamp::MIN);
-        let earlier = |run: &Alone| {
-            run.owner == entry.what.owner && run.id < entry.id && run.over.is_none_or(|over| over > since)
-        };
+        let earlier = |run: &Alone| run.owner == entry.what.owner && run.id < entry.id && run.reaches(entry.added);
         entry.what.alone && self.0.iter().any(earlier)
+    }
+
+    /// Whether one of them may make a run that is added at `added` or later a further part.
+    pub(crate) fn reach(&self, added: At) -> bool {
+        self.0.iter().any(|run| run.reaches(added))
+    }
+}
+
+impl Alone {
+    /// Whether it was not over [`GAP`] before `added`.
+    fn reaches(&self, added: At) -> bool {
+        let since = Timestamp::from(added).checked_sub(GAP).unwrap_or(Timestamp::MIN);
+        self.over.is_none_or(|over| over > since)
     }
 }

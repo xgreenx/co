@@ -30,6 +30,8 @@ use crate::parts::Parts;
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
 const ORDER: &str = "order";
+/// Holds the number below which each run is over and says nothing more of the order, so that no look opens its files.
+const SETTLED: &str = "settled";
 /// How long a run told to end has before it is killed.
 pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
@@ -266,7 +268,11 @@ impl Runs {
         if let Err(error) = self.drop_old_programs(added) {
             tracing::warn!(%error, "co_run::runs::Runs::add: programs of old runs stay");
         }
-        let highest = self.ids()?.last().copied().unwrap_or(0);
+        let settled = self.settle(added).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_run::runs::Runs::add: the runs that are over are read again");
+            0
+        });
+        let highest = self.ids()?.last().copied().unwrap_or(0).max(settled.saturating_sub(1));
         let id = order.next(highest).map_err(RunsError::io(&self.folder.join(ORDER)))?;
         let lock = Runs::locked(&self.file(id, "lock"))?;
         let log = Runs::own(&self.log(id))?;
@@ -285,6 +291,41 @@ impl Runs {
         };
         self.write(&entry)?;
         Ok(Place { entry, lock, log })
+    }
+
+    /// Moves the number below which each run is settled past those that are over by `now`, and gives it. The caller holds
+    /// the queue's order, so one writes it at a time.
+    fn settle(&self, now: At) -> Result<u64, RunsError> {
+        let from = self.settled();
+        let (mut over, mut first, mut oldest, mut next) = (Vec::new(), None, now, from);
+        for id in self.ids()?.into_iter().filter(|id| *id >= from) {
+            match self.one(id) {
+                Ok(seen) if seen.alive => {
+                    (first, oldest) = (Some(id), seen.entry.added);
+                    break;
+                }
+                Ok(seen) => over.push(seen),
+                Err(_) if !self.lives(id)? => {}
+                Err(error) => return Err(error),
+            }
+            next = id + 1;
+        }
+        let reaches = over.iter().find(|seen| Parts::of([*seen]).reach(oldest));
+        let settled = reaches.map(|seen| seen.entry.id).or(first).unwrap_or(next);
+        if settled != from {
+            Runs::json(&self.folder.join(SETTLED), &settled)?;
+        }
+        Ok(settled)
+    }
+
+    /// The number below which each run is settled; 0 where none says so.
+    fn settled(&self) -> u64 {
+        let read = Runs::read(&self.folder.join(SETTLED));
+        read.unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_run::runs::Runs::settled: the runs that are over are read again");
+            None
+        })
+        .unwrap_or(0)
     }
 
     /// Removes the files of each run that was over [`KEPT`] before `now`; one that does not go is left for the next add.
@@ -444,6 +485,12 @@ impl Runs {
         self.only(|_| true)
     }
 
+    /// The runs that wait or go on, among some that are over: all that the order of the next ones hangs on.
+    pub fn unsettled(&self) -> Result<Vec<Seen>, RunsError> {
+        let settled = self.settled();
+        self.only(|id| id >= settled)
+    }
+
     /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
     /// a warning.
     pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
@@ -461,7 +508,8 @@ impl Runs {
     /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
     /// task. `over` is what the caller found over before.
     pub fn queued(&self, owner: &str, over: &mut Over) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
-        let seen = self.only(|id| !over.0.contains_key(&id))?;
+        let settled = self.settled();
+        let seen = self.only(|id| id >= settled && !over.0.contains_key(&id))?;
         seen.iter().for_each(|run| over.keep(run));
         let stands = |state: &State| matches!(state, State::Waiting | State::AtLock | State::Running);
         let of = seen.into_iter().filter(|run| stands(&run.state));
@@ -487,7 +535,8 @@ impl Runs {
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
         let mut others = Vec::new();
-        for id in self.ids()?.into_iter().filter(|id| *id != mine.id) {
+        let settled = self.settled();
+        for id in self.ids()?.into_iter().filter(|id| *id >= settled && *id != mine.id) {
             if let Some(known) = over.0.get(&id) {
                 others.extend(known.clone());
             } else if let Ok(seen) = self.one(id) {
@@ -557,7 +606,7 @@ impl Runs {
     /// A try of run `id` on another machine that begins at `at`, for when that runs nothing of it.
     pub(crate) fn shut(&self, id: u64, at: At) -> Result<Shut, RunsError> {
         let newest = self.ids()?.last().copied().unwrap_or(id);
-        let others = self.only(|other| other != id)?.into_iter();
+        let others = self.unsettled()?.into_iter().filter(|seen| seen.entry.id != id);
         let others = others.filter(|seen| seen.state.open() && seen.entry.what.lane == Lane::Away);
         let others = others.map(|seen| seen.entry.id).collect();
         Ok(Shut { at, newest, others })

@@ -212,6 +212,7 @@ fn line(text: &str) -> Word {
 fn about(id: &str, text: &str) -> Word {
     Word::About {
         task: task(id),
+        row: None,
         text: text.to_owned(),
     }
 }

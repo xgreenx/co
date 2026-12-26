@@ -57,8 +57,14 @@ impl Desk {
 
     /// The owner asks about T-0001 as the word `n`, and dev-1 answers `text`.
     fn answered(&self, n: u32, text: &str) {
+        self.answered_at(None, n, text);
+    }
+
+    /// The same at the row `row`.
+    fn answered_at(&self, row: Option<&str>, n: u32, text: &str) {
         let word = Word::About {
             task: task("T-0001"),
+            row: row.map(|row| row.parse().expect("a row")),
             text: "Is it dry?".into(),
         };
         let id = self.said.say(n, word);
@@ -71,7 +77,7 @@ impl Desk {
     }
 
     fn reads(&self, entry: &Entry) {
-        let marked = self.seen.seen(&task("T-0001"), &entry.place.to_string());
+        let marked = self.seen.seen(&task("T-0001"), None, &entry.place.to_string());
         marked.expect("a mark");
     }
 }
@@ -106,6 +112,28 @@ fn an_answer_is_unread_until_the_owner_was_shown_it() {
     desk.reads(&first);
     assert_eq!(desk.mail(), [], "a mark never goes back");
     assert_eq!(desk.said.mail.room.moves(Part::Answers), 2, "nothing moved");
+}
+
+/// Breaks: let a mark at a row take the whole talk's; forget it when the daemon starts anew; or count what was read in the
+/// whole talk as unread at its row.
+#[test]
+fn an_answer_at_a_row_is_read_there_or_in_the_whole_talk() {
+    let mut desk = Desk::open("2026-01-01T00:00:00Z");
+    desk.answered(1, "It is.");
+    desk.answered_at(Some("Oven"), 2, "It is off.");
+    desk.answered_at(Some("Door"), 3, "It is shut.");
+    assert_eq!(desk.mail(), unread(3));
+    let last = desk.newest();
+    let oven = "Oven".parse().expect("a row");
+    let marked = desk.seen.seen(&task("T-0001"), Some(&oven), &last.place.to_string());
+    marked.expect("a mark");
+    assert_eq!(desk.mail(), unread(2), "those of the other row and of none stay unread");
+    desk.again();
+    assert_eq!(desk.mail(), unread(2));
+    desk.answered_at(Some("Oven"), 4, "Still.");
+    assert_eq!(desk.mail(), unread(3));
+    desk.reads(&desk.newest());
+    assert_eq!(desk.mail(), []);
 }
 
 /// Break: begin the file without a moment, and all that was ever said is unread on the first day.
@@ -186,7 +214,7 @@ fn a_mark_stands_at_a_moment_that_has_passed() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     desk.answered(1, "It is.");
     for place in ["2027-03-01T00:00:00/M-0001", "9999-12-31T23:59:59/M-0001", "tomorrow"] {
-        desk.seen.seen(&task("T-0001"), place).expect_err("no mark");
+        desk.seen.seen(&task("T-0001"), None, place).expect_err("no mark");
     }
     assert_eq!(desk.mail(), unread(1));
 }

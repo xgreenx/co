@@ -604,6 +604,7 @@ impl Task {
             | Body::ActGranted(_)
             | Body::PrHeld(_)
             | Body::Finished(_)
+            | Body::ReviewsJudged(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
             | Body::PlanSplit(_)

@@ -10,11 +10,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::daemon::{Route, Serves};
+use co_core::daemon::Serves;
 use co_core::{
     At, Build, Clock, Config, PrState, PullRequestRef, Refusal, ScopedAnswer as _, Sha, StaffLimits, TaskId, Whole as _,
 };
 use co_github::{Checks, GitHub, GitHubError};
+use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
 use co_ledger::times::Times;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -22,164 +23,20 @@ use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use co_store::raised::TellsQuestions as _;
 use co_store::roster::Roster;
-use co_store::steps::{RowSteps, Steps};
+use co_store::steps::RowSteps;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Lacks, Next, Requested, Row, RowRequest, Served, Stage, Stood, Waits};
+use co_store::{Lacks, Next, Requested, Row, RowRequest, Served, Stood, Waits};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 
 use crate::hook::left::{Left, Reviewed};
 use crate::standings::{OpenRequests, Told as Kept};
-use crate::taken::{Taken, TimeUsed};
+use crate::taken::Taken;
 
-/// From how many minutes on an answer says how old it is: without an event the daemon looks at GitHub each five.
-const OLD: i64 = 6;
 /// How many merges GitHub is asked about side by side.
 const AT_ONCE: usize = 8;
 /// How long a merge that GitHub did not tell of waits to be asked for again.
 const PERIOD: Duration = Duration::from_secs(5 * 60);
-
-/// `stages.read`: how far the open rows are.
-pub struct StagesRoute;
-
-impl Route for StagesRoute {
-    const NAME: &'static str = "stages.read";
-    type Ask = Ask;
-    type Answer = Stages;
-    const WRITES: bool = false;
-}
-
-/// Whose rows are asked for.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ask {
-    /// The task; every open one without it.
-    pub task: Option<TaskId>,
-}
-
-/// How far each open row is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Stages {
-    /// Each row; one whose requests nobody told of is left out.
-    pub rows: BTreeMap<Subtask, Standing>,
-    /// Why some are left out.
-    pub failed: Option<String>,
-    /// When GitHub was last looked at for them.
-    pub at: At,
-}
-
-/// Where a row stands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Standing {
-    /// How far it is.
-    pub stage: Stage,
-    /// How many of its steps are done; none for a row without steps.
-    pub steps: Option<StepsDone>,
-    /// Its time, and what it used of it; none for one that nobody took or whose points give no time.
-    pub time: Option<TimeUsed>,
-    /// What comes next, and who does it.
-    pub next: String,
-    /// How many of its requests merged.
-    pub merged: usize,
-    /// Its requests that are open or merged, the open ones first.
-    pub requests: Vec<PullRequestRef>,
-    /// When something of it last changed in the tasks' logs.
-    pub moved: Option<At>,
-}
-
-/// How many of a row's steps are done.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StepsDone {
-    /// These are.
-    pub done: usize,
-    /// It has these.
-    pub all: usize,
-}
-
-impl From<&Steps> for StepsDone {
-    fn from(steps: &Steps) -> StepsDone {
-        StepsDone {
-            done: steps.done(),
-            all: steps.all(),
-        }
-    }
-}
-
-impl Standing {
-    fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>, time: Option<TimeUsed>) -> Standing {
-        let mut requests: Vec<&RowRequest> = requests.iter().collect();
-        requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
-        Standing {
-            stage: stood.next.stage(),
-            steps: steps.map(StepsDone::from),
-            time,
-            next: stood.next.to_string(),
-            merged: stood.merged,
-            requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
-            moved: stood.moved,
-        }
-    }
-}
-
-impl fmt::Display for Standing {
-    /// `in review, 3 of 5 steps done, 40 min of 55 min used, 15 min left: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.stage)?;
-        if let Some(StepsDone { done, all }) = self.steps {
-            write!(f, ", {done} of {all} steps done")?;
-        }
-        if let Some(time) = &self.time {
-            write!(f, ", {time}")?;
-        }
-        write!(f, ": {}", self.next)?;
-        let all = self.requests.len();
-        if self.merged > 0 && self.merged < all {
-            write!(f, "; {} of {all} requests merged", self.merged)?;
-        }
-        if let Some(moved) = &self.moved {
-            write!(f, "; last change {moved}")?;
-        }
-        if all > 0 {
-            let links: Vec<String> = self.requests.iter().map(ToString::to_string).collect();
-            write!(f, "; {}", links.join(" "))?;
-        }
-        Ok(())
-    }
-}
-
-/// How many rows are at each stage, for an epic's own line.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Counted(BTreeMap<Stage, usize>);
-
-impl Stages {
-    /// How old they are at `now`, in words; none before [`OLD`].
-    pub fn old(&self, now: Timestamp) -> Option<String> {
-        let minutes = now.duration_since(self.at.into()).as_mins();
-        (minutes >= OLD).then(|| format!("as GitHub stood {minutes} min ago"))
-    }
-
-    /// The rows of `task` by their stage.
-    pub fn counted(&self, task: &TaskId) -> Counted {
-        let mut counted = BTreeMap::new();
-        for (_, row) in self.rows.iter().filter(|(key, _)| key.task == *task) {
-            *counted.entry(row.stage).or_default() += 1;
-        }
-        Counted(counted)
-    }
-}
-
-impl fmt::Display for Counted {
-    /// The furthest first: `2 live, last look; 1 in review`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let counted: Vec<String> = self
-            .0
-            .iter()
-            .rev()
-            .map(|(stage, rows)| format!("{rows} {stage}"))
-            .collect();
-        f.write_str(&counted.join("; "))
-    }
-}
 
 /// The `stages.read` route's handler. An ask reads memory and the store alone; [`StageReads::follow`] asks GitHub.
 pub struct StageReads<G> {
@@ -313,9 +170,9 @@ impl<G> StageReads<G> {
             let Some(reviewed) = reviewed else { continue };
             let left = reviewed.left(&ci.head, &self.config, standing, &mut kept.carried());
             let lacks = match left {
-                Ok(Left::Changes(_)) => Lacks::Changes,
-                Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),
-                Ok(Left::Line(_) | Left::Ready) => Lacks::Nothing,
+                Ok(Left::Changes) => Lacks::Changes,
+                Ok(Left::Reviews(groups)) => Lacks::Approves(groups),
+                Ok(Left::Line(_)) => Lacks::Nothing,
                 Err(error) => {
                     told.fails(&format!("{pr}: {error}"));
                     continue;
@@ -439,12 +296,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             .collect();
         let questions = self.room.of(&ids)?;
         let unread = |error: StoreError| Refusal::new(format!("stages.read: {error}"));
-        let waits = Waits::of(
-            &tasks,
-            |id| self.store.text(id, TaskFile::Plan),
-            self.clock.now(),
-            &questions,
-        );
+        let waits = Waits::of(&tasks, |id| self.store.text(id, TaskFile::Plan), &questions);
         let waits = waits.map_err(unread)?;
 
         let mut rows = Vec::new();
@@ -499,12 +351,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                     continue;
                 }
             };
-            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, moved(task, row, &prs));
+            let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
+            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, steps, moved(task, row, &prs));
             if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
                 stood.next = Next::stopped(stood.next);
             }
             if let Ok(id) = task.id.parse() {
-                let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
                 let key = Subtask {
                     task: id,
                     row: row.id().to_owned(),

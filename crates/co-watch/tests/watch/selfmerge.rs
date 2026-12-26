@@ -314,16 +314,22 @@ impl Desk {
         self.github().states.insert(url.to_owned(), state);
     }
 
-    /// One pass `minutes` after the last: what it tells, line by line.
+    /// One pass `minutes` after the last: what it tells the author, line by line.
     fn passes(&mut self, minutes: u64) -> Vec<String> {
+        self.tells(minutes, AUTHOR)
+    }
+
+    /// One pass `minutes` after the last: what it tells `sender`, line by line, and nobody else.
+    fn tells(&mut self, minutes: u64, sender: &str) -> Vec<String> {
         self.now += Duration::from_secs(60 * minutes);
         let tells = self.duty.pass(&mut self.told, self.now).expect("a pass");
         assert!(tells.len() <= 1, "one notice a pass: {tells:?}");
         let lines = |tell: &Tell| {
-            assert_eq!(tell.address, co_core::MANAGER);
+            assert_eq!(tell.address, sender);
             assert!(tell.notice);
             assert_eq!(tell.wake, Wake::Now);
-            tell.text.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+            let said = tell.text.lines().filter(|line| line.starts_with("- "));
+            said.map(str::to_owned).collect::<Vec<_>>()
         };
         tells.iter().flat_map(lines).collect()
     }
@@ -399,7 +405,7 @@ fn goes_off() -> SelfMergeOff {
     }
 }
 
-/// Break: start what the log holds without an end, and GitHub is asked twice for one merge.
+/// Breaks: start what the log holds without an end, and GitHub is asked twice for one merge; or tell the managers of it.
 #[test]
 fn a_stop_right_after_the_start_was_written_starts_nothing_twice() {
     let mut desk = Desk::stopped_in_the_middle();
@@ -412,10 +418,11 @@ fn a_stop_right_after_the_start_was_written_starts_nothing_twice() {
     desk.shows(done(), done());
     desk.passes(1);
     assert_eq!((desk.started(), desk.open_merges()), (vec![], 0));
-    let notices = desk.notices();
-    assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].text, format!("{URL} merged by itself by a-merger"));
-    assert_eq!(notices[0].wake, Some(Wake::Ride));
+    assert_eq!(
+        desk.notices(),
+        [],
+        "a merge as it was started asks nothing of the managers"
+    );
     assert!(desk.is_on());
 }
 
@@ -453,7 +460,7 @@ fn complete_lines_merge_one_after_the_other_each_written_down_first() {
     assert_eq!(desk.passes(0), Vec::<String>::new());
     let expected = [(URL, HEAD), (SECOND, LATER)].map(|(url, head)| (url.to_owned(), head.to_owned(), true));
     assert_eq!(desk.merges.world().started, expected);
-    assert_eq!(desk.notices().len(), 2);
+    assert_eq!(desk.notices(), []);
     assert_eq!(
         desk.judge.rules().asked,
         [URL, URL, SECOND, SECOND],
@@ -605,25 +612,22 @@ fn what_the_store_holds_against_it_at_the_last_look_keeps_it_from_starting() {
     assert_eq!(desk.started(), [URL]);
 }
 
-/// Breaks: wait for checks for ever; count the time anew at each of their events; or keep it for another head.
+/// Breaks: wait for checks for ever; count the time anew at each of their events; or tell of a later head's too.
 #[test]
-fn checks_that_do_not_end_are_told_once_a_head() {
+fn checks_that_do_not_end_are_told_once() {
     let mut desk = Desk::open();
     desk.says(URL, Ok(Standing::Runs));
     assert_eq!(desk.passes(0), Vec::<String>::new());
     desk.hears_of(Some(9), None);
     assert_eq!(desk.passes(300), Vec::<String>::new());
-    let told = |head: &str| {
-        let why = "its checks have not ended for 6 hours (its author looks why)";
-        vec![format!("- {URL} at {head}: {why}")]
-    };
-    assert_eq!(desk.passes(60), told(HEAD));
+    let why = "its checks have not ended for 6 hours (its author looks why)";
+    assert_eq!(desk.passes(60), [format!("- {URL} at {HEAD}: {why}")]);
     assert_eq!(desk.passes(360), Vec::<String>::new());
 
     desk.asks("M-900002", URL, LATER);
     desk.says(URL, Ok(Standing::Runs));
     assert_eq!(desk.passes(1), Vec::<String>::new());
-    assert_eq!(desk.passes(360), told(LATER));
+    assert_eq!(desk.passes(360), Vec::<String>::new());
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
@@ -698,10 +702,10 @@ fn a_state_that_does_not_read_is_read_three_times_before_it_goes_off() {
     assert_eq!(desk.started(), [URL]);
 }
 
-/// Breaks: tell a reason again at the same head; keep a second one at that head to itself; or forget what was told as the
-/// daemon starts anew.
+/// Breaks: tell a cause again at the same head, at a later one or once its checks ran; keep a second one to itself, or one
+/// that is back; or forget what was told as the daemon starts anew.
 #[test]
-fn what_somebody_has_to_clear_is_told_once_a_head() {
+fn each_cause_is_told_once_while_it_stands() {
     let told = |head: &str, why: &str| vec![format!("- {URL} at {head}: {why}")];
     let mut desk = Desk::open();
     desk.says(URL, left("its checks failed"));
@@ -716,7 +720,13 @@ fn what_somebody_has_to_clear_is_told_once_a_head() {
     assert_eq!(desk.passes(1), told(HEAD, "dry-architect holds it"));
 
     desk.asks("M-900002", URL, LATER);
+    desk.says(URL, Ok(Standing::Runs));
+    assert_eq!(desk.passes(1), Vec::<String>::new());
+    desk.says(URL, left("dry-architect holds it"));
+    desk.hears_of(Some(9), None);
+    assert_eq!(desk.passes(1), Vec::<String>::new());
     desk.says(URL, left("its checks failed"));
+    desk.hears_of(Some(9), None);
     assert_eq!(desk.passes(1), told(LATER, "its checks failed"));
     assert_eq!(desk.started(), Vec::<String>::new());
 }
@@ -756,7 +766,7 @@ fn a_line_that_is_not_its_authors_is_told_where_the_author_has_none() {
         format!("- {SECOND} at {HEAD}: its author has no merge line open on it"),
         format!("- {UNLINKED} at {HEAD}: no task links it"),
     ];
-    assert_eq!(desk.passes(0), told);
+    assert_eq!(desk.tells(0, "local_peer"), told);
     assert_eq!(desk.judge.rules().asked, [URL, SECOND, UNLINKED]);
     assert_eq!(desk.started(), Vec::<String>::new());
 }
