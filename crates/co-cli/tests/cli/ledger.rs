@@ -457,18 +457,35 @@ impl Desk {
     }
 }
 
+/// A finished row that built a feature is named, and no new one is asked for. Break: ask for a row wherever none is open.
+#[test]
+fn a_decision_on_a_built_feature_names_the_row_that_built_it() -> Outcome {
+    let desk = Desk::open();
+    let touching = desk.touching("Files")?;
+    let plan = format!("{PLAN}| Tray | dev-1 | Files | done |\n");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)?;
+    let recorded = desk.recorded("manager", touching)?.to_string();
+    let task = &desk.task;
+    assert!(
+        recorded.ends_with(&format!("`{task}/Files`: {task} Tray built it.\n")),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("co decision work"), "{recorded}");
+    Ok(())
+}
+
 /// Breaks: print no line for a feature that no open row builds, in `add` or in `work`; or print one for a feature an
 /// open row builds.
 #[test]
 fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
     let desk = Desk::open();
     let built = desk.recorded("manager", desk.touching("Talk")?)?;
-    assert!(!built.to_string().contains("no open row builds"), "{built}");
+    assert!(!built.to_string().contains("Talk`:"), "{built}");
 
     let recorded = desk.recorded("manager", desk.touching("Files")?)?;
     let id = recorded.decision.id;
     let line = format!(
-        "`{}/Files`: no open row builds it. `co decision work {id} --features <file>` gives it one.\n",
+        "`{}/Files`: no row builds it. `co decision work {id} --features <file>` gives it one.\n",
         desk.task
     );
     assert!(recorded.to_string().ends_with(&line), "{recorded}");
