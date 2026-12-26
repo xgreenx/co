@@ -29,6 +29,8 @@ use crate::{Prepared, Program, store, tasks};
 pub const REPO: &str = tasks::REPO;
 /// The branch the fake's PRs are based on, as GitHub names a repository's default branch.
 pub const TRUNK: &str = "trunk";
+/// GitHub's answer for a request of which one check of an app passed, and no workflow was made.
+pub const SIGNED_OFF: &str = include_str!("../tests/fixtures/github/signed-off.json");
 /// The merge methods of a repository that allows each.
 pub const ALL_METHODS: MergeMethods = MergeMethods {
     rebase: true,

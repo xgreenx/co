@@ -21,7 +21,7 @@ use co_github::Carry;
 use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken, Wanted};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
 use co_ledger::{Projects, Signature};
-use co_messages::envelope::{Kind, Outgoing, SendRoute};
+use co_messages::envelope::Kind;
 use co_messages::word::ShowRoute;
 use co_review::company::{Company, Pin};
 use co_review::holds::Untold;
@@ -584,16 +584,9 @@ impl Recorded {
             id: new, supersedes, ..
         } = &self.decision;
         let old = supersedes.map_or_else(|| "a decision".to_owned(), |old| old.to_string());
-        let outgoing = Outgoing {
-            address: member.to_owned(),
-            text: format!("{OWNER} replaced {old}, which holds for your open row, by {new}: `co decision show {new}`."),
-            kind: Kind::Prompt,
-            no_deadline: false,
-            merge: None,
-        };
-        let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
-        Ok(format!("{} with {}", names.join(", "), sent.id))
+        let text =
+            format!("{OWNER} replaced {old}, which holds for your open row, by {new}: `co decision show {new}`.");
+        company.tell(member, text, Kind::Prompt)
     }
 
     /// Tells `lead`, a session, that the decision asks for nothing to be built, with the commands that confirm it and
@@ -601,18 +594,10 @@ impl Recorded {
     /// Answers who got it.
     pub fn tell_lead(&self, lead: &str, company: &crate::Company<'_>) -> Result<String, Refusal> {
         let Decision { id, settles, .. } = &self.decision;
-        let outgoing = Outgoing {
-            address: lead.to_owned(),
-            text: format!(
-                "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
+        let text = format!(
+            "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
                  Where it asks for something: `co decision work {id} --features <file>`"
-            ),
-            kind: Kind::Notice,
-            no_deadline: false,
-            merge: None,
-        };
-        let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
-        Ok(format!("{} with {}", names.join(", "), sent.id))
+        );
+        company.tell(lead, text, Kind::Notice)
     }
 }
