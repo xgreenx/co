@@ -368,7 +368,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 38] = [
+    pub const ALL: [Setting; 39] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
