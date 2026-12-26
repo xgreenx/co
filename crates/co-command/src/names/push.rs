@@ -16,6 +16,7 @@ use co_core::{
     CommandRunner as _,
     Done,
     Env,
+    Repo,
     RunError,
     System,
     pattern,
@@ -98,6 +99,27 @@ impl Git {
         Ok(["user.name", "user.email"].map(last))
     }
 
+    /// The remotes of `clone` that lie where `remote` does, its name or its address: what one of them was seen to hold, a
+    /// push there sends no more.
+    fn remotes(&self, clone: &Path, remote: &str) -> Result<Vec<String>, RunError> {
+        let of = ["config", "--null", "--get-regexp", r"^remote\..*\.url$"];
+        let told = self.run(clone, &of, "")?.stdout;
+        let there = Repo::of_remote(remote);
+        let lies =
+            |url: &str| url == remote || there.is_some() && Repo::of_remote(url) == there;
+        let mut names: Vec<String> = String::from_utf8_lossy(&told)
+            .split('\0')
+            .filter_map(|one| one.split_once('\n'))
+            .filter(|(_, url)| lies(url))
+            .filter_map(|(key, _)| {
+                let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+                Some(name.to_owned())
+            })
+            .collect();
+        names.push(remote.to_owned());
+        Ok(names)
+    }
+
     /// Whether `clone` holds the object `sha`.
     fn holds(&self, clone: &Path, sha: &str) -> Result<bool, RunError> {
         Ok(self.run(clone, &["cat-file", "-e", sha], "")?.succeeded())
@@ -110,8 +132,8 @@ fn none(sha: &str) -> bool {
 }
 
 impl Names {
-    /// What a push from `clone` to `remote` sends beyond what the remote is known to hold. `lines` are git's to a `pre-push` hook, each
-    /// a ref here, its commit, the ref there and that one's commit.
+    /// What a push from `clone` to `remote`, a name or an address, sends beyond what the remote is known to hold. `lines` are
+    /// git's to a `pre-push` hook, each a ref here, its commit, the ref there and that one's commit.
     pub fn push(
         &self,
         clone: &Path,
@@ -119,6 +141,12 @@ impl Names {
         lines: &str,
     ) -> Result<Finds, NamesError> {
         let mut finds = Finds::default();
+        let known: Vec<String> = self
+            .git
+            .remotes(clone, remote)?
+            .iter()
+            .map(|name| format!("--remotes={name}"))
+            .collect();
         for line in lines.lines() {
             let mut words = line.split_whitespace();
             let (Some(_), Some(new), Some(there), Some(old), None) = (
@@ -134,8 +162,8 @@ impl Names {
                 continue;
             }
             self.read_text(there, there, &mut finds);
-            let remotes = format!("--remotes={remote}");
-            let mut range = vec![new, "--not", &remotes];
+            let mut range = vec![new, "--not"];
+            range.extend(known.iter().map(String::as_str));
             if !none(old) && self.git.holds(clone, old)? {
                 range.push(old);
             }
