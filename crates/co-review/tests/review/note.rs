@@ -1,6 +1,7 @@
 //! `co tell`: a member's note to the owner.
 
 use co_core::{
+    Assigned,
     Late,
     Refusal,
     StepTaken,
@@ -107,8 +108,9 @@ fn a_closed_task_takes_no_note() -> Outcome {
 }
 
 /// An answer about a row's time stands as that row's newest, and is no note of the day; one for a row that nobody took,
-/// or by a member who never took it, is refused. Breaks: take the answer for the day's second note; write one for a row
-/// nobody took; or let somebody who never took the row answer for it.
+/// or by a member who never took it, is refused; the member's new session after it was hired anew answers for it.
+/// Breaks: take the answer for the day's second note; write one for a row nobody took; let somebody who never took the
+/// row answer for it; or refuse the name's new session.
 #[test]
 fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
     let desk = Desk::open()?;
@@ -159,9 +161,23 @@ fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
         .tell_owner(&desk.task, "Not my row.".into(), late(TimePart::Work), bare)
         .refused();
     assert!(refusal.contains("never took `Oven`"), "{refusal}");
+    let anew = Assigned {
+        role: "developer".to_owned(),
+        member: "local_anew".to_owned(),
+        name: "dry-developer".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_as("manager", anew)?;
+    assert!(!desk.co("anew").tell_owner(
+        &desk.task,
+        "The oven came late.".into(),
+        late(TimePart::Work),
+        bare
+    )?);
     let task = desk.store().load(&desk.task)?;
     let newest = task.late_answer("Oven").ok_or("no answer")?;
-    assert_eq!(newest.told.text, "A run waited.");
+    assert_eq!(newest.told.text, "The oven came late.");
     assert_eq!(task.late_answer("Door").map(|note| note.line), None);
     Ok(())
 }

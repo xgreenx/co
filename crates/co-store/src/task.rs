@@ -1221,11 +1221,20 @@ impl Task {
         answers.last()
     }
 
-    /// Whether `member` ever took `row`, and so answers for its time.
-    pub fn held(&self, row: &str, member: &str) -> bool {
+    /// Whether `member`, called `name`, ever took the row of id `row`: by its id, or by its name where it was hired anew
+    /// since.
+    pub fn took(&self, row: &str, member: &str, name: Option<&str>) -> bool {
+        let named = |holder: &String| {
+            name.is_some_and(|name| self.names.get(holder).is_some_and(|is| is == name))
+        };
         self.row_holders
             .get(row)
-            .is_some_and(|holders| holders.contains(member))
+            .is_some_and(|holders| holders.contains(member) || holders.iter().any(named))
+    }
+
+    /// Whether `member` ever took the row of id `row`, under any session of its name, and so answers for its time.
+    pub fn held(&self, row: &str, member: &str) -> bool {
+        self.took(row, member, self.names.get(member).map(String::as_str))
     }
 
     /// The assigned session id `session` runs as.
