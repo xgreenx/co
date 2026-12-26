@@ -264,7 +264,7 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     ] {
         let verdict = Verdict {
             subject: subject(APPROVED),
-            required: vec![vec!["developer".to_owned()]],
+            required: [vec!["developer".to_owned()]].into(),
             ..verdict_of(role, Decision::Approve)
         };
         write(key, verdict.into(), Some("verdict"));
