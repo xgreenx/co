@@ -8,13 +8,10 @@ use std::{
 
 use co_cli::cmd::daemon::idlelints::IdleLints;
 use co_core::TEAM_LEAD;
-use co_fixtures::{
-    store::git,
-    tasks::{
-        TaskFolder,
-        URL,
-        pull,
-    },
+use co_fixtures::tasks::{
+    TaskFolder,
+    URL,
+    pull,
 };
 use co_watch::duty::Duty as _;
 use jiff::Timestamp;
@@ -65,8 +62,6 @@ fn a_lint_with_more_reasons_than_mends_is_told_once() {
     fs::create_dir_all(&answers).expect("a folder");
     let name = format!("{}-{}.jsonl", pr.repo.as_str().replace('/', "-"), pr.number);
     fs::write(answers.join(name), lines.join("\n") + "\n").expect("the answers");
-    git(folder.root(), &["add", "."]);
-    git(folder.root(), &["commit", "-q", "-m", "answers"]);
 
     let mut duty = IdleLints {
         store: Arc::clone(folder.shared().reading()),

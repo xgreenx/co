@@ -1,6 +1,7 @@
 //! `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 
 use std::{
+    cell::OnceCell,
     env,
     fs,
     io::{
@@ -259,6 +260,7 @@ impl GhAppArgs {
                     company,
                     env,
                     build,
+                    linted: OnceCell::new(),
                 }
                 .run();
             }
@@ -346,6 +348,8 @@ struct RealGh<'a> {
     env: &'a Env,
     /// The company's `build/`.
     build: &'a Build,
+    /// What the lints say of the request that the call opens, once they were asked.
+    linted: OnceCell<Option<Linted>>,
 }
 
 impl RealGh<'_> {
@@ -639,12 +643,16 @@ impl RealGh<'_> {
     }
 
     /// What the lints say of `pr`; none where they don't read it, or the daemon does not tell, which standard error says.
-    fn linted(&self, pr: &PullRequest) -> Option<Linted> {
-        self.company.linted(pr).unwrap_or_else(|why| {
-            // Standard error may be closed; gh still runs.
-            writeln!(io::stderr(), "gh-app: the lints did not look at it: {why}").ok();
-            None
-        })
+    fn linted(&self, pr: &PullRequest) -> Option<&Linted> {
+        let linted = self.linted.get_or_init(|| {
+            self.company.linted(pr).unwrap_or_else(|why| {
+                // Standard error may be closed; gh still runs.
+                writeln!(io::stderr(), "gh-app: the lints did not look at it: {why}")
+                    .ok();
+                None
+            })
+        });
+        linted.as_ref()
     }
 
     /// The same for `opening`, of a member's call.
@@ -673,7 +681,7 @@ impl RealGh<'_> {
                     true => self.linted(&pr),
                     false => None,
                 };
-                let why = co.stays_draft(&github, &pr, linted.as_ref())?;
+                let why = co.stays_draft(&github, &pr, linted)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
             }
         }
