@@ -114,7 +114,6 @@ impl Page {
             })),
             messages: Arc::new(Told(Moves {
                 asks: now.asks,
-                older: None,
                 messages: Vec::new(),
                 more: false,
             })),

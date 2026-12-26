@@ -73,6 +73,10 @@ pub use group::{
     Apart,
     Together,
 };
+pub(crate) use group::{
+    Plans,
+    Size,
+};
 
 /// How long a free place is kept for whoever heard of it, and after each move of its draft.
 pub(crate) const KEPT: SignedDuration = SignedDuration::from_mins(15);
@@ -172,6 +176,9 @@ pub struct Finished {
     /// The paths it changes; none where they are not known.
     #[serde(default)]
     pub files: Vec<String>,
+    /// How many lines it changes; none where that is not known.
+    #[serde(default)]
+    pub lines: Option<u64>,
     /// Whether its text says that it stands alone.
     #[serde(default)]
     pub alone: bool,
@@ -240,12 +247,12 @@ impl PlaceWaits {
 }
 
 impl Finished {
-    /// `change` of `author`, by the roster's id and by name, on the branch of `tip` in `repo`, which waits from `since` on.
+    /// `change` of `author`, by the roster's id and by name, of so many lines, on the branch of `tip` in `repo`, which waits from `since` on.
     pub(crate) fn of(
         author: (&str, &str),
         repo: &Repo,
         tip: Tip,
-        change: &Change<'_>,
+        (change, lines): (&Change<'_>, Option<u64>),
         since: At,
     ) -> Finished {
         let (member, name) = author;
@@ -266,6 +273,7 @@ impl Finished {
             warned: false,
             ran_out: false,
             files: change.files.to_vec(),
+            lines,
             alone: change.alone(),
             took: change.joined(),
             together: None,
@@ -464,6 +472,7 @@ impl Finished {
         let change = draft.change();
         self.own.get_or_insert_with(|| draft.pr.clone());
         self.files = change.files.to_vec();
+        self.lines = Some(draft.lines);
         self.alone = change.alone();
         self.took = change.joined();
     }
@@ -538,6 +547,8 @@ pub(crate) struct Places<'p> {
     pub(crate) repo: &'p Repo,
     /// How many requests may be ready.
     pub(crate) most: usize,
+    /// How many points the rows of one request have together, where several changes go into it.
+    pub(crate) most_points: u32,
     /// Those that are ready, or finished drafts.
     pub(crate) done: &'p [&'p OpenPull],
     pub(crate) now: Timestamp,
@@ -977,12 +988,12 @@ impl PlaceLine {
     }
 
     /// Who hears that one of the `places` is free, or with whom theirs goes into one request, where `open` are all the
-    /// requests of the repository and `in_order` says whether one of two changes waits for the other.
+    /// requests of the repository and `plans` tells of the rows of the changes.
     pub(crate) fn call(
         &self,
         places: &Places<'_>,
         open: &[OpenPull],
-        in_order: impl Fn(&Finished, &Finished) -> bool,
+        plans: &impl Plans,
     ) -> Vec<Tell> {
         self.change(|line| {
             for one in line.iter_mut().filter(|one| one.repo == *places.repo) {
@@ -1022,7 +1033,8 @@ impl PlaceLine {
                 }
             }
             // Whoever has a place needs no other to go with.
-            tells.extend(Finished::group(line, places.repo, parted, &in_order));
+            let into = (places.repo, places.most_points);
+            tells.extend(Finished::group(line, into, parted, plans));
             tells
         })
     }

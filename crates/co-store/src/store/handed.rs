@@ -9,6 +9,7 @@ use std::{
         BTreeSet,
     },
     io,
+    sync::Arc,
     thread,
     time::{
         Duration,
@@ -31,6 +32,7 @@ use super::{
     Store,
     StoreError,
     Write,
+    hold::Hold,
     turn::{
         LOCK,
         Turn,
@@ -327,6 +329,24 @@ impl Handed {
         Ok(None)
     }
 
+    /// Fills `write` with what it changes, where nothing it was decided from moved and `allowed` lets it pass.
+    fn apply<E: From<StoreError> + From<NotOurs>>(
+        &self,
+        write: &mut Write<'_>,
+        allowed: &mut impl FnMut(&Handed) -> Result<(), E>,
+    ) -> Result<Hand, E> {
+        let store = write.store;
+        if let Some(path) = self.moved(store)? {
+            return Ok(Hand::Moved(path));
+        }
+        if let Some(path) = self.adds_to_standing(store)? {
+            return Err(NotOurs::Standing(path).into());
+        }
+        allowed(self)?;
+        write.fill(self)?;
+        Ok(Hand::Kept)
+    }
+
     /// The first of what it was decided from that is another now.
     fn moved(&self, store: &ReadStore) -> Result<Option<String>, StoreError> {
         for (path, stamp) in &self.read {
@@ -398,17 +418,56 @@ impl Store {
         mut allowed: impl FnMut(&Handed) -> Result<(), E>,
     ) -> Result<Hand, E> {
         handed.sound()?;
-        self.write_here(|write| {
-            if let Some(path) = handed.moved(self)? {
-                return Ok(Hand::Moved(path));
+        self.write_here(|write| handed.apply(write, &mut allowed))
+    }
+
+    /// Applies each of `all`, as [`Store::take`] does, one after another in one commit; what became of each, in their
+    /// order. `allowed` is asked of each by its place, with those before it applied. Where the commit fails, each is
+    /// applied by itself, so none falls for another's fault.
+    pub fn take_all<E: From<StoreError> + From<NotOurs>>(
+        &self,
+        all: &[Handed],
+        mut allowed: impl FnMut(usize, &Handed) -> Result<(), E>,
+    ) -> Vec<Result<Hand, E>> {
+        let hold = match all.len() {
+            0 | 1 => None,
+            _ => Hold::take(self)
+                .inspect_err(|error| tracing::debug!(%error, "co-store: each write is applied by itself"))
+                .ok(),
+        };
+        let Some(hold) = hold else {
+            let each = all.iter().enumerate();
+            return each
+                .map(|(at, one)| self.take(one, |handed| allowed(at, handed)))
+                .collect();
+        };
+        let (mut made, mut laid) = (Vec::new(), Vec::new());
+        for (at, handed) in all.iter().enumerate() {
+            let applied = handed.sound().map_err(E::from).and_then(|()| {
+                hold.lay(|write| handed.apply(write, &mut |handed| allowed(at, handed)))
+            });
+            made.push(applied.map(|(hand, one)| {
+                laid.push(one);
+                hand
+            }));
+        }
+        let failed = match hold.land(laid) {
+            Ok(()) => return made,
+            Err(error) => error,
+        };
+        let kept = |made: &Result<Hand, E>| matches!(made, Ok(Hand::Kept));
+        if let StoreError::MayStand { failed, unread } = failed {
+            for one in made.iter_mut().filter(|one| kept(one)) {
+                let (failed, unread) = (Arc::clone(&failed), Arc::clone(&unread));
+                *one = Err(StoreError::MayStand { failed, unread }.into());
             }
-            if let Some(path) = handed.adds_to_standing(self)? {
-                return Err(NotOurs::Standing(path).into());
-            }
-            allowed(handed)?;
-            write.fill(handed)?;
-            Ok(Hand::Kept)
-        })
+            return made;
+        }
+        tracing::info!(error = %failed, writes = made.len(), "co-store: each write is applied by itself");
+        for (at, one) in made.iter_mut().enumerate().filter(|(_, one)| kept(one)) {
+            *one = self.take(&all[at], |handed| allowed(at, handed));
+        }
+        made
     }
 }
 
