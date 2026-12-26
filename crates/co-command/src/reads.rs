@@ -777,6 +777,13 @@ pub enum ReadError {
 
 impl Refuses for ReadError {}
 
+impl ReadError {
+    /// Whether the member may not make the read, as it shows what the company's App is not on and not everybody reads.
+    pub fn denied(&self) -> bool {
+        matches!(self, ReadError::Private(_) | ReadError::Outside(_))
+    }
+}
+
 /// One page of a route, as `gh api --include` prints it.
 struct Page<'a> {
     /// What stands below the heads.

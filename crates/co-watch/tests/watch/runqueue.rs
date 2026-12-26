@@ -133,6 +133,7 @@ fn the_check_answers_a_run_that_names_no_test() {
     let mut case = Case::new();
     case.run(10, RunEvent::PullRequest, &[("ci", 1, Some(Conclusion::Success))]);
     assert_eq!(case.said(WHOLE), case.passed(10));
+    assert!(matches!(case.said(WHOLE), Said::Answered(answer) if answer.passed()));
     assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
 }
 
@@ -156,6 +157,9 @@ fn a_named_test_has_its_answer_before_the_other_jobs_end() {
     );
     assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
     assert_eq!(case.said(WHOLE), Said::Going(case.link(10)));
+    // Break: let an answer pass with a failed test in it, and a stand-in ends a red named run with success.
+    assert!(matches!(case.said(NAMED), Said::Answered(answer) if !answer.passed()));
+    assert!(matches!(case.said("cargo test -p engine brakes"), Said::Answered(answer) if answer.passed()));
 }
 
 /// Break: take the passed check for the answer before the log is read, and a mistyped name has passed.

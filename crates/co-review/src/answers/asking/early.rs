@@ -72,7 +72,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// Why `pr` stays a draft: no open task links it, or its author has questions at its head to answer. None once each
-    /// is answered; those past the limit hold nothing back.
+    /// is answered, and for an author outside the staff; those past the limit hold nothing back.
     pub fn stays_draft(&self, github: &impl GitHub, pr: &PullRequest) -> Result<Option<String>, CompanyError> {
         let Some(questions) = self.questions_asked()? else {
             return Ok(None);
@@ -86,6 +86,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                  does"
             )));
         };
+        if task.outside.contains_key(link) {
+            return Ok(None);
+        }
         let at = AskedAt {
             task_id: &task.id,
             pr: link,

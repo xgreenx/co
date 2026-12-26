@@ -172,7 +172,7 @@ impl Said {
     /// The list's item `n`, as the page tells it.
     fn item(&self, n: u32) -> WaitingItem {
         let route = OwnerWaits {
-            store: Arc::new(ReadStore::folder(self.page.home.path().join("tasks"))),
+            ledger: self.page.ledger(),
             room: Arc::clone(&self.mail.room),
             words: Arc::clone(&self.mail.words),
             buttons: None,
@@ -299,6 +299,7 @@ impl Said {
             // Read anew for each route: a test's lines stand in no journal, which a kept index follows.
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
+            ledger: self.page.ledger(),
             words: Arc::clone(&self.mail.words),
             room: Arc::clone(&self.mail.room),
             at_work: self.at_work.clone(),

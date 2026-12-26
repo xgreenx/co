@@ -253,22 +253,38 @@ impl Case {
 
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
     fn checked(&self, conclusion: &str) {
+        self.path("clone")
+            .run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+        self.tested(conclusion, None);
+    }
+
+    /// The same in a clone that has its remote, with a job `Tests` that ends with `conclusion` too and writes `log`.
+    fn tested(&self, conclusion: &str, log: Option<&str>) {
         let clone = self.path("clone");
         fs::write(clone.join("engine.rs"), "fn main() {}\n").expect("a file");
-        clone.run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
         clone.commit_paths(&["engine.rs"], "engine");
         let commit = clone.head();
         let runs = format!(
             r#"{{"workflow_runs":[{{"id":7,"html_url":"https://github.com/ada/engine/actions/runs/7","path":".github/workflows/ci.yml","head_repository":{{"full_name":"ada/engine"}},"head_branch":"brakes","head_sha":"{commit}","event":"pull_request","status":"completed","conclusion":"{conclusion}","run_attempt":1,"run_started_at":"2026-12-17T10:00:00Z","updated_at":"2026-12-17T10:00:00Z"}}]}}"#
         );
+        let tests = match log {
+            Some(_) => format!(
+                r#",{{"id":10,"name":"Tests","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}}"#
+            ),
+            None => String::new(),
+        };
         let jobs = format!(
-            r#"{{"jobs":[{{"id":8,"name":"ci","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}},{{"id":9,"name":"Lint","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}}]}}"#
+            r#"{{"jobs":[{{"id":8,"name":"ci","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}},{{"id":9,"name":"Lint","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}}{tests}]}}"#
         );
         let script = [
             "#!/bin/sh".to_owned(),
             "case \"$*\" in".to_owned(),
             format!("*\"actions/runs?head_sha={commit}\"*) echo '{runs}' ;;"),
             format!("*\"actions/runs/7/jobs\"*) echo '{jobs}' ;;"),
+            format!(
+                "*\"actions/jobs/10/logs\"*) printf '%s' '{}' ;;",
+                log.unwrap_or_default()
+            ),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
             "esac\n".to_owned(),
         ]
@@ -1187,6 +1203,34 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
     assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
 }
 
+/// `co cargo fmt` starts the toolchain that the repository's settings name for the format, a stand-in's call too; one that
+/// names a toolchain keeps it, and so does each other command. Breaks: leave the setting out; put it before a named
+/// toolchain; or put it before a command that does not format.
+#[test]
+fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
+    let (company, case) = Case::scripted("format = \"nightly-2026-08-10\"");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("by_hand = [\"cargo fmt\"]\n{settings}")).expect("the settings");
+    let cargo = |args: &[&str]| {
+        let mut command = case.co(&case.path("clone"), "ada");
+        let ran = command.arg("cargo").args(args).output().expect("co runs");
+        assert!(
+            ran.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    };
+    cargo(&["fmt", "--all"]);
+    cargo(&["--stand-in", "fmt", "--check"]);
+    cargo(&["+stable", "fmt"]);
+    cargo(&["tree"]);
+    assert_eq!(
+        case.journal(),
+        "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo +stable fmt\ncargo tree\n"
+    );
+}
+
 /// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx
 /// playwright test`, a report opens at once with `npx --yes=false`, which installs no Playwright (it may start one from
 /// npx's cache or a global install), and the rest is refused. Breaks: start `playwright` from PATH, where the project
@@ -1330,6 +1374,42 @@ fn a_stand_in_s_queued_call_ends_without_a_result_and_a_light_one_with_its_own()
         case.journal(),
         "cargo test -p engine a_name\ncargo metadata --no-deps\n"
     );
+}
+
+/// A stand-in's call that GitHub's jobs answered queues nothing, says the answer and ends with it, so a script goes on.
+/// Break: tell it that the run is in the queue, or end it with the queue's code.
+#[test]
+fn a_stand_in_s_call_that_github_answered_ends_with_the_answer() {
+    let case = Case::new();
+    case.checked("success");
+    let answered = case.stand_in("cargo", &["test"]);
+    let said = String::from_utf8_lossy(&answered.stdout);
+    assert_eq!(answered.status.code(), Some(0), "{said}");
+    assert!(said.starts_with("not queued: on GitHub"), "{said}");
+    assert!(!said.contains("no result yet"), "{said}");
+    assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+    assert_eq!(case.journal(), "");
+}
+
+/// A stand-in's call whose named test failed on GitHub ends without success, so `cargo test && git push` stops. Break:
+/// end it with 0, as a passed answer does.
+#[test]
+fn a_stand_in_s_call_that_github_answered_red_ends_without_success() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let ci = "ci = { check = \"ci\", covers = [\"cargo test\"] }";
+    assert!(settings.contains(ci), "{settings}");
+    let named = "ci = { check = \"ci\", tests = \"Tests\", covers = [\"cargo test\"] }";
+    fs::write(&lanes, settings.replacen(ci, named, 1)).expect("the settings");
+    let log = "2026-12-17T10:00:00.0000000Z         FAIL [   0.004s] (1/1) engine::suite turns::second\n";
+    case.tested("failure", Some(log));
+    let answered = case.stand_in("cargo", &["test", "-p", "engine", "turns::second"]);
+    let said = String::from_utf8_lossy(&answered.stdout);
+    assert_eq!(answered.status.code(), Some(1), "{said}");
+    assert!(said.contains("these failed: engine::suite turns::second"), "{said}");
+    assert!(!said.contains("no result yet"), "{said}");
+    assert_eq!(case.journal(), "");
 }
 
 /// A stand-in's call that the queue does not take starts the real program at once, as it started before the stand-in,

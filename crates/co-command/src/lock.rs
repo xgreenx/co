@@ -116,6 +116,12 @@ impl LockedMembers {
             LockedMembers::AllBut(names) => !named(names),
         }
     }
+
+    /// The names and roles the table lists.
+    pub fn listed(&self) -> &BTreeSet<String> {
+        let (LockedMembers::Only(names) | LockedMembers::AllBut(names)) = self;
+        names
+    }
 }
 
 /// An error that names the path it is about.

@@ -2,16 +2,17 @@
 //! them. What `lanes.toml` has the queue start goes into it, as `co run add` puts it there; a light command starts at
 //! once, and the rest is refused, but for a stand-in's call, which starts it at once.
 
+use std::env;
 use std::io::{self, Write as _};
 use std::iter;
 use std::process::{self, ExitCode};
 
 use clap::{Args, Subcommand};
-use co_core::{Env, Refusal, TaskId};
+use co_core::{Env, GitDir, Refusal, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{CommandLine as _, Lanes, PastBuilds as _};
 
-use super::{AddArgs, Queue};
+use super::{AddArgs, Added, Queue};
 use crate::cmd::roles::CHECKOUT;
 use crate::{Checked, Command as CliCommand, Context};
 
@@ -19,8 +20,8 @@ use crate::{Checked, Command as CliCommand, Context};
 #[derive(Debug, Subcommand)]
 pub enum StartCommand {
     /// Cargo with its own words, read by no shell: what the queue starts goes into it as `co run add --task … --row …
-    /// -- cargo …` puts it there; metadata, tree and the other light ones start at once; login, publish and yank are the
-    /// owner's; the rest is refused.
+    /// -- cargo …` puts it there; metadata, tree and the other light ones start at once; `fmt` takes the toolchain that
+    /// `format` of the repository names in `lanes.toml`; login, publish and yank are the owner's; the rest is refused.
     #[command(disable_help_flag = true, disable_version_flag = true)]
     Cargo(StartArgs),
     /// Forge with its own words, read by no shell: what the queue starts goes into it, config, remappings and tree start
@@ -43,7 +44,8 @@ pub struct StartArgs {
     #[arg(long, requires = "task")]
     row: Option<String>,
     /// Called by a stand-in of `bin/builds`: a run it puts into the queue ends with [`QUEUED`], since the script that
-    /// called it has no result yet, and a command neither queued nor the owner's starts at once.
+    /// called it has no result yet, one that GitHub's jobs answered ends as they did, and a command neither queued nor
+    /// the owner's starts at once.
     #[arg(long)]
     stand_in: bool,
     /// The program's own words.
@@ -209,6 +211,19 @@ impl Asked {
             .collect()
     }
 
+    /// The word that has rustup start the toolchain which formats this folder's repository, by `lanes`: for `cargo fmt`
+    /// that names none itself.
+    fn formatter(&self, program: Program, lanes: &Lanes) -> Result<Option<String>, Refusal> {
+        if program != Program::Cargo || self.verb.as_deref() != Some("fmt") || !self.toolchain.is_empty() {
+            return Ok(None);
+        }
+        let folder = env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let repo = GitDir::of(&folder).and_then(|git| git.origin());
+        Ok(repo
+            .and_then(|repo| lanes.formatter(&repo).map(str::to_owned))
+            .map(|toolchain| format!("+{toolchain}")))
+    }
+
     /// Whether it asks for help, or with no command for a version or a list.
     fn asks(&self) -> bool {
         let asks = |word: &str| HELP.contains(&word) || (self.verb.is_none() && ALONE.contains(&word));
@@ -258,6 +273,8 @@ impl CliCommand for StartCommand {
             let light = asked.verb.as_deref().is_none_or(|verb| program.light().contains(&verb));
             // A stand-in sits where the real program stood, so what the queue does not take runs as it ran before.
             if stand_in || light || asked.asks() || lanes.free(&judged) {
+                let formatter = asked.formatter(program, &lanes)?;
+                let words: Vec<String> = formatter.into_iter().chain(words).collect();
                 return Ok(Self::now(program, &words));
             }
             return Err(Refusal::new(format!(
@@ -284,18 +301,20 @@ impl CliCommand for StartCommand {
             server: None,
             command,
         };
-        let mut said = add.run(&Queue::of(&ctx.company)?)?;
-        if stand_in {
-            said.push_str(name);
-            said.push_str(": no result yet: the run is in the queue, and a message tells its end\n");
-        }
+        let added = add.run(&Queue::of(&ctx.company)?)?;
+        let (said, code) = match &added {
+            Added::Queued(_) if stand_in => (
+                format!("{added}{name}: no result yet: the run is in the queue, and a message tells its end\n"),
+                ExitCode::from(QUEUED),
+            ),
+            // GitHub's jobs give the result that the script waits for.
+            Added::Answered(answer) if stand_in && !answer.passed() => (added.to_string(), ExitCode::FAILURE),
+            Added::Queued(_) | Added::Answered(_) => (added.to_string(), ExitCode::SUCCESS),
+        };
         ctx.out
             .write_all(said.as_bytes())
             .map_err(|error| Refusal::new(format!("co {name}: {error}")))?;
-        Ok(match stand_in {
-            true => ExitCode::from(QUEUED),
-            false => ExitCode::SUCCESS,
-        })
+        Ok(code)
     }
 }
 

@@ -205,6 +205,7 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         told,
         format!(
             "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
+             sent M-0001 to local_developer: dry-developer; rang the session of dry-developer\n\
              notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
             &HEAD[..7],
             path = desk.thread().display()

@@ -1,1 +1,0 @@
-- **Which reviews still count at a new commit is worked out from the daemon's own copy of the repository,** not asked of GitHub. A review of a change of more than 300 files, or of a very long one, now counts at the next commit too, where GitHub's list was cut short. A command asks the daemon, and GitHub only where no daemon answers.

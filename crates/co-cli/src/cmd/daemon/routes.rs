@@ -72,6 +72,7 @@ impl Common<'_> {
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             written: Arc::clone(&self.written),
+            ledger: Arc::clone(&self.ledger),
         }
     }
 

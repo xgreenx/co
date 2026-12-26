@@ -1,7 +1,5 @@
 //! `page.decisions`: what the owner decided, once for good and once until he said otherwise.
 
-use std::sync::Arc;
-
 use co_core::daemon::Serves as _;
 use co_ledger::decisions::{Draft, Ends, Level, Reach};
 use co_page::decisions::{Ask, Decisions, EveryDecision};
@@ -40,7 +38,7 @@ pub(crate) fn sample() -> Outcome<Decisions> {
         ..said("2026-05-04", "Leave the search as it is until the summer.")?
     })?;
     let route = EveryDecision {
-        store: Arc::clone(company.store().reading()),
+        ledger: company.ledger(),
         staff: company.staff(),
         screens: company.screens(),
         build: company.build(),

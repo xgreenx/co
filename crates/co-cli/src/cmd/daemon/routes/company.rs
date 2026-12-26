@@ -73,7 +73,7 @@ impl Common<'_> {
             shown: Showings::log(&self.daemon.home),
         };
         let decisions = EveryDecision {
-            store: Arc::clone(store.reading()),
+            ledger: Arc::clone(&self.ledger),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
