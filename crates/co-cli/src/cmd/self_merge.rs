@@ -21,6 +21,7 @@ use jiff::civil::Date;
 
 use crate::cmd::msg::{ANSWER, Print};
 use crate::cmd::settings::head::HeadCheck;
+use crate::cmd::settings::staff::OfPlace;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
@@ -164,6 +165,7 @@ impl Judged {
             checkout: &checkout,
             home: place.home()?,
             env: place.env(),
+            staff: &OfPlace(place),
         };
         let by = Judging {
             lines: &Told(place),

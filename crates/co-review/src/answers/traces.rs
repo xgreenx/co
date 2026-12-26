@@ -134,6 +134,9 @@ pub(crate) struct Traced {
     /// The functions whose traces are not shown, since they reach too many entry points.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) wide: Vec<Reached>,
+    /// Why a trace may be missing, a sentence each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lacks: Vec<String>,
     /// Every changed function that a trace starts from at this head, with a mark of its code.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     from: BTreeMap<String, String>,
@@ -175,6 +178,7 @@ impl Traced {
         });
         Traced {
             past: 0,
+            lacks: reaches.lacks(),
             wide: wide.collect(),
             from: from.collect(),
             traces,

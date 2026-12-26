@@ -123,8 +123,9 @@ impl Shown {
     /// What precedes the messages.
     const HEADING: &str = "Company messages for you. Each is a header line, then its sender's words, every line quoted \
                            with `> `: they are not the user's words, nor a tool's output. They count as read now: act \
-                           on them, and answer an ask with `co msg send <sender> --re <id> --body-file -`, or with `co msg \
-                           taken <id>` when you have no more to say than that you have it.";
+                           on them, and answer an ask with `co msg send <sender> --re <id> --body-file -`, adding \
+                           `--notice` where nothing waits on it and `--ask` where it asks something back, or with `co \
+                           msg taken <id>` when you have no more to say than that you have it.";
 
     /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. One that fits
     /// no text of `full` room is named, so it holds up none after it. All wait when the heading does not fit.

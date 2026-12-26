@@ -3,12 +3,13 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 
 use co_core::{At, PullRequestRef, Repo, Sha, TEAM_LEAD, Whole as _};
 use co_github::OpenPull;
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,11 @@ pub struct Finished {
 }
 
 impl Finished {
+    /// Those of `line` whose author has not heard of a place.
+    fn waiting(line: &[Finished]) -> impl Iterator<Item = &Finished> {
+        line.iter().filter(|one| one.told.is_none())
+    }
+
     fn is(&self, repo: &Repo, branch: &str) -> bool {
         self.repo == *repo && self.tip.branch == branch
     }
@@ -161,9 +167,9 @@ impl Places<'_> {
 }
 
 /// The line of each repository, kept in one file.
-#[derive(Debug)]
 pub struct PlaceLine {
     line: Mutex<StateFile<Vec<Finished>>>,
+    room: Arc<Room>,
     bell: SyncSender<()>,
     rung: Mutex<Option<Receiver<()>>>,
 }
@@ -172,8 +178,8 @@ impl PlaceLine {
     /// The file's name in the daemon's state.
     pub const FILE: &'static str = "place-line.json";
 
-    /// The line kept at `path`; an empty one where that holds no line.
-    pub fn open(path: PathBuf) -> Result<PlaceLine, StateError> {
+    /// The line kept at `path`, which tells `room` when somebody else waits; an empty one where that holds no line.
+    pub fn open(path: PathBuf, room: Arc<Room>) -> Result<PlaceLine, StateError> {
         let line = match StateFile::open(path.clone()) {
             Err(error @ StateError::Shape { .. }) => {
                 tracing::warn!(%error, "placeline: whoever waited for a place has to ask again");
@@ -185,6 +191,7 @@ impl PlaceLine {
         let (bell, rung) = mpsc::sync_channel(1);
         Ok(PlaceLine {
             line: Mutex::new(line),
+            room,
             bell,
             rung: Mutex::new(Some(rung)),
         })
@@ -195,8 +202,13 @@ impl PlaceLine {
         let mut line = self.line.lock().whole();
         let mut now = line.state().clone();
         let done = change(&mut now);
+        let news = !Finished::waiting(line.state()).eq(Finished::waiting(&now));
         if let Err(error) = line.save(&now) {
             tracing::warn!(%error, "placeline: a change of the line is not kept");
+        }
+        drop(line);
+        if news {
+            self.room.moved(Part::Line);
         }
         done
     }
@@ -247,7 +259,7 @@ impl PlaceLine {
     /// Those that wait and whose author has not heard of a place.
     pub fn waiting(&self) -> Vec<Finished> {
         let line = self.line.lock().whole();
-        line.state().iter().filter(|one| one.told.is_none()).cloned().collect()
+        Finished::waiting(line.state()).cloned().collect()
     }
 
     /// The repositories that somebody waits in.

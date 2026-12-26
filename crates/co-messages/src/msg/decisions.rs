@@ -44,7 +44,8 @@ impl Route for DecisionsRoute {
 pub enum DecisionsAsk {
     /// Those the caller was not shown: all that hold, for one that nothing was ever shown to. They come as a message.
     New,
-    /// All that hold, for a session that starts without its earlier context, within the room of its text.
+    /// All that hold for the rows that go on, for a session that starts without its earlier context, within the room of
+    /// its text.
     InForce(HookRoom),
 }
 
@@ -62,7 +63,8 @@ pub trait Decisions: Send + Sync {
     /// Sends `member` a notice of those it was not shown, if there is any, recorded as shown with it; the decisions log
     /// as far as it was read, none while there is none.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal>;
-    /// The text of all that hold for `member`'s open rows, within `room`, recorded as shown; none when there is none.
+    /// The text of all that hold for those of `member`'s open rows that no stop of the owner's holds, within `room`,
+    /// recorded as shown, and the names of the stopped ones; none when there is neither.
     fn in_force(&self, member: &CompanySession, room: HookRoom) -> Result<Option<String>, Refusal>;
 }
 
@@ -99,6 +101,8 @@ struct Look {
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
     shown: DecisionsShown,
+    /// Its open rows that a stop of the owner's holds, whose decisions wait.
+    stopped: OwnRows,
     plans: Plans,
 }
 
@@ -176,7 +180,12 @@ impl StoreDecisions {
         let last = self
             .room
             .read(|mailroom| mailroom.decisions_shown(member.as_str()).cloned());
-        let (rows, plans) = self.rows(member)?;
+        let (mut rows, plans) = self.rows(member)?;
+        let roster = self.store.roster()?;
+        let stopped = match &roster.hold {
+            Some(hold) => rows.take_held(|task, row| hold.holds(task.as_str(), &row.to_string())),
+            None => OwnRows::default(),
+        };
         let shown = DecisionsShown {
             member: member.as_str().to_owned(),
             up_to: ledger.lines(),
@@ -189,6 +198,7 @@ impl StoreDecisions {
             log,
             last,
             shown,
+            stopped,
             plans,
         })
     }
@@ -285,7 +295,7 @@ impl Decisions for StoreDecisions {
         Ok(look.log)
     }
 
-    fn in_force(&self, member: &CompanySession, room: HookRoom) -> Result<Option<String>, Refusal> {
+    fn in_force(&self, member: &CompanySession, mut room: HookRoom) -> Result<Option<String>, Refusal> {
         let now = self.clock.now();
         let mut look = self.look(member, now)?;
         // This text has none of the wider ones, so those that came since still come as a message.
@@ -297,8 +307,18 @@ impl Decisions for StoreDecisions {
             which: Which::InForce,
             held: &held,
         };
-        let text = list.within(room);
-        if text.is_some() {
+        let stopped = (!look.stopped.is_empty())
+            .then(|| format!("Stopped, so do no work on them: {}.", look.stopped))
+            .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)));
+        let decided = list.within(room);
+        // Decisions that found no room beside the stopped rows come as a message.
+        let all_told = held.is_empty() || decided.is_some();
+        let text = match (decided, stopped) {
+            (Some(decided), Some(stopped)) => Some(format!("{decided}\n{stopped}")),
+            (None, Some(stopped)) => Some(format!("{}\n{stopped}", *WORDS_DECIDE)),
+            (decided, None) => decided,
+        };
+        if text.is_some() && all_told {
             self.record(look.shown, look.last.as_ref(), Vec::new())?;
         }
         Ok(text)

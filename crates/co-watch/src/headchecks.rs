@@ -7,7 +7,7 @@ use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
 use co_core::{At, PullRequestRef, Sha, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError};
+use co_github::{Answers, ByPr, Ci, GitHub, GitHubError, Unread};
 use co_messages::messages::room::{Part, Room};
 use jiff::Timestamp;
 use std::collections::HashMap;
@@ -144,21 +144,23 @@ impl<G: Send + Sync> Hears for HeadChecks<G> {
 impl<G: GitHub> HeadChecks<G> {
     /// How the checks of each of `prs` stand at `now`: GitHub is read, once for all of them, for those no answer stands
     /// for. A PR GitHub names no commit of is left out.
-    pub fn read(&self, prs: &[PullRequestRef], now: Timestamp) -> Result<ByPr<Ci>, GitHubError> {
+    pub fn read(&self, prs: &[PullRequestRef], now: Timestamp) -> Result<Answers<Ci>, GitHubError> {
         let reading = self.reading.lock().whole();
         let (mut found, due) = self.standing(prs, now);
+        let mut unread = Unread::default();
         if !due.is_empty() {
-            let read = self.github.checks(&due);
-            self.keep(&due, read.as_ref().ok(), now);
+            let read = Answers::past_limit(self.github.checks(&due), &due).map(Answers::apart);
+            self.keep(&due, read.as_ref().ok().map(|(read, _)| read), now);
             drop(reading);
-            let read = read?;
+            let (read, not_read) = read?;
+            unread = not_read;
             // A PR GitHub tells nothing of is read at each ask: a mark for it would have the page ask on and on.
             if !read.is_empty() {
                 self.room.moved(Part::Runs);
             }
             found.extend(read);
         }
-        Ok(found)
+        Ok(Answers::new(found, unread))
     }
 
     /// The answers that stand for `prs` at `now`, and the PRs without one, each marked as being read.

@@ -288,6 +288,7 @@ impl Company {
             settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
+            unread: false,
         }
     }
 
@@ -336,6 +337,7 @@ impl Company {
             settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
+            unread: false,
         }
     }
 

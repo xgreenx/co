@@ -35,6 +35,7 @@ use co_watch::train::{TrainBell, TrainNews};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
+use super::copies::CopyUse;
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::now::Now;
@@ -42,9 +43,6 @@ use super::pressing::LiveLines;
 use super::{BUILD, Daemon};
 use crate::cmd::update::fetch::Release;
 use crate::provenance::Provenance;
-
-/// The folder of the copy that tells what this program holds, in the daemon's state.
-const PROGRAMS: &str = "program-mirrors";
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
 /// routes hear for the duties.
@@ -139,6 +137,7 @@ impl<'d> Common<'d> {
             &daemon.main,
             daemon.folder(),
             &daemon.home.state_dir(&daemon.id),
+            &daemon.home.members_dir(&daemon.id),
         );
         let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
@@ -194,13 +193,14 @@ impl<'d> Common<'d> {
             board: board.clone(),
             line: Arc::new(PlaceLine::open(
                 daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+                Arc::clone(&room),
             )?),
             clock: clock.clone(),
         };
         let built = Provenance::here()
             .commit()
             .map(|commit| -> Result<Arc<dyn Program>, Refusal> {
-                let copies = daemon.mirrors(PROGRAMS);
+                let copies = daemon.mirrors(CopyUse::Programs);
                 Ok(Arc::new(Built::at(PROGRAM_REPOSITORY.parse()?, commit, copies)))
             });
         Ok(Common {

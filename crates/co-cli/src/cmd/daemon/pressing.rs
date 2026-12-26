@@ -48,6 +48,7 @@ use co_watch::stages::StageReads;
 use co_watch::standings::OpenRequests;
 
 use super::Daemon;
+use super::copies::CopyUse;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::self_merge::Tried;
@@ -56,9 +57,6 @@ use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::Trials;
 use crate::main_head::MainHead;
-
-/// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
-const PRESSED: &str = "pressed-mirrors";
 
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
 pub struct LiveLooks {
@@ -163,6 +161,7 @@ impl Judges for LiveLooks {
             checkout: &self.main,
             home: &self.home,
             env: &env,
+            staff: &*self.store,
         };
         let set = self.settings.now();
         Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
@@ -214,6 +213,7 @@ impl LiveLines {
             checkout: &self.looks.main,
             home: &self.looks.home,
             env: &env,
+            staff: &*self.looks.store,
         };
         let by = Judging {
             lines: &RoomLines(&self.looks.room),
@@ -428,7 +428,7 @@ impl Daemon {
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),
-            mirrors: self.mirrors(PRESSED),
+            mirrors: self.mirrors(CopyUse::Presses),
             main: self.main.clone(),
             home: self.home.clone(),
         }

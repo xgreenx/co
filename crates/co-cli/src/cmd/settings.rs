@@ -7,6 +7,7 @@ mod commands;
 mod expected;
 pub mod follow;
 pub mod head;
+pub mod staff;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -17,6 +18,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
+use co_command::aws::AwsAccounts;
 use co_command::ghapp::AppConfig;
 use co_command::laid::{Installed, Laid, Places, Unlike};
 use co_command::lock::LockFolder;
@@ -53,6 +55,7 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use self::check::Found;
+use self::staff::StaffRoll;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
@@ -120,6 +123,7 @@ impl Command for SettingsArgs {
                 &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
                 ctx.company.home()?,
                 ctx.company.env(),
+                &StaffRoll::of_place(&ctx.company),
             )?;
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
@@ -284,6 +288,8 @@ pub enum Setting {
     Approvals,
     /// Whose replies to the owner a judge reads.
     Asks,
+    /// The AWS accounts a member gets sessions of.
+    Aws,
     /// Where the weekly budget's use is read.
     Budget,
     /// What the acts behind the page's buttons do.
@@ -365,12 +371,13 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 38] = [
+    pub const ALL: [Setting; 39] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Asks,
+        Setting::Aws,
         Setting::Budget,
         Setting::Buttons,
         Setting::Checks,
@@ -414,6 +421,7 @@ impl Setting {
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
             Setting::Asks => "asks.toml",
+            Setting::Aws => "aws.toml",
             Setting::Budget => "budget.toml",
             Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
@@ -454,6 +462,7 @@ impl Setting {
     pub fn when_read(self) -> Read {
         match self {
             Setting::Asks
+            | Setting::Aws
             | Setting::Buttons
             | Setting::Consents
             | Setting::Disk
@@ -539,6 +548,7 @@ impl Setting {
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
             Setting::Asks => drop(AsksToml::of(build)?),
+            Setting::Aws => drop(AwsAccounts::of(build)?),
             Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::all(build)?),

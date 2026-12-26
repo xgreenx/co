@@ -12,11 +12,12 @@ use co_messages::msg::traffic::Carried;
 use co_page::members::Crews;
 use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
+use co_page::stream::Streams;
 use co_page::table::WorkTable;
 use co_run::Runs;
 use co_shown::Line;
 use co_staff::staff::Standings;
-use co_store::publish::LOG;
+use co_store::publish::Logs;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::Arrivals;
 use co_watch::prs::{Hears, Prs};
@@ -107,11 +108,12 @@ impl Common<'_> {
             room: self.room.clone(),
             stages: Arc::clone(&stages),
         });
-        let table = WorkTable {
+        let table = Arc::new(WorkTable {
             talk: Arc::new(self.talk()),
             seen: Arc::clone(&self.seen),
             stages: stages.clone(),
-        };
+        });
+        let streams = Streams::of(Arc::clone(&table), self.room.clone(), self.clock.now().into());
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -127,7 +129,7 @@ impl Common<'_> {
             staff,
             clock: self.clock.clone(),
             store: Arc::clone(store.reading()),
-            publish_log: home.state_dir(id).join(LOG),
+            publish_logs: Logs::of(home, id),
             told: Arc::default(),
         };
         // The carry first: those after it read a PR's base as they hear of it.
@@ -165,7 +167,8 @@ impl Common<'_> {
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),
             Arc::new(TellsOrders(pages)),
-            Arc::new(table),
+            table,
+            Arc::new(streams),
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),

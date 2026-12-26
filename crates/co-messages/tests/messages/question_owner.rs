@@ -2,6 +2,7 @@
 //! list, the owner's answer or decision ends it and wakes who needs it, and the answer goes on record once.
 
 use std::collections::BTreeSet;
+use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,7 @@ use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{About, Answered, Asking, Reply};
 use co_messages::send::Sending;
 use co_messages::word::{Company, Form, Said, Word, WordMail, Worded, Words, WorkNotices};
+use co_store::raised::{self, TellsQuestions};
 use co_store::settings::Settings;
 use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
@@ -1553,35 +1555,104 @@ fn who_joins_an_item_without_a_question_hears_how_it_left() {
     }
 }
 
-/// Breaks, each in `Questioning::awaits()`: end a question that holds its task, or one that a plan's row waits for, and
-/// that work goes on before the owner answered.
+/// Breaks: in `Questions::end()`, let one that ended with an item wait for nothing, and its row is offered before the
+/// owner answered; in `Questions::item_left()`, keep it waiting; in `Questions::answer()`, take the line that names the
+/// item for the answer.
 #[test]
-fn a_question_that_work_waits_for_ends_with_no_item() {
+fn what_waits_for_a_question_waits_for_the_item_that_it_ended_with() {
     let office = Office::new();
-    let Kitchen { task, folder, .. } = &office.kitchen;
+    let Kitchen { task, .. } = &office.kitchen;
     let (first, item) = office.with_the_owner();
-    let holds = Asking {
-        blocks: true,
-        ..office.kitchen.question()
+    let ends = |blocks| {
+        let asking = Asking {
+            blocks,
+            ..office.kitchen.question()
+        };
+        let id = office.kitchen.ask(PEER, &asking).expect("a question").id;
+        let same = Reply::Same { item: item.n };
+        office.kitchen.act(LEAD, id, same).expect("it ends");
+        id
     };
-    let blocker = office.kitchen.ask(PEER, &holds).expect("a question").id;
-    let named = office
+    let (blocker, named) = (ends(true), ends(false));
+    let ids = [blocker, named];
+    let asked = |id| {
+        office
+            .kitchen
+            .desk
+            .room
+            .read(|mailroom| mailroom.questions().get(id).is_some())
+    };
+    assert_eq!(ids.map(asked), [false; 2], "nobody is asked it any more");
+
+    let told = || TellsQuestions::of(&*office.kitchen.desk.room, slice::from_ref(task)).expect("the questions");
+    let waiting = told();
+    let open: Vec<String> = waiting
+        .open(task.as_str())
+        .into_iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(open, [first, blocker, named].map(|id| id.to_string()));
+    let to: Vec<&str> = waiting.all().map(|raised| raised.to.as_str()).collect();
+    assert_eq!(to, ["owner"; 3]);
+    assert_eq!(ids.map(|id| waiting.answer(&id).cloned()), [None, None]);
+
+    office.answers(1, &item, "yes");
+    let over = told();
+    assert!(over.open(task.as_str()).is_empty(), "{over:?}");
+    let answered = over.answer(&first).cloned();
+    assert!(
+        matches!(&answered, Some(raised::Answer::Words(words)) if words.starts_with("yes")),
+        "{answered:?}"
+    );
+    assert_eq!(ids.map(|id| over.answer(&id).cloned()), [answered.clone(), answered]);
+}
+
+/// Break: in `Questions::item_left()`, let what ended with the item wait on where a manager took its question back.
+#[test]
+fn an_item_taken_back_holds_nothing_that_ended_with_it() {
+    let office = Office::new();
+    let Kitchen { task, .. } = &office.kitchen;
+    let (first, item) = office.with_the_owner();
+    let id = office
         .kitchen
         .ask(PEER, &office.kitchen.question())
         .expect("a question")
         .id;
-    let plan =
-        format!("| task | owner | state | after |\n|---|---|---|---|\n| Menu the menu | dev-1 | open | {named} |\n");
-    std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan).expect("a plan");
-    for (id, waits) in [
-        (blocker, format!("{task} waits")),
-        (named, format!("row Menu of {task} waits")),
-    ] {
-        let same = Reply::Same { item: item.n };
-        let refused = office.kitchen.act(LEAD, id, same).expect_err("work waits for it");
-        assert!(refused.contains(&waits) && refused.contains("--unlike 1"), "{refused}");
-    }
-    assert_eq!(office.kitchen.open(), [first, blocker, named]);
+    office
+        .kitchen
+        .act(LEAD, id, Reply::Same { item: item.n })
+        .expect("it ends");
+    office
+        .kitchen
+        .act(MANAGER, first, Reply::TakeBack)
+        .expect("it is off the list");
+    let told = TellsQuestions::of(&*office.kitchen.desk.room, slice::from_ref(task)).expect("the questions");
+    assert!(told.open(task.as_str()).is_empty(), "{told:?}");
+    assert_eq!(told.answer(&id), Some(&raised::Answer::TakenBack));
+}
+
+/// An item that asks no question of a task ends none when it goes. Break: count a question as over where it ends with an
+/// item, in `Questions::ends()`, and nobody looks at the rows that wait for it once the item goes.
+#[test]
+fn what_ended_with_an_item_is_over_once_the_item_goes() {
+    let office = Office::new();
+    let room = &office.kitchen.desk.room;
+    let over = || room.read(|mailroom| mailroom.questions().ends());
+    let item = office.adds("Merge the new menu", Some(URL), &[]).expect("an item");
+    let id = office
+        .kitchen
+        .ask(PEER, &office.kitchen.question())
+        .expect("a question")
+        .id;
+    office
+        .kitchen
+        .act(LEAD, id, Reply::Same { item: item.n })
+        .expect("it ends");
+    assert_eq!((over(), office.kitchen.open()), (0, vec![id]));
+
+    let sending = office.kitchen.questioning.sending.clone();
+    Desk::ask::<DoneRoute, _>(sending, MANAGER, &item.n).expect("it is taken off");
+    assert_eq!((over(), office.kitchen.open()), (1, vec![]));
 }
 
 /// The compiled tables close T-0008. Break: let any member join any item, and who may not read the task's texts hears
@@ -1632,12 +1703,13 @@ fn a_question_that_an_item_asks_already_ends_with_that_item() {
     let refused = office.kitchen.act(LEAD, id, same(99)).expect_err("no such item");
     assert!(refused.contains("no item 99"), "{refused}");
     office.kitchen.act(LEAD, id, same(item.n)).expect("it ends");
-    assert_eq!(office.kitchen.open(), [first]);
+    assert_eq!(office.kitchen.open(), [first, id], "it waits with the item");
     let told = office.last(PEER);
     let points = format!("item {} of ", item.n);
     assert!(told.answer && told.text.contains(&points), "{}", told.text);
 
     office.answers(1, &item, "yes");
+    assert!(office.kitchen.open().is_empty());
     let told = office.last(PEER);
     assert!(told.text.contains("yes: The menu goes live."), "{}", told.text);
 }
