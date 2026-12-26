@@ -1,5 +1,5 @@
-//! The topic `merges` of `page.stream`: whether complete requests merge by themselves, and the requests a member keeps from merging; and
-//! `page.merge_titles`: what those requests are called.
+//! The topic `merges` of `page.stream`: whether complete requests merge by themselves, and the requests a member keeps
+//! from merging; and `page.merge_titles`: what those requests are called.
 
 use std::{
     collections::{
@@ -240,8 +240,8 @@ impl Serves for RequestMerges {
     }
 }
 
-/// `page.merge_titles`: the titles of the requests that the topic `merges` lists. The ask names none, so nobody who opens the
-/// page has GitHub asked about another.
+/// `page.merge_titles`: the titles of the requests that the topic `merges` lists. The ask names none, so nobody who
+/// opens the page has GitHub asked about another.
 pub struct MergeTitlesRoute;
 
 impl Route for MergeTitlesRoute {
