@@ -23,6 +23,7 @@ pub(crate) use wait::ANSWER_MARGIN;
 pub use wait::{Timeout, Wait};
 
 use crate::Company;
+use crate::piped::Output;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
 use co_core::{
@@ -269,7 +270,7 @@ pub struct Mail<'a> {
     /// Whether a filter may drop some of what is printed before the caller sees it.
     pub filtered: bool,
     /// Standard output, or the buffer of a caller that runs the command in-process.
-    pub out: &'a mut dyn Write,
+    pub out: &'a mut dyn Output,
 }
 
 impl Msg {
@@ -316,7 +317,7 @@ pub(crate) trait Print {
     fn print(&mut self, text: impl fmt::Display) -> Result<(), Refusal>;
 }
 
-impl Print for dyn Write + '_ {
+impl<W: Write + ?Sized> Print for W {
     fn print(&mut self, text: impl fmt::Display) -> Result<(), Refusal> {
         write!(self, "{text}")
             .and_then(|()| self.flush())

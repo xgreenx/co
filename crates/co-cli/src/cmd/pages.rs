@@ -25,6 +25,8 @@ use co_watch::stages::StageReads;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::cmd::daemon::pressing::ReadStages;
+
 /// How long a command waits for the daemon before it works its answer out itself.
 const ANSWER: Duration = Duration::from_secs(2);
 /// How many later looks that ended a task's page shows, the last ones.
@@ -280,6 +282,7 @@ impl<G: Send + Sync> KeptPages<G> {
                 carry: Box::new(None::<Carry<'_>>),
                 holds: Box::new(Untold),
                 questions: Box::new(&*self.room),
+                stages: Box::new(ReadStages(&self.stages)),
             },
             stages: Box::new(|asked| self.stages.serve(asked)),
         }

@@ -284,6 +284,17 @@ pub struct Seat {
     pub since: At,
 }
 
+/// A reviewer's `changes` that stands on a PR.
+#[derive(Clone, Copy, Debug)]
+pub struct Asking<'t> {
+    /// Who gave it.
+    pub member: &'t str,
+    /// When.
+    pub at: At,
+    /// What it says.
+    pub verdict: &'t Verdict,
+}
+
 /// A PR head that reviewers sent back: when the last change request there was recorded, and by which positions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Round {
@@ -500,13 +511,39 @@ impl Task {
             .filter(move |(_, verdict)| verdict.role == *role)
     }
 
-    /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes`, which its next
-    /// typed verdict judges; none otherwise.
+    /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes` that nobody lifted,
+    /// which its next typed verdict judges; none otherwise.
     pub fn prior(&self, pr: &PullRequestRef, member: &str, role: &RoleKey) -> &[Tags] {
-        match self.verdicts_of(pr, member, role).last() {
-            Some(last) if last.decision == Decision::Changes => &last.findings,
-            _ => &[],
+        let Some((at, last)) = self.given(pr, member, role).last() else {
+            return &[];
+        };
+        let thread = self.thread(&pr.into());
+        let mut lifts = thread.iter().filter_map(Entry::verdict).filter(|v| v.role == *role);
+        if last.decision != Decision::Changes || lifts.any(|v| v.lifts.get(member) == Some(&at)) {
+            return &[];
         }
+        &last.findings
+    }
+
+    /// Each `changes` in `role` that stands on a PR: the last verdict there of a member other than its author, which no
+    /// other review lifted.
+    pub fn asking(&self, pr: &PullRequestRef, role: &RoleKey) -> Vec<Asking<'_>> {
+        let author = self.self_reviewer(pr);
+        let mut last: IndexMap<&str, Asking<'_>> = IndexMap::new();
+        for entry in self.thread(&pr.into()) {
+            let Some(verdict) = entry.counted().filter(|verdict| verdict.role == *role) else {
+                continue;
+            };
+            for lifted in verdict.lifts.keys() {
+                last.shift_remove(lifted.as_str());
+            }
+            let member = self.member_id(&entry.event.session);
+            let at = entry.event.at;
+            last.insert(member, Asking { member, at, verdict });
+        }
+        let mut asking: Vec<Asking<'_>> = last.into_values().collect();
+        asking.retain(|one| one.verdict.decision == Decision::Changes && Some(one.member) != author);
+        asking
     }
 
     /// Whether `member`'s own last verdict in `role` on a PR approves what its one before asked to change.
@@ -613,7 +650,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// counts too at each commit the thread held when it was given, so one at an older commit takes back its member's
     /// approve. A since-read counts only while its `since_base` is the head of the member's typed verdict
     /// in that position just before it, and as an approve only where each step from the whole read on stayed on the base
-    /// ([`Carries::reads_on`]). One given as the PR's author by a member another has replaced counts nowhere:
+    /// ([`Carries::reads_on`]). One that another member's review lifted counts nowhere, nor does what its giver said
+    /// before it. One given as the PR's author by a member another has replaced counts nowhere:
     /// it was no review then, and is no self-review now.
     ///
     /// An approve whose reviewer need not read what changed since counts too ([`Turns::looks`]).
@@ -669,6 +707,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
+            for lifted in verdict.lifts.keys() {
+                let seat = (lifted.as_str(), verdict.role.as_str());
+                latest.shift_remove(&seat);
+                stepped.shift_remove(&seat);
+            }
             let key = (task.member_id(&entry.event.session), verdict.role.as_str());
             let steps = steps.entry(key).or_default();
             match verdict.read {
@@ -798,8 +841,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     }
 
     /// Each reviewing member and position whose latest verdict at one commit asks for changes: a member in two
-    /// positions objects in each on its own. Another member's approval of the same position does not lift it. `until`
-    /// as in [`Turns::ballots`].
+    /// positions objects in each on its own. Another member's approval of the same position alone does not lift it: that
+    /// member's review names it in its `lifts`. `until` as in [`Turns::ballots`].
     pub fn objectors(
         &mut self,
         pr: &PullRequestRef,

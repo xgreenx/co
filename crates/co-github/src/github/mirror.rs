@@ -33,6 +33,14 @@ const HEADS: &str = "refs/requests/";
 const WRITTEN: &str = "--format=%H %ct %ae %at %s";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
+/// A fetch of what is named and nothing beside it.
+const FETCH: [&str; 5] = [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--no-write-fetch-head",
+];
 
 /// Who signs in for a fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +72,27 @@ impl Source {
             protocol: "https",
             login,
         }
+    }
+
+    /// The copy of `repo` in the bare repository at `path`.
+    fn at(&self, repo: &Repo, path: PathBuf) -> Mirror<'_> {
+        let mut git = Tool::own_git().with_deadline(DEADLINE);
+        if self.login == FetchLogin::Nobody {
+            // The copy's folder holds no `.netrc`.
+            git.env.0.insert("HOME".into(), path.clone().into());
+        }
+        Mirror {
+            source: self,
+            repo: repo.clone(),
+            path,
+            git,
+        }
+    }
+
+    /// Brings `commits` of `repo`, with what they stand on, into the bare repository at `path`, where no ref holds them.
+    pub fn bring(&self, repo: &Repo, commits: &[&Sha], path: &Path) -> Result<()> {
+        let commits: Vec<String> = commits.iter().map(|commit| commit.as_str().to_owned()).collect();
+        self.at(repo, path.to_owned()).asks(&FETCH, &commits).map(drop)
     }
 
     /// The settings of a fetch: this protocol alone and no other address than the one named, every object checked, and
@@ -104,18 +133,7 @@ pub struct Mirrors {
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
-        let path = self.folder.join(format!("{repo}.git"));
-        let mut git = Tool::own_git().with_deadline(DEADLINE);
-        if self.source.login == FetchLogin::Nobody {
-            // The copy's folder holds no `.netrc`.
-            git.env.0.insert("HOME".into(), path.clone().into());
-        }
-        Mirror {
-            source: &self.source,
-            repo: repo.clone(),
-            path,
-            git,
-        }
+        self.source.at(repo, self.folder.join(format!("{repo}.git")))
     }
 
     /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
@@ -268,15 +286,8 @@ impl Mirror<'_> {
         if wanted.is_empty() {
             return Ok(());
         }
-        let fetch = [
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-write-fetch-head",
-        ];
         let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
-        self.asks(&fetch, &refs).map(drop)
+        self.asks(&FETCH, &refs).map(drop)
     }
 
     /// Those of `bases` that the repository has not.

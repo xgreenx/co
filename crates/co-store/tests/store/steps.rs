@@ -6,7 +6,10 @@ use co_core::{Body, Finished, PrRow, PrSettled, PrState};
 use co_fixtures::pr;
 use co_fixtures::tasks::{TaskFolder, linked, pull, session};
 use co_store::steps::{GivenSteps, RowSteps, StepRow, StepsError};
+use co_store::{Next, Requested};
 use jiff::SignedDuration;
+
+use crate::stage::requests;
 
 /// Before each event of the folder, unless a test moves its clock.
 const AT: &str = "2026-12-17T09:00:00+00:00";
@@ -63,6 +66,32 @@ fn a_list_has_a_step_for_each_line_and_each_once() {
     assert_eq!(twice.to_string(), "two steps say the same: draw it");
     assert!("x".repeat(200).parse::<GivenSteps>().is_ok());
     assert!("x".repeat(201).parse::<GivenSteps>().is_err());
+}
+
+/// A draft leaves something to write while a step of its member's own before the merge is open. Breaks: count a step behind
+/// the merge, or the look at it live; or take a row without steps for one that has done them.
+#[test]
+fn a_draft_is_written_until_the_steps_before_its_merge_are_done() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Menu", &session("local_manager")).id;
+    let file = folder.root().join(&task).join("steps.jsonl");
+    let draft = requests(&[Requested::Draft]);
+    let writes = |steps: &str, done: &[&str]| {
+        let mut lines = vec![line("Menu", &format!(r#""kind":"written","steps":[{steps}]"#))];
+        lines.extend(
+            done.iter()
+                .map(|step| line("Menu", &format!(r#""kind":"done","step":"{step}""#))),
+        );
+        fs::write(&file, format!("{}\n", lines.join("\n"))).expect("the steps");
+        let rows = RowSteps::of(folder.store().reading().as_ref(), &task).expect("they read");
+        Next::Finish.writes(&draft, rows.of_row("Menu"))
+    };
+    let whole = r#""draw it","request: the page","merged: the page","print it","live: a guest pays""#;
+    assert!(writes(whole, &[]));
+    assert!(!writes(whole, &["draw it"]));
+    assert!(writes(r#""draw it","see it""#, &[]));
+    assert!(!writes(r#""draw it","see it""#, &["draw it"]));
+    assert!(Next::Finish.writes(&draft, None));
 }
 
 /// A task whose row `Menu` is built in steps that `co` marks by itself.

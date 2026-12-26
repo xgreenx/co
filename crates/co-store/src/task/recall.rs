@@ -8,7 +8,7 @@ use co_github::Step;
 use indexmap::IndexMap;
 
 use super::turn::Tally;
-use super::{BackFiles, Carries, Entry, Turns};
+use super::{BackFiles, Carries, Turns};
 
 /// Why a reviewer whose approve was given at an earlier commit reads the request again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,7 +62,8 @@ type Seat<'t> = (&'t str, &'t str);
 /// What decides who reads a request again: the verdicts that count at its head and those given before it.
 pub(crate) struct Recalls<'a, 't> {
     pub(crate) tally: &'a Tally<'t>,
-    /// The thread's entries, oldest first, without the author's own.
+    /// The thread's entries, oldest first, without the author's own and those of a member up to a `changes` that another
+    /// review lifted.
     pub(crate) thread: Vec<(Seat<'t>, &'t Verdict)>,
     /// The head.
     pub(crate) sha: Option<&'a Sha>,
@@ -183,13 +184,19 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let author = subject.pull_request().and_then(|pr| task.self_reviewer(pr));
         let thread = task.thread(subject);
         let entries = thread.iter().take(until.unwrap_or(usize::MAX));
-        let given = entries.filter_map(|entry: &Entry<'t>| {
-            let seat = (task.member_id(&entry.event.session), entry.role().as_str());
-            Some((seat, entry.counted()?))
-        });
+        let mut given: Vec<(Seat<'t>, &'t Verdict)> = Vec::new();
+        for entry in entries {
+            let Some(verdict) = entry.counted() else { continue };
+            let role = verdict.role.as_str();
+            given.retain(|((member, position), _)| *position != role || !verdict.lifts.contains_key(*member));
+            let member = task.member_id(&entry.event.session);
+            if Some(member) != author {
+                given.push(((member, role), verdict));
+            }
+        }
         Recalls {
             tally,
-            thread: given.filter(|((member, _), _)| Some(*member) != author).collect(),
+            thread: given,
             sha,
         }
     }

@@ -2,7 +2,7 @@
 //! PR lines read as they are at a later commit.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -160,6 +160,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
         back: Vec::new(),
         since_base: None,
         findings: Vec::new(),
