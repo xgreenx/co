@@ -1,6 +1,10 @@
 //! Whose turn a PR is: a note from a person of the repo newer than our last push or reply waits on us. The notes
 //! come from GitHub's activity query, read through a `gh` that prints recorded answers.
 
+use co_fixtures::github::{
+    APP_LOGIN,
+    BOT_LOGIN,
+};
 use std::{
     collections::HashSet,
     time::Duration,
@@ -8,12 +12,7 @@ use std::{
 
 use co_core::{
     At,
-    company::{
-        APP_LOGIN,
-        BOT_LOGIN,
-        OWNER_LOGIN,
-        Setting,
-    },
+    company::OWNER_LOGIN,
 };
 use co_fixtures::github::{
     Answer,
@@ -28,7 +27,7 @@ use co_github::{
 };
 
 const URL: &str = "https://github.com/acme/tools/pull/114";
-static OPENER: &Setting = &BOT_LOGIN;
+static OPENER: &str = BOT_LOGIN;
 const NOW: &str = "2026-11-02T16:00:00+00:00";
 const WRITTEN: &str = "2026-10-06T10:00:00+00:00";
 const EDITED: &str = "2026-10-07T10:00:00+00:00";
@@ -63,7 +62,7 @@ fn activity(pushed_days: f64, notes: &[&Note]) -> Activity {
     Activity {
         pushed: Some(ago(pushed_days)),
         notes: notes.iter().map(|&n| n.clone()).collect(),
-        opener: Login::from(&**OPENER),
+        opener: Login::from(OPENER),
     }
 }
 
@@ -202,7 +201,7 @@ fn the_oldest_unanswered_note_is_the_one_shown() {
         Some(&first)
     );
     // Our reply answers what came before it, not what came after.
-    let reply = asked(&APP_LOGIN, 15.0);
+    let reply = asked(APP_LOGIN, 15.0);
     assert_eq!(
         activity(28.0, &[&first, &reply, &second]).unanswered(),
         Some(&second)
@@ -227,7 +226,7 @@ fn the_owners_unsigned_note_asks_since_the_app_posts_for_agents_and_was_an_agent
 #[test]
 fn every_note_after_our_last_push_or_reply_waits() {
     let first = asked("bo", 20.0);
-    let reply = asked(&APP_LOGIN, 15.0);
+    let reply = asked(APP_LOGIN, 15.0);
     let (second, third) = (asked("cy", 10.0), asked("bo", 5.0));
     assert_eq!(
         activity(28.0, &[&first, &reply, &second, &third]).waiting(),

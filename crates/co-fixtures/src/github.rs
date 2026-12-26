@@ -36,7 +36,6 @@ use co_core::{
     RunRef,
     Sha,
     Whole as _,
-    company::APP_LOGIN,
 };
 use co_github::{
     Act,
@@ -122,9 +121,14 @@ pub const ALL_METHODS: MergeMethods = MergeMethods {
     squash: true,
 };
 
+/// The sample's App, `[app] login` of its settings, as `gh` gives it.
+pub const APP_LOGIN: &str = "app/ada-s-agent";
+/// The same as the REST API gives it.
+pub const BOT_LOGIN: &str = "ada-s-agent[bot]";
+
 /// The login of the company's App.
 pub fn app() -> Login {
-    Login::from(&*APP_LOGIN)
+    Login::from(APP_LOGIN)
 }
 
 /// An open PR the App opened against `main`, at `head`, with nothing else read.

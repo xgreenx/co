@@ -92,9 +92,9 @@ impl Login {
         self.same(&OWNER_LOGIN)
     }
 
-    /// Whether it is the App's.
+    /// Whether it is the App's; never without an App.
     pub fn is_app(&self) -> bool {
-        self.same(&APP_LOGIN)
+        APP_LOGIN.get().is_some_and(|app| self.same(app))
     }
 
     /// Whether a PR it opened is the company's: the App's, or the owner's, from which agents open some repos' PRs.

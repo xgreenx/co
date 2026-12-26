@@ -1,5 +1,6 @@
 //! What the daemon keeps of GitHub for `co needs`: what a look reads, and when it reads it again.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -13,7 +14,6 @@ use co_core::{
     Decision,
     PrState,
     Verdict,
-    company::APP_LOGIN,
 };
 use co_fixtures::{
     github::{
@@ -83,7 +83,7 @@ impl Case {
                 url: APPROVED.to_owned(),
                 title: "The menu".to_owned(),
                 author: Account {
-                    login: Login::from(&*APP_LOGIN),
+                    login: Login::from(APP_LOGIN),
                 },
                 author_association: Association::Member,
                 created_at: at,

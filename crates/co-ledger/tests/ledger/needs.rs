@@ -1,6 +1,7 @@
 //! `co needs`: what waits on the owner, from GitHub and the company's store. Python's `test_needs`, but its
 //! `Unanswered` and `ActivityQuery` cases, which are G's, and its `Cli` cases, which are the command's.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     error::Error,
     fs,
@@ -20,7 +21,6 @@ use co_core::{
     Resolved,
     Verdict,
     company::{
-        APP_LOGIN,
         BLOCKING_LABEL,
         BOARD_ACCOUNTS,
         BOARD_FIXTURES,
@@ -28,7 +28,6 @@ use co_core::{
         OWNER_LOGIN,
         OWNER_NAME_WORD,
         OWNER_WORD,
-        Setting,
     },
     details::Details,
 };
@@ -125,7 +124,7 @@ const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 const BLOCKING_OLD: &str = "https://github.com/acme/infra/issues/7";
 static FIXTURE: LazyLock<String> =
     LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
-static APP: &Setting = &APP_LOGIN;
+static APP: &str = APP_LOGIN;
 const STACKED: &str = "https://github.com/ada/company/pull/10";
 
 /// Who merges a PR at its merge turn, as `Gate.merge_owner` answers where only the merge table decides.
@@ -452,7 +451,7 @@ fn activity(notes: &[Note]) -> Activity {
     Activity {
         pushed: Some(ago(28.0)),
         notes: notes.to_vec(),
-        opener: Login::from(&**APP),
+        opener: Login::from(APP),
     }
 }
 
