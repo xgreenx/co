@@ -11,8 +11,10 @@ use std::convert::Infallible;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Read as _, Write};
+use std::net::Shutdown;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -617,7 +619,7 @@ impl TokenCache {
 
     /// The token kept for `repo`.
     pub fn get(&self, repo: &str) -> Option<String> {
-        Fields::of(&self.ask("get", &TokenCache::request(repo, None), None)).password()
+        Fields::of(&self.ask("get", &TokenCache::request(repo, None))).password()
     }
 
     /// Keeps `token` for `kept`, unless another command is keeping one: two at once can start a cache each, and the
@@ -635,7 +637,7 @@ impl TokenCache {
         };
         match Flock::lock(folder, FlockArg::LockExclusiveNonblock) {
             Ok(locked) => {
-                self.ask("store", &TokenCache::request(repo, Some(token)), Some(kept));
+                self.store(&TokenCache::request(repo, Some(token)), kept);
                 drop(locked);
             }
             Err((_, Errno::EWOULDBLOCK)) => {}
@@ -647,7 +649,7 @@ impl TokenCache {
     pub fn forget(&self, repo: &str, token: &str) {
         // Git before 2.42 erases the repository's token whatever password the request names.
         if self.get(repo).as_deref() == Some(token) {
-            self.ask("erase", &TokenCache::request(repo, Some(token)), None);
+            self.ask("erase", &TokenCache::request(repo, Some(token)));
         }
     }
 
@@ -656,28 +658,49 @@ impl TokenCache {
         format!("protocol=https\nhost=github.com\npath={}\n{login}", repo.to_lowercase())
     }
 
-    /// The cache's answer; a failure warns and answers what it wrote.
-    fn ask(&self, operation: &str, request: &str, timeout: Option<Duration>) -> String {
+    /// The cache's answer to `action`, asked on its socket as `git credential-cache` asks; nothing where none runs. A
+    /// failure warns and answers nothing.
+    fn ask(&self, action: &str, request: &str) -> String {
+        self.exchange(action, request).unwrap_or_else(|error| {
+            tracing::warn!(path = %self.socket.display(), %error, "gh-app: the token cache does not answer");
+            String::new()
+        })
+    }
+
+    fn exchange(&self, action: &str, request: &str) -> io::Result<String> {
+        let mut cache = match UnixStream::connect(&self.socket) {
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                return Ok(String::new());
+            }
+            connected => connected?,
+        };
+        cache.set_read_timeout(Some(self.deadline))?;
+        cache.set_write_timeout(Some(self.deadline))?;
+        // It reads both lines before the request; the time counts for a token it is to keep.
+        cache.write_all(format!("action={action}\ntimeout=0\n{request}").as_bytes())?;
+        cache.shutdown(Shutdown::Write)?;
+        let mut answer = String::new();
+        cache.read_to_string(&mut answer)?;
+        Ok(answer)
+    }
+
+    /// Has git keep the token of `request` for `kept`, and start the cache where none runs; a failure warns.
+    fn store(&self, request: &str, kept: Duration) {
         // git runs the program its environment names, and traces where it says: the system's PATH alone reaches it.
-        let mut argv = vec![
+        let argv = [
             "git".to_owned(),
             "credential-cache".to_owned(),
             format!("--socket={}", self.socket.display()),
+            format!("--timeout={}", kept.as_secs()),
+            "store".to_owned(),
         ];
-        argv.extend(timeout.map(|timeout| format!("--timeout={}", timeout.as_secs())));
-        argv.push(operation.to_owned());
         let command = Command::new(argv, self.deadline).env(system_env()).input(request);
-        let (detail, answer) = match System::default().run(&command) {
-            Ok(done) => {
-                let detail = if done.succeeded() { String::new() } else { done.said() };
-                (detail, String::from_utf8_lossy(&done.stdout).into_owned())
-            }
-            Err(e) => (e.to_string(), String::new()),
+        let detail = match System::default().run(&command) {
+            Ok(done) if done.succeeded() => return,
+            Ok(done) => done.said(),
+            Err(error) => error.to_string(),
         };
-        if !detail.is_empty() {
-            tracing::warn!(path = %self.socket.display(), error = %detail, "gh-app: the token is not kept");
-        }
-        answer
+        tracing::warn!(path = %self.socket.display(), error = %detail, "gh-app: the token is not kept");
     }
 }
 
