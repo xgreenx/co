@@ -1,4 +1,4 @@
-//! `co shape` from the question to the count, an `sh` script standing in for claude.
+//! `co shape` from the question to what becomes of the answer, an `sh` script standing in for claude.
 
 use std::path::Path;
 
@@ -98,6 +98,4 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
         runs(&desk, &bin, &not).expect("noted"),
         "Noted: not taken.\n"
     );
-    let count = runs(&desk, &bin, &["shape", "count"]).expect("a count");
-    assert!(count.contains("1 not"), "{count}");
 }

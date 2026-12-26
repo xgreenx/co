@@ -727,7 +727,18 @@ impl Setting {
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(WatchedRows::of(build)?),
-            Setting::Shape => drop(ShapeToml::of(build)?),
+            Setting::Shape => {
+                let (shape, scopes) = (ShapeToml::of(build)?, Scopes::of(build)?);
+                if let Some(name) = shape
+                    .iter()
+                    .find_map(|shape| shape.unknown(scopes.as_ref()))
+                {
+                    let why = format!(
+                        "shape.toml names the scope {name}, which scopes.toml does not hold"
+                    );
+                    return Err(why.into());
+                }
+            }
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Tests => drop(Runners::of(build)?),

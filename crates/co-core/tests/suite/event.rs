@@ -54,7 +54,6 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
             pr: None,
             answer: answer.map(str::to_owned),
             seconds: 90,
-            cents: 70,
         };
         asked.proposes().map(str::to_owned)
     };

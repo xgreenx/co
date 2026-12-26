@@ -12,6 +12,7 @@ use co_core::{
     PrSettled,
     PrState,
     Sha,
+    ShapeAsked,
     Subject,
     Verdict,
 };
@@ -1762,6 +1763,58 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
 
     let none = Case::with_sets("told")?;
     assert_eq!(none.before("peer")?, None, "no set is for a reviewer");
+    Ok(())
+}
+
+/// The architect of a request that brings a design asks one question first, and reads the answer where one came. Breaks: put
+/// it to another role, or for a change outside the scopes; or ask again for each push.
+#[test]
+fn an_architect_asks_about_a_design_before_it_reads_the_code() -> Outcome {
+    let case = Case::by_role()?;
+    let shape = case.desk.co("architect").build.text("shape.toml")?;
+    case.set("shape.toml", &shape.replace("public-item", "stored-shape"))?;
+    case.link("developer", None)?;
+    let row = PrRow {
+        url: pull(URL),
+        row: "Net".to_owned(),
+        beside: Vec::new(),
+    };
+    case.desk.write_as("developer", row)?;
+    let read = |case: &Case, key: &str| -> Outcome<String> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        let co = case.desk.co(key);
+        let put = co.ask_reader(&case.github, pr, &NoCallers, None)?;
+        Ok(put.unwrap_or_default())
+    };
+    let ask = format!("`co shape ask T-0001 Net --code {URL}`");
+    let told = read(&case, "architect")?;
+    assert!(
+        told.starts_with("It brings a design.") && told.contains(&ask),
+        "{told}"
+    );
+    assert!(!read(&case, "peer")?.contains("co shape"), "a developer");
+
+    let asked = ShapeAsked {
+        row: "Net".to_owned(),
+        pr: None,
+        answer: Some("Another main object: the line".to_owned()),
+        seconds: 90,
+    };
+    case.desk.write_as("developer", asked)?;
+    let told = read(&case, "architect")?;
+    assert!(
+        told.contains(":** the line\n") && !told.contains(&ask),
+        "{told}"
+    );
+
+    let mut plain = Case::by_role()?;
+    plain.set("shape.toml", &shape.replace("public-item", "stored-shape"))?;
+    plain.push(HEAD, &["struct Row;"]);
+    plain.link("developer", None)?;
+    assert!(
+        !read(&plain, "architect")?.contains("co shape"),
+        "no design"
+    );
     Ok(())
 }
 

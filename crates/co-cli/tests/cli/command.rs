@@ -1245,7 +1245,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
                 "disk",
                 "disk --stays",
-                "shape count",
                 "disk --give-back",
                 "docker",
                 "docker hold T-0001 --because tests --for 20m",

@@ -429,7 +429,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "settings lay",
     "settings web",
     "shape ask",
-    "shape count",
     "shape not",
     "shape taken",
     "slack drop",

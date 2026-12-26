@@ -28,7 +28,6 @@ use co_github::{
 use co_messages::queue::QueueCheck;
 use co_review::shape::{
     Looked,
-    ShapeCount,
     ShapeToml,
     Told,
 };
@@ -50,9 +49,9 @@ use crate::{
     main_head::MainHead,
 };
 
-/// Let a fresh architect look at the design of a row that you have, once on its shape in words before the code and once
-/// on the code of its first request. It knows its card, what the row gives and what was decided of it, and gets one
-/// question. Its answer is a proposal.
+/// Let an architect with an empty memory look at the design of a row, once on its shape in words before the code and once
+/// on the code of a request. It knows its card, what the row gives and what was decided of it, and gets one question. Its
+/// answer is a proposal, for whoever has the row and for the architect who reviews it.
 #[derive(Debug, Args)]
 pub struct ShapeArgs {
     #[command(subcommand)]
@@ -61,23 +60,16 @@ pub struct ShapeArgs {
 
 #[derive(Debug, Subcommand)]
 enum What {
-    /// Ask about a row of yours, from a clone of its repository. It takes some two minutes.
+    /// Ask about a row, from a clone of its repository. It takes some two minutes.
     Ask(AskArgs),
-    /// You take what the last answer proposes.
+    /// The proposal of the last answer is taken.
     Taken(ShapedRow),
-    /// You don't, and why: the next question about the row says so.
+    /// It is not, and why: the next question about the row says so.
     Not {
         #[command(flatten)]
         at: ShapedRow,
         /// Why, in one line.
         why: String,
-    },
-    /// What came of the questions: how many were asked, taken and not, what they took, and which rows were not asked about.
-    /// It knows those alone that have as many points as `shape.toml` says.
-    Count {
-        /// Over how many days.
-        #[arg(long, default_value_t = 30)]
-        days: u16,
     },
 }
 
@@ -104,26 +96,21 @@ struct AskArgs {
 }
 
 impl What {
-    fn at(&self) -> Option<&ShapedRow> {
+    fn at(&self) -> &ShapedRow {
         match self {
-            What::Ask(ask) => Some(&ask.at),
-            What::Taken(at) | What::Not { at, .. } => Some(at),
-            What::Count { .. } => None,
+            What::Ask(ask) => &ask.at,
+            What::Taken(at) | What::Not { at, .. } => at,
         }
     }
 }
 
 impl Command for ShapeArgs {
-    /// A count writes nothing, so it waits on no queue.
     fn queue(&self) -> QueueCheck {
-        match self.what {
-            What::Count { .. } => QueueCheck::Read,
-            _ => QueueCheck::Forward,
-        }
+        QueueCheck::Forward
     }
 
     fn about(&self) -> Option<About> {
-        let at = self.what.at()?;
+        let at = self.what.at();
         Some(About::default().rows([&at.row]).within(&at.id))
     }
 
@@ -137,10 +124,6 @@ impl Command for ShapeArgs {
         let unset = || Refusal::new("no settings say what is asked about a shape.");
         let out = &mut *ctx.out;
         match self.what {
-            What::Count { days } => {
-                let settings = settings.ok_or_else(unset)?;
-                out.print(ShapeCount::of(place.reader()?, &settings, days)?)?;
-            }
             What::Taken(at) => {
                 place
                     .acting(place.store(&checked)?)?
@@ -217,13 +200,12 @@ impl Command for ShapeArgs {
                     row: posed.row,
                     pr: ask.code.clone(),
                     seconds,
-                    cents: spent
-                        .map_or(0, |spent| (spent.tokens.usd * 100.0).round() as u64),
                     answer: answered.ok().map(|answer| answer.text),
                 };
                 out.print(Told {
                     task: id,
                     asked: &asked,
+                    open: true,
                 })?;
                 co.note_shape(id, asked)?;
             }

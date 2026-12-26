@@ -16,7 +16,7 @@ pub struct ShapeTold {
     pub asked: ShapeAsked,
     /// When it came.
     pub at: At,
-    /// What the row's owner said of it; none while nobody did.
+    /// What became of it; none while nobody did.
     pub settled: Option<ShapeSettled>,
 }
 
@@ -29,7 +29,14 @@ impl Task {
             .rfind(|told| told.is(row, pr) && told.asked.answer.is_some())
     }
 
-    /// The answer about `row` that its owner has not spoken to yet, the newest one.
+    /// The newest answer about `row`, whatever it was about.
+    pub fn newest_shape(&self, row: &str) -> Option<&ShapeTold> {
+        self.shapes
+            .iter()
+            .rfind(|told| told.asked.row == row && told.asked.answer.is_some())
+    }
+
+    /// The answer about `row` that nobody has spoken to yet, the newest one.
     pub fn open_shape(&self, row: &str) -> Option<&ShapeTold> {
         self.shapes.iter().rfind(|told| {
             told.asked.row == row && told.asked.answer.is_some() && told.settled.is_none()

@@ -650,17 +650,6 @@ impl Post<'_, '_> {
         }
     }
 
-    /// Prints which rows of `pr` have their design looked at now.
-    fn shape_asked(
-        &mut self,
-        co: &Company<'_>,
-        id: &TaskId,
-        pr: &PullRequestRef,
-    ) -> Result<(), Refusal> {
-        let rows = co.store.load(id.as_str())?.rows_of(pr).to_vec();
-        self.out.print(co.asks_shape(id, &rows, Some(pr))?)
-    }
-
     /// Prints the places of `pr` that the lints refuse, which keep it a draft, and gives all that the lints say. The link
     /// has landed, so a daemon that doesn't tell is only said.
     fn linted(&mut self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {

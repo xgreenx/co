@@ -355,8 +355,6 @@ pub struct ShapeAsked {
     pub answer: Option<String>,
     /// How long it took.
     pub seconds: u64,
-    /// What it cost at list price, in cents.
-    pub cents: u64,
 }
 
 impl ShapeAsked {

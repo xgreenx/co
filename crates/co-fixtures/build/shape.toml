@@ -1,7 +1,6 @@
-# The one question that a fresh architect gets about the design of a row of `points` points or more: once on its shape in
-# words, before the code, and once on the code of its first request. `co shape` asks it. Without the file nothing is
-# asked.
-points = 5
+# The one question that an architect with an empty memory gets about a design: on its shape in words, before the code, and
+# on the code of a request that stands in one of `scopes`. `co shape` asks it. Without the file nothing is asked.
+scopes = ["public-item"]
 # How hard the architect thinks, the seconds it has, and the most one answer may cost in dollars.
 effort = "high"
 seconds = 240

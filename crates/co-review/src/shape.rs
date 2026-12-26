@@ -1,8 +1,7 @@
-//! `shape.toml`: the one question that a fresh architect gets about the design of each new feature, once on its shape in
-//! words and once on the code of its first request. Its answer is a proposal: the row's owner says what becomes of it.
+//! `shape.toml`: the one question that an architect with an empty memory gets about each design that an architect reviews,
+//! on its shape in words and on the code of its first request. Its answer is a proposal, which the reviewer judges.
 
 use std::{
-    collections::BTreeMap,
     fmt::{
         self,
         Write as _,
@@ -11,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    ARCHITECT,
     Build,
     ConfigError,
     PullRequestRef,
@@ -29,30 +29,33 @@ use co_ledger::{
     },
 };
 use co_store::{
-    Points,
+    Plain,
     Row,
-    order::Subtask,
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
-        ShapeTold,
         Task,
         Tasks as _,
     },
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
 use serde::Deserialize;
 
-use crate::company::{
-    Company,
-    CompanyError,
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    scope::{
+        InScope,
+        ScopeName,
+        Scopes,
+    },
 };
 
 /// The settings' name in the build folder.
 const SHAPE: &str = "shape.toml";
+/// What an answer takes, below each word that asks for one.
+const TAKES: &str = "It takes two minutes, and its answer holds up nothing.";
 /// What an answer without another object proves, below each.
 const NO_PROOF: &str = "\"none\" is no proof that a shape is good: the question found the better one in about half of the cases \
                         that it was tried on.";
@@ -61,8 +64,8 @@ const NO_PROOF: &str = "\"none\" is no proof that a shape is good: the question 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShapeToml {
-    /// From how many points on a row is a new feature.
-    points: Points,
+    /// The scopes of a change that brings a design, as `scopes.toml` names them.
+    scopes: Vec<ScopeName>,
     /// How hard the architect thinks, in claude's word.
     pub effort: String,
     /// The seconds it has.
@@ -91,14 +94,15 @@ impl ShapeToml {
         build.read_if_there(SHAPE)
     }
 
+    /// The first of its scopes that `scopes` does not hold: no change would stand in it.
+    pub fn unknown(&self, scopes: Option<&Scopes>) -> Option<&ScopeName> {
+        let holds = |name: &ScopeName| scopes.is_some_and(|scopes| scopes.holds(name));
+        self.scopes.iter().find(|name| !holds(name))
+    }
+
     /// How long the architect has.
     pub fn within(&self) -> Duration {
         Duration::from_secs(self.seconds)
-    }
-
-    /// Whether `row` is a new feature.
-    fn counts(&self, row: &Row) -> bool {
-        row.points.is_some_and(|points| points >= self.points)
     }
 }
 
@@ -140,11 +144,13 @@ pub struct Told<'a> {
     pub task: &'a TaskId,
     /// The question's answer.
     pub asked: &'a ShapeAsked,
+    /// Whether nobody said yet what becomes of it.
+    pub open: bool,
 }
 
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Told { task, asked } = self;
+        let Told { task, asked, open } = self;
         let ShapeAsked {
             row,
             answer,
@@ -159,11 +165,20 @@ impl fmt::Display for Told<'_> {
         };
         let answer = answer.trim();
         match asked.proposes() {
-            Some(object) => writeln!(
-                f,
-                "**Another main object for {task}/{row}:** {object}\n\n{answer}\n\nIt is a proposal and holds up nothing. Say \
-                 what becomes of it: `co shape taken {task} {row}`, or `co shape not {task} {row} \"<why>\"`."
-            ),
+            Some(object) => {
+                writeln!(
+                    f,
+                    "**Another main object for {task}/{row}:** {object}\n\n{answer}\n"
+                )?;
+                match open {
+                    true => writeln!(
+                        f,
+                        "It is a proposal and holds up nothing. Say what becomes of it: `co shape taken {task} {row}`, or `co \
+                         shape not {task} {row} \"<why>\"`."
+                    ),
+                    false => Ok(()),
+                }
+            }
             None => writeln!(
                 f,
                 "**No other main object for {task}/{row}.** {NO_PROOF}\n\n{answer}"
@@ -174,7 +189,7 @@ impl fmt::Display for Told<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The question about the design of the row that `named` gives, as the architect gets it. Refused for anybody but the
-    /// row's owner, for a row that nobody wrote in plain words, and a second time at one moment.
+    /// row's owner and the architects, for a row that nobody wrote in plain words, and a second time at one moment.
     pub fn pose(
         &self,
         settings: &ShapeToml,
@@ -208,10 +223,34 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut text = String::from(
             "What this is for, in plain words. Every shape may still change.\n",
         );
-        for (heading, cell) in plain.cells() {
+        // A request may be for more rows than the one it is asked about.
+        let beside = match looked.pr() {
+            Some(pr) => {
+                let named = task.rows_of(pr);
+                let other = |one: &Row| {
+                    one.id() != row.id() && named.iter().any(|name| name == one.id())
+                };
+                store
+                    .plan(&task.id)?
+                    .rows()
+                    .into_iter()
+                    .filter(other)
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let others = beside.iter().filter_map(|one| one.plain.as_ref());
+        for (heading, cell) in [plain].into_iter().chain(others).flat_map(Plain::cells) {
             let _ = writeln!(text, "- {heading}: {cell}");
         }
-        let accepted = self.accepted(&task, &row, looked)?;
+        let mut accepted = self.accepted(&task, &row, looked)?;
+        for one in &beside {
+            for line in self.accepted(&task, one, looked)? {
+                if !accepted.contains(&line) {
+                    accepted.push(line);
+                }
+            }
+        }
         if !accepted.is_empty() {
             text.push_str("\nDecided already, so propose nothing against it:\n");
             for line in accepted {
@@ -252,7 +291,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// The row of `task` that `named` gives, for the member that has it.
+    /// The row of `task` that `named` gives, for the member that has it and for each architect.
     fn own_row(
         &self,
         task: &Task,
@@ -265,10 +304,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let staff = self.staff()?;
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
         let name = task.name_of(own, &staff);
-        match row.owned_by(name) {
+        let architect = staff
+            .by_session(&self.session.id)
+            .is_some_and(|member| member.role == ARCHITECT);
+        match architect || row.owned_by(name) {
             true => Ok(row),
             false => Err(Refusal::new(format!(
-                "only who has row {} of {task_id} asks about its shape.",
+                "only who has row {} of {task_id}, or an architect, asks about its shape.",
                 row.id()
             ))
             .into()),
@@ -315,48 +357,62 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(decided.chain(refused).collect())
     }
 
-    /// What whoever takes `row` of `task` reads of its question, or whoever links `pr` for it; empty where nothing is
-    /// asked, or it was asked already.
-    pub fn asks_shape(
+    /// What whoever takes `row` of `task` reads of the question where an architect agrees the shape before its code; empty
+    /// where none does, where nothing is asked, or where it was asked.
+    pub fn asks_words(&self, task: &Task, row: &Row) -> Result<String, CompanyError> {
+        let mut agree = task.route.iter().flat_map(|route| &route.agree);
+        let asked = !agree.any(|role| role == ARCHITECT)
+            || task.shape(row.id(), None).is_some()
+            || ShapeToml::of(self.build)?.is_none();
+        Ok(match asked {
+            true => String::new(),
+            false => format!(
+                "Before its code an architect with an empty memory is asked one question about its shape: `co shape ask {} {} \
+                 --body-file <the shape in words>`, by you or by whoever agrees it. {TAKES}\n",
+                task.id,
+                row.id()
+            ),
+        })
+    }
+
+    /// What a reviewer in `role` reads before the code of `pr`, which stands in `scopes`: an architect alone, of a change
+    /// that brings a design. The answer about a row of it where one came, before its code or here, else how to ask. Empty
+    /// for anybody else, and where an earlier request of the row was asked about.
+    pub(crate) fn asks_code(
         &self,
-        task_id: &TaskId,
-        named: &[String],
-        pr: Option<&PullRequestRef>,
+        (task, pr): (&Task, &PullRequestRef),
+        role: &str,
+        scopes: &[InScope],
     ) -> Result<String, CompanyError> {
-        let Some(settings) = ShapeToml::of(self.build)? else {
+        let settings = ShapeToml::of(self.build)?.filter(|_| role == ARCHITECT);
+        let Some(settings) = settings else {
             return Ok(String::new());
         };
-        let store = self.store.as_ref();
-        let task = store.load(task_id.as_str())?;
-        let plan = store.plan(&task.id)?;
-        let mut text = String::new();
-        for row in named.iter().filter_map(|id| plan.unfinished_row(id)) {
-            let id = row.id();
-            // Only the first request of a row is a new shape.
-            let first = pr.is_none_or(|pr| {
-                let mut linked = task
-                    .pr_rows
-                    .iter()
-                    .filter(|(_, rows)| rows.iter().any(|one| one == id));
-                linked.next().is_some_and(|(first, _)| first == pr)
-            });
-            if !settings.counts(&row) || !first || task.shape(id, pr).is_some() {
-                continue;
-            }
-            let (when, what) = match pr {
-                None => (
-                    "before its code",
-                    "--body-file <its shape in words>".to_owned(),
-                ),
-                Some(pr) => ("now that it has a request", format!("--code {pr}")),
+        let task_id: TaskId = task.id.parse().map_err(Refusal::of)?;
+        let rows = task.rows_of(pr);
+        let told = rows.iter().filter_map(|row| task.newest_shape(row));
+        if let Some(told) = told.max_by_key(|told| told.at) {
+            let here = told.asked.pr.as_ref().is_none_or(|asked| asked == pr);
+            let asked = Told {
+                task: &task_id,
+                asked: &told.asked,
+                open: told.settled.is_none(),
             };
-            let _ = writeln!(
-                text,
-                "{task_id}/{id} is a new feature. Let a fresh architect look at its shape {when}: `co shape ask {task_id} {id} \
-                 {what}`, from the clone. It takes two minutes, and its answer is a proposal."
-            );
+            return Ok(match here {
+                true => format!("{asked}\n"),
+                false => String::new(),
+            });
         }
-        Ok(text)
+        let new = scopes
+            .iter()
+            .any(|one| settings.scopes.contains(&one.scope));
+        Ok(match rows.first().filter(|_| new) {
+            Some(row) => format!(
+                "It brings a design. Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} \
+                 --code {pr}`. An architect with an empty memory answers it, and you judge the answer. {TAKES}\n\n"
+            ),
+            None => String::new(),
+        })
     }
 }
 
@@ -378,7 +434,7 @@ impl Company<'_> {
     }
 
     /// Notes what becomes of the newest answer about the row that `named` gives: taken, or `refused` for a reason. The
-    /// owner of the row says it.
+    /// owner of the row says it, or an architect.
     pub fn settle_shape(
         &mut self,
         task_id: &TaskId,
@@ -408,203 +464,5 @@ impl Company<'_> {
             self.append(write, task_id.as_str(), settled.clone().into(), None)?;
             Ok(settled)
         })
-    }
-}
-
-/// What came of the questions at one moment.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Tallied {
-    /// The answers that came.
-    pub answers: usize,
-    /// Those that propose another main object.
-    pub proposals: usize,
-    /// The proposals that were taken.
-    pub taken: usize,
-    /// Those that were not.
-    pub refused: usize,
-    /// The questions that got no answer in time.
-    pub unanswered: usize,
-    /// The seconds and the cents of all of them.
-    pub spent: (u64, u64),
-    /// The new features that were not asked about.
-    pub missed: Vec<Subtask>,
-}
-
-/// What came of the questions in some days, the two moments apart.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShapeCount {
-    /// Over how many days.
-    pub days: u16,
-    /// Of the shapes in words.
-    pub words: Tallied,
-    /// Of the code of requests.
-    pub code: Tallied,
-    /// The rows that got another request after the answer about their code, for a look whether their shape changed all the
-    /// same.
-    pub again: Vec<Subtask>,
-}
-
-impl Tallied {
-    /// `rows` on one line.
-    fn listed(rows: &[Subtask]) -> String {
-        let rows: Vec<String> = rows.iter().map(Subtask::to_string).collect();
-        rows.join(", ")
-    }
-
-    /// Counts `told` in.
-    fn adds(&mut self, told: &ShapeTold) {
-        let ShapeAsked { seconds, cents, .. } = told.asked;
-        self.spent.0 += seconds;
-        self.spent.1 += cents;
-        if told.asked.answer.is_none() {
-            self.unanswered += 1;
-            return;
-        }
-        self.answers += 1;
-        if told.asked.proposes().is_none() {
-            return;
-        }
-        self.proposals += 1;
-        match &told.settled {
-            None => {}
-            Some(settled) if settled.refused.is_none() => self.taken += 1,
-            Some(_) => self.refused += 1,
-        }
-    }
-}
-
-impl fmt::Display for Tallied {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Tallied {
-            answers,
-            proposals,
-            taken,
-            refused,
-            unanswered,
-            spent: (seconds, cents),
-            missed,
-        } = self;
-        let asked = answers + unanswered;
-        writeln!(
-            f,
-            "{asked} asked, {unanswered} without an answer in time; {proposals} proposed another main object: {taken} taken, \
-             {refused} not, {} without a word",
-            proposals - taken - refused
-        )?;
-        if let Ok(asked @ 1..) = u64::try_from(asked) {
-            writeln!(
-                f,
-                "  each took {} s and {} cents",
-                seconds / asked,
-                cents / asked
-            )?;
-        }
-        match missed.is_empty() {
-            true => Ok(()),
-            false => writeln!(
-                f,
-                "  not asked, though new features: {}",
-                Tallied::listed(missed)
-            ),
-        }
-    }
-}
-
-impl fmt::Display for ShapeCount {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ShapeCount {
-            days,
-            words,
-            code,
-            again,
-        } = self;
-        write!(
-            f,
-            "The last {days} days.\nBefore the code: {words}In the code of a request: {code}"
-        )?;
-        match again.is_empty() {
-            true => Ok(()),
-            false => writeln!(
-                f,
-                "Another request came after the answer, so look whether the shape changed all the same: {}",
-                Tallied::listed(again)
-            ),
-        }
-    }
-}
-
-impl ShapeCount {
-    /// That of the last `days` in `store`, by the `settings`. A row counts as missed once it was taken after the first
-    /// question of all.
-    pub fn of(
-        store: &ReadStore,
-        settings: &ShapeToml,
-        days: u16,
-    ) -> Result<ShapeCount, CompanyError> {
-        let listing = store.tasks()?;
-        let since = store.now() - SignedDuration::from_hours(24 * i64::from(days));
-        let asked = || listing.iter().flat_map(|task| &task.shapes);
-        let first = asked().map(|told| Timestamp::from(told.at)).min();
-        let mut count = ShapeCount {
-            days,
-            ..ShapeCount::default()
-        };
-        for told in asked().filter(|told| Timestamp::from(told.at) >= since) {
-            let tallied = match told.asked.pr {
-                None => &mut count.words,
-                Some(_) => &mut count.code,
-            };
-            tallied.adds(told);
-        }
-        let Some(from) = first.map(|first| first.max(since)) else {
-            return Ok(count);
-        };
-        for task in listing.iter() {
-            let Ok(id) = task.id.parse::<TaskId>() else {
-                continue;
-            };
-            let requests: BTreeMap<&str, Vec<&PullRequestRef>> = task
-                .pr_rows
-                .iter()
-                .fold(BTreeMap::new(), |mut all, (pr, rows)| {
-                    for row in rows {
-                        all.entry(row.as_str()).or_default().push(pr);
-                    }
-                    all
-                });
-            if !task
-                .row_takes
-                .values()
-                .any(|take| Timestamp::from(take.at) >= from)
-            {
-                continue;
-            }
-            for row in store.plan(&task.id)?.rows() {
-                let taken = task
-                    .take_of(&row)
-                    .is_some_and(|take| Timestamp::from(take.at) >= from);
-                if !taken || !settings.counts(&row) {
-                    continue;
-                }
-                let subtask = Subtask {
-                    task: id.clone(),
-                    row: row.id().to_owned(),
-                };
-                if task.shape(row.id(), None).is_none() {
-                    count.words.missed.push(subtask.clone());
-                }
-                if let Some(requests) = requests.get(row.id()) {
-                    match requests
-                        .iter()
-                        .any(|pr| task.shape(row.id(), Some(pr)).is_some())
-                    {
-                        false => count.code.missed.push(subtask),
-                        true if requests.len() > 1 => count.again.push(subtask),
-                        true => {}
-                    }
-                }
-            }
-        }
-        Ok(count)
     }
 }

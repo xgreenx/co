@@ -3,8 +3,11 @@
 use std::fs;
 
 use co_core::{
+    ARCHITECT,
     PrLinked,
     PrRow,
+    RouteName,
+    Routed,
     ShapeAsked,
     ShapeSettled,
     TakeSaid,
@@ -21,12 +24,10 @@ use co_ledger::decisions::{
 };
 use co_review::shape::{
     Looked,
-    ShapeCount,
     ShapeToml,
-    Tallied,
     Told,
 };
-use co_store::order::Subtask;
+use co_store::task::Tasks as _;
 
 use crate::{
     decided::Decided as _,
@@ -39,8 +40,6 @@ use crate::{
 };
 
 const ONE: &str = pr!(21);
-/// The next request of the same row.
-const NEXT: &str = pr!(22);
 const PLAN: &str = "| row | owner | files | what | why | gives | state | points |\n|---|---|---|---|---|---|---|---|\n\
     | Oven: rebuild the grate by hand | dev-9 (took; was free (developer)) | src/oven | Bread is baked at any hour. | \
     The oven is cold at night. | Fresh bread. | open | 5 |\n\
@@ -53,6 +52,7 @@ fn desk() -> Outcome<Desk> {
     let desk = Desk::open()?;
     desk.hire("dev-9", "developer", "claude")?;
     desk.hire("dev-3", "developer", "claude")?;
+    desk.hire("arch-5", "architect", "claude")?;
     fs::write(desk.path("plan.md"), PLAN)?;
     for row in ["Oven", "Door", "Roof"] {
         let taken = Taken {
@@ -94,7 +94,6 @@ impl Desk {
             pr: url.map(pull),
             answer: answer.map(str::to_owned),
             seconds: 90,
-            cents: 70,
         };
         Ok(self.co("dev-9").note_shape(self.id(), asked)?)
     }
@@ -109,12 +108,6 @@ impl Desk {
         };
         self.write_as("dev-9", PrLinked { url, author })?;
         self.write_as("dev-9", named)
-    }
-
-    fn hint(&self, url: Option<&str>) -> Outcome<String> {
-        let rows = ["Oven", "Door"].map(str::to_owned);
-        let pr = url.map(pull);
-        Ok(self.co("dev-9").asks_shape(self.id(), &rows, pr.as_ref())?)
     }
 }
 
@@ -181,7 +174,7 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
     Ok(())
 }
 
-/// Breaks: let anybody ask; ask twice at one moment, or never again where no answer came in time.
+/// Breaks: let anybody ask; keep the architects from it, who review the row; ask twice at one moment, or never again where no answer came in time.
 #[test]
 fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     let desk = desk()?;
@@ -249,66 +242,31 @@ fn a_proposal_that_is_not_taken_is_told_to_the_next_architect() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name the command for a small row; at each later request; or once the answer is there.
+/// Breaks: say it where no architect agrees the route; or once the shape was asked about.
 #[test]
-fn only_a_new_feature_is_sent_to_an_architect() -> Outcome {
+fn a_taker_reads_of_the_question_where_an_architect_agrees() -> Outcome {
     let desk = desk()?;
-    let id = desk.id();
-    let taken = desk.hint(None)?;
+    let hint = || -> Outcome<String> {
+        let task = desk.store().reading().load(&desk.task)?;
+        let rows = desk.store().reading().plan(&desk.task)?.rows();
+        let row = rows.iter().find(|row| row.id() == "Oven").ok_or("Oven")?;
+        Ok(desk.co("dev-9").asks_words(&task, row)?)
+    };
+    assert_eq!(hint()?, "", "no architect agrees");
+    let routed = Routed {
+        route: RouteName::Direct,
+        answers: Default::default(),
+        agree: vec![ARCHITECT.to_owned()],
+        note: String::new(),
+    };
+    desk.write_as("manager", routed)?;
+    let told = hint()?;
     assert!(
-        taken.contains(&format!("`co shape ask {id} Oven --body-file")),
-        "{taken}"
+        told.contains("`co shape ask T-0001 Oven --body-file"),
+        "{told}"
     );
-    assert!(!taken.contains("Door"), "{taken}");
-    desk.links_oven(ONE)?;
-    desk.links_oven(NEXT)?;
-    let linked = desk.hint(Some(ONE))?;
-    assert!(
-        linked.contains(&format!("`co shape ask {id} Oven --code {ONE}`")),
-        "{linked}"
-    );
-    assert_eq!(desk.hint(Some(NEXT))?, "");
-    desk.answered(Some(ONE), Some(ANOTHER))?;
-    assert_eq!(desk.hint(Some(ONE))?, "");
-    Ok(())
-}
-
-/// Breaks: count an answer that never came as "none"; mix the two moments; or keep silent of who was not asked.
-#[test]
-fn the_count_tells_what_came_of_the_questions_and_who_was_not_asked() -> Outcome {
-    let desk = desk()?;
-    let settings = desk.shapes()?;
-    let of = |days| ShapeCount::of(desk.store().reading(), &settings, days);
-    assert_eq!(
-        of(30)?.words,
-        Tallied::default(),
-        "nobody asked anything yet"
-    );
-    desk.links_oven(ONE)?;
-    desk.links_oven(NEXT)?;
-    desk.answered(None, None)?;
-    desk.answered(Some(ONE), Some(ANOTHER))?;
-    desk.co("dev-9").settle_shape(desk.id(), "Oven", None)?;
-    let row = |row: &str| Subtask {
-        task: desk.id().clone(),
-        row: row.to_owned(),
-    };
-    let count = of(30)?;
-    let words = Tallied {
-        unanswered: 1,
-        spent: (90, 70),
-        missed: vec![row("Oven"), row("Roof")],
-        ..Tallied::default()
-    };
-    let code = Tallied {
-        answers: 1,
-        proposals: 1,
-        taken: 1,
-        spent: (90, 70),
-        ..Tallied::default()
-    };
-    assert_eq!((count.words, count.code), (words, code));
-    assert_eq!(count.again, [row("Oven")]);
+    desk.answered(None, Some(ANOTHER))?;
+    assert_eq!(hint()?, "");
     Ok(())
 }
 
@@ -322,11 +280,11 @@ fn an_answer_says_what_its_none_is_worth() -> Outcome {
             pr: None,
             answer: answer.map(str::to_owned),
             seconds: 240,
-            cents: 0,
         };
         Told {
             task: &task,
             asked: &asked,
+            open: true,
         }
         .to_string()
     };
