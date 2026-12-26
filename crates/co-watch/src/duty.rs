@@ -6,14 +6,13 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::io;
-use std::iter;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::daemon::StoreId;
 use co_core::{Clock, Home, MANAGER, TEAM_LEAD};
@@ -33,6 +32,8 @@ use crate::state::{StateError, StateFile};
 use crate::tried::{Failing, Tried};
 use crate::watcher::Input;
 
+/// The rest of a duty that reads the tasks at each change of the store, which changes every few seconds.
+pub(crate) const STORE_REST: Duration = Duration::from_secs(10);
 /// How soon a duty looks again while the owner's hold stands.
 pub const RECHECK: Duration = Duration::from_secs(30);
 /// The longest a duty waits after a failed turn, so one whose next pass is a day away tries again the same day.
@@ -116,6 +117,10 @@ impl Tell {
 /// it. A pass that fails or panics, or one whose post fails, leaves `told` as it was, so its news is told at the next
 /// pass; the messages it had already posted are not posted again then.
 pub trait Duty: Send + 'static {
+    /// How long a duty rests after a pass, though news comes sooner: the next pass answers all that came by then. News after
+    /// the rest brings its pass at once. None for a duty whose reader waits on each change.
+    const REST: Duration = Duration::ZERO;
+
     /// The duty's name: its key in the daemon's told record and in its log lines.
     const NAME: &'static str;
 
@@ -460,7 +465,7 @@ impl Running {
                 loop {
                     let passed = duties.turn(&mut duty);
                     let wait = passed.wait(duty.every(duties.clock.now()));
-                    if heard.stopped_within(wait) {
+                    if heard.stopped_within(wait, D::REST) {
                         break;
                     }
                 }
@@ -513,17 +518,23 @@ impl Drop for Running {
 
 /// What a duty's thread waits on between turns.
 trait Bell {
-    /// Waits `wait`, or less once a followed path changes, its news comes or the duties stop; whether they stopped.
-    fn stopped_within(&self, wait: Duration) -> bool;
+    /// Waits `wait`, or less once a followed path changes or its news comes, though not less than `rest`; whether the
+    /// duties stopped, which ends either wait.
+    fn stopped_within(&self, wait: Duration, rest: Duration) -> bool;
 }
 
 impl Bell for Receiver<Input> {
-    fn stopped_within(&self, wait: Duration) -> bool {
-        match self.recv_timeout(wait) {
-            // One pass answers every change heard by now.
-            Ok(first) => iter::once(first).chain(self.try_iter()).any(|input| input == STOP),
-            Err(RecvTimeoutError::Timeout) => false,
-            Err(RecvTimeoutError::Disconnected) => true,
+    fn stopped_within(&self, wait: Duration, rest: Duration) -> bool {
+        let rested = Instant::now() + rest;
+        let mut left = wait;
+        // One pass answers every change heard by the end of the rest.
+        loop {
+            match self.recv_timeout(left) {
+                Ok(input) if input == STOP => return true,
+                Ok(_) => left = rested.saturating_duration_since(Instant::now()),
+                Err(RecvTimeoutError::Timeout) => return false,
+                Err(RecvTimeoutError::Disconnected) => return true,
+            }
         }
     }
 }

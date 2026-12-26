@@ -55,6 +55,7 @@ use co_store::spec::Spec;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_watch::event::ApprovedRoute;
+use co_watch::ownlogin::Refused;
 
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
@@ -233,7 +234,11 @@ impl crate::Company<'_> {
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
-        Ok(AppReads(self.build().clone()).github(self.real_tool("gh")?))
+        let reads = AppReads {
+            build: self.build().clone(),
+            refused: Refused::default(),
+        };
+        Ok(reads.github(self.real_tool("gh")?))
     }
 
     /// A checkout through the main checkout's own `git`, never a member's shim.
