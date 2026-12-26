@@ -1,11 +1,3 @@
-plain = [
-    "At",
-    "NoteId",
-    "Sha",
-    "TaskId",
-]
-stays = []
-
 [standing]
 "crates/co-callers/src/compiled.rs" = ["first_error"]
 "crates/co-callers/src/join.rs" = ["innermost"]
@@ -41,6 +33,7 @@ stays = []
 "crates/co-cli/src/cmd/hook/closed/kinds.rs" = ["kept_to"]
 "crates/co-cli/src/cmd/hook/closed/reach.rs" = ["hides_names"]
 "crates/co-cli/src/cmd/hook/write.rs" = ["goes_on"]
+"crates/co-cli/src/cmd/update/live.rs" = ["branch"]
 "crates/co-cli/tests/cli/calls.rs" = ["heard"]
 "crates/co-cli/tests/cli/company/costs.rs" = ["leaves"]
 "crates/co-cli/tests/cli/daemon.rs" = ["serve"]
@@ -90,6 +83,7 @@ stays = []
     "let_go",
 ]
 "crates/co-messages/src/msg/held.rs" = ["word"]
+"crates/co-messages/src/underway.rs" = ["between"]
 "crates/co-messages/tests/messages/button_list.rs" = [
     "turn",
     "stand",
@@ -103,11 +97,17 @@ stays = []
 "crates/co-messages/tests/messages/import.rs" = ["line"]
 "crates/co-messages/tests/messages/press_routes.rs" = ["form"]
 "crates/co-messages/tests/messages/prompt.rs" = ["said"]
+"crates/co-messages/tests/messages/question_owner.rs" = [
+    "whole",
+    "level",
+]
 "crates/co-messages/tests/messages/queue.rs" = ["both_parked"]
 "crates/co-messages/tests/messages/signed_in.rs" = ["knows"]
+"crates/co-page/src/plans/named.rs" = ["clause_rows"]
 "crates/co-page/src/reader.rs" = ["hidden_tasks"]
 "crates/co-page/tests/page/button.rs" = ["read"]
 "crates/co-page/tests/page/history.rs" = ["told"]
+"crates/co-page/tests/page/notes.rs" = ["showing"]
 "crates/co-page/tests/page/stream.rs" = ["keys"]
 "crates/co-page/tests/page/stumble.rs" = ["pressed"]
 "crates/co-page/tests/page/talk.rs" = [
@@ -118,10 +118,12 @@ stays = []
 "crates/co-page/tests/page/wishes.rs" = ["rows"]
 "crates/co-reader/src/session.rs" = ["bare"]
 "crates/co-reader/tests/reader/day.rs" = ["read"]
+"crates/co-review/src/company.rs" = ["not_one"]
 "crates/co-review/src/overlooked.rs" = [
     "line",
     "missed",
 ]
+"crates/co-review/src/plan_row.rs" = ["over"]
 "crates/co-review/tests/review/allowance.rs" = ["told"]
 "crates/co-review/tests/review/features.rs" = [
     "said",
@@ -173,6 +175,7 @@ stays = []
     "log_path",
 ]
 "crates/co-store/tests/store/roster.rs" = ["hours_held"]
+"crates/co-watch/src/hook/linked.rs" = ["since"]
 "crates/co-watch/src/stages.rs" = [
     "requests",
     "moved",
@@ -188,6 +191,7 @@ stays = []
     "is_draft",
     "complete",
     "after",
+    "activity",
 ]
 "crates/co-watch/tests/watch/stages.rs" = [
     "merge",
