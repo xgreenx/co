@@ -17,6 +17,7 @@
 mod config;
 mod drawn;
 mod folder;
+mod hints;
 mod lacks;
 mod plan;
 mod round;
@@ -34,6 +35,7 @@ pub use folder::{
     Research,
     ResearchError,
 };
+pub use hints::Hint;
 pub use lacks::{
     Lack,
     Lacks,

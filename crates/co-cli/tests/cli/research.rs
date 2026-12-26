@@ -75,8 +75,8 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
     assert_eq!(
         String::from_utf8(shown.stdout)?,
         "Which question helps?\nThe next round asks for 20 answers at once, for about $26.00:\n- today, 5 times on each \
-         of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThat is above \
-         the $25.00 of one round, so the manager says yes first.\n"
+         of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThe manager says \
+         yes first: that is above the $25.00 of one round.\n"
     );
     Ok(())
 }

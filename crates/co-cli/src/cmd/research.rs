@@ -1,9 +1,15 @@
 //! `co research`: which text makes an agent do better, tried on cases whose answer is known.
 
-use std::process::ExitCode;
+use std::{
+    fs,
+    process::ExitCode,
+};
 
 use clap::Subcommand;
-use co_core::Refusal;
+use co_core::{
+    IfThere as _,
+    Refusal,
+};
 use co_messages::queue::QueueCheck;
 use co_research::{
     Name,
@@ -14,12 +20,20 @@ use co_research::{
     Research,
     ResearchToml,
 };
+use co_watch::pace::{
+    Ahead,
+    Budget,
+    PaceError,
+};
 
 use crate::{
     Checked,
     Command,
     Context,
-    cmd::msg::Print as _,
+    cmd::{
+        msg::Print as _,
+        settings::Setting,
+    },
 };
 
 /// The research commands.
@@ -55,7 +69,8 @@ impl Command for ResearchCommand {
                 build.path().join(ResearchToml::FILE).display()
             ))
         })?;
-        let researches = settings.folder(ctx.company.home()?);
+        let home = ctx.company.home()?;
+        let researches = settings.folder(home);
         match self {
             ResearchCommand::New { name } => {
                 let research = Research::at(&researches, &name);
@@ -70,9 +85,16 @@ impl Command for ResearchCommand {
             ResearchCommand::Show { name } => {
                 let research = Research::at(&researches, &name);
                 let plan = research.plan(&build.roles()?)?;
+                let questions = build.path().join(Setting::Questions.file());
+                let ordinary = fs::read_to_string(&questions).if_there();
+                let ordinary = ordinary
+                    .map_err(|e| Refusal::new(format!("{}: {e}", questions.display())))?
+                    .unwrap_or_default();
                 let next = Next {
                     past: Past::of(&research, &plan)?,
                     plan: &plan,
+                    ahead: Budget::of(build)?.ahead(home, ctx.company.now()),
+                    ordinary,
                 };
                 ctx.out.print(next.told(&settings)?)?;
             }
@@ -85,11 +107,20 @@ impl Command for ResearchCommand {
 struct Next<'p> {
     plan: &'p Plan,
     past: Past,
+    /// How far the accounts are ahead of their weeks.
+    ahead: Result<Option<Ahead>, PaceError>,
+    /// The questions that the company asks anyway.
+    ordinary: String,
 }
 
 impl Next<'_> {
     fn told(&self, settings: &ResearchToml) -> Result<String, NoRound> {
-        let Next { plan, past } = self;
+        let Next {
+            plan,
+            past,
+            ahead,
+            ordinary,
+        } = self;
         let round = plan.round(&Part::default(), past)?;
         let price = round.price(past, settings);
         let mut told = format!(
@@ -114,8 +145,21 @@ impl Next<'_> {
         if let Some(why) = &plan.beside {
             told += &format!("Not all beside each other: {}\n", why.trim());
         }
-        if let Some(over) = price.over(settings) {
-            told += &format!("That is {over}, so the manager says yes first.\n");
+        for hint in plan.hints(ordinary) {
+            told += &format!("Look again: {hint}\n");
+        }
+        let over = price.over(settings).map(|over| format!("that is {over}"));
+        let ahead = match ahead {
+            Ok(ahead) => {
+                ahead.map(|ahead| format!("the week's budget runs out early: {ahead}"))
+            }
+            Err(error) => {
+                Some(format!("what the accounts have left is not known: {error}"))
+            }
+        };
+        let why: Vec<String> = over.into_iter().chain(ahead).collect();
+        if !why.is_empty() {
+            told += &format!("The manager says yes first: {}.\n", why.join("; "));
         }
         Ok(told)
     }

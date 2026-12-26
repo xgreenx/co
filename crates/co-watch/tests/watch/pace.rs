@@ -8,6 +8,7 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    Home,
     MANAGER,
     Refusal,
 };
@@ -244,5 +245,32 @@ fn the_settings_name_the_file_or_none() {
     assert!(matches!(
         desk.budget("file = \"a\""),
         Err(ConfigError::Toml { .. })
+    ));
+}
+
+/// Whoever is about to spend asks once, by the files that the duty follows. Break: read them beside the home folder, or take
+/// a company without accounts for one that is ahead.
+#[test]
+fn whoever_spends_hears_how_far_the_accounts_are_ahead() {
+    let mut desk = Desk::new(Some(Vec::new()));
+    let home = Home::at(desk.folder.path());
+    fs::write(desk.folder.path().join("list"), "a").expect("the list");
+    let rows = [week("a", 0.8, 84), week("b", 0.1, 84)].join(",");
+    desk.pass(&rows, noon());
+    let ahead = |settings: &str| {
+        let budget = desk.budget(settings).expect("the settings");
+        let ahead = budget.ahead(&home, noon());
+        ahead.map(|ahead| ahead.map(|ahead| ahead.to_string()))
+    };
+    let accounts = "accounts = \"accounts.json\"\n";
+    assert_eq!(ahead("").expect("no accounts"), None);
+    assert_eq!(ahead(accounts).expect("both"), None, "45% on the whole");
+    assert_eq!(
+        ahead(&format!("{accounts}counted = \"list\"")).expect("one"),
+        Some("80.0% of it is used, and 50.0% of the week has passed".to_owned())
+    );
+    assert!(matches!(
+        ahead("accounts = \"none.json\""),
+        Err(PaceError::Unread { .. })
     ));
 }

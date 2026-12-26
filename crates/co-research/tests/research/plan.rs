@@ -343,3 +343,33 @@ fn a_research_is_made_once_and_one_that_nobody_made_is_told() {
     let none = none.plan(&CompanyRoles::default());
     assert!(matches!(none, Err(ResearchError::Unknown(_))), "{none:?}");
 }
+
+/// Break: tell of a word that every agent reads anyway, and nobody reads the warning any more.
+#[test]
+fn a_question_that_shares_a_rare_word_with_a_key_is_told() {
+    let desk = Desk::ready();
+    desk.writes(
+        "asks/new-way.md",
+        "Which Struct repeats a policy? Which amount is said twice?",
+    );
+    desk.writes(
+        "cases/better-known/key.md",
+        "One policy struct holds the amount twice.",
+    );
+    desk.writes("cases/better-known/goals.md", "It pays an amount.");
+    let plan = desk.plan().unwrap();
+    let hints = |ordinary| -> Vec<String> {
+        plan.hints(ordinary)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let told = |words: &str| {
+        format!(
+            "arm new-way shares {words} with the key of better-known: does the question carry the answer?"
+        )
+    };
+    assert_eq!(hints(""), [told("`policy`, `struct`, `twice`")]);
+    assert_eq!(hints("Is it done twice?"), [told("`policy`, `struct`")]);
+    assert_eq!(hints("twice policy struct"), Vec::<String>::new());
+}
