@@ -186,18 +186,8 @@ impl Reader {
             }),
             None => None,
         };
-        let program = match &note.form.program {
-            Some(program) => Some(self.line(&program.does, &repos)?),
-            None => None,
-        };
-        let learned_in = match &note.form.learned_in {
-            Some(place) => Some(self.line(place, &repos)?),
-            None => None,
-        };
-        let source = match note.form.source.found_at() {
-            Some(place) => Some(self.line(&place, &repos)?),
-            None => None,
-        };
+        // None where the text is held, `Some(None)` where there is none.
+        let maybe = |text: Option<&str>| text.map_or(Some(None), |text| self.line(text, &repos).map(Some));
         Some(LiveNote {
             id: note.id,
             text: self.line(&note.form.text.to_string(), &repos)?,
@@ -207,9 +197,9 @@ impl Reader {
             roles: lines(&note.form.roles)?,
             event,
             question,
-            program,
-            learned_in,
-            source,
+            program: maybe(note.form.program.as_ref().map(|program| program.does.as_str()))?,
+            learned_in: maybe(note.form.learned_in.as_deref())?,
+            source: maybe(note.form.source.found_at().as_deref())?,
             shown: showings.into(),
         })
     }
