@@ -278,7 +278,7 @@ impl Gh {
         }
     }
 
-    /// The same, asking `copies` for what git itself holds of the repositories of the App's accounts.
+    /// The same, asking `copies` for what git itself holds of a repository ([`ReadTokens::copies`]).
     pub fn copied_in(self, copies: Arc<dyn TellsCompares>) -> Self {
         Self {
             copies: Some(copies),
@@ -637,7 +637,7 @@ impl GitHub for Gh {
     }
 
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
-        self.held(
+        self.held_at(
             repo,
             |copy| copy.parents(repo, sha),
             |github| github.parents(sha),
@@ -996,7 +996,6 @@ impl GitHub for Gh {
         paths: &[&str],
         git_ref: &str,
     ) -> Result<HashMap<String, Option<String>>> {
-        // What a commit holds never changes; where a branch stands is GitHub's to say.
         self.held_between(
             repo,
             (git_ref, git_ref),

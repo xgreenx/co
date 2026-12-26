@@ -109,9 +109,7 @@ pub(crate) enum Commits {
 /// Who signs in for a fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchLogin {
-    /// Whoever the home folder's `.netrc` names, which git reads by itself.
-    Home,
-    /// git's credential helper of this name.
+    /// Whoever the home folder's `.netrc` names, which git reads by itself, else git's credential helper of this name.
     Helper(String),
     /// Nobody.
     Nobody,

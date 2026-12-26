@@ -2117,7 +2117,19 @@ fn the_changed_files_are_read_in_one_call() -> Outcome {
         .iter()
         .filter(|one| matches!(one, Asked::FileTexts(..)))
         .collect();
-    let paths = files.map(str::to_owned).to_vec();
+    // The manifests and libraries above them, which tell the sample's scope of libraries, come in the same call.
+    let telling = [
+        "Cargo.toml",
+        "src/Cargo.toml",
+        "src/lib.rs",
+        "src/src/lib.rs",
+    ];
+    let mut paths: Vec<String> = files
+        .iter()
+        .chain(&telling)
+        .map(|path| (*path).to_owned())
+        .collect();
+    paths.sort();
     assert_eq!(
         texts,
         [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]

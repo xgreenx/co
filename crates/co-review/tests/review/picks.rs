@@ -23,6 +23,7 @@ use co_review::{
         NoCallers,
     },
     outside::ChangedFile,
+    scope::HeadFiles,
     sets::Questions,
 };
 
@@ -201,7 +202,7 @@ fn a_first_look_without_a_store_asks_what_the_first_review_is_asked() -> Outcome
         text: &change,
     };
 
-    let first = questions.first_look(&"developer".into(), &[file]);
+    let first = questions.first_look(&"developer".into(), &[file], &HeadFiles::new());
 
     assert_eq!(names(&first), ["caller", "same", "shape", "claim"]);
     assert!(asked.contains(&first), "{asked}\n---\n{first}");
