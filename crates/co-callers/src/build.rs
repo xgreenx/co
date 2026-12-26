@@ -61,6 +61,16 @@ struct Defined<'s> {
     line: u32,
 }
 
+impl<'s> Defined<'s> {
+    /// Puts `own`, another place of the same name, in the place of a build script's: cargo builds a package's `build.rs` as
+    /// a program of its own, and an index names both one `main`.
+    fn give_way(&mut self, own: Defined<'s>) {
+        if is_build_script(self.file) && !is_build_script(own.file) {
+            *self = own;
+        }
+    }
+}
+
 /// The names of the code and where each stands.
 pub(crate) struct Code<'s> {
     pub(crate) texts: &'s Texts,
@@ -251,14 +261,8 @@ impl<'s> Code<'s> {
                         lines: lines.clone(),
                         line: name.line,
                     };
-                    let known = code
-                        .defined
-                        .entry(name.symbol)
-                        .or_insert_with(|| own.clone());
-                    // cargo builds a package's `build.rs` as a program of its own, and an index names both one `main`.
-                    if is_build_script(known.file) && !is_build_script(own.file) {
-                        *known = own;
-                    }
+                    let known = code.defined.entry(name.symbol);
+                    known.or_insert_with(|| own.clone()).give_way(own);
                 }
             }
         }

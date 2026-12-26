@@ -487,6 +487,12 @@ fn a_change_is_counted_from_the_main_branch_that_origin_names() -> Outcome {
         clone.commit_all("a function");
         let told = world.co(&["uses"])?;
         assert!(told.stdout.contains("\"src/more.rs\""), "{branch}: {told}");
+        // Without an index each of these names the commit that it counts from.
+        for asks in ["of", "traces"] {
+            let told = world.co(&[asks])?;
+            let from = format!("there is no index of {}", &world.base[..7]);
+            assert!(told.stderr.contains(&from), "{branch}, {asks}: {told}");
+        }
     }
     Ok(())
 }
