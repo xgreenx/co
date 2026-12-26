@@ -455,6 +455,7 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_bac
         ("aud-9", "guarded", true),
         ("team-lead", "guarded", true),
         ("developer", "guarded", false),
+        ("peer", "guarded", false),
         // Its author, though of the role.
         ("developer", "peer", false),
         ("aud-9", "security", false),

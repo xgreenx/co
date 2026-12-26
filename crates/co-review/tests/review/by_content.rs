@@ -226,17 +226,34 @@ fn a_tag_taken_back_comes_again_for_another_place_alone() -> Outcome {
 #[test]
 fn a_tag_that_its_author_alone_could_answer_is_told_and_not_set() -> Outcome {
     let mut case = Case::by_role()?;
+    let role = "performance-engineer";
+    case.desk.hire("developer", role, "claude")?;
     case.desk = case
         .desk
-        .reviewed_by("developer", "peer")
-        .scoped("stored-shape", "peer")?;
+        .reviewed_by(role, "speed")
+        .scoped("stored-shape", "speed")?;
     let found = case.looked()?;
     assert!(found.tagged.is_empty(), "{found:?}");
     let [why] = found.unmet.as_slice() else {
         return Err(format!("one reason: {found:?}").into());
     };
-    assert!(why.contains("is the only developer"), "{why}");
+    assert!(why.contains("is the only performance-engineer"), "{why}");
     assert_eq!(case.tags()?, [""; 0]);
+    Ok(())
+}
+
+/// Break: let the author end the review of its own change.
+#[test]
+fn an_author_of_the_role_that_the_tag_called_does_not_take_it_back() -> Outcome {
+    let mut case = Case::by_role()?;
+    case.desk = case
+        .desk
+        .reviewed_by("developer", "peer")
+        .scoped("stored-shape", "peer")?;
+    assert_eq!(case.looked()?.tagged.len(), 1);
+    let (pr, why) = (pull(URL), Some("a test's own row"));
+    case.desk.co("developer").untag(&pr, "peer", why).refused();
+    case.desk.co("peer").untag(&pr, "peer", why)?;
     Ok(())
 }
 
