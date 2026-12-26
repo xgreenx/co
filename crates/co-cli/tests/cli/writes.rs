@@ -207,6 +207,10 @@ fn who_has_an_answer_waits_for_no_later_round() {
         let (began, begins) = channel();
         let (left, leaves) = channel();
         let (sent, comes) = channel();
+        let one_leaves = || {
+            let left = leaves.recv_timeout(Duration::from_secs(20));
+            left.expect("whoever has an answer leaves");
+        };
         thread::scope(|scope| {
             let (line, answers) = (&line, &answers);
             let (first, gone) = (began.clone(), left.clone());
@@ -236,10 +240,7 @@ fn who_has_an_answer_waits_for_no_later_round() {
                 begun += begins.recv().expect("a round");
             }
             let last = line.done(4, |jobs| {
-                for _ in 0..3 {
-                    let left = leaves.recv_timeout(Duration::from_secs(20));
-                    left.expect("whoever has an answer leaves");
-                }
+                (0..3).for_each(|_| one_leaves());
                 answers(jobs)
             });
             assert_eq!(last, Some(14));
