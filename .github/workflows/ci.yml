@@ -76,7 +76,7 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
-              # Fails for a new free function that takes an object first, and names the way out.
+              # Fails for a new free function that takes an object first.
               target/debug/co-lints
               # What a job of the build server makes of its own end, with a stand-in for qemu.
               python3 -I server/end_test.py

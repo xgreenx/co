@@ -321,7 +321,7 @@ cargo test --locked
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
 
-`cargo run -p co-lints` fails for each free function whose first parameter is an object and that `free-functions.toml` does not name: it belongs on that type, as a method, or as a trait's where the type is another crate's. Where that is wrong, the failure prints the line for `stays` in that file, `"<file>: <function>: <why>",`, and you write the reason; each run shows it. With `tell` it names them and passes. It reads any repository that git knows, from its root. The file, beside it, also names the types that hold plain data, such as an id, and the functions that stood before; `co-lints list` writes the first one, and later takes out what is gone.
+`cargo run -p co-lints` fails for each free function whose first parameter is an object, an id included: make it a method of that type, or a trait's where the type is another crate's. With `tell` it names them and passes. It reads any repository that git knows, from its root. `free-functions.toml` names the functions that stood before the rule; `co-lints list` takes out those that are gone.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
 

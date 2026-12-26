@@ -1,86 +1,18 @@
-//! What a repository says about its free functions: which of its types are plain data, which functions stay free and why,
-//! and which stood before the rule.
+//! The functions of a repository that stood before the rule, beside those that its files hold.
 
 use crate::free::{Free, NotRust};
 use co_core::Refuses;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::str::FromStr;
 
 /// A repository's own list, `free-functions.toml` in its root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Standing {
-    /// Its types that hold plain data, such as an id: a function may take one first.
-    #[serde(default)]
-    pub plain: Vec<String>,
-    /// The functions that stay free, each with its reason. One entry stands for one function.
-    #[serde(default)]
-    pub stays: Vec<Stays>,
     /// The functions that stood before the rule, by file. One stands once for each time it is named.
     #[serde(default)]
     pub standing: BTreeMap<String, Vec<String>>,
-}
-
-/// A function that stays free though it takes an object first: `<file>: <function>: <why>` in the list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Stays {
-    file: String,
-    name: String,
-    why: String,
-}
-
-/// An entry of `stays` that does not read.
-#[derive(Debug, thiserror::Error)]
-#[error("{0:?} in `stays` is not `<file>: <function>: <why>` with a reason of its own")]
-pub struct NoReason(String);
-
-impl Stays {
-    /// What stands in the place of a reason that nobody wrote yet.
-    const UNSAID: &str = "<why>";
-
-    fn shown(&self, f: &mut fmt::Formatter<'_>, line: usize) -> fmt::Result {
-        let Stays { file, name, why } = self;
-        writeln!(f, "{file}:{line}: fn {name} stays free: {why}")
-    }
-}
-
-impl FromStr for Stays {
-    type Err = NoReason;
-
-    fn from_str(text: &str) -> Result<Stays, NoReason> {
-        let parts: Vec<&str> = text.splitn(3, ": ").map(str::trim).collect();
-        match parts.as_slice() {
-            [file, name, why] if !why.is_empty() && !why.contains(Stays::UNSAID) => Ok(Stays {
-                file: (*file).to_owned(),
-                name: (*name).to_owned(),
-                why: (*why).to_owned(),
-            }),
-            _ => Err(NoReason(text.to_owned())),
-        }
-    }
-}
-
-impl TryFrom<String> for Stays {
-    type Error = NoReason;
-
-    fn try_from(text: String) -> Result<Stays, NoReason> {
-        text.parse()
-    }
-}
-
-impl fmt::Display for Stays {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}: {}", self.file, self.name, self.why)
-    }
-}
-
-impl From<Stays> for String {
-    fn from(stays: Stays) -> String {
-        stays.to_string()
-    }
 }
 
 /// What a repository's files say beside its list.
@@ -88,8 +20,6 @@ impl From<Stays> for String {
 pub struct Judged {
     /// The functions that the list doesn't name, each with its file.
     pub new: Vec<(String, Free)>,
-    /// The functions that the list lets stay free, each with its line.
-    pub stays: Vec<(usize, Stays)>,
     /// The functions that the list names and no file holds any more, each with its file.
     pub gone: Vec<(String, String)>,
     /// The files that do not read as Rust; nothing is said of their functions.
@@ -110,37 +40,23 @@ impl Standing {
     /// The list's file, in the root of its repository.
     pub const FILE: &str = "free-functions.toml";
 
-    /// The free functions of `text` that belong on a type, in `file`; none for a type that the repository calls plain.
-    fn found(&self, file: &str, text: &str) -> Result<Vec<Free>, Unread> {
-        let mut free = Free::of(text).map_err(|source| Unread {
-            file: file.to_owned(),
-            source,
-        })?;
-        free.retain(|free| !self.plain.contains(&free.on));
-        Ok(free)
-    }
-
     /// What `files`, each with its text, say beside the list.
     pub fn judge<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Judged {
         let mut left = self.standing.clone();
-        let mut stays = self.stays.clone();
         let mut judged = Judged::default();
         for (file, text) in files {
-            let free = match self.found(file, text) {
+            let free = match Free::of(text) {
                 Ok(free) => free,
-                Err(unread) => {
+                Err(source) => {
                     left.remove(file);
-                    stays.retain(|stays| stays.file != file);
-                    judged.unread.push(unread);
+                    judged.unread.push(Unread {
+                        file: file.to_owned(),
+                        source,
+                    });
                     continue;
                 }
             };
             for free in free {
-                let named = |stays: &Stays| stays.file == file && stays.name == free.name;
-                if let Some(at) = stays.iter().position(named) {
-                    judged.stays.push((free.line, stays.remove(at)));
-                    continue;
-                }
                 let names = left.get_mut(file);
                 let at = names
                     .as_ref()
@@ -154,13 +70,11 @@ impl Standing {
         let gone = left
             .into_iter()
             .flat_map(|(file, names)| names.into_iter().map(move |name| (file.clone(), name)));
-        let unfound = stays.into_iter().map(|Stays { file, name, .. }| (file, name));
-        judged.gone = gone.chain(unfound).collect();
+        judged.gone = gone.collect();
         judged
     }
 
-    /// The list without the functions that are gone from `files`. One that names none yet takes all that `files` hold; to
-    /// any other a function comes by hand, with its reason.
+    /// The list without the functions that are gone from `files`; one that names none yet takes all that they hold.
     pub fn taken_anew<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Standing, Unread> {
         let Judged { new, gone, unread, .. } = self.judge(files);
         if let Some(unread) = unread.into_iter().next() {
@@ -173,12 +87,10 @@ impl Standing {
             }
         }
         for (file, name) in gone {
-            let names = anew.standing.get_mut(&file);
-            let stood = names.and_then(|names| names.iter().position(|one| *one == name).map(|at| names.remove(at)));
-            if stood.is_none()
-                && let Some(at) = anew.stays.iter().position(|one| one.file == file && one.name == name)
+            if let Some(names) = anew.standing.get_mut(&file)
+                && let Some(at) = names.iter().position(|one| *one == name)
             {
-                anew.stays.remove(at);
+                names.remove(at);
             }
         }
         anew.standing.retain(|_, names| !names.is_empty());
@@ -186,26 +98,8 @@ impl Standing {
     }
 }
 
-/// What to do with `free` of `file`: the way that the rule asks for, and the very line for one that it is wrong about.
-struct Mend<'j> {
-    file: &'j str,
-    free: &'j Free,
-}
-
-impl fmt::Display for Mend<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Mend { file, free } = self;
-        write!(
-            f,
-            "{free}: make it a method, or a trait's where the type is another crate's. Where that is wrong, put `\"{file}: {}: \
-             {}\",` into `stays = [ ]` at the top of {}, with your reason in place of {}",
-            free.name,
-            Stays::UNSAID,
-            Standing::FILE,
-            Stays::UNSAID,
-        )
-    }
-}
+/// What to do with a function that belongs on a type.
+const MEND: &str = "make it a method, or a trait's where the type is another crate's";
 
 impl Judged {
     /// Whether the files say what the list says.
@@ -264,23 +158,18 @@ impl OnGitHub<'_> {
 
 impl fmt::Display for OnGitHub<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Judged {
-            new,
-            stays,
-            gone,
-            unread,
-        } = self.judged;
+        let Judged { new, gone, unread } = self.judged;
         for Unread { file, source } in unread {
             self.show(f, file, source.line, &format!("it does not read: {source}"))?;
         }
         for (file, free) in new {
-            self.show(f, file, free.line, &Mend { file, free }.to_string())?;
+            self.show(f, file, free.line, &format!("{free}: {MEND}"))?;
         }
         for (file, name) in gone {
             let says = format!("fn {name} is free no more: take it out of {}", Standing::FILE);
             self.show(f, file, 1, &says)?;
         }
-        stays.iter().try_for_each(|(line, stays)| stays.shown(f, *line))
+        Ok(())
     }
 }
 
@@ -290,10 +179,7 @@ impl fmt::Display for Judged {
             writeln!(f, "{unread}")?;
         }
         for (file, free) in &self.new {
-            writeln!(f, "{file}:{}: {}", free.line, Mend { file, free })?;
-        }
-        for (line, stays) in &self.stays {
-            stays.shown(f, *line)?;
+            writeln!(f, "{file}:{}: {free}: {MEND}", free.line)?;
         }
         for (file, name) in &self.gone {
             writeln!(
