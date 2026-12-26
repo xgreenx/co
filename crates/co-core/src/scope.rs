@@ -54,7 +54,7 @@ impl InScope {
         texts.sort();
         let hash = Sha256::digest(texts.join("\n"));
         InScope {
-            texts: Some(hex::encode(&hash[..8])),
+            texts: Some(hex::encode(hash)),
             ..self
         }
     }
