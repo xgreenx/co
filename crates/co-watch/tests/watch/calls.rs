@@ -273,6 +273,7 @@ impl Seats {
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
             sides: Arc::new(Other(Vec::new())),
             sizes: Arc::new(Sizes::default()),
+            seed: 0,
             looked: Looked::default(),
         };
         let seats = Seats { desk, rows, duty };
@@ -993,19 +994,44 @@ fn a_role_that_is_all_at_work_hears_of_an_open_seat_beside_its_work() {
         .map(|sent| (sent.to.join(" "), sent.wake, sent.notice))
         .collect();
     told.sort_by(|one, other| one.0.cmp(&other.0));
-    let rides = (FIRST.to_owned(), Some(Wake::Ride), true);
+    let drawn = told[0].0.clone();
+    let other = if drawn == FIRST { SECOND } else { FIRST };
+    let rides = (drawn.clone(), Some(Wake::Ride), true);
     let wakes = (LEAD.to_owned(), Some(Wake::Now), true);
     assert_eq!(told, [rides, wakes]);
     assert_eq!(seats.called(), [""; 0], "once");
     seats.desk.at("2026-12-17T10:08:00Z");
-    assert_eq!(seats.called(), [SECOND], "the next one");
+    assert_eq!(seats.called(), [other], "the next one");
 
     seats.desk.at("2026-12-17T10:11:00Z");
-    assert!(seats.hears(FIRST).is_some(), "its turn ends");
+    assert!(seats.hears(&drawn).is_some(), "its turn ends");
     seats.desk.at("2026-12-17T10:14:00Z");
-    seats.is(SECOND, "developer", Idle);
-    assert_eq!(seats.called(), [SECOND]);
-    seats.take(SECOND, Some(URL)).unwrap();
+    seats.is(other, "developer", Idle);
+    assert_eq!(seats.called(), [other]);
+    seats.take(other, Some(URL)).unwrap();
+}
+
+/// Breaks: ask those at work by their conversations or by who judged before, and one of them hears first each time; or
+/// draw the author or a member that is off.
+#[test]
+fn of_a_role_that_is_all_at_work_anyone_may_hear_first() {
+    let mut first = BTreeSet::new();
+    for seed in 0..32 {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Working);
+        seats.is(FIRST, "developer", Presence::Working);
+        seats.desk.hire(THIRD, "dry-third", "developer");
+        seats.is(THIRD, "developer", Presence::Off);
+        seats.verdict(FIRST, "developer", Decision::Approve);
+        seats.duty.sizes = Arc::new(Sizes::of(&[(FIRST, 100), (SECOND, 900)]));
+        seats.duty.seed = seed;
+        seats.github(Told { sha: NEXT, ..READY });
+        let mut told = seats.called();
+        told.retain(|to| to != LEAD);
+        assert_eq!(told.len(), 1, "one at a time: {told:?}");
+        first.extend(told);
+    }
+    assert_eq!(first, [FIRST, SECOND].map(str::to_owned).into());
 }
 
 /// Breaks: give a seat to two; give it to one of another role or to who wrote the request; or tell nobody who has it.

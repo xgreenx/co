@@ -1,4 +1,11 @@
-use std::sync::Arc;
+use std::{
+    hash::{
+        BuildHasher as _,
+        Hasher as _,
+        RandomState,
+    },
+    sync::Arc,
+};
 
 use co_core::{
     PullRequestRef,
@@ -59,6 +66,8 @@ impl Starting<'_> {
             ),
             sides: Arc::new(Bonded(Arc::clone(daemon.store.reading()))),
             sizes: Arc::new(daemon.machine(staff)),
+            // The standard library seeds its hashers by chance.
+            seed: RandomState::new().build_hasher().finish(),
             looked: calls::Looked::default(),
         };
         self.start(calls)?;

@@ -678,6 +678,7 @@ impl Company {
             ),
             sides: Arc::new(Other(Vec::new())),
             sizes: Arc::new(Sizes::default()),
+            seed: 0,
             looked: CallsLooked::default(),
         }
     }
