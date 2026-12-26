@@ -6,13 +6,13 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use co_core::{At, Build, Decision, Sha, TakeSaid, Taken, Verdict};
+use co_core::{At, Build, Conclusion, Decision, Sha, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, linked, pull, session, verdict_of};
 use co_github::crowd::Few;
-use co_github::{Ci, MainRow, OpenPull, RollupState};
+use co_github::{Ci, MainRow, OpenPull, RollupState, WorkflowRun};
 use co_messages::answer::{Answer, Asking};
 use co_messages::members::KeptStaff;
 use co_watch::calls::CallBoard;
@@ -22,6 +22,7 @@ use co_watch::event::{GitHubEvent, PrChange};
 use co_watch::hook::Kind;
 use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::prs::Hears as _;
+use jiff::Timestamp;
 
 use crate::duties::Desk;
 
@@ -63,7 +64,8 @@ impl Judge {
         fs::create_dir_all(&build).expect("the settings' folder");
         let row = |repo: &str| {
             format!(
-                "[[main]]\nrepo = \"{repo}\"\nbranch = \"main\"\nworkflows = {{}}\nrepair = \"30m\"\nmost_ready = 2\n"
+                "[[main]]\nrepo = \"{repo}\"\nbranch = \"main\"\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nstops_merges = true\n\
+                 repair = \"30m\"\nmost_ready = 2\n"
             )
         };
         fs::write(build.join("runs.toml"), row(HIDDEN) + &row(REPO)).expect("the rows");
@@ -172,6 +174,25 @@ impl Crowding {
         };
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
+    }
+
+    /// The main branch is red by the run at `url`.
+    fn reddens(&self, url: &str) -> WorkflowRun {
+        let runs = [REPO, "ci.yml", "push", "main"].map(str::to_owned);
+        let red = WorkflowRun {
+            id: 7,
+            workflow: "ci.yml".to_owned(),
+            head: HEAD.parse().expect("a commit"),
+            head_repo: REPO.to_owned(),
+            url: url.to_owned(),
+            started: Timestamp::UNIX_EPOCH.into(),
+            changed: Timestamp::UNIX_EPOCH.into(),
+            conclusion: Some(Conclusion::Failure),
+            attempt: 1,
+        };
+        let kept = &self.github.workflow_runs;
+        kept.lock().expect("the runs").insert(runs, vec![red.clone()]);
+        red
     }
 }
 
@@ -365,7 +386,62 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         tip: tip(branch, "a").expect("a branch"),
         since: "2026-12-17T10:05:00+00:00".parse().expect("a time"),
         told: None,
+        mends: None,
+        room: false,
     }
+}
+
+/// Breaks: leave a mend of the red main branch at the end of the line; ask nobody to make room, or twice; ask for a change
+/// that names no run or another one, or once the branch passes; or count the request that went back to a draft against the mend.
+#[test]
+fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
+    let full = || vec![open(5, "a.rs"), open(12, "b.rs")];
+    let mut crowding = Crowding::new(full());
+    let asks = |crowding: &Crowding, branch: &str, text: &str| {
+        crowding.judge.refused_at(None, &["c.rs"], text, tip(branch, "a"))
+    };
+    let run = "https://github.com/ada/company/actions/runs/7";
+    let mends = format!("Mends: {run}/job/3");
+    let passes = asks(&crowding, "sign", &mends).expect("no place");
+    assert!(!passes.contains("makes room"), "{passes}");
+
+    let red = crowding.reddens(run);
+    let other = format!("Mends: {run}1");
+    for (branch, text) in [("door", ""), ("bell", "Alone: main is red"), ("lamp", &other)] {
+        let why = asks(&crowding, branch, text).expect("no place");
+        assert!(!why.contains("makes room"), "{text}: {why}");
+    }
+    let why = asks(&crowding, "oven", &mends).expect("no place");
+    assert!(
+        why.contains(&red.url) && why.contains("makes room") && why.contains("0 before it"),
+        "{why}"
+    );
+    assert_eq!(in_line(&crowding), ["oven", "sign", "door", "bell", "lamp"]);
+
+    let told = crowding.told();
+    let [(to, text)] = told.as_slice() else {
+        panic!("one hears: {told:?}")
+    };
+    assert!(
+        to == LEAD && text.contains("`oven`") && text.contains(&red.url) && text.contains("tell its author"),
+        "{to}: {text}"
+    );
+    assert!(asks(&crowding, "oven", &mends).is_some());
+    assert_eq!(crowding.told(), [], "it was asked already");
+
+    let aside = OpenPull {
+        draft: true,
+        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
+        ..open(12, "b.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), aside]);
+    crowding.reddens(run);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("is free for your branch `oven`"),
+        "{told:?}"
+    );
+    assert!(asks(&crowding, "sign", "").is_some(), "the draft counts for the others");
 }
 
 /// Break: count a draft whose author heard of a place as one of those that are done and as one that was called.
@@ -626,7 +702,8 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
         .refused(None, &["a.rs", "b.rs"], "");
     let rest = "What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a \
                 version, or a file that the manager alone pushes joins no other: say why in a line of its text, `Alone: \
-                <why>`. It waits for a place too";
+                <why>`. It waits for a place too. One that mends the red main branch names the run, `Mends: <its link>`, and \
+                goes first";
     let says = format!(
         "{REPO} has 2 open requests that are ready or finished, and at most 2 may be. Yours goes into another: nearest is \
          {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your files. `co pr join {URL}`, from the folder \
@@ -753,4 +830,55 @@ fn only_what_is_done_counts_and_only_what_may_be_joined_is_told() {
         1,
         "nobody pushed for eleven minutes"
     );
+}
+
+/// Breaks: leave a second mend before all others once the main branch passes; or ask a team lead to make room for it then.
+#[test]
+fn a_mend_waits_like_any_other_once_the_main_branch_passes() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let asks = |crowding: &Crowding, branch: &str, text: &str| {
+        crowding.judge.refused_at(None, &["c.rs"], text, tip(branch, "a"))
+    };
+    assert!(asks(&crowding, "door", "").is_some());
+    let run = "https://github.com/ada/company/actions/runs/7";
+    let red = crowding.reddens(run);
+    let mends = format!("Mends: {run}");
+    assert!(asks(&crowding, "oven", &mends).is_some_and(|why| why.contains("0 before it")));
+    assert_eq!(in_line(&crowding), ["oven", "door"]);
+
+    let passed = WorkflowRun {
+        id: 8,
+        conclusion: Some(Conclusion::Success),
+        ..red
+    };
+    let runs = &crowding.github.workflow_runs;
+    runs.lock()
+        .expect("the runs")
+        .values_mut()
+        .for_each(|runs| runs.push(passed.clone()));
+    assert_eq!(crowding.told(), []);
+    assert_eq!(in_line(&crowding), ["door", "oven"]);
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
+}
+
+/// Break: let a mend of the red main branch take the place that another was called for.
+#[test]
+fn whoever_was_called_keeps_the_place_when_a_mend_comes() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let asks = |crowding: &Crowding, branch: &str, text: &str| {
+        crowding.judge.refused_at(None, &["c.rs"], text, tip(branch, "a"))
+    };
+    assert!(asks(&crowding, "door", "").is_some());
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("is free for your branch `door`"),
+        "{told:?}"
+    );
+    let run = "https://github.com/ada/company/actions/runs/7";
+    crowding.reddens(run);
+    assert!(asks(&crowding, "oven", &format!("Mends: {run}")).is_some());
+    assert_eq!(asks(&crowding, "door", ""), None);
 }
