@@ -92,7 +92,6 @@ use co_shown::{Line, PageFile, Site};
 use co_staff::staff::Standings;
 use co_store::board::Boards;
 use co_store::publish::LOG;
-use co_store::queue::Queues;
 use co_store::roster::Callers;
 use co_usage::Tally;
 use co_watch::calls::{CallBoard, CallNews, CalledSends};
@@ -106,6 +105,7 @@ use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
+use co_watch::queues::Queues;
 use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
 use co_watch::unnamed::StoreScreens;
@@ -917,7 +917,7 @@ impl<'d> Routes<'d> {
         };
         let queues = Queues {
             store: Arc::clone(store.reading()),
-            carry: self.carry.clone(),
+            standings: Arc::clone(&self.standings),
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
