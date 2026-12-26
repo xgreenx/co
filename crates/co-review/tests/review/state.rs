@@ -11,6 +11,7 @@ use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, app, c
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::{Activity, Carries, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState, Tips};
+use co_messages::queue::HeldPr;
 use co_review::state::Kept;
 use co_store::task::NoCarry;
 
@@ -318,16 +319,29 @@ fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
 }
 
 /// Break: print no hold, and the block of a held PR reads as one that merges; take no answer for no hold, and so does
-/// one whose holds nobody tells.
+/// one whose holds nobody tells; name the holder of a hold for another's finding, and its author asks the wrong one.
 #[test]
 fn a_held_pr_names_who_holds_it_and_says_when_nobody_tells() -> Outcome {
     let desk = Desk::open()?;
     let hold = Told::hold()?;
     let ends = format!("({} or the manager ends it: co pr unhold {URL})", hold.by);
     let held = format!("\nmergeable: yes (CLEAN)\nheld: {hold} {ends}\nchecks: ");
-    desk.holds.0.replace(Some(vec![hold]));
+    desk.holds.0.replace(Some(vec![hold.clone()]));
     let printed = Answers::passing().state(&desk, URL)?;
     assert!(printed.contains(&held), "{printed}");
+
+    let found = HeldPr {
+        finder: Some("rev-1".to_owned()),
+        ..hold
+    };
+    desk.holds.0.replace(Some(vec![found]));
+    let printed = Answers::passing().state(&desk, URL)?;
+    for words in [
+        ", for a finding of rev-1: it drops the old column",
+        "(rev-1 or the manager ends it: ",
+    ] {
+        assert!(printed.contains(words), "{words}: {printed}");
+    }
 
     desk.holds.0.replace(None);
     let printed = Answers::passing().state(&desk, URL)?;

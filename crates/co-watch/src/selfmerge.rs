@@ -7,7 +7,7 @@ use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo};
+use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo, TEAM_LEAD, WATCHER};
 use co_github::{Acting, AskAgain, GitHub, Seen};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -407,11 +407,16 @@ where
             }
         }
         let tell = |(sender, left): (String, Vec<String>)| {
+            let (to, whose) = match sender.as_str() {
+                // Nobody reads what goes to the daemon.
+                WATCHER => (TEAM_LEAD.to_owned(), "The daemon's"),
+                _ => (sender, "Your"),
+            };
             let text = format!(
-                "Your merge line does not merge by itself:\n{}\n{BY_HAND}",
+                "{whose} merge line does not merge by itself:\n{}\n{BY_HAND}",
                 left.join("\n")
             );
-            Tell::notice(sender, text, Wake::Now)
+            Tell::notice(to, text, Wake::Now)
         };
         Ok(left.into_iter().map(tell).collect())
     }

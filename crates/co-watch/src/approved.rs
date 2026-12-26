@@ -219,8 +219,14 @@ impl fmt::Display for Waits<'_> {
             Waits::Verdicts(groups) => write!(f, "a verdict of {}", Turn::positions(groups)),
             Waits::Conflict(base) => write!(f, "a merge of {base}, which it conflicts with"),
             Waits::Owner => write!(f, "{OWNER}'s merge"),
-            Waits::Lift(HeldPr { by, at, reason, .. }) => {
-                write!(f, "the end of {}'s hold, set {at}: {reason}", called(by))
+            Waits::Lift(HeldPr {
+                by, at, reason, finder, ..
+            }) => {
+                write!(f, "the end of {}'s hold", called(by))?;
+                if let Some(finder) = finder {
+                    write!(f, " by the word of {}", called(finder))?;
+                }
+                write!(f, ", set {at}: {reason}")
             }
             Waits::Author(author) => write!(f, "{author}, its author, to merge it"),
             Waits::Line => f.write_str("its merge line"),

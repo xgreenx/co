@@ -11,7 +11,7 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_store::store::ReadStore;
 use co_store::task::Step;
-use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
+use co_watch::checks::{Check, Checks, ChecksTold, LabelsNow, OwnChecks, OwnCosts, TestsOf};
 use co_watch::dockerkeep::DockerNews;
 use co_watch::duty::Duty as _;
 use jiff::{SignedDuration, Timestamp};
@@ -142,6 +142,15 @@ impl Company {
 
     /// The same, where the company gives `labels`.
     fn looks_by(&self, labels: Option<Labels>, hours: i64, removes: bool) -> (Vec<String>, Option<String>) {
+        let mut duty = self.duty(Box::new(move || Ok(labels.clone())), removes);
+        let now = self.closed + SignedDuration::from_hours(hours);
+        let tells = duty.pass(&mut ChecksTold::default(), now).expect("a pass");
+        let told = tells.into_iter().map(|tell| tell.text).collect();
+        (told, duty.tried()[0].failed.clone())
+    }
+
+    /// The check, by the labels that `labels` reads at each look.
+    fn duty(&self, labels: LabelsNow, removes: bool) -> Checks<Docker> {
         let build = tempfile::tempdir().expect("a build");
         let row = format!(
             "[[check]]\nname = \"tests\"\nevery = \"1d\"\nto = \"team-lead\"\n\
@@ -167,11 +176,7 @@ impl Company {
                 github: Arc::new(FakeGitHub::default()),
             },
         );
-        let mut duty = duty.hearing(Some(heard));
-        let now = self.closed + SignedDuration::from_hours(hours);
-        let tells = duty.pass(&mut ChecksTold::default(), now).expect("a pass");
-        let told = tells.into_iter().map(|tell| tell.text).collect();
-        (told, duty.tried()[0].failed.clone())
+        duty.hearing(Some(heard))
     }
 
     /// The ids of the containers that went.
@@ -325,6 +330,29 @@ fn a_company_that_gives_no_labels_has_a_failed_check() {
     assert!(company.docker.held(|held| held.asked.is_empty()));
 }
 
+/// Break: read the labels once as the check starts, and it goes on failing after the company gave them.
+#[test]
+fn labels_given_later_count_from_the_next_look() {
+    let company = Company::new();
+    let labels = Labels {
+        test_of: "test-of".to_owned(),
+        keep: "keep".to_owned(),
+    };
+    let given = Arc::new(Mutex::new(None));
+    let read = Arc::clone(&given);
+    let mut duty = company.duty(Box::new(move || Ok(read.lock().expect("the labels").clone())), false);
+    let mut told = ChecksTold::default();
+    let now = company.closed + SignedDuration::from_hours(25);
+
+    duty.pass(&mut told, now).expect("a pass");
+    assert!(duty.tried()[0].failed.is_some(), "no labels");
+
+    *given.lock().expect("the labels") = Some(labels);
+    duty.pass(&mut told, now + SignedDuration::from_hours(25))
+        .expect("a pass");
+    assert_eq!(duty.tried()[0].failed, None);
+}
+
 /// Break: let it run where nobody keeps Docker's machine, and a daemon over a copy of the store removes real containers.
 #[test]
 fn it_waits_where_nothing_is_heard_of_docker() {
@@ -337,7 +365,7 @@ fn it_waits_where_nothing_is_heard_of_docker() {
     let tests = TestsOf {
         home: Home::at("/home/ada"),
         store: Arc::new(ReadStore::folder(company.tasks.root())),
-        labels: None,
+        labels: Box::new(|| Ok(None)),
     };
     let mut duty = Checks::new(
         checks,

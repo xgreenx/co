@@ -10,15 +10,16 @@ use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{At, Clock, CompanySession, Limit, Never, StaffLimits};
 use co_fixtures::member_name;
 use co_fixtures::store::{command, repository};
+use co_fixtures::tasks::{HEAD, URL, pull};
 use co_messages::envelope::{
-    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Recipient, SentTo,
-    SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, UnwokenAsk, UnwokenRoute,
+    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MergeAsk, MessageId, Recipient,
+    SentTo, SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, UnwokenAsk, UnwokenRoute,
     WOKEN_LIMIT,
 };
 use co_messages::members::Reach;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom, MailroomError};
-use co_messages::messages::record::{Record, Sent, Wake};
+use co_messages::messages::record::{ByItself, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::notices::{NoticeError, WakeNotices, WatcherSends};
 use co_store::called::called;
@@ -687,6 +688,54 @@ impl Desk {
             limits: Arc::default(),
         }
     }
+}
+
+/// Breaks: log the notice alone, and nothing merges; write a second line for the same head; send the same text for another
+/// head, which a manager who has not read the first is not sent.
+#[test]
+fn the_watchers_own_merge_line_stands_once_for_each_head() {
+    let desk = Desk::new();
+    let sends = desk.watcher(Reach {
+        directory: Arc::new(directory()),
+    });
+    let line = |sha: &str| MergeAsk {
+        pr: pull(URL),
+        sha: sha.to_owned(),
+        tested_on: HEAD.to_owned(),
+        joint: false,
+        unnamed: None,
+        by_itself: Some(ByItself { after: Vec::new() }),
+    };
+    let stands = || {
+        desk.room.read(|mailroom| {
+            let pr = pull(URL);
+            let lines = mailroom.last_merge_lines(&pr);
+            lines
+                .map(|line| (line.id, line.by.clone(), line.sha.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let later = "b".repeat(40);
+    sends.merge_line(&line(HEAD), "What: it is newer.").expect("a line");
+    let first = stands();
+    // Another text, since the same one is not sent again to who has not read it.
+    sends
+        .merge_line(&line(HEAD), "What: it is new.")
+        .expect("no second line");
+    let again = stands();
+    sends.merge_line(&line(&later), "What: it is newer.").expect("a line");
+    let second = stands();
+
+    let [(line, by, sha)] = first.as_slice() else {
+        panic!("one line: {first:?}")
+    };
+    assert_eq!((by.as_str(), sha.as_str()), (WATCHER, HEAD));
+    assert_eq!(again, first);
+    assert!(desk.room.logged(*line).notice, "nobody answers it");
+    assert!(
+        matches!(second.as_slice(), [(next, _, sha)] if next > line && *sha == later),
+        "{second:?}"
+    );
 }
 
 /// Python's `from_watcher` with `notice=False`, as `watch_runs` asks the managers of a billing block: from the

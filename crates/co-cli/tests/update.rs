@@ -21,13 +21,14 @@ use std::time::Duration;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::daemon::managers::{Leads, Managers};
+use co_cli::cmd::daemon::managers::Managers;
 use co_cli::cmd::settings::Setting;
-use co_cli::cmd::update::duties::{Fault, Rehearsed};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
-use co_cli::cmd::update::trial::{Candidate, Tries};
+use co_cli::cmd::update::proofs::Proofs;
+use co_cli::cmd::update::trial::Tries;
 use co_cli::cmd::update::version::{VersionArgs, Way};
+use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
     Update, UpdateArgs,
@@ -36,7 +37,7 @@ use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_command::shim::{Opening, OpeningKind, Shim};
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::daemon::{Route, Serves as _, Socket, Unanswered, ask};
+use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
     SystemClock, WATCHER, Whole as _,
@@ -56,6 +57,7 @@ use co_messages::send::{Secrets, Sending};
 use co_store::order::Subtask;
 use co_store::origin::NAMED;
 use co_store::store::Store;
+use co_watch::train::{End, LastCall};
 use co_web::Served;
 use jiff::{SignedDuration, Timestamp};
 use rustix::process::getuid;
@@ -1956,6 +1958,40 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     );
 }
 
+/// Breaks, each in turn: look at each file the daemon noted, and a new question starts it anew; leave out the same files
+/// for every job, and the page never hears of one it keeps.
+#[test]
+fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let live = Setting::ALL.into_iter().filter(|setting| !setting.at_start());
+    let files: Vec<String> = live.map(|setting| format!("build/{}", setting.file())).collect();
+    let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
+    read.push("build/limits.toml");
+    for job in EVERY_JOB {
+        checkout.reading(job, &[]);
+    }
+    checkout.reading(Job::Daemon, &read);
+    checkout.reading(Job::Page, &["build/questions.toml"]);
+    checkout.started(EVERY_JOB);
+    for file in &files {
+        fs::write(checkout.root.join(file), "new").expect("a setting");
+    }
+    checkout.root.commit_paths(&["build"], "new");
+    checkout.merged();
+
+    let ran = checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
+
+    checkout.started([Job::Page]);
+    checkout.limit("one");
+    checkout.update(&[("LOADED", "1")]);
+    let after = [Job::Page, Job::Daemon].map(Kickstart::kickstart);
+    assert_eq!(checkout.kicks(), after, "a limit is kept from the start");
+}
+
 /// Break: take a missing file for one that stands, and the page reads no new `page.toml` until it starts for another reason.
 #[test]
 fn a_setting_a_job_found_missing_restarts_it_once_it_stands() {
@@ -2261,8 +2297,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "shell.toml",
             "slack.toml",
             "times.toml",
-            "triggers.toml",
-            "version.toml"
+            "triggers.toml"
         ]
     );
 }
@@ -3081,12 +3116,11 @@ struct Office {
     store: Arc<Store>,
 }
 
-/// Two managers, a team lead and a developer.
+/// Two managers and a developer.
 static STAFF: LazyLock<String> = LazyLock::new(|| {
     [
         hired("2026-12-17T10:00:00+00:00", "local_m1", "manager-1", "manager"),
         hired("2026-12-17T10:00:00+00:00", "local_m2", "manager-2", "manager"),
-        hired("2026-12-17T10:00:00+00:00", "local_lead", "lead-1", "team-lead"),
         hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"),
     ]
     .map(|line| line + "\n")
@@ -3193,57 +3227,6 @@ fn a_failure_tells_each_manager_once_until_its_tree_or_step_changes() {
         );
     }
     assert_eq!(office.inbox("local_dev"), []);
-}
-
-/// Breaks: send it to the managers; name no report; take a rehearsal that did not run through for a bad version.
-#[test]
-fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
-    let office = Office::open();
-    let leads = Leads(Arc::new(office.managers()));
-    let commit = "a".repeat(40);
-    let rehearsed = Rehearsed {
-        version: "0.3.0".parse().expect("a version"),
-        commit: commit.parse().expect("a commit"),
-        faults: vec![Fault::Flood(11), Fault::Restless(6)],
-        midnight: true,
-    };
-    let unrehearsed = Rehearsed {
-        faults: vec![Fault::Unrehearsed],
-        ..rehearsed.clone()
-    };
-
-    leads.serve(rehearsed).expect("it is told");
-    leads.serve(unrehearsed).expect("it is told");
-
-    let inbox = office.inbox("local_lead");
-    let [sent, unknown] = inbox.as_slice() else {
-        panic!("two messages: {inbox:?}");
-    };
-    let report = office
-        .home
-        .work()
-        .join("co-update/versions")
-        .join(&commit)
-        .join("duties.log");
-    for told in [sent, unknown] {
-        assert!(told.text.contains(&report.display().to_string()), "{}", told.text);
-    }
-    assert!(
-        unknown.text.contains("co 0.3.0 was not rehearsed") && !unknown.text.contains("go back"),
-        "{}",
-        unknown.text
-    );
-    assert!(sent.sender == WATCHER && !sent.notice, "{sent:?}");
-    for words in [
-        "co 0.3.0 failed",
-        "sent 11 messages",
-        "took 6 % of a core",
-        "A day began meanwhile",
-        &commit,
-    ] {
-        assert!(sent.text.contains(words), "{words}: {}", sent.text);
-    }
-    assert_eq!(office.inbox("local_m1"), []);
 }
 
 /// The failure told last is answered before the log is read, as each merge on main repeats it. Break: `Managers::tell`
@@ -3629,8 +3612,6 @@ struct Versions {
     gone: bool,
     /// The programs that were tried.
     tried: Mutex<Vec<PathBuf>>,
-    /// Each commit whose duties were rehearsed, with its program.
-    rehearsed: Mutex<Vec<(String, PathBuf)>>,
     /// Whether a trial fails.
     faulty: bool,
     /// Whether no link succeeds.
@@ -3641,6 +3622,8 @@ struct Versions {
     draft: &'static str,
     /// Whether somebody closed the requests that are open.
     closed: bool,
+    /// Whether the daemon calls.
+    by_itself: bool,
     /// Whether GitHub tells what became of them.
     told: bool,
 }
@@ -3725,12 +3708,12 @@ impl Versions {
             squashes: false,
             gone: false,
             tried: Mutex::default(),
-            rehearsed: Mutex::default(),
             faulty: false,
             unlinked: false,
             row: None,
             draft: "0.4.0",
             closed: false,
+            by_itself: false,
             told: true,
         }
     }
@@ -3763,8 +3746,15 @@ impl Versions {
         self.called("next", None, Some(done))
     }
 
-    /// `co version <to>` with what `--seen` and `--done` say.
-    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
+    /// Whether `head` may merge by itself.
+    fn merges(&self, head: &str) -> Result<(), Refusal> {
+        let (github, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        Proofs::of(&self.checkout.root, &env, &github, &builds).merges(&sha(head))
+    }
+
+    /// GitHub as it stands, and the environment that a call runs with.
+    fn world(&self) -> (FakeGitHub, Env) {
         let there = if self.gone {
             &self.commits[..1]
         } else {
@@ -3820,6 +3810,12 @@ impl Versions {
         ] {
             env.0.insert(OsString::from(name), OsString::from(value));
         }
+        (github, env)
+    }
+
+    /// `co version <to>` with what `--seen` and `--done` say.
+    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
+        let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
             deaf: false,
@@ -3847,8 +3843,13 @@ impl Versions {
             seen: seen.map(str::to_owned),
             done: done.map(str::to_owned),
             row: self.row.clone(),
+            by_itself: self.by_itself,
         };
-        way.go(&args, &mut out)?;
+        if self.by_itself {
+            way.reports(&args, &mut out)?;
+        } else {
+            way.go(&args, &mut out)?;
+        }
         Ok(String::from_utf8(out).expect("its output"))
     }
 
@@ -3882,16 +3883,6 @@ impl Tries for Versions {
             true => Err(Refusal::new("gate: a take is not refused")),
             false => Ok(()),
         }
-    }
-
-    /// Notes the version whose duties are rehearsed.
-    fn rehearse(&self, candidate: &Candidate<'_>, _log: &Path) -> Result<(), Refusal> {
-        let commit = candidate.commit.to_string();
-        self.rehearsed
-            .lock()
-            .whole()
-            .push((commit, candidate.program.to_owned()));
-        Ok(())
     }
 }
 
@@ -3955,8 +3946,6 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     // The version before is not tried again: it has served.
     let tried = versions.tried.lock().whole().clone();
     assert_eq!(tried.len(), 1);
-    let rehearsed = versions.rehearsed.lock().whole().clone();
-    assert_eq!(rehearsed, [(versions.commits[1].clone(), tried[0].clone())]);
 }
 
 /// Breaks: take the newest version before the open request; take a draft for a release.
@@ -4038,7 +4027,22 @@ fn next_goes_on_once_a_version_that_failed_its_trial_went_live_by_its_number() {
     versions.go("0.3.0").expect("live");
 
     let next = versions.go("next").expect("an answer");
+    assert!(next.starts_with("nothing newer than "), "{next}");
+}
 
+/// Break: wait for an answer about a version that is older than the one that serves.
+#[test]
+fn next_goes_on_once_a_newer_version_than_the_one_that_failed_went_live() {
+    let mut versions = Versions::open("");
+    versions.faulty = true;
+    versions.go("next").expect_err("the trial fails");
+    versions.faulty = false;
+    versions.approved = true;
+    versions.draft = "";
+    versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+    versions.go("0.4.0").expect("a request");
+    versions.go("0.4.0").expect("live");
+    let next = versions.go("next").expect("an answer");
     assert!(next.starts_with("nothing newer than "), "{next}");
 }
 
@@ -4058,6 +4062,62 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
         "{waits}"
     );
     assert!(done.starts_with("nothing newer than "), "{done}");
+}
+
+/// Breaks: write nothing where a trial fails; take a question that had no answer for a stop, or a wait for
+/// somebody's word for such a question.
+#[test]
+fn a_call_of_the_daemon_writes_what_stopped_it() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.approved = true;
+    versions.faulty = true;
+    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let ends = || {
+        versions.go("next").expect("an answer");
+        let last = fs::read(&file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+    };
+    let away = versions.origin.with_extension("away");
+    fs::rename(&versions.origin, &away).expect("no origin");
+    let missed = ends();
+    fs::rename(&away, &versions.origin).expect("the origin again");
+    let stopped = ends();
+
+    assert!(matches!(&missed, End::Missed(_)), "{missed:?}");
+    for stopped in [stopped, ends()] {
+        assert!(
+            matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
+            "{stopped:?}"
+        );
+    }
+}
+
+/// Break: merge the open request.
+#[test]
+fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.approved = true;
+    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let ends = |versions: &Versions| {
+        versions.go("next").expect("an answer");
+        let last = fs::read(&file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+    };
+    let opened = ends(&versions);
+    let waits = ends(&versions);
+    let stood = versions.branches();
+    versions.merged(1);
+    let live = ends(&versions);
+    let newest = ends(&versions);
+
+    assert!(
+        matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1)),
+        "{opened:?}"
+    );
+    assert_eq!((waits, stood.as_str()), (End::Waits, "co-0.3.0"));
+    assert_eq!((live, newest), (End::Live, End::Newest));
 }
 
 /// Breaks: open the request of a version anew once somebody closed it; take a read that failed for one that nobody closed.
@@ -4118,6 +4178,89 @@ fn a_version_merges_only_while_its_program_is_the_pinned_one() {
 
     assert!(refused.contains("the step `merge`"), "{refused}");
     assert_eq!(versions.branches(), "co-0.3.0");
+}
+
+/// Breaks: take the first change for the middle one; count from the version that main named, whatever passed a look.
+#[test]
+fn a_version_says_how_long_its_changes_waited() {
+    let at = |minute: i64| Timestamp::from_second(1_800_000_000 + 60 * minute).expect("a moment");
+    let waited = Waited::of(at(100), [at(90), at(10), at(80)])
+        .expect("three changes")
+        .to_string();
+    assert_eq!(
+        waited,
+        "changes: 3; from a merge to serving: 20 min in the middle, 90 min at worst"
+    );
+    assert_eq!(Waited::of(at(100), []), None);
+
+    let mut versions = Versions::open("");
+    versions.draft = "";
+    versions.approved = true;
+    let answers = [&[RELEASED; 3][..], &[WRONG; 4]].concat();
+    versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
+    versions.go("0.3.0").expect("a request");
+    let first = versions.go("0.3.0").expect("live");
+    versions.go("0.4.0").expect("a request");
+    let second = versions.go("0.4.0").expect("live");
+    assert!(!first.contains("changes: "), "nothing passed before: {first}");
+    assert!(second.contains("changes: 1; from a merge to serving: "), "{second}");
+}
+
+/// What the daemon reads again right before it merges a version. Breaks: leave out the trial's record, the files, or the
+/// program of the pinned checksum; look at the files of the last commit alone.
+#[test]
+fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone() {
+    let mut versions = Versions::open("");
+    versions.go("0.3.0").expect("a request");
+    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
+    versions.merges(&head).expect("it passed");
+
+    let made = |tree: &str, parent: &str| {
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            tree,
+            "-m",
+            "more",
+        ];
+        let made = versions.checkout.git(&[&commit[..], &["-p", parent]].concat());
+        made.trim().to_owned()
+    };
+    let before = format!("{head}^");
+    let same = made(&format!("{head}^{{tree}}"), &before);
+    let untried = versions.merges(&same).expect_err("another commit").to_string();
+    assert_eq!(untried, format!("no trial of this machine passed {same}"));
+
+    let blob = versions.checkout.git(&["hash-object", "-w", "build/version.toml"]);
+    let more = format!("100644,{},more.txt", blob.trim());
+    let with_more = |of: &str| {
+        versions.checkout.git(&["read-tree", of]);
+        versions.checkout.git(&["update-index", "--add", "--cacheinfo", &more]);
+        versions.checkout.git(&["write-tree"]).trim().to_owned()
+    };
+    // The file came with the commit before the last, which changes the pin alone.
+    let wider = made(&with_more(&head), &made(&with_more(&before), &before));
+    versions.checkout.git(&["read-tree", "HEAD"]);
+    let own = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions")
+        .join(&versions.commits[1]);
+    let tried = fs::read_to_string(own.join("tried.json")).expect("the trial's record");
+    fs::write(own.join("tried.json"), tried.replace(&head, &wider)).expect("a record");
+    let refused = versions.merges(&wider).expect_err("another file").to_string();
+    assert_eq!(
+        refused,
+        format!("{wider} changes more.txt, which is no part of the pin")
+    );
+
+    fs::write(own.join("tried.json"), tried).expect("a record");
+    versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+    versions.merges(&head).expect_err("another program");
 }
 
 /// A state of `main` goes live by its name as a numbered version does. Break: fetch a state that no
