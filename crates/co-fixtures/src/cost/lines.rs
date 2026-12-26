@@ -362,6 +362,7 @@ const LINES: &[Line] = &[
                 each: 4,
                 why: "breach: each judgement asks four times for the time of each task's log",
             },
+            TALLY,
         ],
         again: &[],
     },
