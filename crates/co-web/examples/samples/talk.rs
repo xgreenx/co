@@ -156,6 +156,7 @@ impl Desk {
         self.clock.set(at)?;
         let word = Word::About {
             task: task.parse()?,
+            row: None,
             text: text.into(),
         };
         let form = Form {
@@ -227,6 +228,7 @@ pub(crate) fn mail() -> Outcome<Signs> {
 pub(crate) fn sample() -> Outcome<Talk> {
     let ask = Ask {
         task: Some("T-0001".parse()?),
+        row: None,
         before: None,
     };
     Ok(told()?.talk().serve(ask)?)

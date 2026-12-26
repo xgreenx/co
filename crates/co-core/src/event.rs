@@ -252,7 +252,7 @@ pub struct Finished {
     pub met: Vec<MetEnd>,
 }
 
-/// One thing that went wrong in a row's work, and what its owner said of it.
+/// One thing that went wrong in a member's work, and what the member said of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetEnd {
     /// What it was, as the member read it.
@@ -271,6 +271,13 @@ pub enum MetSaid {
     Fault(RowId<'G'>),
     /// It was a single case, for this reason.
     Once(String),
+}
+
+/// A member said of its own reviews what keeps the next one from what they missed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewsJudged {
+    /// Each thing they missed.
+    pub met: Vec<MetEnd>,
 }
 
 /// How a sentence of a row's text stood when the row ended.
@@ -1157,6 +1164,7 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     Finished => "finished",
+    ReviewsJudged => "reviews-judged",
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",

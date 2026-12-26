@@ -114,12 +114,43 @@ fn now() -> At {
     NOW.parse().expect("a moment")
 }
 
-/// Breaks: wake a member at each passed run while it waits for its others; or let a failed one, the last one or one beside
-/// a hold of the queue ride too, and the member rests with its answer in.
+/// Breaks: tell each passed run by itself; keep it past a failed one, past the last one, or for a run of another member;
+/// or forget it as the next pass comes.
+#[test]
+fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() {
+    let case = Case::new();
+    let [first, second, third, fourth, other] = [ADA, ADA, ADA, ADA, "dev"].map(|owner| case.add(owner));
+    let texts = |notices: &[(u64, &str)]| -> Vec<(String, String)> {
+        let each = notices.iter().flat_map(|(id, state)| case.notice(*id, state));
+        let text: Vec<String> = each.map(|(_, text)| text).collect();
+        vec![("local_ada".to_owned(), text.join("\n\n"))]
+    };
+    assert_eq!(case.told(), []);
+    case.end(first, End::Passed);
+    assert_eq!(case.told(), []);
+    assert_eq!(case.told(), []);
+    case.end(second, End::Failed(Some(101)));
+    assert_eq!(case.told(), texts(&[(1, "passed"), (2, "failed, exit code 101")]));
+    case.end(third, End::Passed);
+    assert_eq!(case.told(), []);
+    case.end(fourth, End::Passed);
+    assert_eq!(case.told(), texts(&[(3, "passed"), (4, "passed")]));
+    assert_eq!(case.told(), []);
+    drop(other);
+}
+
+/// Breaks: wake a member at each passed run while it waits for one in another clone; or let a failed one, the last one or
+/// one beside a hold of the queue ride too, and the member rests with its answer in.
 #[test]
 fn a_passed_run_wakes_its_owner_once_none_of_its_others_is_open() {
     let case = Case::new();
-    let [first, second, third, other] = [ADA, ADA, ADA, "dev"].map(|owner| case.add(owner));
+    let [second, third] = [ADA, ADA].map(|owner| case.add(owner));
+    let elsewhere = What {
+        clone: PathBuf::from("/work/pages"),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    let first = case.runs.add(elsewhere, now()).expect("a place");
+    let other = case.add("dev");
     let wakes = || -> Vec<Wake> { case.sent().iter().map(Sent::wakes).collect() };
     wakes();
     case.end(first, End::Passed);

@@ -2247,7 +2247,8 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
     let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
                   local_developer --body-file -`\n";
-    assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
+    let told = recorded(&out, "changes").unwrap_or_default();
+    assert!(told.starts_with(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(last.session, "local_peer");
@@ -2296,7 +2297,8 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
-/// without trimming, and a spaced list records ` lint`; print no `notify` line, and the writer wakes nobody.
+/// without trimming, and a spaced list records ` lint`; print no `notify` line, and the writer wakes nobody; let the next
+/// verdict through without `--met`, or lose what it says, and nobody answers for what a review missed.
 #[test]
 fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
     let desk = Desk::new();
@@ -2310,8 +2312,10 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         )
     );
     let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let owed = format!("\n1. you took your yes on {URL} back at the same commit\n");
+    let (told, asked) = out.split_once("Your reviews missed something:").expect("a question");
     assert_eq!(
-        out,
+        told,
         format!(
             "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
              notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
@@ -2319,6 +2323,13 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
             path = desk.thread().display()
         )
     );
+    assert!(asked.starts_with(&owed), "{asked}");
+    let next = [URL, "approve", "--sha", HEAD];
+    let refused = desk.verdict("peer", &next).expect_err("an answer is owed").to_string();
+    assert!(refused.contains(&owed), "{refused}");
+    let answer = ["--met", "1=once the race shows only under load"];
+    let out = desk.verdict("peer", &[&next[..], &answer].concat()).expect("recorded");
+    assert!(!out.contains("Your reviews missed"), "{out}");
 }
 
 /// A typed approve over a finding the team lead leaves open asks the daemon for the message it names, and prints what
