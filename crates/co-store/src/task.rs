@@ -378,7 +378,7 @@ pub struct Task {
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
     /// The open look at each plan row whose work is merged, by row id.
-    pub looks: BTreeMap<String, LastLook>,
+    pub last_looks: BTreeMap<String, LastLook>,
     /// The plan rows that a look found not to work and that nobody took since.
     pub failed_looks: BTreeSet<String>,
     /// The merged requests that the last look at each plan row was about, by row id.

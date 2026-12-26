@@ -40,7 +40,7 @@ pub struct Looker {
 impl Task {
     /// The open look at `row`: its builder has nothing left to do there, so it counts among nobody's rows in work.
     pub fn look_at(&self, row: &str) -> Option<&LastLook> {
-        self.looks.get(row)
+        self.last_looks.get(row)
     }
 
     /// What opens the look at `row` about `requests`; none where the last look there was about the same ones, open or
@@ -68,10 +68,10 @@ impl Task {
                     holder: None,
                     waits: None,
                 };
-                self.looks.insert(row, look);
+                self.last_looks.insert(row, look);
             }
             Body::LookTaken(taken) => {
-                if let Some(look) = self.looks.get_mut(Row::id_of(&taken.row)) {
+                if let Some(look) = self.last_looks.get_mut(Row::id_of(&taken.row)) {
                     look.holder = Some(Looker {
                         member: member.to_owned(),
                         name: taken.name.clone(),
@@ -80,27 +80,27 @@ impl Task {
                 }
             }
             Body::LookWaits(waits) => {
-                if let Some(look) = self.looks.get_mut(Row::id_of(&waits.row)) {
+                if let Some(look) = self.last_looks.get_mut(Row::id_of(&waits.row)) {
                     look.waits = Some(waits.on.clone());
                 }
             }
             Body::LookEnded(ended) => {
                 let row = Row::id_of(&ended.row);
-                if self.looks.remove(row).is_some() && ended.found.fails() {
+                if self.last_looks.remove(row).is_some() && ended.found.fails() {
                     self.row_takes.shift_remove(row);
                     self.failed_looks.insert(row.to_owned());
                 }
             }
             // Somebody works on the row again, or it is over.
             Body::Taken(taken) => {
-                self.looks.remove(Row::id_of(&taken.row));
+                self.last_looks.remove(Row::id_of(&taken.row));
                 self.failed_looks.remove(Row::id_of(&taken.row));
             }
             Body::Left(left) => {
-                self.looks.remove(Row::id_of(&left.row));
+                self.last_looks.remove(Row::id_of(&left.row));
             }
             Body::Finished(finished) => {
-                self.looks.remove(Row::id_of(&finished.row));
+                self.last_looks.remove(Row::id_of(&finished.row));
                 self.failed_looks.remove(Row::id_of(&finished.row));
             }
             _ => {}
