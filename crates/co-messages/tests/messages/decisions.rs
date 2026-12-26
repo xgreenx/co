@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
+use std::slice;
 use std::sync::Arc;
 
 use co_core::company::OWNER;
@@ -289,7 +290,7 @@ fn a_start_names_the_rows_a_stop_holds_and_keeps_their_decisions_for_later() -> 
     let stopped = format!("\nStopped, so do no work on them: {}/B.", company.task);
     assert!(text.ends_with(&stopped), "{text}");
     assert_eq!(daemon.new_for("developer")?, [""; 0]);
-    company.hold(&[company.task.clone()])?;
+    company.hold(slice::from_ref(&company.task))?;
     assert_eq!(daemon.new_for("developer")?, ["the log is short"]);
     Ok(())
 }
