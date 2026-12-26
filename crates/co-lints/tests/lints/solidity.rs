@@ -161,3 +161,18 @@ fn a_project_that_does_not_read_says_why() {
         assert_eq!((all.finds.len(), all.read.len()), (0, 0));
     }
 }
+
+/// Break: tell of the side before as if it were the change's own text.
+#[test]
+fn a_side_before_that_does_not_read_is_named_as_that() {
+    let refused = r#"{"errors":[{"severity":"error","message":"no","formattedMessage":"Error: the old pragma\n"}]}"#;
+    let before = [("src/Checks.sol", CHECKS)];
+    let after = [("src/Holes.sol", HOLES)];
+    let all = Printed(FORGE, refused).finds(&before, &after);
+    assert_eq!(
+        all.unread,
+        [
+            "the contracts below ./chain/: as they stood before the change, with the settings and the libraries of now: solc refuses them: Error: the old pragma"
+        ]
+    );
+}

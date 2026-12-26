@@ -17,7 +17,10 @@ use co_core::{
     System,
     daemon::ask,
 };
-use co_github::github::pull_request::PullRequest;
+use co_github::{
+    GitHub,
+    github::pull_request::PullRequest,
+};
 use co_lints::{
     LintRules,
     Linted,
@@ -64,8 +67,23 @@ impl Company<'_> {
             runner: &System::default(),
         };
         let rules = self.lint_rules()?;
-        let Some(Given { read, clone }) = contracts.given(&change, &rules) else {
-            return Ok(Some(linted));
+        let (read, clone) = match contracts.given(&change, &rules) {
+            Ok(Some(Given { read, clone })) => (read, clone),
+            Ok(None) => return Ok(Some(linted)),
+            Err(away) => {
+                let files = self.github()?.changed_files(pr);
+                // The other lints have looked all the same.
+                let away = match files {
+                    Ok(files) => away.linted(&files),
+                    Err(why) => Linted {
+                        unread: vec![format!(
+                            "the contracts: {away}; the request's files: {why}"
+                        )],
+                        ..Linted::default()
+                    },
+                };
+                return Ok(Some(linted.join(away)));
+            }
         };
         let linted = linted.join(read.linted);
         if !Switched::asked(&rules) {
