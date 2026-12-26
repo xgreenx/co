@@ -239,8 +239,8 @@ fn a_new_row_that_says_it_comes_after_an_open_one_is_asked_for_its_after_cell() 
 }
 
 /// An open row of another task, and a new one that asks for much the same.
-const COUNTER: &str = "| Counter: the porter counts each letter that comes in by hour and writes the number on the board | free (developer) |  | `letters.rs` | 2 | open |\n";
-const BOARD: &str = "| Board: a board in the hall shows the number of letters that the porter counts by hour | free (developer) |  | `letters.rs` | 2 | open |\n";
+const COUNTER: &str = "| Counter: the porter counts the letters that come in by hour, day and street, and writes the number on the board in the hall | free (developer) |  | `letters.rs` | 2 | open |\n";
+const BOARD: &str = "| Board: a board in the hall shows the number of letters that the porter counts by hour, day and street | free (developer) |  | `letters.rs` | 2 | open |\n";
 /// [`ANSWER`], and what sets the new row apart.
 const APART: &str = "first = \"Core\"\nbeside = \"Fee and Docs\"\ntests = \"the peer, as Fee is written\"\nnear = \"Counter owns the count\"\n";
 
@@ -251,8 +251,8 @@ fn a_new_row_near_an_open_one_says_what_differs() {
     let split = Split::new();
     split.0.beside("T-0004", &plan(&[COUNTER]));
     let more = plan(&[&ROWS[..], &[BOARD]].concat());
-    let near = "- `Board` asks for much the same as:\n  - T-0004/Counter: The porter counts each letter that comes in by \
-                hour and writes the number on the board (both own `letters.rs`)\n";
+    let near = "- `Board` asks for much the same as:\n  - T-0004/Counter: The porter counts the letters that come in by \
+                hour, day and street, and writes the number on the board in the hall (both own `letters.rs`)\n";
     let blank = format!("{ANSWER}near = \" \"\n");
     for answer in [None, Some(ANSWER), Some(blank.as_str())] {
         split.refused(&more, answer);
@@ -276,6 +276,27 @@ fn two_near_rows_of_one_write_are_named_once() {
     assert_eq!(why.matches("asks for much the same as").count(), 1, "{why}");
     let own = format!(
         "- `Counter` asks for much the same as:\n  - {}/Board: ",
+        split.0.task()
+    );
+    assert!(why.contains(&own), "{why}");
+}
+
+/// Break: hold each row of a write against the later ones alone, and a short row is not told of the long one before it, which
+/// is not near to it.
+#[test]
+fn a_short_row_is_near_a_long_one_of_the_same_write() {
+    let split = Split::new();
+    let long = COUNTER.replace(
+        " | free",
+        ". A lamp burns in the cellar until morning. Bread is baked twice on market days and sold warm at the back door. The \
+         gardener waters roses, trims hedges, sweeps leaves and mends the broken fence behind the old stable. Guests hang \
+         coats beside the mirror, leave umbrellas near the stairs and sign their names in a blue book | free",
+    );
+    let why = split.plan(&plan(&[&ROWS[..], &[&long, BOARD]].concat()), None);
+    let why = why.expect("a refusal");
+    assert!(!why.contains("- `Counter` asks"), "{why}");
+    let own = format!(
+        "- `Board` asks for much the same as:\n  - {}/Counter: ",
         split.0.task()
     );
     assert!(why.contains(&own), "{why}");

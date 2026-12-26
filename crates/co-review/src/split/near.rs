@@ -130,16 +130,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let texts: Vec<Vec<String>> =
             open.iter().map(|one| one.row.sentences()).collect();
         let likeness = Likeness::of(&texts);
-        let near = |&at: &usize| {
-            let near = likeness.near(at).into_iter();
-            let near = near.filter(|other| *other > at || !new.contains(other));
-            let near: Vec<NearRow> = near
-                .take(SHOWN)
-                .map(|other| open[other].near(&open[at]))
-                .collect();
-            (!near.is_empty()).then(|| (open[at].row.id().to_owned(), near))
-        };
-        Ok(NearRows(new.iter().filter_map(near).collect()))
+        // A long text may be near to a short one that is not near to it, so each new row is asked for its own.
+        let mut named: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut rows = Vec::new();
+        for &at in &new {
+            let mut near = likeness.near(at);
+            near.retain(|other| !named.contains(&(*other, at)));
+            near.truncate(SHOWN);
+            if near.is_empty() {
+                continue;
+            }
+            named.extend(near.iter().map(|other| (at, *other)));
+            let near = near.into_iter().map(|other| open[other].near(&open[at]));
+            rows.push((open[at].row.id().to_owned(), near.collect()));
+        }
+        Ok(NearRows(rows))
     }
 
     /// Refused where `split`, the line of `rewrite` that makes `text` of the plan `held`, has an answer that says nothing of
