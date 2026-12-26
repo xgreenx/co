@@ -690,7 +690,8 @@ impl Desk {
     }
 }
 
-/// Breaks: log the notice alone, and nothing merges; write a line for the same head twice.
+/// Breaks: log the notice alone, and nothing merges; write a line for the same head twice; send the same text for another
+/// head, which a manager who has not read the first is not sent.
 #[test]
 fn the_watchers_own_merge_line_stands_once_for_each_head() {
     let desk = Desk::new();

@@ -378,7 +378,9 @@ impl WatcherSends {
                 what: What::said(&sent.text),
             }))
         };
-        self.log(TEAM_LEAD, text, Wake::Ride, |sent| sent, line).map(drop)
+        // A manager who has not read a text yet is not sent the same again, and the line would go with it.
+        let text = format!("{text}\nIts head: {}", merge.sha);
+        self.log(TEAM_LEAD, &text, Wake::Ride, |sent| sent, line).map(drop)
     }
 
     /// Logs what `shaped` makes of the watcher's notice, and the record that `with` makes of that. The staff is read before the mailroom's lock; under it, only
