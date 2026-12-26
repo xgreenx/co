@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 use co_core::company::Settings;
 use co_core::daemon::StoreId;
 use co_core::{
-    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, System,
-    TEAM_LEAD, WATCHER,
+    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, RunError,
+    SANDBOX, System, TEAM_LEAD, UNSTARTED, WATCHER,
 };
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_store::log::LogRow as _;
@@ -63,8 +63,6 @@ const LOG: &str = "events.jsonl";
 /// The home of the copy's processes in its folder, and the store in that home.
 const HOME: &str = "h";
 const STORE: &str = "store";
-/// What runs a program in a sandbox.
-const SANDBOX: &str = "/usr/bin/sandbox-exec";
 /// The sandbox of a rehearsal.
 pub const PROFILE: &str = include_str!("duties/sandbox.sb");
 /// The log of its daemon, in its folder.
@@ -233,9 +231,18 @@ pub struct Handover<'a> {
 }
 
 impl Handover<'_> {
-    /// Whether this system has the sandbox that the daemons run in.
-    pub fn has_sandbox() -> bool {
-        Path::new(SANDBOX).exists()
+    /// Whether the sandbox that the daemons run in starts here: only macOS has it, and none starts inside another one.
+    /// Refused where it fails otherwise, which says nothing of either.
+    pub fn has_sandbox() -> Result<bool, RunError> {
+        if !Path::new(SANDBOX).exists() {
+            return Ok(false);
+        }
+        let argv = [SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"].map(str::to_owned);
+        let done = System::default().run(&Command::new(argv, CALL))?;
+        if done.code == Some(UNSTARTED) {
+            return Ok(false);
+        }
+        done.checked().map(|_| true)
     }
 
     /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables that it serves with: it

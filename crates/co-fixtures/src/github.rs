@@ -671,17 +671,14 @@ impl FakeGitHub {
         self.fails(batch)?;
         let paused = |owner: &str| self.paused.iter().any(|account| account == owner);
         let (unread, read): (Vec<_>, Vec<_>) = prs.iter().cloned().partition(|pr| paused(pr.repo.owner()));
-        let used_up = || GitHubError::Paused {
-            left: Duration::from_secs(60 * 60),
-        };
         if read.is_empty() && !unread.is_empty() {
-            return Err(used_up());
+            return Err(FakeGitHub::used_up());
         }
         let told = found
             .filter(|(pr, _)| read.contains(pr))
             .map(|(pr, value)| (pr, value.clone()))
             .collect();
-        Ok(Answers::new(told, Unread::all(&unread, used_up())))
+        Ok(Answers::new(told, Unread::all(&unread, FakeGitHub::used_up())))
     }
 
     /// How `prs` merge now: a first answer once, else what a test set.
@@ -809,6 +806,60 @@ impl Acting for FakeGitHub {
     }
 }
 
+impl FakeGitHub {
+    /// What an account whose limit is used up answers.
+    fn used_up() -> GitHubError {
+        GitHubError::Paused {
+            left: Duration::from_secs(60 * 60),
+        }
+    }
+
+    /// The request at `url` stands as the one at `other`: its checks, its merge, its files and who touched it.
+    pub fn stands_as(&mut self, other: &str, url: &str) {
+        fn same<T: Clone>(told: &mut BTreeMap<String, T>, other: &str, url: &str) {
+            if let Some(stands) = told.get(other).cloned() {
+                told.insert(url.to_owned(), stands);
+            }
+        }
+        same(&mut self.ci, other, url);
+        same(&mut self.merge_state, other, url);
+        same(&mut self.activities, other, url);
+        same(&mut self.files, other, url);
+        same(&mut self.touched, other, url);
+    }
+
+    /// `pr` as the look number `nth` shows it.
+    fn look(&self, nth: usize, pr: &PullRequestRef) -> Result<Option<Look>> {
+        let (asked, url) = (slice::from_ref(pr), pr.to_string());
+        let (mut merges, mut activities) = (
+            self.merge_state_of(asked)?.whole()?,
+            self.by_pr(Batch::Activity, &self.activities, asked)?.whole()?,
+        );
+        let (Some(merge), Some(activity), Some(ci)) =
+            (merges.remove(pr), activities.remove(pr), self.ci_at(nth).get(&url))
+        else {
+            return Ok(None);
+        };
+        let pushed = self
+            .since
+            .lock()
+            .whole()
+            .as_ref()
+            .and_then(|since| since.pushed.clone());
+        let head = pushed.unwrap_or_else(|| self.looked_heads.get(nth).unwrap_or(&ci.head).clone());
+        let base = self.prs.get(&url).map_or_else(
+            || Base {
+                branch: ci.base.clone(),
+                tip: commit_id(BASE_TIP),
+            },
+            |pr| self.base(pr),
+        );
+        let parents = self.parents_at(&head)?;
+        let tips = Tips { base, head, parents };
+        Ok(Some(Look { merge, activity, tips }))
+    }
+}
+
 impl GitHub for FakeGitHub {
     fn pull_request(&self, pr: Option<&str>, _repo: Option<&RepoName>, _cwd: &Path) -> Result<PullRequest> {
         self.called("pull_request", 1);
@@ -890,36 +941,23 @@ impl GitHub for FakeGitHub {
         self.by_pr(Batch::PrStates, &self.states, prs)
     }
 
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
-        self.called("look", 1);
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
+        self.called("looks", prs.len());
         let nth = self.looks_asked.fetch_add(1, Ordering::Relaxed);
-        let (asked, url) = (slice::from_ref(pr), pr.to_string());
-        let (mut merges, mut activities) = (
-            self.merge_state_of(asked)?.whole()?,
-            self.by_pr(Batch::Activity, &self.activities, asked)?.whole()?,
-        );
-        let (Some(merge), Some(activity), Some(ci)) =
-            (merges.remove(pr), activities.remove(pr), self.ci_at(nth).get(&url))
-        else {
-            return Ok(None);
-        };
-        let pushed = self
-            .since
-            .lock()
-            .whole()
-            .as_ref()
-            .and_then(|since| since.pushed.clone());
-        let head = pushed.unwrap_or_else(|| self.looked_heads.get(nth).unwrap_or(&ci.head).clone());
-        let base = self.prs.get(&url).map_or_else(
-            || Base {
-                branch: ci.base.clone(),
-                tip: commit_id(BASE_TIP),
-            },
-            |pr| self.base(pr),
-        );
-        let parents = self.parents_at(&head)?;
-        let tips = Tips { base, head, parents };
-        Ok(Some(Look { merge, activity, tips }))
+        let (mut looks, mut unread, mut paused) = (ByPr::new(), Unread::default(), None);
+        for pr in prs {
+            match self.look(nth, pr) {
+                Err(error) if error.limited() => {
+                    unread.extend(Unread::all(slice::from_ref(pr), FakeGitHub::used_up()));
+                    paused = Some(error);
+                }
+                look => looks.extend(look?.map(|look| (pr.clone(), look))),
+            }
+        }
+        match paused {
+            Some(error) if unread.prs().count() == prs.len() => Err(error),
+            _ => Ok(Answers::new(looks, unread)),
+        }
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>> {

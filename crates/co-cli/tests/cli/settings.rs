@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
 use co_cli::provenance::Provenance;
-use co_core::company::Settings;
+use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Env, Home, Sha};
 use co_fixtures::Program as _;
@@ -1489,6 +1489,7 @@ impl Origin {
         }
         let path = origin.join(file);
         let was = fs::read_to_string(&path).unwrap_or_default();
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
         fs::write(&path, format!("{text}{was}"))?;
         Origin::git(origin, &["add", "--", file])?;
         Origin::git(origin, &["commit", "--quiet", "--message", file])?;
@@ -1617,6 +1618,46 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
         .split_once("Main has these already, which stop no merge:")
         .map(|(_, had)| had);
     assert!(had.is_some_and(|had| had.contains(STALE.1)), "{refused}");
+    Ok(())
+}
+
+/// A version of co may lay another text than the program that runs here, and its request brings it: it passes as the very
+/// commit that the version's trial on this machine passed. Breaks: let a text pass by what the pin names alone; take the
+/// record of another commit; or let a text pass that the trial did not lay.
+#[test]
+fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
+    let origin = Origin::open()?;
+    let hook = "build/git-hooks/company/pre-push";
+    let stops = |told: Result<Files, String>| matches!(told, Err(why) if why.contains(&format!("{hook}: it is not the text co lays")));
+    let alone = origin.commit("main~0", hook, "# another text\n")?;
+    assert!(stops(origin.lets(COMPANY, &alone)?), "nobody lays that text");
+
+    let rev = "f".repeat(40);
+    let pin =
+        format!("[dependencies]\nco-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n");
+    let version = origin.commit(&alone, "build/co/Cargo.toml", &pin)?;
+    assert!(stops(origin.lets(COMPANY, &version)?), "no trial laid it");
+
+    let home = Home::at(origin.sample.1.path());
+    let own = home.work().join("co-update/versions").join(&rev);
+    fs::create_dir_all(&own)?;
+    let tried = |head: &str, laid: &str| {
+        let record = format!("{{\"head\":\"{head}\",\"back\":false,\"laid\":[\"{laid}\"]}}");
+        fs::write(own.join("tried.json"), record)
+    };
+    tried(&alone, hook)?;
+    assert!(
+        stops(origin.lets(COMPANY, &version)?),
+        "the trial was of another commit"
+    );
+    tried(&version, "bin/co")?;
+    assert!(stops(origin.lets(COMPANY, &version)?), "the trial laid another file");
+    tried(&version, hook)?;
+    let told = origin.lets(COMPANY, &version)?;
+    assert!(
+        matches!(&told, Ok(Files::Pass(told)) if told.contains(hook)),
+        "{told:?}"
+    );
     Ok(())
 }
 

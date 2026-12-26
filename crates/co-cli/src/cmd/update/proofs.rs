@@ -25,6 +25,16 @@ pub(crate) struct Tried {
     pub(crate) head: Sha,
     /// Whether the request takes the version after it back.
     pub(crate) back: bool,
+    /// The files that the version laid in the checkout, which the request brings beside the pin.
+    #[serde(default)]
+    pub(crate) laid: Vec<String>,
+}
+
+impl Tried {
+    /// What the last trial of `version` passed on, in the trials' `folder`; none without one that passed.
+    pub(crate) fn of(folder: &Path, version: &Commit) -> Result<Option<Tried>, Refusal> {
+        Proofs::read(&folder.join(version.rev.as_str()).join(TRIAL))
+    }
 }
 
 /// The trials' folder, beside where the main checkout and GitHub are read.
@@ -99,7 +109,7 @@ impl Proofs<'_> {
 
     /// What the last trial of `version` on this machine passed on; none without one that passed.
     pub(crate) fn tried(&self, version: &Commit) -> Result<Option<Tried>, Refusal> {
-        self.kept(version, TRIAL)
+        Tried::of(&self.folder, version)
     }
 
     /// Keeps what the trial of `version` passed on.
@@ -109,9 +119,13 @@ impl Proofs<'_> {
 
     /// What `file` keeps of `version`; none where it is not there.
     pub(crate) fn kept<T: DeserializeOwned>(&self, version: &Commit, file: &str) -> Result<Option<T>, Refusal> {
-        let file = self.own(version).join(file);
+        Proofs::read(&self.own(version).join(file))
+    }
+
+    /// What `file` keeps; none where it is not there.
+    fn read<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, Refusal> {
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let text = fs::read(&file).if_there().map_err(|e| unread(e.to_string()))?;
+        let text = fs::read(file).if_there().map_err(|e| unread(e.to_string()))?;
         text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
             .transpose()
     }

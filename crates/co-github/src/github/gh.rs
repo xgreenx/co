@@ -343,13 +343,8 @@ impl GitHub for Gh {
         self.api.each::<PathsRaw, _>(prs)
     }
 
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
-        let read = self
-            .api
-            .pull_requests::<LookRaw>(slice::from_ref(pr))?
-            .whole()?
-            .remove(pr);
-        Ok(read.and_then(Look::of))
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
+        Ok(self.api.pull_requests::<LookRaw>(prs)?.map(|_, raw| Look::of(raw)))
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>> {
