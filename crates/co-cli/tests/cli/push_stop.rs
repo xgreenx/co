@@ -6,15 +6,17 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use co_command::ghapp::handed::{Handed, Secret, Wanted};
-use co_core::daemon::Request;
+use co_core::daemon::{Request, Route as _};
 use co_core::{At, PrMends, PrRow};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{TaskFolder, linked, pull, session};
+use co_github::{Cause, GitHubReadRoute, Told};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{StoreError, Write};
 use co_store::task::TaskFile;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::ran::short_home;
@@ -213,6 +215,47 @@ fn a_push_is_refused_while_gh_s_login_is_closed() {
     stand_in.serve(|_: Request<Wanted>| Answer::of(&Handed::Token(Secret("a-token".to_owned()))));
     let refused = case.refused("grace", &["push", "origin", "lights"]);
     assert!(refused.contains("nothing was sent"), "{refused}");
+}
+
+/// Break: let a push go where the question ends with an error.
+#[test]
+fn a_push_is_refused_where_github_answers_with_an_error() {
+    let case = Case::new();
+    let gh = "#!/bin/sh\necho 'gh: Server Error (HTTP 500)' >&2\nexit 1\n";
+    case.path("bin/gh").script(gh).expect("a gh that fails");
+    assert_eq!(
+        case.goes("grace", &["push", "origin", "lights"]),
+        "",
+        "nothing is stopped"
+    );
+    case.holds_but(&["Brakes"]);
+    let refused = case.refused("grace", &["push", "origin", "lights"]);
+    for part in ["nothing was sent", "could not be asked", "HTTP 500", "`git push` again"] {
+        assert!(refused.contains(part), "{refused}");
+    }
+}
+
+/// Break: refuse a push for an answer that is only late.
+#[test]
+fn a_push_goes_where_the_answer_takes_too_long() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    case.path("bin/gh").login_closes(case.home.path()).expect("it closes");
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<IgnoredAny>| match asked.route.as_str() {
+        GitHubReadRoute::NAME => Answer::of(&Told::Unread(Cause {
+            why: "gh ran past 20s and was ended".to_owned(),
+            answered: false,
+            limited: false,
+            late: true,
+        })),
+        _ => Answer::refused("not this one"),
+    });
+    let said = case.goes("grace", &["push", "origin", "lights"]);
+    assert!(said.contains("the stop is not asked, so the push goes"), "{said}");
 }
 
 /// Break: answer none for a stop of every row.

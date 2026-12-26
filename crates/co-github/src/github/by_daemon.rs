@@ -5,7 +5,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::daemon::{self, Daemon, Route};
+use co_core::daemon::{self, Daemon, Route, Unanswered};
 use co_core::{Clock as _, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -446,7 +446,7 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
         let daemon = self.daemon.as_ref();
         let daemon = daemon.ok_or_else(|| GitHubError::untold("there is no daemon to ask"))?;
         loop {
-            match daemon::ask::<GitHubReadRoute>(daemon, ask, ANSWERS).map_err(GitHubError::untold)? {
+            match daemon::ask::<GitHubReadRoute>(daemon, ask, ANSWERS)? {
                 Told::Full => SystemClock.sleep(PLACE),
                 told => return Ok(told),
             }
@@ -749,6 +749,15 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             |github| github.issue_text(issue),
             || Ok(Read::IssueText { issue: issue.clone() }),
         )
+    }
+}
+
+impl From<Unanswered> for GitHubError {
+    fn from(why: Unanswered) -> GitHubError {
+        match why {
+            Unanswered::Deadline(_) | Unanswered::Late(_) => GitHubError::Late(why.to_string()),
+            why => GitHubError::untold(why),
+        }
     }
 }
 

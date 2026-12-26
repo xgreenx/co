@@ -1,7 +1,8 @@
 //! Whether the owner's stop holds a push, asked by `co git` before git runs one. A push is refused
 //! where the open pull request of a branch it sends is for rows the stop holds, or, where no linked request has that
 //! branch, where its pusher owns one open row and the stop holds that row. A commit, a fetch and every other command go
-//! on. A push it cannot place is told and goes, and so does every push while the store or GitHub does not answer.
+//! on. A push it cannot place is told and goes. While a stop stands, a push is refused where the question whether it is
+//! held ends with an error, and goes where the answer only takes too long.
 
 use std::env;
 use std::ffi::OsStr;
@@ -10,7 +11,8 @@ use std::path::{Path, PathBuf};
 
 use co_command::git::GitCall;
 use co_core::{GitDir, PullRequestRef, Refusal, Repo};
-use co_github::{GitHub as _, GitReads as _};
+use co_github::{GitHub as _, GitHubError, GitReads as _};
+use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 
 use crate::Company;
@@ -116,6 +118,31 @@ pub(crate) enum Held {
     Refused(String),
     /// It goes, since the stop cannot place it.
     Unplaced(String),
+    /// It is refused, since the question whether the stop holds it ended with an error.
+    Unread(String),
+}
+
+/// Why the stop has no answer on a push.
+enum Unasked {
+    /// It did not come in its time.
+    Late(GitHubError),
+    /// The question ended with an error.
+    Failed(Refusal),
+}
+
+impl From<GitHubError> for Unasked {
+    fn from(error: GitHubError) -> Unasked {
+        match error.late() {
+            true => Unasked::Late(error),
+            false => Unasked::Failed(error.into()),
+        }
+    }
+}
+
+impl From<Refusal> for Unasked {
+    fn from(why: Refusal) -> Unasked {
+        Unasked::Failed(why)
+    }
 }
 
 impl Held {
@@ -135,6 +162,10 @@ impl Held {
             None => None,
             Some(Held::Refused(why)) => Some(Refusal::new(format!(
                 "nothing was sent: {why}. Your commits stay in the clone: `git push` again once the stop is lifted."
+            ))),
+            Some(Held::Unread(why)) => Some(Refusal::new(format!(
+                "nothing was sent: {why}. Your commits stay in the clone: `git push` again in a moment, and tell your team \
+                 lead where it stays so."
             ))),
             Some(Held::Unplaced(why)) => {
                 // Standard error may be closed; the push goes all the same.
@@ -160,8 +191,25 @@ impl Held {
                 "its remote is no GitHub repository co knows".to_owned(),
             )));
         };
+        match Held::placed(company, store, &stopped, (&repo, push)) {
+            Ok(held) => Ok(held),
+            Err(Unasked::Late(error)) => Err(error.into()),
+            Err(Unasked::Failed(why)) => Ok(Some(Held::Unread(format!(
+                "all work is {}, and whether this push is held could not be asked: {why}",
+                stopped.hold()
+            )))),
+        }
+    }
+
+    /// How `stopped` stands to `push`, which goes to `repo`.
+    fn placed(
+        company: &Company<'_>,
+        store: &ReadStore,
+        stopped: &Stopped,
+        (repo, push): (&Repo, &Push),
+    ) -> Result<Option<Held>, Unasked> {
         let github = company.github()?;
-        let tasks = store.tasks()?.tasks;
+        let tasks = store.tasks().map_err(Refusal::from)?.tasks;
         let mut unplaced = None;
         for branch in &push.branches {
             let branch = match branch {
@@ -172,7 +220,7 @@ impl Held {
                 unplaced = Some(Held::Unplaced("the folder is on no branch".to_owned()));
                 continue;
             }
-            let linked = github.open_pr(&repo, &branch)?.and_then(|pr| {
+            let linked = github.open_pr(repo, &branch)?.and_then(|pr| {
                 let task = tasks.iter().find(|task| task.open() && task.prs.contains_key(&pr))?;
                 Some((pr, task))
             });
@@ -181,7 +229,7 @@ impl Held {
                     let rows = task.pr_rows.get(&pr).map_or(&[][..], Vec::as_slice);
                     stopped
                         .holds_request(&task.id, rows)
-                        .then(|| Held::request(&pr, &task.id, rows, &stopped))
+                        .then(|| Held::request(&pr, &task.id, rows, stopped))
                 }
                 None => match stopped.only_row() {
                     Some((task, row)) if stopped.holds_row(task, row) => Some(Held::Refused(format!(
