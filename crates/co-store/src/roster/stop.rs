@@ -81,11 +81,6 @@ impl Except {
         self.0.union(&more.0).cloned().collect()
     }
 
-    /// What of this `other` does not name.
-    pub fn beside(&self, other: &Except) -> Except {
-        self.0.difference(&other.0).cloned().collect()
-    }
-
     /// Whether all that goes on here goes on under `other` too.
     pub fn within(&self, other: &Except) -> bool {
         self.names().all(|named| match named.split_once('/') {

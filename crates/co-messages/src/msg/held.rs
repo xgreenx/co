@@ -101,13 +101,6 @@ impl HoldNotices {
         if last.as_deref() == Some(text.as_str()) || before.is_some() && before == stands {
             return Ok(None);
         }
-        // Rows that go on beside the others are told by their names alone.
-        let text = match (before, stands) {
-            (Some(before), Some(stands)) if !before.is_empty() && before.within(stands) => {
-                let_go(&stands.beside(before))
-            }
-            _ => text,
-        };
         let members: BTreeSet<String> = reach.directory.roles.values().flatten().cloned().collect();
         let live = self.present.live(&members)?;
         // Under a hold a wake may have read its messages, and a session may have ended: the lift reaches both.
@@ -124,7 +117,7 @@ impl HoldNotices {
             .filter(|member| (live.contains(*member) || more.contains(*member)) && Some(member.as_str()) != knows)
             .cloned()
             .collect();
-        let post = |to: Vec<String>, many: &str| -> Result<Option<Told>, Refusal> {
+        let post = |to: Vec<String>, many: &str, text: String| -> Result<Option<Told>, Refusal> {
             let address = match to.as_slice() {
                 [] => return Ok(None),
                 [one] => one.clone(),
@@ -133,7 +126,7 @@ impl HoldNotices {
             let notice = WatcherNotice {
                 address: address.clone(),
                 to,
-                text: text.clone(),
+                text,
                 at: now,
                 wake: Wake::Now,
             };
@@ -143,34 +136,46 @@ impl HoldNotices {
         let told = match (&roster.hold, before) {
             // Members end their turns on a stop of every turn, so a list after one is news to each.
             (Some(hold), Some(before)) if !hold.of_every_turn() && !before.is_empty() => {
-                let changed = self.changed(&reach.directory, &hear, before, hold)?;
-                post(changed.into_iter().collect(), CHANGED)?
+                let (changed, rows) = self.changed(&reach.directory, &hear, before, hold)?;
+                // Rows that go on beside the others are told by their names alone.
+                let text = match before.within(&hold.except) {
+                    true => let_go(&rows),
+                    false => text,
+                };
+                post(changed.into_iter().collect(), CHANGED, text)?
             }
-            _ => post(hear, EVERY_LIVE)?,
+            _ => post(hear, EVERY_LIVE, text)?,
         };
         drop(turn);
         Ok(told)
     }
 
-    /// Those of `members` that own an open row which `before` held and `hold` lets go on, or the other way round.
+    /// Those of `members` that own an open row which `before` held and `hold` lets go on, or the other way round, and those
+    /// rows.
     fn changed(
         &self,
         directory: &Directory,
         members: &[String],
         before: &Except,
         hold: &Hold,
-    ) -> Result<BTreeSet<String>, Refusal> {
-        let mut changed = BTreeSet::new();
+    ) -> Result<(BTreeSet<String>, Except), Refusal> {
+        let (mut changed, mut rows) = (BTreeSet::new(), BTreeSet::new());
         for task in self.store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
             let plan = self.store.text(&task.id, TaskFile::Plan)?;
             for row in Plan::from(plan.as_str()).open_rows() {
                 if before.lets(&task.id, row.id()) == hold.holds(&task.id, row.id()) {
-                    let owners = members.iter().filter(|member| row.owned_by(directory.label(member)));
-                    changed.extend(owners.cloned());
+                    let owners: Vec<&String> = members
+                        .iter()
+                        .filter(|member| row.owned_by(directory.label(member)))
+                        .collect();
+                    if !owners.is_empty() {
+                        rows.insert(format!("{}/{}", task.id, row.id()));
+                    }
+                    changed.extend(owners.into_iter().cloned());
                 }
             }
         }
-        Ok(changed)
+        Ok((changed, rows.into()))
     }
 }
 

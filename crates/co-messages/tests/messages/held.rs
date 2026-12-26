@@ -597,12 +597,20 @@ fn a_changed_list_is_told_to_those_whose_rows_it_changes() {
     );
 }
 
-/// Breaks: name every row that goes on; tell the same rows twice; take what was told for the list before it, and a row let
+/// Breaks: name every row that goes on, or one that nobody owns; tell the same rows twice; take what was told for the list before it, and a row let
 /// go later is told with the one before; or tell a member whose rows it leaves as they are.
 #[test]
 fn a_row_let_go_is_told_by_its_name_alone() {
     let desk = Desk::new();
-    desk.plans("T-0001", &[("Row", "dev-1"), ("Lamp", "dev-1"), ("Till", "dev-1")]);
+    desk.plans(
+        "T-0001",
+        &[
+            ("Row", "dev-1"),
+            ("Lamp", "dev-1"),
+            ("Till", "dev-1"),
+            ("Free", "free (developer)"),
+        ],
+    );
     let let_go = |when: &str, row: &str| {
         format!(r#"{{"kind": "letgo", "at": "{when}", "entry": "u-2", "words": "go on", "rows": ["T-0001/{row}"]}}"#)
     };
@@ -623,7 +631,10 @@ fn a_row_let_go_is_told_by_its_name_alone() {
     assert_eq!(desk.wakes(LEAD), [Some(Wake::Now)]);
     assert_eq!(desk.ask(MANAGER, everyone()), Ok(None));
 
-    desk.roster(&[&HIRED, &first, &lamp, &till]);
+    let free = let_go("2026-12-17T11:05:00.500000+00:00", "Free");
+    desk.roster(&[&HIRED, &first, &lamp, &free]);
+    assert_eq!(desk.ask(MANAGER, everyone()), Ok(None));
+    desk.roster(&[&HIRED, &first, &lamp, &free, &till]);
     desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told(), Some(word("Till")));
     assert_eq!(desk.ask(MANAGER, everyone()), Ok(None));
