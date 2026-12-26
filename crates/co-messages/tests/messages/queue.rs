@@ -94,10 +94,10 @@ fn started(before: &[Record], after: &[Record]) -> (TempDir, Room) {
 trait Look {
     /// The room over the same log, opened again from `folder`.
     fn reopened(folder: &TempDir) -> Self;
-    /// The ids of the asks in `member`'s queue at `now`.
-    fn queue(&self, member: &str, now: At) -> Vec<MessageId>;
+    /// The ids of the asks in `member`'s queue.
+    fn queue(&self, member: &str) -> Vec<MessageId>;
     fn inbox(&self, member: &str) -> Inbox;
-    fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str], now: At) -> Option<&'a str>;
+    fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str]) -> Option<&'a str>;
 }
 
 impl Look for Room {
@@ -105,16 +105,16 @@ impl Look for Room {
         Room::of(Mailroom::open(&folder.path().join("messages")).expect("a reopen"))
     }
 
-    fn queue(&self, member: &str, now: At) -> Vec<MessageId> {
-        self.read(|mailroom| mailroom.inbox(member).queue(now).map(|m| m.id).collect())
+    fn queue(&self, member: &str) -> Vec<MessageId> {
+        self.read(|mailroom| mailroom.inbox(member).queue().map(|m| m.id).collect())
     }
 
     fn inbox(&self, member: &str) -> Inbox {
         self.read(|mailroom| mailroom.inbox(member).clone())
     }
 
-    fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str], now: At) -> Option<&'a str> {
-        self.read(|mailroom| mailroom.dispatch(members, spare, now))
+    fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str]) -> Option<&'a str> {
+        self.read(|mailroom| mailroom.dispatch(members, spare))
     }
 }
 
@@ -122,9 +122,9 @@ impl Look for Room {
 fn a_message_that_owes_an_answer_asks_from_the_genesis_line_on_and_one_before_it_asks_nothing() {
     let old = Record::Sent(sent(1, LEAD, &[DEV]));
     let (_folder, room) = started(&[old], &[Record::Sent(sent(2, LEAD, &[DEV, ARCH]))]);
-    assert_eq!(room.queue(DEV, at(10)), [id(2)]);
-    assert_eq!(room.queue(ARCH, at(10)), [id(2)]);
-    assert_eq!(room.queue(LEAD, at(10)), [], "a sender's own message asks it nothing");
+    assert_eq!(room.queue(DEV), [id(2)]);
+    assert_eq!(room.queue(ARCH), [id(2)]);
+    assert_eq!(room.queue(LEAD), [], "a sender's own message asks it nothing");
     assert_eq!(
         room.inbox(DEV).unread().count(),
         2,
@@ -156,7 +156,7 @@ fn a_notice_an_offer_a_meetings_message_an_answer_and_the_watchers_message_ask_n
             Record::Sent(sent(7, ARCH, &[DEV])),
         ],
     );
-    assert_eq!(room.queue(DEV, at(10)), [id(7)]);
+    assert_eq!(room.queue(DEV), [id(7)]);
 }
 
 #[test]
@@ -172,9 +172,9 @@ fn an_answer_resolves_the_one_ask_it_names_and_a_message_naming_none_resolves_no
             Record::Sent(answer(4, &first)),
         ],
     );
-    assert_eq!(room.queue(DEV, at(10)), [id(2)]);
+    assert_eq!(room.queue(DEV), [id(2)]);
     assert_eq!(
-        room.queue(LEAD, at(10)),
+        room.queue(LEAD),
         [id(3)],
         "the plain message asks the lead, the answer does not"
     );
@@ -188,8 +188,8 @@ fn a_hand_resolves_the_ask_for_its_member_and_asks_the_member_it_goes_to() {
         ..sent(2, DEV, &[ARCH])
     };
     let (_folder, room) = started(&[], &[Record::Sent(asked), Record::Sent(hand)]);
-    assert_eq!(room.queue(DEV, at(10)), []);
-    assert_eq!(room.queue(ARCH, at(10)), [id(2)]);
+    assert_eq!(room.queue(DEV), []);
+    assert_eq!(room.queue(ARCH), [id(2)]);
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn a_park_until_a_message_answered_already_leaves_the_ask_in_the_queue() {
         ],
     );
     assert!(room.read(|mailroom| mailroom.answered(id(2))));
-    assert_eq!(room.queue(DEV, at(10)), [id(1)]);
+    assert_eq!(room.queue(DEV), [id(1)]);
     let (_folder, room) = started(
         &[Record::Sent(mine.clone()), Record::Sent(answer(3, &mine))],
         &[Record::Sent(sent(4, LEAD, &[DEV])), park(4, DEV, Until::Answer(id(2)))],
@@ -214,7 +214,7 @@ fn a_park_until_a_message_answered_already_leaves_the_ask_in_the_queue() {
         room.read(|mailroom| mailroom.answered(id(2))),
         "answered in the history"
     );
-    assert_eq!(room.queue(DEV, at(10)), [id(4)]);
+    assert_eq!(room.queue(DEV), [id(4)]);
 }
 
 /// Break: keep the settle in memory alone, and a restarted daemon parks the ask again until GitHub tells it anew.
@@ -234,21 +234,21 @@ fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stay
         !room.settle(&other, at(5), Settling::Closed).expect("a settle"),
         "no ask waits on 8"
     );
-    assert_eq!(room.queue(DEV, at(10)), []);
+    assert_eq!(room.queue(DEV), []);
     assert_eq!(
         room.inbox(DEV).ask(id(1)).map(|m| m.id),
         Some(id(1)),
         "parked, it is still the member's ask"
     );
     assert!(room.settle(&pr, at(5), Settling::Closed).expect("a settle"));
-    assert_eq!(room.queue(DEV, at(10)), [id(1)]);
+    assert_eq!(room.queue(DEV), [id(1)]);
     assert!(!room.read(|mailroom| mailroom.waits_on(&pr)));
     assert!(
         !room.settle(&pr, at(6), Settling::Closed).expect("a settle"),
         "a second settle logs nothing"
     );
     let reopened = Room::reopened(&folder);
-    assert_eq!(reopened.queue(DEV, at(10)), [id(1)], "the settle is in the log");
+    assert_eq!(reopened.queue(DEV), [id(1)], "the settle is in the log");
     assert!(!reopened.read(|mailroom| mailroom.waits_on(&pr)));
 }
 
@@ -335,20 +335,19 @@ fn a_settle_that_ends_a_parked_merge_line_names_only_what_is_back() {
         ];
         let (_folder, room) = started(&[], &alone);
         assert!(room.settle(&pr, at(5), how.clone()).expect("a settle"));
-        assert_eq!(room.queue(DEV, at(10)), []);
+        assert_eq!(room.queue(DEV), []);
         assert_eq!(room.told(DEV), []);
 
         let begins = [&both_parked(&until)[..], std::slice::from_ref(&line)].concat();
         let (_folder, room) = started(&[], &begins);
         assert!(room.settle(&pr, at(5), how).expect("a settle"));
-        assert_eq!(room.queue(DEV, at(10)), [id(2)]);
+        assert_eq!(room.queue(DEV), [id(2)]);
         let back = format!("{PR} {word}. Back in your queue, parked until then: {}.", id(2));
         assert_eq!(room.told(DEV), [(back, true)]);
     }
 }
 
-/// Breaks: end a park by an answer without a word; or write it to a member that the answer itself reaches, or to one
-/// whose park a moment ends.
+/// Breaks: end a park by an answer without a word; or write it to a member that the answer itself reaches.
 #[test]
 fn an_answer_wakes_who_parked_until_it_unless_it_reaches_them_itself() {
     let awaited = sent(3, LEAD, &[ARCH]);
@@ -372,30 +371,39 @@ fn an_answer_wakes_who_parked_until_it_unless_it_reaches_them_itself() {
     let begins = [&[Record::Sent(mine.clone())][..], &both_parked(&Until::Answer(id(3)))].concat();
     let (_folder, room) = started(&[], &begins);
     room.say(answer(4, &mine));
-    assert_eq!(room.queue(DEV, at(10)), [id(1), id(2)]);
+    assert_eq!(room.queue(DEV), [id(1), id(2)]);
     assert_eq!(room.told(DEV), [], "the answer wakes it");
+}
 
-    let (_folder, room) = started(&[], &both_parked(&Until::Time(at(600))));
-    room.say(sent(5, LEAD, &[ARCH]));
-    assert_eq!(room.queue(DEV, at(600)), [id(1), id(2)]);
-    assert_eq!(room.told(DEV), []);
+/// Break: hold an ask back until a moment or a day that a line of the log names, and nothing returns it.
+#[test]
+fn an_ask_parked_for_a_time_stands_in_the_queue() {
+    for time in ["2126-12-17T18:00:00+00:00", "2126-12-31"] {
+        let until: Until = time.to_owned().try_into().expect("a line of the log");
+        assert_eq!(until.to_string(), time);
+        let (_folder, room) = started(&[], &both_parked(&until));
+        assert_eq!(room.queue(DEV), [id(1), id(2)]);
+        assert_eq!(room.told(DEV), []);
+    }
 }
 
 #[test]
 fn a_park_again_waits_for_its_own_event_alone() {
     let mine = sent(2, DEV, &[ARCH]);
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
     let (_folder, room) = started(
         &[],
         &[
             Record::Sent(sent(1, LEAD, &[DEV])),
             Record::Sent(mine.clone()),
             park(1, DEV, Until::Answer(id(2))),
-            park(1, DEV, Until::Time(at(600))),
+            park(1, DEV, Until::Settled(pr.clone())),
             Record::Sent(answer(3, &mine)),
         ],
     );
-    assert_eq!(room.queue(DEV, at(10)), []);
-    assert_eq!(room.queue(DEV, at(600)), [id(1)]);
+    assert_eq!(room.queue(DEV), []);
+    assert!(room.settle(&pr, at(5), Settling::Closed).expect("a settle"));
+    assert_eq!(room.queue(DEV), [id(1)]);
 }
 
 #[test]
@@ -404,11 +412,11 @@ fn a_park_by_another_member_or_of_no_ask_changes_nothing() {
         &[],
         &[
             Record::Sent(sent(1, LEAD, &[DEV])),
-            park(1, ARCH, Until::Time(at(600))),
-            park(9, DEV, Until::Time(at(600))),
+            park(1, ARCH, Until::Settled(PR.parse().expect("a pull request"))),
+            park(9, DEV, Until::Settled(PR.parse().expect("a pull request"))),
         ],
     );
-    assert_eq!(room.queue(DEV, at(10)), [id(1)]);
+    assert_eq!(room.queue(DEV), [id(1)]);
 }
 
 #[test]
@@ -426,23 +434,22 @@ fn a_roles_message_goes_to_a_free_member_else_the_least_loaded_else_the_oldest_l
             }),
         ],
     );
-    let now = at(10);
     assert_eq!(
-        room.dispatch(&["dev_1", "dev_2", "dev_4"], &[], now),
+        room.dispatch(&["dev_1", "dev_2", "dev_4"], &[]),
         Some("dev_4"),
         "a riding notice is no work"
     );
     assert_eq!(
-        room.dispatch(&["dev_1", "dev_3"], &[], now),
+        room.dispatch(&["dev_1", "dev_3"], &[]),
         Some("dev_3"),
         "the least loaded"
     );
     assert_eq!(
-        room.dispatch(&["dev_3", "dev_2"], &[], now),
+        room.dispatch(&["dev_3", "dev_2"], &[]),
         Some("dev_2"),
         "a tie goes to the oldest last message"
     );
-    assert_eq!(room.dispatch(&[], &[], now), None);
+    assert_eq!(room.dispatch(&[], &[]), None);
 }
 
 /// A Python message imported after a daemon one is logged later and holds the lower id.
@@ -455,12 +462,13 @@ fn a_tie_goes_to_the_member_whose_last_message_was_logged_first_whatever_its_id(
             Record::Sent(sent(75_600, LEAD, &["dev_2"])),
         ],
     );
-    assert_eq!(room.dispatch(&["dev_2", "dev_1"], &[], at(10)), Some("dev_1"));
-    assert_eq!(room.dispatch(&["dev_1", "dev_2"], &[], at(10)), Some("dev_1"));
+    assert_eq!(room.dispatch(&["dev_2", "dev_1"], &[]), Some("dev_1"));
+    assert_eq!(room.dispatch(&["dev_1", "dev_2"], &[]), Some("dev_1"));
 }
 
 #[test]
 fn a_read_ask_in_the_queue_is_work_and_a_parked_one_is_none() {
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
     let (_folder, room) = started(
         &[],
         &[
@@ -468,7 +476,7 @@ fn a_read_ask_in_the_queue_is_work_and_a_parked_one_is_none() {
             read(1, "dev_1"),
             Record::Sent(sent(2, LEAD, &["dev_2"])),
             read(2, "dev_2"),
-            park(2, "dev_2", Until::Time(at(600))),
+            park(2, "dev_2", Until::Settled(pr.clone())),
             Record::Sent(Sent {
                 notice: true,
                 ..sent(3, LEAD, &["dev_3"])
@@ -476,15 +484,12 @@ fn a_read_ask_in_the_queue_is_work_and_a_parked_one_is_none() {
             Record::Sent(sent(4, LEAD, &["dev_4"])),
         ],
     );
-    assert_eq!(room.inbox("dev_1").load(at(10)), 1);
-    assert_eq!(
-        room.inbox("dev_4").load(at(10)),
-        1,
-        "an unread ask is one piece of work"
-    );
-    assert_eq!(room.inbox("dev_2").load(at(10)), 0);
-    assert_eq!(room.inbox("dev_2").load(at(600)), 1, "back from its park");
-    assert_eq!(room.dispatch(&["dev_1", "dev_3"], &[], at(10)), Some("dev_3"));
+    assert_eq!(room.inbox("dev_1").load(), 1);
+    assert_eq!(room.inbox("dev_4").load(), 1, "an unread ask is one piece of work");
+    assert_eq!(room.inbox("dev_2").load(), 0);
+    assert!(room.settle(&pr, at(5), Settling::Closed).expect("a settle"));
+    assert_eq!(room.queue("dev_2"), [id(2)], "back from its park");
+    assert_eq!(room.dispatch(&["dev_1", "dev_3"], &[]), Some("dev_3"));
 }
 
 #[test]
@@ -504,15 +509,14 @@ fn a_free_spare_stands_in_only_when_no_member_is_free() {
             Record::Sent(answer(6, &to_perf_3)),
         ],
     );
-    let now = at(10);
     assert_eq!(
-        room.dispatch(&["rev_1"], &["perf_1", "perf_3", "perf_2"], now),
+        room.dispatch(&["rev_1"], &["perf_1", "perf_3", "perf_2"]),
         Some("perf_2"),
         "the free spare with the oldest last message"
     );
-    assert_eq!(room.dispatch(&["rev_1", "rev_2"], &["perf_2"], now), Some("rev_2"));
+    assert_eq!(room.dispatch(&["rev_1", "rev_2"], &["perf_2"]), Some("rev_2"));
     assert_eq!(
-        room.dispatch(&["rev_1"], &["perf_1"], now),
+        room.dispatch(&["rev_1"], &["perf_1"]),
         Some("rev_1"),
         "a busy spare stands in for no one"
     );
@@ -527,28 +531,32 @@ fn a_queue_reads_the_same_after_a_reopen() {
         park(1, DEV, Until::Answer(id(2))),
         Record::Sent(sent(3, LEAD, &[DEV])),
         read(3, DEV),
-        park(3, DEV, Until::Time(at(600))),
+        park(3, DEV, Until::Settled(PR.parse().expect("a pull request"))),
         Record::Sent(answer(4, &mine)),
     ];
     let (folder, room) = started(&[Record::Sent(sent(9, LEAD, &[DEV]))], &records);
     let reopened = Room::reopened(&folder);
-    for now in [at(10), at(600)] {
-        assert_eq!(reopened.queue(DEV, now), room.queue(DEV, now));
-    }
-    assert_eq!(reopened.queue(DEV, at(600)), [id(1), id(3)]);
+    assert_eq!(reopened.queue(DEV), room.queue(DEV));
+    assert_eq!(reopened.queue(DEV), [id(1)]);
     assert_eq!(reopened.inbox(DEV), room.inbox(DEV));
 }
 
 #[test]
 fn until_reads_back_in_the_form_a_park_takes() {
-    for text in ["M-0042", PR, "2026-12-17T18:00:00+00:00"] {
+    for text in ["M-0042", PR, "run 128"] {
         let until: Until = text.parse().expect("an event");
         assert_eq!(until.to_string(), text);
     }
     assert!(matches!("M-0042".parse(), Ok(Until::Answer(_))));
     assert!(matches!(PR.parse(), Ok(Until::Settled(_))));
-    assert!(matches!("2026-12-17T18:00:00+00:00".parse(), Ok(Until::Time(_))));
-    for text in ["", "M-42", "tomorrow", "https://github.com/o/r/issues/7"] {
+    for text in [
+        "",
+        "M-42",
+        "tomorrow",
+        "2126-12-17T18:00:00Z",
+        "2126-12-31",
+        "https://github.com/o/r/issues/7",
+    ] {
         assert!(text.parse::<Until>().is_err(), "{text:?}");
     }
 }

@@ -10,14 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Decision, Home, Sha, Verdict, Whole as _};
+use co_core::{Decision, Globs, Home, Sha, Verdict, Whole as _};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, commit_id, pull, subject};
 use co_github::carry::{FRESH, KEPT_COMPARES, STANDS};
 use co_github::{
-    Base, COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines,
-    Merged, News, Tips,
+    Base, COMPARE_FILES, Carries, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known,
+    Lines, Merged, News, SecondLook, Step, Tips,
 };
 use tempfile::TempDir;
 
@@ -160,6 +160,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        back: Vec::new(),
         since_base: None,
         findings: Vec::new(),
         read: None,
@@ -975,6 +976,47 @@ mod solved {
             !case.kept(&b, &verdict(&a, Some(&case.fork))),
             "no check is left, and the approve stands"
         );
+    }
+
+    /// The PR adds a file and edits one that main edited too, over a merge that main brought other files with. Breaks:
+    /// tell a file that main alone changed, one whose lines only moved, or the new file as an old one.
+    #[test]
+    fn a_step_names_what_the_pr_changes_otherwise() {
+        let mut case = Case::new("a_step_names_what_the_pr_changes_otherwise");
+        case.write("kept.txt", &lines(&["the PR's"]));
+        case.write("gone.txt", &lines(&["the PR's"]));
+        case.path().commit_all("two files");
+        let a = case.change(GATE_PY, 9, OWN, "the PR's line");
+        case.on(TRUNK);
+        case.write(GATE_PY, &with(ten(), 1, &["one"]));
+        case.write("main.txt", &lines(&["main's"]));
+        let tip = case.path().commit_all("main's change");
+        assert!(case.merges(TRUNK));
+        let merged = case.path().head();
+        fs::remove_file(case.path().join("gone.txt")).expect("removed");
+        case.write("new.toml", &lines(&["more"]));
+        case.change(GATE_PY, 4, "x = 1", "one more line and a file");
+        let b = case.path().head();
+        case.based(&b, &tip);
+        let given = verdict(&a, Some(&case.fork));
+        let all_read = Globs::new(vec!["*.toml".to_owned()]).expect("a glob");
+        let looking = |enforce_reviews| SecondLook {
+            enforce_reviews,
+            all_read: all_read.clone(),
+        };
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic()).looking(looking(false));
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>();
+        let step = Step {
+            changed: names(&[GATE_PY, "gone.txt"]),
+            new: names(&["new.toml"]),
+            all_read: Some("new.toml".to_owned()),
+        };
+        let (pr, b) = (pull(URL), commit_id(&b));
+        assert_eq!(Carries::step(&mut carry, &pr, &b, &given).expect("told"), Some(step));
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic()).looking(looking(true));
+        assert_eq!(Carries::step(&mut carry, &pr, &b, &given).expect("told"), None);
+        let merged = carry.step(&pr, &commit_id(&merged), &given);
+        assert_eq!(merged.expect("told"), Some(Step::default()));
     }
 
     /// Both add lines at one place. Those of the PR stand before main's or after them, never among them or around

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use co_core::{Body, PullRequestRef, Sha, Verdict};
-use co_github::Tips;
+use co_github::{Step, Tips};
 
 use super::Carries;
 
@@ -45,6 +45,14 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
             self.carry.kept(pr, sha, verdict)
         } else {
             Ok(false)
+        }
+    }
+
+    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, C::Error> {
+        if self.judges(pr) {
+            self.carry.step(pr, sha, verdict)
+        } else {
+            Ok(None)
         }
     }
 

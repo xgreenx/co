@@ -89,6 +89,7 @@ impl On<'_> {
             since_bytes: 0,
             unled: false,
             beside: None,
+            back: Vec::new(),
         }
     }
 }
@@ -224,7 +225,7 @@ impl Case {
     }
 
     /// A verdict in `role`, as a standing member on no task or the manager for a seat records it.
-    fn verdict_as(&mut self, who: &str, role: &str, decision: Decision, on: On<'_>) -> &mut Case {
+    pub(crate) fn verdict_as(&mut self, who: &str, role: &str, decision: Decision, on: On<'_>) -> &mut Case {
         let verdict = Verdict {
             unled: self.unled,
             ..on.ballot(role, decision)
@@ -252,6 +253,7 @@ impl Case {
             since_bytes: since.map_or(0, |(_, bytes)| bytes),
             unled: false,
             beside: None,
+            back: Vec::new(),
         }
     }
 

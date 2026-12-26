@@ -1,7 +1,8 @@
 //! The time of the rows in work: a member whose row has used half of it with no request open, or all of it, is asked once
-//! what holds the row up, beside what `co` saw itself.
+//! what holds the row up, beside what `co` saw itself. An ask has the time of one point, from its first read or the end of its
+//! park, and its member is asked once at the end of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use co_core::{Build, TaskId};
 use co_ledger::gripes::Minutes;
 use co_ledger::times::Times;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{MessageId, Wake};
 use co_messages::messages::room::Room;
 use co_run::Runs;
 use co_store::order::Subtask;
@@ -17,7 +18,7 @@ use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
 use co_store::task::{Clock, Task, TaskFile, Tasks as _};
-use co_store::{OwnerCell, Row, Waits};
+use co_store::{OwnerCell, Points, Row, Waits};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +58,10 @@ pub struct OvertimeTold {
     /// first pass, which asks nobody about the time that went before it.
     #[serde(default)]
     asked: Option<BTreeMap<String, Gone>>,
+    /// The asks whose member was asked, each until it leaves the member's hands. None before the first pass with them, which
+    /// asks nobody.
+    #[serde(default)]
+    asks: Option<BTreeSet<MessageId>>,
 }
 
 /// What one take gave, against its time.
@@ -99,6 +104,36 @@ impl fmt::Display for Used {
              {row}`, so that it is mended for everybody. Leave out no review and no test for the time.",
             Minutes::from(clock.reviews),
             Minutes::from(clock.queue)
+        )
+    }
+}
+
+/// An ask that used up its time.
+struct Late {
+    ask: MessageId,
+    from: String,
+    used: Minutes,
+}
+
+/// The question to the member that has `late` in hands, of asks that have `given` each.
+struct AsksOver<'l> {
+    late: &'l [Late],
+    given: Minutes,
+}
+
+impl fmt::Display for AsksOver<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The time of these asks is over, {} each. What holds them up?",
+            self.given
+        )?;
+        for Late { ask, from, used } in self.late {
+            write!(f, "\n- {ask} from {from}, {used} with you")?;
+        }
+        f.write_str(
+            "\nAnswer each now, hand it on, or park it until what it waits for: `co msg park M-… --until <cause> --reason \
+             <why>`. Work that is larger gets a row of a plan, and the ask an answer that names it.",
         )
     }
 }
@@ -223,6 +258,47 @@ impl Duty for Overtime {
             }
         }
         told.asked = Some(asked);
+        let stopped = look.roster.hold.as_ref().is_some_and(|hold| hold.except.is_empty());
+        if let Some(given) = times.time(Points::ONE).filter(|_| !stopped) {
+            tells.extend(self.late(&mut told.asks, &look.roster, given, now));
+        }
         Ok(tells)
+    }
+}
+
+impl Overtime {
+    /// The question to each member of the staff whose asks had `given` and are in its hands still at `now`, but for those `told`.
+    fn late(
+        &self,
+        told: &mut Option<BTreeSet<MessageId>>,
+        roster: &Roster,
+        given: Minutes,
+        now: Timestamp,
+    ) -> Vec<Tell> {
+        let whole = SignedDuration::from_mins(i64::from(given.0));
+        let mut late: BTreeMap<String, Vec<Late>> = BTreeMap::new();
+        self.room.read(|mailroom| {
+            let staff = |member: &str| roster.by_session(member).is_some();
+            for (member, sent, since) in mailroom.in_hands().filter(|(member, ..)| staff(member)) {
+                let used = now.duration_since(since.into());
+                if used >= whole {
+                    late.entry(member.to_owned()).or_default().push(Late {
+                        ask: sent.id,
+                        from: sent.name.clone(),
+                        used: used.into(),
+                    });
+                }
+            }
+        });
+        let over = late.values().flatten().map(|one| one.ask).collect();
+        let before = told.replace(over);
+        let Some(before) = before else {
+            return Vec::new();
+        };
+        late.values_mut()
+            .for_each(|asks| asks.retain(|one| !before.contains(&one.ask)));
+        let asks = late.into_iter().filter(|(_, late)| !late.is_empty());
+        asks.map(|(member, late)| Tell::notice(member, AsksOver { late: &late, given }.to_string(), Wake::Ride))
+            .collect()
     }
 }

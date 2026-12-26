@@ -128,11 +128,8 @@ impl Case {
 
     /// How many asks wait in the queue of `name`.
     fn waits(&self, name: &str) -> usize {
-        let now = self.desk.duties.clock.now().into();
         let session = format!("local_{name}");
-        self.desk
-            .room
-            .read(|mailroom| mailroom.inbox(&session).queue(now).count())
+        self.desk.room.read(|mailroom| mailroom.inbox(&session).queue().count())
     }
 }
 

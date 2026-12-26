@@ -49,6 +49,7 @@ pub mod prs;
 pub mod published;
 pub mod quiet;
 pub mod quote;
+pub mod recalls;
 pub mod reminders;
 pub mod request;
 pub mod resolved;

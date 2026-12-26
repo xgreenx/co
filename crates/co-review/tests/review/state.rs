@@ -1,14 +1,18 @@
 //! `co pr state`: the block it prints for a PR in each state, whose verdicts it names and whose notes it quotes.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::atomic::AtomicUsize;
+use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, Decision, PrLinked, PrState, Verdict};
+use co_core::{At, Decision, PrLinked, PrState, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
-use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
+use co_github::{Activity, Carries, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState, Tips};
+use co_review::state::Kept;
+use co_store::task::NoCarry;
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, Told, approve};
 
@@ -188,6 +192,98 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
     let printed = desk.co("developer").stands(&github, &url.parse()?)?.to_string();
     let unread = "\nmissing: a path may wait for a check, its files were not read: ";
     assert!(printed.contains(said) && printed.contains(unread), "{printed}");
+    Ok(())
+}
+
+/// A carry that was told nothing.
+struct Untold;
+
+impl Carries for Untold {
+    type Error = fmt::Error;
+
+    fn heads(&mut self, _: &PullRequestRef, _: &Sha) -> Result<Vec<Sha>, fmt::Error> {
+        Err(fmt::Error)
+    }
+
+    fn kept(&mut self, _: &PullRequestRef, _: &Sha, _: &Verdict) -> Result<bool, fmt::Error> {
+        Err(fmt::Error)
+    }
+
+    fn on_base(&mut self, _: &PullRequestRef, _: &Verdict) -> Result<bool, fmt::Error> {
+        Err(fmt::Error)
+    }
+
+    fn reads_on(&mut self, _: &PullRequestRef, _: &Verdict, _: &Verdict) -> Result<bool, fmt::Error> {
+        Err(fmt::Error)
+    }
+
+    fn hold(&mut self, _: bool) {}
+
+    fn expect(&mut self, _: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
+}
+
+/// What was kept of GitHub's answers prints as those answers do, or not at all. Breaks, each in turn: leave out the path
+/// that waits for a check, the people's words or the holds; print a merged request, one whose merge GitHub works out, one with an untold verdict, or one
+/// whose path waits in a repository with a pinned line.
+#[test]
+fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
+    let desk = Desk::open()?;
+    let url = format!("https://github.com/{SECOND_REPO}/pull/2");
+    let linked = PrLinked {
+        url: url.parse()?,
+        author: "developer".to_owned(),
+    };
+    desk.write_as("developer", linked)?;
+    desk.write_as("team-lead", approve(&url, "team-lead", &["team-lead", "developer"]))?;
+    let (live, other) = ("live/shop.yaml", "other/shop.yaml");
+    let github = |path: &str, now: PrState| -> Outcome<FakeGitHub> {
+        let mut answers = Answers::passing();
+        answers.merge.state = now;
+        answers.notes = vec![note("2026-12-17T13:00:00+00:00", "Which shop?")?];
+        let mut github = answers.github(&url)?;
+        github.files.insert(url.clone(), vec![path.to_owned()]);
+        Ok(github)
+    };
+    fn remembered(desk: &Desk, github: &FakeGitHub, url: &str, carry: impl Carries) -> Outcome<Option<String>> {
+        let kept = Kept {
+            ci: &github.ci[url],
+            merge: &github.merge_state[url],
+            activity: &github.activities[url],
+            files: github,
+            carry,
+            at: PUSHED.parse()?,
+        };
+        let state = desk.co("developer").remembered(&url.parse()?, kept)?;
+        Ok(state.map(|state| state.to_string()))
+    }
+    *desk.holds.0.borrow_mut() = Some(vec![Told::hold_on(&url)?]);
+    for (path, waits) in [(live, true), (other, false)] {
+        let github = github(path, PrState::Open)?;
+        let answered = desk.co("developer").stands(&github, &url.parse()?)?.to_string();
+        assert_eq!(
+            answered.contains(&format!("{live}: it is {OWNER}'s")),
+            waits,
+            "{answered}"
+        );
+        assert!(
+            answered.contains("Which shop?") && answered.contains("held: "),
+            "{answered}"
+        );
+        assert_eq!(remembered(&desk, &github, &url, NoCarry)?, Some(answered));
+    }
+    let open = github(live, PrState::Open)?;
+    assert_eq!(remembered(&desk, &open, &url, Untold)?, None);
+    let merged = github(other, PrState::Merged)?;
+    assert_eq!(remembered(&desk, &merged, &url, NoCarry)?, None);
+    let mut working = github(other, PrState::Open)?;
+    if let Some(state) = working.merge_state.get_mut(&url) {
+        state.status = MergeStatus::Unknown;
+    }
+    assert_eq!(remembered(&desk, &working, &url, NoCarry)?, None);
+    let desk = desk.with_a_line_pinned(SECOND_REPO, "live/pin.yaml", "acme/web", &["team-lead"])?;
+    assert_eq!(remembered(&desk, &open, &url, NoCarry)?, None);
     Ok(())
 }
 

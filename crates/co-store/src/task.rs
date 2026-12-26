@@ -1,6 +1,7 @@
 //! A task: its log of events, its turns and who moves next.
 
 mod ahead;
+mod back;
 mod clock;
 mod file;
 mod judge;
@@ -9,6 +10,7 @@ mod missing;
 mod owners;
 mod pins;
 mod read;
+mod recall;
 mod status;
 mod turn;
 
@@ -32,6 +34,7 @@ use thiserror::Error;
 use crate::roster::{Roster, Session};
 
 pub use ahead::Ahead;
+pub use back::BackFiles;
 pub use clock::{Beside, Clock, Ended, Goes, Stretch};
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
@@ -40,6 +43,7 @@ pub(crate) use judged::Judged;
 pub use missing::{ChangedPaths, MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};
+pub use recall::{Look, Recall};
 pub use turn::{Cast, Entry, Round, Seat, Seated, SinceSize, Turn, Turns, Who};
 
 /// A task's step in the company's flow (docs/flow.md).
