@@ -237,11 +237,13 @@ impl LiveOffers {
             }
             Ok(takers) => takers,
         };
-        // Whoever let the row go is named first, while they can go on with it. It is no offer for one who gave it back,
-        // nor for one who had it and did not let it go: that one lost it to a lead, who meant it for somebody else.
+        // Whoever let the row go is named first, while they can go on with it; for one given back, whoever goes on with its
+        // open request. It is no offer for one who gave it back, nor for one who had it and did not let it go: that one
+        // lost it to a lead, who meant it for somebody else.
         let left = one.task.row_lefts.get(one.row.id());
-        let left = left.filter(|left| left.back.is_none()).map(|left| left.name.as_str());
-        let lost = one.had.filter(|had| left != Some(*had));
+        let let_go = left.filter(|left| left.back.is_none()).map(|left| &left.name);
+        let first = let_go.or_else(|| left?.handed_on.values().next());
+        let lost = one.had.filter(|had| let_go.is_none_or(|name| name != had));
         let others: Vec<&Member> = takers
             .iter()
             .filter(|member| Some(member.name.as_str()) != lost)
@@ -253,7 +255,7 @@ impl LiveOffers {
         hearers.sort_by_key(|member| {
             let named = round.first.contains(&member.session);
             let turn = round.turns.get(&member.session);
-            (Some(member.name.as_str()) != left, named, turn.copied())
+            (Some(&member.name) != first, named, turn.copied())
         });
         round.first.extend(hearers.first().map(|member| member.session.clone()));
         let row = FreeRow {

@@ -258,6 +258,51 @@ fn a_row_given_back_is_offered_at_once_to_all_but_its_member() {
     );
 }
 
+/// Break: rank whoever goes on with the open request of a row given back like every other taker.
+#[test]
+fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-new", "dev-ring", "dev-two"] {
+        case.hire(key, "developer");
+    }
+    case.plan(&format!(
+        "{POINTED}| C. ring | free (developer) | `build/co/cli.py` | 5 | open |\n"
+    ));
+    let ran = case.co("dev-new", &["take", &case.task, "C"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    let its_row = PrRow {
+        url: pull(URL),
+        row: "C".to_owned(),
+        beside: Vec::new(),
+    };
+    for body in [Body::from(linked), Body::from(its_row)] {
+        let written = case.folder.append(&case.task, &session("local_dev-new"), body, None);
+        written.expect("dev-new's open PR for the row");
+    }
+    let mut offers = case.offers();
+    let row = format!("{}/C", case.task);
+    let back = [
+        "leave",
+        &row,
+        "--back",
+        "Another row comes first.",
+        "--request",
+        "dev-two",
+    ];
+    let ran = case.co("dev-new", &back, "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let plan = case.file("plan.md");
+    let freed = plan.lines().find(|line| line.starts_with("| C.")).expect("the row");
+    let names = ["dev-two", "dev-ring"];
+    let offer = case.offer("C", freed, &names);
+    assert_eq!(offers.next(), names.map(|key| (key.to_owned(), offer.clone())));
+}
+
 /// Break: wait for a taker to come to rest, and no lead learns that only the member who lost the row could take it.
 #[test]
 fn a_row_only_the_removed_member_could_take_is_said_to_the_lead() {
