@@ -1,6 +1,18 @@
 //! A command's output, whose reader may leave before all is written.
 
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Stdout, Write};
+
+/// Where a command prints.
+pub trait Output: Write {
+    /// Whether its reader left, so that nobody saw the end of what was printed.
+    fn left(&self) -> bool {
+        false
+    }
+}
+
+impl Output for Vec<u8> {}
+
+impl Output for Stdout {}
 
 /// An output that takes what comes after its reader left, as `head` does once it has what it wants, so that the command
 /// still does all of its work.
@@ -37,5 +49,11 @@ impl<W: Write> Write for Piped<W> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.unless_left((), Write::flush)
+    }
+}
+
+impl<W: Write> Output for Piped<W> {
+    fn left(&self) -> bool {
+        self.left
     }
 }

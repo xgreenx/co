@@ -1,6 +1,7 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
 use super::*;
+use crate::ran::Closed;
 
 /// The daemon hears of each approve and tells the author once the last came. Breaks: tell it of a `changes`; tell it of
 /// the last approve alone, which `co verdict` cannot know for sure; message the team lead, or name the one that merges
@@ -180,19 +181,6 @@ fn a_verdict_nobody_reads_the_end_of_still_answers_its_author() {
     desk.verdict_into(&mut Piped::new(Closed), "peer", &args)
         .expect("recorded");
     assert_eq!(desk.sent.1.lock().expect("the queue").resolved.len(), 1);
-}
-
-/// An output whose reader is gone.
-struct Closed;
-
-impl Write for Closed {
-    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-        Err(ErrorKind::BrokenPipe.into())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`

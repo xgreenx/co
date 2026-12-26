@@ -104,7 +104,7 @@ use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
-use piped::Piped;
+use piped::{Output, Piped};
 use provenance::Provenance;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -178,7 +178,7 @@ pub struct Context<'a> {
     /// The company the command runs in: its store, session and config, each read on first use, and the clock.
     pub company: Company<'a>,
     /// Standard output, or the buffer of a caller that runs the command in-process.
-    pub out: &'a mut dyn Write,
+    pub out: &'a mut dyn Output,
 }
 
 /// The company's clock, which its store tells its events' times by.
@@ -336,20 +336,23 @@ mod gate {
                         tracing::warn!(%id, %error, "an unread message does not show");
                         false
                     },
-                    |()| reads == Reads::Out,
+                    |read| read,
                 ),
                 Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
             });
             Held { shown, open }
         }
 
-        /// Prints the caller's message `id` where it `reads` it, then marks it read. One printed to the errors stays
-        /// unread: those may go to a file that nobody opens.
-        fn show(&mut self, id: MessageId, reads: Reads) -> Result<(), Refusal> {
+        /// Prints the caller's message `id` where it `reads` it, and marks it read: whether it did. One printed to the
+        /// errors stays unread, since those may go to a file that nobody opens, and so does one whose reader left.
+        fn show(&mut self, id: MessageId, reads: Reads) -> Result<bool, Refusal> {
             let (daemon, home) = (self.company.daemon()?, self.company.home()?);
             match reads {
                 Reads::Out | Reads::Nothing => Show { id }.print(daemon, home, &mut *self.out),
-                Reads::Errors => Show { id }.tell(daemon, home, &mut std::io::stderr()),
+                Reads::Errors => {
+                    Show { id }.tell(daemon, home, &mut std::io::stderr())?;
+                    Ok(false)
+                }
             }
         }
     }
@@ -856,7 +859,7 @@ impl Cli {
         }
         .serve();
         let env = Env::current();
-        let mut out: Box<dyn Write> = match &self.command {
+        let mut out: Box<dyn Output> = match &self.command {
             Area::Wait(wait) if wait.follows() => Box::new(io::stdout()),
             _ => Box::new(Piped::new(io::stdout())),
         };
