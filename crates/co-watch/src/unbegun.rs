@@ -23,6 +23,7 @@ use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::alone::Alone as _;
 use crate::duty::{Duty, News, PassError, Tell};
 
 /// How long a member has to begin an ask.
@@ -219,9 +220,7 @@ impl Staffed<'_> {
 
     /// To whom its asker may give `over`; nobody where it stays with `reader`.
     fn by_hand(&self, sends: &WatcherSends, over: &Over, review: Option<&Review>, reader: &StaffRow) -> Vec<&str> {
-        match over.stays(review, reader)
-            || sends.settings.now().limits.alone.named_in(&over.ask.text)
-            || reader.role == MANAGER
+        match over.stays(review, reader) || sends.settings.now().limits.alone(&over.ask.text) || reader.role == MANAGER
         {
             true => Vec::new(),
             false => self.able(sends, over, review, reader),

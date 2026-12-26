@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
     Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, CredentialShapes, Critical, GateName, Group,
-    Groups, MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, StaffLimits, System, WATCHER, Waiting,
+    Groups, MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
 };
 use jiff::SignedDuration;
 use regex::Regex;
@@ -84,16 +84,6 @@ fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_
     assert_eq!(asks(), (true, false));
     company.rewrite("routing.toml", "", "asks_steps = true\n");
     assert_eq!(asks(), (true, true));
-}
-
-/// Breaks: find a word inside another one, or keep the program's own words beside the company's.
-#[test]
-fn the_words_of_an_ask_for_its_reader_alone_are_the_companys_or_the_programs_own() {
-    let own = StaffLimits::default().alone;
-    assert!(own.named_in("Where do the Funds go?") && own.named_in("the private-key, please"));
-    assert!(!own.named_in("a refunded lamp") && !own.named_in("which key opens the menu"));
-    let limits: StaffLimits = toml::from_str("alone = [\"Vault room\"]\n").expect("the table reads");
-    assert!(limits.alone.named_in("who has the vault room?") && !limits.alone.named_in("the funds"));
 }
 
 /// Break: take a missing line for every member, read `all` as the name of one, or a role as nobody.

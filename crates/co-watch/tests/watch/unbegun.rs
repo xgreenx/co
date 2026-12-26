@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use co_core::{
-    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict, WATCHER,
+    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffLimits, StaffRow, TEAM_LEAD,
+    Verdict, WATCHER,
 };
 use co_fixtures::tasks::{URL, pull, session, verdict_of};
 use co_messages::answer::{Answer as _, Asking};
@@ -13,6 +14,7 @@ use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{MessageId, Read, Record, Sent, Wake};
 use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
+use co_watch::alone::Alone as _;
 use co_watch::duty::Passed;
 use co_watch::unbegun::{Attendance, Clocks, MovesByHand, Unbegun};
 
@@ -525,6 +527,16 @@ fn an_asker_moves_an_ask_that_names_a_member() {
     assert_eq!(asks.moves(AUTHOR, id), Ok(second));
     assert_eq!(asks.queues(), vec![holding(SECOND, AUTHOR, Some(FIRST))]);
     assert!(asks.moves(AUTHOR, id).is_err(), "it moved");
+}
+
+/// Breaks: find a word inside another one, or keep the program's own words beside the company's.
+#[test]
+fn the_words_of_an_ask_for_its_reader_alone_are_the_companys_or_the_programs_own() {
+    let own = StaffLimits::default();
+    assert!(own.alone("Where do the Funds go?") && own.alone("the private-key, please"));
+    assert!(!own.alone("a refunded lamp") && !own.alone("which key opens the menu"));
+    let limits: StaffLimits = toml::from_str("alone = [\"Vault room\"]\n").expect("the table reads");
+    assert!(limits.alone("who has the vault room?") && !limits.alone("the funds"));
 }
 
 /// Break: name somebody free for an ask on funds, or let the command move it.
