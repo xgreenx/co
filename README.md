@@ -167,7 +167,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
 | [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |
-| [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project |
+| [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project, and for one that began before its record the day the record begins and the files from before it |
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |

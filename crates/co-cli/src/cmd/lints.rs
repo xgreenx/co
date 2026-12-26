@@ -13,6 +13,7 @@ use std::{
 use clap::Args;
 use co_core::{
     Refusal,
+    Repo,
     Sha,
     daemon::ask,
 };
@@ -67,11 +68,11 @@ pub(crate) trait LintsHere {
     /// The lines for the end of `co pr diff`: each place that a lint which asks or refuses by `rules` finds, and
     /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a time limit, so a text that ends it
     /// stops nothing; nothing of the change is built or run.
-    fn linted_here(&self, clone: &Path, rules: &LintRules) -> String;
+    fn linted_here(&self, of: (&Repo, &Path), rules: &LintRules) -> String;
 }
 
 impl LintsHere for Whole {
-    fn linted_here(&self, clone: &Path, rules: &LintRules) -> String {
+    fn linted_here(&self, of: (&Repo, &Path), rules: &LintRules) -> String {
         if !self.paths().any(|path| rules.read(path)) {
             return String::new();
         }
@@ -82,7 +83,7 @@ impl LintsHere for Whole {
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            Linter::read(&reader, rules, clone, (&start, &head), sides)
+            Linter::read((rules, &reader), of, (&start, &head), sides)
                 .map_err(|e| e.to_string())
         })();
         match read.map(|linted| linted.held(rules).to_string()) {

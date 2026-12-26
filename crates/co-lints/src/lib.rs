@@ -11,13 +11,26 @@
 )]
 
 mod apart;
+mod asks;
+mod attributes;
+mod branches;
 mod change;
+mod copies;
 mod find;
 mod foreign;
 mod free;
+mod growth;
 mod lints;
+mod nested;
+mod project;
+mod script;
+mod since;
 mod standing;
+mod stored;
 mod taken;
+mod tree;
+mod untested;
+mod words;
 
 pub use apart::{
     Answers,
@@ -47,6 +60,12 @@ pub use lints::{
     LintMode,
     LintRules,
     LintsError,
+    OverTree,
+};
+pub use project::Project;
+pub use script::{
+    Script,
+    Unparsed,
 };
 pub use standing::{
     Judged,
@@ -54,3 +73,4 @@ pub use standing::{
     Standing,
     Unread,
 };
+pub use tree::Tree;

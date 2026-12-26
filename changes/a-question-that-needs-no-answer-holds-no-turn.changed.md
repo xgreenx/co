@@ -1,0 +1,1 @@
+- **Whether more is to come in a merged row is asked as a notice:** no answer is a no, so it no longer holds up the end of its builder's turn.

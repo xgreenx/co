@@ -84,9 +84,10 @@ fn a_change_in_a_clone_tells_what_it_adds_and_what_did_not_read() {
         .expect("a commit");
     let words = [env!("CARGO_BIN_EXE_co"), "free-functions"].map(str::to_owned);
     let reader = Reader(Arc::new(Program(words.to_vec())));
-    let paths = ["deep.rs", "notes.md", "old.rs"].map(|path| (path, path));
     let rules = LintRules::of(&Build::compiled()).expect("the settings");
-    let told = Linter::read(&reader, &rules, clone, (&start, &head), paths)
+    let paths = ["deep.rs", "notes.md", "old.rs"].map(|path| (path, path));
+    let repo = "acme/site".parse().expect("a repository");
+    let told = Linter::read((&rules, &reader), (&repo, clone), (&start, &head), paths)
         .expect("the change is read");
     let told = told.to_string();
     assert!(
@@ -96,6 +97,47 @@ fn a_change_in_a_clone_tells_what_it_adds_and_what_did_not_read() {
     assert!(told.contains("- deep.rs does not read, "), "{told}");
     assert!(
         !told.contains("fn old ") && !told.contains("notes.md"),
+        "{told}"
+    );
+}
+
+/// A lint that the settings give nothing to look with says so, and counts as one that looked. Break: leave it out of
+/// those that looked, and an approve waits for it for ever.
+#[test]
+fn a_lint_without_its_settings_holds_up_no_approve() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = folder.path().join("build");
+    fs::create_dir(&build).expect("a folder");
+    let settings = "asked = true\n[lint.unused-code]\nmode = \"ask\"\n";
+    fs::write(build.join("lints.toml"), settings).expect("the settings");
+    let clone = &folder.path().join("clone");
+    repository(clone);
+    let commit = |file: &str| -> Sha {
+        fs::write(clone.join(file), "export const lamp = 1;\n").expect("a file");
+        git(clone, &["add", file]);
+        git(clone, &["commit", "-q", "-m", file]);
+        let head = git(clone, &["rev-parse", "HEAD"]);
+        head.trim().parse().expect("a commit")
+    };
+    let (start, head) = (commit("a.ts"), commit("b.ts"));
+    let words = [env!("CARGO_BIN_EXE_co"), "free-functions"].map(str::to_owned);
+    let reader = Reader(Arc::new(Program(words.to_vec())));
+    let rules = LintRules::of(&Build::at(build)).expect("the settings");
+    let repo = "acme/site".parse().expect("a repository");
+    let sides = [("b.ts", "b.ts")];
+    let told = Linter::read((&rules, &reader), (&repo, clone), (&start, &head), sides)
+        .expect("the change is read");
+    assert!(
+        rules
+            .unlooked(&told.read)
+            .iter()
+            .all(|lint| lint.name != "unused-code"),
+        "{:?}",
+        told.read
+    );
+    let told = told.to_string();
+    assert!(
+        told.contains("names no file where a program of acme/site starts"),
         "{told}"
     );
 }

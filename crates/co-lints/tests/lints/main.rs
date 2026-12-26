@@ -2,9 +2,13 @@
 
 mod apart;
 mod change;
+mod finds;
+mod growth;
 mod layers;
 mod rules;
+mod scripts;
 mod standing;
+mod tree;
 
 use co_lints::{
     Free,

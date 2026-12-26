@@ -36,6 +36,7 @@ use co_lints::{
     LintsError,
     ReadError,
     Reader,
+    Tree,
 };
 use co_messages::{
     members::KeptStaff,
@@ -107,17 +108,17 @@ impl Linter {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                Linter::read(&self.reader, &rules, clone, (start, head), sides)
+                Linter::read((&rules, &self.reader), (repo, clone), (start, head), sides)
             })?
     }
 
-    /// What the lints say of the change in `clone` from `start` to `head`, by `sides`: the path of each changed file
-    /// before and after. Files that no lint reads are passed
-    /// over, and `rules` tell which run.
+    /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed
+    /// file before and after. Files that no lint reads are passed over, and `rules` tell which run. Those of the whole
+    /// repository are read where a lint runs that compares the change with them. A lint that the settings give nothing to
+    /// look with counts as one that looked: no approve waits for it.
     pub fn read<'p>(
-        reader: &Reader,
-        rules: &LintRules,
-        clone: &Path,
+        (rules, reader): (&LintRules, &Reader),
+        (repo, clone): (&Repo, &Path),
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Result<Linted, LintError> {
@@ -141,7 +142,30 @@ impl Linter {
                 after: after.get(*new).map(String::as_str),
             })
             .collect();
-        Ok(reader.added(&edited, rules.by_text())?.linted())
+        let mut linted = reader.added(&edited, rules.by_text())?.linted();
+        let paths: Vec<&str> = edited.iter().map(|file| file.path).collect();
+        let over_tree = rules.over_tree(repo, &paths);
+        for (lint, why) in &over_tree.lacks {
+            linted.read.insert(lint.clone());
+            linted.unread.push(why.clone());
+        }
+        if over_tree.lints.is_empty() {
+            return Ok(linted);
+        }
+        let paths = files(head).paths()?;
+        let tree = files(head).texts(paths.lines().filter(|path| Tree::reads(path)))?;
+        match reader.over_tree(&over_tree, &edited, tree) {
+            Ok(finds) => {
+                linted.finds.extend(finds);
+                linted.read.extend(over_tree.lints);
+            }
+            Err(why) => {
+                let why =
+                    format!("the repository was not compared with the change: {why}");
+                linted.unread.push(why);
+            }
+        }
+        Ok(linted)
     }
 }
 

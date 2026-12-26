@@ -221,6 +221,17 @@ fn an_approve_waits_until_a_lint_that_asks_has_looked() -> Outcome {
     Ok(())
 }
 
+/// Break: have the lints look for each approve, which each role gives and one of them judges by.
+#[test]
+fn the_lints_look_for_the_reviewer_that_judges_alone() -> Outcome {
+    let case = found("ask")?;
+    assert!(case.weigh("team-lead", &[], &[])?.refused.is_none());
+    assert_eq!(case.looks.get(), 0);
+    assert!(case.weigh("peer", &[], &[])?.refused.is_some());
+    assert_eq!(case.looks.get(), 1);
+    Ok(())
+}
+
 /// Break: put the ways up from the change before what the head was asked, which gives each find another number.
 #[test]
 fn a_find_keeps_its_number_once_the_change_is_followed() -> Outcome {
