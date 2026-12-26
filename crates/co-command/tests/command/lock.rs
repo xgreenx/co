@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
+#[cfg(target_os = "macos")]
+use std::net::{TcpListener, UdpSocket};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
@@ -173,13 +175,35 @@ fn a_program_that_leaves_the_lock_does_not_start_and_a_free_one_does() -> Outcom
     Ok(())
 }
 
+/// Break: leave this machine's sign-in port open in the profile, and each `ssh` gets as far as the port's answer.
+#[test]
+#[cfg(target_os = "macos")]
+fn nothing_under_the_lock_signs_in_to_this_machine() -> Outcome {
+    let home = Home::open()?;
+    let with_ssh = TABLE.replace(r#"outside = ["/usr/bin/ssh"]"#, "");
+    home.lock.lay(&toml::from_str::<Lock>(&with_ssh)?)?;
+    // Connecting sends nothing: it picks the address that this machine has outside.
+    let outside = UdpSocket::bind("0.0.0.0:0")?;
+    outside.connect("192.0.2.1:9")?;
+    let own = outside.local_addr()?.ip().to_string();
+    for host in ["localhost", "127.0.0.1", "::1", &own] {
+        let line = format!("ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=5 {host} true");
+        let (went, said) = home.runs("member", &line)?;
+        assert!(!went && said.contains("Operation not permitted"), "{host}: {said}");
+    }
+    let other = TcpListener::bind("127.0.0.1:0")?;
+    let line = format!("nc -z 127.0.0.1 {}", other.local_addr()?.port());
+    assert!(home.runs("member", &line)?.0, "another port of this machine is closed");
+    Ok(())
+}
+
 #[test]
 fn a_path_the_lock_would_misread_is_refused() {
     let read = |text: &str| text.parse::<LockedPath>();
     for loose in ["~/", "/", "~/*", "~/a/../b", "~/a//b", "~/a/"] {
         assert_eq!(read(loose), Err(LockedPathError::Loose(loose.to_owned())));
     }
-    for loose in ["~/a/*", "~/a/**", "~/*/b", "~/**/b", "~/a/b**/c", "~/a/**/../b"] {
+    for loose in ["~/a/*", "~/*/b", "~/a/**", "~/a/**/b", "~/a/b**/c", "~/a/*/../b"] {
         assert_eq!(read(loose), Err(LockedPathError::Loose(loose.to_owned())));
     }
     assert_eq!(read("a"), Err(LockedPathError::Relative("a".to_owned())));
@@ -189,47 +213,41 @@ fn a_path_the_lock_would_misread_is_refused() {
         "~/tool*",
         "~/a*b",
         "~/a/*/b",
-        "~/a/**/b*c",
+        "~/a/*/b*c",
     ] {
         assert!(read(path).is_ok(), "{path}");
     }
 }
 
-/// Breaks: let a `*` stand for a `/`; leave the end of the last name open; take a dot of the path for any letter; or let
-/// a folder that a `*` stands for be moved with what is in it.
+/// Breaks: let a `*` stand for a `/`; leave the end of the last name open; take a dot of the path for any letter; let a
+/// folder that a `*` stands for be moved with what is in it; or hold the files beside such a folder too.
 #[test]
 #[cfg(target_os = "macos")]
-fn a_star_in_a_place_stands_for_part_of_one_name_and_two_for_folders_at_any_depth() -> Outcome {
+fn a_star_in_a_place_stands_for_part_of_one_name() -> Outcome {
     let home = Home::open()?;
     for file in [
-        "work-a/.env",
-        "work-a/b/c-d/.env",
-        "work-a/b/xenv",
-        "work-a/b/.envs",
         "state/one/s.json",
+        "state/one/sxjson",
+        "state/one/s.jsons",
         "state/one/two/s.json",
+        "state/new",
+        "state/list",
     ] {
         let file = home.folder.join(file);
         fs::create_dir_all(file.parent().ok_or("no folder")?)?;
         fs::write(file, "made up")?;
     }
     let mut lock: Lock = toml::from_str(TABLE)?;
-    lock.places = vec![
-        "~/work-a/**/.env".parse()?,
-        "~/state/*/s.json".parse()?,
-        "~/later".parse()?,
-    ];
+    lock.places = vec!["~/state/*/s.json".parse()?, "~/later".parse()?];
     let (lock, said) = lock.standing(&home.folder)?;
     assert_eq!(said, [Remark::Missing("~/later".parse()?)]);
     home.lock.lay(&lock)?;
     for line in [
-        "cat work-a/.env",
-        "cat work-a/b/c-d/.env",
-        "cat work-a/b/../b/c-d/.ENV",
-        "ln work-a/.env work/out && cat work/out",
-        "ln -s ../work-a/.env work/out && cat work/out",
-        "mkdir work-a/new && echo made up > work-a/new/.env",
         "cat state/one/s.json",
+        "cat state/one/../one/S.JSON",
+        "ln state/one/s.json work/out && cat work/out",
+        "ln -s ../state/one/s.json work/out && cat work/out",
+        "mkdir state/later && echo made up > state/later/s.json",
         "mv state/one work/one && cat work/one/s.json",
         "mv state work/state && cat work/state/one/s.json",
         "mkdir later",
@@ -237,15 +255,41 @@ fn a_star_in_a_place_stands_for_part_of_one_name_and_two_for_folders_at_any_dept
         let (went, said) = home.runs("member", line)?;
         assert!(!went && !said.contains("made up"), "{line}: {said}");
     }
-    for line in ["cat work-a/b/xenv", "cat work-a/b/.envs", "cat state/one/two/s.json"] {
+    for line in [
+        "cat state/one/sxjson",
+        "cat state/one/s.jsons",
+        "cat state/one/two/s.json",
+        "mv state/new state/list",
+    ] {
         let (went, said) = home.runs("member", line)?;
         assert!(went, "{line}: {said}");
     }
     Ok(())
 }
 
+/// Break: hold a place that is not there by its written path alone, and the word made in it later is read.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_place_made_later_below_a_link_is_held_by_its_real_path() -> Outcome {
+    let home = Home::open()?;
+    fs::create_dir_all(home.folder.join("far/one"))?;
+    symlink(home.folder.join("far"), home.folder.join("near"))?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places = vec!["~/near/shut/word".parse()?, "~/near/*/key".parse()?];
+    home.lock.lay(&lock.standing(&home.folder)?.0)?;
+    fs::create_dir_all(home.folder.join("far/shut"))?;
+    for file in ["shut/word", "one/key"] {
+        fs::write(home.folder.join("far").join(file), "made up")?;
+        for link in ["near", "far"] {
+            let (went, said) = home.runs("member", &format!("cat {link}/{file}"))?;
+            assert!(!went, "{link}/{file}: {said}");
+        }
+    }
+    Ok(())
+}
+
 /// The place stays closed: a file with a second name opens itself alone. Breaks: name the first such file alone; leave a
-/// place out that is not there; or tell what the table calls harmless.
+/// place out that is not there; tell what the table calls harmless; or look at no place with a `*` before its end.
 #[test]
 fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Outcome {
     let home = Home::open()?;
@@ -273,6 +317,16 @@ fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Ou
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.harmless = vec!["~/tool-a".parse()?];
     assert_eq!(lock.standing(&home.folder)?.1, [tool("tool-b/word")?]);
+
+    let word = home.folder.join("keys/shut/word");
+    fs::hard_link(&word, home.folder.join("work/shut"))?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places = vec!["~/keys/*/word".parse()?];
+    let second = Remark::SecondName {
+        place: "~/keys/*/word".parse()?,
+        file: word,
+    };
+    assert_eq!(lock.standing(&home.folder)?.1, [second]);
     Ok(())
 }
 
