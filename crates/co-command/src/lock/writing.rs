@@ -254,10 +254,14 @@ impl Lock {
         jobs: &[PathBuf],
         runner: &impl CommandRunner,
     ) -> io::Result<Writable> {
+        let harmless: Vec<Regex> = self
+            .harmless
+            .iter()
+            .filter_map(|OnePath(one)| one.reach(home))
+            .collect();
         let harmless = |path: &Path| {
-            self.harmless
-                .iter()
-                .any(|OnePath(one)| one.holds(path, home))
+            let spelled = path.to_string_lossy();
+            harmless.iter().any(|reach| reach.is_match(&spelled))
         };
         let mut second = self.second_names(home)?;
         second.retain(|file| !harmless(file));
