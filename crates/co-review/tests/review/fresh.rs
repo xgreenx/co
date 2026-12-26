@@ -7,8 +7,10 @@ use std::num::NonZeroU8;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use co_core::{At, Build, Decision, Every, Finished, ForWhom, Left, MANAGER, PrRow, PushRef, TEAM_LEAD, Verdict};
-use co_fixtures::tasks::{REPO, commit_id, pull, subject, verdict_of};
+use co_core::{
+    At, Build, Decision, Every, Finished, ForWhom, Left, MANAGER, PrRow, PushRef, TEAM_LEAD, TaskId, Verdict,
+};
+use co_fixtures::tasks::{REPO, commit_id, pull, step, subject, verdict_of};
 use co_ledger::stages::{Stages, Standing};
 use co_messages::messages::left_open::LeftOpen;
 use co_review::fresh::{Due, EndedRow, FreshStart, HandOver, Over, Tells};
@@ -17,6 +19,7 @@ use co_review::next_piece::PieceAsk::Ended;
 use co_store::order::Subtask;
 use co_store::raised::Stands;
 use co_store::roster::{Began, Change, Roster};
+use co_store::task::Step;
 use co_store::{Next, Stood};
 use jiff::Timestamp;
 
@@ -254,6 +257,33 @@ fn a_take_waits_for_an_empty_conversation_that_begins() -> Outcome {
         let anew = refused.starts_with("you ended row A of ");
         assert_eq!(anew, begins, "{next:?}: {refused}");
     }
+    Ok(())
+}
+
+/// Break: read only the open tasks when refusing a take, and ending the last row of a task that closed since no longer
+/// asks for an empty conversation.
+#[test]
+fn a_take_waits_for_an_empty_conversation_after_the_ended_task_closes() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open")])?;
+    let other: TaskId = desk.staffed_beside()?.parse()?;
+    fs::write(
+        desk.store().root().join(other.as_str()).join("plan.md"),
+        format!("| task | owner | files | state |\n|---|---|---|---|\n| B | {free} | any | open |\n"),
+    )?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.co("dev-row").take(desk.id(), "A")?;
+    desk.logs_end("dev-row", "A", None)?;
+    let plan = desk.file("plan.md").replacen("| open |", "| done |", 1);
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.write_as("manager", step(Step::Done, "done"))?;
+    let refused = desk.co("dev-row").take(&other, "B").refused();
+    assert!(
+        refused.starts_with(&format!("you ended row A of {}:", desk.task)),
+        "{refused}"
+    );
     Ok(())
 }
 

@@ -485,6 +485,17 @@ fn a_start_asks_github_nothing_for_each_merge() {
     assert!(reads.github.asked.lock().expect("the asks").is_empty());
 }
 
+/// Break: read a task's log for the steps of its rows, which the store holds already.
+#[test]
+fn an_ask_reads_the_steps_of_a_task_and_not_its_log() {
+    let epic = Epic::open();
+    let reads = epic.reads(github());
+    let first = reads.serve(Ask::default()).expect("the store reads");
+    let (again, cost) = Cost::of(&github(), || reads.serve(Ask::default()).expect("the store reads"));
+    assert_eq!(stage(&again, "Oven"), stage(&first, "Oven"));
+    assert_eq!(cost.used.files, 1, "its steps.jsonl");
+}
+
 /// Nothing here tells whether the merge of another repository serves, so its row is not live. Break: take it for one that
 /// serves.
 #[test]
@@ -588,20 +599,6 @@ fn an_ask_reads_nothing_of_github() {
         assert!(stages.failed.is_some(), "nobody told of the merge: {stages:#?}");
     }
     assert_eq!(asked(), before);
-}
-
-/// The daemon holds each task's log in memory already, and the owner's page has the stages worked out at each change.
-/// Break: read a log anew for the steps of its rows.
-#[test]
-fn an_ask_reads_no_log_that_the_daemon_holds() {
-    let epic = Epic::open();
-    let reads = epic.unread(github());
-    epic.look(&reads);
-    let ask = || reads.serve(Ask::default()).expect("the store reads");
-    let first = ask();
-    let (again, cost) = Cost::of(&reads.github, ask);
-    assert_eq!(first.rows, again.rows);
-    assert_eq!(cost.used.files, 1, "the steps of the one task");
 }
 
 /// An answer says how old it is from six minutes on, one more than the daemon lets pass without a look. Break: say it at once, or never.

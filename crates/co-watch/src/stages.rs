@@ -317,14 +317,8 @@ impl<G: Send + Sync> Serves for StageReads<G> {
         let (mut open, mut merged) = (BTreeSet::new(), BTreeSet::new());
         let mut steps: BTreeMap<&str, RowSteps> = BTreeMap::new();
         let mut told = Told::default();
-        let held: HashMap<&str, &Arc<Task>> = tasks.iter().map(|task| (task.id.as_str(), task)).collect();
-        // One that is not held is one whose log did not read.
-        let load = |id: &str| match held.get(id) {
-            Some(task) => Ok(Arc::clone(task)),
-            None => self.store.load(id).map(Arc::new),
-        };
         for task in asked {
-            match RowSteps::with_logs(&*self.store, &task.id, load) {
+            match RowSteps::among(&*self.store, task, &tasks) {
                 Ok(read) => drop(steps.insert(&task.id, read)),
                 Err(error) => told.fails(&error),
             }

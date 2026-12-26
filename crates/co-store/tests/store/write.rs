@@ -23,7 +23,7 @@ use co_fixtures::tasks::{TaskFolder, session};
 use co_store::log::LogRow;
 use co_store::publish::Spawn;
 use co_store::roster::Roster;
-use co_store::store::{CURRENT, HELD, MARK, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::store::{CURRENT, HELD, MARK, MESSAGES, ROTATE_AT, Store, StoreError, Write, Writers};
 use co_store::task::{TaskFile, Tasks};
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
@@ -430,6 +430,23 @@ fn a_commit_git_refuses_takes_the_write_back() {
     refusing.store(false, Ordering::SeqCst);
     store.send_back().expect("the write again");
     assert_eq!(fixture.subjects().len(), 1);
+}
+
+/// Break: take back the file at which the write failed too, which opens for nobody, and the line before it stays.
+#[test]
+fn a_write_that_fails_at_a_closed_log_leaves_nothing_in_the_others() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let second = |write: &mut Write<'_>| write.add_lines("T-0002", &[VERDICT.to_owned()], "verdict");
+    store.write(second).expect("a second task");
+    let closed = fixture.root().join("T-0002").join(CURRENT);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o444)).expect("a log that takes no line");
+    let failed: Result<(), StoreError> = store.write(|write| {
+        write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")?;
+        second(write)
+    });
+    assert!(matches!(failed, Err(StoreError::Io { .. })), "{failed:?}");
+    assert_eq!(fixture.status(), "");
 }
 
 /// git fails during the commit, and what HEAD holds can't be read either: the write answers that it may stand and

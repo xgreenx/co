@@ -524,6 +524,7 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
         let look = self.look(&open, &all, told, now)?;
         let mut before = mem::take(&mut told.asked);
         let mut tells = Vec::new();
+        let mut took_back = BTreeSet::new();
         for task in open.iter().filter(|task| task.paused.is_none()) {
             let mut asked = before.remove(&task.id).unwrap_or_default();
             let rows = look.waits.rows(&task.id).iter().filter(|row| row.unfinished());
@@ -546,7 +547,10 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
                         Ok(Some(asked))
                     }
                     Ok(Found::Over(left)) => match task.id.parse() {
-                        Ok(id) => self.gives.take_back(&id, taken.at(), left).map(|()| None),
+                        Ok(id) => {
+                            took_back.insert(task.id.clone());
+                            self.gives.take_back(&id, taken.at(), left).map(|()| None)
+                        }
                         Err(_) => Ok(None),
                     },
                     Err(error) => Err(error),
@@ -570,7 +574,12 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
             self.sends.take_back(&asked.text)?;
         }
         // From the log, so a pass that ended between a row's write and its notices tells of it the next time.
-        let after = self.store.tasks()?.tasks;
+        let mut after = all;
+        for task in &mut after {
+            if took_back.contains(&task.id) {
+                *task = Arc::new(self.store.load(&task.id)?);
+            }
+        }
         let roster = self.store.roster()?;
         for task in after.iter().filter(|task| task.open()) {
             let from = heard.get(&task.id).copied().unwrap_or_default();

@@ -257,7 +257,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     fn foreign(&self, clone: &Path) -> Result<Option<String>, Refusal> {
         let work = self.company.home()?.work();
         let work = work.canonicalize().unwrap_or(work);
-        let roster = Roster::of(&**self.company.reader()?)?;
+        let roster = self.company.reader()?.roster()?;
         let owner = roster
             .harnesses()
             .find(|(name, harness)| *harness != CLAUDE && clone.starts_with(work.join(name)));
@@ -283,13 +283,9 @@ impl<'c, 'e> Queue<'c, 'e> {
                 Err(error) => tracing::warn!(%error, "co run: the plan did not read, so its row is not checked"),
             }
         }
-        match Stopped::of(store, &what.owner) {
-            Ok(stopped) => {
-                match stopped.and_then(|stopped| stopped.why(what.task.as_ref(), what.row.as_deref(), &what.command)) {
-                    Some(why) => Err(Refusal::new(format!("not queued: {why}"))),
-                    None => Ok(()),
-                }
-            }
+        match Stopped::why_for(store, &what.owner, what) {
+            Ok(Some(why)) => Err(Refusal::new(format!("not queued: {why}"))),
+            Ok(None) => Ok(()),
             Err(error) => {
                 tracing::warn!(%error, "co run: the stop's rows did not read, so the run is queued");
                 Ok(())
@@ -314,14 +310,13 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// What GitHub's jobs say of the run; none where only this machine answers it, as it does a run that goes alone: its
     /// result is this machine's time.
-    fn github(&self, what: &What) -> Result<Option<Said>, Refusal> {
+    fn github(&self, what: &What, lanes: &Lanes) -> Result<Option<Said>, Refusal> {
         if what.alone {
             return Ok(None);
         }
         let (Some(repo), None) = (&what.repo, &what.mac) else {
             return Ok(None);
         };
-        let lanes = Lanes::of(self.company.build())?;
         let Some(ci) = lanes.ci(repo, &what.command) else {
             return Ok(None);
         };
@@ -369,8 +364,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 
     /// Where the runs of `repo` start in `lane`.
-    fn starts(&self, repo: Option<&Repo>, lane: Lane) -> Result<Starts<'_>, Refusal> {
-        let lanes = Lanes::of(self.company.build())?;
+    fn starts(&self, repo: Option<&Repo>, lane: Lane, lanes: &Lanes) -> Result<Starts<'_>, Refusal> {
         if let Some((leaves, folder)) = repo.filter(|_| lane == Lane::Away).and_then(|repo| lanes.sends(repo)) {
             let machine = match folder {
                 Some(folder) => match self.company.calls()? {
@@ -390,7 +384,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
             return Ok(Starts::Copy(Box::new(copies)));
         }
-        Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
+        Ok(self.script(repo, lane, lanes)?.map_or(Starts::Folder, Starts::Script))
     }
 
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
@@ -410,8 +404,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
-    fn script(&self, repo: Option<&Repo>, lane: Lane) -> Result<Option<PathBuf>, Refusal> {
-        let lanes = Lanes::of(self.company.build())?;
+    fn script(&self, repo: Option<&Repo>, lane: Lane, lanes: &Lanes) -> Result<Option<PathBuf>, Refusal> {
         let Some(script) = repo.and_then(|repo| lanes.script(repo, lane)) else {
             return Ok(None);
         };
@@ -466,7 +459,7 @@ impl AddArgs {
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
         // One sent back by the other machine runs in the main lane.
-        let back = queue.starts(files.repo.as_ref(), Lane::Main)?;
+        let back = queue.starts(files.repo.as_ref(), Lane::Main, &lanes)?;
         if matches!(back, Starts::Copy(_)) {
             files.builds(&self.command)?;
             queue.unnamed(&files, &self.command)?;
@@ -477,7 +470,7 @@ impl AddArgs {
         };
         let lane = files.lane(&self.command);
         let mut what = What {
-            owner: Caller::of(queue.company)?.name,
+            owner: queue.company.caller(queue.company.reader()?)?,
             task: self.task,
             row: self.row,
             repo: files.repo,
@@ -503,7 +496,7 @@ impl AddArgs {
         }
         queue.stopped(&what)?;
         let lane = what.lane;
-        let first = queue.starts(what.repo.as_ref(), lane)?;
+        let first = queue.starts(what.repo.as_ref(), lane, &lanes)?;
         // A repository's own script says where its runs start: at the top of the tree.
         let starts = match first {
             Starts::Script(_) => what.clone.clone(),
@@ -516,7 +509,7 @@ impl AddArgs {
             "in the folder itself: change no file there before it starts, or it may not start, and keep the folder until \
              it ends"
         };
-        let github = match queue.github(&what) {
+        let github = match queue.github(&what, &lanes) {
             Ok(Some(Said::Answered(answer))) => {
                 return Ok(format!(
                     "not queued: {answer}\n`--mac <reason>` runs them here all the same\n"
@@ -776,13 +769,20 @@ impl TurnArgs {
             .heeding(quiet)
             .ended_after(silence);
         while turn.wait(places, &stop, &Changes, &SystemClock)? {
-            match queue.github(&what) {
-                Ok(Some(Said::Answered(answer))) => {
-                    turn.answered(answer.to_string(), &SystemClock)?;
-                    return Ok(ExitCode::SUCCESS);
+            let lanes = (!what.command.is_empty())
+                .then(|| Lanes::of(queue.company.build()))
+                .transpose()?;
+            if let Some(lanes) = &lanes {
+                match queue.github(&what, lanes) {
+                    Ok(Some(Said::Answered(answer))) => {
+                        turn.answered(answer.to_string(), &SystemClock)?;
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs");
+                    }
                 }
-                Ok(_) => {}
-                Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
             }
             if let Some(least) = least.filter(|_| turn.lane() != Lane::Away)
                 && let Err(error) = queue
@@ -791,7 +791,10 @@ impl TurnArgs {
             {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
             }
-            let starts = queue.starts(what.repo.as_ref(), turn.lane())?;
+            let starts = match &lanes {
+                Some(lanes) => queue.starts(what.repo.as_ref(), turn.lane(), lanes)?,
+                None => Starts::Folder,
+            };
             let Some(back) = turn.run(starts, &SystemClock)? else {
                 break;
             };

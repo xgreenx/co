@@ -173,7 +173,7 @@ impl Company {
             Env::current(),
             OwnChecks {
                 tests,
-                costs: Box::new(OwnCosts),
+                costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
                 github: Arc::new(FakeGitHub::default()),
             },
         );
@@ -376,7 +376,7 @@ fn it_waits_where_nothing_is_heard_of_docker() {
         Env::current(),
         OwnChecks {
             tests,
-            costs: Box::new(OwnCosts),
+            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
             github: Arc::new(FakeGitHub::default()),
         },
     );
