@@ -30,6 +30,7 @@ co-disk.workspace = true
 co-docker.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
+co-lints.workspace = true
 # co-memory: the search of `co recall`, and the settings of a member's note.
 co-memory.workspace = true
 co-messages.workspace = true

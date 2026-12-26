@@ -311,6 +311,25 @@ Each file of the settings, those it leaves out too, is explained in its example,
       It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again. A merge that is the owner's takes `--decision` with the decision that holds their yes; one that does not link the request is shown first, and an architect and a security auditor beside its author, where the company has them, each name it before, in an approve of the very commit: `co verdict … --checks covers:P-0001`. A request that only takes back a merged one, `--reverts <its link>`, passes a red check by such a decision.
 10. **Search by meaning** (optional): `co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
 
+## Set up a project in Rust
+
+One command in a clone of the project, wherever in it the Rust code lies:
+
+```sh
+co settings project
+```
+
+It lays `.github/workflows/callers.yml` where none stands, and says what is still missing; it then ends with 3. Commit the file and merge it into the main branch.
+
+| What the project gets | Where it comes from |
+|---|---|
+| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left | nothing to set up |
+| **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the workflow makes an index at each ready pull request and each push to the main branch, on the project's own minutes of GitHub Actions, with a token that only reads; it runs `callers.yml` and builds `co-callers`, both from `co`'s `main` |
+| **Questions:** what an author and a reviewer answer about a change, its traces included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
+
+- **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
+- **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.
+
 ## Test
 
 ```sh

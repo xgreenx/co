@@ -2054,3 +2054,131 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
     assert_eq!(staff.1.get(), 1, "no file that names members changed");
     Ok(())
 }
+
+/// A clone of `acme/shop` whose main branch is `trunk`, in the office of an installed program with the sample's settings.
+struct Shop(Installed);
+
+impl Shop {
+    /// One that holds `files`.
+    fn with(files: &[&str]) -> Result<Shop, Box<dyn Error>> {
+        let shop = Shop(Installed::with(&settings("office"))?);
+        let office = shop.0.0.path();
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/.");
+        let copied = Command::new("cp").arg("-R").arg(&sample).arg(office).status()?;
+        assert!(copied.success());
+        shop.git(office, &["init", "-q"])?;
+        let clone = shop.clone();
+        fs::create_dir(&clone)?;
+        shop.git(&clone, &["init", "-q"])?;
+        shop.git(&clone, &["remote", "add", "origin", "https://github.com/acme/shop.git"])?;
+        let [head, trunk] = ["HEAD", "trunk"].map(|name| format!("refs/remotes/origin/{name}"));
+        shop.git(&clone, &["symbolic-ref", &head, &trunk])?;
+        for file in files {
+            let file = clone.join(file);
+            fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
+            fs::write(file, "")?;
+        }
+        shop.git(&clone, &["add", "."])?;
+        Ok(shop)
+    }
+
+    fn clone(&self) -> PathBuf {
+        self.0.0.path().join("shop")
+    }
+
+    fn git(&self, folder: &Path, args: &[&str]) -> Outcome {
+        let ran = Command::new("git").arg("-C").arg(folder).args(args).status()?;
+        assert!(ran.success());
+        Ok(())
+    }
+
+    /// Writes `text` to `file` of the office's settings.
+    fn setting(&self, file: &str, text: &str) -> Outcome {
+        Ok(fs::write(self.0.0.path().join("build").join(file), text)?)
+    }
+
+    /// `co settings project` in its clone: how it ended, and what it said.
+    fn set_up(&self) -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let ran = Command::new(self.0.program()?)
+            .args(["settings", "project"])
+            .current_dir(self.clone())
+            .output()?;
+        let said = [ran.stdout, ran.stderr].concat();
+        Ok((ran.status.code(), String::from_utf8(said)?))
+    }
+
+    fn workflow(&self) -> PathBuf {
+        self.clone().join(".github/workflows/callers.yml")
+    }
+}
+
+const ASKS_WAYS: &str = r#"author = "Answer."
+asked_at_once = { small = 3, large = 5, lines = 100 }
+
+[ways]
+most = 3
+question = { name = "tested", text = "Which test goes this way?", card = "cards/developer.md:4" }
+"#;
+
+/// One command sets up a repository that holds Rust below its top, and a second run changes nothing. Break: lay the
+/// workflow for the branch `main`.
+#[test]
+fn a_rust_project_is_set_up_by_one_command() -> Outcome {
+    let shop = Shop::with(&["rust/Cargo.toml"])?;
+    shop.setting("questions.toml", ASKS_WAYS)?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("callers.yml is laid; once it is on `trunk`"), "{said}");
+    let laid = fs::read_to_string(shop.workflow())?;
+    assert!(laid.contains("branches: [\"trunk\"]"), "{laid}");
+    assert!(
+        laid.contains("uses: ada/co/.github/workflows/callers.yml@main"),
+        "{laid}"
+    );
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("callers.yml stands"), "{said}");
+    Ok(())
+}
+
+/// What is missing is told and ends the command with 3: questions about the ways, the App on that account. Break: leave
+/// `asks_ways` or `reached` out of `SetUp::whole`.
+#[test]
+fn a_project_hears_what_it_lacks() -> Outcome {
+    let shop = Shop::with(&["Cargo.toml"])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("questions, missing"), "{said}");
+    shop.setting("questions.toml", ASKS_WAYS)?;
+    shop.setting(
+        "app.toml",
+        "id = 1\nkey = \"~/app.pem\"\n\n[installations]\nada = 101\n",
+    )?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("no installation of the App on `acme`"), "{said}");
+    Ok(())
+}
+
+/// A workflow of the project's own stays. Break: write over what stands.
+#[test]
+fn a_project_s_own_workflow_stays() -> Outcome {
+    let shop = Shop::with(&["Cargo.toml", ".github/workflows/callers.yml"])?;
+    shop.setting("questions.toml", ASKS_WAYS)?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("traces, missing"), "{said}");
+    assert_eq!(fs::read_to_string(shop.workflow())?, "");
+    Ok(())
+}
+
+/// Break: lay the workflow before git named a `Cargo.toml`.
+#[test]
+fn a_repository_without_rust_gets_nothing() -> Outcome {
+    let shop = Shop::with(&["index.ts"])?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("git knows no Cargo.toml"), "{said}");
+    assert!(!shop.workflow().exists());
+    Ok(())
+}

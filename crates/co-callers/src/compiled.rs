@@ -3,9 +3,10 @@
 
 use crate::lists::{COMPILER, ENDING, FOLDER, List};
 use crate::source::Target;
+use crate::texts::Files;
 use co_core::{Command, CommandRunner, Env, Refuses, RunError, Sha};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -75,6 +76,7 @@ impl Built {
 struct Metadata {
     packages: Vec<Package>,
     workspace_members: Vec<String>,
+    workspace_root: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,9 +84,11 @@ struct Package {
     targets: Vec<Built>,
 }
 
-/// The checkout as cargo takes it.
+/// A workspace of the checkout as cargo takes it.
 struct Workspace {
-    /// Its folder, by the path without links, as cargo names files.
+    /// Its own folder.
+    folder: PathBuf,
+    /// The checkout's folder, by the path without links, as cargo names files.
     code: PathBuf,
     /// The packages whose crates cargo has the program compile, each by its id.
     members: Vec<String>,
@@ -97,6 +101,21 @@ impl Workspace {
     fn within<'f>(&self, file: &'f Path) -> Option<&'f str> {
         file.strip_prefix(&self.code).ok()?.to_str()
     }
+
+    /// What `cargo check` of the `targets` says of each crate.
+    fn check(&self, targets: &[&str], env: &Env, runner: &dyn CommandRunner) -> Result<String, RunError> {
+        let words = [
+            "cargo",
+            "check",
+            "--workspace",
+            "--locked",
+            "--message-format=json-render-diagnostics",
+        ];
+        let argv = words.iter().chain(targets).map(|word| (*word).to_owned());
+        let command = Command::new(argv, BUILD).cwd(&self.folder).env(env.clone());
+        let said = runner.run(&command)?.checked()?.stdout;
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    }
 }
 
 /// The lists of a repository at a commit.
@@ -108,8 +127,10 @@ pub struct Compiled {
     pub(crate) packages: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: their crates have no list.
     pub(crate) outside: BTreeMap<String, String>,
-    /// Why no test was read; none where they compiled too.
-    pub(crate) no_tests: Option<String>,
+    /// Why no test was read, by the folder of each workspace whose tests do not compile.
+    pub(crate) no_tests: BTreeMap<String, String>,
+    /// Why nothing was read of a workspace, by its folder.
+    pub(crate) unread: BTreeMap<String, String>,
 }
 
 /// A clone and the folder that its build is kept in, beside a checkout of its own: the clone stays as it is, with its
@@ -128,28 +149,85 @@ pub struct Build<'b> {
 impl Build<'_> {
     /// Compiles `commit`, which the clone holds.
     pub fn run(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<Compiled, CompileError> {
-        let lists = self.folder.join("lists");
+        let lists = self.lists();
         fs::create_dir_all(&lists).map_err(io_at(&lists))?;
         self.check_out(commit, runner)?;
-        let env = self.env(&lists, runner)?;
-        let workspace = self.workspace(&env, runner)?;
+        let mut compiled = Compiled::default();
+        let mut done = BTreeSet::new();
+        for folder in self.workspaces(commit, runner)? {
+            // The outermost must compile. A later one that does not is told as missing.
+            match self.compile(&folder, &mut done, &mut compiled, runner) {
+                Err(CompileError::Run(refused)) if !done.is_empty() => {
+                    compiled.unread.insert(folder, first_error(&refused));
+                }
+                other => other?,
+            }
+        }
+        // What is outside of one workspace may be a member of another.
+        let lists = &compiled.lists;
+        compiled.outside.retain(|folder, package| {
+            !lists
+                .keys()
+                .any(|target| target.package == *package && Path::new(&target.root).starts_with(folder))
+        });
+        Ok(compiled)
+    }
+
+    /// The folder of each workspace that `commit` holds, the outermost first: cargo keeps a `Cargo.lock` beside its
+    /// `Cargo.toml`, and builds none without. The top where git names none.
+    fn workspaces(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<Vec<String>, RunError> {
+        let files = Files {
+            clone: self.clone,
+            commit,
+            runner,
+        };
+        let paths = files.paths()?;
+        let paths: BTreeSet<&str> = paths.lines().collect();
+        let locks = paths.iter().filter_map(|path| path.strip_suffix("Cargo.lock"));
+        let mut folders: Vec<String> = locks
+            .filter(|folder| folder.is_empty() || folder.ends_with('/'))
+            .filter(|folder| paths.contains(format!("{folder}Cargo.toml").as_str()))
+            .map(str::to_owned)
+            .collect();
+        folders.sort_by_key(|folder| folder.matches('/').count());
+        if folders.is_empty() {
+            folders.push(String::new());
+        }
+        Ok(folders)
+    }
+
+    /// Compiles the workspace of `folder` into `compiled`; nothing where it is one of `done`.
+    fn compile(
+        &self,
+        folder: &str,
+        done: &mut BTreeSet<PathBuf>,
+        compiled: &mut Compiled,
+        runner: &dyn CommandRunner,
+    ) -> Result<(), CompileError> {
+        let (at, lists) = (self.code().join(folder), self.lists());
+        let env = self.env(&at, &lists, runner)?;
+        let workspace = self.workspace(&at, &env, runner)?;
+        if done.contains(&workspace.folder) {
+            return Ok(());
+        }
         let mut targets = TARGETS.to_vec();
         targets.extend(workspace.library.then_some(LIBRARY));
-        let (said, no_tests) = match self.check(&targets, &env, runner) {
-            Ok(said) => (said, None),
-            Err(refused) => (self.check(&[], &env, runner)?, Some(first_error(&refused))),
-        };
-        let mut compiled = Compiled {
-            no_tests,
-            ..Compiled::default()
+        let said = match workspace.check(&targets, &env, runner) {
+            Ok(said) => said,
+            Err(refused) => {
+                let said = workspace.check(&[], &env, runner)?;
+                compiled.no_tests.insert(folder.to_owned(), first_error(&refused));
+                said
+            }
         };
         for message in said
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
         {
-            self.take(message, &workspace, &lists, &mut compiled)?;
+            self.take(message, &workspace, &lists, compiled)?;
         }
-        Ok(compiled)
+        done.insert(workspace.folder);
+        Ok(())
     }
 
     /// Takes in the crate that `message` tells of.
@@ -207,12 +285,17 @@ impl Build<'_> {
         self.folder.join("code")
     }
 
+    fn lists(&self) -> PathBuf {
+        self.folder.join("lists")
+    }
+
     fn target(&self) -> PathBuf {
         self.folder.join("target")
     }
 
-    fn env(&self, lists: &Path, runner: &dyn CommandRunner) -> Result<Env, CompileError> {
-        let asked = Command::new(["rustc", "-vV"].map(str::to_owned), ASK).cwd(self.code());
+    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler.
+    fn env(&self, at: &Path, lists: &Path, runner: &dyn CommandRunner) -> Result<Env, CompileError> {
+        let asked = Command::new(["rustc", "-vV"].map(str::to_owned), ASK).cwd(at);
         let told = runner.run(&asked)?.checked()?.stdout;
         let told = String::from_utf8_lossy(&told);
         let compiler = told.lines().find_map(|line| line.strip_prefix("commit-hash: "));
@@ -233,12 +316,13 @@ impl Build<'_> {
         Ok(env)
     }
 
-    fn workspace(&self, env: &Env, runner: &dyn CommandRunner) -> Result<Workspace, CompileError> {
+    fn workspace(&self, at: &Path, env: &Env, runner: &dyn CommandRunner) -> Result<Workspace, CompileError> {
         let words = ["cargo", "metadata", "--no-deps", "--format-version=1"].map(str::to_owned);
-        let command = Command::new(words, ASK).cwd(self.code()).env(env.clone());
+        let command = Command::new(words, ASK).cwd(at).env(env.clone());
         let told = runner.run(&command)?.checked()?.stdout;
         let told: Metadata = serde_json::from_slice(&told)?;
         Ok(Workspace {
+            folder: told.workspace_root,
             code: self.code().canonicalize().map_err(io_at(&self.code()))?,
             members: told.workspace_members,
             library: told
@@ -247,21 +331,6 @@ impl Build<'_> {
                 .flat_map(|package| &package.targets)
                 .any(Built::is_library),
         })
-    }
-
-    /// What `cargo check` of the `targets` says of each crate.
-    fn check(&self, targets: &[&str], env: &Env, runner: &dyn CommandRunner) -> Result<String, RunError> {
-        let words = [
-            "cargo",
-            "check",
-            "--workspace",
-            "--locked",
-            "--message-format=json-render-diagnostics",
-        ];
-        let argv = words.iter().chain(targets).map(|word| (*word).to_owned());
-        let command = Command::new(argv, BUILD).cwd(self.code()).env(env.clone());
-        let said = runner.run(&command)?.checked()?.stdout;
-        Ok(String::from_utf8_lossy(&said).into_owned())
     }
 
     /// Brings the checkout to `commit`. It holds no commit itself: it reads them from the clone.

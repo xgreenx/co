@@ -27,6 +27,7 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::{StoreError, Writer};
 use co_store::task::{NoCarry, Task, Tasks};
 use co_watch::crowded::{CrowdAsk, CrowdRoute};
+use co_watch::lints::{LintAsk, LintRoute, Linted};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -66,6 +67,8 @@ struct Viewed<'a> {
 #[derive(Serialize)]
 struct Author<'a> {
     login: &'a str,
+    /// Whether it is an app.
+    is_bot: bool,
 }
 
 /// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
@@ -202,7 +205,10 @@ impl Case {
                 head_ref_oid: head,
                 base_ref_name: "main",
                 base_ref_oid: base,
-                author: Author { login: &APP_LOGIN },
+                author: Author {
+                    login: &APP_LOGIN,
+                    is_bot: false,
+                },
                 changed_files: 1,
                 state: "OPEN",
                 head_ref_name: BRANCH,
@@ -1047,7 +1053,10 @@ impl Joining {
             head_ref_oid: &head,
             base_ref_name: "main",
             base_ref_oid: &head,
-            author: Author { login: &APP_LOGIN },
+            author: Author {
+                login: &APP_LOGIN,
+                is_bot: true,
+            },
             changed_files: 1,
             state,
             head_ref_name: Self::THEIRS,
@@ -1385,5 +1394,54 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
         ran.err.contains("no App token") && !ran.err.contains("not looked at"),
         "{}",
         ran.err
+    );
+}
+
+/// Breaks: pass the lint by at `gh pr ready`; refuse for a file that alone does not read; or refuse where the daemon has
+/// no word of it.
+#[test]
+fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let head = joining.checkout.path().head();
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    let mut answers = vec![
+        Some(Linted {
+            refused: true,
+            says: "- a/b.rs:2: fn next belongs on Row\n".to_owned(),
+        }),
+        Some(Linted {
+            refused: false,
+            says: "- a/c.rs does not read\n".to_owned(),
+        }),
+    ]
+    .into_iter();
+    stand_in.serve(move |asked: Request<LintAsk>| {
+        assert_eq!(asked.route, LintRoute::NAME);
+        assert_eq!(asked.ask.head.as_str(), head);
+        answers
+            .next()
+            .map_or_else(|| Answer::refused("no word"), |answer| Answer::of(&answer))
+    });
+    let case = Case { home, ..joining.case };
+    let ready = || {
+        let call = ["gh-app", "gh", "pr", "ready", URL];
+        case.co("developer", &call, &joining.checkout.path()).err
+    };
+    let held = "stays a draft: it adds free functions that belong on a type.\n- a/b.rs:2: fn next belongs on Row";
+    let said = ready();
+    assert!(said.contains(held), "{said}");
+    let said = ready();
+    assert!(
+        !said.contains("stays a draft") && said.contains("no App token"),
+        "{said}"
+    );
+    let said = ready();
+    assert!(
+        said.contains("were not looked at") && said.contains("no App token"),
+        "{said}"
     );
 }

@@ -127,10 +127,16 @@ impl Index {
         }
         index.gaps = joined.gaps;
         index.outside = Some(compiled.outside.clone());
-        let no_tests = compiled.no_tests.iter();
         index
             .gaps
-            .extend(no_tests.map(|why| format!("None of the tests was read: {why}.")));
+            .extend(compiled.no_tests.iter().map(|(folder, why)| match folder.as_str() {
+                "" => format!("None of the tests was read: {why}."),
+                folder => format!("None of the tests below `{folder}` was read: {why}."),
+            }));
+        let unread = compiled.unread.iter();
+        index
+            .gaps
+            .extend(unread.map(|(folder, why)| format!("The code below `{folder}` was not read: {why}.")));
         Ok(index)
     }
 

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -47,6 +48,26 @@ impl Copies {
     /// The compare of the base and the head of `pair` in `repo`.
     pub fn compared(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compare> {
         self.told(repo, [base, head], |copy| copy.compare(base, head))
+    }
+
+    /// What `read` makes of the copy of `repo`, by its git folder, the commit that the two of `pair` share and what the
+    /// head changes since. The copy holds all three while it reads.
+    pub fn reading<T>(
+        &self,
+        repo: &Repo,
+        (base, head): (&Sha, &Sha),
+        read: impl Fn(&Path, &Sha, &Compare) -> T,
+    ) -> Result<T> {
+        self.told(repo, [base, head], |copy| {
+            let Some(compare) = copy.compare(base, head)? else {
+                return Ok(None);
+            };
+            let start = compare.merge_base.parse().map_err(|_| GitHubError::Shape {
+                what: format!("the copy of {repo} for {base} and {head}"),
+                answer: format!("{} is no commit", compare.merge_base),
+            })?;
+            Ok(Some(read(copy.git_dir(), &start, &compare)))
+        })
     }
 
     /// What `tell` says of the commits `of` in the copy of `repo`, which fetches them once where `tell` finds one
