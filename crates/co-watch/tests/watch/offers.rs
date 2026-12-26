@@ -1,6 +1,7 @@
 //! The merges that wait for the owner's word alone: when one goes onto the owner's list, when it comes off, and when
 //! GitHub is asked about it.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     sync::{
         Arc,
@@ -19,7 +20,6 @@ use co_core::{
     PullRequestRef,
     Refusal,
     StaffLimits,
-    company::APP_LOGIN,
     details::{
         Choice,
         Details,
@@ -175,7 +175,7 @@ impl Desk {
             state: PrState::Open,
             draft: false,
             fork: false,
-            author: Login::from(&*APP_LOGIN),
+            author: Login::from(APP_LOGIN),
             member: false,
             base: "main".to_owned(),
             deleted_base: None,

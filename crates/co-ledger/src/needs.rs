@@ -35,7 +35,6 @@ use co_core::{
         APP_LOGIN,
         BLOCKING_LABEL,
         OWNER_LOGIN,
-        Setting,
     },
     pattern,
 };
@@ -99,8 +98,9 @@ pub static REVIEW_REQUESTED: LazyLock<String> =
     LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
-/// Whom the company's PRs open from: one search each.
-static OURS: [&Setting; 2] = [&OWNER_LOGIN, &APP_LOGIN];
+/// Whom the company's PRs open from: one search each; none for an App the company does not have.
+static OURS: [fn() -> Option<&'static str>; 2] =
+    [|| Some(&OWNER_LOGIN), || APP_LOGIN.get()];
 /// How long a gripe may stand open before the owner hears of it.
 const GRIPES_REST: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// Every command that needs a message reads all of them; archiving the read and answered ones is due over this.
@@ -239,14 +239,19 @@ impl Searches {
         let prs = &prs;
         let blocking = format!("--label={BLOCKING_LABEL}");
         thread::scope(|scope| {
-            let ours =
-                OURS.map(|login| scope.beside(move || prs(&format!("--author={login}"))));
+            let ours = OURS.map(|login| {
+                login()
+                    .map(|login| scope.beside(move || prs(&format!("--author={login}"))))
+            });
             let approved = scope.beside(|| prs(APPROVED));
             let review = scope.beside(|| prs(&REVIEW_REQUESTED));
             let blocking = found(SearchKind::Issues, &blocking);
-            let [first, second] = ours.map(ScopedAnswer::joined);
+            let [first, second] =
+                ours.map(|search| search.map(ScopedAnswer::joined).transpose());
+            let [first, second] =
+                [first?.unwrap_or_default(), second?.unwrap_or_default()];
             Ok(Searches {
-                ours: [first?, second?],
+                ours: [first, second],
                 approved: approved.joined()?,
                 review: review.joined()?,
                 blocking: blocking?,
