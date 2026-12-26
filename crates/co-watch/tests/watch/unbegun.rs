@@ -7,13 +7,14 @@ use co_core::{
     Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict, WATCHER,
 };
 use co_fixtures::tasks::{URL, pull, session, verdict_of};
+use co_messages::answer::{Answer as _, Asking};
 use co_messages::members::{KeptStaff, Reach, Staff};
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Read, Record, Sent, Wake};
+use co_messages::messages::record::{MessageId, Read, Record, Sent, Wake};
 use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_watch::duty::Passed;
-use co_watch::unbegun::{Attendance, Clocks, Unbegun};
+use co_watch::unbegun::{Attendance, Clocks, MovesByHand, Unbegun};
 
 use crate::duties::Desk;
 
@@ -110,6 +111,24 @@ impl Asks {
     fn ask(&self, sender: &str, to: &[&str], text: &str) {
         let address = to.iter().map(|member| name(member)).collect::<Vec<_>>().join(",");
         self.asks_at(sender, to, &address, text);
+    }
+
+    /// The answer to `caller`'s `co msg move` of `id`.
+    fn moves(&self, caller: &str, id: MessageId) -> Result<String, String> {
+        let sends = &self.duty.sends;
+        let by_hand = MovesByHand {
+            sends: sends.clone(),
+            begun: Arc::clone(&self.duty.begun),
+            staff: Arc::clone(&self.duty.staff),
+            attendance: self.rows.clone(),
+        };
+        let caller: CompanySession = caller.parse().unwrap();
+        let asking = Asking {
+            name: name(caller.as_str()).parse().unwrap(),
+            member: caller.clone(),
+            session: caller,
+        };
+        by_hand.answer(&asking, id).map_err(|refused| refused.to_string())
     }
 
     /// `member` reads all it has.
@@ -473,6 +492,33 @@ fn an_ask_to_a_role_moves_to_a_free_member_unless_its_reader_works_on_it() {
     assert_eq!(asked("developer", false).1, moved);
     assert_eq!(asked("developer", true), (vec![AUTHOR.to_owned()], stays.clone()));
     assert_eq!(asked(&name(FIRST), false).1, stays);
+}
+
+/// The asker hears who is free and moves its own ask there, once, and nobody else's. Break: let the command take an ask that
+/// its reader works on, or one of another asker, and two members answer.
+#[test]
+fn an_asker_moves_an_ask_that_names_a_member() {
+    let mut asks = Asks::new();
+    asks.member(FIRST, "developer", Presence::Working);
+    asks.ask(AUTHOR, &[FIRST], "Which key opens the menu?");
+    asks.told("2026-12-18T10:00:00Z");
+    let told = asks.turn("2026-12-18T10:10:00Z");
+    let room = Arc::clone(&asks.desk.duties.sends.room);
+    let id = room.read(|mailroom| mailroom.inbox(FIRST).queue().next().expect("the ask").id);
+    let (first, second) = (name(FIRST), name(SECOND));
+    let says = format!(
+        "{first} has not answered {id} after ten minutes and is at work. {second} is free: `co msg move {id}` gives it to \
+         them, where not {first} alone can answer."
+    );
+    assert_eq!(told, [(AUTHOR.to_owned(), Some(Wake::Ride), says)]);
+
+    assert!(asks.moves(LEAD, id).is_err(), "it is not the lead's");
+    asks.reads(FIRST);
+    assert!(asks.moves(AUTHOR, id).is_err(), "its reader may be writing the answer");
+    asks.member(FIRST, "developer", Presence::Idle);
+    assert_eq!(asks.moves(AUTHOR, id), Ok(second));
+    assert_eq!(asks.queues(), vec![holding(SECOND, AUTHOR, Some(FIRST))]);
+    assert!(asks.moves(AUTHOR, id).is_err(), "it moved");
 }
 
 /// Break: use up the one move while nobody is free.
