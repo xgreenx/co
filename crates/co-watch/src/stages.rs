@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, Repo, TaskId, Whole as _};
-use co_github::{Checks, GitHub};
+use co_github::{Checks, GitHub, Part as Worker};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
 use co_ledger::times::Times;
 use co_messages::members::KeptStaff;
@@ -33,6 +33,10 @@ use crate::placeline::{Finished, PlaceLine};
 use crate::program::Program;
 use crate::standings::{OpenRequests, Told as Kept};
 use crate::taken::Taken;
+
+mod last;
+
+pub use last::LastTold;
 
 /// How long a merge that GitHub did not tell of waits to be asked for again.
 const PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -59,6 +63,8 @@ pub struct StageReads<G> {
     pub held: Mutex<HashMap<PullRequestRef, Learned>>,
     /// The finished changes that wait for a place among the ready requests.
     pub line: Arc<PlaceLine>,
+    /// How far each row was when it was last told.
+    pub last: LastTold,
     /// The clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -290,7 +296,7 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         let learning = move || {
             loop {
                 let seen = self.room.moves(Part::Store);
-                if let Err(error) = self.learn() {
+                if let Err(error) = Worker::here().does(|| self.learn()) {
                     tracing::warn!(%error, "co_watch::stages: whether this program holds a merge was not told");
                 }
                 let moved = |_: &Mailroom| (self.room.moves(Part::Store) != seen).then_some(());
@@ -358,9 +364,6 @@ impl<G: Send + Sync> Serves for StageReads<G> {
 
     fn serve(&self, ask: Ask) -> Result<Stages, Refusal> {
         let kept = self.standings.told();
-        let Some(at) = kept.at() else {
-            return Err(Refusal::new("GitHub is still being read"));
-        };
         let (tasks, hold) = self.staff.read(|index, roster| (index.shared(), roster.hold.clone()))?;
         let asked = tasks
             .iter()
@@ -380,6 +383,10 @@ impl<G: Send + Sync> Serves for StageReads<G> {
         let (mut open, mut merged) = (BTreeSet::new(), BTreeSet::new());
         let mut steps: BTreeMap<&str, RowSteps> = BTreeMap::new();
         let mut told = Told::default();
+        let at = kept.at();
+        if at.is_none() {
+            told.failed = Some("GitHub is still being read".to_owned());
+        }
         for task in asked {
             match RowSteps::among(&*self.store, task, &tasks) {
                 Ok(read) => drop(steps.insert(&task.id, read)),
@@ -408,13 +415,18 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             rows.iter().map(used).collect()
         })?;
 
-        let mut rows_told = BTreeMap::new();
+        let (mut rows_told, mut left_out) = (BTreeMap::new(), BTreeSet::new());
         for (one, used) in rows.into_iter().zip(used) {
             let OpenRow {
                 task,
                 row,
                 requests: prs,
             } = &one;
+            let Ok(id) = task.id.parse() else { continue };
+            let key = Subtask {
+                task: id,
+                row: row.id().to_owned(),
+            };
             let known = |pr: &&PullRequestRef| match told.stands.get(*pr) {
                 Some(stands) => Ok(RowRequest {
                     pr: (*pr).clone(),
@@ -430,6 +442,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 Ok(requests) => requests,
                 Err(why) => {
                     told.failed.get_or_insert(why);
+                    left_out.insert(key);
                     continue;
                 }
             };
@@ -441,18 +454,13 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
-            if let Ok(id) = task.id.parse() {
-                let key = Subtask {
-                    task: id,
-                    row: row.id().to_owned(),
-                };
-                rows_told.insert(key, Standing::of(&stood, &requests, steps, used));
-            }
+            rows_told.insert(key, Standing::of(&stood, &requests, steps, used));
         }
         Ok(Stages {
+            before: self.last.keep(ask.task.as_ref(), &rows_told, &left_out),
             rows: rows_told,
             failed: told.failed,
-            at: at.into(),
+            at: at.map(At::from),
         })
     }
 }

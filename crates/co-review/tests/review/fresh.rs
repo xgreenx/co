@@ -55,7 +55,8 @@ impl Desk {
         Ok(Stages {
             rows: BTreeMap::from([(b, Standing::of(&stood, &[], None, None))]),
             failed: None,
-            at: LATER.parse()?,
+            before: BTreeMap::new(),
+            at: Some(LATER.parse()?),
         })
     }
 

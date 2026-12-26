@@ -9,6 +9,7 @@ use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_core::{Build, Env, Home, Refusal};
 use co_github::{Connections, Counts, FetchLogin, Gh, Reach, Source};
 use co_watch::ownlogin::Refused;
+use co_watch::watched::LiveRows;
 
 use super::BUILD;
 use crate::cmd::reading::AppReads;
@@ -41,9 +42,9 @@ impl Serves {
 
     /// GitHub through the real `gh` of the main checkout `main`, past the shims, read as the App where it is installed;
     /// over connections of the daemon's own where they can be had; for a rehearsal a `gh` that never starts. `refused` hears of each account the App gives no token for,
-    /// `asked` of each call.
-    pub fn github(&self, main: &Path, refused: &Refused, asked: &Counts) -> Arc<Gh> {
-        Arc::new(match self {
+    /// `asked` of each call. For the company a head counts as tested by the jobs that `watched` names then.
+    pub fn github(&self, main: &Path, watched: &LiveRows, refused: &Refused, asked: &Counts) -> Gh {
+        match self {
             Serves::Company | Serves::Copy(_) => {
                 let build = Build::at(main.join(BUILD));
                 let reads = AppReads {
@@ -52,7 +53,12 @@ impl Serves {
                     refused: refused.clone(),
                 };
                 let env = Env::current();
-                let github = reads.github(env.real_tool("gh", main));
+                let gh = env.real_tool("gh", main);
+                let github = match self {
+                    Serves::Company => reads.github_as_it_runs(gh, watched.clone()),
+                    // Nothing takes new settings there.
+                    Serves::Copy(_) | Serves::Rehearsal(_) => reads.github(gh),
+                };
                 let github = github.counted_in(asked.clone()).hearing_limits();
                 match Reach::github(&env).and_then(Connections::to) {
                     Ok(connections) => github.over(connections),
@@ -63,7 +69,7 @@ impl Serves {
                 }
             }
             Serves::Rehearsal(_) => Gh::new(NO_GH),
-        })
+        }
     }
 
     /// What mints the App's tokens for the callers of the daemon; for a rehearsal nothing does.

@@ -44,8 +44,8 @@ pub struct RunOrders {
     pub acts: Arc<Acts>,
     /// The workflows that deploy, by repository and file name, whose runs no order touches.
     pub deploys: BTreeSet<(Repo, String)>,
-    /// The workflows, by repository and file name, whose runs a stop ends, as the company names them.
-    pub stops: BTreeSet<(Repo, String)>,
+    /// The workflows, by repository and file name, whose runs a stop ends, as the company names them now.
+    pub stops: Arc<dyn Fn() -> BTreeSet<(Repo, String)> + Send + Sync>,
     /// How GitHub is asked again for an end it doesn't show yet.
     pub again: AskAgain,
     /// The copies of the repositories, in which a start again reads the workflows at the run's head.
@@ -112,7 +112,7 @@ impl RunOrders {
             Some(format!("{run} waits for an environment's approval"))
         } else if deploys {
             Some(format!("{run} is of {file}, which deploys: its owner starts it"))
-        } else if does == OnRun::Stop && !self.stops.contains(&(run.repo.clone(), file.to_owned())) {
+        } else if does == OnRun::Stop && !(self.stops)().contains(&(run.repo.clone(), file.to_owned())) {
             Some(format!(
                 "{run} is of {file}, which `[[stops]]` in runs.toml doesn't name: its owner stops it"
             ))
@@ -218,7 +218,7 @@ impl Answer<RunOrderRoute> for Arc<RunOrders> {
                 run.repo
             )));
         }
-        if order.does == OnRun::Stop && !self.stops.iter().any(|(repo, _)| *repo == run.repo) {
+        if order.does == OnRun::Stop && !(self.stops)().iter().any(|(repo, _)| *repo == run.repo) {
             return Err(Refusal::new(format!(
                 "a run of {} is stopped only where `[[stops]]` in runs.toml names its workflow",
                 run.repo
