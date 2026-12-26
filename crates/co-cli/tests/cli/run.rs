@@ -1137,8 +1137,8 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
 }
 
 /// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx
-/// playwright test`, a report opens at once with `npx --yes=false`, which fetches no Playwright the project lacks, and the rest
-/// is refused. Breaks: start `playwright` from PATH, where the project keeps none; queue it without npx, which the
+/// playwright test`, a report opens at once with `npx --yes=false`, which installs no Playwright (it may start one from
+/// npx's cache or a global install), and the rest is refused. Breaks: start `playwright` from PATH, where the project keeps none; queue it without npx, which the
 /// queue's list names; open a report without `--yes=false`; or start a browser's download at once.
 #[test]
 fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {

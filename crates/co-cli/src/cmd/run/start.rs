@@ -91,8 +91,8 @@ impl Program {
         }
     }
 
-    /// The starter's words that keep it to what the project holds: npx would otherwise fetch the registry's newest
-    /// Playwright, past any lockfile, and run it here.
+    /// The starter's words that keep npx from installing a Playwright: it would otherwise fetch the registry's newest,
+    /// past any lockfile, and run it here. It still starts the project's own, or one from its cache or a global install.
     fn installed_only(self) -> &'static [&'static str] {
         match self {
             Program::Cargo | Program::Forge => &[],
