@@ -3635,6 +3635,8 @@ struct Versions {
     tried: Mutex<Vec<PathBuf>>,
     /// Each commit whose duties were rehearsed, with its program.
     rehearsed: Mutex<Vec<String>>,
+    /// Whether GitHub gives no answer as a rehearsal is to start.
+    unanswered: bool,
     /// Whether a trial fails.
     faulty: bool,
     /// Whether no link succeeds.
@@ -3732,6 +3734,7 @@ impl Versions {
             gone: false,
             tried: Mutex::default(),
             rehearsed: Mutex::default(),
+            unanswered: false,
             faulty: false,
             unlinked: false,
             row: None,
@@ -3914,6 +3917,9 @@ impl Tries for Versions {
 impl Rehearses for Versions {
     /// Notes the version whose duties are rehearsed.
     fn rehearse(&self, asked: &Rehearse) -> Result<(), Refusal> {
+        if self.unanswered {
+            return Err(Refusal::new("GitHub gave no answer"));
+        }
         self.rehearsed.lock().whole().push(asked.commit.to_string());
         Ok(())
     }
@@ -4096,6 +4102,20 @@ fn next_waits_for_an_answer_after_a_trial_that_failed() {
     assert!(done.starts_with("nothing newer than "), "{done}");
     assert!(unasked.contains("nothing waits for --done"), "{unasked}");
     assert_eq!(versions.tried.lock().whole().len(), 1);
+}
+
+/// Break: take a rehearsal that did not start for a failed trial.
+#[test]
+fn next_tries_a_version_again_whose_rehearsal_did_not_start() {
+    let mut versions = Versions::open("");
+    versions.unanswered = true;
+    let stopped = versions.go("next").expect_err("no rehearsal").to_string();
+    assert!(stopped.contains("GitHub gave no answer"), "{stopped}");
+    assert_eq!(versions.branches(), "");
+
+    versions.unanswered = false;
+    versions.go("next").expect("a request");
+    assert_eq!(versions.branches(), "co-0.3.0");
 }
 
 /// Break: wait for an answer about the version that serves.

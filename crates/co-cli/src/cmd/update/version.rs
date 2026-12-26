@@ -143,6 +143,8 @@ pub(crate) enum Stage {
     Fetch,
     Pin,
     Trial,
+    /// It did not start, which says nothing of the version.
+    Rehearsal,
     Request,
     Merge,
     Install,
@@ -156,6 +158,7 @@ impl fmt::Display for Stage {
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
             Stage::Trial => "trial",
+            Stage::Rehearsal => "rehearsal",
             Stage::Request => "request",
             Stage::Merge => "merge",
             Stage::Install => "install",
@@ -661,7 +664,7 @@ impl Way<'_> {
                 version: version.clone(),
                 commit: next.commit.rev.clone(),
             };
-            self.rehearses.rehearse(&asked).at(Stage::Trial)?;
+            self.rehearses.rehearse(&asked).at(Stage::Rehearsal)?;
             let log = Way::report(&self.update.builds, &asked.commit);
             let log = log.display();
             out.print(format_args!(
