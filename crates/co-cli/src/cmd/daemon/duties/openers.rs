@@ -13,6 +13,7 @@ impl Starting<'_> {
             github: daemon.github(),
             settings: daemon.settings.clone(),
             ours: Default::default(),
+            hidden: Default::default(),
         })
     }
 }

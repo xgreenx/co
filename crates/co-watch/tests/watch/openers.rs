@@ -21,7 +21,8 @@ const OURS: &str = "https://github.com/ada/engine/pull/8";
 const UNREAD: &str = "https://github.com/ada/engine/pull/9";
 
 /// Breaks: record a request of our own, and the stop lets its review go on; take a row that changes files for a review;
-/// ask again for an opener that is known; or end the pass at a request that does not read.
+/// ask again for an opener that is known; end the pass at a request that GitHub does not show; or ask for that one at
+/// each pass, or never again.
 #[test]
 fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() {
     let tasks = TaskFolder::open();
@@ -62,14 +63,18 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
         github: Arc::clone(&github),
         settings: settings(StaffLimits::default()),
         ours: Default::default(),
+        hidden: Default::default(),
     };
 
-    for asked in [3, 4] {
-        assert!(
-            duty.pass(&mut (), "2026-12-22T14:00:00Z".parse().unwrap())
-                .unwrap()
-                .is_empty()
-        );
+    let passes = [
+        ("2026-12-22T14:00:00Z", 3),
+        ("2026-12-22T14:01:00Z", 3),
+        ("2026-12-23T13:59:00Z", 3),
+        ("2026-12-23T14:00:00Z", 4),
+        ("2026-12-23T14:01:00Z", 4),
+    ];
+    for (now, asked) in passes {
+        assert!(duty.pass(&mut (), now.parse().unwrap()).unwrap().is_empty());
         let task = Store::folder(tasks.root()).load(TASK).unwrap();
         let outside: Vec<_> = task
             .outside
@@ -79,6 +84,6 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
         assert_eq!(outside, [(THEIRS.to_owned(), "grace")]);
         assert!(task.events.iter().skip(1).all(|event| event.session == WATCHER));
         assert_eq!(task.events.len(), 2);
-        assert_eq!(github.pull_reads.load(Ordering::Relaxed), asked);
+        assert_eq!(github.pull_reads.load(Ordering::Relaxed), asked, "{now}");
     }
 }

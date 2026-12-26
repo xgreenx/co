@@ -408,6 +408,7 @@ impl Company {
             github: Arc::clone(&self.github),
             settings: settings(StaffLimits::default()),
             ours: Default::default(),
+            hidden: Default::default(),
         }
     }
 

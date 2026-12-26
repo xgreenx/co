@@ -134,7 +134,7 @@ impl Stopped {
         self.hold.holds_request(task, rows)
     }
 
-    /// The rows of `task` that go on: the member's own first, then the task's others.
+    /// The rows of `task` whose pushes go on: the member's own first, then the task's others.
     pub(crate) fn going<'s>(&'s self, task: &'s str) -> impl Iterator<Item = &'s str> {
         let own = self.of_task(task).map(|owned| owned.row.as_str());
         let own = own.filter(move |row| !self.hold.holds(task, row));
