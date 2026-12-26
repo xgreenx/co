@@ -6,7 +6,11 @@ use std::{
         File,
         Permissions,
     },
-    io::Write as _,
+    io::{
+        ErrorKind,
+        Write as _,
+    },
+    net::TcpListener,
     os::unix::fs::{
         PermissionsExt as _,
         symlink,
@@ -15,6 +19,7 @@ use std::{
     process::Stdio,
     slice,
     sync::Arc,
+    time::Duration,
 };
 
 use co_core::{
@@ -1068,4 +1073,47 @@ fn a_file_approved_as_one_kind_is_read_again_as_another() {
             "{approved:?}, then {now:?}"
         );
     }
+}
+
+/// A source that does not answer in time is asked once for two questions: the second goes to GitHub at once. Break: keep
+/// no word of the fetch that ran out of time, and the second question waits as long again and asks the source again.
+#[test]
+fn a_source_that_does_not_answer_in_time_is_asked_once_for_two_questions() {
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
+    silent
+        .set_nonblocking(true)
+        .expect("a listener that does not wait");
+    let folder = TempDir::new().expect("a folder");
+    let copies = Copies::of(Mirrors {
+        folder: folder.path().join("copies"),
+        source: Source {
+            address: format!("git://{}/", silent.local_addr().expect("its address")),
+            protocol: "git",
+            login: FetchLogin::Nobody,
+        },
+    })
+    .fetching_within(Duration::from_secs(1));
+    let (base, head) = (commit_id(&"a".repeat(40)), commit_id(&"b".repeat(40)));
+
+    let first = copies
+        .compared(&repo(REPO), (&base, &head))
+        .expect_err("no answer");
+    let second = copies
+        .compared(&repo(REPO), (&base, &head))
+        .expect_err("not asked");
+
+    assert!(first.late(), "{first}");
+    assert!(
+        matches!(second, GitHubError::Resting { .. }) && !second.answered(),
+        "{second}"
+    );
+    let mut asked = 0;
+    loop {
+        match silent.accept() {
+            Ok(_) => asked += 1,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!(asked, 1);
 }
