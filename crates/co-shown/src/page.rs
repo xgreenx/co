@@ -15,6 +15,7 @@ use co_core::{
 };
 use regex::{Error as RegexError, Regex, RegexSet, SetMatches, escape};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::line::Held;
 
@@ -146,7 +147,7 @@ impl PageLook {
     }
 }
 
-/// Where a repository's own check keeps its report of the versions pinned for testnet and mainnet.
+/// Where a repository's own check keeps its report of the versions pinned for the two places its images run at.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VersionsReport {
@@ -156,6 +157,44 @@ pub struct VersionsReport {
     pub workflow: String,
     /// The artifact of its runs that holds the report.
     pub artifact: String,
+    /// The two places, as the report names them.
+    #[serde(default)]
+    pub places: Places,
+}
+
+/// The two places that a repository pins versions for: the one that a new version reaches first, and the one after it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "[String; 2]")]
+pub struct Places {
+    /// The one that a new version reaches first.
+    pub first: String,
+    /// The one after it.
+    pub second: String,
+}
+
+/// Two names of places that tell no two places apart.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("places names {0:?} and {1:?}, not two places")]
+pub struct NoPlaces(String, String);
+
+impl Default for Places {
+    fn default() -> Places {
+        Places {
+            first: "testnet".to_owned(),
+            second: "mainnet".to_owned(),
+        }
+    }
+}
+
+impl TryFrom<[String; 2]> for Places {
+    type Error = NoPlaces;
+
+    fn try_from([first, second]: [String; 2]) -> Result<Places, NoPlaces> {
+        match first.trim().is_empty() || second.trim().is_empty() || first == second {
+            true => Err(NoPlaces(first, second)),
+            false => Ok(Places { first, second }),
+        }
+    }
 }
 
 impl VersionsReport {

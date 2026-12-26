@@ -13,6 +13,7 @@ use co_fixtures::tasks::AT;
 use co_github::{Conclusion, WorkflowRun};
 use co_shown::Line;
 use co_watch::versions::{Document, Failed, Gap, PERIOD, Versions};
+use tempfile::TempDir;
 
 use crate::judge::Judge;
 
@@ -122,9 +123,9 @@ fn the_newest_run_that_ended_is_read() {
     let [engine, postgres] = report.images.as_slice() else {
         panic!("two images: {:?}", report.images);
     };
-    assert_eq!((engine.name.as_str(), engine.state), ("engine", Gap::TestnetAhead));
-    assert_eq!(engine.testnet.as_ref().map(Line::as_str), Some("1.9.31"));
-    assert_eq!(engine.mainnet.as_ref().map(Line::as_str), Some("1.9.30"));
+    assert_eq!((engine.name.as_str(), engine.state), ("engine", Gap::FirstAhead));
+    assert_eq!(engine.first.as_ref().map(Line::as_str), Some("1.9.31"));
+    assert_eq!(engine.second.as_ref().map(Line::as_str), Some("1.9.30"));
     let hold = engine.hold.as_ref().expect("the leave");
     assert_eq!(
         (hold.owner.as_ref().map(Line::as_str), hold.expires.to_string()),
@@ -147,6 +148,43 @@ fn a_report_in_words_names_each_image_with_both_versions() {
     );
     assert_eq!(lines.next(), Some("engine: testnet 1.9.31, mainnet 1.9.30"));
     assert_eq!(lines.count(), 1);
+}
+
+/// Breaks: read a place under another name than the settings give it, or call it so in what is told; take a report that
+/// names other places, or two names for one place.
+#[test]
+fn a_repository_with_other_places_names_them_in_the_settings() {
+    let places = |named: &str| {
+        let folder = tempfile::tempdir().expect("a folder");
+        let settings = format!(
+            "unnamed = []\n[versions]\nrepository = \"{REPO}\"\nworkflow = \"{WORKFLOW}\"\nartifact = \"{ARTIFACT}\"\n\
+             places = {named}\n"
+        );
+        fs::write(folder.path().join("page.toml"), settings).expect("the settings");
+        folder
+    };
+    let over = |folder: &TempDir, report: &str| {
+        let runs = vec![run(5, Some(Conclusion::Success))];
+        Desk::over(Build::at(folder.path()), runs, Vec::new(), &[(5, report)])
+    };
+    let folder = places(r#"["staging", "production"]"#);
+    let report = REPORT.replace("testnet", "staging").replace("mainnet", "production");
+    let document = over(&folder, &report).read();
+    let told = document.told().expect("a report");
+    assert!(
+        told.starts_with("The versions on staging and production, as of "),
+        "{told}"
+    );
+    assert!(told.contains("engine: staging 1.9.31, production 1.9.30\n"), "{told}");
+    let images = document.report.expect("a report").images;
+    assert_eq!(images[0].state, Gap::FirstAhead);
+
+    let failed = over(&folder, REPORT).read().failed.and_then(|failed| failed.why);
+    let failed = failed.expect("a reason");
+    assert!(failed.as_str().contains("unknown state"), "{failed}");
+    let one = places(r#"["staging", "staging"]"#);
+    let refusal = over(&one, &report).versions.serve(()).expect_err("a refusal");
+    assert!(refusal.to_string().contains("not two places"), "{refusal}");
 }
 
 /// The runs are looked at again [`PERIOD`] after the last look, and a report already read is not fetched again. Break:

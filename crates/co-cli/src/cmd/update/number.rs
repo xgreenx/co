@@ -1,5 +1,6 @@
 //! The numbers of `co`'s versions, for whoever takes it from its releases: once a day one is cut from the state of `main`
-//! that serves here and passed its look. Its request brings the notes in `changes/` into the changelog.
+//! that serves here and passed its look. Its request brings the notes in `changes/` into the changelog. The paths are
+//! those of `co`'s own repository, since it cuts the releases of this program alone.
 
 use std::fs;
 
