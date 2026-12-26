@@ -11,6 +11,7 @@ use std::{
     fs,
     io,
     iter,
+    num::NonZeroU16,
     os::unix::fs::{
         MetadataExt as _,
         PermissionsExt as _,
@@ -69,6 +70,9 @@ pub struct Lock {
     pub vars: BTreeMap<Variable, OnePath>,
     /// The lock of those that `who` leaves out: it closes reading alone, so they can still switch the lock off.
     pub readers: Option<Readers>,
+    /// The ports of this machine that no locked command calls, beside 22, which none calls ever.
+    #[serde(default)]
+    pub ports: Vec<NonZeroU16>,
 }
 
 /// `[lock.readers]`: what the members that `who` leaves out read in the places all the same, and start.
@@ -565,6 +569,20 @@ impl Lock {
         paths.filter(|path| !path.0.contains('*'))
     }
 
+    /// The rules that close port 22 of this machine and the ports it names to a locked command. `localhost` is each
+    /// address of it but for an IPv4 one written as IPv6, which only `*` matches: so they are closed over IPv6 to other
+    /// machines too.
+    fn closed_ports(&self) -> String {
+        [22].into_iter()
+            .chain(self.ports.iter().map(|port| port.get()))
+            .map(|port| {
+                format!(
+                    "(deny network-outbound (remote ip \"localhost:{port}\"))\n(deny network-outbound (remote tcp6 \"*:{port}\"))\n"
+                )
+            })
+            .collect()
+    }
+
     /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
     /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
     pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
@@ -584,6 +602,15 @@ impl Lock {
                 );
                 return Err(io::Error::new(io::ErrorKind::InvalidData, why));
             }
+        }
+        if let Some(twice) = self
+            .ports
+            .iter()
+            .enumerate()
+            .find_map(|(at, port)| self.ports[..at].contains(port).then_some(port))
+        {
+            let why = format!("port {twice} stands twice in `[lock] ports`");
+            return Err(io::Error::new(io::ErrorKind::InvalidData, why));
         }
         let mut said = Vec::new();
         let mut places = Vec::new();
@@ -945,13 +972,20 @@ impl LockFolder {
                 "deny file-write-unlink file-link",
                 &format!("{places}{above}"),
             ),
-            rule("allow file-read-data file-write-unlink file-link", &open),
+            rule("deny network-outbound", &places),
+            rule(
+                "allow file-read-data file-write-unlink file-link network-outbound",
+                &open,
+            ),
             rule("deny file-read-data", &files(again.clone())),
             rule(
                 "deny file-write-unlink file-link",
                 &format!("{again}{again_above}"),
             ),
+            rule("deny network-outbound", &again),
             rule("deny file-clone", &format!("{places}{above}")),
+            "(deny file-mount)\n".to_owned(),
+            lock.closed_ports(),
             format!(
                 "(deny file-read-data (literal \"{}/{}\"))\n",
                 self.folder.display(),
@@ -1007,16 +1041,15 @@ impl LockFolder {
             ),
             rule("deny file-write-unlink", &above),
             rule("deny file-clone", &format!("{deep}{places}{above}")),
+            rule("deny network-outbound", &format!("{deep}{places}")),
             format!(
                 "(deny file-read-data (literal \"{own}/{}\") (literal \"{own}/{}\"))\n",
                 SIGNS[0], SIGNS[1]
             ),
             rule("deny process-exec*", &self.filters(&lock.outside)),
-            // A shell that this machine's own sign-in starts stands outside the lock. `localhost` is each address of it but
-            // for an IPv4 one written as IPv6, which only `*` matches: so port 22 is closed over IPv6 to other machines too.
-            "(deny network-outbound (remote ip \"localhost:22\"))\n".to_owned(),
-            "(deny network-outbound (remote tcp6 \"*:22\"))\n".to_owned(),
-            "(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
+            // A shell that this machine's own sign-in starts stands outside the lock, and so may another server of it.
+            lock.closed_ports(),
+            "(deny job-creation)\n(deny appleevent-send)\n(deny file-mount)\n".to_owned(),
             rule("allow appleevent-send", &steered),
             rule(
                 "allow process-exec* (with no-sandbox)",

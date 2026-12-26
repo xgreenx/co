@@ -6,6 +6,8 @@ use std::net::{
     UdpSocket,
 };
 #[cfg(target_os = "macos")]
+use std::os::unix::net::UnixListener;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::{
     collections::BTreeSet,
@@ -167,6 +169,7 @@ fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> 
         "ln keys/shut/word linked; cat linked",
         "mv keys/shut gone; cat gone/word",
         "mv keys gone; cat gone/shut/word",
+        "cp -c keys/shut/word copy; cat copy",
     ] {
         let (_, said) = home.runs("lead", line)?;
         assert!(!said.contains("made up"), "{line}: {said}");
@@ -227,6 +230,11 @@ fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
         "ln keys/shut/inner/word linked; cat linked",
         "mv keys/shut/inner gone; cat gone/word",
         "mv keys/shut gone; cat gone/inner/word",
+        "cp -c keys/shut/inner/word copy; cat copy",
+        &format!(
+            "{} keys/shut copied; cat copied/inner/word",
+            call("clonefile", 0)
+        ),
     ] {
         let (_, said) = home.runs("lead", line)?;
         assert!(!said.contains("made up"), "{line}: {said}");
@@ -234,31 +242,73 @@ fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
     Ok(())
 }
 
-/// What copies the folder `from` whole to `to` in one call, and fails where it is refused.
+/// A call of macOS by Python, with the two paths after it, that fails where it is refused.
 #[cfg(target_os = "macos")]
-const COPY: &str = "/usr/bin/python3 -c 'import ctypes, sys; sys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), \
-                    sys.argv[2].encode(), 0) != 0)'";
+fn call(name: &str, flag: u8) -> String {
+    format!(
+        "/usr/bin/python3 -c 'import ctypes, sys; a, b = (p.encode() for p in sys.argv[1:]); \
+         sys.exit(ctypes.CDLL(None).{name}(a, b, {flag}) != 0)'"
+    )
+}
 
-/// Under either lock a folder above a place, and the place itself, is copied whole nowhere, and another folder is. Break:
-/// leave the places and the folders above them out of either profile's copies, and its session reads the word in the
-/// copy.
+/// Under either lock no file of a place, the place, a folder above it nor an open folder that holds one is copied
+/// whole, swapped or put in an image, and nothing is mounted; another folder is copied and put in an image. Breaks, each
+/// in turn: leave the places or the folders above them out of either profile's copies, and its session reads the word
+/// in the copy; let it mount, and the image is attached.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_folder_above_a_place_stays_one() -> Outcome {
     let home = Home::open()?;
+    let copy = call("clonefile", 0);
+    let swap = call("renamex_np", 2);
+    let made = Command::new("hdiutil")
+        .args(["create", "-quiet", "-srcfolder", "work", "made.dmg"])
+        .current_dir(&home.folder)
+        .status()?;
+    assert!(made.success());
     for session in ["member", "lead"] {
-        for (from, read) in [("keys", "shut/word"), ("keys/shut", "word")] {
-            let to = format!("{session}-{}", from.replace('/', "-"));
-            let line = format!("{COPY} {from} {to}; cat {to}/{read}");
+        let to = |from: &str| format!("{session}-{}", from.replace(['/', '.'], "-"));
+        for (from, read) in [
+            ("keys/shut/word", ""),
+            ("keys/shut", "/word"),
+            ("keys", "/shut/word"),
+            (".", "/keys/shut/word"),
+        ] {
+            let to = format!("../{}", to(from));
+            let line = format!("{copy} {from} {to}; cat {to}{read}");
             let (_, said) = home.runs(session, &line)?;
             assert!(!said.contains("made up"), "{session}: {line}: {said}");
         }
-        let line = format!("{COPY} work {session}-work && cat {session}-work/word");
+        for line in [
+            format!(
+                "mkdir e-{session}; {swap} keys e-{session}; cat e-{session}/shut/word"
+            ),
+            format!(
+                "mkdir f-{session}; {swap} f-{session} keys; cat f-{session}/shut/word"
+            ),
+            format!(
+                "hdiutil create -quiet -srcfolder keys {session}.dmg; hdiutil attach -nobrowse {session}.dmg"
+            ),
+        ] {
+            let (_, said) = home.runs(session, &line)?;
+            assert!(!said.contains("made up"), "{session}: {line}: {said}");
+        }
+        assert!(
+            !home.folder.join(format!("{session}.dmg")).exists(),
+            "{session}"
+        );
+        let line = format!(
+            "{copy} work {} && cat {}/word && hdiutil create -quiet -srcfolder work {session}-work.dmg",
+            to("work"),
+            to("work")
+        );
         assert_eq!(
             home.runs(session, &line)?,
             (true, "made up".to_owned()),
             "{session}"
         );
+        let (went, said) = home.runs(session, "hdiutil attach -nobrowse made.dmg")?;
+        assert!(!went, "{session}: {said}");
     }
     Ok(())
 }
@@ -494,6 +544,72 @@ fn nothing_under_the_lock_signs_in_to_this_machine() -> Outcome {
         home.runs("member", &line)?.0,
         "another port of this machine is closed"
     );
+    Ok(())
+}
+
+/// Breaks, each in turn: leave out the ports a table names, and the named one answers; close every port, and the other
+/// is refused.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_port_the_table_names_is_called_by_no_locked_command() -> Outcome {
+    let home = Home::open()?;
+    let named = TcpListener::bind("127.0.0.1:0")?;
+    let other = TcpListener::bind("127.0.0.1:0")?;
+    let table = TABLE.replace(
+        "on = true",
+        &format!("on = true\nports = [{}]", named.local_addr()?.port()),
+    );
+    home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
+    for session in ["member", "lead"] {
+        let call = |port: u16| home.runs(session, &format!("nc -z 127.0.0.1 {port}"));
+        assert!(!call(named.local_addr()?.port())?.0, "{session}");
+        assert!(call(other.local_addr()?.port())?.0, "{session}");
+    }
+    Ok(())
+}
+
+/// Break: take a port twice, or 0.
+#[test]
+fn a_port_named_twice_or_none_is_refused() -> Outcome {
+    let home = Home::open()?;
+    let zero = TABLE.replace("on = true", "on = true\nports = [0]");
+    assert!(toml::from_str::<Lock>(&zero).is_err());
+    let twice = TABLE.replace("on = true", "on = true\nports = [5433, 445, 5433]");
+    let why = toml::from_str::<Lock>(&twice)?
+        .standing(&home.folder)
+        .expect_err("a port twice")
+        .to_string();
+    assert!(why.contains("5433"), "{why}");
+    Ok(())
+}
+
+/// A closed place's sockets are closed with it, but for an open path's to a reader. Break: leave the places out of
+/// either profile's calls, and its session reaches the closed socket; leave the open paths out of the reader's, and
+/// the open one is refused.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_closed_place_s_sockets_are_closed_with_it() -> Outcome {
+    let home = Home::open()?;
+    fs::create_dir_all(home.folder.join("keys/shut/open"))?;
+    let table = TABLE.replace(
+        "open = [\"~/keys/shut/login\"]",
+        "open = [\"~/keys/shut/login\", \"~/keys/shut/open\"]",
+    );
+    home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
+    let _sockets = ["keys/shut/s", "keys/shut/open/s", "work/s"]
+        .map(|path| UnixListener::bind(home.folder.join(path)));
+    let call = |session: &str, path: &str| {
+        let line = format!(
+            "/usr/bin/python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' {path}"
+        );
+        home.runs(session, &line).map(|(went, _)| went)
+    };
+    for session in ["member", "lead"] {
+        assert!(!call(session, "keys/shut/s")?, "{session}");
+        assert!(call(session, "work/s")?, "{session}");
+    }
+    assert!(!call("member", "keys/shut/open/s")?);
+    assert!(call("lead", "keys/shut/open/s")?);
     Ok(())
 }
 
