@@ -184,7 +184,7 @@ impl Repaired {
     /// What the member reads of `repairs`: each place once, as it ran and as the line spells it.
     fn told(repairs: &[&Repair]) -> String {
         let mut places: Vec<String> = Vec::new();
-        for Repair { written, ran, .. } in repairs.iter().copied() {
+        for Repair { written, ran, .. } in repairs {
             let place = format!("`{ran}` for `{written}`");
             if !places.contains(&place) {
                 places.push(place);
