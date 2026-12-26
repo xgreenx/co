@@ -888,6 +888,22 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     }
 }
 
+/// Break: pass over the path rules in `Config::check`, or name one importance for each of its rules.
+#[test]
+fn a_path_rule_names_an_importance_there_is() {
+    let sample = build();
+    let loaded = Config::load(&sample).expect("the fixture loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let routing = text("routing.toml").replace("importance = \"security\"", "importance = \"secure\"");
+    assert_eq!(routing.matches("\"secure\"").count(), 2);
+    let refused = loaded.with_merge_gate(&text("approvals.toml"), &routing);
+    let why = refused.expect_err("no such importance").to_string();
+    assert!(
+        why.starts_with("no importance of a path rule \"secure\"; known: "),
+        "{why}"
+    );
+}
+
 /// A list whose entries hold a key that a later version brings.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

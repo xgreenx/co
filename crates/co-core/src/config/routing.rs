@@ -152,6 +152,24 @@ impl ForWhom {
 }
 
 impl Routing {
+    /// An error where one of `names` is no importance of its own; `what` says in it what they are.
+    pub(crate) fn know<'i>(
+        &self,
+        what: &'static str,
+        names: impl IntoIterator<Item = &'i String>,
+    ) -> Result<(), ConfigError> {
+        let unknown = names.into_iter().filter(|name| !self.importance.contains_key(*name));
+        let named: BTreeSet<String> = unknown.cloned().collect();
+        if named.is_empty() {
+            return Ok(());
+        }
+        Err(ConfigError::Unknown {
+            what,
+            named: named.into_iter().collect(),
+            known: self.importance.keys().cloned().collect(),
+        })
+    }
+
     /// The route the questions answered yes in `yes` take.
     pub fn route(&self, yes: &BTreeSet<String>) -> Result<Route, ConfigError> {
         let keys: Vec<&str> = self.questions.iter().map(|q| q.key.as_str()).collect();

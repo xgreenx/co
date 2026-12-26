@@ -74,22 +74,9 @@ pub enum ByHand {
 impl SelfMerges {
     /// The path rules of its importances, from `routing`. An error for an importance that is not there.
     fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
-        let unknown = self
-            .by_hand
-            .iter()
-            .filter(|name| !routing.importance.contains_key(*name));
-        let unknown: Vec<String> = unknown.cloned().collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "[gate.merge.self] by_hand importance",
-                named: unknown,
-                known: routing.importance.keys().cloned().collect(),
-            });
-        }
-        let rules = routing
-            .paths
-            .iter()
-            .filter(|rule| self.by_hand.contains(&rule.importance));
+        routing.know("[gate.merge.self] by_hand importance", &self.by_hand)?;
+        let paths = routing.paths.iter();
+        let rules = paths.filter(|rule| self.by_hand.contains(&rule.importance));
         self.rules = Some(rules.cloned().collect());
         Ok(())
     }

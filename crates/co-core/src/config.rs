@@ -565,18 +565,8 @@ impl Config {
                 known: roles.into_iter().cloned().collect(),
             });
         }
-        if let Some(rule) = routing
-            .paths
-            .iter()
-            .find(|r| !routing.importance.contains_key(&r.importance))
-        {
-            return Err(ConfigError::Unknown {
-                what: "importance of a path rule",
-                named: vec![rule.importance.clone()],
-                known: routing.importance.keys().cloned().collect(),
-            });
-        }
-        Ok(())
+        let ruled = routing.paths.iter().map(|rule| &rule.importance);
+        routing.know("importance of a path rule", ruled)
     }
 }
 
