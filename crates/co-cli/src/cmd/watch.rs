@@ -2,26 +2,63 @@
 //! `webhook`, the server for GitHub's webhook deliveries.
 
 use clap::Subcommand;
-use co_core::daemon::StoreId;
-use co_core::{Refusal, daemon};
+use co_core::{
+    Refusal,
+    daemon,
+    daemon::StoreId,
+};
 use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
 use co_review::joined::Joined;
-use co_store::raised::TaskQuestions;
-use co_store::task::Tasks as _;
-use co_watch::conflicts::ConflictsTold;
-use co_watch::costs::{Hours, Table};
-use co_watch::duty::Records;
-use co_watch::githubcalls::{CallLog, Report};
-use co_watch::hook::{Deadlines, Listener, PORT, Secret};
-use co_watch::next::{Next, NextRoute, Reads};
-use jiff::{SignedDuration, Timestamp};
-use std::io::Write;
-use std::process::ExitCode;
+use co_store::{
+    raised::TaskQuestions,
+    task::Tasks as _,
+};
+use co_watch::{
+    conflicts::ConflictsTold,
+    costs::{
+        Hours,
+        Table,
+    },
+    duty::Records,
+    githubcalls::{
+        CallLog,
+        Report,
+    },
+    hook::{
+        Deadlines,
+        Listener,
+        PORT,
+        Secret,
+    },
+    next::{
+        Next,
+        NextRoute,
+        Reads,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use std::{
+    io::Write,
+    process::ExitCode,
+};
 
-use crate::cmd::msg::{ANSWER, Print};
-use crate::cmd::update::Job;
-use crate::{Checked, Command, Company, Context};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::{
+        msg::{
+            ANSWER,
+            Print,
+        },
+        update::Job,
+    },
+};
 
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
@@ -57,11 +94,18 @@ impl Command for WatchArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             // Reads, and a server launchd starts, which waits on no one's queue.
-            WatchArgs::Next | WatchArgs::Costs | WatchArgs::GitHub { .. } | WatchArgs::Webhook => QueueCheck::Read,
+            WatchArgs::Next
+            | WatchArgs::Costs
+            | WatchArgs::GitHub { .. }
+            | WatchArgs::Webhook => QueueCheck::Read,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             WatchArgs::Next => ctx.company.print_next(&mut *ctx.out),
             WatchArgs::Costs => ctx.company.costs(&mut *ctx.out),
@@ -80,7 +124,9 @@ impl Company<'_> {
             .map_err(|e| Refusal::new(format!("co webhook: {e}")))?;
         let daemon = self.socket()?.clone();
         let stopped = Listener::new(secret, daemon, Deadlines::default()).listen();
-        Err(Refusal::new(format!("co webhook: 127.0.0.1:{PORT}: {stopped}")))
+        Err(Refusal::new(format!(
+            "co webhook: 127.0.0.1:{PORT}: {stopped}"
+        )))
     }
 
     /// Prints the newest version's last full hour, or its first while that goes on, and what joining spared.
@@ -104,8 +150,11 @@ impl Company<'_> {
     fn print_github(&self, day: bool, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let id = StoreId::of(self.reader()?.root())?;
         let log = CallLog::of(&Records::of(self.home()?, &id));
-        let report = Report::of(&log, day, Timestamp::now())
-            .map_err(|error| Refusal::new(format!("co github: the daemon's calls do not read: {error}")))?;
+        let report = Report::of(&log, day, Timestamp::now()).map_err(|error| {
+            Refusal::new(format!(
+                "co github: the daemon's calls do not read: {error}"
+            ))
+        })?;
         out.print(report)?;
         Ok(ExitCode::SUCCESS)
     }
@@ -125,9 +174,11 @@ impl Company<'_> {
     fn next(&self) -> Result<Next, Refusal> {
         let refused = |error: String| Refusal::new(format!("co next: {error}"));
         if self.copy_folder().is_none() {
-            return daemon::ask::<NextRoute>(self.daemon()?, &(), ANSWER).map_err(|error| refused(error.to_string()));
+            return daemon::ask::<NextRoute>(self.daemon()?, &(), ANSWER)
+                .map_err(|error| refused(error.to_string()));
         }
-        let ledger = Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
+        let ledger =
+            Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
@@ -137,6 +188,7 @@ impl Company<'_> {
             holds: &|_| Ok(Vec::new()),
             questions: &|_| Ok(TaskQuestions::default()),
         };
-        Next::of(&self.session()?.id, &reads, self.queue()?).map_err(|error| refused(error.to_string()))
+        Next::of(&self.session()?.id, &reads, self.queue()?)
+            .map_err(|error| refused(error.to_string()))
     }
 }

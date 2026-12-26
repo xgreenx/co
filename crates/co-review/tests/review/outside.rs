@@ -3,7 +3,13 @@
 use std::fs;
 
 use co_core::Build;
-use co_review::outside::{CallId, ChangedFile, OutsideCall, OutsideCalls, OutsideCallsError};
+use co_review::outside::{
+    CallId,
+    ChangedFile,
+    OutsideCall,
+    OutsideCalls,
+    OutsideCallsError,
+};
 
 /// Two languages, three kinds of call, and one question for each.
 const SETTINGS: &str = r#"
@@ -54,7 +60,8 @@ find = ['\bfetch\(']
 fn read(text: &str) -> Result<OutsideCalls, OutsideCallsError> {
     let folder = tempfile::tempdir().expect("a folder");
     fs::write(folder.path().join("outside.toml"), text).expect("the settings");
-    OutsideCalls::of(&Build::at(folder.path())).map(|settings| settings.expect("the file"))
+    OutsideCalls::of(&Build::at(folder.path()))
+        .map(|settings| settings.expect("the file"))
 }
 
 /// The calls of a file at `path` that a change gave `text`, by `patch`.
@@ -72,7 +79,10 @@ fn calls_in(path: &str, text: &str) -> Vec<OutsideCall> {
 
 /// Each call's kind and line.
 fn found(calls: &[OutsideCall]) -> Vec<(String, usize)> {
-    calls.iter().map(|call| (call.kind.to_string(), call.line)).collect()
+    calls
+        .iter()
+        .map(|call| (call.kind.to_string(), call.line))
+        .collect()
 }
 
 /// Breaks: count no equal line before it, and the second call has the first one's id; number the calls from the
@@ -87,7 +97,10 @@ fn a_changed_call_is_known_by_its_text_and_its_number_among_equal_lines() {
         nth: 2,
     };
     let kind = "chain-read".parse().expect("a kind");
-    assert_eq!(calls("src/a.rs", patch, text), [OutsideCall { id, kind, line: 3 }]);
+    assert_eq!(
+        calls("src/a.rs", patch, text),
+        [OutsideCall { id, kind, line: 3 }]
+    );
 }
 
 /// Break: open a new statement at each line, and the first read is two calls.
@@ -104,7 +117,11 @@ fn the_lines_of_one_statement_are_one_call() {
     ];
     assert_eq!(rust, kinds.map(|(kind, line)| (kind.to_owned(), line)));
     let bare = "const a = await fetch(one)\nconst b = await fetch(two)\n";
-    assert_eq!(calls_in("src/a.ts", bare).len(), 2, "no semicolon ends these");
+    assert_eq!(
+        calls_in("src/a.ts", bare).len(),
+        2,
+        "no semicolon ends these"
+    );
 }
 
 /// Breaks: end a statement at each `{`, and the post is two calls; keep the first line's kind, and it is a read.
@@ -112,7 +129,8 @@ fn the_lines_of_one_statement_are_one_call() {
 fn the_first_pattern_that_a_line_of_the_statement_matches_gives_its_kind() {
     let text = "const a = await fetch(url, {\n  headers: {\n    accept: '*',\n  },\n  method: 'POST',\n})\nif (a) {\n  \
                 await fetch(url)\n}\n";
-    let kinds = [("site-write", 1), ("site-read", 8)].map(|(kind, line)| (kind.to_owned(), line));
+    let kinds =
+        [("site-write", 1), ("site-read", 8)].map(|(kind, line)| (kind.to_owned(), line));
     assert_eq!(found(&calls_in("src/a.ts", text)), kinds);
 }
 
@@ -121,7 +139,10 @@ fn the_first_pattern_that_a_line_of_the_statement_matches_gives_its_kind() {
 fn a_line_that_only_moves_is_no_change() {
     let text = "if ready {\n    node.call();\n    node.balance(a);\n}\n";
     let patch = "@@ -1,1 +1,4 @@\n-node.call();\n+if ready {\n+    node.call();\n+    node.balance(a);\n+}\n";
-    assert_eq!(found(&calls("src/a.rs", patch, text)), [("chain-read".to_owned(), 3)]);
+    assert_eq!(
+        found(&calls("src/a.rs", patch, text)),
+        [("chain-read".to_owned(), 3)]
+    );
 }
 
 /// Breaks: ask only of a changed line that calls, and the lost limit and the new argument are missed; count each line
@@ -161,7 +182,10 @@ fn a_call_changes_with_any_line_of_its_statement() {
 fn a_test_a_comment_a_declaration_and_an_exception_call_nobody() {
     let text = "#[cfg(test)]\nmod tests {\n    fn a() {\n        node.call();\n    }\n}\n// node.call();\nfn \
                 get(a: u8) -> u8 { http.get(a) }\nmock.call();\nnode.call();\n";
-    assert_eq!(found(&calls_in("src/a.rs", text)), [("chain-read".to_owned(), 10)]);
+    assert_eq!(
+        found(&calls_in("src/a.rs", text)),
+        [("chain-read".to_owned(), 10)]
+    );
     assert_eq!(calls_in("src/a.md", text), [], "a file of no language");
     assert_eq!(calls_in("crates/a/tests/a.rs", text), [], "a test's file");
     let settings = read(SETTINGS).expect("the settings");

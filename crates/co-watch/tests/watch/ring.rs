@@ -1,10 +1,24 @@
 use std::fs;
 
-use co_core::{At, CompanySession, Home};
+use co_core::{
+    At,
+    CompanySession,
+    Home,
+};
 use co_messages::envelope::MessageId;
 use co_session::session::SessionId;
-use co_watch::ring::{RingState, Rung, Step, Waking};
-use co_watch::state::{StateError, StateFile};
+use co_watch::{
+    ring::{
+        RingState,
+        Rung,
+        Step,
+        Waking,
+    },
+    state::{
+        StateError,
+        StateFile,
+    },
+};
 
 pub(crate) fn conversation(id: &str) -> SessionId {
     id.parse().unwrap()
@@ -28,7 +42,9 @@ const CLAIMED: &str = r#"{"unread":["M-200002"],"claude":"0d6b2f1e-9c4a-4e1b-8f3
 /// was last rung for.
 fn ringing() -> RingState {
     let mut state = RingState::default();
-    state.woken.insert(member("local_peer"), ids(&["M-200001", "M-200002"]));
+    state
+        .woken
+        .insert(member("local_peer"), ids(&["M-200001", "M-200002"]));
     state.wakes.insert(
         member("local_peer"),
         Waking {
@@ -90,7 +106,8 @@ fn a_wake_s_process_is_saved_as_python_spells_it_and_a_claimed_one_saves_none() 
 #[test]
 fn a_ringer_that_never_ran_holds_nothing() {
     let home = tempfile::tempdir().unwrap();
-    let file: StateFile<RingState> = StateFile::open(home.path().join("ring.json")).unwrap();
+    let file: StateFile<RingState> =
+        StateFile::open(home.path().join("ring.json")).unwrap();
     assert_eq!(file.state(), &RingState::default());
 }
 
@@ -99,9 +116,15 @@ fn a_ringer_that_never_ran_holds_nothing() {
 fn a_ring_state_of_another_shape_is_refused_by_its_path() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("ring.json");
-    fs::write(&path, r#"{"wakes": {"local_peer": {"unread": "M-200001"}}}"#).unwrap();
+    fs::write(
+        &path,
+        r#"{"wakes": {"local_peer": {"unread": "M-200001"}}}"#,
+    )
+    .unwrap();
     let refused = StateFile::<RingState>::open(path.clone()).unwrap_err();
-    assert!(matches!(&refused, StateError::Shape { path: refused_path, .. } if *refused_path == path));
+    assert!(
+        matches!(&refused, StateError::Shape { path: refused_path, .. } if *refused_path == path)
+    );
 }
 
 /// The last conversations a ringer saved before an update read as saved, or a member that is down would lose its own.
@@ -110,9 +133,16 @@ fn a_saved_ring_state_keeps_each_member_s_last_conversation() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("ring.json");
     let last = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2";
-    fs::write(&path, format!(r#"{{"resumed": {{"local_peer": "{last}"}}}}"#)).unwrap();
+    fs::write(
+        &path,
+        format!(r#"{{"resumed": {{"local_peer": "{last}"}}}}"#),
+    )
+    .unwrap();
     let file: StateFile<RingState> = StateFile::open(path).unwrap();
-    assert_eq!(file.state().resumed[&member("local_peer")], conversation(last));
+    assert_eq!(
+        file.state().resumed[&member("local_peer")],
+        conversation(last)
+    );
 }
 
 /// A ring state saved before any launcher was rung, or any wake ran, reads with none of them.
@@ -134,5 +164,7 @@ fn a_ring_state_keyed_by_no_session_is_refused() {
     let path = home.path().join("ring.json");
     fs::write(&path, r#"{"woken": {"../../etc/x": ["M-200001"]}}"#).unwrap();
     let refused = StateFile::<RingState>::open(path.clone()).unwrap_err();
-    assert!(matches!(&refused, StateError::Shape { path: refused_path, .. } if *refused_path == path));
+    assert!(
+        matches!(&refused, StateError::Shape { path: refused_path, .. } if *refused_path == path)
+    );
 }

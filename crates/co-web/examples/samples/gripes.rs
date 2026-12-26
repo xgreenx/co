@@ -1,16 +1,39 @@
 //! `page.gripes`: what cost the members time and what becomes of each.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, Config};
-use co_ledger::Signature;
-use co_ledger::gripes::{End, Gripes, Mend, Minutes, Named, Naming, Which};
-use co_page::gripes::{GripeList, Griped};
+use co_core::{
+    Build,
+    Config,
+    daemon::Serves as _,
+};
+use co_ledger::{
+    Signature,
+    gripes::{
+        End,
+        Gripes,
+        Mend,
+        Minutes,
+        Named,
+        Naming,
+        Which,
+    },
+};
+use co_page::gripes::{
+    GripeList,
+    Griped,
+};
 use co_store::store::StoreError;
 
-use crate::{Company, MEMBERS, Outcome, TASKS};
+use crate::{
+    Company,
+    MEMBERS,
+    Outcome,
+    TASKS,
+};
 
 const PLAN: &str = "| row | owner | state |\n|---|---|---|\n| Printer | dev-1 | open |\n| Paper | dev-1 | done |\n";
 
@@ -77,7 +100,9 @@ pub(crate) fn sample() -> Outcome<Griped> {
                 text: text.to_owned(),
                 minutes: Some(Minutes(*minutes)).filter(|minutes| minutes.0 > 0),
             };
-            let Named::Recorded { gripe, line } = known.name(which, naming, &approvals, |_| Ok(Mend::Waits))? else {
+            let Named::Recorded { gripe, line } =
+                known.name(which, naming, &approvals, |_| Ok(Mend::Waits))?
+            else {
                 return Err("a gripe is not said to be a new one".into());
             };
             store.write::<_, StoreError>(|write| write.add_rows(&[line], "gripe"))?;
@@ -88,8 +113,10 @@ pub(crate) fn sample() -> Outcome<Griped> {
                 by: "lead-1",
                 at: "2026-05-04T09:00:00+00:00".parse()?,
             };
-            let (_, line) = Gripes::of(&**store.reading())?.end(id, end, signature, &approvals)?;
-            store.write::<_, StoreError>(|write| write.add_rows(&[line], "gripe ended"))?;
+            let (_, line) =
+                Gripes::of(&**store.reading())?.end(id, end, signature, &approvals)?;
+            store
+                .write::<_, StoreError>(|write| write.add_rows(&[line], "gripe ended"))?;
         }
     }
     let route = GripeList {

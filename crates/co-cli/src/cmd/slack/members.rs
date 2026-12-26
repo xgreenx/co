@@ -1,24 +1,57 @@
 //! What a member does in the chat: `co slack say`, `co slack drop` and `co slack forget`.
 
-use std::fmt;
-use std::process::ExitCode;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    fmt,
+    process::ExitCode,
+    str::FromStr,
+    sync::Arc,
+};
 
 use clap::Args;
-use co_core::daemon::{Handler, Route, ask};
-use co_core::{ChatTaskId, IdError, Refusal, RowIdError, TaskId};
-use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::members::Staff as _;
-use co_messages::messages::room::Part;
-use co_messages::word::Company as _;
+use co_core::{
+    ChatTaskId,
+    IdError,
+    Refusal,
+    RowIdError,
+    TaskId,
+    daemon::{
+        Handler,
+        Route,
+        ask,
+    },
+};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+        Identify,
+        Served,
+    },
+    members::Staff as _,
+    messages::room::Part,
+    word::Company as _,
+};
 use co_reader::Leaving;
-use co_slack::{NewsKind, SlackLink, TaskNews, TaskNewsKind};
-use serde::{Deserialize, Serialize};
+use co_slack::{
+    NewsKind,
+    SlackLink,
+    TaskNews,
+    TaskNewsKind,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::tasks::ChatTasks;
-use crate::Context;
-use crate::cmd::msg::{ANSWER, BodyFile, Print as _};
+use crate::{
+    Context,
+    cmd::msg::{
+        ANSWER,
+        BodyFile,
+        Print as _,
+    },
+};
 
 /// A task from the chat, by the store's id or by its number in the chat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,9 +122,13 @@ impl Say {
     /// Runs it.
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let words = self.body_file.read()?;
-        let said = Said { task: self.task, words };
+        let said = Said {
+            task: self.task,
+            words,
+        };
         ask::<SayRoute>(ctx.company.daemon()?, &said, ANSWER)?;
-        ctx.out.print(format!("the thread of {} hears it\n", said.task))?;
+        ctx.out
+            .print(format!("the thread of {} hears it\n", said.task))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -100,7 +137,8 @@ impl Drops {
     /// Runs it.
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         ask::<DropRoute>(ctx.company.daemon()?, &self.task, ANSWER)?;
-        ctx.out.print(format!("dropped {}; its thread hears it\n", self.task))?;
+        ctx.out
+            .print(format!("dropped {}; its thread hears it\n", self.task))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -169,8 +207,14 @@ impl Members {
     /// Everything it answers; `identify` names the member.
     pub fn handlers(self, identify: &Arc<dyn Identify>) -> Vec<Arc<dyn Handler>> {
         vec![
-            Arc::new(Served::<SayRoute, _>::of(self.clone(), Arc::clone(identify))),
-            Arc::new(Served::<DropRoute, _>::of(self.clone(), Arc::clone(identify))),
+            Arc::new(Served::<SayRoute, _>::of(
+                self.clone(),
+                Arc::clone(identify),
+            )),
+            Arc::new(Served::<DropRoute, _>::of(
+                self.clone(),
+                Arc::clone(identify),
+            )),
             Arc::new(Served::<ForgetRoute, _>::of(self, Arc::clone(identify))),
         ]
     }
@@ -194,25 +238,37 @@ impl Members {
     }
 
     /// `kind` for the thread of `task`, which `asking` leads or whose company they manage.
-    fn news(&self, asking: &Asking, task: &ChatTaskName, kind: TaskNewsKind) -> Result<TaskNews, Refusal> {
+    fn news(
+        &self,
+        asking: &Asking,
+        task: &ChatTaskName,
+        kind: TaskNewsKind,
+    ) -> Result<TaskNews, Refusal> {
         let handed = self.tasks.file.read()?;
         let opened = ChatTasks::opened(&self.tasks.now.staff)?;
-        let there = match task {
-            ChatTaskName::Task(id) => {
-                let there = opened.into_iter().find(|there| there.id == *id);
-                Some(there.ok_or_else(|| Refusal::new(format!("{id} came from no chat.")))?)
-            }
-            ChatTaskName::Given(id) => {
-                let message = handed
-                    .given()
-                    .iter()
-                    .find(|given| given.id == *id)
-                    .map(|given| &given.message);
-                opened.into_iter().find(|there| Some(&there.chatted.message) == message)
-            }
-        };
+        let there =
+            match task {
+                ChatTaskName::Task(id) => {
+                    let there = opened.into_iter().find(|there| there.id == *id);
+                    Some(there.ok_or_else(|| {
+                        Refusal::new(format!("{id} came from no chat."))
+                    })?)
+                }
+                ChatTaskName::Given(id) => {
+                    let message = handed
+                        .given()
+                        .iter()
+                        .find(|given| given.id == *id)
+                        .map(|given| &given.message);
+                    opened
+                        .into_iter()
+                        .find(|there| Some(&there.chatted.message) == message)
+                }
+            };
         let leads = match &there {
-            Some(there) => self.tasks.now.lead(&there.id)?.as_deref() == Some(asking.member.as_str()),
+            Some(there) => {
+                self.tasks.now.lead(&there.id)?.as_deref() == Some(asking.member.as_str())
+            }
             None => false,
         };
         if !leads && !self.manages(asking)? {
@@ -231,7 +287,9 @@ impl Members {
                 kind,
             }),
             (None, ChatTaskName::Given(id)) => Ok(handed.waiting(*id)?.news(kind)),
-            (None, ChatTaskName::Task(id)) => Err(Refusal::new(format!("{id} came from no chat."))),
+            (None, ChatTaskName::Task(id)) => {
+                Err(Refusal::new(format!("{id} came from no chat.")))
+            }
         }
     }
 }
@@ -239,8 +297,13 @@ impl Members {
 impl Answer<SayRoute> for Members {
     /// Has the words said in the task's thread. The application reads them again before they leave.
     fn answer(&self, asking: &Asking, Said { task, words }: Said) -> Result<(), Refusal> {
-        Leaving::of(&words, Vec::new(), [], &self.tasks.tables.now().config.approvals)
-            .map_err(|why| Refusal::new(format!("these words do not leave: {why}.")))?;
+        Leaving::of(
+            &words,
+            Vec::new(),
+            [],
+            &self.tasks.tables.now().config.approvals,
+        )
+        .map_err(|why| Refusal::new(format!("these words do not leave: {why}.")))?;
         let news = self.news(asking, &task, TaskNewsKind::Says { words })?;
         let now = self.tasks.clock.now().into();
         self.tasks
@@ -258,7 +321,10 @@ impl Answer<DropRoute> for Members {
         let now = self.tasks.clock.now().into();
         self.tasks.file.change(|handed| {
             let message = &handed.waiting(id)?.message;
-            if let Some(there) = opened.iter().find(|there| there.chatted.message == *message) {
+            if let Some(there) = opened
+                .iter()
+                .find(|there| there.chatted.message == *message)
+            {
                 return Err(Refusal::new(format!(
                     "{id} is {}: close that with a note that begins with `stopped:`.",
                     there.id
@@ -274,7 +340,11 @@ impl Answer<DropRoute> for Members {
 impl Answer<ForgetRoute> for Members {
     /// A link does not say whose workspace its address is, so each one of ours is told: a conversation's id stands in
     /// one alone.
-    fn answer(&self, asking: &Asking, link: SlackLink) -> Result<Vec<ChatTaskId>, Refusal> {
+    fn answer(
+        &self,
+        asking: &Asking,
+        link: SlackLink,
+    ) -> Result<Vec<ChatTaskId>, Refusal> {
         self.only_manager(asking, "has a message forgotten")?;
         // Words that did not reach the team yet go there first.
         self.tasks.deliver()?;
@@ -285,7 +355,10 @@ impl Answer<ForgetRoute> for Members {
             .collect::<Result<_, _>>()
             .map_err(Refusal::of)?;
         let now = self.tasks.clock.now().into();
-        let mut quoted = self.tasks.file.change(|handed| handed.forget(messages, now))?;
+        let mut quoted = self
+            .tasks
+            .file
+            .change(|handed| handed.forget(messages, now))?;
         self.announced();
         let room = &self.tasks.now.room;
         quoted.retain(|id| room.read(|mailroom| mailroom.sent_chat(*id)));

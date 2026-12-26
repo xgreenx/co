@@ -1,15 +1,34 @@
 //! One test's world: a product clone and a knowledge repository, the records and checks the cases write.
 
-use std::error::Error;
-use std::fs;
-use std::path::Path;
-use std::sync::LazyLock;
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+    sync::LazyLock,
+};
 
-use co_core::{Approvals, Build, Config};
-use co_fixtures::github::Repo as _;
-use co_fixtures::knowledge::Shelf;
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+};
+use co_fixtures::{
+    github::Repo as _,
+    knowledge::Shelf,
+};
 use co_roles::knowledge::{
-    Check, Checkout, Checkouts, Finding, Gate, Knowledge, Level, Outside, Playbook, PrVerdicts, Sentence, State,
+    Check,
+    Checkout,
+    Checkouts,
+    Finding,
+    Gate,
+    Knowledge,
+    Level,
+    Outside,
+    Playbook,
+    PrVerdicts,
+    Sentence,
+    State,
     Verdict,
 };
 use serde::Serialize;
@@ -19,17 +38,20 @@ pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 pub(crate) const REPO: &str = "acme/station";
 pub(crate) const OTHER: &str = "acme/gateway";
 
-pub(crate) const READS: &str =
-    "The station follows the weather by reading the dial every READ_INTERVAL and writing notes for new hours.";
-pub(crate) const READS_AGAIN: &str =
-    "The station follows the weather by reading the dial each READ_INTERVAL, writing notes for new hours.";
-pub(crate) const LISTENS: &str = "The station follows new dials from a radio broadcast and writes each hour's notes.";
-pub(crate) const PAGES: &str = "Every report book opens by a red ribbon over its middle page, never by number.";
+pub(crate) const READS: &str = "The station follows the weather by reading the dial every READ_INTERVAL and writing notes for new hours.";
+pub(crate) const READS_AGAIN: &str = "The station follows the weather by reading the dial each READ_INTERVAL, writing notes for new hours.";
+pub(crate) const LISTENS: &str =
+    "The station follows new dials from a radio broadcast and writes each hour's notes.";
+pub(crate) const PAGES: &str =
+    "Every report book opens by a red ribbon over its middle page, never by number.";
 
 /// The credential patterns of the fixture build's `approvals.toml`, which a playbook may not hold.
 pub(crate) static APPROVALS: LazyLock<Approvals> = LazyLock::new(|| {
-    let build = Build::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/build"));
-    Config::load(&build).expect("the fixture build loads").approvals
+    let build =
+        Build::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/build"));
+    Config::load(&build)
+        .expect("the fixture build loads")
+        .approvals
 });
 
 /// A record file as a writer puts it.
@@ -168,7 +190,9 @@ impl World {
             repos: [&'a str; 2],
         }
         fs::create_dir_all(self.shelf.root().join("projects/acme"))?;
-        let project = Project { repos: [REPO, OTHER] };
+        let project = Project {
+            repos: [REPO, OTHER],
+        };
         fs::write(
             self.shelf.root().join("projects/acme/project.json"),
             serde_json::to_string(&project)?,
@@ -245,12 +269,19 @@ impl Findings for [Finding] {
     }
 
     fn said(&self, check: Check) -> String {
-        let said: Vec<&str> = self.errors(check).iter().map(|f| f.message.as_str()).collect();
+        let said: Vec<&str> = self
+            .errors(check)
+            .iter()
+            .map(|f| f.message.as_str())
+            .collect();
         said.join(" | ")
     }
 
     fn failing(&self) -> Vec<String> {
-        self.iter().filter(|f| f.fails()).map(Finding::to_string).collect()
+        self.iter()
+            .filter(|f| f.fails())
+            .map(Finding::to_string)
+            .collect()
     }
 }
 

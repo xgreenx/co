@@ -1,12 +1,24 @@
 //! `docker.toml`: the virtual machine Docker runs in, what it may take of the computer and for how long.
 
-use std::fmt;
-use std::num::NonZeroU32;
-use std::path::{Component, Path, PathBuf};
+use std::{
+    fmt,
+    num::NonZeroU32,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Build, ConfigError};
+use co_core::{
+    Build,
+    ConfigError,
+};
 use jiff::SignedDuration;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The file's name in the build folder.
 const FILE: &str = "docker.toml";
@@ -85,7 +97,9 @@ impl TryFrom<PathBuf> for MountPath {
     type Error = MountError;
 
     fn try_from(path: PathBuf) -> Result<MountPath, MountError> {
-        let below = path.components().all(|part| matches!(part, Component::Normal(_)));
+        let below = path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
         if !below || path.components().next().is_none() {
             return Err(MountError::Place(path));
         }

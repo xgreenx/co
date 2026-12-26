@@ -2,23 +2,62 @@
 
 use std::sync::Arc;
 
-use co_core::{PullRequestRef, Repo, WATCHER};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    WATCHER,
+};
 use co_fixtures::github::nothing_before;
-use co_github::{MergeMethod, Seen};
-use co_messages::button::Act;
-use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
-use co_messages::members::Reach;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{ByItself, Merge, Record, SelfMergeEnded, SelfMergeStarted, Sent, Settling};
-use co_messages::messages::self_merges::StartedMerge;
-use co_messages::msg::self_merge::MergeEnd;
-use co_messages::queue::{Gate, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute};
+use co_github::{
+    MergeMethod,
+    Seen,
+};
+use co_messages::{
+    button::Act,
+    envelope::{
+        Kind,
+        MergeAsk,
+        MessageId,
+        Outgoing,
+        SendRoute,
+    },
+    members::Reach,
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            ByItself,
+            Merge,
+            Record,
+            SelfMergeEnded,
+            SelfMergeStarted,
+            Sent,
+            Settling,
+        },
+        self_merges::StartedMerge,
+    },
+    msg::self_merge::MergeEnd,
+    queue::{
+        Gate,
+        SelfMergeSwitch,
+        SelfMergeSwitchRoute,
+        SelfMergesRoute,
+    },
+};
 use co_store::roster::Directory;
-use jiff::SignedDuration;
-use jiff::civil::Date;
+use jiff::{
+    SignedDuration,
+    civil::Date,
+};
 
-use crate::door::BOSS;
-use crate::resolve::{Desk, Fixed, LEAD, ME};
+use crate::{
+    door::BOSS,
+    resolve::{
+        Desk,
+        Fixed,
+        LEAD,
+        ME,
+    },
+};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -30,7 +69,8 @@ fn pull(number: u64) -> PullRequestRef {
 
 impl Desk {
     fn switches(&self, who: &'static str, to: SelfMergeSwitch) {
-        Desk::ask::<SelfMergeSwitchRoute, _>(self.sending.clone(), who, &to).expect("it switches");
+        Desk::ask::<SelfMergeSwitchRoute, _>(self.sending.clone(), who, &to)
+            .expect("it switches");
     }
 
     /// My merge line to `to` for the request `number` at [`HEAD`].
@@ -80,7 +120,9 @@ impl Desk {
             approved: vec!["developer ann".to_owned(), "team-lead bo".to_owned()],
             before: nothing_before(self.at()),
         };
-        self.room.add(vec![Record::SelfMergeStarted(start)]).expect("a start");
+        self.room
+            .add(vec![Record::SelfMergeStarted(start)])
+            .expect("a start");
     }
 
     fn ends(&self, number: u64, seen: Seen) {
@@ -90,12 +132,15 @@ impl Desk {
             seen,
             again: false,
         };
-        self.room.add(vec![Record::SelfMergeEnded(ended)]).expect("an end");
+        self.room
+            .add(vec![Record::SelfMergeEnded(ended)])
+            .expect("an end");
     }
 
     /// The manager leaves the staff.
     fn loses_its_manager(&mut self) {
-        let mut directory = Directory::clone(&self.sending.staff.reach().expect("the staff").directory);
+        let mut directory =
+            Directory::clone(&self.sending.staff.reach().expect("the staff").directory);
         directory.roles.remove("manager");
         self.sending.staff = Arc::new(Fixed(Reach {
             directory: Arc::new(directory),
@@ -104,7 +149,8 @@ impl Desk {
 
     /// The list from `since` on, each merge as it prints.
     fn list(&self, since: Option<Date>) -> Vec<String> {
-        let merges = Desk::ask::<SelfMergesRoute, _>(self.sending.clone(), ME, &since).expect("the list");
+        let merges = Desk::ask::<SelfMergesRoute, _>(self.sending.clone(), ME, &since)
+            .expect("the list");
         merges.iter().map(StartedMerge::to_string).collect()
     }
 }
@@ -123,8 +169,16 @@ fn a_line_that_merges_by_itself_rings_no_manager_while_it_is_on() {
     assert_eq!(rings("manager", 1, true), (true, true), "it is off");
     desk.switches(BOSS, SelfMergeSwitch::On);
     assert_eq!(rings("manager", 2, true), (false, false));
-    assert_eq!(rings("manager", 3, false), (true, true), "it does not say so");
-    assert_eq!(rings(LEAD, 4, true), (true, true), "a member who is no manager");
+    assert_eq!(
+        rings("manager", 3, false),
+        (true, true),
+        "it does not say so"
+    );
+    assert_eq!(
+        rings(LEAD, 4, true),
+        (true, true),
+        "a member who is no manager"
+    );
     desk.starts(5);
     let why = "GitHub refused it".to_owned();
     desk.ends(5, Seen::NotDone { why });
@@ -143,7 +197,14 @@ fn whoever_turns_it_off_leaves_the_managers_the_open_lines() {
     let desk = Desk::new();
     let told = || -> Vec<Sent> {
         let is_told = |sent: &&Sent| sent.sender == WATCHER;
-        let told = |mailroom: &Mailroom| mailroom.inbox(BOSS).unread().filter(is_told).cloned().collect();
+        let told = |mailroom: &Mailroom| {
+            mailroom
+                .inbox(BOSS)
+                .unread()
+                .filter(is_told)
+                .cloned()
+                .collect()
+        };
         desk.room.read(told)
     };
     desk.switches(BOSS, SelfMergeSwitch::On);
@@ -162,7 +223,10 @@ fn whoever_turns_it_off_leaves_the_managers_the_open_lines() {
     let [off] = &told[before..] else {
         panic!("one message: {told:?}");
     };
-    let list = format!("These merge lines wait on you:\n- {} at {HEAD}, by {open}", pull(2));
+    let list = format!(
+        "These merge lines wait on you:\n- {} at {HEAD}, by {open}",
+        pull(2)
+    );
     assert!(off.prompts() && off.text.ends_with(&list), "{}", off.text);
 }
 
@@ -176,8 +240,13 @@ fn it_turns_off_where_the_staff_has_no_manager() {
     desk.loses_its_manager();
     desk.switches(ME, SelfMergeSwitch::Off);
     let ended = |mailroom: &Mailroom| mailroom.open_self_merges().next().is_none();
-    let done = Seen::Done { link: None, by: None };
-    let end = desk.sending.self_merge_ended(&pull(3), done, MergeEnd::Merged);
+    let done = Seen::Done {
+        link: None,
+        by: None,
+    };
+    let end = desk
+        .sending
+        .self_merge_ended(&pull(3), done, MergeEnd::Merged);
     assert_eq!(
         (end, desk.room.read(ended)),
         (Ok(()), true),
@@ -189,7 +258,8 @@ fn it_turns_off_where_the_staff_has_no_manager() {
 #[test]
 fn the_list_tells_how_each_merge_of_the_last_days_ended() {
     let desk = Desk::new();
-    let day = |desk: &Desk| -> Date { desk.at().to_string()[..10].parse().expect("a day") };
+    let day =
+        |desk: &Desk| -> Date { desk.at().to_string()[..10].parse().expect("a day") };
     let first = day(&desk);
     let done = |by: &str| Seen::Done {
         link: None,

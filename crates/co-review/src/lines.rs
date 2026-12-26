@@ -1,9 +1,14 @@
 //! The changed lines of a file, and the patterns that settings tell them by.
 
-use std::collections::HashMap;
-use std::ops::Range;
+use std::{
+    collections::HashMap,
+    ops::Range,
+};
 
-use regex::{Regex, RegexSet};
+use regex::{
+    Regex,
+    RegexSet,
+};
 use serde::Deserialize;
 
 /// A regular expression.
@@ -37,7 +42,11 @@ impl AnyOf {
     /// closes it, no deeper than the mark. A mark that is a table's header holds all up to the next header.
     pub(crate) fn items(&self, lines: &[&str]) -> Vec<Range<usize>> {
         let mut items: Vec<Range<usize>> = Vec::new();
-        for (at, mark) in lines.iter().enumerate().filter(|(_, line)| self.0.is_match(line)) {
+        for (at, mark) in lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| self.0.is_match(line))
+        {
             if items.last().is_some_and(|item| item.contains(&at)) {
                 continue;
             }
@@ -45,8 +54,13 @@ impl AnyOf {
             let length = if mark.starts_with('[') {
                 rest.take_while(|line| !line.starts_with('[')).count()
             } else {
-                let closes = |line: &&str| indent(line) == indent(mark) && line.trim_end().ends_with(['}', ';', ',']);
-                rest.clone().position(closes).map_or(rest.count(), |last| last + 1)
+                let closes = |line: &&str| {
+                    indent(line) == indent(mark)
+                        && line.trim_end().ends_with(['}', ';', ','])
+                };
+                rest.clone()
+                    .position(closes)
+                    .map_or(rest.count(), |last| last + 1)
             };
             items.push(at..at + 1 + length);
         }
@@ -112,7 +126,10 @@ impl<'p> Line<'p> {
     }
 
     /// The text at the base of the file whose text at the head is `head`, by its changed `lines` in their order.
-    pub(crate) fn base(head: &[&'p str], lines: impl IntoIterator<Item = &'p Line<'p>>) -> Vec<&'p str> {
+    pub(crate) fn base(
+        head: &[&'p str],
+        lines: impl IntoIterator<Item = &'p Line<'p>>,
+    ) -> Vec<&'p str> {
         let mut base = Vec::with_capacity(head.len());
         let mut next = 0;
         for line in lines {

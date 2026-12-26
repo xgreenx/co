@@ -1,16 +1,30 @@
 //! A turn: a prompt and every request until the next.
 
-use std::collections::BTreeSet;
-use std::ops::Not;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    ops::Not,
+    sync::Arc,
+};
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
 
-use crate::json::Raw;
-use crate::refs::{MESSAGE, Sorted, VERDICT, Words, reads_inbox, refs};
-use crate::tokens::Tokens;
+use crate::{
+    json::Raw,
+    refs::{
+        MESSAGE,
+        Sorted,
+        VERDICT,
+        Words,
+        reads_inbox,
+        refs,
+    },
+    tokens::Tokens,
+};
 
 /// The tools that launch a subagent.
 const AGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
@@ -139,7 +153,8 @@ impl Turn {
         if !LOOKING.contains(&name) {
             self.acted = true;
         }
-        self.used.merge(refs(arguments.map_or("null", RawValue::get)));
+        self.used
+            .merge(refs(arguments.map_or("null", RawValue::get)));
         if let Some(call) = call
             && AGENT_TOOLS.contains(&name)
         {
@@ -152,7 +167,10 @@ impl Turn {
             {
                 self.open.reads.push(call.to_owned());
             }
-            let verdicts: Vec<String> = VERDICT.captures_iter(&command).map(|c| c[1].to_owned()).collect();
+            let verdicts: Vec<String> = VERDICT
+                .captures_iter(&command)
+                .map(|c| c[1].to_owned())
+                .collect();
             if !verdicts.is_empty() {
                 self.ask(verdicts);
             }

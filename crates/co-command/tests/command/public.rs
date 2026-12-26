@@ -1,14 +1,28 @@
 //! A gh call that writes in the repository strangers read: its words and files pass the search first, and gh runs only
 //! when it finds nothing. Every other repository's calls are not searched.
 
-use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io;
-use std::path::Path;
-use std::process::Stdio;
+use std::{
+    ffi::OsString,
+    fs::{
+        self,
+        File,
+    },
+    io,
+    path::Path,
+    process::Stdio,
+};
 
-use co_command::shim::{Public, Shim, ShimError};
-use co_core::{Acts, Build, Env, Home};
+use co_command::shim::{
+    Public,
+    Shim,
+    ShimError,
+};
+use co_core::{
+    Acts,
+    Build,
+    Env,
+    Home,
+};
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -49,12 +63,23 @@ impl Folder {
     }
 
     /// The same, where the shim has already read `kept`.
-    fn run_kept(&self, args: &[&str], kept: Option<File>, input: &str) -> Result<String, ShimError> {
+    fn run_kept(
+        &self,
+        args: &[&str],
+        kept: Option<File>,
+        input: &str,
+    ) -> Result<String, ShimError> {
         self.run_by(true, args, kept, input)
     }
 
     /// The same, in a company that has an App or none.
-    fn run_by(&self, app: bool, args: &[&str], kept: Option<File>, input: &str) -> Result<String, ShimError> {
+    fn run_by(
+        &self,
+        app: bool,
+        args: &[&str],
+        kept: Option<File>,
+        input: &str,
+    ) -> Result<String, ShimError> {
         let real = self.dir.path().join("gh").display().to_string();
         let cwd = self.dir.path().display().to_string();
         let env = Env([(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))].into());
@@ -88,7 +113,9 @@ impl Folder {
             acts: &Acts::read(Path::new("no folder"), true),
         };
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        shim.advice(&words, &mut io::empty(), |_| None).expect("no input").lines
+        shim.advice(&words, &mut io::empty(), |_| None)
+            .expect("no input")
+            .lines
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -98,7 +125,9 @@ impl Folder {
     /// The repositories strangers read, searched for its company.
     fn public(&self) -> Public {
         Public::new(
-            [PUBLIC, PAGE].map(|repo| repo.parse().expect("a repo")).into(),
+            [PUBLIC, PAGE]
+                .map(|repo| repo.parse().expect("a repo"))
+                .into(),
             Build::at(self.dir.path().join("build")),
             Home::at(self.dir.path()),
         )
@@ -115,7 +144,9 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     folder.write("#tool.txt", "a hidden tool");
     folder.write("-tool.txt", "a hidden tool");
     let calls: [&[&str]; 33] = [
-        &["pr", "create", "-R", PUBLIC, "--title", "hidden", "--body", "x"],
+        &[
+            "pr", "create", "-R", PUBLIC, "--title", "hidden", "--body", "x",
+        ],
         &["pr", "create", "-Rada/co", "--title=hidden"],
         &["pr", "create", "-R", LINK, "-t", "x", "-b", "hidden"],
         &[
@@ -130,19 +161,60 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
             "-b",
             "x",
         ],
-        &["pr", "create", "-R", PUBLIC, "-t", "x", "--body-file", "note.md"],
-        &["pr", "create", "-R", PUBLIC, "-t", "x", "--body-file=note.md"],
+        &[
+            "pr",
+            "create",
+            "-R",
+            PUBLIC,
+            "-t",
+            "x",
+            "--body-file",
+            "note.md",
+        ],
+        &[
+            "pr",
+            "create",
+            "-R",
+            PUBLIC,
+            "-t",
+            "x",
+            "--body-file=note.md",
+        ],
         &["pr", "create", "-R", PUBLIC, "-t", "x", "-Fnote.md"],
         &["pr", "create", "-R", PUBLIC, "-t", "x", "-dF", "note.md"],
         &["pc", LINK, "-b", "hidden"],
         &["pr", "review", LINK, "--approve", "--body", "hidden"],
         &["pr", "merge", LINK, "--squash", "--subject", "hidden"],
-        &["pr", "merge", "9", "-R", "github.com/ada/co", "--body", "hidden"],
+        &[
+            "pr",
+            "merge",
+            "9",
+            "-R",
+            "github.com/ada/co",
+            "--body",
+            "hidden",
+        ],
         &["pr", "merge", LINK, "-R", "ada/other", "--body", "hidden"],
         &["issue", "create", "-R", PUBLIC, "-t", "x", "-b", "hidden"],
-        &["release", "create", "v1", "-R", PUBLIC, "--notes-file", "note.md"],
+        &[
+            "release",
+            "create",
+            "v1",
+            "-R",
+            PUBLIC,
+            "--notes-file",
+            "note.md",
+        ],
         &["release", "create", "v1", "tool.txt", "-R", PUBLIC],
-        &["release", "upload", "v1", "plain.txt", "tool.txt", "-R", PUBLIC],
+        &[
+            "release",
+            "upload",
+            "v1",
+            "plain.txt",
+            "tool.txt",
+            "-R",
+            PUBLIC,
+        ],
         &["release", "upload", "v1", "tool.txt#A tool", "-R", PUBLIC],
         &["release", "upload", "v1", "plain.txt#hidden", "-R", PUBLIC],
         &["release", "upload", "v1", "t*.txt", "-R", PUBLIC],
@@ -171,11 +243,18 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
         &["api", "repos/ada/co/issues", "-f", "title=hidden"],
         &["api", "repos/ada/co/issues", "-F", "body=@note.md"],
         &["api", "repos/ada/co/issues", "--input", "note.md"],
-        &["api", "-XPOST", "repos/ada/co/git/refs", "-fref=refs/heads/hidden"],
+        &[
+            "api",
+            "-XPOST",
+            "repos/ada/co/git/refs",
+            "-fref=refs/heads/hidden",
+        ],
     ];
     for args in calls {
         match folder.run(args, "") {
-            Err(ShimError::Public { said }) => assert!(said.contains(": hidden"), "{args:?}: {said}"),
+            Err(ShimError::Public { said }) => {
+                assert!(said.contains(": hidden"), "{args:?}: {said}")
+            }
             other => panic!("{args:?}: {other:?}"),
         }
     }
@@ -194,14 +273,23 @@ fn a_json_body_is_searched_as_github_reads_it() {
         r#"{"title": "x", "title": "\u0068idden"}"#,
     ] {
         let found = folder.run(&issue, body);
-        assert!(matches!(found, Err(ShimError::Public { .. })), "{body}: {found:?}");
+        assert!(
+            matches!(found, Err(ShimError::Public { .. })),
+            "{body}: {found:?}"
+        );
     }
     let graphql = ["api", "graphql", "--input", "-"];
     for (args, body) in [(issue, r#"{"title": "x",}"#), (graphql, "query { viewer }")] {
         let refused = folder.run(&args, body);
-        assert!(matches!(refused, Err(ShimError::Body(_))), "{body}: {refused:?}");
+        assert!(
+            matches!(refused, Err(ShimError::Body(_))),
+            "{body}: {refused:?}"
+        );
     }
-    for body in [r#"{"title": "x", "ids": [1, 2.5, null, true]}"#, "a plain text"] {
+    for body in [
+        r#"{"title": "x", "ids": [1, 2.5, null, true]}"#,
+        "a plain text",
+    ] {
         let goes = folder.run(&issue, body);
         assert!(goes.is_ok(), "{body}: {goes:?}");
     }
@@ -214,7 +302,16 @@ fn a_call_that_names_no_repository_is_the_folders() {
     let calls: [&[&str]; 4] = [
         &["pr", "comment", "9", "-b", "hidden"],
         &["pr", "merge", "9", "--subject", "hidden"],
-        &["pr", "merge", "9", "--body", "hidden", "--subject", "-R", "--squash"],
+        &[
+            "pr",
+            "merge",
+            "9",
+            "--body",
+            "hidden",
+            "--subject",
+            "-R",
+            "--squash",
+        ],
         &["api", "graphql", "-f", "query=mutation { hidden }"],
     ];
     for args in calls {
@@ -250,8 +347,16 @@ fn an_address_nobody_reads_is_searched_on_the_owners_login() {
         "https://x@github.com/ada/co/pull/9",
         "https://github.com/ada/%63o/pull/9",
     ] {
-        let merge = folder.run_by(false, &["pr", "merge", link, "--subject", "hidden"], None, "");
-        assert!(matches!(merge, Err(ShimError::Public { .. })), "{link}: {merge:?}");
+        let merge = folder.run_by(
+            false,
+            &["pr", "merge", link, "--subject", "hidden"],
+            None,
+            "",
+        );
+        assert!(
+            matches!(merge, Err(ShimError::Public { .. })),
+            "{link}: {merge:?}"
+        );
     }
 }
 
@@ -259,7 +364,11 @@ fn an_address_nobody_reads_is_searched_on_the_owners_login() {
 #[test]
 fn a_merge_that_names_another_repository_is_not_searched() {
     let folder = Folder::new(PUBLIC);
-    for flags in [&["--squash"][..], &["--rebase", "--delete-branch"], &["-sd"]] {
+    for flags in [
+        &["--squash"][..],
+        &["--rebase", "--delete-branch"],
+        &["-sd"],
+    ] {
         let call = [&["pr", "merge", "9"][..], flags, &["-R", "ada/hidden"]].concat();
         folder.run(&call, "").expect("gh runs");
     }
@@ -346,7 +455,10 @@ fn a_files_text_is_searched_and_its_name_is_not() {
     folder
         .run(&["api", "repos/ada/co/issues", "-F", "body=@hidden.md"], "")
         .expect("gh runs");
-    let field = folder.run(&["api", "repos/ada/co/issues", "-F", "hidden=@hidden.md"], "");
+    let field = folder.run(
+        &["api", "repos/ada/co/issues", "-F", "hidden=@hidden.md"],
+        "",
+    );
     assert!(matches!(field, Err(ShimError::Public { .. })), "{field:?}");
 }
 
@@ -398,7 +510,8 @@ fn what_cannot_be_searched_is_not_sent() {
         matches!(&sent, Err(ShimError::Extension(name)) if name == "some-extension"),
         "{sent:?}"
     );
-    fs::remove_file(folder.dir.path().join("build/company.words")).expect("the words gone");
+    fs::remove_file(folder.dir.path().join("build/company.words"))
+        .expect("the words gone");
     let sent = folder.run(&["pr", "comment", "9", "-b", "plain"], "");
     assert!(matches!(&sent, Err(ShimError::Search(_))), "{sent:?}");
 }

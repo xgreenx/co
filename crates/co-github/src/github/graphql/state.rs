@@ -3,7 +3,10 @@
 use co_core::PrState;
 use serde::Deserialize;
 
-use crate::github::graphql::{Fragment, STATE_BATCH};
+use crate::github::graphql::{
+    Fragment,
+    STATE_BATCH,
+};
 
 /// One PR of `state.graphql`.
 #[derive(Debug, Deserialize)]

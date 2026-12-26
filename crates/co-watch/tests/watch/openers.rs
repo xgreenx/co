@@ -1,19 +1,42 @@
 //! The requests that rows review: whose opener is asked of GitHub, and what the log says of one from outside.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::{
+    collections::BTreeMap,
+    fs,
+    sync::{
+        Arc,
+        atomic::Ordering,
+    },
+};
 
-use co_core::{StaffLimits, WATCHER};
-use co_fixtures::github::{FakeGitHub, opened};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{TaskFolder, pull, session};
+use co_core::{
+    StaffLimits,
+    WATCHER,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        opened,
+    },
+    settings::settings,
+    tasks::{
+        TaskFolder,
+        pull,
+        session,
+    },
+};
 use co_github::PullRequest;
-use co_store::store::Store;
-use co_store::task::{TaskFile, Tasks as _};
-use co_watch::duty::Duty as _;
-use co_watch::openers::Openers;
+use co_store::{
+    store::Store,
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
+use co_watch::{
+    duty::Duty as _,
+    openers::Openers,
+};
 
 const TASK: &str = "T-0001";
 const THEIRS: &str = "https://github.com/ada/engine/pull/7";
@@ -47,15 +70,25 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
     let rows = rows.map(|(row, link, files, state)| {
         format!("| {row}: the review of {link}, beside {OURS} | free (developer) | {files} | {state} |\n")
     });
-    let text = format!("| task | owner | files | state |\n|---|---|---|---|\n{}", rows.concat());
-    fs::write(tasks.root().join(TASK).join(TaskFile::Plan.to_string()), text).unwrap();
+    let text = format!(
+        "| task | owner | files | state |\n|---|---|---|---|\n{}",
+        rows.concat()
+    );
+    fs::write(
+        tasks.root().join(TASK).join(TaskFile::Plan.to_string()),
+        text,
+    )
+    .unwrap();
     let theirs = PullRequest {
         author: "grace".into(),
         bot: false,
         ..opened(pull(THEIRS), "a")
     };
     let github = Arc::new(FakeGitHub {
-        prs: BTreeMap::from([(THEIRS.to_owned(), theirs), (OURS.to_owned(), opened(pull(OURS), "b"))]),
+        prs: BTreeMap::from([
+            (THEIRS.to_owned(), theirs),
+            (OURS.to_owned(), opened(pull(OURS), "b")),
+        ]),
         ..FakeGitHub::new()
     });
     let mut duty = Openers {
@@ -82,7 +115,12 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
             .map(|(pr, by)| (pr.to_string(), by.as_str()))
             .collect();
         assert_eq!(outside, [(THEIRS.to_owned(), "grace")]);
-        assert!(task.events.iter().skip(1).all(|event| event.session == WATCHER));
+        assert!(
+            task.events
+                .iter()
+                .skip(1)
+                .all(|event| event.session == WATCHER)
+        );
         assert_eq!(task.events.len(), 2);
         assert_eq!(github.pull_reads.load(Ordering::Relaxed), asked, "{now}");
     }

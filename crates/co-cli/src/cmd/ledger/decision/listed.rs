@@ -1,9 +1,21 @@
 //! `co decision list`: the decisions that hold, read from the log and the plan at that moment.
 
 use clap::Args;
-use co_core::{Refusal, TaskId};
-use co_ledger::Projects;
-use co_ledger::decisions::{Held, Ledger, Level, Moment, RowName, WORDS_DECIDE};
+use co_core::{
+    Refusal,
+    TaskId,
+};
+use co_ledger::{
+    Projects,
+    decisions::{
+        Held,
+        Ledger,
+        Level,
+        Moment,
+        RowName,
+        WORDS_DECIDE,
+    },
+};
 use co_store::task::Tasks as _;
 
 use super::Whom;
@@ -39,7 +51,8 @@ impl DecisionList {
                 office.shown("what is decided", task)?;
                 let task = office.store.load(task.as_str())?;
                 let moment = moment.knowing([(task.id.clone(), task.open())]);
-                let holding = ledger.holding(&task, &Projects::of(office.build)?, &moment);
+                let holding =
+                    ledger.holding(&task, &Projects::of(office.build)?, &moment);
                 let held = match self.row {
                     Some(row) => {
                         let rows = [row];
@@ -47,7 +60,10 @@ impl DecisionList {
                         let held = lines.len();
                         let beside = holding.beside(&rows);
                         if beside > 0 {
-                            lines.push(format!("For other rows: {beside}. `co decision list {}`", task.id));
+                            lines.push(format!(
+                                "For other rows: {beside}. `co decision list {}`",
+                                task.id
+                            ));
                         }
                         held
                     }
@@ -71,7 +87,9 @@ impl DecisionList {
             _ => lines.insert(0, WORDS_DECIDE.to_string()),
         }
         if unsorted > 0 {
-            lines.push(format!("Not sorted yet: {unsorted}. `co recall` finds them."));
+            lines.push(format!(
+                "Not sorted yet: {unsorted}. `co recall` finds them."
+            ));
         }
         lines.push(String::new());
         Ok(lines.join("\n"))

@@ -4,21 +4,69 @@
 //! that fails leaves the last answer standing with its time. An event that moves the checks ([`HeadChecks`]) has them
 //! alone read.
 
-use crate::event::GitHubEvent;
-use crate::headchecks::{HeadChecks, PERIOD};
-use crate::hook::Kind;
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha, Whole as _};
-use co_github::{Answers, ByPr, Checks, Ci, GitHub, GitHubError, KeptCarry, News, Title, Unread};
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::{Part, Room};
-use co_messages::msg::buttons::KeptButtons;
-use co_shown::{Line, PageScreen, Screens};
+use crate::{
+    event::GitHubEvent,
+    headchecks::{
+        HeadChecks,
+        PERIOD,
+    },
+    hook::Kind,
+};
+use co_core::{
+    At,
+    Clock,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Sha,
+    Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_github::{
+    Answers,
+    ByPr,
+    Checks,
+    Ci,
+    GitHub,
+    GitHubError,
+    KeptCarry,
+    News,
+    Title,
+    Unread,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::room::{
+        Part,
+        Room,
+    },
+    msg::buttons::KeptButtons,
+};
+use co_shown::{
+    Line,
+    PageScreen,
+    Screens,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize, Serializer};
-use std::collections::{BTreeMap, HashMap};
-use std::slice;
-use std::sync::{Arc, Mutex};
+use serde::{
+    Deserialize,
+    Serialize,
+    Serializer,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
 /// The document's version.
 pub const VERSION: u32 = 1;
@@ -109,8 +157,14 @@ impl Standing {
 
     /// This standing of `pr` for the owner's page, with what `screen` lets out of `title` and of the checks' names, which
     /// a stranger's PR can write; nothing of them without a judge.
-    fn shown(self, title: &Title, pr: &PullRequestRef, screen: Option<&PageScreen>) -> Standing {
-        let line = |name: &String| Line::of(name, screen?, slice::from_ref(&pr.repo)).ok();
+    fn shown(
+        self,
+        title: &Title,
+        pr: &PullRequestRef,
+        screen: Option<&PageScreen>,
+    ) -> Standing {
+        let line =
+            |name: &String| Line::of(name, screen?, slice::from_ref(&pr.repo)).ok();
         let failing = self.failing.iter().filter_map(line);
         Standing {
             failing: failing.map(|name| name.as_str().to_owned()).collect(),
@@ -145,7 +199,9 @@ impl Hears for KeptCarry {
             return;
         }
         let news = match (event.kind, event.number, &event.branch) {
-            (Kind::PullRequest, Some(number), _) => News::PullRequest(number, event.base.as_ref()),
+            (Kind::PullRequest, Some(number), _) => {
+                News::PullRequest(number, event.base.as_ref())
+            }
             (Kind::Push, _, Some(branch)) => News::Push(branch),
             _ => News::Other,
         };
@@ -188,7 +244,9 @@ impl Kept {
         let old = now.duration_since(self.asked).unsigned_abs() >= PERIOD;
         match &self.told {
             // CI may have been heard while the read that found it ended was in flight.
-            Some(told) if told.standing.state != PrState::Open => self.moved.filter(|&moved| moved == Extent::Whole),
+            Some(told) if told.standing.state != PrState::Open => {
+                self.moved.filter(|&moved| moved == Extent::Whole)
+            }
             _ if old => Some(Extent::Whole),
             Some(_) => self.moved,
             None => self.moved.map(|_| Extent::Whole),
@@ -199,7 +257,9 @@ impl Kept {
     /// not open.
     fn moved_by(&self, kind: Kind) -> Option<Extent> {
         match &self.told {
-            Some(told) if kind != Kind::PullRequest => (told.standing.state == PrState::Open).then_some(Extent::Checks),
+            Some(told) if kind != Kind::PullRequest => {
+                (told.standing.state == PrState::Open).then_some(Extent::Checks)
+            }
             Some(_) | None => Some(Extent::Whole),
         }
     }
@@ -221,7 +281,11 @@ impl Due {
 
     /// Each of them.
     fn prs(&self) -> Vec<PullRequestRef> {
-        self.whole.iter().chain(self.checks.keys()).cloned().collect()
+        self.whole
+            .iter()
+            .chain(self.checks.keys())
+            .cloned()
+            .collect()
     }
 }
 
@@ -261,7 +325,10 @@ impl<G: GitHub> Prs<G> {
     }
 
     /// The title of each of `prs` that the owner's page may show, but for those a stranger opened.
-    pub fn own_titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal>
+    pub fn own_titles(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<BTreeMap<PullRequestRef, Line>, Refusal>
     where
         G: Send + Sync,
     {
@@ -301,7 +368,8 @@ impl<G: GitHub> Prs<G> {
             one.moved = None;
             match (extent, &one.told) {
                 (Extent::Checks, Some(told)) => {
-                    due.checks.insert(pr.clone(), (told.title.clone(), told.head.clone()));
+                    due.checks
+                        .insert(pr.clone(), (told.title.clone(), told.head.clone()));
                 }
                 _ => {
                     one.asked = now;
@@ -329,7 +397,8 @@ impl<G: GitHub> Prs<G> {
     fn read(&self, due: Due, at: Timestamp) -> Result<Answers<Told>, GitHubError> {
         let (settlements, mut unread) = match due.whole.as_slice() {
             [] => (ByPr::new(), Unread::default()),
-            whole => Answers::past_limit(self.checks.github().settlements(whole), whole)?.apart(),
+            whole => Answers::past_limit(self.checks.github().settlements(whole), whole)?
+                .apart(),
         };
         let open = |pr: &&PullRequestRef| {
             let settlement = settlements.get(*pr);
@@ -381,7 +450,8 @@ impl<G: GitHub> Prs<G> {
         }
         let mut kept = self.kept.lock().whole();
         for pr in prs {
-            let (told, failed) = (told.remove(&pr), unread.why(&pr).map(ToString::to_string));
+            let (told, failed) =
+                (told.remove(&pr), unread.why(&pr).map(ToString::to_string));
             let one = kept.entry(pr).or_default();
             one.told = told.or(one.told.take());
             one.failed = failed;
@@ -404,9 +474,12 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
         let screen = ask.titles.then(|| self.screens.screen().ok()).flatten();
         let named = |pr: &PullRequestRef| {
             let judge = screen.as_deref();
-            judge.is_some_and(|screen| screen.names([pr.to_string().as_str()], slice::from_ref(&pr.repo)))
+            judge.is_some_and(|screen| {
+                screen.names([pr.to_string().as_str()], slice::from_ref(&pr.repo))
+            })
         };
-        let asked: Vec<&PullRequestRef> = ask.prs.iter().filter(|pr| !named(pr)).collect();
+        let asked: Vec<&PullRequestRef> =
+            ask.prs.iter().filter(|pr| !named(pr)).collect();
         let settled = self.settled()?;
         let from_github: Vec<&PullRequestRef> = asked
             .iter()
@@ -453,8 +526,12 @@ impl<G: Send + Sync> Hears for Prs<G> {
         let mut kept = self.kept.lock().whole();
         let mut named = false;
         for (pr, one) in kept.iter_mut().filter(|(pr, _)| pr.repo == event.repo) {
-            let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head);
-            let itself = event.kind == Kind::PullRequest && (event.number == Some(pr.number) || at_head);
+            let at_head = one
+                .told
+                .as_ref()
+                .is_some_and(|told| Some(&told.head) == head);
+            let itself = event.kind == Kind::PullRequest
+                && (event.number == Some(pr.number) || at_head);
             if !itself && !checks.contains(pr) {
                 continue;
             }

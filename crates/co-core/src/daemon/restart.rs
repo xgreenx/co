@@ -1,9 +1,17 @@
 //! A restarting daemon binding its socket again: the kernel's word that the socket's folder changed, for as long as
 //! the daemon's start takes. A call sleeps on it, never on a clock.
 
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use crate::Deadline as _;
 
@@ -46,11 +54,18 @@ impl Restart {
 
 #[cfg(target_os = "macos")]
 mod kernel {
-    use std::io;
-    use std::path::Path;
-    use std::time::Duration;
+    use std::{
+        io,
+        path::Path,
+        time::Duration,
+    };
 
-    use kqueue::{EventData, EventFilter, FilterFlag, Watcher};
+    use kqueue::{
+        EventData,
+        EventFilter,
+        FilterFlag,
+        Watcher,
+    };
 
     /// A kqueue on the folder, for a file added, renamed or removed in it.
     pub(crate) struct Folder(Watcher);
@@ -58,7 +73,11 @@ mod kernel {
     impl Folder {
         pub(crate) fn of(folder: &Path) -> io::Result<Folder> {
             let mut watcher = Watcher::new()?;
-            watcher.add_filename(folder, EventFilter::EVFILT_VNODE, FilterFlag::NOTE_WRITE)?;
+            watcher.add_filename(
+                folder,
+                EventFilter::EVFILT_VNODE,
+                FilterFlag::NOTE_WRITE,
+            )?;
             watcher.watch()?;
             Ok(Folder(watcher))
         }
@@ -81,15 +100,28 @@ mod kernel {
 
 #[cfg(target_os = "linux")]
 mod kernel {
-    use std::io;
-    use std::mem::MaybeUninit;
-    use std::os::fd::OwnedFd;
-    use std::path::Path;
-    use std::time::Duration;
+    use std::{
+        io,
+        mem::MaybeUninit,
+        os::fd::OwnedFd,
+        path::Path,
+        time::Duration,
+    };
 
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-    use rustix::io::Errno;
+    use rustix::{
+        event::{
+            PollFd,
+            PollFlags,
+            Timespec,
+            poll,
+        },
+        fs::inotify::{
+            self,
+            CreateFlags,
+            WatchFlags,
+        },
+        io::Errno,
+    };
 
     /// An inotify watch on the folder, for a file added, renamed or removed in it.
     pub(crate) struct Folder(OwnedFd);
@@ -97,14 +129,20 @@ mod kernel {
     impl Folder {
         pub(crate) fn of(folder: &Path) -> io::Result<Folder> {
             let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-            let flags = WatchFlags::CREATE | WatchFlags::DELETE | WatchFlags::MOVED_FROM | WatchFlags::MOVED_TO;
+            let flags = WatchFlags::CREATE
+                | WatchFlags::DELETE
+                | WatchFlags::MOVED_FROM
+                | WatchFlags::MOVED_TO;
             inotify::add_watch(&fd, folder, flags)?;
             Ok(Folder(fd))
         }
 
         pub(crate) fn wait(&mut self, timeout: Option<Duration>) -> io::Result<bool> {
             let timeout = timeout
-                .map(|t| Timespec::try_from(t).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput)))
+                .map(|t| {
+                    Timespec::try_from(t)
+                        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+                })
                 .transpose()?;
             let mut fds = [PollFd::new(&self.0, PollFlags::IN)];
             match poll(&mut fds, timeout.as_ref()) {

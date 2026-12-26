@@ -2,8 +2,10 @@
 
 use std::time::Duration;
 
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
+use jiff::{
+    Timestamp,
+    tz::TimeZone,
+};
 
 /// The length of a UTC day.
 pub(crate) const DAY: Duration = Duration::from_secs(24 * 60 * 60);

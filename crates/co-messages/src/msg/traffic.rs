@@ -1,19 +1,59 @@
 //! `msg.traffic`'s answer: each message judged by the page's judge, once for as long as the judge stays the same.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+        HashSet,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::Serves;
-use co_core::{At, ChatTaskId, Clock, CompanySession, MemberName, Refusal, Repo, TaskId, Whole as _, WordId};
-use co_shown::{PageScreen, Screens};
+use co_core::{
+    At,
+    ChatTaskId,
+    Clock,
+    CompanySession,
+    MemberName,
+    Refusal,
+    Repo,
+    TaskId,
+    Whole as _,
+    WordId,
+    daemon::Serves,
+};
+use co_shown::{
+    PageScreen,
+    Screens,
+};
 use co_store::roster::Directory;
 
-use crate::envelope::{Kind, MessageId};
-use crate::members::Staff;
-use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::Sent;
-use crate::messages::room::Room;
-use crate::traffic::{Moved, Moves, OpenAsk, Start, TrafficRoute, Waits};
+use crate::{
+    envelope::{
+        Kind,
+        MessageId,
+    },
+    members::Staff,
+    messages::{
+        mailroom::{
+            Mailroom,
+            MailroomError,
+        },
+        record::Sent,
+        room::Room,
+    },
+    traffic::{
+        Moved,
+        Moves,
+        OpenAsk,
+        Start,
+        TrafficRoute,
+        Waits,
+    },
+};
 
 /// Where the daemon reads which repositories each task works in.
 pub trait Works: Send + Sync {
@@ -90,7 +130,8 @@ impl Judge<'_> {
         }
         for sent in chain.into_iter().rev() {
             for to in &sent.to {
-                self.called.insert(to.clone(), self.directory.label(to).to_owned());
+                self.called
+                    .insert(to.clone(), self.directory.label(to).to_owned());
             }
             hidden = hidden || self.names(&sent);
             let seen = match hidden {
@@ -113,12 +154,15 @@ impl Judge<'_> {
         let fields = [&sent.text, &sent.address, &sent.name, &sent.sender];
         let texts = fields.into_iter().chain(&sent.to).chain(&meeting);
         let called = sent.to.iter().map(|to| self.directory.label(to));
-        self.screen.names(texts.map(String::as_str).chain(called), &repos)
+        self.screen
+            .names(texts.map(String::as_str).chain(called), &repos)
     }
 
     /// The name `text` is; none for a session's id, which a member without a name goes by in the log.
     fn name(text: &str) -> Option<MemberName> {
-        text.parse().ok().filter(|_| text.parse::<CompanySession>().is_err())
+        text.parse()
+            .ok()
+            .filter(|_| text.parse::<CompanySession>().is_err())
     }
 
     /// The name of `member`, by its id; none where the staff knows none.
@@ -128,7 +172,10 @@ impl Judge<'_> {
 
     /// `sent` as the page shows it; none for one that moves nobody.
     fn moved(&self, sent: &Sent) -> Option<Moved> {
-        if sent.notice || sent.word().is_some() || sent.sender.parse::<ChatTaskId>().is_ok() {
+        if sent.notice
+            || sent.word().is_some()
+            || sent.sender.parse::<ChatTaskId>().is_ok()
+        {
             return None;
         }
         let kind = match sent {
@@ -202,7 +249,11 @@ impl Serves for Carried {
                 Start::Since(at) => at.max(window),
                 Start::After(_) => window,
             };
-            (Open::all(mailroom), mailroom.lately(window), mailroom.lately(since))
+            (
+                Open::all(mailroom),
+                mailroom.lately(window),
+                mailroom.lately(since),
+            )
         });
         if let Start::After(last) = start
             && let Some(at) = ids.iter().position(|id| *id == last)
@@ -211,8 +262,14 @@ impl Serves for Carried {
         }
 
         let mut judged = self.judged.lock().whole();
-        let same = judged.by.as_ref().is_some_and(|by| Arc::ptr_eq(by, &screen));
-        let renamed = judged.called.iter().any(|(id, name)| directory.label(id) != name);
+        let same = judged
+            .by
+            .as_ref()
+            .is_some_and(|by| Arc::ptr_eq(by, &screen));
+        let renamed = judged
+            .called
+            .iter()
+            .any(|(id, name)| directory.label(id) != name);
         if !same || renamed || judged.repos != repos {
             *judged = Judged {
                 by: Some(Arc::clone(&screen)),
@@ -227,7 +284,8 @@ impl Serves for Carried {
             messages,
             ..
         } = &mut *judged;
-        let asked: HashSet<MessageId> = open.iter().map(|ask| ask.id).chain(all).collect();
+        let asked: HashSet<MessageId> =
+            open.iter().map(|ask| ask.id).chain(all).collect();
         messages.retain(|id, _| asked.contains(id));
         let mut judge = Judge {
             room: &self.room,
@@ -237,7 +295,9 @@ impl Serves for Carried {
             called,
             messages,
         };
-        let unread = |error: MailroomError| Refusal::new(format!("a message does not read: {error}"));
+        let unread = |error: MailroomError| {
+            Refusal::new(format!("a message does not read: {error}"))
+        };
         let (mut asks, mut old) = (Vec::new(), 0);
         for ask in open {
             let Some(to) = judge.member(&ask.to) else {

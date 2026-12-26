@@ -10,7 +10,10 @@ impl Starting<'_> {
     /// Starts [`Approved`].
     pub(crate) fn approved(&mut self) -> Result<(), Refusal> {
         let Common {
-            daemon, room, staff, ..
+            daemon,
+            room,
+            staff,
+            ..
         } = self.common;
         let approved = Approved {
             staff: Arc::clone(staff),

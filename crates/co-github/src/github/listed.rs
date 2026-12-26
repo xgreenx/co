@@ -1,12 +1,17 @@
 //! A pull request as `gh pr view` prints it.
 
-use co_core::{PrState, Sha};
+use co_core::{
+    PrState,
+    Sha,
+};
 use serde::Deserialize;
 
-use crate::github::Result;
-use crate::github::error::GitHubError;
-use crate::github::login::Login;
-use crate::github::pull_request::PullRequest;
+use crate::github::{
+    Result,
+    error::GitHubError,
+    login::Login,
+    pull_request::PullRequest,
+};
 
 /// A PR as `gh pr view` gives it.
 #[derive(Debug, Deserialize)]

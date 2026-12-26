@@ -1,20 +1,40 @@
 //! The diff between two trees, and the commit reads `co pr diff` and `co verdict` make in a member's clone.
 
-use std::env;
-use std::ffi::OsString;
-use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+};
 
-use co_fixtures::github::Repo as _;
-use co_fixtures::store::command;
-use co_fixtures::tasks::commit_id;
-use co_fixtures::{Prepared, Suite};
-use co_github::{FetchLogin, Source};
-use co_review::change::{AtHand, ChangeError, Checkout, SinceError, SinceRead};
+use co_fixtures::{
+    Prepared,
+    Suite,
+    github::Repo as _,
+    store::command,
+    tasks::commit_id,
+};
+use co_github::{
+    FetchLogin,
+    Source,
+};
+use co_review::change::{
+    AtHand,
+    ChangeError,
+    Checkout,
+    SinceError,
+    SinceRead,
+};
 
-use crate::fixture::{Outcome, Tree};
+use crate::fixture::{
+    Outcome,
+    Tree,
+};
 
 /// The clone [`measured_under_the_caller_s_settings`] diffs, its `base..head`, and the file holding the diff's bytes
 /// under no setting.
@@ -31,13 +51,15 @@ struct Clone {
 
 impl Clone {
     fn new() -> Outcome<Clone> {
-        static SHA1: Prepared = Prepared::new("change-sha1", |path| Clone::fill(path, "sha1"));
+        static SHA1: Prepared =
+            Prepared::new("change-sha1", |path| Clone::fill(path, "sha1"));
         Clone::of(&SHA1)
     }
 
     /// The clone with its objects named by SHA-256.
     fn sha256() -> Outcome<Clone> {
-        static SHA256: Prepared = Prepared::new("change-sha256", |path| Clone::fill(path, "sha256"));
+        static SHA256: Prepared =
+            Prepared::new("change-sha256", |path| Clone::fill(path, "sha256"));
         Clone::of(&SHA256)
     }
 
@@ -56,7 +78,13 @@ impl Clone {
 
     /// Commits the base and the head, the objects named by `format`'s hash.
     fn fill(path: &Path, format: &str) -> Outcome {
-        path.run(&["init", "-q", "-b", "main", &format!("--object-format={format}")]);
+        path.run(&[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            &format!("--object-format={format}"),
+        ]);
         path.put("a.txt", "one\n")?;
         path.put("c.txt", "gone\n")?;
         path.commit_all("the base");
@@ -133,7 +161,11 @@ fn no_setting_of_the_caller_changes_the_bytes() -> Outcome {
     ];
     for setting in settings {
         let run = Command::new(env::current_exe()?)
-            .args(["change::measured_under_the_caller_s_settings", "--exact", "--ignored"])
+            .args([
+                "change::measured_under_the_caller_s_settings",
+                "--exact",
+                "--ignored",
+            ])
             .env(CLONE, &path)
             .env(RANGE, format!("{base}..{head}"))
             .env(PLAIN, &file)
@@ -141,7 +173,10 @@ fn no_setting_of_the_caller_changes_the_bytes() -> Outcome {
             .output()?;
         let out = String::from_utf8_lossy(&run.stdout);
         assert!(run.status.success(), "{setting:?}: {}\n{out}", run.status);
-        assert!(out.contains("1 passed"), "{setting:?}: the child ran no test\n{out}");
+        assert!(
+            out.contains("1 passed"),
+            "{setting:?}: the child ran no test\n{out}"
+        );
     }
     Ok(())
 }
@@ -204,7 +239,9 @@ fn a_merge_of_the_base_into_the_pr_s_files_stays_in_the_diff() -> Outcome {
     path.run(&["commit", "-qam", "main changes a PR file"]);
     path.run(&["checkout", "-q", "main"]);
     // The merge conflicts on a.txt; the commit below resolves it.
-    command(&path).args(["merge", "-q", "--no-edit", "side"]).output()?;
+    command(&path)
+        .args(["merge", "-q", "--no-edit", "side"])
+        .output()?;
     path.put("a.txt", "two\nfrom main\n")?;
     path.run(&["commit", "-qam", "merge main, both lines kept"]);
     let merged = path.head();
@@ -219,14 +256,21 @@ fn the_tree_diff_holds_each_changed_file() -> Outcome {
     let c = Clone::new()?;
     let diff = String::from_utf8(c.checkout().tree_diff(&c.base, &c.head)?)?;
     for file in ["a/a.txt b/a.txt", "a/b.txt b/b.txt", "a/c.txt b/c.txt"] {
-        assert!(diff.contains(&format!("diff --git {file}")), "{file}: {diff}");
+        assert!(
+            diff.contains(&format!("diff --git {file}")),
+            "{file}: {diff}"
+        );
     }
     assert!(diff.contains("deleted file mode"), "{diff}");
     let shas = diff
         .lines()
         .filter_map(|line| line.strip_prefix("index "))
         .flat_map(|line| line.split([' ', '.']));
-    assert!(shas.filter(|part| part.len() > 6).all(|sha| sha.len() == 40), "{diff}");
+    assert!(
+        shas.filter(|part| part.len() > 6)
+            .all(|sha| sha.len() == 40),
+        "{diff}"
+    );
     Ok(())
 }
 
@@ -246,7 +290,10 @@ fn a_commit_resolves_in_full_or_is_refused() -> Outcome {
     let said = refused.err().map(|e| e.to_string()).unwrap_or_default();
     assert_eq!(
         said,
-        format!("{} has no commit {missing}: fetch it first", c.path().display())
+        format!(
+            "{} has no commit {missing}: fetch it first",
+            c.path().display()
+        )
     );
     for (base, head) in [(&missing, &c.head), (&c.base, &missing)] {
         let refused = c.checkout().tree_diff(base, head);
@@ -267,7 +314,10 @@ fn the_merge_base_is_where_the_head_left_the_base() -> Outcome {
     path.run(&["checkout", "-q", "--orphan", "alone"]);
     let alone = path.commit_all("no shared history");
     let refused = c.checkout().merge_base(&alone, &c.head);
-    assert!(matches!(refused, Err(ChangeError::NoMergeBase { .. })), "{refused:?}");
+    assert!(
+        matches!(refused, Err(ChangeError::NoMergeBase { .. })),
+        "{refused:?}"
+    );
     Ok(())
 }
 
@@ -294,7 +344,8 @@ impl Clone {
 /// PR's whole patch from where its head left the base. Break: measure the whole patch from the base tip, and a base
 /// that moved on shrinks it to the PR's files against the new tip.
 #[test]
-fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_the_base() -> Outcome {
+fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_the_base()
+-> Outcome {
     let c = Clone::new()?;
     let later = c.later()?;
     let path = c.path();
@@ -310,7 +361,10 @@ fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_t
     };
     let measured = c.checkout().measure(&read)?;
     assert_eq!(measured.step.diff, c.checkout().tree_diff(&c.head, &later)?);
-    assert_eq!(measured.whole, c.checkout().tree_diff(&c.base, &later)?.len());
+    assert_eq!(
+        measured.whole,
+        c.checkout().tree_diff(&c.base, &later)?.len()
+    );
     assert!(measured.step.diff.len() < measured.whole, "{measured:?}");
     Ok(())
 }
@@ -355,7 +409,11 @@ impl Clone {
     fn unmerged(&self, head: &str) -> Outcome<(Option<String>, String, String)> {
         let checkout = self.checkout();
         let diff = checkout.tree_diff(&self.head, head)?;
-        Ok((None, checkout.files(&self.head, head)?, String::from_utf8(diff)?))
+        Ok((
+            None,
+            checkout.files(&self.head, head)?,
+            String::from_utf8(diff)?,
+        ))
     }
 }
 
@@ -368,7 +426,10 @@ fn a_step_leaves_out_what_a_merge_of_the_base_brought() -> Outcome {
     let head = c.later()?;
     let (merged, files, diff) = c.step(&head, &tip)?;
     assert_eq!((merged, files.as_str()), (Some(tip), "a.txt\n"));
-    assert!(diff.contains("+three\n") && !diff.contains("on the base"), "{diff}");
+    assert!(
+        diff.contains("+three\n") && !diff.contains("on the base"),
+        "{diff}"
+    );
     Ok(())
 }
 
@@ -403,7 +464,8 @@ fn no_attribute_settles_a_conflict() -> Outcome {
     let c = Clone::new()?;
     let tip = c.trunk("a.txt", "one\nfrom the base\n")?;
     let head = c.merge(&tip, "a.txt", "two\none\nfrom the base\n")?;
-    c.path().put(".git/info/attributes", "*.txt merge=union\n")?;
+    c.path()
+        .put(".git/info/attributes", "*.txt merge=union\n")?;
     c.path().put(".gitattributes", "*.txt merge=union\n")?;
     assert_eq!(c.step(&head, &tip)?, c.unmerged(&head)?);
     Ok(())
@@ -427,7 +489,8 @@ fn a_merge_of_another_branch_leaves_the_step_whole() -> Outcome {
 fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
     let c = Clone::new()?;
     let path = c.path();
-    let lines = |first: &str, last: &str| format!("{first}\n{}{last}\n", "between\n".repeat(20));
+    let lines =
+        |first: &str, last: &str| format!("{first}\n{}{last}\n", "between\n".repeat(20));
     path.run(&["checkout", "-q", "--detach", &c.base]);
     path.put("e.txt", &lines("one", "one"))?;
     let fork = path.commit_all("the fork");
@@ -450,7 +513,10 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
     let (folder, file) = blob.trim().split_at(2);
     fs::remove_file(path.join(".git/objects").join(folder).join(file))?;
     let step = c.checkout().measure(&since)?.step;
-    assert_eq!((step.merged, step.diff), (None, c.checkout().tree_diff(&read, &head)?));
+    assert_eq!(
+        (step.merged, step.diff),
+        (None, c.checkout().tree_diff(&read, &head)?)
+    );
     Ok(())
 }
 
@@ -472,11 +538,20 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
     fs::create_dir_all(c.path().join(".git/hooks"))?;
     fs::write(&hook, "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n")?;
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
-    c.path()
-        .run(&["config", "remote.origin.url", "https://github.com/acme/tool.git"]);
-    let elsewhere = format!("url.file://{}/.insteadOf", c.suite.root().join("elsewhere").display());
-    c.path()
-        .run(&["config", &elsewhere, &format!("file://{}/", github.display())]);
+    c.path().run(&[
+        "config",
+        "remote.origin.url",
+        "https://github.com/acme/tool.git",
+    ]);
+    let elsewhere = format!(
+        "url.file://{}/.insteadOf",
+        c.suite.root().join("elsewhere").display()
+    );
+    c.path().run(&[
+        "config",
+        &elsewhere,
+        &format!("file://{}/", github.display()),
+    ]);
 
     let source = Source {
         address: format!("file://{}/", github.display()),
@@ -484,8 +559,14 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
         login: FetchLogin::Nobody,
     };
     let base = commit_id(&c.base);
-    let read =
-        |repo: &str| -> Outcome<AtHand> { Ok(AtHand::of(c.checkout(), &source, &repo.parse()?, &[&next, &base])) };
+    let read = |repo: &str| -> Outcome<AtHand> {
+        Ok(AtHand::of(
+            c.checkout(),
+            &source,
+            &repo.parse()?,
+            &[&next, &base],
+        ))
+    };
     let beside = read("acme/tool")?;
     let changed = beside.checkout().tree_diff(&c.head, next.as_str())?;
     assert!(String::from_utf8(changed)?.contains("-two\n+three\n"));
@@ -493,7 +574,10 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
         c.checkout().resolve(next.as_str()),
         Err(ChangeError::Missing { .. })
     ));
-    assert!(!hook.with_file_name("ran").exists(), "a hook of the clone ran");
+    assert!(
+        !hook.with_file_name("ran").exists(),
+        "a hook of the clone ran"
+    );
 
     assert_eq!(read("acme/other")?.checkout(), &c.checkout());
     Ok(())
@@ -544,7 +628,10 @@ fn a_since_read_from_a_head_the_pr_left_is_refused() -> Outcome {
         read_on: Some(&commit_id(&c.base)),
     };
     let refused = c.checkout().measure(&read);
-    assert!(matches!(refused, Err(SinceError::Unrelated { .. })), "{refused:?}");
+    assert!(
+        matches!(refused, Err(SinceError::Unrelated { .. })),
+        "{refused:?}"
+    );
     let said = refused.err().map(|e| e.to_string()).unwrap_or_default();
     assert_eq!(
         said,
@@ -574,7 +661,10 @@ fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
         c.checkout().measure(&read)
     };
     assert!(since(Some(&base)).is_ok());
-    assert!(matches!(since(Some(&first)), Err(SinceError::OtherBase { .. })));
+    assert!(matches!(
+        since(Some(&first)),
+        Err(SinceError::OtherBase { .. })
+    ));
     assert!(matches!(since(None), Err(SinceError::OtherBase { .. })));
     Ok(())
 }

@@ -3,69 +3,221 @@
 //! through the daemon's `update.failed`. The update cases are build/tests/test_entry.py's, against a cargo and a
 //! launchctl stood in for, and a curl that asks a server of the test in GitHub's place.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::{self, BufRead as _, BufReader, Write};
-use std::net::TcpListener;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ffi::OsString,
+    fs::{
+        self,
+        OpenOptions,
+        Permissions,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Write,
+    },
+    net::TcpListener,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        ExitCode,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+        MutexGuard,
+        atomic::{
+            AtomicBool,
+            AtomicUsize,
+            Ordering,
+        },
+        mpsc::{
+            self,
+            Sender,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser};
-use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::daemon::managers::Managers;
-use co_cli::cmd::settings::{Read, Setting};
-use co_cli::cmd::update::faults::{Faults, Grown};
-use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
-use co_cli::cmd::update::proofs::Proofs;
-use co_cli::cmd::update::trial::{Passed, Tries};
-use co_cli::cmd::update::turn::Turn;
-use co_cli::cmd::update::version::{VersionArgs, Way};
-use co_cli::cmd::update::waited::Waited;
-use co_cli::cmd::update::{
-    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Took,
-    Tree, Update, UpdateArgs,
+use clap::{
+    CommandFactory,
+    Parser,
+    error::ErrorKind,
 };
-use co_cli::unwound::Unwound;
-use co_cli::{Cli, Company, Context};
-use co_command::shim::{Opening, OpeningKind, Shim};
-use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::daemon::{Route, Socket, Unanswered, ask};
+use co_cli::{
+    Cli,
+    Company,
+    Context,
+    cmd::{
+        daemon::{
+            Daemon,
+            managers::Managers,
+        },
+        settings::{
+            Read,
+            Setting,
+        },
+        update::{
+            CommandPath,
+            CommandsArgs,
+            Failed,
+            FailedRoute,
+            Found,
+            Job,
+            Noted,
+            Only,
+            Page,
+            Source,
+            Step,
+            Tell,
+            Told,
+            Took,
+            Tree,
+            Update,
+            UpdateArgs,
+            faults::{
+                Faults,
+                Grown,
+            },
+            live::{
+                Live,
+                Offer,
+                Offered,
+                Requests,
+            },
+            proofs::Proofs,
+            trial::{
+                Passed,
+                Tries,
+            },
+            turn::Turn,
+            version::{
+                VersionArgs,
+                Way,
+            },
+            waited::Waited,
+        },
+    },
+    unwound::Unwound,
+};
+use co_command::shim::{
+    Opening,
+    OpeningKind,
+    Shim,
+};
 use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, SET_FILES, Sha,
-    ShortSha as _, StaffLimits, SystemClock, WATCHER, Whole as _,
+    Acts,
+    At,
+    Build,
+    Env,
+    Home,
+    IfThere as _,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    ReleaseRef,
+    SET_FILES,
+    Sha,
+    ShortSha as _,
+    StaffLimits,
+    SystemClock,
+    WATCHER,
+    Whole as _,
+    company::{
+        PROGRAM_REPOSITORY,
+        REPOSITORY,
+    },
+    daemon::{
+        Route,
+        Socket,
+        Unanswered,
+        ask,
+    },
 };
-use co_fixtures::github::{FakeGitHub, Repo, opened};
-use co_fixtures::settings::settings;
-use co_fixtures::staff::hired;
-use co_fixtures::store::GitStore;
-use co_fixtures::tasks::{AT, Stopped};
-use co_fixtures::{Prepared, Program};
-use co_github::crowd::Change;
-use co_github::{ActionsRun, Commit, Conclusion, JobAttempt, Landed, RunEvent, RunStatus};
-use co_messages::doubles::{OpenPrs, Planted, Unasked};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::Sent;
-use co_messages::messages::room::Room;
-use co_messages::send::{Secrets, Sending};
-use co_store::order::Subtask;
-use co_store::origin::NAMED;
-use co_store::store::Store;
-use co_watch::train::{End, LastCall};
-use co_watch::watched::WatchedRows;
+use co_fixtures::{
+    Prepared,
+    Program,
+    github::{
+        FakeGitHub,
+        Repo,
+        opened,
+    },
+    settings::settings,
+    staff::hired,
+    store::GitStore,
+    tasks::{
+        AT,
+        Stopped,
+    },
+};
+use co_github::{
+    ActionsRun,
+    Commit,
+    Conclusion,
+    JobAttempt,
+    Landed,
+    RunEvent,
+    RunStatus,
+    crowd::Change,
+};
+use co_messages::{
+    doubles::{
+        OpenPrs,
+        Planted,
+        Unasked,
+    },
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::Sent,
+        room::Room,
+    },
+    send::{
+        Secrets,
+        Sending,
+    },
+};
+use co_store::{
+    order::Subtask,
+    origin::NAMED,
+    store::Store,
+};
+use co_watch::{
+    train::{
+        End,
+        LastCall,
+    },
+    watched::WatchedRows,
+};
 use co_web::Served;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use rustix::process::getuid;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 use tempfile::TempDir;
 
 /// A stand-in for cargo: it writes a binary into cargo's target folder, under a configured target triple as cargo does,
@@ -191,7 +343,9 @@ struct Heard {
 
 impl Tell for Heard {
     fn take(&self) -> Result<Took, Refusal> {
-        self.took.clone().ok_or_else(|| Refusal::new("no route settings.take"))
+        self.took
+            .clone()
+            .ok_or_else(|| Refusal::new("no route settings.take"))
     }
 
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal> {
@@ -200,7 +354,10 @@ impl Tell for Heard {
             .lines()
             .map(str::to_owned)
             .collect();
-        self.failures.lock().whole().push((failed.clone(), launched));
+        self.failures
+            .lock()
+            .whole()
+            .push((failed.clone(), launched));
         if self.deaf {
             return Err(Refusal::new("co daemon not answering"));
         }
@@ -240,7 +397,10 @@ impl Ran {
 
     /// What the managers were told.
     fn told(&self) -> Vec<Failed> {
-        self.heard.iter().map(|(failed, _)| failed.clone()).collect()
+        self.heard
+            .iter()
+            .map(|(failed, _)| failed.clone())
+            .collect()
     }
 }
 
@@ -279,7 +439,10 @@ impl Checkout {
     fn open() -> Checkout {
         static MAIN: Prepared = Prepared::new("main-checkout", |root| {
             root.init("main");
-            fs::write(root.join(".gitignore"), "/build/rust/target\n/bin/co-*\n/bin/.co-*\n")?;
+            fs::write(
+                root.join(".gitignore"),
+                "/build/rust/target\n/bin/co-*\n/bin/.co-*\n",
+            )?;
             fs::create_dir_all(root.join("build").join("rust"))?;
             fs::write(root.join("build").join("rust").join("lib.rs"), "one")?;
             fs::write(root.join("build").join("company.toml"), "one")?;
@@ -295,7 +458,8 @@ impl Checkout {
         fs::create_dir(&bin).expect("bin");
         let tools = folder.path().join("tools");
         fs::create_dir(&tools).expect("tools");
-        for (name, script) in [("cargo", CARGO), ("launchctl", LAUNCHCTL), ("curl", CURL)] {
+        for (name, script) in [("cargo", CARGO), ("launchctl", LAUNCHCTL), ("curl", CURL)]
+        {
             let tool = tools.join(name);
             tool.script(script).expect("the tool");
         }
@@ -305,7 +469,12 @@ impl Checkout {
         env.0.remove(&OsString::from("CO_STORE"));
         let mut path = tools.into_os_string();
         path.push(":");
-        path.push(env.0.get(&OsString::from("PATH")).cloned().unwrap_or_default());
+        path.push(
+            env.0
+                .get(&OsString::from("PATH"))
+                .cloned()
+                .unwrap_or_default(),
+        );
         for (name, value) in [
             ("PATH", path),
             ("BUILDS", builds.clone().into_os_string()),
@@ -345,7 +514,10 @@ impl Checkout {
             let mut noted = Noted::new(self.bin.join(job.notes()));
             noted.write().expect("the notes");
             let limits = [PathBuf::from("build/limits.toml")];
-            for file in reads.get(&job.to_string()).map_or(&limits[..], Vec::as_slice) {
+            for file in reads
+                .get(&job.to_string())
+                .map_or(&limits[..], Vec::as_slice)
+            {
                 let path = self.root.join(file);
                 let found = Found::Missing.of(fs::read(&path).ok());
                 noted.note(Source::Disk, &path, found).expect("the notes");
@@ -361,10 +533,17 @@ impl Checkout {
     /// The jobs that launchd started anew in `launches`, each as often as it did.
     fn restarted(launches: &[String]) -> Vec<Job> {
         let uid = getuid().as_raw();
-        let loads = |job: Job| [job.kickstart(), format!("bootstrap gui/{uid} /agents/{job}.plist")];
+        let loads = |job: Job| {
+            [
+                job.kickstart(),
+                format!("bootstrap gui/{uid} /agents/{job}.plist"),
+            ]
+        };
         launches
             .iter()
-            .filter_map(|line| EVERY_JOB.into_iter().find(|job| loads(*job).contains(line)))
+            .filter_map(|line| {
+                EVERY_JOB.into_iter().find(|job| loads(*job).contains(line))
+            })
             .collect()
     }
 
@@ -374,7 +553,8 @@ impl Checkout {
 
     /// Commits `text` as build/rust's one file: the tree it makes.
     fn commit(&self, text: &str) -> Tree {
-        fs::write(self.root.join("build").join("rust").join("lib.rs"), text).expect("the file");
+        fs::write(self.root.join("build").join("rust").join("lib.rs"), text)
+            .expect("the file");
         self.root.commit_paths(&["build"], text);
         self.merged();
         self.tree()
@@ -382,7 +562,8 @@ impl Checkout {
 
     /// Commits `text` as the settings, build/rust unchanged: the name of the binary built with them.
     fn settle(&self, text: &str) -> Tree {
-        fs::write(self.root.join("build").join("company.toml"), text).expect("the settings");
+        fs::write(self.root.join("build").join("company.toml"), text)
+            .expect("the settings");
         self.git(&["commit", "-qam", text]);
         self.merged();
         self.tree()
@@ -402,8 +583,11 @@ impl Checkout {
 
     /// The name of the binary of HEAD.
     fn tree(&self) -> Tree {
-        let sources = self.git(&["rev-parse", "HEAD:build/rust", "HEAD:build/company.toml"]) + "\n";
-        hex::encode(Sha256::digest(sources)).parse().expect("a name")
+        let sources =
+            self.git(&["rev-parse", "HEAD:build/rust", "HEAD:build/company.toml"]) + "\n";
+        hex::encode(Sha256::digest(sources))
+            .parse()
+            .expect("a name")
     }
 
     /// Commits `line` as the `co-cli` of build/co's manifest.
@@ -459,7 +643,8 @@ impl Checkout {
     /// An update to the pinned `rev`, whose release `server` holds with the record of each program that `co`'s own
     /// workflow built of it, on a disk with under `min_free` bytes free.
     fn fetch(&self, rev: &str, server: &Releases, min_free: u64) -> Ran {
-        let records = [RELEASED, WRONG].map(|program| (program, (own(rev), RELEASES.to_owned())));
+        let records =
+            [RELEASED, WRONG].map(|program| (program, (own(rev), RELEASES.to_owned())));
         self.fetch_with(rev, server, min_free, records)
     }
 
@@ -497,8 +682,13 @@ impl Checkout {
     }
 
     fn named(&self, rev: &str) -> Tree {
-        let sources = format!("{rev}\n{}\n", self.git(&["rev-parse", "HEAD:build/company.toml"]));
-        hex::encode(Sha256::digest(sources)).parse().expect("a name")
+        let sources = format!(
+            "{rev}\n{}\n",
+            self.git(&["rev-parse", "HEAD:build/company.toml"])
+        );
+        hex::encode(Sha256::digest(sources))
+            .parse()
+            .expect("a name")
     }
 
     /// An update that reads a pinned commit's checks from `github`.
@@ -538,13 +728,15 @@ impl Checkout {
 
     /// Each call that had a program lay git's hooks: the program and its arguments.
     fn laid(&self) -> Vec<String> {
-        let laid = fs::read_to_string(self._folder.path().join("laid")).unwrap_or_default();
+        let laid =
+            fs::read_to_string(self._folder.path().join("laid")).unwrap_or_default();
         laid.lines().map(str::to_owned).collect()
     }
 
     /// The folder of tables the last build was given.
     fn tables(&self) -> PathBuf {
-        let named = fs::read_to_string(self._folder.path().join("settings.build")).expect("a build");
+        let named = fs::read_to_string(self._folder.path().join("settings.build"))
+            .expect("a build");
         PathBuf::from(named.trim_end())
     }
 
@@ -583,7 +775,13 @@ impl Checkout {
     }
 
     /// An update in `env` that reads a pinned commit's checks from `github`.
-    fn update_by(&self, env: &Env, heard: &Heard, min_free: u64, github: &FakeGitHub) -> Ran {
+    fn update_by(
+        &self,
+        env: &Env,
+        heard: &Heard,
+        min_free: u64,
+        github: &FakeGitHub,
+    ) -> Ran {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let update = Update {
             checkout: self.root.clone(),
@@ -615,14 +813,25 @@ impl Checkout {
 
     /// What `co-current` prints when run.
     fn serves(&self) -> String {
-        let out = Command::new(self.bin.join("co-current")).output().expect("it runs");
-        String::from_utf8(out.stdout).expect("its output").trim().to_owned()
+        let out = Command::new(self.bin.join("co-current"))
+            .output()
+            .expect("it runs");
+        String::from_utf8(out.stdout)
+            .expect("its output")
+            .trim()
+            .to_owned()
     }
 
     fn names(&self, prefix: &str) -> BTreeSet<String> {
         fs::read_dir(&self.bin)
             .expect("bin")
-            .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .filter(|name| name.starts_with(prefix))
             .collect()
     }
@@ -630,16 +839,22 @@ impl Checkout {
     /// The binaries in bin.
     fn binaries(&self) -> BTreeSet<String> {
         let mut binaries = self.names("co-");
-        binaries.retain(|name| name != "co-current" && ITS.iter().all(|its| !name.ends_with(its)));
+        binaries.retain(|name| {
+            name != "co-current" && ITS.iter().all(|its| !name.ends_with(its))
+        });
         binaries
     }
 
     /// The settings files in bin, each with its text.
     fn beside(&self) -> BTreeMap<String, String> {
-        let files = self.names("co-").into_iter().filter(|name| name.ends_with(".toml"));
+        let files = self
+            .names("co-")
+            .into_iter()
+            .filter(|name| name.ends_with(".toml"));
         files
             .map(|name| {
-                let text = fs::read_to_string(self.bin.join(&name)).expect("the settings");
+                let text =
+                    fs::read_to_string(self.bin.join(&name)).expect("the settings");
                 (name, text)
             })
             .collect()
@@ -648,11 +863,14 @@ impl Checkout {
     /// Commits `files` as all of `build/acts`, each with its permissions.
     fn act(&self, files: &[(&str, &str, u32)]) {
         let acts = self.root.join("build").join("acts");
-        fs::remove_dir_all(&acts).if_there().expect("the old ones go");
+        fs::remove_dir_all(&acts)
+            .if_there()
+            .expect("the old ones go");
         fs::create_dir(&acts).expect("the folder");
         for (name, text, mode) in files {
             fs::write(acts.join(name), text).expect("the file");
-            fs::set_permissions(acts.join(name), Permissions::from_mode(*mode)).expect("its permissions");
+            fs::set_permissions(acts.join(name), Permissions::from_mode(*mode))
+                .expect("its permissions");
         }
         self.root.commit_paths(&["build"], "the acts");
         self.merged();
@@ -668,8 +886,16 @@ impl Checkout {
             .map(|entry| {
                 let entry = entry.expect("an entry");
                 let text = fs::read_to_string(entry.path()).expect("the file");
-                let mode = entry.metadata().expect("its permissions").permissions().mode() & 0o777;
-                (entry.file_name().to_string_lossy().into_owned(), (text, mode))
+                let mode = entry
+                    .metadata()
+                    .expect("its permissions")
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    (text, mode),
+                )
             })
             .collect()
     }
@@ -716,11 +942,18 @@ impl Releases {
         thread::spawn(move || {
             for answer in answers {
                 let (mut stream, _) = listener.accept().expect("curl connects");
-                let mut head = BufReader::new(stream.try_clone().expect("the stream")).lines();
+                let mut head =
+                    BufReader::new(stream.try_clone().expect("the stream")).lines();
                 let request = head.next().expect("a request").expect("its line");
-                while head.next().is_some_and(|line| !line.expect("a header").is_empty()) {}
+                while head
+                    .next()
+                    .is_some_and(|line| !line.expect("a header").is_empty())
+                {
+                }
                 log.lock().expect("the log").push(request);
-                stream.write_all(answer.as_bytes()).expect("the answer is sent");
+                stream
+                    .write_all(answer.as_bytes())
+                    .expect("the answer is sent");
             }
         });
         Releases { address, asked }
@@ -729,7 +962,9 @@ impl Releases {
     /// The answer that holds `program`.
     fn holds(program: &str) -> String {
         let length = program.len();
-        format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{program}")
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{program}"
+        )
     }
 
     /// The first line of each request until now.
@@ -844,7 +1079,9 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
         .expect("a call");
     assert_eq!(
         argv,
-        format!("install --git https://github.com/{PROGRAM_REPOSITORY} --rev {rev} --locked --force co-cli")
+        format!(
+            "install --git https://github.com/{PROGRAM_REPOSITORY} --rev {rev} --locked --force co-cli"
+        )
     );
     assert!(Path::new(&folder).ends_with("main/build/co"), "{folder}");
     assert!(
@@ -880,7 +1117,12 @@ fn an_update_builds_past_the_stand_in_of_cargo() {
         .join("cargo")
         .script("#!/bin/sh\n# co shim\nexit 2\n")
         .expect("a stand-in");
-    let path = checkout.env.0.get(&OsString::from("PATH")).cloned().unwrap_or_default();
+    let path = checkout
+        .env
+        .0
+        .get(&OsString::from("PATH"))
+        .cloned()
+        .unwrap_or_default();
     let path = format!("{}:{}", stand_ins.display(), path.to_string_lossy());
 
     let ran = checkout.update(&[("PATH", &path)]);
@@ -900,7 +1142,11 @@ fn each_update_has_the_serving_program_lay_gits_hooks() {
 
     assert_eq!(checkout.builds(), 1);
     let program = checkout.bin.join(checkout.current());
-    let line = format!("{} settings lay --hooks {}", program.display(), checkout.root.display());
+    let line = format!(
+        "{} settings lay --hooks {}",
+        program.display(),
+        checkout.root.display()
+    );
     assert_eq!(checkout.laid(), [line.clone(), line]);
 }
 
@@ -932,7 +1178,10 @@ fn a_new_pin_serves_its_own_commit() {
     let ran = checkout.update_from(&checkout.github(&second, vec![checked(&second)]));
 
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
-    assert_eq!(checkout.serves(), format!("built {}", checkout.pinned(&second)));
+    assert_eq!(
+        checkout.serves(),
+        format!("built {}", checkout.pinned(&second))
+    );
 }
 
 /// GitHub sends whoever asks for a release's file on to another address. A program that was fetched needs no room for a
@@ -970,7 +1219,8 @@ fn a_program_of_another_checksum_is_fetched_twice_and_stops_the_update() {
     let rev = checkout.release(&release_of(RELEASED));
     let ran = "touch \"$BUILDS.ran\"\n";
     let other = Releases::holds(&format!("#!/bin/sh\n{ran}"));
-    let gone = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned();
+    let gone = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        .to_owned();
     for second in [other.clone(), gone] {
         let server = Releases::open(vec![other.clone(), second]);
         let ran = checkout.fetch(&rev, &server, 0);
@@ -1012,7 +1262,8 @@ fn a_corrected_checksum_brings_its_own_program() {
 /// answer; or leave it in `bin`.
 #[test]
 fn a_program_without_the_record_of_its_release_never_runs() {
-    let program = format!("{RELEASED}\ntouch \"$BUILDS.ran\"\n").replace("case", "touch \"$BUILDS.ran\"; case");
+    let program = format!("{RELEASED}\ntouch \"$BUILDS.ran\"\n")
+        .replace("case", "touch \"$BUILDS.ran\"; case");
     let checkout = Checkout::open();
     assert_eq!(checkout.update(&[]).result, Ok(()));
     let serves = checkout.serves();
@@ -1050,12 +1301,23 @@ fn a_program_that_is_not_there_stops_the_update() {
     let gone = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let cut = Releases::holds(RELEASED);
     let cut = &cut[..cut.len() - 9];
-    let another = format!("version = \"0.2.0\"\nsha256.a-toaster = \"{}\"", "0".repeat(64));
+    let another = format!(
+        "version = \"0.2.0\"\nsha256.a-toaster = \"{}\"",
+        "0".repeat(64)
+    );
     let cases = [
         (release_of(RELEASED), vec![gone.to_owned()], "404"),
-        (release_of(RELEASED), vec![cut.to_owned()], "was not fetched"),
+        (
+            release_of(RELEASED),
+            vec![cut.to_owned()],
+            "was not fetched",
+        ),
         (release_of(RELEASED), vec![], "was not fetched"),
-        ("version = \"0.2.0\"".to_owned(), vec![], "no checksum of 0.2.0"),
+        (
+            "version = \"0.2.0\"".to_owned(),
+            vec![],
+            "no checksum of 0.2.0",
+        ),
         (another, vec![], "no checksum of 0.2.0"),
     ];
     for (release, answers, said) in cases {
@@ -1082,7 +1344,11 @@ fn a_release_of_another_commit_is_not_the_pin_s() {
     assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
     assert_eq!(server.asked(), Vec::<String>::new());
     assert_eq!(checkout.builds(), 0);
-    assert!(ran.err.contains(&format!("was built of {old}")), "{}", ran.err);
+    assert!(
+        ran.err.contains(&format!("was built of {old}")),
+        "{}",
+        ran.err
+    );
 }
 
 /// A state of `main` is a release like a numbered one, and its name has its commit. Break: fetch without a look at the
@@ -1108,7 +1374,11 @@ fn a_state_of_main_is_pinned_by_the_name_that_has_its_commit() {
     let (name, ran, asked) = fetched(Some("00000000"));
     assert_eq!(ran.stopped(), Some(Step::Fetch), "{}", ran.err);
     assert_eq!(asked, Vec::<String>::new());
-    assert!(ran.err.contains(&format!("{name} is no release of")), "{}", ran.err);
+    assert!(
+        ran.err.contains(&format!("{name} is no release of")),
+        "{}",
+        ran.err
+    );
 }
 
 /// Break: read `[package.metadata.co]` as an `Option` that is none where it does not read.
@@ -1116,9 +1386,15 @@ fn a_state_of_main_is_pinned_by_the_name_that_has_its_commit() {
 fn a_release_named_by_half_stops_the_update() {
     let sum = "a".repeat(64);
     let cases = [
-        (format!("sha256.aarch64-apple-darwin = \"{sum}\""), "version"),
         (
-            format!("version = \"0.2.0\"\nsha256.aarch64-apple-darwin = \"{}\"", &sum[1..]),
+            format!("sha256.aarch64-apple-darwin = \"{sum}\""),
+            "version",
+        ),
+        (
+            format!(
+                "version = \"0.2.0\"\nsha256.aarch64-apple-darwin = \"{}\"",
+                &sum[1..]
+            ),
             "no SHA-256",
         ),
         (
@@ -1135,7 +1411,10 @@ fn a_release_named_by_half_stops_the_update() {
         ("version = \"0.2.0/../../else\"".to_owned(), "no version"),
         ("version = \"main-0123abc\"".to_owned(), "no version"),
         ("version = \"main-0123ABCD\"".to_owned(), "no version"),
-        ("version = \"main-0123abcd/../0.2.0\"".to_owned(), "no version"),
+        (
+            "version = \"main-0123abcd/../0.2.0\"".to_owned(),
+            "no version",
+        ),
     ];
     for (release, said) in cases {
         let checkout = Checkout::open();
@@ -1215,11 +1494,19 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
             }],
             "newest: none",
         ),
-        (&side, vec![checked(&side)], "is not on its repository's main"),
+        (
+            &side,
+            vec![checked(&side)],
+            "is not on its repository's main",
+        ),
     ]
     .map(|(rev, runs, why)| (rev, checkout.github(rev, runs), why));
 
-    for (rev, github, why) in cases.iter().chain([&(&rev, unanswered, "GitHub did not say")]) {
+    for (rev, github, why) in
+        cases
+            .iter()
+            .chain([&(&rev, unanswered, "GitHub did not say")])
+    {
         checkout.pin(rev);
         let ran = checkout.update_from(github);
         assert_eq!(
@@ -1234,7 +1521,9 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
     assert_eq!(checkout.builds(), 1);
     assert_eq!(
         checkout
-            .update_from(&checkout.github(&rev, vec![passed, ActionsRun { id: 6, ..red }]))
+            .update_from(
+                &checkout.github(&rev, vec![passed, ActionsRun { id: 6, ..red }])
+            )
             .result,
         Ok(())
     );
@@ -1270,21 +1559,26 @@ impl Pushed {
 
     /// The run `id`.
     fn run(&mut self, id: u64) -> &mut ActionsRun {
-        self.runs().iter_mut().find(|run| run.id == id).expect("a run")
+        self.runs()
+            .iter_mut()
+            .find(|run| run.id == id)
+            .expect("a run")
     }
 
     /// The jobs of `run`: the attempt, the name, whether it got a machine, and how it ended, empty while it has not.
     fn tries(&mut self, run: u64, jobs: &[(u64, &str, bool, &str)]) {
-        let jobs = jobs.iter().map(|&(attempt, name, machine, ended)| JobAttempt {
-            id: 0,
-            name: name.to_owned(),
-            attempt,
-            machine,
-            status: RunStatus::Completed,
-            conclusion: ended.parse().ok(),
-            started: None,
-            ended: None,
-        });
+        let jobs = jobs
+            .iter()
+            .map(|&(attempt, name, machine, ended)| JobAttempt {
+                id: 0,
+                name: name.to_owned(),
+                attempt,
+                machine,
+                status: RunStatus::Completed,
+                conclusion: ended.parse().ok(),
+                started: None,
+                ended: None,
+            });
         self.github
             .attempts
             .insert((PROGRAM_REPOSITORY.to_owned(), run), jobs.collect());
@@ -1342,7 +1636,10 @@ fn a_red_job_or_an_open_gate_on_main_stops_the_update() {
     type Change = fn(&mut Pushed);
     let cases: [(&str, &str, Change); 9] = [
         ("a red test", red, |s| {
-            s.tries(LINUX, &[(1, TESTS, true, "failure"), (1, "ci", true, "failure")])
+            s.tries(
+                LINUX,
+                &[(1, TESTS, true, "failure"), (1, "ci", true, "failure")],
+            )
         }),
         ("a test that hung", red, |s| {
             s.tries(LINUX, &[(1, TESTS, true, "timed_out")])
@@ -1354,13 +1651,19 @@ fn a_red_job_or_an_open_gate_on_main_stops_the_update() {
             s.tries(LINUX, &[(1, LINTS, true, "failure"), (1, TESTS, false, "")]);
         }),
         ("a red before an attempt with no machine", red, |s| {
-            s.tries(LINUX, &[(1, TESTS, true, "failure"), (2, TESTS, false, "cancelled")]);
+            s.tries(
+                LINUX,
+                &[(1, TESTS, true, "failure"), (2, TESTS, false, "cancelled")],
+            );
         }),
         ("a red before one that runs", red, |s| {
             s.tries(LINUX, &[(1, TESTS, true, "failure"), (2, TESTS, true, "")]);
         }),
         ("a red job under a passed gate", red, |s| {
-            s.tries(LINUX, &[(1, TESTS, true, "timed_out"), (1, "ci", true, "success")]);
+            s.tries(
+                LINUX,
+                &[(1, TESTS, true, "timed_out"), (1, "ci", true, "success")],
+            );
         }),
         ("a red run before one that waits", red, |s| {
             s.tries(LINUX, &[(1, TESTS, true, "failure")]);
@@ -1371,7 +1674,9 @@ fn a_red_job_or_an_open_gate_on_main_stops_the_update() {
             };
             s.runs().push(waits);
         }),
-        ("a gate of an older attempt", open, |s| s.run(LINUX).attempt = 2),
+        ("a gate of an older attempt", open, |s| {
+            s.run(LINUX).attempt = 2
+        }),
     ];
     for (case, why, change) in cases {
         let mut scene = Pushed::open();
@@ -1409,7 +1714,11 @@ fn a_line_that_names_no_whole_commit_stops_the_update() {
             "{line}: {}",
             ran.err
         );
-        assert!(ran.err.contains("build/co/Cargo.toml"), "{line}: {}", ran.err);
+        assert!(
+            ran.err.contains("build/co/Cargo.toml"),
+            "{line}: {}",
+            ran.err
+        );
     }
     assert!(!checkout.bin.join("co-current").exists());
 }
@@ -1420,7 +1729,9 @@ fn a_commit_of_another_repository_is_not_built() {
     let checkout = Checkout::open();
     let rev = checkout.root.head();
     let other = "o/other";
-    checkout.depend(&format!(r#"{{ git = "https://github.com/{other}", rev = "{rev}" }}"#));
+    checkout.depend(&format!(
+        r#"{{ git = "https://github.com/{other}", rev = "{rev}" }}"#
+    ));
     let mut github = FakeGitHub::cloned(&checkout.root);
     let passed = ActionsRun {
         head_repo: other.to_owned(),
@@ -1429,7 +1740,9 @@ fn a_commit_of_another_repository_is_not_built() {
     github
         .head_runs_at
         .insert((other.to_owned(), rev), vec![passed.clone()]);
-    github.attempts.insert((other.to_owned(), passed.id), jobs(&passed));
+    github
+        .attempts
+        .insert((other.to_owned(), passed.id), jobs(&passed));
 
     let ran = checkout.update_from(&github);
 
@@ -1452,7 +1765,11 @@ fn builds_the_committed_tree_and_turns_the_symlink() {
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.current(), format!("co-{tree}"));
     assert_eq!(checkout.serves(), format!("built {tree}"));
-    assert!(ran.out.contains(&format!("co-current -> co-{tree}")), "{}", ran.out);
+    assert!(
+        ran.out.contains(&format!("co-current -> co-{tree}")),
+        "{}",
+        ran.out
+    );
 }
 
 #[test]
@@ -1499,7 +1816,11 @@ fn refuses_uncommitted_changes_and_a_failed_build_keeps_the_current() {
     let checkout = Checkout::open();
     let first = checkout.tree();
     checkout.update(&[]);
-    fs::write(checkout.root.join("build").join("rust").join("lib.rs"), "edited").expect("an edit");
+    fs::write(
+        checkout.root.join("build").join("rust").join("lib.rs"),
+        "edited",
+    )
+    .expect("an edit");
 
     let edited = checkout.update(&[]);
 
@@ -1627,9 +1948,16 @@ fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
     assert_eq!(checkout.update(&[]).result, Ok(()));
     fs::remove_file(checkout.bin.join("co-current")).expect("no binary serves");
     let worktree = checkout.root.with_file_name("wt");
-    checkout.git(&["worktree", "add", "-q", "--detach", &worktree.display().to_string()]);
+    checkout.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        &worktree.display().to_string(),
+    ]);
     let mut env = checkout.env.clone();
-    env.0.insert(OsString::from("CO_STORE"), OsString::from("/nowhere"));
+    env.0
+        .insert(OsString::from("CO_STORE"), OsString::from("/nowhere"));
     let mut out = Vec::new();
     let mut ctx = Context {
         company: Company::new(&env, Build::at(worktree.join("build")), SystemClock),
@@ -1699,14 +2027,23 @@ fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
     let fetch = |proven: bool| {
         let gh = checkout.root.with_file_name("tools").join("gh");
         let ends = if proven { 0 } else { 1 };
-        gh.script(&format!("#!/bin/sh\nexit {ends}\n")).expect("the tool");
+        gh.script(&format!("#!/bin/sh\nexit {ends}\n"))
+            .expect("the tool");
         let server = Releases::open(vec![Releases::holds(RELEASED)]);
         let mut env = checkout.env.clone();
         env.0
             .insert(OsString::from("RELEASES"), OsString::from(&server.address));
         let (version, commit) = ("0.2.0".parse().expect("a version"), sha(&rev));
         let file = file.clone();
-        only(&checkout, &env, Only::Fetch { version, commit, file })
+        only(
+            &checkout,
+            &env,
+            Only::Fetch {
+                version,
+                commit,
+                file,
+            },
+        )
     };
     let refused = fetch(false).expect_err("no record").to_string();
     assert!(refused.contains("did not prove"), "{refused}");
@@ -1717,7 +2054,10 @@ fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
     checkout.release_lines(&rev, &lines);
     let server = Releases::open(vec![Releases::holds(RELEASED)]);
     assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
-    assert_eq!(checkout.current(), format!("co-{}", checkout.fetched(&rev, RELEASED)));
+    assert_eq!(
+        checkout.current(),
+        format!("co-{}", checkout.fetched(&rev, RELEASED))
+    );
 
     fs::write(&file, "mine").expect("a file");
     for proven in [true, false] {
@@ -1753,7 +2093,11 @@ fn prunes_staging_files_and_leaves_other_files_alone() {
             .collect()
     );
     fs::write(checkout.bin.join("co-notes"), "a member's file").expect("a file");
-    fs::write(checkout.bin.join("co-cafe"), "a hex name too short for a tree").expect("a file");
+    fs::write(
+        checkout.bin.join("co-cafe"),
+        "a hex name too short for a tree",
+    )
+    .expect("a file");
     checkout.commit("two");
     checkout.update(&[]);
     assert!(checkout.bin.join("co-notes").exists());
@@ -1767,7 +2111,11 @@ fn a_binary_that_does_not_start_never_becomes_current() {
     let ran = checkout.update(&[("BROKEN", "1")]);
 
     assert_eq!(ran.stopped(), Some(Step::Serve));
-    assert!(ran.err.contains("does not serve `co --help` (exit 1)"), "{}", ran.err);
+    assert!(
+        ran.err.contains("does not serve `co --help` (exit 1)"),
+        "{}",
+        ran.err
+    );
     assert!(!checkout.bin.join("co-current").exists());
     assert_eq!(checkout.binaries(), BTreeSet::new());
     assert_eq!(
@@ -1788,7 +2136,11 @@ fn a_kept_binary_that_does_not_start_stays_for_the_next_try() {
 
     let ran = checkout.update(&[("BROKEN", "1")]);
 
-    assert!(ran.err.contains("does not serve `co --help`"), "{}", ran.err);
+    assert!(
+        ran.err.contains("does not serve `co --help`"),
+        "{}",
+        ran.err
+    );
     assert!(checkout.binaries().contains(&format!("co-{first}")));
 }
 
@@ -1803,7 +2155,8 @@ fn a_binary_lacking_a_command_it_lists_never_becomes_current() {
 
     assert_eq!(ran.stopped(), Some(Step::Serve));
     assert!(
-        ran.err.contains("does not serve `co msg wait --help` (exit 2)"),
+        ran.err
+            .contains("does not serve `co msg wait --help` (exit 2)"),
         "{}",
         ran.err
     );
@@ -1814,7 +2167,8 @@ fn a_binary_lacking_a_command_it_lists_never_becomes_current() {
 #[test]
 fn commands_lists_every_command_hidden_itself_each_answering_its_help() {
     let mut env = Env::current().real();
-    env.0.insert(OsString::from("CO_STORE"), OsString::from("/nowhere"));
+    env.0
+        .insert(OsString::from("CO_STORE"), OsString::from("/nowhere"));
     let mut out = Vec::new();
     let mut ctx = Context {
         company: Company::new(&env, Build::compiled(), SystemClock),
@@ -1834,7 +2188,9 @@ fn commands_lists_every_command_hidden_itself_each_answering_its_help() {
         .collect();
     assert_eq!(listed, CommandPath::every());
     let named: BTreeSet<String> = listed.iter().map(ToString::to_string).collect();
-    for command in ["daemon", "update", "commands", "msg", "msg send", "msg wait", "gh-app"] {
+    for command in [
+        "daemon", "update", "commands", "msg", "msg send", "msg wait", "gh-app",
+    ] {
         assert!(named.contains(command), "{command} in {named:?}");
     }
     assert!(
@@ -1844,7 +2200,11 @@ fn commands_lists_every_command_hidden_itself_each_answering_its_help() {
     for path in &listed {
         let argv = format!("co {path} --help");
         let asked = Cli::try_parse_from(argv.split(' ')).map(|_| ());
-        assert_eq!(asked.map_err(|e| e.kind()), Err(ErrorKind::DisplayHelp), "{argv}");
+        assert_eq!(
+            asked.map_err(|e| e.kind()),
+            Err(ErrorKind::DisplayHelp),
+            "{argv}"
+        );
     }
     let cli = Cli::command();
     let commands = cli.find_subcommand("commands").expect("co commands");
@@ -1856,7 +2216,11 @@ fn a_moved_link_restarts_each_loaded_job_the_daemon_last() {
     let checkout = Checkout::open();
     checkout.update(&[]);
     assert_eq!(checkout.kicks(), Vec::<String>::new(), "no job is loaded");
-    assert_eq!(checkout.markers(), BTreeSet::new(), "a job not loaded keeps no marker");
+    assert_eq!(
+        checkout.markers(),
+        BTreeSet::new(),
+        "a job not loaded keeps no marker"
+    );
     checkout.commit("two");
 
     checkout.update(&[("LOADED", "1")]);
@@ -1914,15 +2278,25 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.kicks(), [Job::Ring, Job::Daemon].map(Kickstart::kickstart));
+    assert_eq!(
+        checkout.kicks(),
+        [Job::Ring, Job::Daemon].map(Kickstart::kickstart)
+    );
     assert!(
-        ran.out
-            .contains(&format!("the settings {}, {} read changed", Job::Ring, Job::Daemon)),
+        ran.out.contains(&format!(
+            "the settings {}, {} read changed",
+            Job::Ring,
+            Job::Daemon
+        )),
         "{}",
         ran.out
     );
     let limits = checkout.root.join("build/limits.toml");
-    let why = format!("{} read {} as it no longer is\n", Job::Daemon, limits.display());
+    let why = format!(
+        "{} read {} as it no longer is\n",
+        Job::Daemon,
+        limits.display()
+    );
     assert!(ran.out.contains(&why), "{}", ran.out);
 }
 
@@ -1935,7 +2309,9 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
     let live = Setting::ALL
         .into_iter()
         .filter(|setting| setting.when_read() == Read::AtEachUse);
-    let files: Vec<String> = live.map(|setting| format!("build/{}", setting.file())).collect();
+    let files: Vec<String> = live
+        .map(|setting| format!("build/{}", setting.file()))
+        .collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
     read.push("build/limits.toml");
     for job in EVERY_JOB {
@@ -2002,11 +2378,14 @@ fn the_daemon_takes_a_new_limit_as_it_runs() {
     let checkout = Checkout::open();
     checkout.update(&[]);
     checkout.limit("one");
-    let ran = checkout.update_taking(Some(Took::Refused("routing.toml does not parse".to_owned())));
+    let ran = checkout.update_taking(Some(Took::Refused(
+        "routing.toml does not parse".to_owned(),
+    )));
     assert_eq!(ran.stopped(), Some(Step::Settings));
     assert!(
-        ran.err
-            .contains("the daemon goes on by the settings it has: routing.toml does not parse"),
+        ran.err.contains(
+            "the daemon goes on by the settings it has: routing.toml does not parse"
+        ),
         "{}",
         ran.err
     );
@@ -2019,11 +2398,21 @@ fn a_setting_a_job_found_missing_restarts_it_once_it_stands() {
     let checkout = Checkout::open();
     checkout.update(&[]);
     for job in EVERY_JOB {
-        checkout.reading(job, if job == Job::Page { &["build/page.toml"] } else { &[] });
+        checkout.reading(
+            job,
+            if job == Job::Page {
+                &["build/page.toml"]
+            } else {
+                &[]
+            },
+        );
     }
     checkout.started(EVERY_JOB);
-    fs::write(checkout.root.join("build").join("page.toml"), "one").expect("the page's settings");
-    checkout.root.commit_paths(&["build"], "the page's settings");
+    fs::write(checkout.root.join("build").join("page.toml"), "one")
+        .expect("the page's settings");
+    checkout
+        .root
+        .commit_paths(&["build"], "the page's settings");
     checkout.merged();
 
     checkout.update(&[("LOADED", "1")]);
@@ -2038,11 +2427,15 @@ fn a_job_without_notes_that_read_restarts_with_every_update() {
     let checkout = Checkout::open();
     checkout.update(&[]);
     fs::remove_file(checkout.bin.join(Job::Page.notes())).expect("the page's notes");
-    fs::write(checkout.bin.join(Job::Ring.notes()), "half a note").expect("the ringer's notes");
+    fs::write(checkout.bin.join(Job::Ring.notes()), "half a note")
+        .expect("the ringer's notes");
 
     checkout.update(&[("LOADED", "1")]);
 
-    assert_eq!(checkout.kicks(), [Job::Ring, Job::Page].map(Kickstart::kickstart));
+    assert_eq!(
+        checkout.kicks(),
+        [Job::Ring, Job::Page].map(Kickstart::kickstart)
+    );
 }
 
 /// A setting read from origin's main is compared with origin's main: the checkout may be behind it.
@@ -2128,7 +2521,10 @@ fn settings_read_in_a_folder_that_went_away_restart_nothing() {
 /// another folder's build reads.
 #[test]
 fn a_job_notes_what_its_own_build_reads_and_no_other() {
-    let (checkout, other) = (TempDir::new().expect("a folder"), TempDir::new().expect("a folder"));
+    let (checkout, other) = (
+        TempDir::new().expect("a folder"),
+        TempDir::new().expect("a folder"),
+    );
     let [build, laid] = [&checkout, &other].map(|folder| {
         let build = folder.path().join("build");
         fs::create_dir(&build).expect("build");
@@ -2142,7 +2538,8 @@ fn a_job_notes_what_its_own_build_reads_and_no_other() {
         build.text("limits.toml").expect("the setting");
     }
 
-    let noted = Noted::of(&checkout.path().join("bin").join(Job::Page.notes())).expect("the notes");
+    let noted = Noted::of(&checkout.path().join("bin").join(Job::Page.notes()))
+        .expect("the notes");
     let read: Vec<&PathBuf> = noted.disk.keys().collect();
     assert_eq!(read, [&checkout.path().join("build").join("limits.toml")]);
 }
@@ -2154,7 +2551,8 @@ fn staged_settings_restart_nothing_until_they_are_committed() {
     checkout.limit("one");
     checkout.update(&[]);
     checkout.started(EVERY_JOB);
-    fs::write(checkout.root.join("build").join("limits.toml"), "two").expect("the limits");
+    fs::write(checkout.root.join("build").join("limits.toml"), "two")
+        .expect("the limits");
     checkout.git(&["add", "build/limits.toml"]);
 
     let ran = checkout.update(&[("LOADED", "1")]);
@@ -2195,7 +2593,8 @@ fn a_binary_that_does_not_read_the_settings_never_becomes_current() {
     checkout.update(&[]);
     checkout.commit("two");
 
-    let ran = checkout.update(&[("LOADED", "1"), ("UNREAD", "limits.toml does not parse")]);
+    let ran =
+        checkout.update(&[("LOADED", "1"), ("UNREAD", "limits.toml does not parse")]);
 
     assert_eq!(ran.stopped(), Some(Step::Settings), "{}", ran.err);
     assert_eq!(checkout.serves(), format!("built {one}"));
@@ -2207,7 +2606,11 @@ fn a_binary_that_does_not_read_the_settings_never_becomes_current() {
 fn a_binary_without_the_settings_command_becomes_current() {
     let checkout = Checkout::open();
 
-    let ran = checkout.update(&[("OLD", "1"), ("UNREAD", "unrecognized subcommand"), ("LOADED", "1")]);
+    let ran = checkout.update(&[
+        ("OLD", "1"),
+        ("UNREAD", "unrecognized subcommand"),
+        ("LOADED", "1"),
+    ]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
@@ -2223,7 +2626,11 @@ impl Sample {
             let file = setting.file();
             let folder = sample.0.path().join(file);
             fs::create_dir_all(folder.parent().expect("a folder")).expect("its folder");
-            fs::copy(Build::compiled().path().join(file), sample.0.path().join(file)).expect("a copy");
+            fs::copy(
+                Build::compiled().path().join(file),
+                sample.0.path().join(file),
+            )
+            .expect("a copy");
         }
         sample
     }
@@ -2259,7 +2666,10 @@ fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
         .expect_err("a misspelt key")
         .to_string();
 
-    assert!(why.contains("lanes.toml") && why.contains("programms"), "{why}");
+    assert!(
+        why.contains("lanes.toml") && why.contains("programms"),
+        "{why}"
+    );
 }
 
 /// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or leave a switch out of the table of
@@ -2270,7 +2680,12 @@ fn a_slip_in_a_switch_is_told() {
     let build = Build::at(sample.0.path());
     let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
     let slips = [
-        (Setting::Routing, "asks_split = false", "ask_split = true", "asks_split"),
+        (
+            Setting::Routing,
+            "asks_split = false",
+            "ask_split = true",
+            "asks_split",
+        ),
         (Setting::Shell, "closed = false", "close = true", "closed"),
     ];
     for (setting, line, slip, switch) in slips {
@@ -2289,8 +2704,13 @@ fn a_slip_in_a_switch_is_told() {
         assert!(why.contains(&format!("unknown field `{key}`")), "{why}");
     }
     let routing = sample.0.path().join(Setting::Routing.file());
-    let said = fs::read_to_string(Build::compiled().path().join(Setting::Routing.file())).expect("the file");
-    fs::write(&routing, said.replacen("discovery = true", "discover = true", 1)).expect("the file");
+    let said = fs::read_to_string(Build::compiled().path().join(Setting::Routing.file()))
+        .expect("the file");
+    fs::write(
+        &routing,
+        said.replacen("discovery = true", "discover = true", 1),
+    )
+    .expect("the file");
     assert!(!sample.reads(Setting::Routing), "a question's slip");
 }
 
@@ -2300,7 +2720,13 @@ fn a_slip_in_a_switch_is_told() {
 fn every_file_of_a_companys_settings_is_read() {
     let mut files: Vec<String> = fs::read_dir(Build::compiled().path())
         .expect("the sample")
-        .map(|entry| entry.expect("an entry").file_name().into_string().expect("a name"))
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .into_string()
+                .expect("a name")
+        })
         .filter(|name| name.ends_with(".toml") && name != "company.toml")
         .collect();
     files.push("acts/acts.toml".to_owned());
@@ -2446,7 +2872,14 @@ fn a_restart_that_did_not_take_is_retried_by_the_next_update() {
     checkout.update(&[("LOADED", "1")]);
     assert_eq!(checkout.markers(), BTreeSet::new());
     let daemon = Job::Daemon.kickstart();
-    assert_eq!(checkout.kicks().iter().filter(|line| **line == daemon).count(), 2);
+    assert_eq!(
+        checkout
+            .kicks()
+            .iter()
+            .filter(|line| **line == daemon)
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -2454,10 +2887,14 @@ fn a_failed_listener_restart_keeps_its_marker_and_is_told_before_the_daemon_rest
     let checkout = Checkout::open();
     let tree = checkout.tree();
 
-    let ran = checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Webhook.to_string())]);
+    let ran =
+        checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Webhook.to_string())]);
 
     assert_eq!(ran.result, Ok(()), "the binary moved, so the update stands");
-    assert_eq!(checkout.markers(), [".co-restart-webhook".to_owned()].into());
+    assert_eq!(
+        checkout.markers(),
+        [".co-restart-webhook".to_owned()].into()
+    );
     let [(told, launched)] = ran.heard.as_slice() else {
         panic!("one telling: {:?}", ran.told());
     };
@@ -2467,7 +2904,8 @@ fn a_failed_listener_restart_keeps_its_marker_and_is_told_before_the_daemon_rest
         "the daemon the update started with hears it: {launched:?}"
     );
     assert!(
-        ran.err.contains(&format!("{} did not restart", Job::Webhook)),
+        ran.err
+            .contains(&format!("{} did not restart", Job::Webhook)),
         "{}",
         ran.err
     );
@@ -2485,7 +2923,8 @@ fn too_little_free_space_builds_nothing_and_the_current_binary_keeps_serving() {
 
     assert_eq!(ran.result, Err(second.failed(Step::Disk)));
     assert!(
-        ran.err.contains(" GB a build needs; co-current still serves"),
+        ran.err
+            .contains(" GB a build needs; co-current still serves"),
         "{}",
         ran.err
     );
@@ -2500,19 +2939,25 @@ fn a_failed_build_or_restart_tells_the_managers() {
     let tree = checkout.tree();
 
     let build = checkout.update(&[("FAIL", "1")]);
-    let restart = checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Daemon.to_string())]);
+    let restart =
+        checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Daemon.to_string())]);
     let quiet = checkout.update(&[]);
 
     assert_eq!(build.told(), [tree.failed(Step::Build)]);
     assert_eq!(restart.told(), [tree.failed(Step::Restart(Job::Daemon))]);
-    assert_eq!(quiet.told(), [], "a job not loaded is not restarted, so nothing failed");
+    assert_eq!(
+        quiet.told(),
+        [],
+        "a job not loaded is not restarted, so nothing failed"
+    );
 }
 
 #[test]
 fn a_failure_past_the_refusals_tells_the_managers() {
     let checkout = Checkout::open();
     // A folder where the update stages `co-current`'s link: the swap cannot remove it.
-    fs::create_dir_all(checkout.bin.join(".co-current").join("held")).expect("the folder");
+    fs::create_dir_all(checkout.bin.join(".co-current").join("held"))
+        .expect("the folder");
 
     let ran = checkout.update(&[]);
 
@@ -2528,7 +2973,8 @@ fn a_failure_the_daemon_does_not_hear_still_stops_the_update_and_says_so() {
 
     assert_eq!(ran.stopped(), Some(Step::Build));
     assert!(
-        ran.err.contains("the managers were not told (co daemon not answering)"),
+        ran.err
+            .contains("the managers were not told (co daemon not answering)"),
         "{}",
         ran.err
     );
@@ -2541,14 +2987,25 @@ fn each_binary_stands_beside_the_settings_of_its_commit() {
     let checkout = Checkout::open();
     let one = checkout.tree();
     checkout.update(&[("EDIT", "1")]);
-    assert_eq!(checkout.beside(), BTreeMap::new(), "an update that stopped wrote none");
+    assert_eq!(
+        checkout.beside(),
+        BTreeMap::new(),
+        "an update that stopped wrote none"
+    );
     checkout.git(&["checkout", "--", "build/company.toml"]);
     checkout.update(&[]);
-    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+    assert_eq!(
+        checkout.beside(),
+        [(format!("co-{one}.toml"), "one".to_owned())].into()
+    );
 
-    fs::remove_file(checkout.bin.join(format!("co-{one}.toml"))).expect("the settings go");
+    fs::remove_file(checkout.bin.join(format!("co-{one}.toml")))
+        .expect("the settings go");
     checkout.update(&[]);
-    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+    assert_eq!(
+        checkout.beside(),
+        [(format!("co-{one}.toml"), "one".to_owned())].into()
+    );
 
     let two = checkout.settle("two");
     checkout.update(&[]);
@@ -2605,7 +3062,8 @@ fn the_acts_stand_beside_the_binary_as_they_are_merged() {
     let tree = checkout.tree();
     checkout.update(&[]);
     assert_eq!(checkout.acts(&tree), BTreeMap::new());
-    let table = Acts::beside(Path::new("bin").join(format!("co-{tree}")).as_path()).join("acts.toml");
+    let table = Acts::beside(Path::new("bin").join(format!("co-{tree}")).as_path())
+        .join("acts.toml");
     checkout.reading(Job::Daemon, &[table.to_str().expect("a path")]);
     checkout.started([Job::Daemon]);
 
@@ -2628,7 +3086,11 @@ fn the_acts_stand_beside_the_binary_as_they_are_merged() {
         "the daemon reads the table at its start"
     );
 
-    fs::write(build.join("acts").join("acts.toml"), "[act]\nmerge = \"app\"\n").expect("an edit");
+    fs::write(
+        build.join("acts").join("acts.toml"),
+        "[act]\nmerge = \"app\"\n",
+    )
+    .expect("an edit");
     fs::remove_file(build.join("app.toml")).expect("another");
     let ran = checkout.update(&[("LOADED", "1")]);
     assert_eq!(ran.stopped(), None, "{}", ran.err);
@@ -2691,7 +3153,10 @@ fn acts_that_do_not_read_leave_the_last_good_ones() {
     checkout.act(&[TABLE]);
     let ran = checkout.update(&[]);
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!((checkout.current(), checkout.acts(&two)), (format!("co-{two}"), good));
+    assert_eq!(
+        (checkout.current(), checkout.acts(&two)),
+        (format!("co-{two}"), good)
+    );
 }
 
 /// A pin that goes back brings a binary that can't be asked. Break: put the folder there unread for it.
@@ -2723,7 +3188,11 @@ fn a_link_among_the_acts_stops_the_update() {
     let ran = checkout.update(&[]);
 
     assert_eq!(ran.stopped(), Some(Step::Settings), "{}", ran.err);
-    assert!(ran.err.contains("build/acts/roll is no plain file"), "{}", ran.err);
+    assert!(
+        ran.err.contains("build/acts/roll is no plain file"),
+        "{}",
+        ran.err
+    );
 }
 
 /// Break: remove files alone, and each build leaves its folder for good.
@@ -2735,12 +3204,20 @@ fn the_acts_leave_with_their_binary() {
     checkout.update(&[]);
     let two = checkout.commit("two");
     checkout.update(&[]);
-    fs::create_dir(Acts::beside(&checkout.bin.join(format!(".co-{one}")))).expect("left by a killed update");
+    fs::create_dir(Acts::beside(&checkout.bin.join(format!(".co-{one}"))))
+        .expect("left by a killed update");
     let three = checkout.commit("three");
     checkout.update(&[]);
 
-    assert_eq!([&one, &two, &three].map(|tree| checkout.acts(tree).len()), [0, 1, 1]);
-    assert_eq!(checkout.names(".co-").len(), 1 + EVERY_JOB.len(), "beside the notes");
+    assert_eq!(
+        [&one, &two, &three].map(|tree| checkout.acts(tree).len()),
+        [0, 1, 1]
+    );
+    assert_eq!(
+        checkout.names(".co-").len(),
+        1 + EVERY_JOB.len(),
+        "beside the notes"
+    );
 }
 
 /// A main checkout whose settings name a page, and that page's repository.
@@ -2782,7 +3259,8 @@ impl Paged {
     /// Names `rev` of the page in the settings.
     fn name(&self, rev: &str) {
         let text = format!("repository = \"{}\"\ncommit = \"{rev}\"\n", Paged::REPO);
-        fs::write(self.checkout.root.join("build").join("web.toml"), text).expect("the settings");
+        fs::write(self.checkout.root.join("build").join("web.toml"), text)
+            .expect("the settings");
         self.checkout.root.commit_paths(&["build"], "the page");
         self.checkout.merged();
     }
@@ -2805,7 +3283,9 @@ impl Paged {
     fn env(&self, vars: &[(&str, &str)]) -> Env {
         let mut env = self.checkout.env.clone();
         let pages = [("PAGES", self.pages.as_os_str())].into_iter();
-        for (name, value) in pages.chain(vars.iter().map(|&(name, value)| (name, value.as_ref()))) {
+        for (name, value) in
+            pages.chain(vars.iter().map(|&(name, value)| (name, value.as_ref())))
+        {
             env.0.insert(OsString::from(name), value.to_owned());
         }
         env
@@ -2820,9 +3300,13 @@ impl Paged {
                 ..checked(rev)
             };
             let at = Paged::REPO.to_owned();
-            github.holds.insert((at.clone(), (*rev).to_owned(), "main".to_owned()));
+            github
+                .holds
+                .insert((at.clone(), (*rev).to_owned(), "main".to_owned()));
             github.attempts.insert((at.clone(), run.id), jobs(&run));
-            github.head_runs_at.insert((at, (*rev).to_owned()), vec![run]);
+            github
+                .head_runs_at
+                .insert((at, (*rev).to_owned()), vec![run]);
         }
         github
     }
@@ -2855,12 +3339,20 @@ fn the_page_that_the_settings_name_is_laid_beside_each_program() {
         fs::read_to_string(folder.join("shared").join("a.js")).expect("a file"),
         "a"
     );
-    assert_eq!(fs::read_dir(&folder).expect("the page").count(), 2, "the page alone");
+    assert_eq!(
+        fs::read_dir(&folder).expect("the page").count(),
+        2,
+        "the page alone"
+    );
 
     let two = checkout.commit("two");
     let ran = paged.update(&[], &[]);
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(paged.serves(&two), laid(&first, "first"), "nobody asked GitHub again");
+    assert_eq!(
+        paged.serves(&two),
+        laid(&first, "first"),
+        "nobody asked GitHub again"
+    );
 
     paged.name(&second);
     let ran = paged.update(&[("LOADED", "1")], &[&second]);
@@ -2881,7 +3373,10 @@ fn the_page_that_the_settings_name_is_laid_beside_each_program() {
     let ran = paged.update(&[("LOADED", "1")], &[]);
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(paged.serves(&three), None);
-    assert_eq!(checkout.kicks(), [Job::Page.kickstart(), Job::Page.kickstart()]);
+    assert_eq!(
+        checkout.kicks(),
+        [Job::Page.kickstart(), Job::Page.kickstart()]
+    );
 }
 
 /// Whatever is wrong with a page, the program and the page of before go on serving. Breaks, each in turn: prove
@@ -2913,23 +3408,42 @@ fn a_page_that_cannot_be_served_leaves_the_one_before() {
             .stdin(fs::File::open(&file).expect("the entries"))
             .output()
             .expect("git runs");
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-        String::from_utf8(made.stdout).expect("an id").trim().to_owned()
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        String::from_utf8(made.stdout)
+            .expect("an id")
+            .trim()
+            .to_owned()
     };
     let page = |entries: &str| {
         let root = planted(&format!("040000 tree {}\tpage\n", planted(entries)));
         repo.run(&["commit-tree", "-m", "planted", &root])
     };
-    let submodule = page(&format!("160000 commit {good}\tother\n100644 blob {list}\tpage.json\n"));
+    let submodule = page(&format!(
+        "160000 commit {good}\tother\n100644 blob {list}\tpage.json\n"
+    ));
     let above = planted(&format!("100644 blob {list}\tout.js\n"));
-    let above = page(&format!("040000 tree {above}\t..\n100644 blob {list}\tpage.json\n"));
+    let above = page(&format!(
+        "040000 tree {above}\t..\n100644 blob {list}\tpage.json\n"
+    ));
 
     let two = checkout.commit("two");
     for (rev, proven, why) in [
         (&unproven, vec![], "has no run of"),
         (&unread, vec![unread.as_str()], "settings web"),
-        (&linked, vec![linked.as_str()], "page/roll.js is no plain file"),
-        (&submodule, vec![submodule.as_str()], "page/other is no plain file"),
+        (
+            &linked,
+            vec![linked.as_str()],
+            "page/roll.js is no plain file",
+        ),
+        (
+            &submodule,
+            vec![submodule.as_str()],
+            "page/other is no plain file",
+        ),
         (&above, vec![above.as_str()], "was not fetched"),
     ] {
         paged.name(rev);
@@ -2937,7 +3451,10 @@ fn a_page_that_cannot_be_served_leaves_the_one_before() {
         assert_eq!(ran.told(), [two.failed(Step::Page)], "{why}: {}", ran.err);
         assert!(ran.err.contains(why), "{why}: {}", ran.err);
         assert_eq!(checkout.current(), format!("co-{one}"));
-        assert_eq!((paged.serves(&one), paged.serves(&two)), (stands.clone(), None));
+        assert_eq!(
+            (paged.serves(&one), paged.serves(&two)),
+            (stands.clone(), None)
+        );
         assert_eq!(checkout.names(".web-"), BTreeSet::new(), "{why}");
     }
     assert_eq!(checkout.kicks(), Vec::<String>::new());
@@ -2973,7 +3490,12 @@ fn a_page_that_does_not_answer_gives_way_to_the_one_before() {
         let before = checkout.kicks().len();
         says(Some(served));
         let ran = paged.update(&loaded, &[&bad]);
-        assert_eq!(ran.told(), [one.failed(Step::PutBack)], "{why}: {}", ran.err);
+        assert_eq!(
+            ran.told(),
+            [one.failed(Step::PutBack)],
+            "{why}: {}",
+            ran.err
+        );
         assert!(ran.err.contains(&why), "{why}: {}", ran.err);
         assert_eq!(paged.serves(&one), laid(&good, "good"), "{why}");
         let page = Job::Page.kickstart();
@@ -2982,7 +3504,12 @@ fn a_page_that_does_not_answer_gives_way_to_the_one_before() {
 
     let kicks = checkout.kicks();
     let ran = paged.update(&loaded, &[&bad]);
-    assert_eq!((ran.stopped(), checkout.kicks()), (None, kicks), "{}", ran.err);
+    assert_eq!(
+        (ran.stopped(), checkout.kicks()),
+        (None, kicks),
+        "{}",
+        ran.err
+    );
     says(None);
     let two = checkout.commit("two");
     let ran = paged.update(&loaded, &[&bad]);
@@ -3014,19 +3541,35 @@ fn the_update_after_one_that_ended_early_asks_for_the_page() {
     assert_eq!(paged.update(&loaded, &[&good]).stopped(), None);
     paged.name(&bad);
     checkout.ends.store(true, Ordering::SeqCst);
-    let ended = thread::scope(|scope| scope.spawn(|| paged.update(&loaded, &[&bad])).join().is_err());
+    let ended = thread::scope(|scope| {
+        scope
+            .spawn(|| paged.update(&loaded, &[&bad]))
+            .join()
+            .is_err()
+    });
     assert!(ended);
     checkout.ends.store(false, Ordering::SeqCst);
-    assert_eq!(paged.serves(&one), Some((format!("web-{bad}"), "bad".to_owned())));
+    assert_eq!(
+        paged.serves(&one),
+        Some((format!("web-{bad}"), "bad".to_owned()))
+    );
 
     *checkout.says.lock().whole() = Some(Served::Nobody);
     let ran = paged.update(&loaded, &[&bad]);
 
     assert_eq!(ran.told(), [one.failed(Step::PutBack)], "{}", ran.err);
-    assert_eq!(paged.serves(&one), Some((format!("web-{good}"), "good".to_owned())));
+    assert_eq!(
+        paged.serves(&one),
+        Some((format!("web-{good}"), "good".to_owned()))
+    );
     let kicks = checkout.kicks();
     let ran = paged.update(&loaded, &[&bad]);
-    assert_eq!((ran.stopped(), checkout.kicks()), (None, kicks), "{}", ran.err);
+    assert_eq!(
+        (ran.stopped(), checkout.kicks()),
+        (None, kicks),
+        "{}",
+        ran.err
+    );
 }
 
 /// A page before that the program no longer reads is not put back: the managers hear that the owner may have none, and
@@ -3107,13 +3650,21 @@ fn refuses_a_commit_origin_s_main_lacks() {
     let checkout = Checkout::open();
     let merged = checkout.tree();
     checkout.update(&[]);
-    fs::write(checkout.root.join("build").join("rust").join("lib.rs"), "local").expect("the file");
+    fs::write(
+        checkout.root.join("build").join("rust").join("lib.rs"),
+        "local",
+    )
+    .expect("the file");
     checkout.git(&["commit", "-qam", "local"]);
 
     let ran = checkout.update(&[]);
 
     assert_eq!(ran.told(), [checkout.tree().failed(Step::OffMain)]);
-    assert!(ran.err.contains("HEAD is not in origin/main"), "{}", ran.err);
+    assert!(
+        ran.err.contains("HEAD is not in origin/main"),
+        "{}",
+        ran.err
+    );
     assert_eq!(checkout.serves(), format!("built {merged}"));
 
     checkout.merged();
@@ -3134,12 +3685,14 @@ fn a_history_git_cannot_read_is_no_head_off_main() {
     checkout.git(&["reset", "-q", "--hard", &head]);
     checkout.git(&["update-ref", "refs/remotes/origin/main", &tip]);
     let (folder, file) = lost.split_at(2);
-    fs::remove_file(checkout.root.join(".git/objects").join(folder).join(file)).expect("the commit goes");
+    fs::remove_file(checkout.root.join(".git/objects").join(folder).join(file))
+        .expect("the commit goes");
 
     let ran = checkout.update(&[]);
 
     assert!(
-        ran.err.contains("git cannot tell whether HEAD is in origin/main"),
+        ran.err
+            .contains("git cannot tell whether HEAD is in origin/main"),
         "{}",
         ran.err
     );
@@ -3204,9 +3757,24 @@ struct Office {
 /// Two managers and a developer.
 static STAFF: LazyLock<String> = LazyLock::new(|| {
     [
-        hired("2026-12-17T10:00:00+00:00", "local_m1", "manager-1", "manager"),
-        hired("2026-12-17T10:00:00+00:00", "local_m2", "manager-2", "manager"),
-        hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"),
+        hired(
+            "2026-12-17T10:00:00+00:00",
+            "local_m1",
+            "manager-1",
+            "manager",
+        ),
+        hired(
+            "2026-12-17T10:00:00+00:00",
+            "local_m2",
+            "manager-2",
+            "manager",
+        ),
+        hired(
+            "2026-12-17T10:00:00+00:00",
+            "local_dev",
+            "dev-1",
+            "developer",
+        ),
     ]
     .map(|line| line + "\n")
     .concat()
@@ -3224,7 +3792,8 @@ impl Office {
             log: Vec::new(),
         };
         let at: At = AT.parse().expect("a moment");
-        let mailroom = Mailroom::start(&state.join("messages"), &history, at).expect("a start");
+        let mailroom =
+            Mailroom::start(&state.join("messages"), &history, at).expect("a start");
         Office {
             home: Home::at(folder.path().join("home")),
             state,
@@ -3295,7 +3864,9 @@ fn a_failure_tells_each_manager_once_until_its_tree_or_step_changes() {
         assert_eq!(
             texts,
             [
-                format!("co update: the build of co at {x} failed; co-current still serves"),
+                format!(
+                    "co update: the build of co at {x} failed; co-current still serves"
+                ),
                 format!(
                     "co update: the disk has under the free space a build of co at {x} needs; co-current still serves"
                 ),
@@ -3306,7 +3877,9 @@ fn a_failure_tells_each_manager_once_until_its_tree_or_step_changes() {
             "{manager}"
         );
         assert!(
-            inbox.iter().all(|sent| sent.sender == WATCHER && !sent.notice),
+            inbox
+                .iter()
+                .all(|sent| sent.sender == WATCHER && !sent.notice),
             "{inbox:?}"
         );
     }
@@ -3323,7 +3896,8 @@ fn the_failure_told_last_reads_no_log() {
     let managers = office.managers_checking(checked.clone());
     let x: Tree = "1".repeat(40).parse().expect("a tree");
 
-    let told = [Step::Build, Step::Build].map(|step| managers.tell(&x.failed(step)).expect("an answer"));
+    let told = [Step::Build, Step::Build]
+        .map(|step| managers.tell(&x.failed(step)).expect("an answer"));
 
     assert_eq!(told, [Told::Now, Told::Before]);
     assert_eq!(checked.0.load(Ordering::Relaxed), 1);
@@ -3333,7 +3907,10 @@ fn the_failure_told_last_reads_no_log() {
 fn the_failure_told_last_outlasts_a_daemon_restart() {
     let office = Office::open();
     let x: Tree = "1".repeat(40).parse().expect("a tree");
-    office.managers().tell(&x.failed(Step::Build)).expect("told");
+    office
+        .managers()
+        .tell(&x.failed(Step::Build))
+        .expect("told");
 
     let again = office.managers().tell(&x.failed(Step::Build));
 
@@ -3347,10 +3924,16 @@ fn the_message_carries_the_update_log_s_last_ten_lines() {
     let log = office.log(&(1..=12).map(|n| format!("line {n}\n")).collect::<String>());
     let x: Tree = "1".repeat(40).parse().expect("a tree");
 
-    office.managers().tell(&x.failed(Step::Build)).expect("told");
+    office
+        .managers()
+        .tell(&x.failed(Step::Build))
+        .expect("told");
 
     let [sent] = office.inbox("local_m1").try_into().expect("one message");
-    let lines = (3..=12).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    let lines = (3..=12)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert_eq!(
         sent.text,
         format!(
@@ -3366,7 +3949,10 @@ fn a_log_tail_holding_a_credential_is_left_out() {
     office.log("cargo: building\nGH_TOKEN=ghp_planted\n");
     let x: Tree = "1".repeat(40).parse().expect("a tree");
 
-    office.managers().tell(&x.failed(Step::Build)).expect("told");
+    office
+        .managers()
+        .tell(&x.failed(Step::Build))
+        .expect("told");
 
     let [sent] = office.inbox("local_m1").try_into().expect("one message");
     assert!(!sent.text.contains("ghp_planted"), "{}", sent.text);
@@ -3429,7 +4015,11 @@ fn drafted(offer: &Offer<'_>) -> Result<(String, String), Refusal> {
             kind: OpeningKind::Drafted,
             ..
         }) => {}
-        other => return Err(Refusal::new(format!("a pull request starts as a draft: {other:?}"))),
+        other => {
+            return Err(Refusal::new(format!(
+                "a pull request starts as a draft: {other:?}"
+            )))
+        }
     }
     let change = Change {
         own: None,
@@ -3438,14 +4028,18 @@ fn drafted(offer: &Offer<'_>) -> Result<(String, String), Refusal> {
     };
     match change.alone() {
         true => Ok((offer.branch.to_owned(), offer.body.to_owned())),
-        false => Err(Refusal::new("five ready requests hold it: its text says no `Alone:`")),
+        false => Err(Refusal::new(
+            "five ready requests hold it: its text says no `Alone:`",
+        )),
     }
 }
 
 /// What a double's `co pr link` prints.
 fn asked(offered: &Offered<'_>, row: &Subtask) -> String {
     let Offered { pr, branch, head } = offered;
-    format!("{pr} at {head} of {branch} is for {row}. left: Where does the old name still stand?\n")
+    format!(
+        "{pr} at {head} of {branch} is for {row}. left: Where does the old name still stand?\n"
+    )
 }
 
 impl Requests for Origin {
@@ -3463,7 +4057,8 @@ impl Requests for Origin {
         if !self.approved {
             return Err(Refusal::new(format!("{pr} waits for an approval")));
         }
-        self.folder.run(&["update-ref", "refs/heads/main", head.as_str()]);
+        self.folder
+            .run(&["update-ref", "refs/heads/main", head.as_str()]);
         Ok(())
     }
 }
@@ -3481,7 +4076,8 @@ impl Origin {
         paged.name(&pages[0]);
         let main = &paged.checkout;
         let folder = paged.pages.join(&*REPOSITORY);
-        fs::create_dir_all(folder.parent().expect("an owner's folder")).expect("the owner's folder");
+        fs::create_dir_all(folder.parent().expect("an owner's folder"))
+            .expect("the owner's folder");
         main.root.copy_to(&folder);
         let address = format!("https://github.com/{}", REPOSITORY);
         main.git(&["remote", "add", "origin", &address]);
@@ -3500,16 +4096,24 @@ impl Origin {
 
     /// `co page live`: what it prints, or why it stopped.
     fn live(&self) -> Result<String, Refusal> {
-        let passed: Vec<_> = self.passed.iter().map(|&page| self.pages[page].as_str()).collect();
+        let passed: Vec<_> = self
+            .passed
+            .iter()
+            .map(|&page| self.pages[page].as_str())
+            .collect();
         let mut github = self.paged.github(&passed);
         let landed = self.pages.iter().rev().map(|page| Landed {
             commit: sha(page),
             pr: None,
         });
-        github.merged_in.insert(Paged::REPO.to_owned(), landed.collect());
+        github
+            .merged_in
+            .insert(Paged::REPO.to_owned(), landed.collect());
         for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
             let head = self.folder.run(&["rev-parse", branch]);
-            github.prs.insert(branch.clone(), opened(Origin::link(at + 1), head));
+            github
+                .prs
+                .insert(branch.clone(), opened(Origin::link(at + 1), head));
         }
         let folder = self.folder.display().to_string();
         let env = self.paged.env(&[
@@ -3580,7 +4184,9 @@ fn a_page_goes_live_once_its_request_has_its_approvals() {
         body.contains(&two) && body.contains(&one) && !body.contains(&three),
         "{body}"
     );
-    let changed = origin.folder.run(&["diff", "--numstat", &format!("main..{branch}")]);
+    let changed = origin
+        .folder
+        .run(&["diff", "--numstat", &format!("main..{branch}")]);
     assert_eq!(changed, "1\t1\tbuild/web.toml");
     let message = origin.folder.run(&["log", "-1", "--format=%B", &branch]);
     assert!(message.ends_with("Signed-off-by: t <t@t>"), "{message}");
@@ -3593,7 +4199,8 @@ fn a_page_goes_live_once_its_request_has_its_approvals() {
     assert_eq!(origin.main(), (head, String::new()));
     let again = origin.live().expect("live already");
     assert!(
-        again.ends_with(&format!("live: example/page@{two}\n")) && !again.contains("pulled"),
+        again.ends_with(&format!("live: example/page@{two}\n"))
+            && !again.contains("pulled"),
         "{again}"
     );
     assert_eq!(origin.requests.lock().whole().len(), 1);
@@ -3612,7 +4219,9 @@ fn a_newer_page_waits_until_the_request_before_it_is_merged() {
     let first = origin.live().expect("live");
     let second = origin.live().expect("a request");
 
-    let done = format!("live: example/page@{two}\nexample/page@{three} is newer: run `co page live` again\n");
+    let done = format!(
+        "live: example/page@{two}\nexample/page@{three} is newer: run `co page live` again\n"
+    );
     assert!(first.ends_with(&done), "{first}");
     let link = Origin::link(2);
     assert!(
@@ -3672,7 +4281,10 @@ fn a_page_that_the_server_put_back_is_not_live() {
 
     let told = refused.to_string();
     assert!(
-        told.contains(&format!("serves {one}, not example/page@{}", origin.pages[1])),
+        told.contains(&format!(
+            "serves {one}, not example/page@{}",
+            origin.pages[1]
+        )),
         "{told}"
     );
 }
@@ -3735,7 +4347,14 @@ impl Requests for Versions {
             return Err(Refusal::new(format!("{pr} waits for an approval")));
         }
         let tree = format!("{head}^{{tree}}");
-        let mut merge = vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", &tree];
+        let mut merge = vec![
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            &tree,
+        ];
         merge.extend(["-m", "merged", "-p", "main"]);
         if !self.squashes {
             merge.extend(["-p", head.as_str()]);
@@ -3757,25 +4376,44 @@ impl Versions {
         let checkout = Checkout::open();
         let folder = checkout._folder.path().to_owned();
         let program = folder.join("program");
-        fs::create_dir_all(program.join("changes")).expect("a folder, and that of the notes");
+        fs::create_dir_all(program.join("changes"))
+            .expect("a folder, and that of the notes");
         program.init("main");
         for (file, text) in [
             (
                 "crates/co-cli/Cargo.toml",
                 "[package]\nname = \"co-cli\"\ndescription = \"co\"\nversion = \"0.3.0\"\n",
             ),
-            ("Cargo.lock", "[[package]]\nname = \"co-cli\"\nversion = \"0.3.0\"\n"),
+            (
+                "Cargo.lock",
+                "[[package]]\nname = \"co-cli\"\nversion = \"0.3.0\"\n",
+            ),
         ] {
             let path = program.join(file);
             fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
             fs::write(path, text).expect("a file");
         }
-        let commits = [("one", None), ("two", Some("0.3.0")), ("three", Some("0.4.0"))].map(|(text, tag)| {
+        let commits = [
+            ("one", None),
+            ("two", Some("0.3.0")),
+            ("three", Some("0.4.0")),
+        ]
+        .map(|(text, tag)| {
             fs::write(program.join("co"), text).expect("a file");
             let commit = program.commit_all(text);
             // A tag that is an object of its own has another id than its commit.
             if let Some(tag) = tag {
-                program.run(&["-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", tag, tag]);
+                program.run(&[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "tag",
+                    "-a",
+                    "-m",
+                    tag,
+                    tag,
+                ]);
             }
             commit
         });
@@ -3825,7 +4463,9 @@ impl Versions {
         for rev in commits {
             let run = checked(rev);
             let at = PROGRAM_REPOSITORY.to_owned();
-            github.holds.insert((at.clone(), rev.clone(), "main".to_owned()));
+            github
+                .holds
+                .insert((at.clone(), rev.clone(), "main".to_owned()));
             github.attempts.insert((at.clone(), run.id), jobs(&run));
             github.head_runs_at.insert((at, rev.clone()), vec![run]);
         }
@@ -3878,7 +4518,11 @@ impl Versions {
                 })
                 .collect(),
         );
-        for tag in program.run(&["tag"]).lines().filter(|tag| *tag != self.draft) {
+        for tag in program
+            .run(&["tag"])
+            .lines()
+            .filter(|tag| *tag != self.draft)
+        {
             let repo = PROGRAM_REPOSITORY.parse().expect("a repository");
             github.published.insert(ReleaseRef {
                 repo,
@@ -3888,7 +4532,8 @@ impl Versions {
         for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
             if !branch.is_empty() {
                 let link = Origin::link(at + 1);
-                let mut request = opened(link.clone(), self.origin.run(&["rev-parse", branch]));
+                let mut request =
+                    opened(link.clone(), self.origin.run(&["rev-parse", branch]));
                 request.head_branch = branch.clone();
                 request.draft = self.drafts;
                 if self.closed {
@@ -3899,7 +4544,9 @@ impl Versions {
                 }
                 github.prs.insert(link.to_string(), request);
             } else {
-                github.states.insert(Origin::link(at + 1).to_string(), PrState::Merged);
+                github
+                    .states
+                    .insert(Origin::link(at + 1).to_string(), PrState::Merged);
             }
         }
         let origin = self.origin.display().to_string();
@@ -3918,7 +4565,12 @@ impl Versions {
     }
 
     /// `co version <to>` with what `--seen` and `--done` say.
-    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
+    fn called(
+        &self,
+        to: &str,
+        seen: Option<&str>,
+        done: Option<&str>,
+    ) -> Result<String, Refusal> {
         let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
@@ -3962,8 +4614,13 @@ impl Versions {
     /// Merges the request `number` and installs nothing, as a call that ends there.
     fn merged(&self, number: usize) {
         let branch = self.requests.lock().whole()[number - 1].0.clone();
-        let head = self.origin.run(&["rev-parse", &branch]).parse().expect("a commit");
-        self.merge(&Origin::link(number), &head).expect("its approvals");
+        let head = self
+            .origin
+            .run(&["rev-parse", &branch])
+            .parse()
+            .expect("a commit");
+        self.merge(&Origin::link(number), &head)
+            .expect("its approvals");
     }
 
     /// Commits `text` as `path` on origin's main.
@@ -3976,23 +4633,40 @@ impl Versions {
 
     /// What the daemon reads of the last call; none where no call wrote any.
     fn told(&self) -> Option<End> {
-        let file = self.checkout._folder.path().join("co-update/versions/next.json");
+        let file = self
+            .checkout
+            ._folder
+            .path()
+            .join("co-update/versions/next.json");
         let last = fs::read(file).ok()?;
-        Some(serde_json::from_slice::<LastCall>(&last).expect("its end").end)
+        Some(
+            serde_json::from_slice::<LastCall>(&last)
+                .expect("its end")
+                .end,
+        )
     }
 
     /// How far a call of the daemon came.
     fn end(&self) -> End {
         self.go("next").expect("an answer");
-        let file = self.checkout._folder.path().join("co-update/versions/next.json");
+        let file = self
+            .checkout
+            ._folder
+            .path()
+            .join("co-update/versions/next.json");
         let last = fs::read(file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+        serde_json::from_slice::<LastCall>(&last)
+            .expect("its end")
+            .end
     }
 
     /// The branches of origin that a version's request may have.
     fn branches(&self) -> String {
-        self.origin
-            .run(&["for-each-ref", "--format=%(refname:short)", "refs/heads/co-*"])
+        self.origin.run(&[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads/co-*",
+        ])
     }
 }
 
@@ -4019,7 +4693,10 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     let (first, before) = (versions.checkout.current(), versions.checkout.root.head());
 
     let opened = versions.go("0.3.0").expect("a request");
-    let waits = versions.go("0.3.0").expect_err("an approval is missing").to_string();
+    let waits = versions
+        .go("0.3.0")
+        .expect_err("an approval is missing")
+        .to_string();
 
     let link = Origin::link(1);
     assert!(opened.contains(&format!("{link} names ")), "{opened}");
@@ -4031,7 +4708,9 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
         (versions.checkout.current(), versions.checkout.root.head()),
         (first.clone(), before)
     );
-    let changed = versions.origin.run(&["diff", "--name-only", "main", "co-0.3.0"]);
+    let changed = versions
+        .origin
+        .run(&["diff", "--name-only", "main", "co-0.3.0"]);
     assert_eq!(changed, "build/co/Cargo.toml");
     let body = versions.requests.lock().whole()[0].1.clone();
     assert!(
@@ -4044,7 +4723,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     versions.approved = true;
     let live = versions.go("0.3.0").expect("live");
     let second = versions.checkout.current();
-    let program = fs::read_to_string(versions.checkout.bin.join(&second)).expect("the program");
+    let program =
+        fs::read_to_string(versions.checkout.bin.join(&second)).expect("the program");
     assert!(
         live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
         "{live}"
@@ -4061,7 +4741,12 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     );
     assert_eq!(versions.checkout.current(), first);
     for commit in &versions.commits[..2] {
-        let own = versions.checkout._folder.path().join("co-update/versions").join(commit);
+        let own = versions
+            .checkout
+            ._folder
+            .path()
+            .join("co-update/versions")
+            .join(commit);
         assert!(own.join("tried.json").exists() && !own.join("checkout").exists());
     }
     // The version before is not tried again: it has served.
@@ -4072,7 +4757,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
 /// The daemon starts a version with launchd's `PATH`, which has no cargo. Break: start cargo with the caller's own `PATH`.
 #[test]
 fn a_version_finds_cargo_where_rustup_puts_it() {
-    let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"cargo --version\"]]\n");
+    let mut versions =
+        Versions::open("trial = [[\"/bin/sh\", \"-c\", \"cargo --version\"]]\n");
     let folder = versions.checkout._folder.path().to_owned();
     let (tools, home) = (folder.join("tools"), folder.join("home"));
     fs::create_dir_all(home.join(".cargo/bin")).expect("rustup's folder");
@@ -4080,7 +4766,10 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
     let env = &mut versions.checkout.env.0;
     env.remove(&OsString::from("CARGO_HOME"));
     env.insert("HOME".into(), home.into());
-    env.insert("PATH".into(), format!("{}:/usr/bin:/bin", tools.display()).into());
+    env.insert(
+        "PATH".into(),
+        format!("{}:/usr/bin:/bin", tools.display()).into(),
+    );
 
     let opened = versions.go("0.3.0").expect("a request");
 
@@ -4099,7 +4788,9 @@ fn a_version_brings_the_texts_that_it_lays() {
     };
 
     let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
-    let changed = versions.origin.run(&["diff", "--name-only", "main", "co-0.3.0"]);
+    let changed = versions
+        .origin
+        .run(&["diff", "--name-only", "main", "co-0.3.0"]);
     assert_eq!(changed, "build/co/Cargo.toml\nbuild/laid.txt");
     assert_eq!(opened.laid, ["build/laid.txt"]);
     let body = versions.requests.lock().whole()[0].1.clone();
@@ -4110,7 +4801,10 @@ fn a_version_brings_the_texts_that_it_lays() {
     // A draft that no call of the daemon offered yet is told of with the same texts.
     versions.drafts = true;
     assert_eq!(versions.end(), End::Opened(opened));
-    let refused = versions.merges(&head).expect_err("more than the pin").to_string();
+    let refused = versions
+        .merges(&head)
+        .expect_err("more than the pin")
+        .to_string();
     assert!(
         refused.ends_with("changes build/laid.txt, which is no part of the pin"),
         "{refused}"
@@ -4142,7 +4836,10 @@ fn next_ends_the_open_request_before_a_newer_version_begins() {
     let mut versions = Versions::open("");
     let opened = versions.go("next").expect("a request");
     versions.draft = "";
-    let waits = versions.go("next").expect_err("an approval is missing").to_string();
+    let waits = versions
+        .go("next")
+        .expect_err("an approval is missing")
+        .to_string();
     versions.approved = true;
     let live = versions.go("next").expect("live");
     versions.draft = "0.4.0";
@@ -4186,15 +4883,22 @@ fn next_looks_again_before_a_newer_version_begins() {
 fn next_waits_for_an_answer_after_a_trial_that_failed() {
     let mut versions = Versions::open("");
     versions.faulty = true;
-    let failed = versions.go("next").expect_err("the trial fails").to_string();
+    let failed = versions
+        .go("next")
+        .expect_err("the trial fails")
+        .to_string();
     versions.faulty = false;
     let waits = versions.go("next").expect_err("no answer yet").to_string();
     let done = versions.done("the next one mends it").expect("an answer");
-    let unasked = versions.done("again").expect_err("nothing waits").to_string();
+    let unasked = versions
+        .done("again")
+        .expect_err("nothing waits")
+        .to_string();
 
     for told in [failed, waits] {
         assert!(
-            told.contains("a take is not refused") && told.contains("co version next --done"),
+            told.contains("a take is not refused")
+                && told.contains("co version next --done"),
             "{told}"
         );
     }
@@ -4246,7 +4950,10 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
     let done = versions.done("a newer one mends it").expect("an answer");
 
     assert!(
-        waits.contains(&format!("{}: the company went back from it", versions.commits[1])),
+        waits.contains(&format!(
+            "{}: the company went back from it",
+            versions.commits[1]
+        )),
         "{waits}"
     );
     assert!(done.starts_with("nothing newer than "), "{done}");
@@ -4257,7 +4964,10 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
 fn next_tries_a_version_again_once_its_cause_is_mended() {
     let mut versions = Versions::open("");
     versions.faulty = true;
-    let failed = versions.go("next").expect_err("the trial fails").to_string();
+    let failed = versions
+        .go("next")
+        .expect_err("the trial fails")
+        .to_string();
     versions.faulty = false;
     versions.again = true;
     let opened = versions.go("next").expect("a request");
@@ -4265,7 +4975,10 @@ fn next_tries_a_version_again_once_its_cause_is_mended() {
 
     assert!(failed.contains("`co version next --again`"), "{failed}");
     assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
-    assert!(unasked.contains("nothing waits for --done or --again"), "{unasked}");
+    assert!(
+        unasked.contains("nothing waits for --done or --again"),
+        "{unasked}"
+    );
     assert_eq!(versions.tried.lock().whole().len(), 2);
 }
 
@@ -4308,7 +5021,9 @@ fn a_way_back_names_the_texts_that_it_undoes() {
     versions.go("back").expect("a request");
 
     let (branch, body) = versions.requests.lock().whole()[1].clone();
-    let changed = versions.origin.run(&["diff", "--name-only", "main", &branch]);
+    let changed = versions
+        .origin
+        .run(&["diff", "--name-only", "main", &branch]);
     assert_eq!(changed, "build/co/Cargo.toml\nbuild/laid.txt");
     assert!(body.contains("- `build/laid.txt` goes back too."), "{body}");
 }
@@ -4358,11 +5073,17 @@ fn a_call_of_the_daemon_writes_what_stopped_it() {
     versions.by_itself = true;
     versions.approved = true;
     versions.faulty = true;
-    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let file = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions/next.json");
     let ends = || {
         versions.go("next").expect("an answer");
         let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+        serde_json::from_slice::<LastCall>(&last)
+            .expect("its end")
+            .end
     };
     let away = versions.origin.with_extension("away");
     fs::rename(&versions.origin, &away).expect("no origin");
@@ -4385,11 +5106,17 @@ fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
     let mut versions = Versions::open("");
     versions.by_itself = true;
     versions.approved = true;
-    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let file = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions/next.json");
     let ends = |versions: &Versions| {
         versions.go("next").expect("an answer");
         let last = fs::read(&file).expect("the last call");
-        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+        serde_json::from_slice::<LastCall>(&last)
+            .expect("its end")
+            .end
     };
     let opened = ends(&versions);
     let waits = ends(&versions);
@@ -4413,13 +5140,19 @@ fn next_takes_a_closed_request_for_a_no() {
     versions.go("next").expect("a request");
     versions.closed = true;
     versions.told = false;
-    let unread = versions.go("next").expect_err("no answer of GitHub").to_string();
+    let unread = versions
+        .go("next")
+        .expect_err("no answer of GitHub")
+        .to_string();
     versions.told = true;
     let waits = versions.go("next").expect_err("no answer yet").to_string();
     let done = versions.done("the next one is better").expect("an answer");
 
     assert!(unread.contains("does not tell what became of"), "{unread}");
-    assert!(waits.contains("the request of 0.3.0, was closed"), "{waits}");
+    assert!(
+        waits.contains("the request of 0.3.0, was closed"),
+        "{waits}"
+    );
     assert!(done.starts_with("nothing newer than "), "{done}");
     assert_eq!(versions.requests.lock().whole().len(), 1);
 }
@@ -4444,7 +5177,9 @@ fn next_waits_until_the_company_did_what_a_note_says() {
     let live = versions.go("next").expect("live");
 
     assert!(
-        waits.contains("0.5.0 asks something of the company:\n- **Name a key** in `x.toml`."),
+        waits.contains(
+            "0.5.0 asks something of the company:\n- **Name a key** in `x.toml`."
+        ),
         "{waits}"
     );
     assert_eq!(tried, 0);
@@ -4474,7 +5209,10 @@ fn a_note_of_a_version_tried_again_is_answered_beside_again() {
     let waits = versions.go("next").expect_err("no answer yet").to_string();
     let opened = versions.done("named it").expect("a request");
 
-    assert!(waits.contains("`co version next --again --done "), "{waits}");
+    assert!(
+        waits.contains("`co version next --again --done "),
+        "{waits}"
+    );
     assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
 }
 
@@ -4485,7 +5223,10 @@ fn a_version_merges_only_while_its_program_is_the_pinned_one() {
     versions.go("0.3.0").expect("a request");
     versions.approved = true;
     versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
-    let refused = versions.go("0.3.0").expect_err("another program").to_string();
+    let refused = versions
+        .go("0.3.0")
+        .expect_err("another program")
+        .to_string();
 
     assert!(refused.contains("the step `merge`"), "{refused}");
     assert_eq!(versions.branches(), "co-0.3.0");
@@ -4494,7 +5235,9 @@ fn a_version_merges_only_while_its_program_is_the_pinned_one() {
 /// Breaks: take the first change for the middle one; count from the version that main named, whatever passed a look.
 #[test]
 fn a_version_says_how_long_its_changes_waited() {
-    let at = |minute: i64| Timestamp::from_second(1_800_000_000 + 60 * minute).expect("a moment");
+    let at = |minute: i64| {
+        Timestamp::from_second(1_800_000_000 + 60 * minute).expect("a moment")
+    };
     let waited = Waited::of(at(100), [at(90), at(10), at(80)])
         .expect("three changes")
         .to_string();
@@ -4513,8 +5256,14 @@ fn a_version_says_how_long_its_changes_waited() {
     let first = versions.go("0.3.0").expect("live");
     versions.go("0.4.0").expect("a request");
     let second = versions.go("0.4.0").expect("live");
-    assert!(!first.contains("changes: "), "nothing passed before: {first}");
-    assert!(second.contains("changes: 1; from a merge to serving: "), "{second}");
+    assert!(
+        !first.contains("changes: "),
+        "nothing passed before: {first}"
+    );
+    assert!(
+        second.contains("changes: 1; from a merge to serving: "),
+        "{second}"
+    );
 }
 
 /// What the daemon reads again right before it merges a version. Breaks: leave out the trial's record, the files, or the
@@ -4537,19 +5286,28 @@ fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone(
             "-m",
             "more",
         ];
-        let made = versions.checkout.git(&[&commit[..], &["-p", parent]].concat());
+        let made = versions
+            .checkout
+            .git(&[&commit[..], &["-p", parent]].concat());
         made.trim().to_owned()
     };
     let before = format!("{head}^");
     let same = made(&format!("{head}^{{tree}}"), &before);
-    let untried = versions.merges(&same).expect_err("another commit").to_string();
+    let untried = versions
+        .merges(&same)
+        .expect_err("another commit")
+        .to_string();
     assert_eq!(untried, format!("no trial of this machine passed {same}"));
 
-    let blob = versions.checkout.git(&["hash-object", "-w", "build/version.toml"]);
+    let blob = versions
+        .checkout
+        .git(&["hash-object", "-w", "build/version.toml"]);
     let more = format!("100644,{},more.txt", blob.trim());
     let with_more = |of: &str| {
         versions.checkout.git(&["read-tree", of]);
-        versions.checkout.git(&["update-index", "--add", "--cacheinfo", &more]);
+        versions
+            .checkout
+            .git(&["update-index", "--add", "--cacheinfo", &more]);
         versions.checkout.git(&["write-tree"]).trim().to_owned()
     };
     // The file came with the commit before the last, which changes the pin alone.
@@ -4563,7 +5321,10 @@ fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone(
         .join(&versions.commits[1]);
     let tried = fs::read_to_string(own.join("tried.json")).expect("the trial's record");
     fs::write(own.join("tried.json"), tried.replace(&head, &wider)).expect("a record");
-    let refused = versions.merges(&wider).expect_err("another file").to_string();
+    let refused = versions
+        .merges(&wider)
+        .expect_err("another file")
+        .to_string();
     assert_eq!(
         refused,
         format!("{wider} changes more.txt, which is no part of the pin")
@@ -4583,7 +5344,10 @@ fn a_state_of_main_goes_live_by_its_name() {
     let state = format!("main-{}", &versions.commits[1][..8]);
     program.run(&["tag", &state, &versions.commits[1]]);
     program.run(&["tag", "main-00000000", &versions.commits[1]]);
-    let refused = versions.go("main-00000000").expect_err("another commit").to_string();
+    let refused = versions
+        .go("main-00000000")
+        .expect_err("another commit")
+        .to_string();
     assert!(refused.contains("its name has another commit"), "{refused}");
     assert_eq!(versions.branches(), "");
 
@@ -4603,7 +5367,10 @@ fn a_state_of_main_goes_live_by_its_name() {
 fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
     let mut versions = Versions::open("");
     let opened = versions.go("0.3.0").expect("a request");
-    let (link, head) = (Origin::link(1), versions.origin.run(&["rev-parse", "co-0.3.0"]));
+    let (link, head) = (
+        Origin::link(1),
+        versions.origin.run(&["rev-parse", "co-0.3.0"]),
+    );
     let how = format!(
         "`co pr link <task> {link} --row <row> --head {head} --branch co-0.3.0` prints the questions on it\nit is a \
          draft: once each question is answered, `gh pr ready {link}` opens it"
@@ -4618,7 +5385,8 @@ fn a_version_s_request_is_a_draft_whose_questions_are_printed() {
     let back = versions.go("back").expect("a request");
     let link = Origin::link(2);
     assert!(
-        back.contains(&format!("{link} at ")) && back.contains(" is for T-0001/Menu. left: "),
+        back.contains(&format!("{link} at "))
+            && back.contains(" is for T-0001/Menu. left: "),
         "{back}"
     );
     assert!(back.contains(&format!("`gh pr ready {link}`")), "{back}");
@@ -4650,7 +5418,10 @@ fn a_page_s_request_is_a_draft_whose_questions_are_printed() {
     let opened = origin.live().expect("a request");
     let branch = format!("page-{}", origin.pages[1].short_sha());
     let head = origin.folder.run(&["rev-parse", &branch]);
-    let asked = format!("{} at {head} of {branch} is for T-0001/Menu. left: ", Origin::link(1));
+    let asked = format!(
+        "{} at {head} of {branch} is for T-0001/Menu. left: ",
+        Origin::link(1)
+    );
     assert!(
         opened.contains(&asked) && opened.contains("it is a draft: "),
         "{opened}"
@@ -4661,19 +5432,26 @@ fn a_page_s_request_is_a_draft_whose_questions_are_printed() {
 /// company's commands first; go on after a failed trial.
 #[test]
 fn a_program_that_fails_on_a_store_of_its_own_gets_no_request() {
-    let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"echo the company >&2; exit 1\"]]\n");
+    let mut versions = Versions::open(
+        "trial = [[\"/bin/sh\", \"-c\", \"echo the company >&2; exit 1\"]]\n",
+    );
     versions.faulty = true;
 
     let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
 
-    assert_eq!(stopped, "stopped at the step `trial`: gate: a take is not refused");
+    assert_eq!(
+        stopped,
+        "stopped at the step `trial`: gate: a take is not refused"
+    );
     assert!(versions.requests.lock().whole().is_empty());
 }
 
 /// Break: go on after a trial's command that failed.
 #[test]
 fn a_version_that_fails_its_trial_gets_no_request() {
-    let versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"echo no such table >&2; exit 1\"]]\n");
+    let versions = Versions::open(
+        "trial = [[\"/bin/sh\", \"-c\", \"echo no such table >&2; exit 1\"]]\n",
+    );
 
     let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
 
@@ -4689,7 +5467,9 @@ fn a_version_that_fails_its_trial_gets_no_request() {
 /// that it said.
 #[test]
 fn a_trial_s_command_that_fails_tells_its_last_lines() {
-    let versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"seq 100; echo FAILED: no base; exit 3\"]]\n");
+    let versions = Versions::open(
+        "trial = [[\"/bin/sh\", \"-c\", \"seq 100; echo FAILED: no base; exit 3\"]]\n",
+    );
 
     let stopped = versions.go("0.3.0").expect_err("the trial").to_string();
 
@@ -4705,7 +5485,8 @@ fn a_look_waits_for_the_services_that_start_anew() {
         ("test -e up || { touch up; exit 1; }", true),
         ("echo no page; exit 7", false),
     ] {
-        let mut versions = Versions::open(&format!("look = [[\"/bin/sh\", \"-c\", \"{look}\"]]\n"));
+        let mut versions =
+            Versions::open(&format!("look = [[\"/bin/sh\", \"-c\", \"{look}\"]]\n"));
         versions.approved = true;
         versions.go("0.3.0").expect("a request");
 
@@ -4714,7 +5495,10 @@ fn a_look_waits_for_the_services_that_start_anew() {
         match looked {
             Ok(said) => assert!(passes && said.contains("live: "), "{said}"),
             Err(why) => assert!(
-                !passes && why.contains(&format!("the step `look`: `/bin/sh -c {look}` exited 7: no page")),
+                !passes
+                    && why.contains(&format!(
+                        "the step `look`: `/bin/sh -c {look}` exited 7: no page"
+                    )),
                 "{why}"
             ),
         }
@@ -4738,11 +5522,16 @@ fn a_request_that_moved_after_its_trial_is_not_merged() {
     let mut versions = Versions::open("");
     versions.approved = true;
     versions.go("0.3.0").expect("a request");
-    versions.origin.run(&["update-ref", "refs/heads/co-0.3.0", "main"]);
+    versions
+        .origin
+        .run(&["update-ref", "refs/heads/co-0.3.0", "main"]);
 
     let stopped = versions.go("0.3.0").expect_err("another head").to_string();
 
-    assert!(stopped.contains("no trial of this machine passed"), "{stopped}");
+    assert!(
+        stopped.contains("no trial of this machine passed"),
+        "{stopped}"
+    );
     assert_eq!(versions.requests.lock().whole()[0].0, "co-0.3.0");
 }
 
@@ -4759,7 +5548,13 @@ fn a_second_call_says_which_version_is_under_way() {
     fs::create_dir_all(&own).expect("a folder");
     let pipes = [own.join("up"), own.join("go")];
     for pipe in &pipes {
-        assert!(Command::new("mkfifo").arg(pipe).status().expect("mkfifo").success());
+        assert!(
+            Command::new("mkfifo")
+                .arg(pipe)
+                .status()
+                .expect("mkfifo")
+                .success()
+        );
     }
     let trial = format!(
         "trial = [[\"/bin/sh\", \"-c\", \"echo up > '{}'; read word < '{}'\"]]\n",
@@ -4784,7 +5579,9 @@ fn a_second_call_says_which_version_is_under_way() {
 fn a_version_waits_until_the_main_checkout_has_moved() {
     let versions = Versions::open("");
     let folder = versions.checkout._folder.path().join("co-update/versions");
-    let moves = Turn::of_a_move(&folder).expect("the folder").expect("its turn");
+    let moves = Turn::of_a_move(&folder)
+        .expect("the folder")
+        .expect("its turn");
     let (ends, ended) = mpsc::channel();
     thread::scope(|scope| {
         scope.spawn(|| ends.send(versions.go("0.3.0").map_err(|e| e.to_string())));
@@ -4805,14 +5602,21 @@ fn a_version_that_does_not_install_has_a_way_back() {
     versions.go("0.3.0").expect("a request");
     versions.merged(1);
     versions.gone = true;
-    let stopped = versions.go("0.3.0").expect_err("no such commit").to_string();
+    let stopped = versions
+        .go("0.3.0")
+        .expect_err("no such commit")
+        .to_string();
     assert!(stopped.contains("the step `install`"), "{stopped}");
 
     let opened = versions.go("back").expect("a request");
     let live = versions.go("back").expect("live");
 
     assert!(
-        opened.contains(&format!("{} names {}", Origin::link(2), own(&versions.commits[0]))),
+        opened.contains(&format!(
+            "{} names {}",
+            Origin::link(2),
+            own(&versions.commits[0])
+        )),
         "{opened}"
     );
     assert!(
@@ -4850,7 +5654,9 @@ fn a_way_back_that_merged_and_did_not_install_goes_on() {
 /// Break: install what main names first, and tell the company that the version asked for passed.
 #[test]
 fn only_the_version_asked_for_is_installed_and_told_of() {
-    let mut versions = Versions::open("passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION passed >&2; exit 1\"]]\n");
+    let mut versions = Versions::open(
+        "passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION passed >&2; exit 1\"]]\n",
+    );
     versions.approved = true;
     versions.go("0.3.0").expect("a request");
     versions.go("0.3.0").expect("live");
@@ -4860,7 +5666,10 @@ fn only_the_version_asked_for_is_installed_and_told_of() {
 
     let opened = versions.go("0.3.0").expect("a request");
 
-    assert!(opened.contains(&format!("{} names ", Origin::link(3))), "{opened}");
+    assert!(
+        opened.contains(&format!("{} names ", Origin::link(3))),
+        "{opened}"
+    );
     assert!(!opened.contains("0.3.0 passed"), "{opened}");
     assert_eq!(versions.checkout.current(), second);
 }
@@ -4905,7 +5714,8 @@ fn a_way_back_fetches_the_program_that_bin_holds_no_longer() {
         live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
         "{live}"
     );
-    let program = fs::read_to_string(versions.checkout.bin.join("co-current")).expect("the program");
+    let program = fs::read_to_string(versions.checkout.bin.join("co-current"))
+        .expect("the program");
     assert_eq!(program, RELEASED);
 }
 
@@ -4967,10 +5777,16 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         versions.approved = true;
         versions.go("0.3.0").expect("a request");
         let live = versions.go("0.3.0").expect("no fault yet");
-        assert!(!live.contains("ms") && live.contains("its log is read in "), "{live}");
-        let link = fs::symlink_metadata(versions.checkout.bin.join("co-current")).expect("the link");
-        let installed = Timestamp::try_from(link.modified().expect("its time")).expect("a time");
-        let earlier = earlier.map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));
+        assert!(
+            !live.contains("ms") && live.contains("its log is read in "),
+            "{live}"
+        );
+        let link = fs::symlink_metadata(versions.checkout.bin.join("co-current"))
+            .expect("the link");
+        let installed =
+            Timestamp::try_from(link.modified().expect("its time")).expect("a time");
+        let earlier = earlier
+            .map(|ago: &str| installed - ago.parse::<SignedDuration>().expect("a time"));
         let lines = earlier.into_iter().chain(vec![installed; times]).zip(17..);
         let lines: String = lines
             .map(|(at, id)| format!("{at} ERROR a broken pipe {id}\n"))
@@ -4991,11 +5807,14 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
         assert_eq!(said.contains(grown), times == 4, "{said}");
         if stops {
             assert!(said.contains("1 times: ERROR a broken pipe #"), "{said}");
-            let seen = versions.go_on("0.3.0", Some("a caller went away")).expect("live");
+            let seen = versions
+                .go_on("0.3.0", Some("a caller went away"))
+                .expect("live");
             let again = versions.go("0.3.0").expect("live");
             for said in [seen, again] {
                 assert!(
-                    said.contains("seen, a caller went away, 1 times") && said.contains("told"),
+                    said.contains("seen, a caller went away, 1 times")
+                        && said.contains("told"),
                     "{said}"
                 );
             }
@@ -5012,7 +5831,8 @@ fn a_log_s_faults_are_counted_by_their_words() {
                thread 'main' panicked at src/a.rs:3:9:\n\
                2026-12-25T18:10:03Z  WARN co: a slow answer ms=90 id=M-4\n";
     let at = |time: &str| time.parse().expect("a time");
-    let since = Faults::between(log, at("2026-12-25T18:10:00Z"), at("2026-12-25T18:20:00Z"));
+    let since =
+        Faults::between(log, at("2026-12-25T18:10:00Z"), at("2026-12-25T18:20:00Z"));
 
     let slow = "WARN co: a slow answer ms=# id=M-#";
     assert_eq!(
@@ -5027,7 +5847,9 @@ fn a_log_s_faults_are_counted_by_their_words() {
 fn a_warning_is_new_by_its_words_and_an_error_by_its_whole_line() {
     let at = |time: &str| time.parse().expect("a time");
     let faults = |lines: [&str; 2]| {
-        let log = lines.map(|line| format!("2026-12-25T18:10:00Z  {line}\n")).concat();
+        let log = lines
+            .map(|line| format!("2026-12-25T18:10:00Z  {line}\n"))
+            .concat();
         Faults::between(&log, at("2026-12-25T18:00:00Z"), at("2026-12-25T18:20:00Z"))
     };
     let before = faults([
@@ -5040,15 +5862,20 @@ fn a_warning_is_new_by_its_words_and_an_error_by_its_whole_line() {
         "ERROR co: no page error=no key",
     ]);
 
-    assert_eq!(since.new_since(&before), [("ERROR co: no page error=no key", 1)]);
+    assert_eq!(
+        since.new_since(&before),
+        [("ERROR co: no page error=no key", 1)]
+    );
 }
 
 /// Breaks: tell of a new cause at its second time; take a field after the cause for a part of it; tell of a fault that
 /// comes three times as often; hold its count against the whole time before, not against the busiest stretch.
 #[test]
 fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
-    let at =
-        |minute: i64| "2026-12-25T18:00:00Z".parse::<Timestamp>().expect("a time") + SignedDuration::from_mins(minute);
+    let at = |minute: i64| {
+        "2026-12-25T18:00:00Z".parse::<Timestamp>().expect("a time")
+            + SignedDuration::from_mins(minute)
+    };
     let faults = |lines: &[(i64, &str)]| {
         let log: String = lines
             .iter()
@@ -5068,7 +5895,11 @@ fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
     let new = (20, "unread error=no key repo=b");
 
     for quiet in [vec![known, new, new], vec![(20, "late"); 6]] {
-        assert_eq!(faults(&quiet).grown_since(&before, stretch), [], "{quiet:?}");
+        assert_eq!(
+            faults(&quiet).grown_since(&before, stretch),
+            [],
+            "{quiet:?}"
+        );
     }
     let line = "WARN co: unread error=no key repo=b";
     assert_eq!(
@@ -5090,14 +5921,19 @@ fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
 fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words() {
     let store = GitStore::open();
     fs::create_dir(store.root().join("staff")).expect("the staff folder");
-    fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF).expect("the staff");
+    fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF)
+        .expect("the staff");
     store.root().commit_paths(&["."], "staff");
     let home = tempfile::Builder::new()
         .prefix("co")
         .tempdir_in("/tmp")
         .expect("a home");
-    let daemon =
-        Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned())).expect("a daemon");
+    let daemon = Daemon::at(
+        &Build::compiled(),
+        Home::at(home.path()),
+        Some(store.root().to_owned()),
+    )
+    .expect("a daemon");
     let socket = Socket::at(daemon.socket()).expect("its socket");
     let started = daemon.start().expect("started");
     let unwound = Unwound::hold().expect("the signals are held");
@@ -5117,7 +5953,9 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
     assert_eq!(first.expect("an answer"), Told::Now);
     assert_eq!(again.expect("an answer"), Told::Before);
     match refused {
-        Err(Unanswered::Refused(reason)) => assert!(reason.contains("unknown field `text`"), "{reason}"),
+        Err(Unanswered::Refused(reason)) => {
+            assert!(reason.contains("unknown field `text`"), "{reason}")
+        }
         other => panic!("refused: {other:?}"),
     }
 }

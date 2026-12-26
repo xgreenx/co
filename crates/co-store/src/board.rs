@@ -1,22 +1,72 @@
 //! The task store as one JSON document for the company board: each task's steps, members, PRs with whose turn it
 //! is, the review groups each requires and the rounds each took, and its open blockers.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::Arc,
+};
 
 use crate::settings::Settings;
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, Orbit, PullRequestRef, Refusal, Refuses, RouteName, StaffLimits, StoreJson, TaskId};
+use co_core::{
+    At,
+    Body,
+    Group,
+    Orbit,
+    PullRequestRef,
+    Refusal,
+    Refuses,
+    RouteName,
+    StaffLimits,
+    StoreJson,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::order::{Base, OrderError, Orders};
-use crate::publish::{Logs, UNPUBLISHED};
-use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
-use crate::roster::{RosterError, Seating};
-use crate::store::{ReadStore, StoreError};
-use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
+use crate::{
+    order::{
+        Base,
+        OrderError,
+        Orders,
+    },
+    publish::{
+        Logs,
+        UNPUBLISHED,
+    },
+    raised::{
+        RaisedId,
+        Stands,
+        TaskQuestions,
+        TellsQuestions,
+    },
+    roster::{
+        RosterError,
+        Seating,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        NoCarry,
+        Round,
+        Seat,
+        Seated,
+        Step,
+        Stepped,
+        Task,
+        Tasks,
+        Turn,
+    },
+};
 
 /// The version of the board's document.
 const VERSION: u32 = 1;
@@ -69,12 +119,16 @@ impl Boards {
     pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
         let decisions = (self.decisions)(&self.store);
         Ok(Printed(match form {
-            Form::Json => Board::asked(&self.store, &self.settings.now().limits, |tasks| {
-                self.questions.of(tasks)
-            })?
-            .with_decisions(&decisions)
-            .to_json()?,
-            Form::Table => Table::of(&self.store, &self.publish_logs, &decisions)?.to_string(),
+            Form::Json => {
+                Board::asked(&self.store, &self.settings.now().limits, |tasks| {
+                    self.questions.of(tasks)
+                })?
+                .with_decisions(&decisions)
+                .to_json()?
+            }
+            Form::Table => {
+                Table::of(&self.store, &self.publish_logs, &decisions)?.to_string()
+            }
         }))
     }
 }
@@ -318,7 +372,11 @@ impl Board {
     ) -> Result<Board, BoardError> {
         let standing = store.roster()?.seating(limits);
         let lineup = Lineup::of(store)?;
-        let ids: Vec<TaskId> = lineup.tasks.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let ids: Vec<TaskId> = lineup
+            .tasks
+            .iter()
+            .filter_map(|task| task.id.parse().ok())
+            .collect();
         let questions = questions(&ids)?;
         let listed = lineup.tasks.iter().map(|task| Listed {
             blockers: OpenBlocker::all(task, &questions),
@@ -387,7 +445,10 @@ impl Table {
                 continue;
             }
             if let Some(count) = decisions.get(&task.id) {
-                table += &format!("  decisions that hold: {count}, .tasks/{}/decisions.md\n", task.id);
+                table += &format!(
+                    "  decisions that hold: {count}, .tasks/{}/decisions.md\n",
+                    task.id
+                );
             }
             table.extend(Table::prs(task));
         }
@@ -395,7 +456,9 @@ impl Table {
             table += &format!("{task}  unreadable     {error}\n");
         }
         let waiting = store.unpublished()?;
-        if let Some(waiting) = waiting.filter(|waiting| waiting.age(store.now()) > UNPUBLISHED) {
+        if let Some(waiting) =
+            waiting.filter(|waiting| waiting.age(store.now()) > UNPUBLISHED)
+        {
             table += &format!(
                 "{waiting} in {}; `co publish` logs why in {publish_logs}\n",
                 store.root().display()
@@ -414,7 +477,10 @@ impl Table {
             }
             let Ok(turn) = turns.turn(pr);
             let turn = turn?;
-            Some(format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since))
+            Some(format!(
+                "  {pr}  waiting on {} since {}\n",
+                turn.who, turn.since
+            ))
         };
         task.prs.keys().filter_map(line).collect()
     }

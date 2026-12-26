@@ -2,14 +2,34 @@
 
 use std::sync::Arc;
 
-use co_core::Way;
-use co_core::daemon::Serves;
+use co_core::{
+    Way,
+    daemon::Serves,
+};
 
-use super::judged::Judges;
-use super::routes::{Became, FromBrowser, KeepsSeen, PressRoute};
-use crate::button::Sent;
-use crate::door::{Browser, SignInError, SignIns, Through};
-use crate::word::{Came, WordMail, Worded};
+use super::{
+    judged::Judges,
+    routes::{
+        Became,
+        FromBrowser,
+        KeepsSeen,
+        PressRoute,
+    },
+};
+use crate::{
+    button::Sent,
+    door::{
+        Browser,
+        SignInError,
+        SignIns,
+        Through,
+    },
+    word::{
+        Came,
+        WordMail,
+        Worded,
+    },
+};
 
 /// What each press is refused with.
 const A_COPY: &str = "This is a test copy of the page: buttons do nothing here.";
@@ -31,7 +51,9 @@ impl WordsAlone {
     /// What `sent` of `browser`, which came by `way`, became.
     fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Became {
         let worded = match sent {
-            Sent::Seen { task, row, place } => return self.seen.became(task, row.as_ref(), place),
+            Sent::Seen { task, row, place } => {
+                return self.seen.became(task, row.as_ref(), place)
+            }
             Sent::Ask { word, files } => self.words.ask(word, files),
             Sent::Word(form) => {
                 let came = Came {
@@ -59,7 +81,10 @@ impl Serves for WordsAlone {
     type Route = PressRoute;
     type Error = SignInError;
 
-    fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Became>, SignInError> {
+    fn serve(
+        &self,
+        Through { way, ask }: Through<FromBrowser>,
+    ) -> Result<Option<Became>, SignInError> {
         let Some(browser) = self.door.press(way, &ask.pass)? else {
             return Ok(None);
         };

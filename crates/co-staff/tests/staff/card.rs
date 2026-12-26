@@ -1,14 +1,21 @@
 //! Each kind of standing member's card over the sample templates against its whole text, kept in `tests/card/`.
 
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::symlink,
+};
 
-use co_core::company::OWNER;
-use co_core::{At, Build};
+use co_core::{
+    At,
+    Build,
+    company::OWNER,
+};
 use co_staff::card::Card;
-use co_store::Template;
-use co_store::roster::Member;
+use co_store::{
+    Template,
+    roster::Member,
+};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -33,13 +40,20 @@ impl Company {
         let company = Company(TempDir::new()?);
         let build = company.0.path().join("build");
         fs::create_dir(&build)?;
-        symlink(Build::compiled().path().join("templates"), build.join("templates"))?;
+        symlink(
+            Build::compiled().path().join("templates"),
+            build.join("templates"),
+        )?;
         fs::write(
             build.join("limits.toml"),
             "[[limit]]\nmember = \"dev-2\"\nnever = \"reviews\"\nreason = \"a word\"\n",
         )?;
-        fs::write(build.join("reviews.toml"), "task = \"\"\nroles = [\"developer\"]\n")?;
-        let briefed = "[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\n";
+        fs::write(
+            build.join("reviews.toml"),
+            "task = \"\"\nroles = [\"developer\"]\n",
+        )?;
+        let briefed =
+            "[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\n";
         fs::write(
             build.join("roles.toml"),
             format!("[role.developer]\n\n[role.on-call]\n\n{briefed}"),
@@ -58,7 +72,12 @@ impl Company {
 }
 
 /// A member hired on the fixtures' day.
-fn member(name: &str, role: &str, persona: &str, harness: &str) -> Result<Member, Box<dyn Error>> {
+fn member(
+    name: &str,
+    role: &str,
+    persona: &str,
+    harness: &str,
+) -> Result<Member, Box<dyn Error>> {
     Ok(Member {
         session: format!("local_{name}"),
         name: name.to_owned(),
@@ -165,7 +184,10 @@ fn a_card_without_templates_keeps_its_loop() -> Outcome {
     fs::remove_file(company.0.path().join("build/templates"))?;
     let dev = member("dev-1", "developer", PERSONA, "claude")?;
     let card = company.card(&dev, false)?;
-    assert!(card.starts_with("2. Company messages come with their text"), "{card}");
+    assert!(
+        card.starts_with("2. Company messages come with their text"),
+        "{card}"
+    );
     assert!(card.contains(&format!("`{CO} msg wait`")), "{card}");
     Ok(())
 }

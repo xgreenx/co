@@ -3,11 +3,21 @@
 //! `account/rateLimits/read` with the plan's limits after a notice. A sign-in is a file
 //! `$CODEX_HOME/auth.json`, and the threads it started are listed in `$CODEX_HOME/threads`, one id per line.
 
-use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, Read, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::{
+    env,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        BufRead,
+        Read,
+        Write,
+    },
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use serde::Deserialize;
 
@@ -34,15 +44,22 @@ struct ThreadStarted {
 /// What the launcher asked for.
 enum Asked {
     Status,
-    Exec { resume: Option<String>, prompt: String },
+    Exec {
+        resume: Option<String>,
+        prompt: String,
+    },
     AppServer,
 }
 
 impl Asked {
     fn of(args: &[String]) -> Asked {
         match args {
-            [login, status, ..] if login == "login" && status == "status" => Asked::Status,
-            [exec, rest @ ..] if exec == "exec" && rest.iter().any(|arg| arg == "--json") => {
+            [login, status, ..] if login == "login" && status == "status" => {
+                Asked::Status
+            }
+            [exec, rest @ ..]
+                if exec == "exec" && rest.iter().any(|arg| arg == "--json") =>
+            {
                 let resume = rest
                     .iter()
                     .position(|arg| arg == "resume")
@@ -51,7 +68,9 @@ impl Asked {
                 let prompt = match last.as_str() {
                     "-" => {
                         let mut text = String::new();
-                        io::stdin().read_to_string(&mut text).expect("the prompt on stdin");
+                        io::stdin()
+                            .read_to_string(&mut text)
+                            .expect("the prompt on stdin");
                         text
                     }
                     text => text.to_owned(),
@@ -59,7 +78,9 @@ impl Asked {
                 Asked::Exec { resume, prompt }
             }
             [server, ..] if server == "app-server" => Asked::AppServer,
-            _ => panic!("the fake codex serves `login status`, `exec --json` and `app-server`, not {args:?}"),
+            _ => panic!(
+                "the fake codex serves `login status`, `exec --json` and `app-server`, not {args:?}"
+            ),
         }
     }
 }
@@ -73,7 +94,8 @@ impl Home {
     }
 
     fn knows(&self, thread: &str) -> bool {
-        fs::read_to_string(self.0.join("threads")).is_ok_and(|threads| threads.lines().any(|line| line == thread))
+        fs::read_to_string(self.0.join("threads"))
+            .is_ok_and(|threads| threads.lines().any(|line| line == thread))
     }
 
     fn keep(&self, thread: &str) {
@@ -104,11 +126,15 @@ fn main() -> ExitCode {
             }
         }
         Asked::Exec {
-            resume: Some(thread), ..
-        } if !home.knows(&thread) => (String::new(), LOST.replace(LOST_THREAD, &thread), 1),
+            resume: Some(thread),
+            ..
+        } if !home.knows(&thread) => {
+            (String::new(), LOST.replace(LOST_THREAD, &thread), 1)
+        }
         Asked::Exec { resume, prompt } => {
             let first = NEW_THREAD.lines().next().expect("a recorded line");
-            let started: ThreadStarted = serde_json::from_str(first).expect("thread.started");
+            let started: ThreadStarted =
+                serde_json::from_str(first).expect("thread.started");
             if resume.is_none() {
                 home.keep(&started.thread_id);
             }

@@ -1,19 +1,46 @@
 //! Who the company's members are: every task's assignments, by role in its open tasks, and the standing staff, less
 //! the sessions that left the staff.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    time::Duration,
+};
 
 use co_core::{
-    ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, Refuses, RoleNames, SessionRecord, SessionRecords,
+    ClosedTasks,
+    CompanySession,
+    MANAGER,
+    MemberName,
+    Refusal,
+    Refuses,
+    RoleNames,
+    SessionRecord,
+    SessionRecords,
     SessionsError,
 };
 use indexmap::IndexMap;
 use thiserror::Error;
 
-use super::{Hire, Left, Roster, RosterError, Session};
-use crate::store::{ReadStore, StoreError};
-use crate::task::{Task, Tasks};
+use super::{
+    Hire,
+    Left,
+    Roster,
+    RosterError,
+    Session,
+};
+use crate::{
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Task,
+        Tasks,
+    },
+};
 
 /// How long a member of each role stays quiet after its first unread line, so a burst of lines is one delivery. A line
 /// wakes a member of no listed role at once, and the rest of its burst comes with that turn's tool results.
@@ -56,7 +83,10 @@ impl Refuses for DirectoryError {}
 impl Directory {
     /// The members `tasks` assign, in order, a later name over an earlier, and `roster`'s standing ones over both; none
     /// of the sessions that left it.
-    pub fn of<'t>(tasks: impl IntoIterator<Item = &'t Task>, roster: &Roster) -> Directory {
+    pub fn of<'t>(
+        tasks: impl IntoIterator<Item = &'t Task>,
+        roster: &Roster,
+    ) -> Directory {
         let former = roster.former();
         let mut directory = Directory {
             former: former
@@ -76,31 +106,47 @@ impl Directory {
                     continue;
                 }
                 let known = directory.names.get(member).filter(|name| !name.is_empty());
-                let name = match task.names.get(member).filter(|name| !name.is_empty()).or(known) {
+                let name = match task
+                    .names
+                    .get(member)
+                    .filter(|name| !name.is_empty())
+                    .or(known)
+                {
                     Some(name) => name.clone(),
                     None if role == MANAGER => MANAGER.to_owned(),
                     None => String::new(),
                 };
                 directory.names.insert(member.clone(), name);
                 if task.open() {
-                    directory.roles.entry(role.clone()).or_default().insert(member.clone());
+                    directory
+                        .roles
+                        .entry(role.clone())
+                        .or_default()
+                        .insert(member.clone());
                 }
             }
         }
         for member in roster.members() {
-            directory.names.insert(member.session.clone(), member.name.clone());
+            directory
+                .names
+                .insert(member.session.clone(), member.name.clone());
             directory
                 .roles
                 .entry(member.role.clone())
                 .or_default()
                 .insert(member.session.clone());
-            directory.staff.insert(member.session.clone(), member.role.clone());
+            directory
+                .staff
+                .insert(member.session.clone(), member.role.clone());
         }
         directory
     }
 
     /// The Claude conversations of every session that is or was a member, as `records` and the tasks name them.
-    pub fn conversations(&self, records: &SessionRecords) -> Result<BTreeSet<String>, SessionsError> {
+    pub fn conversations(
+        &self,
+        records: &SessionRecords,
+    ) -> Result<BTreeSet<String>, SessionsError> {
         let ours: Vec<&String> = self.names.keys().chain(self.former.keys()).collect();
         let sessions = records.all()?.0;
         let ran = sessions
@@ -120,7 +166,10 @@ impl Directory {
 
     /// The name of the member that `session` runs as, or its id when it is none. The tasks are read only for a session
     /// that is not on the staff.
-    pub fn caller(store: &ReadStore, session: &Session) -> Result<String, DirectoryError> {
+    pub fn caller(
+        store: &ReadStore,
+        session: &Session,
+    ) -> Result<String, DirectoryError> {
         if let Some(member) = store.roster()?.by_session(&session.id) {
             return Ok(member.name.clone());
         }
@@ -133,7 +182,10 @@ impl Directory {
 
     /// Whether `session` runs as a manager: the standing one, or that of an open task. The tasks are read only where
     /// the staff does not tell.
-    pub fn managed_by(store: &ReadStore, session: &Session) -> Result<bool, DirectoryError> {
+    pub fn managed_by(
+        store: &ReadStore,
+        session: &Session,
+    ) -> Result<bool, DirectoryError> {
         let standing = store
             .roster()?
             .by_session(&session.id)
@@ -204,7 +256,8 @@ impl Directory {
     /// The session, other than the one `hire` names, that has its name in an open task and no place on the staff: the
     /// hire would take its messages.
     pub fn loses(&self, hire: &Hire<'_>) -> Option<&str> {
-        let at_work = |member: &String| self.roles.values().any(|members| members.contains(member));
+        let at_work =
+            |member: &String| self.roles.values().any(|members| members.contains(member));
         self.names
             .iter()
             .filter(|(member, held)| *held == hire.name && *member != hire.session)
@@ -235,8 +288,15 @@ impl Directory {
     /// The members a message to `role` is for: who has it on the staff or in an open task, but for a standing member
     /// of another role, who gets it only where nobody else does. Every manager is one, of a task too.
     pub fn holders(&self, role: &str) -> Vec<&str> {
-        let held = || self.roles.get(role).into_iter().flatten().map(String::as_str);
-        let elsewhere = |member: &str| self.staff.get(member).is_some_and(|own| own != role);
+        let held = || {
+            self.roles
+                .get(role)
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+        };
+        let elsewhere =
+            |member: &str| self.staff.get(member).is_some_and(|own| own != role);
         let holders: Vec<&str> = held().filter(|member| !elsewhere(member)).collect();
         match role == MANAGER || holders.is_empty() {
             true => held().collect(),
@@ -249,7 +309,10 @@ impl Directory {
     /// staff's names come first, since an old task row may hold a name as its session id.
     pub fn resolve(&self, address: &str) -> Result<Vec<String>, Refusal> {
         let named = self.names.iter().find(|(_, name)| *name == address);
-        if let (Some((member, _)), Some(role)) = (named, self.called.key(address).filter(|role| *role != address)) {
+        if let (Some((member, _)), Some(role)) = (
+            named,
+            self.called.key(address).filter(|role| *role != address),
+        ) {
             return Err(Refusal::new(format!(
                 "{address} names the member {member} and is what role.{role} is called: call the role otherwise in \
                  roles.toml, or write to {member} or {role}"
@@ -309,7 +372,9 @@ impl Directory {
 
     /// The member's name as [`Directory::label`] gives it; its session where a task recorded a text that is no name.
     pub fn name_of(&self, member: &CompanySession) -> MemberName {
-        self.label(member.as_str()).parse().unwrap_or_else(|_| member.into())
+        self.label(member.as_str())
+            .parse()
+            .unwrap_or_else(|_| member.into())
     }
 
     /// The member's quiet window: the longest of its roles', or none.

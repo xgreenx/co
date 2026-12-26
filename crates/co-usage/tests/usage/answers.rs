@@ -1,15 +1,34 @@
 //! An answer reads only the logs that grew since the last, and a restarted tally goes on from the reads it kept.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+};
 
-use co_usage::{Ask, Document};
-use jiff::{SignedDuration, Timestamp};
+use co_usage::{
+    Ask,
+    Document,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use co_core::Presence;
 
-use crate::fixture::{Company, Counts, Line, Tool, co, job, opened};
+use crate::fixture::{
+    Company,
+    Counts,
+    Line,
+    Tool,
+    co,
+    job,
+    opened,
+};
 
 /// A developer's transcript with turns on two tasks and a subagent, and the manager's.
 fn company() -> Company {
@@ -50,7 +69,11 @@ fn an_answer_reads_only_the_folders_that_changed() {
     at_once.first_pass();
     let read = at_once.folders_read();
     at_once.answer(&co(), Timestamp::UNIX_EPOCH);
-    assert_eq!(at_once.folders_read(), 2 * read, "each as new as its listing");
+    assert_eq!(
+        at_once.folders_read(),
+        2 * read,
+        "each as new as its listing"
+    );
 
     let tally = company.tally();
     tally.first_pass();
@@ -65,7 +88,11 @@ fn an_answer_reads_only_the_folders_that_changed() {
     ]);
     company.running("cd2", "local_d", Some("idle"));
     let after = tally.answer(&co(), later);
-    assert_eq!(tally.folders_read(), read + 1, "the folder of the new transcript");
+    assert_eq!(
+        tally.folders_read(),
+        read + 1,
+        "the folder of the new transcript"
+    );
     assert_eq!(after.input("T-0001") - before.input("T-0001"), 77);
 }
 
@@ -103,7 +130,8 @@ fn an_equal_ask_within_a_minute_takes_the_last_answer_and_reads_no_log() {
     assert_eq!(tally.served(&co(), within), before);
     assert_eq!(tally.opened(), read);
 
-    let after = tally.served(&co(), Timestamp::UNIX_EPOCH + SignedDuration::from_secs(60));
+    let after =
+        tally.served(&co(), Timestamp::UNIX_EPOCH + SignedDuration::from_secs(60));
     assert_eq!(after.input("T-0001") - before.input("T-0001"), 99);
 }
 
@@ -114,7 +142,10 @@ fn an_answer_that_left_a_place_unread_serves_no_second_ask() {
     let tally = company.tally();
     tally.first_pass();
     let project = company.project();
-    let set = |mode: u32| fs::set_permissions(&project, Permissions::from_mode(mode)).unwrap_or_else(|e| panic!("{e}"));
+    let set = |mode: u32| {
+        fs::set_permissions(&project, Permissions::from_mode(mode))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
 
     set(0o000);
     let half = tally.served(&co(), Timestamp::UNIX_EPOCH);
@@ -252,7 +283,10 @@ fn a_count_since_a_day_leaves_the_earlier_turns_out_and_stands_in_for_no_whole_o
         whole.inputs(),
         "from its first day on, it is the whole"
     );
-    assert_eq!(tally.answer(&co(), Timestamp::UNIX_EPOCH).inputs(), whole.inputs());
+    assert_eq!(
+        tally.answer(&co(), Timestamp::UNIX_EPOCH).inputs(),
+        whole.inputs()
+    );
 }
 
 #[test]
@@ -275,7 +309,8 @@ fn a_restart_resumes_each_log_from_its_kept_position() {
     grown.first_pass();
     assert_eq!(grown.opened(), 1);
     assert_eq!(
-        grown.answer(&co(), Timestamp::UNIX_EPOCH).input("T-0001") - before.input("T-0001"),
+        grown.answer(&co(), Timestamp::UNIX_EPOCH).input("T-0001")
+            - before.input("T-0001"),
         99
     );
 }
@@ -288,7 +323,10 @@ fn a_read_that_could_not_be_kept_is_kept_with_the_next() {
     tally.first_pass();
     let transcript = company.transcript("cd");
     let kept = company.places().kept.join("logs");
-    let mode = |mode: u32| fs::set_permissions(&kept, Permissions::from_mode(mode)).unwrap_or_else(|e| panic!("{e}"));
+    let mode = |mode: u32| {
+        fs::set_permissions(&kept, Permissions::from_mode(mode))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
     mode(0o500);
     transcript.append(&[
         Line::user("Work on T-0001", "13:00"),
@@ -307,7 +345,10 @@ fn a_read_that_could_not_be_kept_is_kept_with_the_next() {
     let restarted = company.tally();
     restarted.first_pass();
     assert_eq!(restarted.opened(), 0);
-    assert_eq!(restarted.answer(&co(), Timestamp::UNIX_EPOCH).inputs(), after.inputs());
+    assert_eq!(
+        restarted.answer(&co(), Timestamp::UNIX_EPOCH).inputs(),
+        after.inputs()
+    );
 }
 
 #[test]
@@ -356,9 +397,11 @@ fn an_answer_whose_listing_failed_is_not_kept() {
     // The project folder fails to list from the start: the answer holds no transcript's spend.
     let company = company();
     let project = company.project();
-    fs::set_permissions(&project, Permissions::from_mode(0o000)).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&project, Permissions::from_mode(0o000))
+        .unwrap_or_else(|e| panic!("{e}"));
     let partial = company.answer(&co());
-    fs::set_permissions(&project, Permissions::from_mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&project, Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(partial.unlisted, 1);
     company.rebuilt();
 
@@ -368,7 +411,8 @@ fn an_answer_whose_listing_failed_is_not_kept() {
 impl Company {
     /// Marks the reads it kept as another build's.
     fn rebuilt(&self) {
-        fs::write(self.places().kept.join("code"), "another build").unwrap_or_else(|e| panic!("{e}"));
+        fs::write(self.places().kept.join("code"), "another build")
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// A tally's answer after one good pass and its answer again with the project folder's mode set to `mode`, the
@@ -379,7 +423,8 @@ impl Company {
         let before = tally.answer(&co(), Timestamp::UNIX_EPOCH);
         let project = self.project();
         let set = |mode: u32| {
-            fs::set_permissions(&project, Permissions::from_mode(mode)).unwrap_or_else(|e| panic!("{e}"));
+            fs::set_permissions(&project, Permissions::from_mode(mode))
+                .unwrap_or_else(|e| panic!("{e}"));
         };
         set(mode);
         let during = tally.answer(&co(), Timestamp::UNIX_EPOCH);
@@ -462,7 +507,8 @@ fn a_projects_folder_gone_drops_every_transcripts_spend() {
 /// anew after the message log was read, and an answer before the first pass ends counts as whole.
 #[test]
 fn a_message_log_or_session_records_that_do_not_list_count_as_not_read() {
-    let places = |company: &Company| [company.places().messages, company.places().sessions.0];
+    let places =
+        |company: &Company| [company.places().messages, company.places().sessions.0];
     for place in 0..2 {
         let company = company();
         let folder = &places(&company)[place];
@@ -470,7 +516,15 @@ fn a_message_log_or_session_records_that_do_not_list_count_as_not_read() {
             fs::remove_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
         }
         fs::write(folder, "").unwrap_or_else(|e| panic!("{e}"));
-        let first = company.tally().answer(&co(), Timestamp::UNIX_EPOCH).unlisted;
-        assert_eq!((first, company.answer(&co()).unlisted), (1, 1), "{}", folder.display());
+        let first = company
+            .tally()
+            .answer(&co(), Timestamp::UNIX_EPOCH)
+            .unlisted;
+        assert_eq!(
+            (first, company.answer(&co()).unlisted),
+            (1, 1),
+            "{}",
+            folder.display()
+        );
     }
 }

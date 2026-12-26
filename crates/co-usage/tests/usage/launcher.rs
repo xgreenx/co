@@ -1,13 +1,37 @@
 //! A member in agy runs under `co harness run`: its launcher writes each turn's tokens to `usage.jsonl`.
 
-use std::fs::{self, File};
-use std::time::{Duration, UNIX_EPOCH};
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    time::{
+        Duration,
+        UNIX_EPOCH,
+    },
+};
 
-use co_core::{CliTokens, Presence};
-use co_usage::{Ask, TurnLine};
+use co_core::{
+    CliTokens,
+    Presence,
+};
+use co_usage::{
+    Ask,
+    TurnLine,
+};
 use serde::Serialize;
 
-use crate::fixture::{Company, Counts, Log, Mail, PR_9, Spent, SpentTokens, co, standing};
+use crate::fixture::{
+    Company,
+    Counts,
+    Log,
+    Mail,
+    PR_9,
+    Spent,
+    SpentTokens,
+    co,
+    standing,
+};
 
 /// A launcher's `record.json`, by the field the tally reads.
 #[derive(Serialize)]
@@ -19,7 +43,12 @@ struct Record {
 fn neon() -> (Company, Ask) {
     let company = Company::new();
     Log(company.places().messages.join("events.jsonl")).write(&[
-        Mail::sent("M-0011", "local_l", &["local_moss-1"], &format!("Fix {PR_9}.")),
+        Mail::sent(
+            "M-0011",
+            "local_l",
+            &["local_moss-1"],
+            &format!("Fix {PR_9}."),
+        ),
         Mail::sent("M-0012", "local_l", &["local_l"], "T-0001 is yours."),
     ]);
     let mut ask = co();
@@ -78,7 +107,9 @@ fn a_codex_members_turn_costs_astras_price_on_its_task() {
         &format!("Fix {PR_9}."),
     )]);
     let turn = TurnLine {
-        at: "2026-11-01T12:00:00Z".parse().unwrap_or_else(|e| panic!("{e}")),
+        at: "2026-11-01T12:00:00Z"
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
         model: "gpt-6.3-astra".to_owned(),
         asked: vec!["M-0013".to_owned()],
         tokens: CliTokens {
@@ -90,7 +121,10 @@ fn a_codex_members_turn_costs_astras_price_on_its_task() {
     let written = turn.add_to(&company.launcher("amber-1"));
     written.unwrap_or_else(|e| panic!("{e}"));
     // 10,000 input at $8, 100,000 cached at $0.40 and 2,000 output at $40 per million, on the task of PR 9.
-    assert_eq!(company.answer(&ask).member_usd("T-0003", "local_amber-1"), 0.2);
+    assert_eq!(
+        company.answer(&ask).member_usd("T-0003", "local_amber-1"),
+        0.2
+    );
 }
 
 #[test]
@@ -98,7 +132,8 @@ fn a_harness_member_reads_busy_from_its_turns_start_and_idle_from_its_end() {
     // A harness member has no Claude process record: the launcher's record says whether it is mid-turn.
     let (company, mut ask) = neon();
     let folder = company.launcher("moss-1");
-    Log(folder.join("usage.jsonl")).write(&[one_word("2026-11-01T12:00:00Z", &["M-0011"])]);
+    Log(folder.join("usage.jsonl"))
+        .write(&[one_word("2026-11-01T12:00:00Z", &["M-0011"])]);
     let ended = (Some("2026-11-01T12:00:00Z"), vec!["T-0003".to_owned()]);
     // 2026-11-01T12:30:00Z.
     let started = UNIX_EPOCH + Duration::from_secs(1_793_536_200);

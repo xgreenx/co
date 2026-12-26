@@ -35,11 +35,28 @@ pub mod transcript;
 pub mod turn;
 mod wire;
 
-pub use document::{Ask, Document, UsageRoute};
-pub use headless::{Headless, HeadlessEnd, SignedIn};
-pub use job::{JobSpend, Jobs};
+pub use document::{
+    Ask,
+    Document,
+    UsageRoute,
+};
+pub use headless::{
+    Headless,
+    HeadlessEnd,
+    SignedIn,
+};
+pub use job::{
+    JobSpend,
+    Jobs,
+};
 pub use kept::READS;
-pub use reviews::{Reviewed, Verdicts};
+pub use reviews::{
+    Reviewed,
+    Verdicts,
+};
 pub use spend::TurnLine;
-pub use tally::{Places, Tally};
+pub use tally::{
+    Places,
+    Tally,
+};
 pub use tokens::Tokens;

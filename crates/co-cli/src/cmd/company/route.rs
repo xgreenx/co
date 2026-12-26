@@ -3,12 +3,19 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{Refusal, TaskId};
+use co_core::{
+    Refusal,
+    TaskId,
+};
 use co_messages::queue::QueueCheck;
 
 use super::Keys;
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::msg::Print,
+};
 
 /// Record the triage answers (manager).
 #[derive(Debug, Args)]
@@ -25,7 +32,11 @@ impl Command for RouteArgs {
         QueueCheck::Forward
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let RouteArgs { id, yes } = self;
         let place = &ctx.company;
         let store = place.store(&checked)?;

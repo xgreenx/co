@@ -5,33 +5,92 @@
 //! Every event (a line the CLI prints, its exit, a ring, a signal) goes through one channel and is handled on the
 //! thread that runs [`Launcher::run`], so the launcher's state has one writer.
 
-use std::collections::{BTreeSet, VecDeque};
-use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeSet,
+        VecDeque,
+    },
+    fs,
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Read,
+        Write,
+    },
+    os::unix::net::UnixListener,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        ExitStatus,
+        Stdio,
+    },
+    sync::mpsc::{
+        self,
+        Receiver,
+        Sender,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_adapters::usage::{USAGE_WITHIN, UsageRead};
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Output, Turn};
-use co_core::company::LAUNCHD_PREFIX;
-use co_core::daemon::Unanswered;
-use co_core::{CliTokens, CompanySession, LauncherRecord, MemberName, Pid, ProcessStart};
-use co_messages::envelope::MessageId;
-use co_messages::unaccepted::Unaccepted;
+use co_adapters::{
+    Adapter,
+    AdapterError,
+    Card,
+    Conversation,
+    Counted,
+    Ended,
+    Heard,
+    Output,
+    Turn,
+    usage::{
+        USAGE_WITHIN,
+        UsageRead,
+    },
+};
+use co_core::{
+    CliTokens,
+    CompanySession,
+    LauncherRecord,
+    MemberName,
+    Pid,
+    ProcessStart,
+    company::LAUNCHD_PREFIX,
+    daemon::Unanswered,
+};
+use co_messages::{
+    envelope::MessageId,
+    unaccepted::Unaccepted,
+};
 use co_session::summon::Summon;
-use co_sys::{FileLock, NewSession, OwnFolder as _};
+use co_sys::{
+    FileLock,
+    NewSession,
+    OwnFolder as _,
+};
 use co_usage::TurnLine;
 use jiff::Timestamp;
-use rustix::io::Errno;
-use rustix::process::{Pid as RawPid, Signal, kill_process_group};
+use rustix::{
+    io::Errno,
+    process::{
+        Pid as RawPid,
+        Signal,
+        kill_process_group,
+    },
+};
 use thiserror::Error;
 
-use crate::doorbell::Doorbell;
-use crate::harness::tokens::Tally as _;
+use crate::{
+    doorbell::Doorbell,
+    harness::tokens::Tally as _,
+};
 
 /// The lock a launcher holds in its folder while it runs.
 const LOCK: &str = "lock";
@@ -271,13 +330,13 @@ impl<'m> Launch<'m> {
     pub fn open(self) -> Result<Launcher<'m>, LaunchError> {
         let lock = self.lock()?;
         let record = self.record()?;
-        let listener = self
-            .doorbell
-            .listen(&self.session)
-            .map_err(|source| LaunchError::Ring {
-                session: self.session.clone(),
-                source,
-            })?;
+        let listener =
+            self.doorbell
+                .listen(&self.session)
+                .map_err(|source| LaunchError::Ring {
+                    session: self.session.clone(),
+                    source,
+                })?;
         let socket = listener
             .local_addr()
             .ok()
@@ -285,7 +344,10 @@ impl<'m> Launch<'m> {
         let (sender, events) = mpsc::channel();
         let rings = Sink(sender.clone());
         thread::spawn(move || rings.rings(&listener));
-        let built = self.build.as_deref().and_then(|link| fs::read_link(link).ok());
+        let built = self
+            .build
+            .as_deref()
+            .and_then(|link| fs::read_link(link).ok());
         let timing = self.timing;
         Ok(Launcher {
             launch: self,
@@ -312,7 +374,9 @@ impl<'m> Launch<'m> {
 
     /// Makes the launcher's folder and takes the member's lock in it.
     fn lock(&self) -> Result<FileLock, LaunchError> {
-        self.folder.make_own().map_err(LaunchError::io(&self.folder))?;
+        self.folder
+            .make_own()
+            .map_err(LaunchError::io(&self.folder))?;
         let path = self.folder.join(LOCK);
         let lock = FileLock::try_open(&path).map_err(LaunchError::io(&path))?;
         lock.ok_or(LaunchError::Held(path))
@@ -322,7 +386,8 @@ impl<'m> Launch<'m> {
     /// Refused where the record does not read: it may name one that still runs.
     fn record(&self) -> Result<LauncherRecord, LaunchError> {
         let file = self.folder.join(LauncherRecord::FILE);
-        let mut record = LauncherRecord::read(&self.folder).map_err(LaunchError::io(&file))?;
+        let mut record =
+            LauncherRecord::read(&self.folder).map_err(LaunchError::io(&file))?;
         if let Some(left) = record.harness.take().filter(ProcessStart::runs) {
             Group(left.pid.0).signal(Signal::KILL);
             tracing::warn!(
@@ -333,7 +398,9 @@ impl<'m> Launch<'m> {
         }
         record.launcher = Pid::own().read().map(|proc| proc.start());
         record.busy = false;
-        record.save(&self.folder).map_err(LaunchError::io(&self.folder))?;
+        record
+            .save(&self.folder)
+            .map_err(LaunchError::io(&self.folder))?;
         Ok(record)
     }
 }
@@ -382,7 +449,9 @@ struct Group(i32);
 impl Group {
     /// Sends `signal` to the group; a group that already ended is no error.
     fn signal(self, signal: Signal) {
-        let Some(group) = RawPid::from_raw(self.0) else { return };
+        let Some(group) = RawPid::from_raw(self.0) else {
+            return
+        };
         match kill_process_group(group, signal) {
             Ok(()) | Err(Errno::SRCH) => {}
             Err(error) => tracing::warn!(
@@ -422,7 +491,10 @@ impl Launcher<'_> {
                 return Exit::Signal(signal);
             }
             let now = Instant::now();
-            if self.running.is_none() && !self.reading && self.ask.is_some_and(|at| at <= now) {
+            if self.running.is_none()
+                && !self.reading
+                && self.ask.is_some_and(|at| at <= now)
+            {
                 if self.moved() {
                     return Exit::Reload;
                 }
@@ -487,7 +559,9 @@ impl Launcher<'_> {
     }
 
     fn current(&self, run: u64) -> bool {
-        self.running.as_ref().is_some_and(|running| running.run == run)
+        self.running
+            .as_ref()
+            .is_some_and(|running| running.run == run)
     }
 
     fn line(&mut self, from: Output, line: &str) {
@@ -545,7 +619,12 @@ impl Launcher<'_> {
         let more = match counted {
             Counted::Call(call) => call,
             Counted::Conversation(all) => {
-                let Some(more) = self.record.counted.replace(all).and_then(|before| all.since(before)) else {
+                let Some(more) = self
+                    .record
+                    .counted
+                    .replace(all)
+                    .and_then(|before| all.since(before))
+                else {
                     tracing::warn!(
                         member = %self.launch.member,
                         "co_staff::harness::launcher::Launcher::count: nothing says what the conversation had used before \
@@ -615,7 +694,10 @@ impl Launcher<'_> {
                 return;
             }
         };
-        let fresh: Vec<MessageId> = ids.into_iter().filter(|id| !self.summoned.contains(id)).collect();
+        let fresh: Vec<MessageId> = ids
+            .into_iter()
+            .filter(|id| !self.summoned.contains(id))
+            .collect();
         if fresh.is_empty() {
             return;
         }
@@ -651,7 +733,9 @@ impl Launcher<'_> {
             Err(SetupError::Adapter(error @ AdapterError::SignIn { .. })) => {
                 self.failed(Why::SignedOut(error.to_string()))
             }
-            Err(SetupError::Adapter(error @ AdapterError::Run { .. })) => self.failed(Why::Broke(error.to_string())),
+            Err(SetupError::Adapter(error @ AdapterError::Run { .. })) => {
+                self.failed(Why::Broke(error.to_string()))
+            }
             Err(error) => self.halt(&error.to_string()),
         }
     }
@@ -674,14 +758,17 @@ impl Launcher<'_> {
             .spawn();
         let mut child = match spawned {
             Ok(child) => child,
-            Err(error) => return self.failed(Why::Broke(format!("its CLI did not start: {error}"))),
+            Err(error) => {
+                return self.failed(Why::Broke(format!("its CLI did not start: {error}")))
+            }
         };
         let (Some(mut input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
             drop(child.kill());
             drop(child.wait());
-            return self.failed(Why::Broke("its CLI started without its pipes".to_owned()));
+            return self
+                .failed(Why::Broke("its CLI started without its pipes".to_owned()));
         };
         self.runs += 1;
         let run = self.runs;
@@ -734,7 +821,9 @@ impl Launcher<'_> {
         }
         let skills = home.join(self.launch.adapter.skills());
         for source in &self.launch.skills {
-            let Some(name) = source.file_name() else { continue };
+            let Some(name) = source.file_name() else {
+                continue
+            };
             Folder(source).copy_to(&skills.join(name))?;
         }
         Ok(())
@@ -743,7 +832,9 @@ impl Launcher<'_> {
     /// The summon's process exited: a done turn asks again at once, a usage limit after it lifts, and a failure after
     /// the backoff, unless it makes a crash loop.
     fn exited(&mut self, status: io::Result<ExitStatus>) {
-        let Some(running) = self.running.take() else { return };
+        let Some(running) = self.running.take() else {
+            return
+        };
         self.record.harness = None;
         self.record.busy = false;
         self.save();
@@ -784,14 +875,20 @@ impl Launcher<'_> {
                     "co_staff::harness::launcher::Launcher::exited: the plan's usage limit refused the turn"
                 );
                 let lifts = refresh
-                    .and_then(|refresh| Duration::try_from(refresh.duration_since(Timestamp::now())).ok())
+                    .and_then(|refresh| {
+                        Duration::try_from(refresh.duration_since(Timestamp::now())).ok()
+                    })
                     .unwrap_or_default();
                 self.ask = Some(now + self.limit.max(lifts));
                 self.limit = (self.limit * 2).min(timing.limit_max);
             }
             (_, true) => self.signed_out(),
-            (Some(Ended::Failed(error)), false) => self.failed(Why::Broke(format!("its turn failed: {error}"))),
-            (None, false) => self.failed(Why::Broke(format!("its CLI exited ({status:?}) before its turn ended"))),
+            (Some(Ended::Failed(error)), false) => {
+                self.failed(Why::Broke(format!("its turn failed: {error}")))
+            }
+            (None, false) => self.failed(Why::Broke(format!(
+                "its CLI exited ({status:?}) before its turn ended"
+            ))),
         }
     }
 
@@ -855,9 +952,13 @@ impl Launcher<'_> {
     fn signed_out(&mut self) {
         let home = self.launch.folder.join(STATE);
         match self.launch.adapter.signed_in(&self.launch.card, &home) {
-            Err(error @ AdapterError::SignIn { .. }) => self.failed(Why::SignedOut(error.to_string())),
+            Err(error @ AdapterError::SignIn { .. }) => {
+                self.failed(Why::SignedOut(error.to_string()))
+            }
             Ok(()) => self.refused("its own status says the sign-in stands"),
-            Err(error) => self.refused(&format!("its own status gave no answer: {error}")),
+            Err(error) => {
+                self.refused(&format!("its own status gave no answer: {error}"))
+            }
         }
     }
 
@@ -895,7 +996,10 @@ impl Launcher<'_> {
         tracing::warn!(member = %self.launch.member, why = %said, "co_staff::harness::launcher::Launcher::failed");
         let timing = self.launch.timing;
         let now = Instant::now();
-        self.failures.push_back(Failure { at: now, signed_out });
+        self.failures.push_back(Failure {
+            at: now,
+            signed_out,
+        });
         while self
             .failures
             .front()
@@ -906,7 +1010,9 @@ impl Launcher<'_> {
         if self.failures.len() >= timing.crash_ends {
             let summons = self.failures.len();
             let why = match self.failures.iter().all(|failure| failure.signed_out) {
-                true => format!("{said}; its own status said so at {summons} summons in a row"),
+                true => format!(
+                    "{said}; its own status said so at {summons} summons in a row"
+                ),
                 false => format!(
                     "its {} CLI failed {summons} summons in a row within {:?}; the last: {said}",
                     self.launch.adapter.vendor(),
@@ -948,7 +1054,9 @@ impl Launcher<'_> {
 
     /// Stops the running process's group: SIGTERM, then SIGKILL once `stop` passed with no exit.
     fn stop_turn(&mut self) {
-        let Some(running) = &mut self.running else { return };
+        let Some(running) = &mut self.running else {
+            return
+        };
         running.stopped = true;
         let (run, pid) = (running.run, running.pid);
         for signal in [Signal::TERM, Signal::KILL] {
@@ -959,7 +1067,9 @@ impl Launcher<'_> {
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
                 match event {
-                    Event::Exited(exited, status) if exited == run => return self.exited(status),
+                    Event::Exited(exited, status) if exited == run => {
+                        return self.exited(status)
+                    }
                     Event::Stop(signal) => self.signal = self.signal.or(Some(signal)),
                     Event::Usage(read) => self.read(read),
                     Event::Line(..) | Event::Exited(..) | Event::Ring => {}
@@ -986,7 +1096,9 @@ impl Launcher<'_> {
 
     /// Whether the co build the launcher started on was replaced.
     fn moved(&self) -> bool {
-        let Some(link) = &self.launch.build else { return false };
+        let Some(link) = &self.launch.build else {
+            return false
+        };
         fs::read_link(link).ok() != self.built
     }
 }

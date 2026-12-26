@@ -1,14 +1,33 @@
 //! What the gh shim reads of a final argv and environment: `build/tests/test_shim.py`'s `Judge`, at the answer this
 //! crate gives.
 
-use std::ffi::OsString;
-use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    io::{
+        self,
+        Read as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use tempfile::TempDir;
 
-use co_command::shim::{Expanded, GhAlias, GhCall, OpeningKind, Shim, ShimEnv, ShimError};
-use co_core::{Acts, Env};
+use co_command::shim::{
+    Expanded,
+    GhAlias,
+    GhCall,
+    OpeningKind,
+    Shim,
+    ShimEnv,
+    ShimError,
+};
+use co_core::{
+    Acts,
+    Env,
+};
 use co_fixtures::Program;
 
 const REPO: &str = "ada/company";
@@ -73,10 +92,17 @@ fn an_alias_fills_as_gh_fills_it() {
         ("pr $1 $1", &["a"], &["pr", "a", "a"]),
         ("pr view $1 # -R o/r", &["9"], &["pr", "view", "9"]),
     ] {
-        assert_eq!(alias(text, args).expect("expanded"), words(expected), "{text}");
+        assert_eq!(
+            alias(text, args).expect("expanded"),
+            words(expected),
+            "{text}"
+        );
     }
     for (text, args) in [("x $3", &["a"][..]), ("x $0", &["a"]), ("x $1", &[])] {
-        assert!(matches!(alias(text, args), Err(ShimError::NoArgument(_))), "{text}");
+        assert!(
+            matches!(alias(text, args), Err(ShimError::NoArgument(_))),
+            "{text}"
+        );
     }
 }
 
@@ -103,7 +129,10 @@ fn reads_are_a_list_and_everything_else_writes() {
         &["auth", "status"],
     ];
     for args in reads {
-        assert!(GhCall::of(&words(args)).expect("a call").reads(), "{args:?}");
+        assert!(
+            GhCall::of(&words(args)).expect("a call").reads(),
+            "{args:?}"
+        );
     }
     assert!(GhCall::of(&words(&["--version"])).expect("a call").reads());
     let writes: [&[&str]; 18] = [
@@ -127,14 +156,18 @@ fn reads_are_a_list_and_everything_else_writes() {
         &["variable", "set", "X"],
     ];
     for args in writes {
-        assert!(!GhCall::of(&words(args)).expect("a call").reads(), "{args:?}");
+        assert!(
+            !GhCall::of(&words(args)).expect("a call").reads(),
+            "{args:?}"
+        );
     }
 }
 
 /// Judge.test_the_repo_comes_from_the_command_or_the_folder: the repository a write names
 #[test]
 fn the_repo_comes_from_the_command_or_none() {
-    let repo = |args: &[&str], env: &Env| GhCall::of(&words(args)).expect("a call").repo(env);
+    let repo =
+        |args: &[&str], env: &Env| GhCall::of(&words(args)).expect("a call").repo(env);
     let none = Env::default();
     assert_eq!(
         repo(&["issue", "create", "-R", "Ada/Company", "-t", "x"], &none).as_deref(),
@@ -151,11 +184,20 @@ fn the_repo_comes_from_the_command_or_none() {
         "gh takes it from the folder"
     );
     let gh_repo = Env::of(&[("GH_REPO", "Ada/Company")]);
-    assert_eq!(repo(&["issue", "create", "-t", "x"], &gh_repo).as_deref(), Some(REPO));
+    assert_eq!(
+        repo(&["issue", "create", "-t", "x"], &gh_repo).as_deref(),
+        Some(REPO)
+    );
     let route = format!("repos/{REPO}/issues");
-    assert_eq!(repo(&["api", &route, "-f", "title=x"], &none).as_deref(), Some(REPO));
+    assert_eq!(
+        repo(&["api", &route, "-f", "title=x"], &none).as_deref(),
+        Some(REPO)
+    );
     let full = format!("https://api.github.com/{route}");
-    assert_eq!(repo(&["api", &full, "-f", "title=x"], &none).as_deref(), Some(REPO));
+    assert_eq!(
+        repo(&["api", &full, "-f", "title=x"], &none).as_deref(),
+        Some(REPO)
+    );
     assert_eq!(
         repo(&["api", "user/repos", "-f", "name=x"], &none).as_deref(),
         Some("user/repos")
@@ -202,7 +244,11 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
     assert_eq!(given.clone().for_gh(Some(&token)), expected);
     let mut owner = expected;
     owner.0.remove(&OsString::from("GH_TOKEN"));
-    assert_eq!(given.for_gh(None), owner, "the owner's login: no token at all");
+    assert_eq!(
+        given.for_gh(None),
+        owner,
+        "the owner's login: no token at all"
+    );
 }
 
 /// Breaks: take a flag's value for `--draft`; take a draft for a ready one, or a dry run or a pull request made a draft
@@ -221,7 +267,9 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
     };
     let kind = |line: &str| {
         let args: Vec<&str> = line.split(' ').chain(["-R", "Acme/shop"]).collect();
-        let (opening, _) = shim.opening(&words(&args), None, &mut io::empty()).expect("a call");
+        let (opening, _) = shim
+            .opening(&words(&args), None, &mut io::empty())
+            .expect("a call");
         opening.map(|opening| {
             assert_eq!(opening.repo.as_deref(), Some("acme/shop"), "{line}");
             opening.kind
@@ -283,7 +331,9 @@ fn an_api_call_opens_a_pull_request_too() {
         acts: &Acts::read(Path::new("no folder"), true),
     };
     let opens = |args: &[&str], stdin: &str| {
-        let (opening, input) = shim.opening(&words(args), None, &mut stdin.as_bytes()).expect("a call");
+        let (opening, input) = shim
+            .opening(&words(args), None, &mut stdin.as_bytes())
+            .expect("a call");
         let mut kept = String::new();
         if let Some(mut input) = input {
             input.read_to_string(&mut kept).expect("the kept input");
@@ -330,13 +380,25 @@ fn gh_expands_its_own_commands_aliases_and_extensions() {
         acts: &Acts::read(Path::new("no folder"), true),
     };
     let expand = |args: &[&str]| shim.expand_gh(&words(args)).expect("expanded");
-    assert_eq!(expand(&["pr", "view"]), Expanded::Args(words(&["pr", "view"])));
+    assert_eq!(
+        expand(&["pr", "view"]),
+        Expanded::Args(words(&["pr", "view"]))
+    );
     assert_eq!(expand(&["--help"]), Expanded::Args(words(&["--help"])));
-    assert_eq!(expand(&["mm", "9"]), Expanded::Args(words(&["pr", "merge", "9"])));
-    assert_eq!(expand(&["m", "9"]), Expanded::Args(words(&["pr", "merge", "9"])));
+    assert_eq!(
+        expand(&["mm", "9"]),
+        Expanded::Args(words(&["pr", "merge", "9"]))
+    );
+    assert_eq!(
+        expand(&["m", "9"]),
+        Expanded::Args(words(&["pr", "merge", "9"]))
+    );
     for (args, expected) in [
         (&["pr", "zz", "9"][..], &["pr", "view", "9"][..]),
-        (&["-R", "o/r", "pr", "zz", "9"], &["pr", "view", "-R", "o/r", "9"]),
+        (
+            &["-R", "o/r", "pr", "zz", "9"],
+            &["pr", "view", "-R", "o/r", "9"],
+        ),
         (&["repo", "autolink", "zz"], &["pr", "view"]),
         (&["pr", "lock", "9"], &["pr", "lock", "9"]),
         (&["pr", "yy", "9"], &["pr", "yy", "9"]),

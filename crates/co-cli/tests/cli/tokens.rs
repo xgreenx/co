@@ -1,16 +1,50 @@
 //! Whom the daemon hands a token of the App, and for what.
 
-use std::fs;
-use std::process::{self, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::{
+    fs,
+    process::{
+        self,
+        Command,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_cli::cmd::daemon::installed::Installed;
-use co_cli::cmd::daemon::tokens::Tokens;
-use co_command::ghapp::handed::{ForgetRoute, Handed, Refused, Secret, TokenRoute, Wanted};
-use co_command::ghapp::{Age, AppError, Mint, Scope};
-use co_core::daemon::{Caller, Handler as _, Reply, Route};
-use co_core::{Build, Refusal};
-use co_messages::answer::{Asking, Identify};
+use co_cli::cmd::daemon::{
+    installed::Installed,
+    tokens::Tokens,
+};
+use co_command::ghapp::{
+    Age,
+    AppError,
+    Mint,
+    Scope,
+    handed::{
+        ForgetRoute,
+        Handed,
+        Refused,
+        Secret,
+        TokenRoute,
+        Wanted,
+    },
+};
+use co_core::{
+    Build,
+    Refusal,
+    daemon::{
+        Caller,
+        Handler as _,
+        Reply,
+        Route,
+    },
+};
+use co_messages::answer::{
+    Asking,
+    Identify,
+};
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
@@ -91,7 +125,9 @@ impl Desk {
         };
         let ask = to_raw_value(ask).expect("an ask");
         match self.tokens.handle(&caller, R::NAME, &ask) {
-            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+            Reply::Answer(answer) => {
+                Ok(serde_json::from_str(answer.get()).expect("an answer"))
+            }
             Reply::Refused(why) => Err(why),
         }
     }
@@ -109,7 +145,8 @@ fn pushes() -> Wanted {
 fn a_member_s_co_gets_the_token_it_asks_for() {
     let desk = Desk::new(Roster::Member);
     let own = process::id();
-    let handed = |wanted: &Wanted| desk.ask::<TokenRoute>(own, wanted).expect("an answer");
+    let handed =
+        |wanted: &Wanted| desk.ask::<TokenRoute>(own, wanted).expect("an answer");
     let token = |token: &str| Handed::Token(Secret(token.to_owned()));
     assert_eq!(handed(&pushes()), token("Push ada/company"));
     let reads = Wanted::Account {
@@ -121,7 +158,8 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
         repo: "ada/company".to_owned(),
         token: Secret("old".to_owned()),
     };
-    desk.ask::<ForgetRoute>(own, &refused).expect("it is forgotten");
+    desk.ask::<ForgetRoute>(own, &refused)
+        .expect("it is forgotten");
     let forgot = desk.app.forgot.lock().expect("the list").clone();
     assert_eq!(forgot, [("ada/company".to_owned(), "old".to_owned())]);
 }
@@ -130,7 +168,9 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
 #[test]
 fn a_co_that_outlived_its_session_gets_one() {
     let desk = Desk::new(Roster::Nobody);
-    let handed = desk.ask::<TokenRoute>(process::id(), &pushes()).expect("an answer");
+    let handed = desk
+        .ask::<TokenRoute>(process::id(), &pushes())
+        .expect("an answer");
     assert_eq!(handed, Handed::Token(Secret("Push ada/company".to_owned())));
 }
 
@@ -146,7 +186,9 @@ fn no_other_program_gets_one() {
         .spawn()
         .expect("another program");
     let desk = Desk::new(Roster::Member);
-    let why = desk.ask::<TokenRoute>(other.id(), &pushes()).expect_err("a refusal");
+    let why = desk
+        .ask::<TokenRoute>(other.id(), &pushes())
+        .expect_err("a refusal");
     let forgets = desk.ask::<ForgetRoute>(other.id(), &refused);
     drop(other.stdin.take());
     other.wait().expect("it ends");
@@ -159,6 +201,11 @@ fn no_other_program_gets_one() {
 fn a_push_that_is_not_the_app_s_gets_none() {
     let desk = Desk::new(Roster::Member);
     fs::remove_file(desk.build.path().join("app.toml")).expect("no App");
-    let handed = desk.ask::<TokenRoute>(process::id(), &pushes()).expect("an answer");
-    assert_eq!(handed, Handed::None("the App does not push to ada/company".to_owned()));
+    let handed = desk
+        .ask::<TokenRoute>(process::id(), &pushes())
+        .expect("an answer");
+    assert_eq!(
+        handed,
+        Handed::None("the App does not push to ada/company".to_owned())
+    );
 }

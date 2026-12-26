@@ -1,24 +1,55 @@
 //! `co pr diff`: a pull request's change as its reviewer reads it.
 
-use std::env;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::{
+    env,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{PullRequestRef, Refusal, Sha, Subject, SubjectError};
-use co_github::{GitHub, Source};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Sha,
+    Subject,
+    SubjectError,
+};
+use co_github::{
+    GitHub,
+    Source,
+};
 use co_messages::queue::QueueCheck;
-use co_review::answers::{Callers, NoCallers};
-use co_review::change::{AtHand, Checkout};
-use co_review::company::Company;
-use co_review::diff::{DiffAsk, Whole};
+use co_review::{
+    answers::{
+        Callers,
+        NoCallers,
+    },
+    change::{
+        AtHand,
+        Checkout,
+    },
+    company::Company,
+    diff::{
+        DiffAsk,
+        Whole,
+    },
+};
 use co_store::store::ReadStore;
 
-use crate::cmd::callers::InClone;
-use crate::cmd::doers::FetchesAs as _;
-use crate::cmd::lints::LintsHere as _;
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::{
+        callers::InClone,
+        doers::FetchesAs as _,
+        lints::LintsHere as _,
+        msg::Print,
+    },
+};
 
 /// The PR's change as a seat reviews it: its base, head, merge base, files and diff from a clone, and none
 /// of its title, description or thread.
@@ -47,10 +78,15 @@ impl Command for DiffArgs {
         QueueCheck::Resolve
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
-        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let cwd = env::current_dir()
+            .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let co = place.showing()?;
         let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
@@ -90,7 +126,8 @@ impl DiffArgs {
             on_behalf,
         } = self;
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
-        let commits: Vec<&Sha> = [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
+        let commits: Vec<&Sha> =
+            [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
         let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits);
         let whole = Whole::of(&pull, clone.checkout())?;
         let asked = DiffAsk {
@@ -113,7 +150,9 @@ impl DiffArgs {
         };
         let followed = followed.map(|one| one.over(clone.checkout(), &pull));
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
-        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, callers, on_behalf.as_deref())?));
+        let put = acting().and_then(|co| {
+            Ok(co.ask_reader(github, &pull, callers, on_behalf.as_deref())?)
+        });
         Ok(match put {
             Ok(None) => change,
             // Whoever sees the top of a long change alone knows of them too.
@@ -122,7 +161,9 @@ impl DiffArgs {
                     "read the end of this before your verdict: what to look at, and the questions it answers\n{change}\n{questions}"
                 )
             }
-            Err(why) => format!("{change}\nthe questions of your role were not put: {why}\n"),
+            Err(why) => {
+                format!("{change}\nthe questions of your role were not put: {why}\n")
+            }
         })
     }
 }

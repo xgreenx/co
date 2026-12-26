@@ -26,15 +26,29 @@ mod space;
 mod thread;
 mod used;
 
-pub use file::{OpenedFile, PlainFile};
-pub use folder::{OwnFolder, PlainFolder};
+pub use file::{
+    OpenedFile,
+    PlainFile,
+};
+pub use folder::{
+    OwnFolder,
+    PlainFolder,
+};
 pub use load::Load;
 pub use lock::FileLock;
 #[cfg(target_os = "macos")]
 pub use notifications::Notifications;
-pub use process::{Entry, Process, Spent};
+pub use process::{
+    Entry,
+    Process,
+    Spent,
+};
 pub use session::NewSession;
 pub use size::Size;
-pub use space::{Bytes, FreeSpace, OwnSpace};
+pub use space::{
+    Bytes,
+    FreeSpace,
+    OwnSpace,
+};
 pub use thread::ThisThread;
 pub use used::Used;

@@ -1,10 +1,18 @@
 //! Tokens and what they cost: every figure is the tokens times the vendor's API list price.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
-use jiff::civil::{Date, date};
-use serde::{Deserialize, Serialize};
+use jiff::civil::{
+    Date,
+    date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// A vendor's list price in USD per million tokens: input, 5-minute cache write, 1-hour cache write, cache read,
 /// output.
@@ -233,11 +241,19 @@ impl fmt::Display for PriceList {
                 writeln!(
                     f,
                     "{name:<37} {:>6.3} {:>8.3} {:>8.3} {:>6.3} {:>6.3}  {}  {}",
-                    card.input, card.minutes, card.hour, card.read, card.output, page.read, page.url
+                    card.input,
+                    card.minutes,
+                    card.hour,
+                    card.read,
+                    card.output,
+                    page.read,
+                    page.url
                 )
             };
             line(model, card)?;
-            for (_, limit, long) in LONG_PROMPT.iter().filter(|(name, _, _)| name == model) {
+            for (_, limit, long) in
+                LONG_PROMPT.iter().filter(|(name, _, _)| name == model)
+            {
                 line(&format!("{model}, prompt over {limit}"), long)?;
             }
         }

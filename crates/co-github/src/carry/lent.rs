@@ -1,18 +1,46 @@
 //! `carry`: which earlier verdicts count, as the daemon alone works it out and keeps it. A command asks it and reckons
 //! nothing itself. The daemon hears of each push, so its answer is as new as a read of GitHub and costs no call.
 
-use std::convert::Infallible;
-use std::mem;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    convert::Infallible,
+    mem,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::daemon::{self, Daemon, Route, Serves, Unanswered};
-use co_core::{PullRequestRef, Sha, Verdict};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    PullRequestRef,
+    Sha,
+    Verdict,
+    daemon::{
+        self,
+        Daemon,
+        Route,
+        Serves,
+        Unanswered,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::{Carried, Carries, Carry, CarryError, Clock, FRESH, KeptCarry, Recorder, Step, Untold};
-use crate::github::error::GitHubError;
-use crate::github::pull_request::Tips;
+use super::{
+    Carried,
+    Carries,
+    Carry,
+    CarryError,
+    Clock,
+    FRESH,
+    KeptCarry,
+    Recorder,
+    Step,
+    Untold,
+};
+use crate::github::{
+    error::GitHubError,
+    pull_request::Tips,
+};
 
 /// How long a command waits for one answer: the daemon may be reading the request, and its copy of a large repository
 /// first has to fetch.
@@ -74,13 +102,24 @@ impl Serves for KeptCarry {
     type Route = CarryRoute;
     type Error = Infallible;
 
-    fn serve(&self, CarryAsk { pr, asked, since }: CarryAsk) -> Result<Option<CarryAnswer>, Infallible> {
+    fn serve(
+        &self,
+        CarryAsk { pr, asked, since }: CarryAsk,
+    ) -> Result<Option<CarryAnswer>, Infallible> {
         let tell = |carry: &mut Carry<'_>| {
             Ok::<CarryAnswer, CarryError>(match &asked {
-                CarryQuestion::Heads(sha) => CarryAnswer::Heads(Carries::heads(carry, &pr, sha)?),
-                CarryQuestion::Kept(sha, verdict) => CarryAnswer::Counts(Carries::kept(carry, &pr, sha, verdict)?),
-                CarryQuestion::Step(sha, verdict) => CarryAnswer::Step(Carries::step(carry, &pr, sha, verdict)?),
-                CarryQuestion::OnBase(verdict) => CarryAnswer::Counts(Carries::on_base(carry, &pr, verdict)?),
+                CarryQuestion::Heads(sha) => {
+                    CarryAnswer::Heads(Carries::heads(carry, &pr, sha)?)
+                }
+                CarryQuestion::Kept(sha, verdict) => {
+                    CarryAnswer::Counts(Carries::kept(carry, &pr, sha, verdict)?)
+                }
+                CarryQuestion::Step(sha, verdict) => {
+                    CarryAnswer::Step(Carries::step(carry, &pr, sha, verdict)?)
+                }
+                CarryQuestion::OnBase(verdict) => {
+                    CarryAnswer::Counts(Carries::on_base(carry, &pr, verdict)?)
+                }
                 CarryQuestion::ReadsOn(before, after) => {
                     CarryAnswer::Counts(Carries::reads_on(carry, &pr, before, after)?)
                 }
@@ -127,7 +166,11 @@ impl Asking<'_> {
         }
     }
 
-    fn counts(&mut self, pr: &PullRequestRef, asked: CarryQuestion) -> Result<bool, Untold> {
+    fn counts(
+        &mut self,
+        pr: &PullRequestRef,
+        asked: CarryQuestion,
+    ) -> Result<bool, Untold> {
         self.ask(pr, asked, |answer| match answer {
             CarryAnswer::Counts(counts) => Some(counts),
             CarryAnswer::Heads(_) | CarryAnswer::Step(_) => None,
@@ -139,17 +182,34 @@ impl Carries for Asking<'_> {
     type Error = Untold;
 
     fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Untold> {
-        self.ask(pr, CarryQuestion::Heads(sha.clone()), |answer| match answer {
-            CarryAnswer::Heads(heads) => Some(heads),
-            CarryAnswer::Counts(_) | CarryAnswer::Step(_) => None,
-        })
+        self.ask(
+            pr,
+            CarryQuestion::Heads(sha.clone()),
+            |answer| match answer {
+                CarryAnswer::Heads(heads) => Some(heads),
+                CarryAnswer::Counts(_) | CarryAnswer::Step(_) => None,
+            },
+        )
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, Untold> {
-        self.counts(pr, CarryQuestion::Kept(sha.clone(), Box::new(verdict.clone())))
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, Untold> {
+        self.counts(
+            pr,
+            CarryQuestion::Kept(sha.clone(), Box::new(verdict.clone())),
+        )
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, Untold> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, Untold> {
         self.ask(
             pr,
             CarryQuestion::Step(sha.clone(), Box::new(verdict.clone())),
@@ -160,11 +220,20 @@ impl Carries for Asking<'_> {
         )
     }
 
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, Untold> {
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, Untold> {
         self.counts(pr, CarryQuestion::OnBase(Box::new(verdict.clone())))
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, Untold> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, Untold> {
         self.counts(
             pr,
             CarryQuestion::ReadsOn(Box::new(before.clone()), Box::new(after.clone())),
@@ -220,7 +289,10 @@ impl<'a> Lent<'a> {
 
     /// The same for a record that a merge judges again: without an answer it is made, and no earlier verdict counts.
     pub fn lenient(self) -> Lent<'a> {
-        Lent { lenient: true, ..self }
+        Lent {
+            lenient: true,
+            ..self
+        }
     }
 
     /// The answer to `question` about `pr` at `sha`; `none` is what stands where no earlier verdict counts.
@@ -287,23 +359,48 @@ impl Carries for Lent<'_> {
         self.answer((pr, sha), Vec::new(), |carry| carry.heads(pr, sha))
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         self.answer((pr, sha), false, |carry| carry.kept(pr, sha, verdict))
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, CarryError> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, CarryError> {
         self.answer((pr, sha), None, |carry| carry.step(pr, sha, verdict))
     }
 
     /// One given at no commit counts on none.
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
-        let Some(given) = &verdict.sha else { return Ok(false) };
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
+        let Some(given) = &verdict.sha else {
+            return Ok(false)
+        };
         self.answer((pr, given), false, |carry| carry.on_base(pr, verdict))
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
-        let Some(given) = &after.sha else { return Ok(false) };
-        self.answer((pr, given), false, |carry| carry.reads_on(pr, before, after))
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, CarryError> {
+        let Some(given) = &after.sha else {
+            return Ok(false)
+        };
+        self.answer((pr, given), false, |carry| {
+            carry.reads_on(pr, before, after)
+        })
     }
 
     fn hold(&mut self, held: bool) {

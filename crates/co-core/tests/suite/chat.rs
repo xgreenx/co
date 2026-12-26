@@ -12,7 +12,10 @@ fn a_message_s_time_orders_and_dates_it() {
     );
     assert!(early < late);
     assert_eq!(late.to_string(), "1760000000.000100");
-    assert_eq!(Timestamp::from(late).as_microsecond(), 1_760_000_000_000_100);
+    assert_eq!(
+        Timestamp::from(late).as_microsecond(),
+        1_760_000_000_000_100
+    );
     for text in [
         "",
         "1760000000",

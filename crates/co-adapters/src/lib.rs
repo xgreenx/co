@@ -17,18 +17,38 @@ pub mod config;
 pub mod kimi;
 pub mod usage;
 
-use std::ffi::OsString;
-use std::fmt;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    ffi::OsString,
+    fmt,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    time::Duration,
+};
 
-use co_core::{CliTokens, Command, CommandRunner, Done, Env, MemberName, RunError, System};
+use co_core::{
+    CliTokens,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    MemberName,
+    RunError,
+    System,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
-use usage::{NoUsage, ReadUsage};
+use usage::{
+    NoUsage,
+    ReadUsage,
+};
 
 /// A vendor CLI a member runs in: `harness` in the member's hire, and `[launcher.adapter.<vendor>]` in
 /// `build/harness.toml`.
@@ -86,7 +106,10 @@ impl Vendor {
         env: &[(&'static str, String)],
         missing: impl FnOnce(&Done) -> Option<String>,
     ) -> Result<(), AdapterError> {
-        let ran = |source| AdapterError::Run { vendor: self, source };
+        let ran = |source| AdapterError::Run {
+            vendor: self,
+            source,
+        };
         let done = System::default()
             .run(&Command::new(argv, Self::STATUS_WITHIN).env(Env::of_member(home, env)))
             .map_err(ran)?;
@@ -156,8 +179,10 @@ impl MemberEnv for Env {
     fn of_member(home: &Path, vars: &[(&'static str, String)]) -> Env {
         let mut env = Env::current();
         env.0.insert("HOME".into(), home.into());
-        env.0
-            .extend(vars.iter().map(|(name, value)| ((*name).into(), value.into())));
+        env.0.extend(
+            vars.iter()
+                .map(|(name, value)| ((*name).into(), value.into())),
+        );
         env
     }
 }
@@ -350,7 +375,12 @@ pub trait Adapter: Send {
     /// The process that carries `prompt` for the member `card` names: resuming `conversation` when there is one,
     /// else on a new one, which it names in a line `heard` reads as [`Heard::Started`] or [`Heard::Finished`]. An error
     /// counts as one of `setup` does.
-    fn turn(&mut self, card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError>;
+    fn turn(
+        &mut self,
+        card: &Card,
+        conversation: Option<&Conversation>,
+        prompt: &str,
+    ) -> Result<Turn, AdapterError>;
 
     /// What one line the CLI printed on `from` means; none for a line that means nothing to the launcher.
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard>;

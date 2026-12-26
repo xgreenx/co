@@ -91,12 +91,14 @@ impl<'s> Symbol<'s> {
                 ..,
                 Part { kind: around, .. },
                 Part {
-                    kind: PartKind::Term, ..
+                    kind: PartKind::Term,
+                    ..
                 },
             ] => *around != PartKind::Type,
             [
                 Part {
-                    kind: PartKind::Term, ..
+                    kind: PartKind::Term,
+                    ..
                 },
             ] => true,
             _ => false,
@@ -107,17 +109,21 @@ impl<'s> Symbol<'s> {
     /// type to that.
     pub(crate) fn is_whole_type(&self) -> bool {
         let around = self.parts.iter().rev().nth(1);
-        self.is_type() && around.is_none_or(|part| !matches!(part.kind, PartKind::Type | PartKind::Of))
+        self.is_type()
+            && around
+                .is_none_or(|part| !matches!(part.kind, PartKind::Type | PartKind::Of))
     }
 
     /// Whether it is a module.
     pub(crate) fn is_module(&self) -> bool {
-        self.last().is_some_and(|part| part.kind == PartKind::Module)
+        self.last()
+            .is_some_and(|part| part.kind == PartKind::Module)
     }
 
     /// Whether it is a function.
     pub(crate) fn is_function(&self) -> bool {
-        self.last().is_some_and(|part| part.kind == PartKind::Method)
+        self.last()
+            .is_some_and(|part| part.kind == PartKind::Method)
     }
 
     /// Whether it is a type, a trait or a variant.
@@ -134,7 +140,10 @@ impl<'s> Symbol<'s> {
 
     /// The modules around it, the outermost first.
     pub(crate) fn modules(&self) -> Vec<&'s str> {
-        let modules = self.parts.iter().take_while(|part| part.kind == PartKind::Module);
+        let modules = self
+            .parts
+            .iter()
+            .take_while(|part| part.kind == PartKind::Module);
         modules.map(|part| part.name).collect()
     }
 

@@ -1,16 +1,29 @@
 //! A version's first full hour against that of the version before.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
 use co_core::TEAM_LEAD;
-use co_github::{Brought, GitHubError};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
+use co_github::{
+    Brought,
+    GitHubError,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+};
 
-use super::{Cost, CostsError, Hour};
-use crate::duty::Tell;
-use crate::program::Program;
+use super::{
+    Cost,
+    CostsError,
+    Hour,
+};
+use crate::{
+    duty::Tell,
+    program::Program,
+};
 
 /// How many times as much is clearly more.
 const TIMES: f64 = 1.5;
@@ -81,8 +94,12 @@ impl Costed {
             Costed::Part(part) => part.split([' ', '.']).nth(1),
             Costed::Command(command) => command.split(' ').next(),
         };
-        let Some(name) = name.map(plain) else { return false };
-        let code = file.strip_suffix(".rs").filter(|file| file.contains("/src/"));
+        let Some(name) = name.map(plain) else {
+            return false
+        };
+        let code = file
+            .strip_suffix(".rs")
+            .filter(|file| file.contains("/src/"));
         code.is_some_and(|code| code.split('/').any(|part| plain(part) == name))
     }
 }
@@ -116,8 +133,14 @@ impl fmt::Display for Costlier {
             return f.write_str("none before");
         }
         write!(f, "before {}", self.measure.said(self.before))?;
-        let Some((before, now)) = self.each else { return Ok(()) };
-        write!(f, "; {:.1} times as much for each command that ran", now / before)
+        let Some((before, now)) = self.each else {
+            return Ok(())
+        };
+        write!(
+            f,
+            "; {:.1} times as much for each command that ran",
+            now / before
+        )
     }
 }
 
@@ -146,7 +169,9 @@ impl Compared {
                 let before = measure.of(before) * self.before.times();
                 let now = measure.of(now) * self.now.times();
                 let each = (before / runs(&self.before), now / runs(&self.now));
-                let more = now - before >= measure.worth() && now >= before * TIMES && each.1 >= each.0 * TIMES;
+                let more = now - before >= measure.worth()
+                    && now >= before * TIMES
+                    && each.1 >= each.0 * TIMES;
                 more.then(|| Costlier {
                     what: what.clone(),
                     measure,
@@ -184,7 +209,10 @@ impl Compared {
 
     /// The requests since the version before with their files, as `program` tells; none where either is a development
     /// build.
-    pub(crate) fn brought(&self, program: Option<&dyn Program>) -> Result<Vec<Brought>, GitHubError> {
+    pub(crate) fn brought(
+        &self,
+        program: Option<&dyn Program>,
+    ) -> Result<Vec<Brought>, GitHubError> {
         match (program, &self.before.commit) {
             (Some(program), Some(before)) => program.brought(before),
             _ => Ok(Vec::new()),
@@ -193,23 +221,36 @@ impl Compared {
 
     /// The messages: to each member the costlier parts whose code their requests, some of `brought`, changed, and to a
     /// team lead those that nobody's did.
-    pub(crate) fn tells(&self, brought: &[Brought], staff: &KeptStaff) -> Result<Vec<Tell>, CostsError> {
+    pub(crate) fn tells(
+        &self,
+        brought: &[Brought],
+        staff: &KeptStaff,
+    ) -> Result<Vec<Tell>, CostsError> {
         let costlier = self.costlier();
         let mut to: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for one in &costlier {
-            let of = |brought: &&Brought| brought.files.iter().any(|file| one.what.is_of(file));
+            let of = |brought: &&Brought| {
+                brought.files.iter().any(|file| one.what.is_of(file))
+            };
             let changed: Vec<&Brought> = brought.iter().filter(of).collect();
             let authors = staff.read(|index, roster| {
                 let author = |brought: &&Brought| {
                     let task = index.task_of(&(&brought.pr).into()).ok().flatten()?;
                     let member = task.member_id(task.prs.get(&brought.pr)?);
                     let here = roster.by_session(member).is_some();
-                    here.then(|| (member.to_owned(), format!("{one}\n  Changed by {}", brought.pr)))
+                    here.then(|| {
+                        (
+                            member.to_owned(),
+                            format!("{one}\n  Changed by {}", brought.pr),
+                        )
+                    })
                 };
                 changed.iter().filter_map(author).collect::<Vec<_>>()
             })?;
             if authors.is_empty() {
-                to.entry(TEAM_LEAD.to_owned()).or_default().push(one.to_string());
+                to.entry(TEAM_LEAD.to_owned())
+                    .or_default()
+                    .push(one.to_string());
             }
             for (author, line) in authors {
                 to.entry(author).or_default().push(line);

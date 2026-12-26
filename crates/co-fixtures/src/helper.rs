@@ -1,13 +1,28 @@
 //! A child that is the test program again, running one of its ignored entry points by name.
 
-use std::env;
-use std::ffi::OsStr;
-use std::io::{BufRead, BufReader};
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
-use std::time::Duration;
+use std::{
+    env,
+    ffi::OsStr,
+    io::{
+        BufRead,
+        BufReader,
+    },
+    process::{
+        Child,
+        ChildStdout,
+        Command,
+        ExitStatus,
+        Stdio,
+    },
+    time::Duration,
+};
 
 use co_core::Pid;
-use rustix::process::{Pid as RawPid, Signal, kill_process};
+use rustix::process::{
+    Pid as RawPid,
+    Signal,
+    kill_process,
+};
 
 use crate::ExitsWithin as _;
 
@@ -26,7 +41,13 @@ impl Helper {
     /// Starts it at `entry`.
     pub fn start(entry: &str, argument: impl AsRef<OsStr>) -> Helper {
         let mut child = Command::new(env::current_exe().expect("this test program"))
-            .args(["--ignored", "--exact", "--nocapture", "--test-threads=1", entry])
+            .args([
+                "--ignored",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+                entry,
+            ])
             .env(ARGUMENT, argument)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

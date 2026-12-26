@@ -1,39 +1,123 @@
 //! `page.talk` and `page.mail`: what was said about a task, and what of it the owner has not read.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::sync::{Arc, Mutex, mpsc};
-
-use co_core::attached::{Attached, FileKind, FileName, Sum};
-use co_core::company::OWNER;
-use co_core::daemon::Serves as _;
-use co_core::{
-    Clock as _, DecisionId, MemberName, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, RunRef, StaffLimits,
-    TaskId, Told as Note, Way, WordId,
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc,
+    },
 };
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::pull;
+
+use co_core::{
+    Clock as _,
+    DecisionId,
+    MemberName,
+    PrLinked,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    RunRef,
+    StaffLimits,
+    TaskId,
+    Told as Note,
+    Way,
+    WordId,
+    attached::{
+        Attached,
+        FileKind,
+        FileName,
+        Sum,
+    },
+    company::OWNER,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::pull,
+};
 use co_github::RunStand;
 use co_ledger::decisions::Draft;
-use co_messages::awaited::Item;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::questions::{Asked, PutToOwner, Question};
-use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, Sent, Settling};
-use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::question::About;
-use co_messages::send::{Sending, Settlements};
-use co_messages::word::{Came, Company as WordCompany, Form, Word, WordMail, Worded, Words, WorkNotices};
-use co_page::mail::{Mail as Signs, Unread};
-use co_page::place::PartOf;
-use co_page::seen::Seen;
-use co_page::talk::{Ask, Entry, TaskTalk};
+use co_messages::{
+    awaited::Item,
+    messages::{
+        mailroom::Mailroom,
+        questions::{
+            Asked,
+            PutToOwner,
+            Question,
+        },
+        record::{
+            Awaited,
+            Ending,
+            MessageId,
+            Read,
+            Record,
+            Sent,
+            Settling,
+        },
+    },
+    msg::{
+        question::{
+            Decides,
+            Deciding,
+            OwnersAnswer,
+            Questioning,
+        },
+        wait::{
+            Heard,
+            Hearing,
+        },
+    },
+    question::About,
+    send::{
+        Sending,
+        Settlements,
+    },
+    word::{
+        Came,
+        Company as WordCompany,
+        Form,
+        Word,
+        WordMail,
+        Worded,
+        Words,
+        WorkNotices,
+    },
+};
+use co_page::{
+    mail::{
+        Mail as Signs,
+        Unread,
+    },
+    place::PartOf,
+    seen::Seen,
+    talk::{
+        Ask,
+        Entry,
+        TaskTalk,
+    },
+};
 
-use crate::{Company, Hand, LEAD, Mail, Member, Outcome, Present, TASKS};
+use crate::{
+    Company,
+    Hand,
+    LEAD,
+    Mail,
+    Member,
+    Outcome,
+    Present,
+    TASKS,
+};
 
 const MANAGER: &str = "local_manager";
 /// The manager and the team lead.
-pub(crate) const MEMBERS: [Member; 2] = [("manager", MANAGER, "manager"), ("team-lead", LEAD, "lead-1")];
+pub(crate) const MEMBERS: [Member; 2] = [
+    ("manager", MANAGER, "manager"),
+    ("team-lead", LEAD, "lead-1"),
+];
 
 /// Every task of the company is open and led by its one team lead.
 pub(crate) struct Led;
@@ -153,7 +237,13 @@ impl Desk {
     }
 
     /// The same at `row` of the task's plan.
-    pub(crate) fn write_at(&self, row: Option<&str>, at: &str, task: &str, text: &str) -> Outcome<(WordId, Sent)> {
+    pub(crate) fn write_at(
+        &self,
+        row: Option<&str>,
+        at: &str,
+        task: &str,
+        text: &str,
+    ) -> Outcome<(WordId, Sent)> {
         self.clock.set(at)?;
         let word = Word::About {
             task: task.parse()?,
@@ -357,7 +447,10 @@ fn told() -> Outcome<Told> {
         })
     };
     // The page shows no mail address.
-    company.record(door("Customers pay at the door, bills go to till@example.com.", None)?)?;
+    company.record(door(
+        "Customers pay at the door, bills go to till@example.com.",
+        None,
+    )?)?;
     company.record(door("Customers pay at the door.", Some("P-0001"))?)?;
 
     let url = "https://github.com/acme/site/pull/12";
@@ -365,15 +458,27 @@ fn told() -> Outcome<Told> {
         url: pull(url),
         author: String::new(),
     };
-    company.log("T-0001", "2026-05-03T09:00:00+00:00", "local_dev", link.into())?;
+    company.log(
+        "T-0001",
+        "2026-05-03T09:00:00+00:00",
+        "local_dev",
+        link.into(),
+    )?;
     let merged = PrSettled {
         url: pull(url),
         state: PrState::Merged,
     };
-    company.log("T-0001", "2026-05-04T08:30:00+00:00", "local_dev", merged.into())?;
+    company.log(
+        "T-0001",
+        "2026-05-04T08:30:00+00:00",
+        "local_dev",
+        merged.into(),
+    )?;
 
     let note = Note {
-        text: "The calendar shows each open day. The shop's hours come from one list now.".into(),
+        text:
+            "The calendar shows each open day. The shop's hours come from one list now."
+                .into(),
         files: vec![Attached {
             sum: Sum::from([7; 32]),
             name: FileName::from("calendar.png".to_owned()),
@@ -386,13 +491,26 @@ fn told() -> Outcome<Told> {
     let told = Told::of(company)?;
     let desk = &told.desk;
     desk.write("2026-05-04T08:00:00Z", "T-0002", "Where do the buses stop?")?;
-    let (word, asked) = desk.write("2026-05-04T09:00:00Z", "T-0001", "When can I see the calendar?")?;
+    let (word, asked) = desk.write(
+        "2026-05-04T09:00:00Z",
+        "T-0001",
+        "When can I see the calendar?",
+    )?;
     desk.read(&asked, "2026-05-04T09:01:00+00:00")?;
     let ready = "The calendar is ready: https://github.com/acme/site/pull/12 has it.";
-    desk.answer(MEMBERS[1], (word, &asked), "2026-05-04T09:05:00+00:00", ready)?;
+    desk.answer(
+        MEMBERS[1],
+        (word, &asked),
+        "2026-05-04T09:05:00+00:00",
+        ready,
+    )?;
     let next = desk.mail.room.read(Mailroom::next_id);
     desk.mail.room.add(sundays(next)?)?;
-    desk.write("2026-05-04T09:20:00Z", "T-0001", "Print the day on the bill too.")?;
+    desk.write(
+        "2026-05-04T09:20:00Z",
+        "T-0001",
+        "Print the day on the bill too.",
+    )?;
 
     Ok(told)
 }

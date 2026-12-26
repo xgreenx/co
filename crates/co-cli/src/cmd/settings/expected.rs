@@ -1,18 +1,44 @@
 //! `build/expected.toml`: what a company's own settings and texts must answer. `co settings check` asks each line. A
 //! line gives one or more cases of a kind, and in `why` what they hold.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Changed, GateName, Group, Repo, Ruling, Work};
+use co_core::{
+    Changed,
+    GateName,
+    Group,
+    Repo,
+    Ruling,
+    Work,
+};
 use co_roles::roles::Role;
 use regex::Regex;
 use serde::Deserialize;
 
-use super::checkout::{Checkout, HOME, Tables as _, Within as _};
-use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
-use crate::cmd::hook::closed::Refused;
+use super::checkout::{
+    Checkout,
+    HOME,
+    Tables as _,
+    Within as _,
+};
+use crate::cmd::hook::{
+    call::{
+        ToolCall,
+        ToolInput,
+        ToolResponse,
+    },
+    closed::Refused,
+};
 
 /// The file, in `build/`.
 pub(crate) const FILE: &str = "expected.toml";
@@ -48,7 +74,9 @@ impl<T> TryFrom<Vec<T>> for Lines<T> {
 
     fn try_from(lines: Vec<T>) -> Result<Self, Self::Error> {
         match lines.is_empty() {
-            true => Err("an empty list asks nothing: a kind has a line at least, and a line a case"),
+            true => Err(
+                "an empty list asks nothing: a kind has a line at least, and a line a case",
+            ),
             false => Ok(Lines(lines)),
         }
     }
@@ -308,7 +336,10 @@ impl<T: Asked> Lines<T> {
 
 impl TextLine {
     /// Each text with its name and the role `{role}` stands for.
-    fn texts(&self, checkout: &Checkout) -> Result<Vec<(String, String, String)>, String> {
+    fn texts(
+        &self,
+        checkout: &Checkout,
+    ) -> Result<Vec<(String, String, String)>, String> {
         let catalog = &checkout.catalog;
         let role = |key: &String| catalog.role(key).map_err(|e| e.to_string());
         let brief = |role: &Role| {
@@ -320,7 +351,11 @@ impl TextLine {
         };
         let review = |role: &Role| {
             let text = checkout.review(role)?;
-            Ok((format!("the review brief of {}", role.key), text, role.key.clone()))
+            Ok((
+                format!("the review brief of {}", role.key),
+                text,
+                role.key.clone(),
+            ))
         };
         match &self.of {
             Texts::Brief(roles) => roles.0.iter().map(|key| brief(role(key)?)).collect(),
@@ -330,24 +365,34 @@ impl TextLine {
                 .filter(|role| role.brief.is_empty())
                 .map(brief)
                 .collect(),
-            Texts::Review(roles) => roles.0.iter().map(|key| review(role(key)?)).collect(),
+            Texts::Review(roles) => {
+                roles.0.iter().map(|key| review(role(key)?)).collect()
+            }
             Texts::File(files) => files
                 .0
                 .iter()
                 .map(|file| {
-                    let text = checkout.root.read_within(file).map_err(|e| format!("{file}: {e}"))?;
+                    let text = checkout
+                        .root
+                        .read_within(file)
+                        .map_err(|e| format!("{file}: {e}"))?;
                     Ok((file.clone(), text, String::new()))
                 })
                 .collect(),
             Texts::TablesBut(names) => {
                 let folder = checkout.build.path();
-                let tables = folder.tables().map_err(|e| format!("{}: {e}", folder.display()))?;
+                let tables = folder
+                    .tables()
+                    .map_err(|e| format!("{}: {e}", folder.display()))?;
                 if let Some(gone) = names.difference(&tables).next() {
                     return Err(format!("build/ has no {gone}"));
                 }
                 let asked = tables.difference(names).map(|table| {
                     let file = format!("build/{table}");
-                    let text = checkout.root.read_within(&file).map_err(|e| format!("{file}: {e}"))?;
+                    let text = checkout
+                        .root
+                        .read_within(&file)
+                        .map_err(|e| format!("{file}: {e}"))?;
                     Ok((file, text, String::new()))
                 });
                 asked.collect()
@@ -377,13 +422,17 @@ impl Asked for TextLine {
             return Err("an empty phrase asks nothing".to_owned());
         }
         let patterns = self.lacks_like.iter().map(|pattern| Regex::new(pattern));
-        let patterns: Vec<Regex> = patterns.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+        let patterns: Vec<Regex> = patterns
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
         let mut unmet = Vec::new();
         for (name, text, role) in self.texts(checkout)? {
             let mut part = text.as_str();
             let mut above = 0;
             if let Some([from, to]) = &self.between {
-                let start = part.find(from).ok_or_else(|| format!("{name} has no {from:?}"))?;
+                let start = part
+                    .find(from)
+                    .ok_or_else(|| format!("{name} has no {from:?}"))?;
                 above = part[..start].matches('\n').count();
                 part = &part[start..];
                 let end = part[from.len()..]
@@ -396,9 +445,8 @@ impl Asked for TextLine {
                 let phrase = checkout.filled(phrase, &role)?;
                 match rest.find(&phrase) {
                     Some(at) => rest = &rest[at + phrase.len()..],
-                    None if part.contains(&phrase) => {
-                        unmet.push(format!("{name} has {phrase:?} before the one above it"))
-                    }
+                    None if part.contains(&phrase) => unmet
+                        .push(format!("{name} has {phrase:?} before the one above it")),
                     None => unmet.push(format!("{name} has no {phrase:?}")),
                 }
             }
@@ -410,7 +458,9 @@ impl Asked for TextLine {
             }
             for (at, line) in part.lines().enumerate() {
                 let found = patterns.iter().flat_map(|pattern| pattern.find_iter(line));
-                unmet.extend(found.map(|found| format!("{name}:{}: has {:?}", above + at + 1, found.as_str())));
+                unmet.extend(found.map(|found| {
+                    format!("{name}:{}: has {:?}", above + at + 1, found.as_str())
+                }));
             }
         }
         Ok(unmet)
@@ -423,7 +473,9 @@ impl TriggerLine {
         let named = self.tool.is_some() || self.given.is_some() || self.printed.is_some();
         if let Some(failed) = &self.failed {
             if named {
-                return Err("`failed` stands without `tool`, `given` and `printed`".to_owned());
+                return Err(
+                    "`failed` stands without `tool`, `given` and `printed`".to_owned()
+                );
             }
             let failed = failed.0.iter().map(|error| {
                 let call = ToolCall {
@@ -460,7 +512,12 @@ impl TriggerLine {
             }
         };
         let nothing = [String::new()];
-        let each = |cases: &Option<Lines<String>>| cases.as_ref().map_or(&nothing[..], |cases| &cases.0).to_vec();
+        let each = |cases: &Option<Lines<String>>| {
+            cases
+                .as_ref()
+                .map_or(&nothing[..], |cases| &cases.0)
+                .to_vec()
+        };
         let mut calls = Vec::new();
         for given in each(&self.given) {
             for printed in each(&self.printed) {
@@ -490,7 +547,9 @@ impl Asked for TriggerLine {
             checkout.catalog.role(role).map_err(|e| e.to_string())?;
         }
         let role = self.role.as_deref();
-        let read = |rule: &str| role.is_none() || table.named(rule).is_some_and(|rule| rule.is_for(role));
+        let read = |rule: &str| {
+            role.is_none() || table.named(rule).is_some_and(|rule| rule.is_for(role))
+        };
         let mut unmet = Vec::new();
         for (name, call) in self.calls()? {
             let said: Vec<_> = table
@@ -499,7 +558,11 @@ impl Asked for TriggerLine {
                 .collect();
             let fired: Vec<&str> = said.iter().map(|said| said.rule).collect();
             if fired != self.fires {
-                unmet.push(format!("{name} fires {}, not {}", listed(&fired), listed(&self.fires)));
+                unmet.push(format!(
+                    "{name} fires {}, not {}",
+                    listed(&fired),
+                    listed(&self.fires)
+                ));
             }
             if let Some(end) = &self.file {
                 let file = said.first().and_then(|said| said.file.as_ref());
@@ -516,7 +579,11 @@ impl Asked for TriggerLine {
 fn listed<T: AsRef<str>>(names: &[T]) -> String {
     match names.is_empty() {
         true => "nothing".to_owned(),
-        false => names.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", "),
+        false => names
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>()
+            .join(", "),
     }
 }
 
@@ -589,13 +656,27 @@ impl Asked for GroupsLine {
     }
 
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
-        let said = |groups: &[Group]| listed(&groups.iter().map(|group| group.join(" or ")).collect::<Vec<_>>());
+        let said = |groups: &[Group]| {
+            listed(
+                &groups
+                    .iter()
+                    .map(|group| group.join(" or "))
+                    .collect::<Vec<_>>(),
+            )
+        };
         let mut unmet = Vec::new();
         for file in &self.files.0 {
             let one = [file.clone()];
-            let needs = checkout.config.required(&self.repository, &one, GateName::Merge, &[]);
+            let needs =
+                checkout
+                    .config
+                    .required(&self.repository, &one, GateName::Merge, &[]);
             if needs != self.needs {
-                unmet.push(format!("{file} needs {}, not {}", said(&needs), said(&self.needs)));
+                unmet.push(format!(
+                    "{file} needs {}, not {}",
+                    said(&needs),
+                    said(&self.needs)
+                ));
             }
         }
         Ok(unmet)
@@ -628,7 +709,10 @@ impl Asked for MergeLine {
             .as_ref()
             .filter(|approve| !checkout.catalog.roles.contains_key(&approve.role))
         {
-            unmet.push(format!("`approve` names {}, no role of build/roles.toml", approve.role));
+            unmet.push(format!(
+                "`approve` names {}, no role of build/roles.toml",
+                approve.role
+            ));
         }
         for repo in &self.repositories.0 {
             for file in &self.files.0 {
@@ -637,7 +721,8 @@ impl Asked for MergeLine {
                     previous: None,
                     lines: Some(vec![&line]),
                 }];
-                let by_hand = || merge.by_hand(repo, &changed, []).map(|why| why.to_string());
+                let by_hand =
+                    || merge.by_hand(repo, &changed, []).map(|why| why.to_string());
                 let company = || merge.ruling(repo, &changed, given) == Ruling::Company;
                 let said = match &self.gives {
                     Merger::Company if !company() => "a person's to merge".to_owned(),
@@ -651,7 +736,9 @@ impl Asked for MergeLine {
                         Some(why) => format!("by hand, since it {why}"),
                         None => "merged by itself".to_owned(),
                     },
-                    Merger::KeptBy(job) if merge.spares(repo, job, &changed) => format!("spared when {job} is red"),
+                    Merger::KeptBy(job) if merge.spares(repo, job, &changed) => {
+                        format!("spared when {job} is red")
+                    }
                     Merger::Company | Merger::Person | Merger::KeptBy(_) => continue,
                 };
                 unmet.push(format!("{file} of {repo} is {said}"));
@@ -681,7 +768,9 @@ impl Asked for LimitsLine {
                         .limits
                         .over(member, Work::Row(repos))
                         .map(|over| over.to_string()),
-                    Piece::Any => checkout.limits.off(member).map(|limit| limit.to_string()),
+                    Piece::Any => {
+                        checkout.limits.off(member).map(|limit| limit.to_string())
+                    }
                 };
                 let said = match (&self.gives, over) {
                     (Taken::Taken, None) => continue,
@@ -709,7 +798,10 @@ impl Asked for NameLine {
             let text = checkout.filled(line, "")?;
             let held = !checkout.names.text(&text).is_empty();
             if held != self.held {
-                unmet.push(format!("{line:?} {}", if held { "is held back" } else { "goes out" }));
+                unmet.push(format!(
+                    "{line:?} {}",
+                    if held { "is held back" } else { "goes out" }
+                ));
             }
         }
         Ok(unmet)

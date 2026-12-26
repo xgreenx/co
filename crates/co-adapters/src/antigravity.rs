@@ -3,22 +3,57 @@
 //! turn with every tool call approved, and exits. agy keeps its sign-in and its conversations under `.gemini` in the
 //! CLI's home; the adapter writes the member's agent there and the settings it runs on.
 
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    ffi::OsString,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
-use co_core::company::OWNER;
-use co_core::{CliTokens, Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
+use co_core::{
+    CliTokens,
+    Command,
+    CommandRunner,
+    Env,
+    LimitWindow,
+    PlanLimit,
+    System,
+    company::OWNER,
+    pattern,
+};
 use jiff::Timestamp;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
-use yaml_rust2::yaml::Hash;
-use yaml_rust2::{Yaml, YamlEmitter};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use yaml_rust2::{
+    Yaml,
+    YamlEmitter,
+    yaml::Hash,
+};
 
-use crate::usage::{ReadUsage, USAGE_WITHIN, UsageRead};
 use crate::{
-    Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor,
+    Adapter,
+    AdapterError,
+    Card,
+    Conversation,
+    Counted,
+    Ended,
+    Heard,
+    Install,
+    MemberEnv as _,
+    Output,
+    Turn,
+    Vendor,
     Written,
+    usage::{
+        ReadUsage,
+        USAGE_WITHIN,
+        UsageRead,
+    },
 };
 
 /// The folder of agy's agents under the CLI's home: the member's card is the main agent there, named by its role.
@@ -51,7 +86,8 @@ const SUCCESS: &str = "SUCCESS";
 const DONE: &str = "DONE";
 
 /// Words of a turn's error that mean the plan's usage limit refused it.
-static LIMITED: LazyLock<Regex> = pattern!(r"(?i)quota|rate.?limit|usage limit|exhausted|\b429\b");
+static LIMITED: LazyLock<Regex> =
+    pattern!(r"(?i)quota|rate.?limit|usage limit|exhausted|\b429\b");
 
 /// agy's settings, by the keys of its CLI reference: its own terminal sandbox off, as the Claude members run, and AI
 /// credits off, so a spent plan stops the member instead of billing the owner.
@@ -105,7 +141,10 @@ impl TurnResult {
             return Heard::Lost;
         }
         if LIMITED.is_match(&error) {
-            return Heard::Ended(Ended::Limited { error, refresh: None });
+            return Heard::Ended(Ended::Limited {
+                error,
+                refresh: None,
+            });
         }
         if error.is_empty() {
             return Heard::Ended(Ended::Failed(format!("the turn ended {status}")));
@@ -212,13 +251,22 @@ impl AgyUsage {
             .data
             .groups
             .iter()
-            .flat_map(|group| group.buckets.iter().filter_map(|bucket| bucket.limit(&group.name)))
+            .flat_map(|group| {
+                group
+                    .buckets
+                    .iter()
+                    .filter_map(|bucket| bucket.limit(&group.name))
+            })
             .collect())
     }
 }
 
 impl ReadUsage for AgyUsage {
-    fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
+    fn read(
+        &self,
+        home: &Path,
+        env: &[(&'static str, String)],
+    ) -> Result<UsageRead, AdapterError> {
         let argv = [
             self.executable.display().to_string(),
             "usage".to_owned(),
@@ -327,7 +375,8 @@ impl Adapter for Antigravity {
             use_g1_credits: false,
         };
         #[expect(clippy::expect_used, reason = "two booleans always serialize")]
-        let settings = serde_json::to_string_pretty(&settings).expect("two booleans serialize");
+        let settings =
+            serde_json::to_string_pretty(&settings).expect("two booleans serialize");
         Ok(vec![
             Written {
                 path: agent.path()?,
@@ -363,7 +412,12 @@ impl Adapter for Antigravity {
     }
 
     /// agy reads `--agent` on a new conversation only: a resumed one keeps the agent, and the card, it started on.
-    fn turn(&mut self, card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError> {
+    fn turn(
+        &mut self,
+        card: &Card,
+        conversation: Option<&Conversation>,
+        prompt: &str,
+    ) -> Result<Turn, AdapterError> {
         let mut argv: Vec<OsString> = vec![self.executable.clone().into()];
         if let Some(conversation) = conversation {
             argv.extend(["--conversation".into(), conversation.0.clone().into()]);
@@ -389,7 +443,8 @@ impl Adapter for Antigravity {
             event: "user",
         };
         #[expect(clippy::expect_used, reason = "a struct of strings always serializes")]
-        let mut stdin = serde_json::to_vec(&line).expect("a struct of strings serializes");
+        let mut stdin =
+            serde_json::to_vec(&line).expect("a struct of strings serializes");
         stdin.push(b'\n');
         Ok(Turn { argv, stdin })
     }

@@ -1,17 +1,30 @@
 //! Where an entry stands in a talk or in the history of a task.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::mem;
-use std::str::FromStr;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    mem,
+    str::FromStr,
+};
 
-use co_core::{At, DecisionId, PullRequestRef, Refusal, WordId};
+use co_core::{
+    At,
+    DecisionId,
+    PullRequestRef,
+    Refusal,
+    WordId,
+};
 use co_ledger::Day;
 use co_messages::messages::record::MessageId;
-use jiff::Timestamp;
-use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    civil::DateTime,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 /// An entry's key in the order of its talk or history: its moment in UTC, then its number in the log it comes from. No

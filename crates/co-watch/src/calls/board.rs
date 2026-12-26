@@ -1,37 +1,85 @@
 //! What the duty that calls the reviewers shows others: the open seats of each request it follows, by which an author's
 //! ask by hand is refused; and what it hears of GitHub.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::fmt;
-use std::mem;
-use std::slice;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    fmt,
+    mem,
+    slice,
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+        MutexGuard,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
+    },
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Group, PullRequestRef, Refusal, Refuses, Whole as _, pattern};
-use co_messages::answer::Answer;
-use co_messages::envelope::{Asking, Kind, Outgoing, SendRoute, SentTo};
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
-use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_messages::send::Sending;
+use co_core::{
+    At,
+    Group,
+    PullRequestRef,
+    Refusal,
+    Refuses,
+    Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+    pattern,
+};
+use co_messages::{
+    answer::Answer,
+    envelope::{
+        Asking,
+        Kind,
+        Outgoing,
+        SendRoute,
+        SentTo,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::Wake,
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::notices::{
+        NoticeError,
+        WatcherSends,
+    },
+    send::Sending,
+};
 use co_store::task::Turn;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 use super::Words;
-use crate::duty::News;
-use crate::duty::news::CountNews;
-use crate::event::GitHubEvent;
-use crate::hook::Kind as EventKind;
-use crate::prs::Hears;
+use crate::{
+    duty::{
+        News,
+        news::CountNews,
+    },
+    event::GitHubEvent,
+    hook::Kind as EventKind,
+    prs::Hears,
+};
 
 /// What an ask for a review says.
-static REVIEW: LazyLock<Regex> = pattern!(r"(?i)\b(re-?)?(review|approve|approval|verdict)\b");
+static REVIEW: LazyLock<Regex> =
+    pattern!(r"(?i)\b(re-?)?(review|approve|approval|verdict)\b");
 
 /// A review seat of a request that no verdict fills at its newest commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +147,11 @@ pub struct CallBoard {
 
 impl CallBoard {
     /// Shows `followed` and `drafts` in place of what the pass before left.
-    pub(crate) fn show(&self, followed: BTreeMap<PullRequestRef, Followed>, drafts: BTreeMap<PullRequestRef, String>) {
+    pub(crate) fn show(
+        &self,
+        followed: BTreeMap<PullRequestRef, Followed>,
+        drafts: BTreeMap<PullRequestRef, String>,
+    ) {
         *self.followed.lock().whole() = followed;
         *self.drafts.lock().whole() = drafts;
     }
@@ -123,14 +175,20 @@ impl CallBoard {
     pub(crate) fn heard(&self, pr: &PullRequestRef, group: &Group) -> BTreeSet<String> {
         let followed = self.followed.lock().whole();
         let seats = followed.get(pr).map(|followed| followed.seats.as_slice());
-        let seat = seats.unwrap_or_default().iter().find(|seat| seat.group == *group);
+        let seat = seats
+            .unwrap_or_default()
+            .iter()
+            .find(|seat| seat.group == *group);
         seat.map(|seat| seat.heard.clone()).unwrap_or_default()
     }
 
     /// What the ask of who reads for the seat of `group` on `pr` says; none while nobody does.
     pub(crate) fn ask(&self, pr: &PullRequestRef, group: &Group) -> Option<String> {
         let followed = self.followed.lock().whole();
-        let mut seats = followed.get(pr).into_iter().flat_map(|followed| &followed.seats);
+        let mut seats = followed
+            .get(pr)
+            .into_iter()
+            .flat_map(|followed| &followed.seats);
         let seat = seats.find(|seat| seat.group == *group && seat.to.is_some());
         seat.map(|seat| seat.text.clone())
     }
@@ -145,8 +203,13 @@ impl CallBoard {
     /// Whether `member` reads for the seat of `group` on `pr` and asked for more time.
     pub(crate) fn keeps(&self, pr: &PullRequestRef, group: &Group, member: &str) -> bool {
         let followed = self.followed.lock().whole();
-        let mut seats = followed.get(pr).into_iter().flat_map(|followed| &followed.seats);
-        seats.any(|seat| seat.group == *group && seat.longer && seat.to.as_deref() == Some(member))
+        let mut seats = followed
+            .get(pr)
+            .into_iter()
+            .flat_map(|followed| &followed.seats);
+        seats.any(|seat| {
+            seat.group == *group && seat.longer && seat.to.as_deref() == Some(member)
+        })
     }
 
     /// Keeps the seat of `pr` that `member` reads for longer, once; none where `member` reads for none.
@@ -167,7 +230,10 @@ impl CallBoard {
     ) -> Option<T> {
         let mut followed = self.followed.lock().whole();
         let seats = followed.iter_mut().flat_map(|(pr, followed)| {
-            let holds = followed.seats.iter().any(|seat| seat.to.as_deref() == Some(member));
+            let holds = followed
+                .seats
+                .iter()
+                .any(|seat| seat.to.as_deref() == Some(member));
             let seats = followed
                 .seats
                 .iter_mut()
@@ -196,7 +262,10 @@ impl Serves for CallBoard {
     type Error = Infallible;
 
     fn serve(&self, pr: PullRequestRef) -> Result<Vec<OpenSeat>, Infallible> {
-        Ok(self.seats(&pr).map(|followed| followed.seats).unwrap_or_default())
+        Ok(self
+            .seats(&pr)
+            .map(|followed| followed.seats)
+            .unwrap_or_default())
     }
 }
 
@@ -242,34 +311,60 @@ impl CalledSends {
         let Some(author) = self.board.drafted(&pr) else {
             return Ok(None);
         };
-        let to = self.sending.staff.reach()?.directory.resolve(&ask.address)?;
+        let to = self
+            .sending
+            .staff
+            .reach()?
+            .directory
+            .resolve(&ask.address)?;
         Ok(to.iter().any(|member| *member != author).then_some(pr))
     }
 
     /// Why `ask` does not go out: it asks for a review whose seat is the duty's to call.
-    fn refused(&self, asking: &Asking, ask: &Outgoing) -> Result<Option<Refusal>, Refusal> {
+    fn refused(
+        &self,
+        asking: &Asking,
+        ask: &Outgoing,
+    ) -> Result<Option<Refusal>, Refusal> {
         if ask.kind != Kind::Ask || ask.merge.is_some() {
             return Ok(None);
         }
         let Some(pr) = PullRequestRef::sole_link(&ask.text) else {
             return Ok(None);
         };
-        let Some(followed) = self.board.seats(&pr).filter(|it| it.author == asking.member.as_str()) else {
+        let Some(followed) = self
+            .board
+            .seats(&pr)
+            .filter(|it| it.author == asking.member.as_str())
+        else {
             return Ok(None);
         };
-        let to = self.sending.staff.reach()?.directory.resolve(&ask.address)?;
-        let sits = |seat: &&OpenSeat| to.iter().any(|member| seat.readers.contains(member));
+        let to = self
+            .sending
+            .staff
+            .reach()?
+            .directory
+            .resolve(&ask.address)?;
+        let sits =
+            |seat: &&OpenSeat| to.iter().any(|member| seat.readers.contains(member));
         let Some(seat) = followed.seats.iter().find(sits) else {
             return Ok(None);
         };
         let positions = Turn::positions(slice::from_ref(&seat.group));
         let id = seat.readers.iter().find_map(|member| {
             let room = &self.sending.room;
-            room.read(|mailroom| mailroom.inbox(member).told(&[&seat.text]).map(|sent| sent.id))
+            room.read(|mailroom| {
+                mailroom
+                    .inbox(member)
+                    .told(&[&seat.text])
+                    .map(|sent| sent.id)
+            })
         });
         let stands = match (&seat.name, id) {
             (Some(name), Some(id)) => {
-                format!("{name} has it. A question about it: `co msg send {name} --re {id}`.")
+                format!(
+                    "{name} has it. A question about it: `co msg send {name} --re {id}`."
+                )
             }
             (Some(name), None) => format!("{name} has it."),
             (None, _) => "Whoever of that role is free takes it.".to_owned(),
@@ -308,7 +403,9 @@ pub enum NotTaken {
     #[error("no review waits that you can take: you hear of the next one")]
     Nothing,
     /// The duty knows no open seat of the request.
-    #[error("{0} waits for no review: it is a draft, held, over, or all its reviews are in")]
+    #[error(
+        "{0} waits for no review: it is a draft, held, over, or all its reviews are in"
+    )]
     NoSeat(PullRequestRef),
     /// Somebody else has it, or it is not the caller's to take.
     #[error("{pr} has no open seat for you: {seats}")]
@@ -319,7 +416,9 @@ pub enum NotTaken {
         seats: String,
     },
     /// The caller has had the seat for longer already.
-    #[error("you asked for more time on {0} once: give your verdict, or its role takes the seat")]
+    #[error(
+        "you asked for more time on {0} once: give your verdict, or its role takes the seat"
+    )]
     Longer(PullRequestRef),
     /// The ask did not log.
     #[error(transparent)]
@@ -339,7 +438,12 @@ pub struct SeatTakes {
 
 impl SeatTakes {
     /// Gives `member` the seat, and answers what its ask says.
-    fn take(&self, member: &str, name: &str, pr: Option<&PullRequestRef>) -> Result<String, NotTaken> {
+    fn take(
+        &self,
+        member: &str,
+        name: &str,
+        pr: Option<&PullRequestRef>,
+    ) -> Result<String, NotTaken> {
         let turn = self.board.turn();
         if let Some(pr) = pr {
             match self.board.longer(pr, member) {
@@ -359,7 +463,8 @@ impl SeatTakes {
             let Some(followed) = self.board.seats(pr) else {
                 return Err(NotTaken::NoSeat(pr.clone()));
             };
-            let seats: Vec<String> = followed.seats.iter().map(ToString::to_string).collect();
+            let seats: Vec<String> =
+                followed.seats.iter().map(ToString::to_string).collect();
             return Err(NotTaken::NotYours {
                 pr: pr.clone(),
                 seats: seats.join("; "),
@@ -378,7 +483,11 @@ impl SeatTakes {
 }
 
 impl Answer<TakeRoute> for SeatTakes {
-    fn answer(&self, asking: &Asking, pr: Option<PullRequestRef>) -> Result<String, Refusal> {
+    fn answer(
+        &self,
+        asking: &Asking,
+        pr: Option<PullRequestRef>,
+    ) -> Result<String, Refusal> {
         Ok(self.take(asking.member.as_str(), asking.name.as_str(), pr.as_ref())?)
     }
 }
@@ -431,7 +540,9 @@ impl CallNews {
     /// What wakes a duty that follows them: a change of the tasks or the staff, or an event of GitHub's.
     pub(crate) fn wakes(&self) -> Box<dyn News> {
         let heard = Arc::clone(&self.heard);
-        let count = move |room: &Room, _: &Mailroom| [heard.load(Ordering::SeqCst), room.moves(Part::Store)];
+        let count = move |room: &Room, _: &Mailroom| {
+            [heard.load(Ordering::SeqCst), room.moves(Part::Store)]
+        };
         Box::new(CountNews::since(None, &self.room, count))
     }
 
@@ -443,7 +554,10 @@ impl CallNews {
 
 impl Hears for CallNews {
     fn hear(&self, event: &GitHubEvent) {
-        let Some(number) = event.number.filter(|_| event.kind == EventKind::PullRequest) else {
+        let Some(number) = event
+            .number
+            .filter(|_| event.kind == EventKind::PullRequest)
+        else {
             return;
         };
         let repo = event.repo.clone();

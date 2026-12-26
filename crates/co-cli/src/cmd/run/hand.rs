@@ -1,8 +1,13 @@
 //! `co run hand`: a script that `by_hand` of `lanes.toml` names, started here with the real programs past the stand-ins
 //! of `bin/builds`, since it writes what it builds into the clone, where a run's files don't arrive.
 
-use std::path::Path;
-use std::process::{self, ExitCode};
+use std::{
+    path::Path,
+    process::{
+        self,
+        ExitCode,
+    },
+};
 
 use clap::Args;
 use co_core::Refusal;

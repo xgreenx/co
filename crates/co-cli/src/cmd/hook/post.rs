@@ -4,31 +4,75 @@
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
 //! nothing, unless that ask left a delivery on its way.
 
-use std::fs;
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    fs,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::fs::MetadataExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    str::FromStr,
+    time::Duration,
+};
 
 use clap::Args;
-use co_core::daemon::{Unanswered, ask};
-use co_core::{Home, HookRoom, Lenient, Refusal, Replace as _, ToolUseId};
-use co_messages::envelope::{PostAsk, PostRoute, Posted};
-use co_messages::msg::shown::Shown;
-use co_sys::{OwnFolder as _, PlainFile as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Home,
+    HookRoom,
+    Lenient,
+    Refusal,
+    Replace as _,
+    ToolUseId,
+    daemon::{
+        Unanswered,
+        ask,
+    },
+};
+use co_messages::{
+    envelope::{
+        PostAsk,
+        PostRoute,
+        Posted,
+    },
+    msg::shown::Shown,
+};
+use co_sys::{
+    OwnFolder as _,
+    PlainFile as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::longrun::{Ended, LongRuns};
-use crate::cmd::hook::mac::Mac;
-use crate::cmd::hook::notes::{Brought, Showable};
-use crate::cmd::hook::refused::Gained;
-use crate::cmd::msg::Desk;
-use crate::{Company, Context};
+use crate::{
+    Company,
+    Context,
+    cmd::{
+        hook::{
+            call::ToolCall,
+            lines::Lines,
+            longrun::{
+                Ended,
+                LongRuns,
+            },
+            mac::Mac,
+            notes::{
+                Brought,
+                Showable,
+            },
+            refused::Gained,
+        },
+        msg::Desk,
+    },
+};
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -51,7 +95,12 @@ pub(crate) struct HookAdditions<'a> {
 
 impl HookAdditions<'_> {
     /// Adds the trigger lines fired by `refused` and `call`, within the room left after `added`.
-    pub(crate) fn add_lines(&self, refused: &[ToolCall], call: Option<&ToolCall>, added: &mut Vec<String>) {
+    pub(crate) fn add_lines(
+        &self,
+        refused: &[ToolCall],
+        call: Option<&ToolCall>,
+        added: &mut Vec<String>,
+    ) {
         let calls: Vec<&ToolCall> = refused.iter().chain(call).collect();
         let mut room = HookRoom::hook();
         for part in added.iter() {
@@ -66,7 +115,12 @@ impl HookAdditions<'_> {
     }
 
     /// Adds the questions of `runs` for `ended`, returning the room still free after them.
-    pub(crate) fn add_questions(&self, runs: &LongRuns, ended: &[Ended], added: &mut Vec<String>) -> HookRoom {
+    pub(crate) fn add_questions(
+        &self,
+        runs: &LongRuns,
+        ended: &[Ended],
+        added: &mut Vec<String>,
+    ) -> HookRoom {
         let mut room = HookRoom::hook();
         for part in added.iter() {
             room.take(&format!("{part}{GAP}"));
@@ -127,7 +181,9 @@ pub(crate) struct PostInput {
 }
 
 /// What Claude Code runs a hook for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize,
+)]
 pub(crate) enum Event {
     /// A session starts, resumes, clears or compacts.
     SessionStart,
@@ -161,10 +217,16 @@ impl PostInput {
 
     /// The conversation whose main thread called the tool; none for a subagent's call or a mod's.
     pub(crate) fn conversation(&self) -> Result<Option<Conversation>, Skipped> {
-        if self.agent_id.is_some() || self.tool_use_id.as_ref().is_some_and(ToolUseId::is_mods) {
+        if self.agent_id.is_some()
+            || self.tool_use_id.as_ref().is_some_and(ToolUseId::is_mods)
+        {
             return Ok(None);
         }
-        let conversation = self.session_id.as_deref().ok_or(Skipped::Unnamed)?.parse()?;
+        let conversation = self
+            .session_id
+            .as_deref()
+            .ok_or(Skipped::Unnamed)?
+            .parse()?;
         Ok(Some(conversation))
     }
 }
@@ -184,7 +246,9 @@ impl FromStr for Conversation {
     type Err = Skipped;
 
     fn from_str(id: &str) -> Result<Conversation, Skipped> {
-        if (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        if (1..=64).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
             Ok(Conversation(id.to_owned()))
         } else {
             Err(Skipped::Named(id.chars().take(80).collect()))
@@ -246,7 +310,9 @@ impl Cursor {
         let decisions = posted.decisions.as_ref();
         Ok(Cursor {
             messages: Stand::read(&posted.log, posted.end)?,
-            decisions: decisions.map(|log| Stand::read(&log.file, log.end)).transpose()?,
+            decisions: decisions
+                .map(|log| Stand::read(&log.file, log.end))
+                .transpose()?,
         })
     }
 
@@ -336,8 +402,10 @@ impl Output {
 
     /// Prints it as the hook's answer.
     pub(crate) fn print(&self, ctx: &mut Context<'_>) -> Result<(), Refusal> {
-        let line = serde_json::to_string(self).map_err(|e| Refusal::new(format!("the output: {e}")))?;
-        writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the output did not print: {e}")))
+        let line = serde_json::to_string(self)
+            .map_err(|e| Refusal::new(format!("the output: {e}")))?;
+        writeln!(ctx.out, "{line}")
+            .map_err(|e| Refusal::new(format!("the output did not print: {e}")))
     }
 }
 
@@ -354,7 +422,12 @@ impl PostHook {
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let mut text = String::new();
         if let Err(e) = io::stdin().read_to_string(&mut text) {
-            writeln!(io::stderr(), "co hook post: {}; nothing is added", Skipped::Unread(e)).ok();
+            writeln!(
+                io::stderr(),
+                "co hook post: {}; nothing is added",
+                Skipped::Unread(e)
+            )
+            .ok();
             return Ok(ExitCode::SUCCESS);
         }
         self.answer(ctx, &text)
@@ -389,7 +462,9 @@ impl PostHook {
                 let lines = Lines::of(&home);
                 let Gained { refused, ended } = lines.gained(&conversation, text);
                 let runs = LongRuns::of(&home, &conversation);
-                if let (Some(id), Some(call), Some(folder)) = (input.call(), &call, &input.cwd) {
+                if let (Some(id), Some(call), Some(folder)) =
+                    (input.call(), &call, &input.cwd)
+                {
                     runs.keep(
                         id,
                         call,
@@ -405,7 +480,8 @@ impl PostHook {
                 };
                 additions.add_lines(&refused, call.as_ref(), &mut added);
                 let mut room = additions.add_questions(&runs, &ended, &mut added);
-                let mut steps: Vec<Brought<'_>> = input.step(call.as_ref()).into_iter().collect();
+                let mut steps: Vec<Brought<'_>> =
+                    input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
                 let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
                 let asked = PostAsk {
@@ -425,13 +501,22 @@ impl PostHook {
                         if !shown.is_empty() {
                             let messages = shown.to_string();
                             room.take(&format!("{messages}{GAP}"));
-                            let heard = lines.heard(ctx.company.build(), &conversation, &messages, room);
+                            let heard = lines.heard(
+                                ctx.company.build(),
+                                &conversation,
+                                &messages,
+                                room,
+                            );
                             added.push(messages);
                             added.extend(heard);
                         }
                     }
                     Err(skipped) => {
-                        writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
+                        writeln!(
+                            io::stderr(),
+                            "co hook post: {skipped}; nothing is added"
+                        )
+                        .ok();
                     }
                 }
                 additions.add_note(&steps, &mut added);
@@ -466,11 +551,18 @@ impl PostHook {
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
-        let posted = ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
+        let posted =
+            ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
         if !posted.pending
-            && let Err(error) = Cursor::read(&posted).and_then(|cursor| cursor.save(&saved))
+            && let Err(error) =
+                Cursor::read(&posted).and_then(|cursor| cursor.save(&saved))
         {
-            writeln!(io::stderr(), "co hook post: the cursor {}: {error}", saved.display()).ok();
+            writeln!(
+                io::stderr(),
+                "co hook post: the cursor {}: {error}",
+                saved.display()
+            )
+            .ok();
         }
         Ok(posted.shown)
     }

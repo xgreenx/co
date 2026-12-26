@@ -1,15 +1,37 @@
 //! The features of a task as the page says them: each with how far it is, and their counts.
 
-use std::collections::BTreeSet;
-use std::str::FromStr as _;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    str::FromStr as _,
+    sync::Arc,
+};
 
-use co_core::{Repo, TaskId};
+use co_core::{
+    Repo,
+    TaskId,
+};
 use co_shown::Line;
-use co_store::spec::{Building, Feature, FeatureState, Spec};
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    spec::{
+        Building,
+        Feature,
+        FeatureState,
+        Spec,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::reader::Reader;
 
@@ -72,7 +94,9 @@ impl Specs {
             let text = store
                 .text(task.as_str(), TaskFile::Spec)
                 .map_err(|error| error.to_string());
-            let spec = text.and_then(|text| Spec::from_str(&text).map_err(|error| error.to_string()));
+            let spec = text.and_then(|text| {
+                Spec::from_str(&text).map_err(|error| error.to_string())
+            });
             let told = match spec {
                 Ok(spec) if spec.features().is_empty() => return None,
                 Ok(spec) => Told::Read(spec),
@@ -98,7 +122,9 @@ impl Specs {
         let (_, spec) = self.specs.iter().find(|(id, _)| id == task.as_str())?;
         Some(match spec {
             Told::Unread(unread) => Told::Unread(*unread),
-            Told::Read(spec) => Told::Read(told(spec, &|feature| self.building.state(task.as_str(), feature))),
+            Told::Read(spec) => Told::Read(told(spec, &|feature| {
+                self.building.state(task.as_str(), feature)
+            })),
         })
     }
 
@@ -118,7 +144,12 @@ impl Specs {
     }
 
     /// The features of `task`, whose texts may name `repos`, in the order of its file.
-    pub(crate) fn list(&self, task: &TaskId, repos: &[Repo], reader: &Reader) -> Option<Told<Vec<TaskFeature>>> {
+    pub(crate) fn list(
+        &self,
+        task: &TaskId,
+        repos: &[Repo],
+        reader: &Reader,
+    ) -> Option<Told<Vec<TaskFeature>>> {
         self.told(task, |spec, state| {
             let features = spec.features().iter().map(|feature| TaskFeature {
                 area: reader.line(&feature.area, repos),

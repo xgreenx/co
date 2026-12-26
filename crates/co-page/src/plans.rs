@@ -2,23 +2,59 @@
 
 mod named;
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    sync::Arc,
+};
 
-use co_core::{MemberName, Refusal, Repo, TaskId};
+use co_core::{
+    MemberName,
+    Refusal,
+    Repo,
+    TaskId,
+};
 use co_messages::members::KeptStaff;
 use co_shown::Line;
-use co_store::index::Index;
-use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
-use co_store::{Label, Needed, Plan, Row, RowState, Stands, Waits};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    Label,
+    Needed,
+    Plan,
+    Row,
+    RowState,
+    Stands,
+    Waits,
+    index::Index,
+    raised::{
+        TaskQuestions,
+        TellsQuestions,
+    },
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-pub(crate) use named::{Named, named, tasks};
+pub(crate) use named::{
+    Named,
+    named,
+    tasks,
+};
 
-use crate::reader::{Links as _, Reader};
-use crate::tasks::Stand;
+use crate::{
+    reader::{
+        Links as _,
+        Reader,
+    },
+    tasks::Stand,
+};
 
 /// A row of a task's plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,7 +87,9 @@ impl From<RowState<'_>> for Progress {
             RowState::Done => Progress::Done,
             RowState::Dropped => Progress::Dropped,
             RowState::Taken(_) | RowState::InReview { .. } => Progress::Held,
-            RowState::Held(_) | RowState::Waits { .. } | RowState::Ready(_) => Progress::Waiting,
+            RowState::Held(_) | RowState::Waits { .. } | RowState::Ready(_) => {
+                Progress::Waiting
+            }
         }
     }
 }
@@ -62,14 +100,22 @@ pub(crate) struct RowsNow(Waits);
 impl RowsNow {
     /// That of the tasks whose logs `staff` keeps, with their questions as `questions` tells them. An open plan that
     /// cannot be read has no rows here.
-    pub(crate) fn of(store: &ReadStore, staff: &KeptStaff, questions: &dyn TellsQuestions) -> Result<RowsNow, Refusal> {
+    pub(crate) fn of(
+        store: &ReadStore,
+        staff: &KeptStaff,
+        questions: &dyn TellsQuestions,
+    ) -> Result<RowsNow, Refusal> {
         // The questions have a lock of their own, and the plans are files: both are read once the staff is free again.
         let (ids, tasks) = staff.read(|index, _| (index.ids(), index.shared()))?;
         RowsNow::told(store, &tasks, &questions.of(&ids)?)
     }
 
     /// That of `tasks`, with their questions as `told` tells them. An open plan that cannot be read has no rows here.
-    pub(crate) fn told(store: &ReadStore, tasks: &[Arc<Task>], told: &TaskQuestions) -> Result<RowsNow, Refusal> {
+    pub(crate) fn told(
+        store: &ReadStore,
+        tasks: &[Arc<Task>],
+        told: &TaskQuestions,
+    ) -> Result<RowsNow, Refusal> {
         let plan = |task: &str| {
             let plan = store.plan(task);
             Ok(plan
@@ -145,7 +191,10 @@ impl Plans {
 impl Planned {
     /// The row `id` names: of two of one id the open one, as when a member takes it.
     pub(crate) fn row(&self, id: &str) -> Option<&Row> {
-        self.open.iter().chain(&self.rows).find(|row| row.id() == id)
+        self.open
+            .iter()
+            .chain(&self.rows)
+            .find(|row| row.id() == id)
     }
 }
 
@@ -179,7 +228,12 @@ pub(crate) struct Places(BTreeMap<String, Vec<Repo>>);
 
 impl Places {
     pub(crate) fn of(index: &Index) -> Places {
-        Places(index.tasks().map(|task| (task.id.clone(), task.repos())).collect())
+        Places(
+            index
+                .tasks()
+                .map(|task| (task.id.clone(), task.repos()))
+                .collect(),
+        )
     }
 
     /// Those a bare `#7` in a text of `task` may mean: any where its log does not say which.

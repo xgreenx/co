@@ -5,14 +5,23 @@
 use std::collections::BTreeMap;
 
 use co_core::System;
-use co_growth::{Counts, Sizes};
+use co_growth::{
+    Counts,
+    Sizes,
+};
 use co_sys::Used;
 
-use crate::github::{Called, FakeGitHub};
+use crate::github::{
+    Called,
+    FakeGitHub,
+};
 
 mod lines;
 
-pub use lines::{line, unlisted};
+pub use lines::{
+    line,
+    unlisted,
+};
 
 /// The two sizes that each piece is run at.
 pub const SIZES: Sizes = Sizes::DEFAULT;
@@ -76,7 +85,8 @@ impl Cost {
     }
 
     fn count(&self, what: What) -> u64 {
-        let calls = |of: fn(&Called) -> usize| self.calls.values().map(of).sum::<usize>() as u64;
+        let calls =
+            |of: fn(&Called) -> usize| self.calls.values().map(of).sum::<usize>() as u64;
         match what {
             What::Calls => calls(|called| called.calls),
             What::Asked => calls(|called| called.items),
@@ -92,7 +102,10 @@ impl From<&Cost> for Counts<What> {
     /// Each thing that was asked for at all.
     fn from(cost: &Cost) -> Counts<What> {
         let counted = What::ALL.map(|what| (what, cost.count(what)));
-        counted.into_iter().filter(|(_, count)| *count > 0).collect()
+        counted
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .collect()
     }
 }
 
@@ -112,13 +125,21 @@ impl HoldsCosts for Line {
     #[track_caller]
     fn holds_costs(&self, few: &[Cost; 2], many: &[Cost; 2]) {
         let faults = self.broken_by(few, many);
-        assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
+        assert!(
+            faults.is_empty(),
+            "{}: {faults:#?}\n{few:?}\n{many:?}",
+            self.of
+        );
     }
 
     #[track_caller]
     fn holds_first_costs(&self, few: &Cost, many: &Cost) {
         let faults = self.broken_first(SIZES, &few.into(), &many.into());
-        assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
+        assert!(
+            faults.is_empty(),
+            "{}: {faults:#?}\n{few:?}\n{many:?}",
+            self.of
+        );
     }
 
     fn broken_by(&self, few: &[Cost; 2], many: &[Cost; 2]) -> Vec<String> {

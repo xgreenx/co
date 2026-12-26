@@ -2,17 +2,45 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, DecisionId, MemberName, Refusal, TaskId};
-use co_ledger::gripes::{End, Gripe, GripeId, Gripes, Mend, Minutes, Standing};
+use co_core::{
+    At,
+    DecisionId,
+    MemberName,
+    Refusal,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_ledger::gripes::{
+    End,
+    Gripe,
+    GripeId,
+    Gripes,
+    Mend,
+    Minutes,
+    Standing,
+};
 use co_messages::members::KeptStaff;
-use co_shown::{Line, Screens};
-use co_store::index::Index;
-use co_store::order::Subtask;
-use co_store::store::ReadStore;
-use serde::{Deserialize, Serialize};
+use co_shown::{
+    Line,
+    Screens,
+};
+use co_store::{
+    index::Index,
+    order::Subtask,
+    store::ReadStore,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::reader::{Links as _, Reader};
+use crate::reader::{
+    Links as _,
+    Reader,
+};
 
 /// `page.gripes`: the gripes in the order `co gripes` prints them.
 pub struct GripesRoute;
@@ -116,13 +144,24 @@ impl Serves for GripeList {
 
 impl Reader {
     /// `gripe` as the page shows it; none where it, or a row it names, is kept off the page.
-    fn gripe(&self, gripe: &Gripe, standing: Standing<'_>, index: &Index) -> Option<ShownGripe> {
+    fn gripe(
+        &self,
+        gripe: &Gripe,
+        standing: Standing<'_>,
+        index: &Index,
+    ) -> Option<ShownGripe> {
         let ending = match standing {
-            Standing::InMend(row) | Standing::Ended(End::Subtask { subtask: row }) => Some(row),
+            Standing::InMend(row) | Standing::Ended(End::Subtask { subtask: row }) => {
+                Some(row)
+            }
             Standing::Open | Standing::Ended(_) => None,
         };
         // Judged as one record: a hidden row is named by its task in one field and its id in another.
-        let mut said: Vec<String> = gripe.named.iter().map(|naming| naming.text.clone()).collect();
+        let mut said: Vec<String> = gripe
+            .named
+            .iter()
+            .map(|naming| naming.text.clone())
+            .collect();
         let mut repos = Vec::new();
         for row in gripe
             .named
@@ -136,14 +175,19 @@ impl Reader {
             said.extend([task.id.clone(), task.title.clone(), row.to_string()]);
         }
         match standing {
-            Standing::Ended(End::Decision { decision }) => said.push(decision.to_string()),
+            Standing::Ended(End::Decision { decision }) => {
+                said.push(decision.to_string())
+            }
             Standing::Ended(End::No { reason }) => said.push(reason.clone()),
-            Standing::Open | Standing::InMend(_) | Standing::Ended(End::Subtask { .. }) => {}
+            Standing::Open
+            | Standing::InMend(_)
+            | Standing::Ended(End::Subtask { .. }) => {}
         }
         if self.screen.names(said.iter().map(String::as_str), &repos) {
             return None;
         }
-        let place = |row: &Subtask| Some((row.task.clone(), self.line(&row.row, &repos)?));
+        let place =
+            |row: &Subtask| Some((row.task.clone(), self.line(&row.row, &repos)?));
         let stands = match standing {
             Standing::Open => Stands::Open,
             Standing::InMend(row) => {
@@ -154,7 +198,9 @@ impl Reader {
                 let (task, row) = place(subtask)?;
                 Stands::Mended { task, row }
             }
-            Standing::Ended(End::Decision { decision }) => Stands::Decided { decision: *decision },
+            Standing::Ended(End::Decision { decision }) => Stands::Decided {
+                decision: *decision,
+            },
             Standing::Ended(End::No { reason }) => Stands::No {
                 reason: self.line(reason, &repos)?,
             },

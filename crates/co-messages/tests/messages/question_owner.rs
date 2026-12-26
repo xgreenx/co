@@ -1,36 +1,154 @@
 //! A question that a manager puts to the owner, through its served routes and the owner's words: it goes on the owner's
 //! list, the owner's answer or decision ends it and wakes who needs it, and the answer goes on record once.
 
-use std::collections::BTreeSet;
-use std::slice;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+        mpsc::{
+            self,
+            Receiver,
+        },
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::details::{Belongs, Choice, Draft, His, Hold};
-use co_core::{Build, Config, DecisionId, Limit, MemberName, Never, QuestionId, Refusal, StaffLimits, TaskId, WordId};
-use co_fixtures::settings::{configured, settings};
-use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
-use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Join, JoinRoute, Link, Others};
-use co_messages::button::Act;
-use co_messages::files::{Files, Sum};
-use co_messages::messages::questions::{Asked, Question};
-use co_messages::messages::record::{Awaited, Ending, Record, Sent, Wake};
-use co_messages::messages::room::Room;
-use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::question::{About, Answered, Asking, Reply};
-use co_messages::send::Sending;
-use co_messages::word::{Company, Form, Said, Word, WordMail, Worded, Words, WorkNotices};
-use co_store::raised::{self, TellsQuestions};
-use co_store::settings::Settings;
-use co_store::task::{Step, Tasks as _};
+use co_core::{
+    Build,
+    Config,
+    DecisionId,
+    Limit,
+    MemberName,
+    Never,
+    QuestionId,
+    Refusal,
+    StaffLimits,
+    TaskId,
+    WordId,
+    company::OWNER,
+    details::{
+        Belongs,
+        Choice,
+        Draft,
+        His,
+        Hold,
+    },
+};
+use co_fixtures::{
+    settings::{
+        configured,
+        settings,
+    },
+    tasks::{
+        HEAD,
+        TaskFolder,
+        URL,
+        session,
+        step,
+    },
+};
+use co_ledger::decisions::{
+    self,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
+    RowName,
+};
+use co_messages::{
+    awaited::{
+        Add,
+        AddRoute,
+        DoneRoute,
+        Edit,
+        EditRoute,
+        Item,
+        Join,
+        JoinRoute,
+        Link,
+        Others,
+    },
+    button::Act,
+    files::{
+        Files,
+        Sum,
+    },
+    messages::{
+        questions::{
+            Asked,
+            Question,
+        },
+        record::{
+            Awaited,
+            Ending,
+            Record,
+            Sent,
+            Wake,
+        },
+        room::Room,
+    },
+    msg::question::{
+        Decides,
+        Deciding,
+        OwnersAnswer,
+        Questioning,
+    },
+    question::{
+        About,
+        Answered,
+        Asking,
+        Reply,
+    },
+    send::Sending,
+    word::{
+        Company,
+        Form,
+        Said,
+        Word,
+        WordMail,
+        Worded,
+        Words,
+        WorkNotices,
+    },
+};
+use co_store::{
+    raised::{
+        self,
+        TellsQuestions,
+    },
+    settings::Settings,
+    task::{
+        Step,
+        Tasks as _,
+    },
+};
 use jiff::SignedDuration;
 
-use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, up, whom};
-use crate::resolve::Desk;
-use crate::word::{Arrive as _, Press as _, inside, sent};
+use crate::{
+    question::{
+        ARCHITECT,
+        DEVELOPER,
+        Kitchen,
+        LEAD,
+        MANAGER,
+        PEER,
+        answer,
+        up,
+        whom,
+    },
+    resolve::Desk,
+    word::{
+        Arrive as _,
+        Press as _,
+        inside,
+        sent,
+    },
+};
 
 const SAFARI: &str = "this Mac, Safari";
 /// Another question than the developer's.
@@ -51,8 +169,15 @@ impl Decides for Book {
             return Err(Refusal::new("the ledger is shut"));
         }
         let mut kept = self.kept.lock().expect("the book");
-        self.replaced.lock().expect("the book").extend(answer.replaces);
-        kept.push((answer.said.id, answer.settles.to_owned(), answer.about.row.clone()));
+        self.replaced
+            .lock()
+            .expect("the book")
+            .extend(answer.replaces);
+        kept.push((
+            answer.said.id,
+            answer.settles.to_owned(),
+            answer.about.row.clone(),
+        ));
         Ok(DecisionId::after(0))
     }
 }
@@ -77,7 +202,8 @@ pub(crate) struct Listed(pub(crate) Arc<Room>);
 
 impl Company for Listed {
     fn item(&self, n: u32) -> Option<Item> {
-        self.0.read(|mailroom| mailroom.items().find(|item| item.n == n))
+        self.0
+            .read(|mailroom| mailroom.items().find(|item| item.n == n))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -160,7 +286,9 @@ impl Office {
     /// The developer's question on the owner's list.
     fn with_the_owner(&self) -> (QuestionId, Item) {
         let id = self.with_the_manager();
-        let put = self.kitchen.act(MANAGER, id, to_owner_unlike(self.numbers()));
+        let put = self
+            .kitchen
+            .act(MANAGER, id, to_owner_unlike(self.numbers()));
         let Ok(Answered::Passed(placed)) = put else {
             panic!("it is not with the owner: {put:?}");
         };
@@ -170,7 +298,10 @@ impl Office {
     }
 
     fn items(&self) -> Vec<Item> {
-        self.kitchen.desk.room.read(|mailroom| mailroom.items().collect())
+        self.kitchen
+            .desk
+            .room
+            .read(|mailroom| mailroom.items().collect())
     }
 
     /// The numbers of the items on the list.
@@ -180,7 +311,11 @@ impl Office {
 
     /// Writes `word` down and lets the daemon go on with it.
     fn say(&self, form: u8, word: Word) -> Said {
-        let said = self.mail.words.press(SAFARI, form, word).expect("the word is written");
+        let said = self
+            .mail
+            .words
+            .press(SAFARI, form, word)
+            .expect("the word is written");
         self.mail.deliver().expect("it goes");
         said
     }
@@ -200,18 +335,28 @@ impl Office {
 
     /// Answers `item` with a file and no text.
     fn sends_a_file(&self, form: u8, item: &Item) -> Said {
-        let files = vec![Files::beside(self.kitchen.said.path()).picked("menu.txt", b"Drinks")];
+        let files =
+            vec![Files::beside(self.kitchen.said.path()).picked("menu.txt", b"Drinks")];
         let word = Word::Answer {
             item: item.n,
             mark: item.mark().expect("a mark"),
             text: String::new(),
         };
-        let mark = self.mail.words.ask(word.clone(), &files).expect("a sentence").mark;
+        let mark = self
+            .mail
+            .words
+            .ask(word.clone(), &files)
+            .expect("a sentence")
+            .mark;
         let sent = Form {
             files,
             ..sent(form, mark, word)
         };
-        let said = self.mail.words.say(inside(SAFARI), sent).expect("the word is written");
+        let said = self
+            .mail
+            .words
+            .say(inside(SAFARI), sent)
+            .expect("the word is written");
         self.mail.deliver().expect("it goes");
         said
     }
@@ -232,7 +377,12 @@ impl Office {
     }
 
     /// Puts an item without a question on the list, for a manager who read `unlike`.
-    fn adds(&self, what: &str, link: Option<&str>, unlike: &[u32]) -> Result<Item, String> {
+    fn adds(
+        &self,
+        what: &str,
+        link: Option<&str>,
+        unlike: &[u32],
+    ) -> Result<Item, String> {
         let choices = self.kitchen.question().choices;
         let add = Add {
             what: what.to_owned(),
@@ -261,7 +411,11 @@ impl Office {
             task,
             whom: whom(others),
         });
-        Desk::ask::<JoinRoute, _>(self.kitchen.questioning.clone(), who, &Join { n, others })
+        Desk::ask::<JoinRoute, _>(
+            self.kitchen.questioning.clone(),
+            who,
+            &Join { n, others },
+        )
     }
 
     /// The last message `member` has not read.
@@ -279,12 +433,24 @@ impl Office {
     }
 
     /// Records a decision on `level` until `ends` that the owner took in `task`, `ago`.
-    fn took(&self, task: &TaskId, level: Level, ends: Ends, ago: SignedDuration) -> DecisionId {
+    fn took(
+        &self,
+        task: &TaskId,
+        level: Level,
+        ends: Ends,
+        ago: SignedDuration,
+    ) -> DecisionId {
         self.keeps(task, Reach::of(level, ends).expect("a reach"), ago, None)
     }
 
     /// Records one that keeps `keeps` for the owner.
-    fn keeps(&self, task: &TaskId, reach: Reach, ago: SignedDuration, keeps: Option<&str>) -> DecisionId {
+    fn keeps(
+        &self,
+        task: &TaskId,
+        reach: Reach,
+        ago: SignedDuration,
+        keeps: Option<&str>,
+    ) -> DecisionId {
         let said = self
             .kitchen
             .desk
@@ -293,7 +459,9 @@ impl Office {
             .now()
             .checked_sub(ago)
             .expect("a moment");
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let approvals = Config::load(&Build::compiled())
+            .expect("the settings")
+            .approvals;
         let written = self.kitchen.folder.shared().write(|write| {
             let draft = decisions::Draft {
                 said: co_core::At::from(said).into(),
@@ -338,7 +506,10 @@ fn whole(task: &TaskId) -> Reach {
 fn level(task: &TaskId, row: Option<&str>) -> Level {
     Level::Task {
         task: task.clone(),
-        rows: row.map(|row| row.parse().expect("a row")).into_iter().collect(),
+        rows: row
+            .map(|row| row.parse().expect("a row"))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -380,11 +551,17 @@ fn a_manager_puts_a_question_on_the_owners_list_whole_or_not_at_all() {
     for option in ["--step", "--by", "--undo"] {
         assert!(refused.contains(option), "{refused}");
     }
-    assert!(!refused.contains("--why"), "the question says it: {refused}");
+    assert!(
+        !refused.contains("--why"),
+        "the question says it: {refused}"
+    );
     assert_eq!(office.items(), []);
     assert_eq!(office.kitchen.queued(MANAGER).len(), 1);
 
-    office.kitchen.act(MANAGER, id, to_owner()).expect("it is whole");
+    office
+        .kitchen
+        .act(MANAGER, id, to_owner())
+        .expect("it is whole");
     let item = office.items().pop().expect("an item");
     let details = item.details.expect("its details");
     assert_eq!(item.what, "Does the menu go live?");
@@ -401,7 +578,10 @@ fn a_manager_puts_a_question_on_the_owners_list_whole_or_not_at_all() {
     assert_eq!(office.kitchen.open(), [id], "its task waits for the owner");
 
     let second = office.kitchen.asked();
-    let refused = office.kitchen.act(LEAD, second, to_owner()).expect_err("no manager");
+    let refused = office
+        .kitchen
+        .act(LEAD, second, to_owner())
+        .expect_err("no manager");
     assert!(refused.contains("only a manager"), "{refused}");
 }
 
@@ -411,7 +591,11 @@ fn the_owners_press_ends_a_question_wakes_who_needs_it_and_is_recorded_once() {
     let office = Office::new();
     let mut question = office.kitchen.question();
     question.needs = whom(&["role:architect"]);
-    let id = office.kitchen.ask(DEVELOPER, &question).expect("a question").id;
+    let id = office
+        .kitchen
+        .ask(DEVELOPER, &question)
+        .expect("a question")
+        .id;
     office
         .kitchen
         .act(MANAGER, id, to_owner())
@@ -426,7 +610,11 @@ fn the_owners_press_ends_a_question_wakes_who_needs_it_and_is_recorded_once() {
             (&*said.id.to_string(), "owner")
         );
         assert!(told.answer && !told.notice, "{told:?}");
-        assert!(told.text.contains("yes: The menu goes live."), "{}", told.text);
+        assert!(
+            told.text.contains("yes: The menu goes live."),
+            "{}",
+            told.text
+        );
         assert!(told.text.contains("The printer is late"), "{}", told.text);
     }
     for member in [MANAGER, LEAD] {
@@ -450,8 +638,15 @@ fn the_managers_read_who_needs_an_answer_and_is_off() {
     office.mail.questions.sending.settings = off("dry-architect");
     let mut question = office.kitchen.question();
     question.needs = whom(&["role:architect"]);
-    let id = office.kitchen.ask(DEVELOPER, &question).expect("a question").id;
-    office.kitchen.act(MANAGER, id, to_owner()).expect("it goes up");
+    let id = office
+        .kitchen
+        .ask(DEVELOPER, &question)
+        .expect("a question")
+        .id;
+    office
+        .kitchen
+        .act(MANAGER, id, to_owner())
+        .expect("it goes up");
     let before = office.kitchen.unread(ARCHITECT).len();
 
     office.answers(1, &office.items().pop().expect("an item"), "yes");
@@ -497,8 +692,14 @@ fn a_managers_own_question_goes_to_the_owner_and_its_answer_is_on_record() {
             told.text
         );
     }
-    assert_eq!((office.items(), office.kitchen.open()), (Vec::new(), Vec::new()));
-    assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
+    assert_eq!(
+        (office.items(), office.kitchen.open()),
+        (Vec::new(), Vec::new())
+    );
+    assert_eq!(
+        office.kept(),
+        [(said.id, "The menu goes live.".to_owned(), None)]
+    );
     assert_eq!(*office.book.replaced.lock().expect("the book"), []);
 }
 
@@ -545,13 +746,15 @@ fn only_the_choice_that_replaces_a_decision_ends_it() {
         no_button: false,
     };
     let sending = office.kitchen.questioning.sending.clone();
-    let refused = Desk::ask::<EditRoute, _>(sending, MANAGER, &edit).expect_err("nobody looked at the decision");
+    let refused = Desk::ask::<EditRoute, _>(sending, MANAGER, &edit)
+        .expect_err("nobody looked at the decision");
     assert!(refused.contains("co ask"), "{refused}");
 }
 
 /// Breaks, each in `replaceable()`: leave out the task; the row; or whether the decision still holds.
 #[test]
-fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_question() {
+fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_question()
+{
     let office = Office::new();
     let Kitchen { task, folder, .. } = &office.kitchen;
     let another = folder.create("Another", &session(MANAGER));
@@ -584,7 +787,10 @@ fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_q
         assert!(refused.contains(why), "{refused}");
     }
     office.kitchen.plans();
-    for (taken, ends) in [(level(task, None), Ends::Task), (level(task, Some("Till")), Ends::Rows)] {
+    for (taken, ends) in [
+        (level(task, None), Ends::Task),
+        (level(task, Some("Till")), Ends::Rows),
+    ] {
         let refused = ask(&menu, taken, ends).expect_err(more);
         assert!(refused.contains(more), "{refused}");
     }
@@ -604,11 +810,16 @@ fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
             about: about.parse().expect("a task or its row"),
             ..office.kitchen.question()
         };
-        office.kitchen.ask(DEVELOPER, &question).map(|placed| placed.id)
+        office
+            .kitchen
+            .ask(DEVELOPER, &question)
+            .map(|placed| placed.id)
     };
     let whole = task.to_string();
     let before = asks(&whole).expect("a task without rows");
-    let puts = |add: &Add| Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, add);
+    let puts = |add: &Add| {
+        Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, add)
+    };
     let moves = |n: u32, to: &str| {
         let About { task, row } = to.parse().expect("a task or its row");
         let edit = Edit {
@@ -657,14 +868,22 @@ fn a_question_belongs_to_a_row_of_a_task_that_has_some() {
     ];
     for refused in refused {
         let why = refused.expect_err("a whole task");
-        let named = [format!("`{task}/Menu`"), format!("`{task}/Till`")].map(|row| why.contains(&row));
-        assert_eq!((named, why.contains("Oven")), ([true, true], false), "{why}");
+        let named = [format!("`{task}/Menu`"), format!("`{task}/Till`")]
+            .map(|row| why.contains(&row));
+        assert_eq!(
+            (named, why.contains("Oven")),
+            ([true, true], false),
+            "{why}"
+        );
     }
     asks(&format!("{task}/Till")).expect("a row's question");
     moves(older, &whole).expect("it stays where it stood");
-    let strays = moves(older, &format!("{task}/Till")).expect_err("its question is the whole task's");
+    let strays = moves(older, &format!("{task}/Till"))
+        .expect_err("its question is the whole task's");
     assert!(strays.contains("another subtask"), "{strays}");
-    let moved = moves(loose, &format!("{task}/Till")).expect("a row's item").details;
+    let moved = moves(loose, &format!("{task}/Till"))
+        .expect("a row's item")
+        .details;
     let till = Hold::Row {
         task: task.clone(),
         row: "Till".to_owned(),
@@ -723,7 +942,10 @@ fn no_member_gives_the_answer_that_ends_a_decision_of_the_owners() {
         about,
         what,
         why,
-        choices: choices.iter().map(|choice| choice.parse().expect("a choice")).collect(),
+        choices: choices
+            .iter()
+            .map(|choice| choice.parse().expect("a choice"))
+            .collect(),
         recommend,
         because: because.expect("why"),
         needs: Vec::new(),
@@ -767,7 +989,10 @@ fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() 
     let sending = &mut office.kitchen.questioning.sending;
     let set = sending.settings.now();
     let mut config = set.config.clone();
-    config.routing.topic.insert("prices".to_owned(), "owner".to_owned());
+    config
+        .routing
+        .topic
+        .insert("prices".to_owned(), "owner".to_owned());
     sending.settings = configured(config, set.limits.clone());
     let hour = SignedDuration::from_hours(1);
     let task = office.kitchen.task.clone();
@@ -798,7 +1023,10 @@ fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() 
         ),
         (
             Asking {
-                choices: ends.iter().map(|choice| choice.parse().expect("a choice")).collect(),
+                choices: ends
+                    .iter()
+                    .map(|choice| choice.parse().expect("a choice"))
+                    .collect(),
                 ..base.clone()
             },
             None,
@@ -809,26 +1037,37 @@ fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() 
             unlike: office.numbers(),
             ..question
         };
-        let placed = office.kitchen.ask(DEVELOPER, &question).expect("a question");
+        let placed = office
+            .kitchen
+            .ask(DEVELOPER, &question)
+            .expect("a question");
         let item = office.items().pop().expect("an item");
         assert_eq!((placed.to.as_str(), placed.item), ("owner", Some(item.n)));
         assert_eq!(item.details.expect("its details").his, his);
         assert_eq!(office.kitchen.queued(LEAD), []);
         let told = office.last(MANAGER);
         assert!(
-            told.notice && told.wake == Some(Wake::Ride) && told.text.contains(&format!("{}, a question", placed.id)),
+            told.notice
+                && told.wake == Some(Wake::Ride)
+                && told.text.contains(&format!("{}, a question", placed.id)),
             "{told:?}"
         );
         assert!(told.text.contains("--take-back"), "{}", told.text);
     }
 
-    let refused = office.kitchen.ask(DEVELOPER, &base).expect_err("the lead answers it");
+    let refused = office
+        .kitchen
+        .ask(DEVELOPER, &base)
+        .expect_err("the lead answers it");
     assert!(refused.contains("goes to a member"), "{refused}");
     let bare = Asking {
         kept_by: Some(kept),
         ..office.kitchen.question()
     };
-    let refused = office.kitchen.ask(DEVELOPER, &bare).expect_err("the owner needs more");
+    let refused = office
+        .kitchen
+        .ask(DEVELOPER, &bare)
+        .expect_err("the owner needs more");
     assert!(refused.contains("--step"), "{refused}");
 }
 
@@ -837,9 +1076,9 @@ fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() 
 fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
     let office = Office::new();
     let Kitchen { task, folder, .. } = &office.kitchen;
-    let plan =
-        "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n| Till the till | dev-1 | open |\n";
-    std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan).expect("a plan");
+    let plan = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n| Till the till | dev-1 | open |\n";
+    std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan)
+        .expect("a plan");
     let ask = |level: Level, ends: Ends, keeps: Option<&str>| {
         let kept = office.keeps(
             task,
@@ -858,9 +1097,19 @@ fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
     };
     let menus = Some("each new menu");
     for (level, ends, keeps, why) in [
-        (level(task, Some("Till")), Ends::Rows, menus, "it does not hold for"),
+        (
+            level(task, Some("Till")),
+            Ends::Rows,
+            menus,
+            "it does not hold for",
+        ),
         (level(task, None), Ends::Used, menus, "it does not hold for"),
-        (level(task, None), Ends::Task, None, "it does not say that it keeps"),
+        (
+            level(task, None),
+            Ends::Task,
+            None,
+            "it does not say that it keeps",
+        ),
     ] {
         let refused = ask(level, ends, keeps).expect_err(why);
         assert!(refused.contains(why), "{refused}");
@@ -883,18 +1132,31 @@ fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
         needs: whom(&["role:architect"]),
         ..office.kitchen.question()
     };
-    let id = office.kitchen.ask(DEVELOPER, &question).expect("a question").id;
+    let id = office
+        .kitchen
+        .ask(DEVELOPER, &question)
+        .expect("a question")
+        .id;
     let refused = office
         .kitchen
         .act(LEAD, id, Reply::TakeBack)
         .expect_err("not the lead's");
     assert!(refused.contains("only its asker"), "{refused}");
 
-    office.kitchen.act(MANAGER, id, Reply::TakeBack).expect("the manager's");
-    assert_eq!((office.items(), office.kitchen.open()), (Vec::new(), Vec::new()));
+    office
+        .kitchen
+        .act(MANAGER, id, Reply::TakeBack)
+        .expect("the manager's");
+    assert_eq!(
+        (office.items(), office.kitchen.open()),
+        (Vec::new(), Vec::new())
+    );
     for member in [DEVELOPER, ARCHITECT] {
         let told = office.last(member);
-        assert!(told.answer && told.text.contains("without an answer"), "{told:?}");
+        assert!(
+            told.answer && told.text.contains("without an answer"),
+            "{told:?}"
+        );
     }
 
     let id = office.kitchen.asked();
@@ -912,20 +1174,30 @@ fn no_member_answers_for_the_owner_and_its_asker_takes_it_back() {
     let office = Office::new();
     let (id, item) = office.with_the_owner();
     for reply in [answer("yes"), up("Again.")] {
-        let refused = office.kitchen.act(MANAGER, id, reply).expect_err("the owner has it");
+        let refused = office
+            .kitchen
+            .act(MANAGER, id, reply)
+            .expect_err("the owner has it");
         assert!(refused.contains("with the owner"), "{refused}");
     }
     let sending = office.kitchen.questioning.sending.clone();
-    let refused = Desk::ask::<DoneRoute, _>(sending, MANAGER, &item.n).expect_err("it asks a question");
+    let refused = Desk::ask::<DoneRoute, _>(sending, MANAGER, &item.n)
+        .expect_err("it asks a question");
     assert!(refused.contains(&id.to_string()), "{refused}");
     assert_eq!(office.items().len(), 1);
 
-    office.kitchen.act(DEVELOPER, id, Reply::TakeBack).expect("its asker's");
+    office
+        .kitchen
+        .act(DEVELOPER, id, Reply::TakeBack)
+        .expect("its asker's");
     assert!(office.last(MANAGER).text.contains("is taken back"));
     assert_eq!(office.items(), []);
     // One that a manager took from the lead at once was never with the managers, and they hear of it all the same.
     let second = office.kitchen.asked();
-    office.kitchen.act(MANAGER, second, to_owner()).expect("a manager may");
+    office
+        .kitchen
+        .act(MANAGER, second, to_owner())
+        .expect("a manager may");
     office
         .kitchen
         .act(DEVELOPER, second, Reply::TakeBack)
@@ -991,7 +1263,11 @@ fn its_asker_ends_a_question_with_what_the_owner_wrote_to_it() {
         .act(DEVELOPER, other.0, Reply::Word { word: files.id })
         .expect("files came alone");
     assert_eq!(office.kitchen.open(), []);
-    assert_eq!(office.kept().len(), 1, "a file without words decides nothing");
+    assert_eq!(
+        office.kept().len(),
+        1,
+        "a file without words decides nothing"
+    );
 }
 
 /// Breaks: end the question, or put the owner's words on record as its answer; send them to the managers alone; say
@@ -1004,7 +1280,10 @@ fn words_that_are_none_of_the_answers_go_to_the_asker_and_the_item_stays() {
     let (told, copy) = (office.last(DEVELOPER), office.last(MANAGER));
     assert_eq!((told.notice, copy.notice), (false, true));
     for sent in [told, copy] {
-        for part in [said.sentence.clone(), format!("`co answer {id} --word {}`", said.id)] {
+        for part in [
+            said.sentence.clone(),
+            format!("`co answer {id} --word {}`", said.id),
+        ] {
             assert!(sent.text.contains(&part), "{part}: {}", sent.text);
         }
     }
@@ -1024,14 +1303,22 @@ fn the_owner_hears_that_an_answer_is_sent_before_its_decision_is_recorded() {
         mark: item.mark().expect("a mark"),
         text: "no".to_owned(),
     };
-    let mark = office.mail.words.ask(word.clone(), &[]).expect("a sentence").mark;
+    let mark = office
+        .mail
+        .words
+        .ask(word.clone(), &[])
+        .expect("a sentence")
+        .mark;
 
     let said = office.mail.say(inside(SAFARI), &sent(1, mark, word));
 
     assert!(matches!(said, Worded::Said { .. }), "{said:?}");
     assert!(office.last(DEVELOPER).text.contains("The menu waits"));
     assert_eq!(office.kept(), []);
-    office.woken.try_recv().expect("the thread that records it is awake");
+    office
+        .woken
+        .try_recv()
+        .expect("the thread that records it is awake");
     office.mail.tend();
     assert_eq!(office.kept().len(), 1);
 }
@@ -1079,7 +1366,8 @@ fn a_decision_the_owner_took_elsewhere_ends_a_question_it_answers() {
     let (id, _) = office.with_the_owner();
     office.kitchen.desk.wind(SignedDuration::from_mins(5));
     let elsewhere = office.kitchen.folder.create("Another", &session(MANAGER));
-    let elsewhere = office.decided(&elsewhere.id.parse().expect("a task"), SignedDuration::ZERO);
+    let elsewhere =
+        office.decided(&elsewhere.id.parse().expect("a task"), SignedDuration::ZERO);
     let decision = office.decided(&task, SignedDuration::ZERO);
     let ends = |who, decision| office.kitchen.act(who, id, Reply::Decision { decision });
     for (who, decision, why) in [
@@ -1113,7 +1401,10 @@ fn an_answer_stands_under_the_question_that_the_owner_read() {
     let turned = office.turned(item.n);
     let said = office.answers(1, &turned, "yes");
 
-    assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
+    assert_eq!(
+        office.kept(),
+        [(said.id, "The menu goes live.".to_owned(), None)]
+    );
     for member in [DEVELOPER, LEAD] {
         let told = office.last(member).text;
         let read = told.find(TURNED).expect("what the owner read");
@@ -1132,16 +1423,26 @@ fn an_answer_that_waits_keeps_the_question_it_was_given_to() {
         mark: item.mark().expect("a mark"),
         text: "yes".to_owned(),
     };
-    let said = office.mail.words.press(SAFARI, 1, word).expect("the word is written");
+    let said = office
+        .mail
+        .words
+        .press(SAFARI, 1, word)
+        .expect("the word is written");
     office.turned(item.n);
     office.mail.deliver().expect("it goes");
 
     assert_eq!(office.kept(), [(said.id, said.sentence.clone(), None)]);
     assert!(said.sentence.contains(&item.what), "{}", said.sentence);
     let choices = item.details.expect("details").choices;
-    assert!(choices.iter().any(|choice| choice.say.as_str() == "yes"), "{choices:?}");
+    assert!(
+        choices.iter().any(|choice| choice.say.as_str() == "yes"),
+        "{choices:?}"
+    );
     let told = office.last(DEVELOPER).text;
-    assert!(told.contains(&said.sentence) && !told.contains(TURNED), "{told}");
+    assert!(
+        told.contains(&said.sentence) && !told.contains(TURNED),
+        "{told}"
+    );
 }
 
 /// Break: tell of a decision taken elsewhere without what stood on the owner's list.
@@ -1207,7 +1508,8 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
     );
     let held = folder.store().load(task.as_str()).expect("the task");
     assert_eq!(office.kitchen.raised().holding(&held), []);
-    let done = Desk::ask::<DoneRoute, _>(questioning.sending.clone(), MANAGER, &item.n).expect_err("it asks");
+    let done = Desk::ask::<DoneRoute, _>(questioning.sending.clone(), MANAGER, &item.n)
+        .expect_err("it asks");
     assert!(done.contains("--take-back"), "{done}");
     let start = Act::StartWorkflow {
         repo: "ada/company".parse().expect("a repository"),
@@ -1232,7 +1534,9 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
             button,
             no_button: false,
         };
-        let refused = Desk::ask::<EditRoute, _>(questioning.sending.clone(), MANAGER, &edit).expect_err(stray);
+        let refused =
+            Desk::ask::<EditRoute, _>(questioning.sending.clone(), MANAGER, &edit)
+                .expect_err(stray);
         assert!(
             refused.contains(&format!("{id}, which {stray} would leave open")),
             "{refused}"
@@ -1251,13 +1555,20 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
         button: None,
         no_button: false,
     };
-    let item = Desk::ask::<EditRoute, _>(questioning.sending.clone(), MANAGER, &edit).expect("an edit");
+    let item = Desk::ask::<EditRoute, _>(questioning.sending.clone(), MANAGER, &edit)
+        .expect("an edit");
 
     let said = office.answers(1, &item, "yes");
     for waiting in [DEVELOPER, PEER] {
-        assert!(office.last(waiting).text.contains("The menu goes live."), "{waiting}");
+        assert!(
+            office.last(waiting).text.contains("The menu goes live."),
+            "{waiting}"
+        );
     }
-    assert_eq!(office.kept(), [(said.id, "The menu goes live.".to_owned(), None)]);
+    assert_eq!(
+        office.kept(),
+        [(said.id, "The menu goes live.".to_owned(), None)]
+    );
 
     let manager = session(MANAGER);
     let ended = folder.create("Another menu", &manager).id;
@@ -1289,7 +1600,12 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
         std::fs::write(folder.root().join(of).join("plan.md"), plan).expect("a plan");
     }
     folder
-        .append(&closed, &manager, step(Step::Done, "stopped: no menu"), None)
+        .append(
+            &closed,
+            &manager,
+            step(Step::Done, "stopped: no menu"),
+            None,
+        )
         .expect("it closes");
     let own = office.kitchen.question();
     let went = |form: u8, holds: &[&str]| {
@@ -1301,7 +1617,12 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
             because: own.because.clone(),
             choices: Some(own.choices.clone()),
             takes: Some("a minute".to_owned()),
-            holds: Some(holds.iter().map(|hold| hold.parse().expect("a hold")).collect()),
+            holds: Some(
+                holds
+                    .iter()
+                    .map(|hold| hold.parse().expect("a hold"))
+                    .collect(),
+            ),
             ..beside()
         };
         // Logged as it is: an item names no stranger when it is added, and a member may leave later.
@@ -1317,15 +1638,21 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
             button: None,
         };
         let room = &office.kitchen.desk.room;
-        room.add(vec![Record::Awaited(item)]).expect("an item of the list");
+        room.add(vec![Record::Awaited(item)])
+            .expect("an item of the list");
         let item = office.items().pop().expect("the item");
         assert_eq!((item.n, item.question), (form.into(), None));
         let said = office.answers(form, &item, "yes");
-        let ids = room.read(|mailroom| mailroom.traffic().sent_since(&said.id.to_string(), said.at));
+        let ids = room.read(|mailroom| {
+            mailroom.traffic().sent_since(&said.id.to_string(), said.at)
+        });
         let sent = ids.into_iter().map(|id| room.logged(id));
         let sent = sent.map(|sent| {
             assert!(sent.prompts(), "{sent:?}");
-            let note = sent.text.strip_prefix(&said.sentence).expect("the owner's own words");
+            let note = sent
+                .text
+                .strip_prefix(&said.sentence)
+                .expect("the owner's own words");
             (sent.to, sent.notice, note.to_owned())
         });
         sent.collect::<Vec<_>>()
@@ -1338,7 +1665,9 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
         let note = "\nFrom co: the item names you as waiting for this answer.";
         (vec![member.to_owned()], true, note.to_owned())
     };
-    let missed = |hold: &str, why: &str| format!("\nFrom co: this answer did not go to {hold}: {why}.");
+    let missed = |hold: &str, why: &str| {
+        format!("\nFrom co: this answer did not go to {hold}: {why}.")
+    };
 
     assert_eq!(went(1, &[]), [managers(1, "")]);
     assert_eq!(went(2, &["manager"]), [managers(2, "")]);
@@ -1346,7 +1675,10 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     assert_eq!(
         went(3, &["dry-developer", &menu, "dry-peer"]),
         [
-            managers(3, "\nFrom co: this answer went to dry-developer, dry-peer too."),
+            managers(
+                3,
+                "\nFrom co: this answer went to dry-developer, dry-peer too."
+            ),
             waits(DEVELOPER),
             waits(PEER),
         ]
@@ -1365,7 +1697,10 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     let oven = format!("{task}/Oven");
     let one_off = "\nFrom co: this answer went to dry-peer too.".to_owned()
         + &missed("dry-architect", "no message goes to a member who is off");
-    assert_eq!(went(5, &[&oven, "dry-architect"]), [managers(5, &one_off), waits(PEER)]);
+    assert_eq!(
+        went(5, &[&oven, "dry-architect"]),
+        [managers(5, &one_off), waits(PEER)]
+    );
 }
 
 /// Break: say nothing of an item that is off the list, to the managers or to the owner.
@@ -1392,13 +1727,20 @@ fn an_answer_to_an_item_that_left_the_list_meanwhile_says_so() {
         button: None,
         unlike: Vec::new(),
     };
-    let item = Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, &add).expect("an item");
+    let item =
+        Desk::ask::<AddRoute, _>(office.kitchen.questioning.clone(), MANAGER, &add)
+            .expect("an item");
     let word = Word::Answer {
         item: item.n,
         mark: item.mark().expect("a mark"),
         text: "yes".to_owned(),
     };
-    let mark = office.mail.words.ask(word.clone(), &[]).expect("a sentence").mark;
+    let mark = office
+        .mail
+        .words
+        .ask(word.clone(), &[])
+        .expect("a sentence")
+        .mark;
     let said = office
         .mail
         .words
@@ -1432,8 +1774,14 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
         owner: Some(Box::new(beside())),
         ..office.kitchen.question()
     };
-    let refused = office.kitchen.ask(MANAGER, &again).expect_err("one like it is open");
-    let shown = format!("\n{}. Does the menu go live? ({}, since ", first.n, office.kitchen.task);
+    let refused = office
+        .kitchen
+        .ask(MANAGER, &again)
+        .expect_err("one like it is open");
+    let shown = format!(
+        "\n{}. Does the menu go live? ({}, since ",
+        first.n, office.kitchen.task
+    );
     assert!(refused.contains(&shown), "{refused}");
     assert!(
         refused.contains("--same-as <n>") && refused.contains("--unlike <n>"),
@@ -1454,9 +1802,16 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
         unlike: vec![first.n],
         ..again
     };
-    let second = office.kitchen.ask(MANAGER, &other).expect("another question").item;
+    let second = office
+        .kitchen
+        .ask(MANAGER, &other)
+        .expect("another question")
+        .item;
     let second = second.expect("its item");
-    let refused = office.kitchen.ask(MANAGER, &other).expect_err("the second is open too");
+    let refused = office
+        .kitchen
+        .ask(MANAGER, &other)
+        .expect_err("the second is open too");
     assert!(
         refused.contains(&format!("\n{second}. Does the menu go live on Monday?")),
         "{refused}"
@@ -1476,8 +1831,13 @@ fn what_the_owners_list_asks_already_is_shown_and_not_added() {
     let refused = office
         .adds("Does our menu go live today?", None, &[])
         .expect_err("mostly the same words");
-    assert!(refused.contains(&shown) && !refused.contains("oven"), "{refused}");
-    let merge = office.adds("Merge the new door", Some(URL), &[]).expect("other words");
+    assert!(
+        refused.contains(&shown) && !refused.contains("oven"),
+        "{refused}"
+    );
+    let merge = office
+        .adds("Merge the new door", Some(URL), &[])
+        .expect("other words");
     let refused = office
         .adds(&format!("Read {URL}"), None, &[])
         .expect_err("the same pull request");
@@ -1498,7 +1858,9 @@ fn who_joins_a_question_of_the_list_hears_its_answer_or_that_it_has_none() {
     for ends in [None, Some(MANAGER), Some(DEVELOPER)] {
         let office = Office::new();
         let (id, item) = office.with_the_owner();
-        let joined = office.joins(PEER, item.n, &["role:architect"]).expect("it is open");
+        let joined = office
+            .joins(PEER, item.n, &["role:architect"])
+            .expect("it is open");
         assert_eq!((&joined, office.items()), (&item, vec![item.clone()]));
         let item = office.turned(item.n);
         let said = match ends {
@@ -1519,7 +1881,9 @@ fn who_joins_a_question_of_the_list_hears_its_answer_or_that_it_has_none() {
             assert!(told.answer && told.text.contains(said), "{told:?}");
         }
         assert_eq!(office.items(), []);
-        let gone = office.joins(PEER, item.n, &[]).expect_err("it left the list");
+        let gone = office
+            .joins(PEER, item.n, &[])
+            .expect_err("it left the list");
         assert!(gone.contains("no item"), "{gone}");
     }
 }
@@ -1530,7 +1894,9 @@ fn who_joins_a_question_of_the_list_hears_its_answer_or_that_it_has_none() {
 fn who_joins_an_item_without_a_question_hears_how_it_left() {
     let office = Office::new();
     let add = |n: u32| {
-        let item = office.adds("Merge the new menu", Some(URL), &[]).expect("an item");
+        let item = office
+            .adds("Merge the new menu", Some(URL), &[])
+            .expect("an item");
         office.joins(PEER, item.n, &[]).expect("it is open");
         assert_eq!(item.n, n);
         item
@@ -1540,18 +1906,30 @@ fn who_joins_an_item_without_a_question_hears_how_it_left() {
     let told = office.last(PEER);
     assert!(told.text.starts_with(&said.sentence), "{}", told.text);
     let sending = office.kitchen.questioning.sending.clone();
-    Desk::ask::<DoneRoute, _>(sending.clone(), MANAGER, &item.n).expect("it is taken off");
+    Desk::ask::<DoneRoute, _>(sending.clone(), MANAGER, &item.n)
+        .expect("it is taken off");
     let told = office.last(PEER);
-    assert!(told.text.contains("- 1: Merge the new menu"), "{}", told.text);
+    assert!(
+        told.text.contains("- 1: Merge the new menu"),
+        "{}",
+        told.text
+    );
     assert_eq!(told.wake, Some(Wake::Ride));
 
     add(2);
     let at = sending.clock.now().into();
     let pr = URL.parse().expect("a PR");
-    sending.room.end_items(&pr, &Ending::Closed, at).expect("it closes");
+    sending
+        .room
+        .end_items(&pr, &Ending::Closed, at)
+        .expect("it closes");
     for member in [PEER, MANAGER] {
         let told = office.last(member);
-        assert!(told.text.contains("- 2: Merge the new menu"), "{}", told.text);
+        assert!(
+            told.text.contains("- 2: Merge the new menu"),
+            "{}",
+            told.text
+        );
     }
 }
 
@@ -1584,7 +1962,10 @@ fn what_waits_for_a_question_waits_for_the_item_that_it_ended_with() {
     };
     assert_eq!(ids.map(asked), [false; 2], "nobody is asked it any more");
 
-    let told = || TellsQuestions::of(&*office.kitchen.desk.room, slice::from_ref(task)).expect("the questions");
+    let told = || {
+        TellsQuestions::of(&*office.kitchen.desk.room, slice::from_ref(task))
+            .expect("the questions")
+    };
     let waiting = told();
     let open: Vec<String> = waiting
         .open(task.as_str())
@@ -1604,7 +1985,10 @@ fn what_waits_for_a_question_waits_for_the_item_that_it_ended_with() {
         matches!(&answered, Some(raised::Answer::Words(words)) if words.starts_with("yes")),
         "{answered:?}"
     );
-    assert_eq!(ids.map(|id| over.answer(&id).cloned()), [answered.clone(), answered]);
+    assert_eq!(
+        ids.map(|id| over.answer(&id).cloned()),
+        [answered.clone(), answered]
+    );
 }
 
 /// Break: in `Questions::item_left()`, let what ended with the item wait on where a manager took its question back.
@@ -1626,7 +2010,8 @@ fn an_item_taken_back_holds_nothing_that_ended_with_it() {
         .kitchen
         .act(MANAGER, first, Reply::TakeBack)
         .expect("it is off the list");
-    let told = TellsQuestions::of(&*office.kitchen.desk.room, slice::from_ref(task)).expect("the questions");
+    let told = TellsQuestions::of(&*office.kitchen.desk.room, slice::from_ref(task))
+        .expect("the questions");
     assert!(told.open(task.as_str()).is_empty(), "{told:?}");
     assert_eq!(told.answer(&id), Some(&raised::Answer::TakenBack));
 }
@@ -1638,7 +2023,9 @@ fn what_ended_with_an_item_is_over_once_the_item_goes() {
     let office = Office::new();
     let room = &office.kitchen.desk.room;
     let over = || room.read(|mailroom| mailroom.questions().ends());
-    let item = office.adds("Merge the new menu", Some(URL), &[]).expect("an item");
+    let item = office
+        .adds("Merge the new menu", Some(URL), &[])
+        .expect("an item");
     let id = office
         .kitchen
         .ask(PEER, &office.kitchen.question())
@@ -1675,12 +2062,17 @@ fn an_item_of_a_closed_task_is_joined_by_its_members_alone() {
     let refused = office
         .joins(PEER, item.n, &[])
         .expect_err("it is no member of the task");
-    assert!(refused.contains("stays with the members of T-0008"), "{refused}");
+    assert!(
+        refused.contains("stays with the members of T-0008"),
+        "{refused}"
+    );
     let refused = office
         .joins(MANAGER, item.n, &["role:architect"])
         .expect_err("nor is the architect");
     assert!(refused.contains("dry-architect"), "{refused}");
-    office.joins(MANAGER, item.n, &[]).expect("a member of the task");
+    office
+        .joins(MANAGER, item.n, &[])
+        .expect("a member of the task");
 }
 
 /// Breaks: leave the question open; let its asker hear nothing of the item's answer; let a member who doesn't answer it
@@ -1700,7 +2092,10 @@ fn a_question_that_an_item_asks_already_ends_with_that_item() {
         .act(DEVELOPER, id, same(item.n))
         .expect_err("it is the lead's to answer");
     assert!(refused.contains("is with the"), "{refused}");
-    let refused = office.kitchen.act(LEAD, id, same(99)).expect_err("no such item");
+    let refused = office
+        .kitchen
+        .act(LEAD, id, same(99))
+        .expect_err("no such item");
     assert!(refused.contains("no item 99"), "{refused}");
     office.kitchen.act(LEAD, id, same(item.n)).expect("it ends");
     assert_eq!(office.kitchen.open(), [first, id], "it waits with the item");
@@ -1711,7 +2106,11 @@ fn a_question_that_an_item_asks_already_ends_with_that_item() {
     office.answers(1, &item, "yes");
     assert!(office.kitchen.open().is_empty());
     let told = office.last(PEER);
-    assert!(told.text.contains("yes: The menu goes live."), "{}", told.text);
+    assert!(
+        told.text.contains("yes: The menu goes live."),
+        "{}",
+        told.text
+    );
 }
 
 /// Breaks, each in a fold of `Questions`: leave out its count, and whoever goes by it shows what stood before; or count
@@ -1720,7 +2119,11 @@ fn a_question_that_an_item_asks_already_ends_with_that_item() {
 fn the_count_of_the_questions_moves_with_what_they_tell_and_with_nothing_else() {
     let office = Office::new();
     let now = || {
-        let changes = office.kitchen.desk.room.read(|mailroom| mailroom.questions().changes());
+        let changes = office
+            .kitchen
+            .desk
+            .room
+            .read(|mailroom| mailroom.questions().changes());
         (office.kitchen.raised(), changes)
     };
     let step = |what: &str, act: &dyn Fn()| {
@@ -1735,7 +2138,10 @@ fn the_count_of_the_questions_moves_with_what_they_tell_and_with_nothing_else() 
     });
     let id = office.kitchen.open()[0];
     step("it goes up", &|| {
-        office.kitchen.act(LEAD, id, up("Wait.")).expect("it goes up");
+        office
+            .kitchen
+            .act(LEAD, id, up("Wait."))
+            .expect("it goes up");
     });
     step("it goes to the owner", &|| {
         office
@@ -1749,10 +2155,15 @@ fn the_count_of_the_questions_moves_with_what_they_tell_and_with_nothing_else() 
         let ends = Reply::Same { item: item.n };
         office.kitchen.act(MANAGER, same, ends).expect("it ends");
     });
-    step("the owner answers", &|| drop(office.answers(1, &item, "no")));
+    step("the owner answers", &|| {
+        drop(office.answers(1, &item, "no"))
+    });
     let last = office.kitchen.asked();
     step("one is taken back", &|| {
-        office.kitchen.act(DEVELOPER, last, Reply::TakeBack).expect("its own");
+        office
+            .kitchen
+            .act(DEVELOPER, last, Reply::TakeBack)
+            .expect("its own");
     });
 
     let (told, changes) = now();

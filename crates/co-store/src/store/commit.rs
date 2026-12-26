@@ -1,18 +1,27 @@
 //! The commit of a write, made by one git from the bytes the write holds: it moves the branch and then the mark, or, where
 //! a file only co writes was not its last commit's, neither.
 
-use std::fmt::Write as _;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fmt::Write as _,
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::{IfThere as _, Say};
+use co_core::{
+    IfThere as _,
+    Say,
+};
 use jiff::Timestamp;
 
-use super::files::Blob;
-use super::mark::MARK;
-use super::write::Change;
-use super::{HEADS, Store, StoreError};
+use super::{
+    HEADS,
+    Store,
+    StoreError,
+    files::Blob,
+    mark::MARK,
+    write::Change,
+};
 
 /// The mode of a file that no commit has yet.
 const PLAIN: &str = "100644";
@@ -54,7 +63,10 @@ impl Commit {
 
     /// `path` as git reads it here, whatever letters it has.
     fn quoted(path: &str) -> String {
-        let escaped = path.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+        let escaped = path
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n");
         format!("\"{escaped}\"")
     }
 
@@ -83,7 +95,10 @@ impl Commit {
                     continue;
                 };
                 let mode = stood.map_or(PLAIN, |(mode, _)| mode);
-                text.extend(format!("M {mode} inline {path}\ndata {}\n", after.len()).into_bytes());
+                text.extend(
+                    format!("M {mode} inline {path}\ndata {}\n", after.len())
+                        .into_bytes(),
+                );
                 text.extend(after);
                 text.push(b'\n');
             }
@@ -104,7 +119,12 @@ impl Store {
     /// Commits `changes` onto `tip`, the branch's last commit as this write knows it, and moves the mark to the commit;
     /// its id. What it holds is what the write holds: an edit made meanwhile is no part of it, and stays on the disk for
     /// the next write. A file only co writes that was not its last commit's when the write added to it stops the write.
-    pub(crate) fn commit(&self, tip: &str, changes: Vec<Change>, message: &str) -> Result<String, StoreError> {
+    pub(crate) fn commit(
+        &self,
+        tip: &str,
+        changes: Vec<Change>,
+        message: &str,
+    ) -> Result<String, StoreError> {
         if !self.git || changes.is_empty() {
             return Ok(tip.to_owned());
         }
@@ -149,13 +169,20 @@ impl Store {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let named = self.run(&args, None)?;
         // Its time and its zone stand last.
-        let named = named.trim().rsplitn(3, ' ').last().unwrap_or_default().to_owned();
+        let named = named
+            .trim()
+            .rsplitn(3, ' ')
+            .last()
+            .unwrap_or_default()
+            .to_owned();
         Ok(self.committer.get_or_init(|| named))
     }
 
     /// Removes the report that a git leaves in its folder when a talk with it ends early.
     fn drop_report(&self, said: &str) {
-        let named = said.lines().find_map(|line| line.split_once("crash report to "));
+        let named = said
+            .lines()
+            .find_map(|line| line.split_once("crash report to "));
         let Some((_, path)) = named else { return };
         let report = self.root.join(path.trim());
         let named = report.file_name().and_then(|name| name.to_str());
@@ -169,11 +196,16 @@ impl Store {
     /// The commit the branch stands at.
     pub(crate) fn tip(&self) -> Result<String, StoreError> {
         let branch = self.common_dir()?.join(HEADS);
-        let named = fs::read_to_string(&branch).if_there().map_err(|e| self.io(HEADS, e))?;
+        let named = fs::read_to_string(&branch)
+            .if_there()
+            .map_err(|e| self.io(HEADS, e))?;
         match named {
             Some(commit) => Ok(commit.trim().to_owned()),
             // git packed it.
-            None => Ok(self.run(&["rev-parse", "--verify", HEADS], None)?.trim().to_owned()),
+            None => Ok(self
+                .run(&["rev-parse", "--verify", HEADS], None)?
+                .trim()
+                .to_owned()),
         }
     }
 }

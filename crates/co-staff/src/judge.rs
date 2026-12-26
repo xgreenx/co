@@ -1,15 +1,33 @@
 //! The judge of a manager's reply to the owner: one headless claude without a tool, which reads the reply and the
 //! owner's open items and names each sentence that needs the owner and that no item covers.
 
-use std::fmt::Write as _;
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    fmt::Write as _,
+    path::Path,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, Home, OneLine};
-use co_usage::{Headless, SignedIn as _};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    Home,
+    OneLine,
+};
+use co_usage::{
+    Headless,
+    SignedIn as _,
+};
 
-use crate::agent::{AgentError, Answer, Model, Spent};
-use crate::wake::KEPT;
+use crate::{
+    agent::{
+        AgentError,
+        Answer,
+        Model,
+        Spent,
+    },
+    wake::KEPT,
+};
 
 /// What opens each line that names a sentence.
 const ASK: &str = "ASK: ";
@@ -58,10 +76,11 @@ impl Judged<'_> {
             prompt: Judged::SYSTEM,
             tools: "",
         };
-        let command = Command::new(session.argv(&["--output-format", "json"]), Judged::WITHIN)
-            .env(Headless::env(parent, &KEPT).signed_in())
-            .cwd(room)
-            .input(self.input());
+        let command =
+            Command::new(session.argv(&["--output-format", "json"]), Judged::WITHIN)
+                .env(Headless::env(parent, &KEPT).signed_in())
+                .cwd(room)
+                .input(self.input());
         let Answer { text, spent } = Model::Opus.answer(runner, &command)?;
         Ok(Verdict {
             asked: self.asked(&text),
@@ -76,7 +95,10 @@ impl Judged<'_> {
             writeln!(items, "{item}").ok();
             items
         });
-        format!("<list>\n{items}</list>\n<reply>\n{}\n</reply>\n", self.reply)
+        format!(
+            "<list>\n{items}</list>\n<reply>\n{}\n</reply>\n",
+            self.reply
+        )
     }
 
     /// The sentences that `answer` names and that stand in the reply word for word, line breaks aside: words of the
@@ -91,7 +113,11 @@ impl Judged<'_> {
         let named = answer
             .lines()
             .filter_map(|line| line.strip_prefix(ON)?.split_once(": "));
-        let open = |item: &str| self.open.iter().any(|one| one.split(": ").next() == Some(item));
+        let open = |item: &str| {
+            self.open
+                .iter()
+                .any(|one| one.split(": ").next() == Some(item))
+        };
         named
             .filter(|(item, _)| open(item))
             .filter_map(|(item, sentence)| Some((item.to_owned(), self.said(sentence)?)))
@@ -101,6 +127,7 @@ impl Judged<'_> {
     /// `sentence` on one line; none where the reply does not hold it.
     fn said(&self, sentence: &str) -> Option<String> {
         let sentence = sentence.one_line();
-        (!sentence.is_empty() && self.reply.one_line().contains(sentence.as_str())).then_some(sentence)
+        (!sentence.is_empty() && self.reply.one_line().contains(sentence.as_str()))
+            .then_some(sentence)
     }
 }

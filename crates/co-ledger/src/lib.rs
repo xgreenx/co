@@ -26,12 +26,25 @@ mod terms;
 mod text;
 pub mod times;
 
-pub use consents::{Consent, ConsentError};
-pub use day::{Day, DayError};
+pub use consents::{
+    Consent,
+    ConsentError,
+};
+pub use day::{
+    Day,
+    DayError,
+};
 pub use gripes::Gripes;
 pub use guides::Guide;
 pub use log::LogError;
-pub use projects::{ProjectName, ProjectNameError, Projects};
-pub use reminders::{Reminder, Reminders};
+pub use projects::{
+    ProjectName,
+    ProjectNameError,
+    Projects,
+};
+pub use reminders::{
+    Reminder,
+    Reminders,
+};
 pub use signature::Signature;
 pub use terms::Terms;

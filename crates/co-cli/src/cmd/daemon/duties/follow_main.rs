@@ -1,18 +1,30 @@
 use std::sync::Arc;
 
-use co_core::Refusal;
-use co_core::company::REPOSITORY;
-use co_watch::followmain::FollowMain;
-use co_watch::ownmerges::OwnMerges;
+use co_core::{
+    Refusal,
+    company::REPOSITORY,
+};
+use co_watch::{
+    followmain::FollowMain,
+    ownmerges::OwnMerges,
+};
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::serves::Serves;
-use crate::cmd::settings::follow::MainCheckout;
-use crate::cmd::settings::staff::RollCall;
-use crate::cmd::update::BUILDS;
-use crate::cmd::update::proofs::Proofs;
-use crate::cmd::update::version::Trials;
+use crate::cmd::{
+    daemon::{
+        common::Common,
+        serves::Serves,
+    },
+    settings::{
+        follow::MainCheckout,
+        staff::RollCall,
+    },
+    update::{
+        BUILDS,
+        proofs::Proofs,
+        version::Trials,
+    },
+};
 
 impl Starting<'_> {
     /// Starts what has the main checkout follow main, where `version.toml` asks for it; a copy of the store has none.

@@ -2,9 +2,15 @@
 
 use std::fs;
 
-use co_core::daemon::Serves;
-use co_core::{Build, Refusal};
-use co_page::look::{Look, Looks};
+use co_core::{
+    Build,
+    Refusal,
+    daemon::Serves,
+};
+use co_page::look::{
+    Look,
+    Looks,
+};
 
 /// The answer to a company of a developer and a reviewer whose `page.toml` is `page`.
 fn look(page: &str) -> Result<Look, Refusal> {
@@ -20,7 +26,8 @@ fn look(page: &str) -> Result<Look, Refusal> {
 #[test]
 fn a_company_names_its_creatures_emblems_and_orbits() {
     let page = "unnamed = []\n[creatures]\ndeveloper = \"dart\"\n[sigils]\nreviewer = \"eye\"\n[orbits]\nnow = \"This week\"\n";
-    let answer = serde_json::to_string(&look(page).expect("an answer")).expect("it writes");
+    let answer =
+        serde_json::to_string(&look(page).expect("an answer")).expect("it writes");
     assert_eq!(
         answer,
         r#"{"creatures":{"developer":"dart"},"sigils":{"reviewer":"eye"},"orbits":{"now":"This week"},"names":{}}"#
@@ -39,8 +46,12 @@ fn a_misspelt_role_or_orbit_is_refused() {
     for (table, word) in [("creatures", "dart"), ("sigils", "code")] {
         let page = format!("unnamed = []\n[{table}]\ndevelloper = \"{word}\"\n");
         let role = look(&page).expect_err("no such role").to_string();
-        assert!(role.contains("develloper") && role.contains(table), "{role}");
+        assert!(
+            role.contains("develloper") && role.contains(table),
+            "{role}"
+        );
     }
-    let orbit = look("unnamed = []\n[orbits]\nsoon = \"Soon\"\n").expect_err("no such orbit");
+    let orbit =
+        look("unnamed = []\n[orbits]\nsoon = \"Soon\"\n").expect_err("no such orbit");
     assert!(orbit.to_string().contains("soon"), "{orbit}");
 }

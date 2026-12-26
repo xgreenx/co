@@ -1,18 +1,35 @@
 //! What the duties try and can't do, and the duties that can't start: each such thing is told once to its address after
 //! an hour, and once when it works again.
 
-use std::collections::BTreeMap;
-use std::convert::Infallible;
-use std::fmt;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    fmt,
+    time::Duration,
+};
 
-use co_core::{Minute, TEAM_LEAD};
+use co_core::{
+    Minute,
+    TEAM_LEAD,
+};
 use co_messages::messages::record::Wake;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, RETRY, Tell};
-use crate::quote::Quote;
+use crate::{
+    duty::{
+        Duty,
+        RETRY,
+        Tell,
+    },
+    quote::Quote,
+};
 
 /// What a pass tried, by thing: two tries of one thing are one, which failed where either did.
 #[derive(Debug, Default)]
@@ -20,8 +37,16 @@ pub struct Tries(BTreeMap<String, (String, Vec<String>)>);
 
 impl Tries {
     /// Adds a try of `what`, of which `to` hears, and why each part of it failed.
-    pub fn add(&mut self, what: String, to: &str, failed: impl IntoIterator<Item = String>) {
-        let (_, all) = self.0.entry(what).or_insert_with(|| (to.to_owned(), Vec::new()));
+    pub fn add(
+        &mut self,
+        what: String,
+        to: &str,
+        failed: impl IntoIterator<Item = String>,
+    ) {
+        let (_, all) = self
+            .0
+            .entry(what)
+            .or_insert_with(|| (to.to_owned(), Vec::new()));
         all.extend(failed);
     }
 
@@ -66,12 +91,23 @@ struct Failure {
 impl Failing {
     /// Moves the record of what `address` hears of on past `tried` at `now`, and answers its notice where there is
     /// something to hear.
-    pub fn after(&mut self, address: &str, tried: &[Tried], now: Timestamp) -> Option<Tell> {
+    pub fn after(
+        &mut self,
+        address: &str,
+        tried: &[Tried],
+        now: Timestamp,
+    ) -> Option<Tell> {
         let (mut failing, mut works) = (String::new(), String::new());
         for one in tried.iter().filter(|one| one.to == address) {
             let Some(why) = &one.failed else {
-                if let Some(ended) = self.0.remove(&one.what).filter(|failure| failure.told) {
-                    works += &format!("\n- {}, which failed from {} UTC", one.what, Minute(ended.since));
+                if let Some(ended) =
+                    self.0.remove(&one.what).filter(|failure| failure.told)
+                {
+                    works += &format!(
+                        "\n- {}, which failed from {} UTC",
+                        one.what,
+                        Minute(ended.since)
+                    );
                 }
                 continue;
             };
@@ -90,7 +126,11 @@ impl Failing {
                 Quote::of(why)
             );
         }
-        let wake = if failing.is_empty() { Wake::Ride } else { Wake::Now };
+        let wake = if failing.is_empty() {
+            Wake::Ride
+        } else {
+            Wake::Now
+        };
         let mut said = Vec::new();
         if !failing.is_empty() {
             said.push(format!(
@@ -112,13 +152,19 @@ pub struct Starts(Vec<Tried>);
 impl Starts {
     /// What `read` holds; the default, with a line in the log, where it failed. `off` says what the daemon then leaves
     /// undone.
-    pub fn part<T: Default, E: fmt::Display>(&mut self, off: &str, read: Result<T, E>) -> T {
+    pub fn part<T: Default, E: fmt::Display>(
+        &mut self,
+        off: &str,
+        read: Result<T, E>,
+    ) -> T {
         let failed = read.as_ref().err().map(ToString::to_string);
         if let Some(error) = &failed {
             tracing::error!(%error, "co daemon: {off}");
         }
         self.0.push(Tried {
-            what: format!("the daemon's settings, so {off} until it starts anew with them mended"),
+            what: format!(
+                "the daemon's settings, so {off} until it starts anew with them mended"
+            ),
             to: TEAM_LEAD.to_owned(),
             failed,
         });

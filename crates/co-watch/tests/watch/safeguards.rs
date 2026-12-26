@@ -1,13 +1,28 @@
 //! The safeguard stops duty: what each pass tells of the stops in a member's transcript, and to whom.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::PathBuf,
+};
 
 use co_messages::messages::record::Wake;
 use co_session::transcript::Transcript;
-use co_watch::duty::{Duty, Tell};
-use co_watch::safeguards::{Row, Safeguards, SafeguardsTold, Staffed};
+use co_watch::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    safeguards::{
+        Row,
+        Safeguards,
+        SafeguardsTold,
+        Staffed,
+    },
+};
 use jiff::Timestamp;
 use serde::Serialize;
 use tempfile::TempDir;
@@ -114,7 +129,8 @@ impl Member {
             .open(self.path())
             .expect("the transcript");
         for line in lines {
-            writeln!(file, "{}", serde_json::to_string(line).expect("a line")).expect("a written line");
+            writeln!(file, "{}", serde_json::to_string(line).expect("a line"))
+                .expect("a written line");
         }
     }
 }
@@ -186,15 +202,18 @@ fn the_first_pass_records_the_stops_it_finds_and_tells_none() {
 #[test]
 fn a_refusal_in_one_pass_and_its_end_in_the_next_tell_one_note() {
     let mut watch = Watch::stopnote(&[]);
-    watch
-        .duty
-        .staff
-        .write(&[Line::answer("msg_2", OPUS_6, "refusal", "2026-12-22T10:02:00Z")]);
+    watch.duty.staff.write(&[Line::answer(
+        "msg_2",
+        OPUS_6,
+        "refusal",
+        "2026-12-22T10:02:00Z",
+    )]);
     assert_eq!(watch.pass("2026-12-22T10:03:00Z"), []);
-    watch
-        .duty
-        .staff
-        .write(&[Line::refused_again("syn_2", OPUS_6, "2026-12-22T10:07:00Z")]);
+    watch.duty.staff.write(&[Line::refused_again(
+        "syn_2",
+        OPUS_6,
+        "2026-12-22T10:07:00Z",
+    )]);
     assert_eq!(
         watch.pass("2026-12-22T10:08:00Z"),
         [Tell::notice("lead-2", UNANSWERED, Wake::Now)]
@@ -297,8 +316,13 @@ fn each_lead_hears_and_the_manager_in_place_of_the_member_itself() {
             Line::refused_again("syn_2", OPUS_6, "2026-12-22T10:03:00Z"),
         ]);
         let tells = watch.pass("2026-12-22T10:04:00Z");
-        let addresses: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
+        let addresses: Vec<&str> =
+            tells.iter().map(|tell| tell.address.as_str()).collect();
         assert_eq!(addresses, heard);
-        assert!(tells.iter().all(|tell| tell.notice && !tell.text.contains(QUESTION)));
+        assert!(
+            tells
+                .iter()
+                .all(|tell| tell.notice && !tell.text.contains(QUESTION))
+        );
     }
 }

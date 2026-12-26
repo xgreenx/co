@@ -1,11 +1,20 @@
 //! The duty over settings that wait for a later version: whom it tells, and how often.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
-use co_core::{Build, MANAGER, SettingsReader, TEAM_LEAD};
-use co_watch::duty::Duty as _;
-use co_watch::passedkeys::PassedKeys;
+use co_core::{
+    Build,
+    MANAGER,
+    SettingsReader,
+    TEAM_LEAD,
+};
+use co_watch::{
+    duty::Duty as _,
+    passedkeys::PassedKeys,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -15,7 +24,9 @@ use tempfile::TempDir;
 #[test]
 fn the_leads_hear_once_of_each_key_that_the_serving_version_passes_over() {
     let folder = TempDir::new().expect("a folder");
-    let write = |file: &str, text: &str| fs::write(folder.path().join(file), text).expect("the file");
+    let write = |file: &str, text: &str| {
+        fs::write(folder.path().join(file), text).expect("the file")
+    };
     let waits = "next = true\n[newer]\nnext = 2026-02-01T12:00:00Z\n";
     let mut duty = PassedKeys {
         build: Build::at(folder.path()),
@@ -24,7 +35,11 @@ fn the_leads_hear_once_of_each_key_that_the_serving_version_passes_over() {
             built_from: Some("2026-01-31T12:00:00Z".parse().expect("a time")),
         },
     };
-    assert_eq!(duty.follows(), [folder.path()], "a change of a file brings the pass");
+    assert_eq!(
+        duty.follows(),
+        [folder.path()],
+        "a change of a file brings the pass"
+    );
     let mut told = BTreeSet::new();
     let mut pass = || duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
 

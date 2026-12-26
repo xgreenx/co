@@ -3,13 +3,24 @@
 
 use std::fs;
 
-use co_core::{PrLinked, PrSettled, PrState};
-use co_fixtures::pr;
-use co_fixtures::tasks::pull;
-use co_review::last_row::LastRow;
-use co_review::plan::HandFile;
+use co_core::{
+    PrLinked,
+    PrSettled,
+    PrState,
+};
+use co_fixtures::{
+    pr,
+    tasks::pull,
+};
+use co_review::{
+    last_row::LastRow,
+    plan::HandFile,
+};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 /// The member the cases follow.
 const DEV: &str = "local_dev-row";
@@ -33,7 +44,9 @@ impl Desk {
         let mut text =
             "| task | owner | files it owns | after | state | points |\n|---|---|---|---|---|---|\n".to_owned();
         for (id, owner, after, state) in rows {
-            text += &format!("| {id}. work | {owner} | docs/flow.md | {after} | {state} | 1 |\n");
+            text += &format!(
+                "| {id}. work | {owner} | docs/flow.md | {after} | {state} | 1 |\n"
+            );
         }
         Ok(fs::write(self.path("plan.md"), text)?)
     }
@@ -57,7 +70,9 @@ impl Desk {
     /// What the leads hear of dev-row after a write closed its rows `ended`, or after a link for none.
     fn heard(&self, ended: &[&str]) -> Outcome<Option<LastRow>> {
         let ended: Vec<String> = ended.iter().map(|row| (*row).to_owned()).collect();
-        Ok(self.co("dev-row").last_row(&self.task.parse()?, DEV, &ended)?)
+        Ok(self
+            .co("dev-row")
+            .last_row(&self.task.parse()?, DEV, &ended)?)
     }
 }
 
@@ -90,7 +105,11 @@ fn the_leads_hear_of_the_last_row_at_its_pull_request_and_once() -> Outcome {
 fn a_row_with_no_open_pull_request_is_left_to_start() -> Outcome {
     let desk = desk()?;
     let shared = ("C", "dev-row, dev-two", "any", "open");
-    desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-row", "any", "open"), shared])?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row", "any", "open"),
+        shared,
+    ])?;
     desk.linked(ONE)?;
     assert_eq!(desk.heard(&[])?, None, "B has none");
     desk.write_as(
@@ -113,7 +132,10 @@ fn a_row_with_no_open_pull_request_is_left_to_start() -> Outcome {
 #[test]
 fn a_row_that_waits_for_an_open_row_is_named_and_not_counted() -> Outcome {
     let desk = desk()?;
-    desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-row", "after A", "open")])?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row", "after A", "open"),
+    ])?;
     desk.linked(ONE)?;
     let last = desk.heard(&[])?.ok_or("nobody heard")?.to_string();
     assert_eq!(
@@ -140,9 +162,15 @@ fn a_wait_in_the_owner_cell_is_none() -> Outcome {
 #[test]
 fn the_end_of_a_row_without_a_pull_request_is_heard() -> Outcome {
     let desk = desk()?;
-    desk.plan(&[("A", "dev-row", "any", "done"), ("B", "dev-row", "any", "open")])?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "done"),
+        ("B", "dev-row", "any", "open"),
+    ])?;
     assert_eq!(desk.heard(&["A"])?, None, "B is left");
-    desk.plan(&[("A", "dev-row", "any", "done"), ("B", "dev-row", "any", "done")])?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "done"),
+        ("B", "dev-row", "any", "done"),
+    ])?;
     let last = desk.heard(&["B"])?.ok_or("nobody heard")?.to_string();
     assert_eq!(last, "dev-row owns no open row. Free rows that fit: none.");
     Ok(())
@@ -201,7 +229,10 @@ fn a_row_whose_state_says_it_waits_is_none_to_start() -> Outcome {
 #[test]
 fn an_end_that_leaves_the_rest_as_it_was_is_not_heard() -> Outcome {
     let desk = desk()?;
-    desk.plan(&[("A", "dev-row", "any", "done"), ("B", "dev-row", "any", "open")])?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "done"),
+        ("B", "dev-row", "any", "open"),
+    ])?;
     desk.linked(ONE)?;
     desk.linked(TWO)?;
     assert_eq!(desk.heard(&["A"])?, None);
@@ -214,9 +245,11 @@ fn the_record_of_one_member_silences_no_other() -> Outcome {
     let desk = desk()?;
     desk.plan(&[("A", "dev-row", "any", "done")])?;
     assert!(desk.heard(&["A"])?.is_some());
-    let two = desk
-        .co("dev-two")
-        .last_row(&desk.task.parse()?, "local_dev-two", &["A".to_owned()])?;
+    let two = desk.co("dev-two").last_row(
+        &desk.task.parse()?,
+        "local_dev-two",
+        &["A".to_owned()],
+    )?;
     assert!(two.is_some());
     Ok(())
 }
@@ -225,7 +258,10 @@ fn the_record_of_one_member_silences_no_other() -> Outcome {
 #[test]
 fn the_end_of_one_of_the_rows_heard_of_is_not_heard_again() -> Outcome {
     let desk = desk()?;
-    desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-row", "any", "open")])?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row", "any", "open"),
+    ])?;
     desk.linked(ONE)?;
     desk.linked(TWO)?;
     assert!(desk.heard(&[])?.is_some());
@@ -238,7 +274,10 @@ fn the_end_of_one_of_the_rows_heard_of_is_not_heard_again() -> Outcome {
             },
         )?;
     }
-    desk.plan(&[("A", "dev-row", "any", "done"), ("B", "dev-row", "any", "done")])?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "done"),
+        ("B", "dev-row", "any", "done"),
+    ])?;
     assert_eq!(desk.heard(&["B"])?, None);
     Ok(())
 }
@@ -265,10 +304,12 @@ const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk
 /// an open row names, and `Files` stands beside `Talk`; leave the features out of the text, and the line ends without
 /// them.
 #[test]
-fn the_leads_hear_how_many_of_the_role_rest_and_which_decided_features_have_no_row() -> Outcome {
+fn the_leads_hear_how_many_of_the_role_rest_and_which_decided_features_have_no_row()
+-> Outcome {
     let desk = desk()?;
     desk.hire("rev-other", "reviewer", "claude")?;
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     fs::write(
         desk.path("plan.md"),
         "| task | owner | files it owns | after | feature | state |\n|---|---|---|---|---|---|\n\
@@ -276,10 +317,15 @@ fn the_leads_hear_how_many_of_the_role_rest_and_which_decided_features_have_no_r
     )?;
     desk.linked(ONE)?;
 
-    let heard = desk.heard(&[])?.ok_or("the leads hear of dev-row's last row")?;
+    let heard = desk
+        .heard(&[])?
+        .ok_or("the leads hear of dev-row's last row")?;
 
     let talk = format!("{}/Talk", desk.task);
-    assert_eq!((heard.resting, heard.unbuilt.clone()), (1, vec![talk.clone()]));
+    assert_eq!(
+        (heard.resting, heard.unbuilt.clone()),
+        (1, vec![talk.clone()])
+    );
     let said = heard.to_string();
     assert!(
         said.ends_with(&format!(
@@ -294,7 +340,8 @@ fn the_leads_hear_how_many_of_the_role_rest_and_which_decided_features_have_no_r
 #[test]
 fn with_every_decided_feature_in_a_row_none_is_named() -> Outcome {
     let desk = desk()?;
-    desk.co("team-lead").plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
     fs::write(
         desk.path("plan.md"),
         "| task | owner | files it owns | after | feature | state |\n|---|---|---|---|---|---|\n\
@@ -303,7 +350,9 @@ fn with_every_decided_feature_in_a_row_none_is_named() -> Outcome {
     )?;
     desk.linked(ONE)?;
 
-    let heard = desk.heard(&[])?.ok_or("the leads hear of dev-row's last row")?;
+    let heard = desk
+        .heard(&[])?
+        .ok_or("the leads hear of dev-row's last row")?;
 
     assert_eq!(heard.unbuilt, Vec::<String>::new());
     Ok(())

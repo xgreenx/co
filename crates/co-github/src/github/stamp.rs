@@ -5,7 +5,10 @@ use std::str::FromStr;
 
 use co_core::At;
 use jiff::Timestamp;
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+};
 
 /// A time GitHub wrote, held as co's `At`, to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]

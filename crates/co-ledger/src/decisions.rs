@@ -21,37 +21,106 @@ mod spoken;
 mod unseen;
 mod wanted;
 
-pub use asker::{Asker, Work};
-pub use kept::{KeptLedger, ReadLedger};
-pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
-pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
-pub use recall::{Hits, Numbered, Recall, Tier, Unit};
-pub use said::{Said, SaidError};
+pub use asker::{
+    Asker,
+    Work,
+};
+pub use kept::{
+    KeptLedger,
+    ReadLedger,
+};
+pub use page::{
+    Held,
+    Holding,
+    PAGE,
+    WORDS_DECIDE,
+};
+pub use reach::{
+    Ends,
+    EndsError,
+    Hold,
+    Level,
+    LevelError,
+    Moment,
+    Over,
+    Reach,
+    ReachError,
+    RowName,
+    RowNameError,
+};
+pub use recall::{
+    Hits,
+    Numbered,
+    Recall,
+    Tier,
+    Unit,
+};
+pub use said::{
+    Said,
+    SaidError,
+};
 pub use saying::Saying;
 pub use settles::Settles;
-pub use source::{Source, SourceError};
+pub use source::{
+    Source,
+    SourceError,
+};
 pub use spoken::Spoken;
 use unseen::Told;
-pub use unseen::{Heard, OwnRows, Since};
+pub use unseen::{
+    Heard,
+    OwnRows,
+    Since,
+};
 pub use wanted::Wanted;
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
-use std::mem;
-use std::str::FromStr;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    mem,
+    str::FromStr,
+};
 
-use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Refuses, TaskId, WordId, blank};
-use co_store::log::LogRow;
-use co_store::store::StoreError;
-use co_store::task::{Task, Tasks};
+use co_core::{
+    Approvals,
+    At,
+    ClosedTasks,
+    DecisionId,
+    OneLine as _,
+    Refusal,
+    Refuses,
+    TaskId,
+    WordId,
+    blank,
+    company::OWNER,
+};
+use co_store::{
+    log::LogRow,
+    store::StoreError,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::log::{LogError, Rows, Version};
-use crate::signature::Signature;
-use crate::text::Words;
+use crate::{
+    log::{
+        LogError,
+        Rows,
+        Version,
+    },
+    signature::Signature,
+    text::Words,
+};
 
 /// One decision: the owner's words verbatim, when they were said, the one line it
 /// settles in a re-ask's words, the task and
@@ -266,7 +335,8 @@ impl Decision {
 
     /// Whether it was recorded in `task` or holds for it alone.
     pub fn concerns(&self, task: &TaskId) -> bool {
-        self.task.as_deref() == Some(task.as_str()) || self.reaches_only() == Some(task.as_str())
+        self.task.as_deref() == Some(task.as_str())
+            || self.reaches_only() == Some(task.as_str())
     }
 
     /// The task of `closed` whose members alone read it; none for one that anybody may read.
@@ -293,15 +363,25 @@ impl Draft {
     /// Refused when either is empty, when the
     /// text holds a credential, when its task is no folder of `tasks` spelt as task folders are, or when its store
     /// source does not quote the words ([`Source::check`]).
-    pub fn checked(self, approvals: &Approvals, tasks: &(impl Tasks + ?Sized)) -> Result<Checked, CheckError> {
+    pub fn checked(
+        self,
+        approvals: &Approvals,
+        tasks: &(impl Tasks + ?Sized),
+    ) -> Result<Checked, CheckError> {
         let words = self.words.trim().to_owned();
         let settles = self.settles.one_line();
         if words.is_empty() || settles.is_empty() {
-            return Err(Refusal::new(format!("a decision needs {OWNER}'s words and the line it settles")).into());
+            return Err(Refusal::new(format!(
+                "a decision needs {OWNER}'s words and the line it settles"
+            ))
+            .into());
         }
         let keeps = self.keeps.as_deref().map(|keeps| keeps.one_line());
         if keeps.as_deref() == Some("") {
-            return Err(Refusal::new(format!("say what the decision keeps for {OWNER}, or leave it out")).into());
+            return Err(Refusal::new(format!(
+                "say what the decision keeps for {OWNER}, or leave it out"
+            ))
+            .into());
         }
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
         approvals.clean(&format!(
@@ -354,7 +434,11 @@ impl FromStr for Ledger {
                     }
                 }
                 Row::Sorted {
-                    id, reach, settles, by, ..
+                    id,
+                    reach,
+                    settles,
+                    by,
+                    ..
                 } => {
                     let by = Some(by);
                     told.insert(id, Told { line: lines, by });
@@ -400,10 +484,13 @@ impl FromStr for Ledger {
                 replaced.insert(decision.id, chain);
             }
         }
-        let successors: BTreeMap<DecisionId, DecisionId> =
-            every.values().filter_map(|d| Some((d.supersedes?, d.id))).collect();
+        let successors: BTreeMap<DecisionId, DecisionId> = every
+            .values()
+            .filter_map(|d| Some((d.supersedes?, d.id)))
+            .collect();
         #[expect(clippy::expect_used, reason = "no ledger holds 2^32 decisions")]
-        let added = u32::try_from(every.len()).expect("a ledger holds fewer than 2^32 decisions");
+        let added =
+            u32::try_from(every.len()).expect("a ledger holds fewer than 2^32 decisions");
         let current = every
             .into_iter()
             .filter(|(id, _)| !successors.contains_key(id))
@@ -472,7 +559,10 @@ impl Ledger {
             .flat_map(|head| {
                 let older = self.replaced(head.id);
                 let by = [head].into_iter().chain(older).map(Some);
-                [head].into_iter().chain(older).zip([None].into_iter().chain(by))
+                [head]
+                    .into_iter()
+                    .chain(older)
+                    .zip([None].into_iter().chain(by))
             })
             .collect();
         history.sort_by_key(|(decision, _)| Reverse(decision.id));
@@ -481,7 +571,8 @@ impl Ledger {
 
     /// Each recorded quote, folded, to the current decision that holds it or replaced the one that did.
     pub fn quotes(&self) -> HashMap<String, DecisionId> {
-        let mut held: HashMap<String, DecisionId> = self.current().map(|d| (d.words.folded(), d.id)).collect();
+        let mut held: HashMap<String, DecisionId> =
+            self.current().map(|d| (d.words.folded(), d.id)).collect();
         for (id, older) in &self.replaced {
             if self.current.contains_key(id) {
                 held.extend(older.iter().map(|o| (o.words.folded(), *id)));
@@ -500,9 +591,15 @@ impl Ledger {
 
     /// The decision `draft` adds at `now`, and the line that records it; its id counts every decision ever added, so
     /// ids never change. A `supersedes` that is no current decision is refused.
-    pub fn add(&self, Checked { draft, by }: Checked, now: At) -> Result<(Decision, Line), Refusal> {
-        if let Some(older) = draft.supersedes.filter(|id| !self.current.contains_key(id)) {
-            let current: Vec<String> = self.current.keys().map(ToString::to_string).collect();
+    pub fn add(
+        &self,
+        Checked { draft, by }: Checked,
+        now: At,
+    ) -> Result<(Decision, Line), Refusal> {
+        if let Some(older) = draft.supersedes.filter(|id| !self.current.contains_key(id))
+        {
+            let current: Vec<String> =
+                self.current.keys().map(ToString::to_string).collect();
             let current = match current.is_empty() {
                 true => "none".to_owned(),
                 false => current.join(", "),
@@ -513,7 +610,9 @@ impl Ledger {
         }
         if let Some(word) = &draft.word {
             let older = draft.supersedes.into_iter();
-            let anew = older.flat_map(|id| self.replaced(id).iter().map(|older| older.id).chain([id]));
+            let anew = older.flat_map(|id| {
+                self.replaced(id).iter().map(|older| older.id).chain([id])
+            });
             word.unused(self.every().into_values(), &anew.collect())?;
         }
         let decision = Decision {
@@ -538,7 +637,12 @@ impl Ledger {
 
     /// Decision `id` said at `said`, corrected at `now`, and the line that records the correction. Refused when the
     /// ledger records no decision `id`, or when `said` is already its time.
-    pub fn correct(&self, id: DecisionId, said: Said, now: At) -> Result<(Decision, Line), Refusal> {
+    pub fn correct(
+        &self,
+        id: DecisionId,
+        said: Said,
+        now: At,
+    ) -> Result<(Decision, Line), Refusal> {
         let mut decision = self.known(id)?.clone();
         if decision.said == said {
             return Err(Refusal::new(format!("{id} already reads said {said}")));
@@ -569,15 +673,24 @@ impl Ledger {
                 "say what {id} settles, or leave its line as it is"
             )));
         }
-        let same = settles.as_ref().is_none_or(|settles| *settles == decision.settles);
-        if same && decision.reach.as_ref() == Some(&reach) && !self.ended.contains_key(&id) {
+        let same = settles
+            .as_ref()
+            .is_none_or(|settles| *settles == decision.settles);
+        if same
+            && decision.reach.as_ref() == Some(&reach)
+            && !self.ended.contains_key(&id)
+        {
             return Err(Refusal::new(format!(
                 "{id} already reads {}, {}",
                 reach.level(),
                 reach.ends()
             )));
         }
-        approvals.clean(&format!("{}\n{}", reach.ends(), settles.as_deref().unwrap_or_default()))?;
+        approvals.clean(&format!(
+            "{}\n{}",
+            reach.ends(),
+            settles.as_deref().unwrap_or_default()
+        ))?;
         Ok(Line {
             v: Version,
             row: Row::Sorted {
@@ -592,7 +705,12 @@ impl Ledger {
 
     /// The line that says `wanted`, what the words of decision `id` ask to be built, signed `signature`. Refused when the
     /// ledger records no decision `id`, or when it reads so already.
-    pub fn want(&self, id: DecisionId, wanted: Wanted, signature: Signature<'_>) -> Result<Line, Refusal> {
+    pub fn want(
+        &self,
+        id: DecisionId,
+        wanted: Wanted,
+        signature: Signature<'_>,
+    ) -> Result<Line, Refusal> {
         if self.known(id)?.wanted.as_ref() == Some(&wanted) {
             return Err(Refusal::new(format!("{id} says so already")));
         }
@@ -618,10 +736,14 @@ impl Ledger {
 
     /// The decisions `task` recorded that ask for nothing to be built and wait for a second person to confirm it, each
     /// with who said so: none in a line older than the recorder. None that is replaced or over.
-    pub fn unconfirmed<'l>(&'l self, task: &'l str) -> impl Iterator<Item = (&'l Decision, Option<&'l str>)> {
+    pub fn unconfirmed<'l>(
+        &'l self,
+        task: &'l str,
+    ) -> impl Iterator<Item = (&'l Decision, Option<&'l str>)> {
         self.nothing.iter().filter_map(move |(id, by)| {
             let decision = self.current.get(id)?;
-            let open = decision.task.as_deref() == Some(task) && !self.ended.contains_key(id);
+            let open =
+                decision.task.as_deref() == Some(task) && !self.ended.contains_key(id);
             open.then_some((decision, by.as_deref()))
         })
     }
@@ -644,7 +766,11 @@ impl Ledger {
 
     /// The line that confirms, signed `signature`, that decision `id` asks for nothing to be built. Refused as
     /// [`Ledger::said_nothing`] is.
-    pub fn confirm(&self, id: DecisionId, signature: Signature<'_>) -> Result<Line, Refusal> {
+    pub fn confirm(
+        &self,
+        id: DecisionId,
+        signature: Signature<'_>,
+    ) -> Result<Line, Refusal> {
         self.said_nothing(id)?;
         Ok(Line {
             v: Version,
@@ -667,7 +793,10 @@ impl Ledger {
     ) -> Result<Line, Refusal> {
         self.known(id)?;
         if let Some(new) = self.replacing(id).first() {
-            return Err(Refusal::new(format!("{id} is over: {} replaced it", new.id)));
+            return Err(Refusal::new(format!(
+                "{id} is over: {} replaced it",
+                new.id
+            )));
         }
         if let Some(why) = self.ended.get(&id) {
             return Err(Refusal::new(format!("{id} is over: {why}")));
@@ -689,7 +818,11 @@ impl Ledger {
     }
 
     /// Whether `decision` holds at `moment`, or why it is over.
-    pub fn hold(&self, decision: &Decision, moment: &Moment<'_, impl Tasks + ?Sized>) -> Hold {
+    pub fn hold(
+        &self,
+        decision: &Decision,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Hold {
         if let Some(new) = self.successors.get(&decision.id) {
             return Hold::Over(Over::Replaced(*new));
         }
@@ -710,14 +843,21 @@ impl Ledger {
         moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Result<&Decision, Refusal> {
         let level = self.known(id)?.reach.as_ref().map(Reach::level);
-        if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty()) {
-            return Err(Refusal::new(format!("{id} is no decision for the whole of {task}")));
+        if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty())
+        {
+            return Err(Refusal::new(format!(
+                "{id} is no decision for the whole of {task}"
+            )));
         }
         self.in_force(id, moment)
     }
 
     /// The decision `id`, sorted or not; refused where it is over at `moment`.
-    pub fn in_force(&self, id: DecisionId, moment: &Moment<'_, impl Tasks + ?Sized>) -> Result<&Decision, Refusal> {
+    pub fn in_force(
+        &self,
+        id: DecisionId,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Result<&Decision, Refusal> {
         let decision = self.known(id)?;
         match self.hold(decision, moment) {
             Hold::Over(over) => Err(Refusal::new(format!("{id} is over: {over}"))),
@@ -727,8 +867,13 @@ impl Ledger {
 
     /// The newest decision that stands on the word `id` of the owner's page.
     pub fn on_word(&self, id: WordId) -> Option<DecisionId> {
-        let stands = |decision: &&Decision| decision.word.as_ref().is_some_and(|word| word.id == id);
-        self.every().into_values().rfind(stands).map(|decision| decision.id)
+        let stands = |decision: &&Decision| {
+            decision.word.as_ref().is_some_and(|word| word.id == id)
+        };
+        self.every()
+            .into_values()
+            .rfind(stands)
+            .map(|decision| decision.id)
     }
 
     /// Every decision ever added, by id.
@@ -745,9 +890,12 @@ impl Ledger {
 
     /// Decision `id`, current or replaced.
     pub fn recorded(&self, id: DecisionId) -> Option<&Decision> {
-        self.current
-            .get(&id)
-            .or_else(|| self.replaced.values().flatten().find(|older| older.id == id))
+        self.current.get(&id).or_else(|| {
+            self.replaced
+                .values()
+                .flatten()
+                .find(|older| older.id == id)
+        })
     }
 }
 

@@ -1,17 +1,46 @@
 //! One checkout's settings and texts, each read once, and the blanks that a line of `build/expected.toml` may hold.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::{fmt, fs, io};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_command::names::Names;
-use co_core::company::{CHECKOUT, OWNER, WORK};
-use co_core::{Build, Config, Env, Home, Realpath as _, Refusal, StaffLimits};
-use co_roles::roles::{Catalog, Compose, Member, Part, Reviewer, Role, Templates};
+use co_core::{
+    Build,
+    Config,
+    Env,
+    Home,
+    Realpath as _,
+    Refusal,
+    StaffLimits,
+    company::{
+        CHECKOUT,
+        OWNER,
+        WORK,
+    },
+};
+use co_roles::roles::{
+    Catalog,
+    Compose,
+    Member,
+    Part,
+    Reviewer,
+    Role,
+    Templates,
+};
 
 use super::expected::FILE;
-use crate::cmd::hook::closed::Closed;
-use crate::cmd::hook::triggers::Table;
+use crate::cmd::hook::{
+    closed::Closed,
+    triggers::Table,
+};
 
 /// The task pin a brief names here; a line writes `{pin}`.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -81,14 +110,16 @@ impl Checkout {
     /// The settings of the checkout `root`, whose search for names knows the skills of `home` and runs git with `env`.
     pub(crate) fn of(root: &Path, home: &Home, env: &Env) -> Result<Checkout, Refusal> {
         let build = Build::at(root.join("build"));
-        let refused =
-            |what: &str, why: &dyn fmt::Display| Refusal::new(format!("build/{FILE} is not asked: {what}: {why}"));
+        let refused = |what: &str, why: &dyn fmt::Display| {
+            Refusal::new(format!("build/{FILE} is not asked: {what}: {why}"))
+        };
         Ok(Checkout {
             catalog: Catalog::load(&build).map_err(|e| refused("the roles", &e))?,
             config: Config::load(&build).map_err(|e| refused("the settings", &e))?,
             limits: build.limits().map_err(|e| refused("limits.toml", &e))?,
             table: Table::of(&build).map_err(|e| refused("triggers.toml", &e))?,
-            names: Names::of(&build, home, env.clone()).map_err(|e| refused("the names", &e))?,
+            names: Names::of(&build, home, env.clone())
+                .map_err(|e| refused("the names", &e))?,
             closed: Closed::of(root, Path::new(HOME))?,
             root: root.to_owned(),
             build,
@@ -102,9 +133,15 @@ impl Checkout {
         let mut rest = text;
         while let Some((before, from)) = rest.split_once('{') {
             said.push_str(before);
-            let in_blank = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, ':' | '/' | '-');
+            let in_blank = |c: char| {
+                c.is_ascii_lowercase()
+                    || c.is_ascii_digit()
+                    || matches!(c, ':' | '/' | '-')
+            };
             match from.split_once('}') {
-                Some((blank, behind)) if !blank.is_empty() && blank.chars().all(in_blank) => {
+                Some((blank, behind))
+                    if !blank.is_empty() && blank.chars().all(in_blank) =>
+                {
                     said.push_str(&self.blank(blank, role)?);
                     rest = behind;
                 }
@@ -146,7 +183,9 @@ impl Checkout {
             .into_iter()
             .find(|part| part.path.trim_end_matches(".md") == path);
         let part = part.ok_or_else(|| format!("no part of a brief is at {path}"))?;
-        Templates::under(&self.root).part(part, &[]).map_err(|e| e.to_string())
+        Templates::under(&self.root)
+            .part(part, &[])
+            .map_err(|e| e.to_string())
     }
 
     /// The brief of `role` for a member of a task.
@@ -160,7 +199,9 @@ impl Checkout {
             about: None,
             pin: PIN,
         };
-        self.compose().brief(role, &member).map_err(|e| e.to_string())
+        self.compose()
+            .brief(role, &member)
+            .map_err(|e| e.to_string())
     }
 
     /// Its brief for a review.
@@ -173,7 +214,9 @@ impl Checkout {
             pin: PIN,
             personality: PERSONALITY,
         };
-        self.compose().review(role, &reviewer).map_err(|e| e.to_string())
+        self.compose()
+            .review(role, &reviewer)
+            .map_err(|e| e.to_string())
     }
 
     fn compose(&self) -> Compose<'_> {

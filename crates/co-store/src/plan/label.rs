@@ -1,7 +1,9 @@
 //! A row's label as a reader takes it in: its name, a sentence on it, and all of it.
 
-use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::{
+    borrow::Cow,
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
@@ -31,7 +33,10 @@ impl From<&str> for Label {
     fn from(label: &str) -> Label {
         let text = unmarked(label);
         let own = without_id(label);
-        let (name, rest) = match own.strip_prefix("**").and_then(|bold| bold.split_once("**")) {
+        let (name, rest) = match own
+            .strip_prefix("**")
+            .and_then(|bold| bold.split_once("**"))
+        {
             // A lone bold word is the row's id, or the first of its name.
             Some((bold, rest)) if bold.trim().contains(char::is_whitespace) => {
                 (without_notes(bold), without_notes(rest))
@@ -43,8 +48,13 @@ impl From<&str> for Label {
             }
         };
         let name = tidy(&unmarked(&name));
-        let brief = name.split_once(": ").into_iter().chain(name.split_once("; "));
-        let brief = brief.map(|(first, _)| first).min_by_key(|first| first.len());
+        let brief = name
+            .split_once(": ")
+            .into_iter()
+            .chain(name.split_once("; "));
+        let brief = brief
+            .map(|(first, _)| first)
+            .min_by_key(|first| first.len());
         let name = match brief {
             Some(brief) if name.chars().count() > BRIEF => brief,
             _ => name.trim_end_matches(STOPS),
@@ -55,8 +65,8 @@ impl From<&str> for Label {
         };
         let rest = tidy(&unmarked(&rest));
         let (next, _) = sentence(rest.trim_start_matches(STOPS).trim_start());
-        let whole =
-            next.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()) && next.ends_with(['.', '!', '?']);
+        let whole = next.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+            && next.ends_with(['.', '!', '?']);
         Label {
             name: if name.is_empty() { text.clone() } else { name },
             says: (whole && next.chars().count() <= BRIEF).then(|| next.to_owned()),
@@ -106,9 +116,15 @@ fn opened(name: &str, code: bool) -> String {
 fn short_id(word: &str) -> bool {
     let id = word.trim_matches(['*', '_', '.', ':']);
     let capitals = id.chars().take_while(char::is_ascii_uppercase).count();
-    let digits = id[capitals..].chars().take_while(char::is_ascii_digit).count();
+    let digits = id[capitals..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .count();
     let last = &id[capitals + digits..];
-    (1..=3).contains(&capitals) && digits > 0 && last.len() <= 1 && last.chars().all(|c| c.is_ascii_lowercase())
+    (1..=3).contains(&capitals)
+        && digits > 0
+        && last.len() <= 1
+        && last.chars().all(|c| c.is_ascii_lowercase())
 }
 
 /// `text` without the marks of bold and code.
@@ -134,13 +150,14 @@ pub(crate) fn without_parens(mut text: String) -> String {
 
 /// `text` with single spaces, and none before a stop.
 fn tidy(text: &str) -> String {
-    text.split_whitespace().fold(String::new(), |mut tidy, word| {
-        if !tidy.is_empty() && !word.chars().all(|c| STOPS.contains(&c)) {
-            tidy.push(' ');
-        }
-        tidy.push_str(word);
-        tidy
-    })
+    text.split_whitespace()
+        .fold(String::new(), |mut tidy, word| {
+            if !tidy.is_empty() && !word.chars().all(|c| STOPS.contains(&c)) {
+                tidy.push(' ');
+            }
+            tidy.push_str(word);
+            tidy
+        })
 }
 
 /// The sentences of `label`, without the row's id, its tags and its marks of bold and code. A stop inside parentheses, code
@@ -162,7 +179,10 @@ pub(crate) fn sentences(label: &str) -> Vec<String> {
                     .chars()
                     .find(|c| !matches!(c, '*' | '_' | '`' | '"' | '“' | '('));
                 let says = text[from..end].contains(char::is_alphabetic);
-                if says && rest.starts_with(char::is_whitespace) && next.is_some_and(|next| !next.is_lowercase()) {
+                if says
+                    && rest.starts_with(char::is_whitespace)
+                    && next.is_some_and(|next| !next.is_lowercase())
+                {
                     let end = text.len() - rest.len();
                     sentences.push(&text[from..end]);
                     from = end;
@@ -173,12 +193,16 @@ pub(crate) fn sentences(label: &str) -> Vec<String> {
     }
     sentences.push(&text[from..]);
     let sentences = sentences.into_iter().map(|one| tidy(&unmarked(one)));
-    sentences.filter(|one| one.chars().any(char::is_alphanumeric)).collect()
+    sentences
+        .filter(|one| one.chars().any(char::is_alphanumeric))
+        .collect()
 }
 
 /// The first sentence of `text`, and what follows it.
 fn sentence(text: &str) -> (&str, &str) {
-    let ends = text.char_indices().filter(|&(_, c)| matches!(c, '.' | '!' | '?'));
+    let ends = text
+        .char_indices()
+        .filter(|&(_, c)| matches!(c, '.' | '!' | '?'));
     let ends = ends
         .map(|(at, _)| at + 1)
         .find(|&end| text[end..].chars().next().is_none_or(char::is_whitespace));

@@ -1,11 +1,31 @@
 //! What a wait carries and how a request and a refusal read on the daemon's socket.
 
-use co_core::At;
-use co_core::daemon::{Reply, Request, Route};
+use co_core::{
+    At,
+    daemon::{
+        Reply,
+        Request,
+        Route,
+    },
+};
 use co_fixtures::member_name;
-use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
-use co_messages::messages::record::{MeetingId, Wake};
-use co_messages::queue::{Item, OpenRoute};
+use co_messages::{
+    envelope::{
+        Arrived,
+        Kind,
+        MessageId,
+        Outgoing,
+        ReadRoute,
+    },
+    messages::record::{
+        MeetingId,
+        Wake,
+    },
+    queue::{
+        Item,
+        OpenRoute,
+    },
+};
 
 use crate::messages::id;
 
@@ -17,7 +37,10 @@ fn what_a_wait_receives_has_no_body() {
         unread: 1,
     };
     let written = serde_json::to_string(&arrived).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(written, r#"{"ids":["M-0001"],"senders":["lead-2"],"unread":1}"#);
+    assert_eq!(
+        written,
+        r#"{"ids":["M-0001"],"senders":["lead-2"],"unread":1}"#
+    );
 }
 
 #[test]
@@ -28,8 +51,8 @@ fn a_request_names_its_route_and_no_sender() {
     };
     let written = serde_json::to_string(&request).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(written, r#"{"route":"msg.read","ask":["M-0001"]}"#);
-    let refused: Reply<String> =
-        serde_json::from_str(r#"{"refused": "no such route"}"#).unwrap_or_else(|e| panic!("{e}"));
+    let refused: Reply<String> = serde_json::from_str(r#"{"refused": "no such route"}"#)
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(refused, Reply::Refused("no such route".into()));
 }
 
@@ -38,9 +61,11 @@ fn a_request_names_its_route_and_no_sender() {
 #[test]
 fn an_unread_message_without_quiet_reads_and_holds_a_step() {
     let at = "2026-12-23T05:00:00+00:00";
-    let answered =
-        format!(r#"[{{"kind":"unread","id":"M-0001","from":"lead-2","at":"{at}","wake":"now","landed":null}}]"#);
-    let open: <OpenRoute as Route>::Answer = serde_json::from_str(&answered).unwrap_or_else(|e| panic!("{e}"));
+    let answered = format!(
+        r#"[{{"kind":"unread","id":"M-0001","from":"lead-2","at":"{at}","wake":"now","landed":null}}]"#
+    );
+    let open: <OpenRoute as Route>::Answer =
+        serde_json::from_str(&answered).unwrap_or_else(|e| panic!("{e}"));
     let unread = Item::Unread {
         id: id("M-0001"),
         from: member_name("lead-2"),
@@ -84,13 +109,18 @@ fn a_send_names_what_it_asks_of_its_recipients() {
 fn message_ids_order_by_number_across_a_new_digit() {
     let mut ids = ["M-100000", "M-74312", "M-99999", "M-0007"].map(id);
     ids.sort();
-    assert_eq!(ids.map(|i| i.to_string()), ["M-0007", "M-74312", "M-99999", "M-100000"]);
+    assert_eq!(
+        ids.map(|i| i.to_string()),
+        ["M-0007", "M-74312", "M-99999", "M-100000"]
+    );
     assert_eq!(ids.iter().max(), Some(&id("M-100000")));
 }
 
 #[test]
 fn a_message_id_has_one_spelling_on_the_wire() {
-    for text in ["M-7", "M-+0007", "M-00007", "M-", "m-0007", "G-0007", "M-0007 "] {
+    for text in [
+        "M-7", "M-+0007", "M-00007", "M-", "m-0007", "G-0007", "M-0007 ",
+    ] {
         assert!(text.parse::<MessageId>().is_err(), "{text:?} parsed");
     }
     assert_eq!(
@@ -113,6 +143,7 @@ fn a_meeting_id_reads_back_as_written() {
 #[test]
 fn a_read_answers_the_ids_it_marked() {
     let reply: Reply<<ReadRoute as Route>::Answer> =
-        serde_json::from_str(r#"{"answer": ["M-0001", "M-0003"]}"#).unwrap_or_else(|e| panic!("{e}"));
+        serde_json::from_str(r#"{"answer": ["M-0001", "M-0003"]}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reply, Reply::Answer(vec![id("M-0001"), id("M-0003")]));
 }

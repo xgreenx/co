@@ -1,12 +1,28 @@
 //! Whether a PR merges now, and how.
 
-use co_core::{PrState, PullRequestRef};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use co_core::{
+    PrState,
+    PullRequestRef,
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
-use crate::github::graphql::{Fragment, Nodes};
-use crate::github::pull_request::{MergeMethods, MergeState};
-use crate::github::state::{MergeStatus, ReviewDecision};
+use crate::github::{
+    graphql::{
+        Fragment,
+        Nodes,
+    },
+    pull_request::{
+        MergeMethods,
+        MergeState,
+    },
+    state::{
+        MergeStatus,
+        ReviewDecision,
+    },
+};
 
 /// PRs per query that has GitHub work out for each whether it merges and rebases, which takes the time: small ones,
 /// asked together, answer sooner.

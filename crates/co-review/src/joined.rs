@@ -1,11 +1,22 @@
 //! What joining spares: the pieces that went into a pull request after its link, with the reviews and the runs of CI that each
 //! would have had in a request of its own.
 
-use std::collections::{BTreeMap, HashMap};
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    fmt,
+    sync::Arc,
+};
 
-use co_core::{At, Body, PrState, PullRequestRef, Repo};
+use co_core::{
+    At,
+    Body,
+    PrState,
+    PullRequestRef,
+    Repo,
+};
 use co_store::task::Task;
 
 use crate::last_row::count;
@@ -40,7 +51,8 @@ impl Joined {
                 .iter()
                 .filter(|(pr, _)| !Joined::ended(task, pr, PrState::Closed))
             {
-                let pieces: Vec<_> = rows.joined().filter(|(_, at)| *at >= since).collect();
+                let pieces: Vec<_> =
+                    rows.joined().filter(|(_, at)| *at >= since).collect();
                 if pieces.is_empty() {
                     continue;
                 }
@@ -60,7 +72,9 @@ impl Joined {
 
     /// Whether `pr` ended as `state`.
     fn ended(task: &Task, pr: &PullRequestRef, state: PrState) -> bool {
-        task.settled.get(pr).is_some_and(|end| end.body.state == state)
+        task.settled
+            .get(pr)
+            .is_some_and(|end| end.body.state == state)
     }
 
     /// When each other member first gave a verdict on `pr` in a seat, by position; a second one there counts no more.
@@ -71,7 +85,9 @@ impl Joined {
             if let Some(verdict) = entry.counted()
                 && task.self_reviewer(pr) != Some(member)
             {
-                first.entry((member, verdict.role.as_str())).or_insert(entry.event.at);
+                first
+                    .entry((member, verdict.role.as_str()))
+                    .or_insert(entry.event.at);
             }
         }
         first.into_values()
@@ -91,7 +107,9 @@ struct Rows<'t> {
 impl<'t> Rows<'t> {
     /// Those that were joined to it, and when.
     fn joined(&self) -> impl Iterator<Item = (&'t str, At)> {
-        self.now.iter().filter_map(|row| Some((*row, (*self.since.get(row)?)?)))
+        self.now
+            .iter()
+            .filter_map(|row| Some((*row, (*self.since.get(row)?)?)))
     }
 }
 
@@ -117,12 +135,21 @@ impl<'t> Carried<'t> {
                         links.insert(by, &named.url);
                     }
                     let begins = links_it || rows.since.is_empty();
-                    rows.now = named.beside.iter().chain([&named.row]).map(String::as_str).collect();
+                    rows.now = named
+                        .beside
+                        .iter()
+                        .chain([&named.row])
+                        .map(String::as_str)
+                        .collect();
                     for row in &rows.now {
-                        rows.since.entry(row).or_insert((!begins).then_some(event.at));
+                        rows.since
+                            .entry(row)
+                            .or_insert((!begins).then_some(event.at));
                     }
                 }
-                Body::Taken(_) | Body::StepTaken(_) => links.extend(link.map(|link| (by, link))),
+                Body::Taken(_) | Body::StepTaken(_) => {
+                    links.extend(link.map(|link| (by, link)))
+                }
                 Body::PrRowLeft(left) => {
                     let rows = carried.entry(&left.url).or_default();
                     rows.now.retain(|row| *row != left.row);
@@ -135,9 +162,18 @@ impl<'t> Carried<'t> {
 
     /// Whether others had reviewed `row` in another request of its repository than `into`, one that did not merge, before it
     /// went into that `at` this moment.
-    fn was_reviewed(&self, task: &Task, into: &PullRequestRef, row: &str, at: At) -> bool {
+    fn was_reviewed(
+        &self,
+        task: &Task,
+        into: &PullRequestRef,
+        row: &str,
+        at: At,
+    ) -> bool {
         let mut own = self.0.iter().filter(|(pr, rows)| {
-            **pr != into && pr.repo == into.repo && rows.now.contains(&row) && !Joined::ended(task, pr, PrState::Merged)
+            **pr != into
+                && pr.repo == into.repo
+                && rows.now.contains(&row)
+                && !Joined::ended(task, pr, PrState::Merged)
         });
         own.any(|(pr, _)| Joined::reviewers(task, pr).any(|given| given <= at))
     }

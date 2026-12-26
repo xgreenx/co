@@ -1,18 +1,49 @@
 //! Whom the daemon hands a session of an AWS account.
 
-use std::fs;
-use std::process::{self, Command as Spawn, Stdio};
-use std::sync::Arc;
+use std::{
+    fs,
+    process::{
+        self,
+        Command as Spawn,
+        Stdio,
+    },
+    sync::Arc,
+};
 
-use co_cli::cmd::daemon::installed::Installed;
-use co_cli::cmd::daemon::sessions::AwsSessions;
-use co_command::aws::{Session, SessionRoute, Sessions, Wanted};
-use co_core::company::REPOSITORY;
-use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
-use co_core::{Build, Command, CommandRunner, Done, Env, Refusal, RunError};
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::github::Repo as _;
-use co_messages::answer::{Asking, Identify};
+use co_cli::cmd::daemon::{
+    installed::Installed,
+    sessions::AwsSessions,
+};
+use co_command::aws::{
+    Session,
+    SessionRoute,
+    Sessions,
+    Wanted,
+};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Refusal,
+    RunError,
+    company::REPOSITORY,
+    daemon::{
+        Caller,
+        Handler as _,
+        Reply,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    clock::StoppedAt,
+    github::Repo as _,
+};
+use co_messages::answer::{
+    Asking,
+    Identify,
+};
 use co_store::origin::NAMED;
 use co_sys::Process;
 use serde_json::value::to_raw_value;
@@ -73,7 +104,9 @@ struct Desk {
 impl Desk {
     fn new(callers: Roster) -> Desk {
         let root = tempfile::tempdir().expect("the main checkout");
-        let table = Build::compiled().text("aws.toml").expect("the shipped table");
+        let table = Build::compiled()
+            .text("aws.toml")
+            .expect("the shipped table");
         let folder = root.path();
         fs::create_dir(folder.join("build")).expect("a build folder");
         fs::write(folder.join(TABLE), table).expect("the table");
@@ -113,7 +146,9 @@ impl Desk {
         };
         let ask = to_raw_value(&wanted).expect("an ask");
         match self.sessions.handle(&caller, SessionRoute::NAME, &ask) {
-            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+            Reply::Answer(answer) => {
+                Ok(serde_json::from_str(answer.get()).expect("an answer"))
+            }
             Reply::Refused(why) => Err(why),
         }
     }
@@ -122,7 +157,9 @@ impl Desk {
 /// Break: hand out the session that the daemon signs in with.
 #[test]
 fn a_member_gets_a_session_of_a_profile_in_the_table() {
-    let session = Desk::new(Roster::Member).ask(process::id(), "test").expect("a session");
+    let session = Desk::new(Roster::Member)
+        .ask(process::id(), "test")
+        .expect("a session");
     assert_eq!(session.access_key_id, "HANDED");
 }
 
@@ -173,14 +210,20 @@ fn a_company_without_the_table_hands_out_none() {
 #[test]
 fn a_table_counts_once_main_holds_it() {
     let desk = Desk::new(Roster::Member);
-    let shipped = Build::compiled().text("aws.toml").expect("the shipped table");
+    let shipped = Build::compiled()
+        .text("aws.toml")
+        .expect("the shipped table");
     desk.edit(&shipped.replace("[profile.test]", "[profile.other]"));
-    let why = desk.ask(process::id(), "other").expect_err("nobody reviewed it");
+    let why = desk
+        .ask(process::id(), "other")
+        .expect_err("nobody reviewed it");
     assert!(why.contains("no profile \"other\""), "{why}");
     desk.ask(process::id(), "test").expect("main has it");
 
     desk.root.path().commit_paths(&["build"], "another name");
     desk.ask(process::id(), "other").expect("a session");
-    let why = desk.ask(process::id(), "test").expect_err("main has it no more");
+    let why = desk
+        .ask(process::id(), "test")
+        .expect_err("main has it no more");
     assert!(why.contains("no profile \"test\""), "{why}");
 }

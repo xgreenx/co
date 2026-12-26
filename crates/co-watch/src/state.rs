@@ -1,12 +1,20 @@
 //! The watcher's state between passes, kept in one JSON file replaced whole.
 
-use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::{
+    fs,
+    io,
+    path::PathBuf,
+};
 
-use co_core::{IfThere as _, Refuses, Replace as _};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use co_core::{
+    IfThere as _,
+    Refuses,
+    Replace as _,
+};
+use serde::{
+    Serialize,
+    de::DeserializeOwned,
+};
 use thiserror::Error;
 
 /// Why the watcher's state did not read or save.
@@ -59,10 +67,12 @@ impl<T: DeserializeOwned + Default> StateFile<T> {
     /// The state saved at `path`; the default state where none was saved yet.
     pub fn open(path: PathBuf) -> Result<StateFile<T>, StateError> {
         let saved = match fs::read(&path).if_there() {
-            Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|error| StateError::Shape {
-                path: path.clone(),
-                error,
-            })?,
+            Ok(Some(bytes)) => {
+                serde_json::from_slice(&bytes).map_err(|error| StateError::Shape {
+                    path: path.clone(),
+                    error,
+                })?
+            }
             Ok(None) => T::default(),
             Err(error) => return Err(StateError::Read { path, error }),
         };
@@ -94,7 +104,8 @@ impl<T: Serialize + PartialEq + Clone> StateFile<T> {
             path: self.path.clone(),
             error,
         };
-        let text = serde_json::to_vec(state).map_err(|error| failed(io::Error::other(error)))?;
+        let text =
+            serde_json::to_vec(state).map_err(|error| failed(io::Error::other(error)))?;
         self.path.replace_with(&text).map_err(failed)?;
         self.saved = state.clone();
         Ok(true)

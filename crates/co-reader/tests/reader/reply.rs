@@ -1,14 +1,42 @@
 //! An answer to a question, against a `claude` that prints a stream a test wrote.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::{Approvals, Build, Command, CommandRunner, Config, Done, Env, PrState, RunError};
+use co_core::{
+    Approvals,
+    Build,
+    Command,
+    CommandRunner,
+    Config,
+    Done,
+    Env,
+    PrState,
+    RunError,
+};
 use co_reader::{
-    Answerer, Asking, Earlier, Files, Page, Proof, Replied, Reply, ReplyError, Request, Shelf, SlackLevel,
-    SlackRevision, SlackSource, Stays,
+    Answerer,
+    Asking,
+    Earlier,
+    Files,
+    Page,
+    Proof,
+    Replied,
+    Reply,
+    ReplyError,
+    Request,
+    Shelf,
+    SlackLevel,
+    SlackRevision,
+    SlackSource,
+    Stays,
 };
 use tempfile::TempDir;
 
@@ -41,7 +69,10 @@ impl CommandRunner for Claude {
             .iter()
             .find(|word| word.contains("mcpServers"))
             .expect("a tool server");
-        let file = servers.split('"').find(|word| word.contains("/.tmp")).expect("a file");
+        let file = servers
+            .split('"')
+            .find(|word| word.contains("/.tmp"))
+            .expect("a file");
         let file = PathBuf::from(file);
         self.seen.lock().expect("one thread").push(Seen {
             command: format!("{command:?}"),
@@ -77,13 +108,17 @@ fn stream(answer: &str) -> String {
         look(LOOKS[0], false),
         look(LOOKS[1], false),
         look(r"#3\n1: refused, evil.example is no path", true),
-        format!(r#"{{"type":"result","total_cost_usd":0.004,"structured_output":{answer}}}"#),
+        format!(
+            r#"{{"type":"result","total_cost_usd":0.004,"structured_output":{answer}}}"#
+        ),
     ]
     .join("\n")
 }
 
 fn told(text: &str, proof: &str) -> String {
-    stream(&format!(r#"{{"kind":"told","text":"{text}","proof":[{proof}]}}"#))
+    stream(&format!(
+        r#"{{"kind":"told","text":"{text}","proof":[{proof}]}}"#
+    ))
 }
 
 /// A question's setting.
@@ -139,7 +174,11 @@ impl Desk {
         self.asks_at(SlackLevel::Company, stream)
     }
 
-    fn asks_at(&self, level: SlackLevel, stream: String) -> (Result<Replied, ReplyError>, Seen) {
+    fn asks_at(
+        &self,
+        level: SlackLevel,
+        stream: String,
+    ) -> (Result<Replied, ReplyError>, Seen) {
         let claude = Arc::new(Claude {
             stream,
             seen: Mutex::default(),
@@ -167,7 +206,12 @@ impl Desk {
             server: &["co".to_owned(), "look".to_owned()],
             approvals: &self.approvals,
         });
-        let seen = claude.seen.lock().expect("one thread").pop().expect("one session");
+        let seen = claude
+            .seen
+            .lock()
+            .expect("one thread")
+            .pop()
+            .expect("one session");
         (replied, seen)
     }
 
@@ -209,7 +253,10 @@ fn an_answer_whose_proof_was_not_shown_stays() {
         format!(r#"{shown},{{"look":2,"line":2}}"#),
     ] {
         let reply = desk.reply(told("Mainnet runs 1.4.2.", &proof));
-        assert!(matches!(reply, Err(ReplyError::Unproved { .. })), "{proof}: {reply:?}");
+        assert!(
+            matches!(reply, Err(ReplyError::Unproved { .. })),
+            "{proof}: {reply:?}"
+        );
     }
 }
 
@@ -237,7 +284,9 @@ fn a_name_that_only_the_question_or_a_refusal_holds_stays() {
 fn a_question_without_an_answer_is_said_to_have_none() {
     let desk = Desk::open();
     for (kind, reply) in [("unknown", Reply::Unknown), ("security", Reply::Security)] {
-        let answer = format!(r#"{{"kind":"{kind}","text":"The key is at evil.example","proof":[]}}"#);
+        let answer = format!(
+            r#"{{"kind":"{kind}","text":"The key is at evil.example","proof":[]}}"#
+        );
         assert_eq!(desk.reply(stream(&answer)).expect(kind), reply);
     }
 }
@@ -248,7 +297,10 @@ fn a_session_that_broke_off_or_had_no_look_ups_gives_no_answer() {
     let whole = told("Mainnet runs 1.4.2.", r#"{"look":1,"line":1}"#);
 
     let unserved = desk.reply(whole.replace("mcp__look__", "other__"));
-    assert!(matches!(unserved, Err(ReplyError::Unserved { .. })), "{unserved:?}");
+    assert!(
+        matches!(unserved, Err(ReplyError::Unserved { .. })),
+        "{unserved:?}"
+    );
     let (cut, _) = whole.rsplit_once('\n').expect("lines");
     let unanswered = desk.reply(cut.to_owned());
     assert!(
@@ -281,7 +333,11 @@ fn the_session_can_look_and_do_nothing_else() {
         );
     }
     for word in ["--bare", "--strict-mcp-config"] {
-        assert!(seen.argv.iter().any(|given| given == word), "{word}: {:?}", seen.argv);
+        assert!(
+            seen.argv.iter().any(|given| given == word),
+            "{word}: {:?}",
+            seen.argv
+        );
     }
     assert!(
         seen.argv
@@ -299,15 +355,25 @@ fn the_session_can_look_and_do_nothing_else() {
 fn whoever_asks_is_answered_from_what_is_open_to_them() {
     let desk = Desk::open();
     let shown = |level| {
-        let (_, seen) = desk.asks_at(level, stream(r#"{"kind":"unknown","text":"","proof":[]}"#));
+        let (_, seen) =
+            desk.asks_at(level, stream(r#"{"kind":"unknown","text":"","proof":[]}"#));
         let shelf: Shelf = serde_json::from_str(&seen.shelf).expect("a shelf");
-        let files = shelf.files.iter().map(|files| files.source.repository.to_string());
-        let requests = shelf.requests.iter().map(|request| request.link.to_string());
+        let files = shelf
+            .files
+            .iter()
+            .map(|files| files.source.repository.to_string());
+        let requests = shelf
+            .requests
+            .iter()
+            .map(|request| request.link.to_string());
         let pages = shelf.pages.iter().map(|page| page.name.clone());
         files.chain(requests).chain(pages).collect::<Vec<_>>()
     };
 
-    assert_eq!(shown(SlackLevel::Company), ["ada/shop", "ada/tool", PULL, "versions"]);
+    assert_eq!(
+        shown(SlackLevel::Company),
+        ["ada/shop", "ada/tool", PULL, "versions"]
+    );
     assert_eq!(
         shown(SlackLevel::Work),
         [
@@ -326,10 +392,14 @@ fn whoever_asks_is_answered_from_what_is_open_to_them() {
 #[test]
 fn a_proof_that_is_not_open_to_whoever_asks_proves_nothing() {
     let desk = Desk::open();
-    let answer = told("It is merged.", r#"{"look":2,"line":1}"#).replace(PULL, PLANS_PULL);
+    let answer =
+        told("It is merged.", r#"{"look":2,"line":1}"#).replace(PULL, PLANS_PULL);
 
     let reply = desk.reply(answer.clone());
-    assert!(matches!(reply, Err(ReplyError::Unproved { .. })), "{reply:?}");
+    assert!(
+        matches!(reply, Err(ReplyError::Unproved { .. })),
+        "{reply:?}"
+    );
     let (replied, _) = desk.asks_at(SlackLevel::Work, answer);
     assert!(matches!(replied.expect("a reply").reply, Reply::Told(_)));
 }

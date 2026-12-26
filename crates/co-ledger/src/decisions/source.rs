@@ -1,15 +1,29 @@
 //! The line that records a decision.
 
-use co_core::company::OWNER;
-use co_core::{Refusal, WordId};
-use co_store::task::{Task, Tasks};
-use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::num::NonZeroUsize;
-use std::str::FromStr;
+use co_core::{
+    Refusal,
+    WordId,
+    company::OWNER,
+};
+use co_store::task::{
+    Task,
+    Tasks,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    fmt,
+    num::NonZeroUsize,
+    str::FromStr,
+};
 use thiserror::Error;
 
-use super::{CheckError, first};
+use super::{
+    CheckError,
+    first,
+};
 use crate::text::Words;
 
 /// The task store's folder, as a source cites a line in it.
@@ -42,7 +56,9 @@ impl Source {
             return Ok(None);
         };
         match self.task() {
-            Some(folder) if !Task::is_id(folder) => Err(Refusal::new(format!("{folder} is no task"))),
+            Some(folder) if !Task::is_id(folder) => {
+                Err(Refusal::new(format!("{folder} is no task")))
+            }
             _ => Ok(Some(path)),
         }
     }
@@ -64,7 +80,11 @@ impl Source {
 
     /// Refused unless the store file it cites, spelt as `tasks` lists it, holds the first line of `words` on its line;
     /// a place outside the store is taken as cited.
-    pub fn check(&self, tasks: &(impl Tasks + ?Sized), words: &str) -> Result<(), CheckError> {
+    pub fn check(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        words: &str,
+    ) -> Result<(), CheckError> {
         let Some(cited) = self.cited()? else {
             return Ok(());
         };
@@ -73,7 +93,9 @@ impl Source {
             return Err(Refusal::new(refusal).into());
         }
         if !self.quotes(&tasks.text_at(cited)?, words) {
-            let refusal = format!("{self} does not hold these words; cite the line that quotes {OWNER}");
+            let refusal = format!(
+                "{self} does not hold these words; cite the line that quotes {OWNER}"
+            );
             return Err(Refusal::new(refusal).into());
         }
         Ok(())

@@ -1,20 +1,58 @@
 //! The look-ups as the reader's session asks for them: a line in, a line out.
 
 use co_fixtures::tasks::commit_id;
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::{Approvals, At, Build, Config, DecisionId, Env, PrState, System};
-use co_fixtures::github::{FakeGitHub, Repo as _, app};
-use co_fixtures::{Program as _, Suite};
-use co_github::github::pull_request::Account;
-use co_github::{Association, Head, Login, SearchHit, SearchKind};
-use co_ledger::decisions::{Draft, Ledger};
-use co_reader::{Server, World};
-use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, Store};
+use co_core::{
+    Approvals,
+    At,
+    Build,
+    Config,
+    DecisionId,
+    Env,
+    PrState,
+    System,
+    company::OWNER,
+};
+use co_fixtures::{
+    Program as _,
+    Suite,
+    github::{
+        FakeGitHub,
+        Repo as _,
+        app,
+    },
+};
+use co_github::{
+    Association,
+    Head,
+    Login,
+    SearchHit,
+    SearchKind,
+    github::pull_request::Account,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ledger,
+};
+use co_reader::{
+    Server,
+    World,
+};
+use co_store::{
+    log::LogRow as _,
+    store::{
+        CURRENT,
+        Store,
+    },
+};
 use serde::Deserialize;
 
 const PR: &str = "https://github.com/o/tool/pull/7";
@@ -88,7 +126,9 @@ impl Asked for Desk {
         let out = self.serve(&format!(
             r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
         ));
-        serde_json::from_slice::<Response>(&out).expect("one line").said()
+        serde_json::from_slice::<Response>(&out)
+            .expect("one line")
+            .said()
     }
 }
 
@@ -98,7 +138,8 @@ impl Desk {
         let clone = suite.root().join("tool");
         fs::create_dir_all(clone.join("src")).expect("a clone");
         clone.run(&["init", "-q", "-b", "main"]);
-        fs::write(clone.join("src/run.rs"), "fn run() {\n    wait(30);\n}\n").expect("a file");
+        fs::write(clone.join("src/run.rs"), "fn run() {\n    wait(30);\n}\n")
+            .expect("a file");
         let long: String = (1..=300)
             .map(|at| format!("line {at} {} end-{at}\n", "x".repeat(400)))
             .collect();
@@ -111,7 +152,9 @@ impl Desk {
         let config = Config::load(&Build::compiled()).expect("the build files");
         let mut github = FakeGitHub::new();
         github.head_states.insert(PR.to_owned(), opened(true));
-        github.files.insert(PR.to_owned(), vec!["src/run.rs".to_owned()]);
+        github
+            .files
+            .insert(PR.to_owned(), vec!["src/run.rs".to_owned()]);
         let desk = Desk {
             store: Store::folder(suite.root().join("tasks")),
             suite,
@@ -128,7 +171,11 @@ impl Desk {
         let task = self.suite.root().join("tasks/T-0001");
         fs::create_dir_all(&task).expect("a task");
         fs::write(task.join(CURRENT), "").expect("its log");
-        fs::write(task.join("intake.md"), "wait half a minute\nwait a whole minute\n").expect("its intake");
+        fs::write(
+            task.join("intake.md"),
+            "wait half a minute\nwait a whole minute\n",
+        )
+        .expect("its intake");
         let now: At = "2026-12-17T10:00:00+00:00".parse().expect("a time");
         let log = self.suite.root().join("tasks/decisions/events.jsonl");
         fs::create_dir_all(log.parent().expect("a folder")).expect("the ledger's folder");
@@ -143,14 +190,18 @@ impl Desk {
                 words: words.to_owned(),
                 settles: format!("run: {words}"),
                 task: Some("T-0001".to_owned()),
-                source: format!("T-0001/intake.md:{line}").parse().expect("a source"),
+                source: format!("T-0001/intake.md:{line}")
+                    .parse()
+                    .expect("a source"),
                 supersedes: before.map(|id| id.parse::<DecisionId>().expect("an id")),
                 reach: None,
                 word: None,
                 keeps: None,
                 wanted: None,
             };
-            let checked = draft.checked(&self.approvals, &self.store).expect("a sound draft");
+            let checked = draft
+                .checked(&self.approvals, &self.store)
+                .expect("a sound draft");
             let ledger = lines.parse::<Ledger>().expect("a ledger");
             let (_, line) = ledger.add(checked, now).expect("a decision");
             lines.push_str(&line.line().expect("a line"));
@@ -203,11 +254,15 @@ impl Desk {
 
 #[test]
 fn the_list_of_look_ups_is_one_line() {
-    let out = Desk::open().serve(r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}"#);
+    let out =
+        Desk::open().serve(r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}"#);
     let out = String::from_utf8(out).expect("text");
     assert_eq!(out.lines().count(), 1, "{out}");
     assert!(out.contains(r#""name": "decisions""#), "{out}");
-    assert!(out.contains(&format!("The owner {OWNER}'s decisions")), "{out}");
+    assert!(
+        out.contains(&format!("The owner {OWNER}'s decisions")),
+        "{out}"
+    );
 }
 
 #[test]
@@ -218,8 +273,12 @@ fn a_search_and_a_read_show_main_and_not_the_clone_s_working_tree() {
     assert_eq!(found, "#1\no/tool:src/run.rs:2:    wait(30);\n");
     let read =
         desk.answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/run.rs", "start": 2}}"#);
-    assert!(read.contains("3 lines in all\n2:     wait(30);\n3: }\n"), "{read}");
-    let folder = desk.answer(r#"{"name": "read", "arguments": {"repository": "o/tool", "path": ""}}"#);
+    assert!(
+        read.contains("3 lines in all\n2:     wait(30);\n3: }\n"),
+        "{read}"
+    );
+    let folder = desk
+        .answer(r#"{"name": "read", "arguments": {"repository": "o/tool", "path": ""}}"#);
     assert_eq!(folder, "#1\nlong.txt\nsrc\n");
     let history = desk.answer(r#"{"name": "history", "arguments": {"repository": "tool", "changed": "wait(30)"}}"#);
     assert!(history.contains("run waits half a minute"), "{history}");
@@ -232,7 +291,9 @@ fn what_is_not_there_is_said_and_is_an_answer() {
 
     let found = desk.answer(r#"{"name": "search", "arguments": {"text": "sleep("}}"#);
     assert_eq!(found, "#1\nnone: no lines found");
-    let read = desk.answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/gone.rs"}}"#);
+    let read = desk.answer(
+        r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/gone.rs"}}"#,
+    );
     assert_eq!(read, "#1\nnone: o/tool has no src/gone.rs on main");
 }
 
@@ -242,7 +303,8 @@ fn a_decision_replaced_since_is_answered_with_the_one_that_holds() {
 
     let old = desk.answer(r#"{"name": "decisions", "arguments": {"id": "P-0001"}}"#);
     assert!(old.contains("P-0002 (holds, in place of P-0001)"), "{old}");
-    let words = desk.answer(r#"{"name": "decisions", "arguments": {"words": "Minute WAIT"}}"#);
+    let words =
+        desk.answer(r#"{"name": "decisions", "arguments": {"words": "Minute WAIT"}}"#);
     assert!(
         words.contains("wait a whole minute") && !words.contains("half"),
         "{words}"
@@ -272,7 +334,9 @@ fn a_closed_tasks_decision_is_named_without_its_words() {
 fn a_pull_request_shows_its_state_and_a_file_s_change() {
     let desk = Desk::open();
 
-    let pull = desk.answer(&format!(r#"{{"name": "pull", "arguments": {{"link": "{PR}"}}}}"#));
+    let pull = desk.answer(&format!(
+        r#"{{"name": "pull", "arguments": {{"link": "{PR}"}}}}"#
+    ));
     assert_eq!(pull, format!("#1\n{PR} is open\nchanges src/run.rs\n"));
     desk.refusal(r#"{"name": "pull", "arguments": {"link": "https://github.com/else/where/pull/7"}}"#);
 }
@@ -323,7 +387,9 @@ fn a_place_outside_and_an_answer_with_a_credential_are_refused() {
             r#"{{"name": "read", "arguments": {{"repository": "tool", "path": "{path}"}}}}"#
         ));
     }
-    desk.refusal(r#"{"name": "read", "arguments": {"repository": "o/other", "path": ""}}"#);
+    desk.refusal(
+        r#"{"name": "read", "arguments": {"repository": "o/other", "path": ""}}"#,
+    );
     desk.refusal(r#"{"name": "write", "arguments": {"path": "x"}}"#);
 
     let token = format!("ghp_{}", "a".repeat(36));
@@ -331,15 +397,27 @@ fn a_place_outside_and_an_answer_with_a_credential_are_refused() {
     fs::write(clone.join("key"), format!("{token}\n")).expect("a file");
     clone.commit_paths(&["."], "a key");
     clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let said = desk.refusal(r#"{"name": "read", "arguments": {"repository": "tool", "path": "key"}}"#);
+    let said = desk.refusal(
+        r#"{"name": "read", "arguments": {"repository": "tool", "path": "key"}}"#,
+    );
     assert!(!said.contains(&token), "{said}");
 }
 
 #[test]
 fn a_long_answer_is_cut_and_says_how_much_is_left() {
-    let read = Desk::open().answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "long.txt"}}"#);
-    let shown = read.lines().skip(2).filter(|line| line.contains("line ")).count();
-    assert!(read.len() < 6_000 && shown > 5, "{} bytes, {shown} lines", read.len());
+    let read = Desk::open().answer(
+        r#"{"name": "read", "arguments": {"repository": "tool", "path": "long.txt"}}"#,
+    );
+    let shown = read
+        .lines()
+        .skip(2)
+        .filter(|line| line.contains("line "))
+        .count();
+    assert!(
+        read.len() < 6_000 && shown > 5,
+        "{} bytes, {shown} lines",
+        read.len()
+    );
     assert!(
         read.ends_with(&format!("… {} more lines: ask more narrowly", 300 - shown)),
         "{read}"
@@ -348,9 +426,17 @@ fn a_long_answer_is_cut_and_says_how_much_is_left() {
 
 #[test]
 fn a_wide_search_shows_its_first_hits_only() {
-    let found = Desk::open().answer(r#"{"name": "search", "arguments": {"text": "line "}}"#);
-    let shown = found.lines().filter(|line| line.contains("long.txt:")).count();
-    assert!(found.len() < 2_100 && shown > 2, "{} bytes, {shown} lines", found.len());
+    let found =
+        Desk::open().answer(r#"{"name": "search", "arguments": {"text": "line "}}"#);
+    let shown = found
+        .lines()
+        .filter(|line| line.contains("long.txt:"))
+        .count();
+    assert!(
+        found.len() < 2_100 && shown > 2,
+        "{} bytes, {shown} lines",
+        found.len()
+    );
     assert!(found.contains("more lines: ask more narrowly"), "{found}");
 }
 
@@ -358,7 +444,9 @@ fn a_wide_search_shows_its_first_hits_only() {
 fn a_hit_far_into_a_long_line_shows_the_words_around_it() {
     let desk = Desk::open();
 
-    let found = desk.answer(r#"{"name": "search", "arguments": {"text": "End-77", "any_case": true}}"#);
+    let found = desk.answer(
+        r#"{"name": "search", "arguments": {"text": "End-77", "any_case": true}}"#,
+    );
     assert!(
         found.contains("long.txt:77:… xxx") && found.contains("xxx end-77"),
         "{found}"
@@ -373,7 +461,9 @@ fn a_pull_request_from_outside_is_not_shown() {
     let mut desk = Desk::open();
     let theirs = PR.replace("/7", "/8");
     let ours = PR.replace("/7", "/9");
-    desk.github.head_states.insert(theirs.clone(), opened(false));
+    desk.github
+        .head_states
+        .insert(theirs.clone(), opened(false));
     let app = Head {
         author: app(),
         ..opened(false)
@@ -397,13 +487,17 @@ fn a_pull_request_from_outside_is_not_shown() {
     let asked = (SearchKind::Prs, "--repo=o/tool waits".to_owned());
     desk.github.found.insert(asked, found);
 
-    let listed = desk.answer(r#"{"name": "pulls", "arguments": {"repository": "o/tool", "words": "waits"}}"#);
+    let listed = desk.answer(
+        r#"{"name": "pulls", "arguments": {"repository": "o/tool", "words": "waits"}}"#,
+    );
     assert!(
         listed.contains(PR) && listed.contains(&ours) && !listed.contains(&theirs),
         "{listed}"
     );
     assert!(listed.contains("left out: 1,"), "{listed}");
-    desk.refusal(&format!(r#"{{"name": "pull", "arguments": {{"link": "{theirs}"}}}}"#));
+    desk.refusal(&format!(
+        r#"{{"name": "pull", "arguments": {{"link": "{theirs}"}}}}"#
+    ));
 }
 
 /// Break: start gh without the empty settings: it ends at the login that it may not read.

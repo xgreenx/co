@@ -5,14 +5,26 @@ use std::ffi::OsString;
 #[cfg(target_os = "linux")]
 use std::io;
 #[cfg(target_os = "linux")]
-use std::os::fd::{AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};
+use std::os::fd::{
+    AsRawFd as _,
+    BorrowedFd,
+    FromRawFd as _,
+    OwnedFd,
+};
 #[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    time::Duration,
+};
 
 #[cfg(target_os = "linux")]
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::{
+    PollFd,
+    PollFlags,
+    Timespec,
+    poll,
+};
 
 /// `PROC_PIDUNIQIDENTIFIERINFO`, `proc_pidinfo`'s flavor that answers a process's ids, its pid version among them.
 #[cfg(target_os = "macos")]
@@ -85,7 +97,9 @@ impl Process {
         let size = size_of::<UniqueIds>() as libc::c_int;
         // SAFETY: `ids` is a `repr(C)` struct of `size` bytes that outlives the call; proc_pidinfo writes at most
         // `size` bytes into it and returns how many it wrote.
-        let written = unsafe { libc::proc_pidinfo(self.0, UNIQUE_IDS, 0, (&raw mut ids).cast(), size) };
+        let written = unsafe {
+            libc::proc_pidinfo(self.0, UNIQUE_IDS, 0, (&raw mut ids).cast(), size)
+        };
         (written == size).then_some(ids.idversion)
     }
 
@@ -163,7 +177,15 @@ impl Process {
         let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
         // SAFETY: `info` is a `repr(C)` struct of `size` bytes that outlives the call; proc_pidinfo writes at most
         // `size` bytes into it and returns how many it wrote.
-        let written = unsafe { libc::proc_pidinfo(self.0, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+        let written = unsafe {
+            libc::proc_pidinfo(
+                self.0,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&raw mut info).cast(),
+                size,
+            )
+        };
         (written == size).then_some(info)
     }
 
@@ -184,7 +206,9 @@ impl Process {
         let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
         // SAFETY: `info` is the `repr(C)` struct of the flavor asked for and outlives the call; proc_pid_rusage writes
         // that struct alone and returns 0 once it has.
-        let failed = unsafe { libc::proc_pid_rusage(self.0, libc::RUSAGE_INFO_V4, (&raw mut info).cast()) };
+        let failed = unsafe {
+            libc::proc_pid_rusage(self.0, libc::RUSAGE_INFO_V4, (&raw mut info).cast())
+        };
         (failed == 0).then_some(info)
     }
 
@@ -195,7 +219,8 @@ impl Process {
         let info = self.usage()?;
         Some(Spent {
             own: Ticks(info.ri_user_time + info.ri_system_time).time()?,
-            children: Ticks(info.ri_child_user_time + info.ri_child_system_time).time()?,
+            children: Ticks(info.ri_child_user_time + info.ri_child_system_time)
+                .time()?,
             read: info.ri_diskio_bytesread,
         })
     }
@@ -209,10 +234,13 @@ impl Process {
         let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
         let ticks = |at: usize| -> Option<u64> { fields.get(at)?.parse().ok() };
         // SAFETY: sysconf reads a constant of the system and writes no memory.
-        let hertz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?.max(1);
+        let hertz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
+            .ok()?
+            .max(1);
         let time = |ticks: u64| Duration::from_millis(ticks * 1000 / hertz);
         // An exited process's reads are told to nobody.
-        let io = std::fs::read_to_string(format!("/proc/{}/io", self.0)).unwrap_or_default();
+        let io =
+            std::fs::read_to_string(format!("/proc/{}/io", self.0)).unwrap_or_default();
         let read = io
             .lines()
             .find_map(|line| line.strip_prefix("read_bytes: ")?.parse().ok());
@@ -240,7 +268,13 @@ impl Process {
     )]
     fn version_in(stat: &str) -> Option<i32> {
         // After the name, which ends at the last `)`, the start is the twentieth field.
-        let ticks: u64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+        let ticks: u64 = stat
+            .rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(19)?
+            .parse()
+            .ok()?;
         Some(ticks as i32)
     }
 
@@ -260,14 +294,25 @@ impl Process {
         // SAFETY: the kernel opened `handle` for this call, and nothing else holds it.
         let handle = unsafe { OwnedFd::from_raw_fd(handle) };
         let process = Process(peer.pid);
-        let version = Process::version_in(&std::fs::read_to_string(format!("/proc/{}/stat", peer.pid))?);
+        let version = Process::version_in(&std::fs::read_to_string(format!(
+            "/proc/{}/stat",
+            peer.pid
+        ))?);
         // The handle is readable once its process exited.
-        let now = Timespec { tv_sec: 0, tv_nsec: 0 };
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
         let exited = poll(&mut [PollFd::new(&handle, PollFlags::IN)], Some(&now))? > 0;
         version
             .filter(|_| !exited)
             .map(|version| (process, version))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the process that connected has exited"))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the process that connected has exited",
+                )
+            })
     }
 
     /// The file the process runs, as the kernel holds it: a link it was started through is resolved, so a link
@@ -278,8 +323,11 @@ impl Process {
         let size = u32::try_from(path.len()).ok()?;
         // SAFETY: `path` is a buffer of `size` bytes that outlives the call; proc_pidpath writes at most `size` bytes
         // into it and returns how many it wrote, or 0 on failure.
-        let written = unsafe { libc::proc_pidpath(self.0, path.as_mut_ptr().cast(), size) };
-        let written = usize::try_from(written).ok().filter(|written| *written > 0)?;
+        let written =
+            unsafe { libc::proc_pidpath(self.0, path.as_mut_ptr().cast(), size) };
+        let written = usize::try_from(written)
+            .ok()
+            .filter(|written| *written > 0)?;
         path.truncate(written);
         Some(PathBuf::from(OsString::from_vec(path)))
     }

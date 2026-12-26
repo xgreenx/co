@@ -1,15 +1,34 @@
 //! Which merges the program that runs holds, as git tells it from a copy of the repository.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::Sha;
-use co_core::company::PROGRAM_REPOSITORY;
-use co_fixtures::github::{FakeGitHub, Repo as _};
-use co_fixtures::tasks::commit_id;
-use co_github::{Brought, FetchLogin, GitHub as _, GitHubError, Mirrors, Source};
-use co_watch::program::{Built, Program};
+use co_core::{
+    Sha,
+    company::PROGRAM_REPOSITORY,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        Repo as _,
+    },
+    tasks::commit_id,
+};
+use co_github::{
+    Brought,
+    FetchLogin,
+    GitHub as _,
+    GitHubError,
+    Mirrors,
+    Source,
+};
+use co_watch::program::{
+    Built,
+    Program,
+};
 use tempfile::TempDir;
 
 /// A program of which a GitHub in memory tells what it holds.
@@ -78,7 +97,11 @@ impl Shelf {
             },
         };
         let short = &commit.as_str()[..8];
-        Built::at(PROGRAM_REPOSITORY.parse().expect("a repository"), short, copies)
+        Built::at(
+            PROGRAM_REPOSITORY.parse().expect("a repository"),
+            short,
+            copies,
+        )
     }
 }
 
@@ -91,7 +114,8 @@ fn a_program_tells_its_merges_from_one_fetch() {
     let program = shelf.built(&served);
     let later = shelf.merges("three");
     let held = |program: &Built, commit: &Sha| program.holds(commit).expect("git tells");
-    let answers = |program: &Built| [&first, &served, &later].map(|commit| held(program, commit));
+    let answers =
+        |program: &Built| [&first, &served, &later].map(|commit| held(program, commit));
     assert_eq!(answers(&program), [true, true, false]);
     let latest = shelf.merges("four");
     assert!(!held(&program, &latest), "the copy does not know it");
@@ -111,9 +135,12 @@ fn a_program_tells_its_merges_from_one_fetch() {
 #[test]
 fn a_program_names_the_requests_it_brought_and_their_files() {
     let shelf = Shelf::open();
-    let [before, _, served] = ["one", "two (#5)", "three (#6)"].map(|text| shelf.merges(text));
+    let [before, _, served] =
+        ["one", "two (#5)", "three (#6)"].map(|text| shelf.merges(text));
     let program = shelf.built(&served);
-    let brought = program.brought(before.as_str()).expect("one fetch brings the copy");
+    let brought = program
+        .brought(before.as_str())
+        .expect("one fetch brings the copy");
     let of = |n: u64| Brought {
         pr: format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}")
             .parse()

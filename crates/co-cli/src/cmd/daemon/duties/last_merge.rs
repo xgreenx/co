@@ -10,7 +10,10 @@ impl Starting<'_> {
     /// Starts [`LastMerge`].
     pub(crate) fn last_merge(&mut self) -> Result<(), Refusal> {
         let Common {
-            daemon, staff, program, ..
+            daemon,
+            staff,
+            program,
+            ..
         } = self.common;
         let last = LastMerge::new(
             Arc::clone(staff),

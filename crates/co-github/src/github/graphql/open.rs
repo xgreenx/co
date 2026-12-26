@@ -1,12 +1,18 @@
 //! The open pull requests of a repository.
 
-use co_core::{PullRequestRef, Repo, Sha};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    Sha,
+};
 use serde::Deserialize;
 
-use crate::github::graphql::Nodes;
-use crate::github::pull_request::OpenPull;
-use crate::github::stamp::Stamp;
-use crate::github::state::RollupState;
+use crate::github::{
+    graphql::Nodes,
+    pull_request::OpenPull,
+    stamp::Stamp,
+    state::RollupState,
+};
 
 /// The open pull requests of a repository.
 pub(crate) const OPEN: &str = include_str!("../../../graphql/open.graphql");
@@ -96,7 +102,12 @@ impl OpenRaw {
                     .files
                     .map(|files| files.nodes.into_iter().map(|file| file.path).collect())
                     .unwrap_or_default(),
-                commits: raw.commits.nodes.into_iter().map(|held| held.commit.oid).collect(),
+                commits: raw
+                    .commits
+                    .nodes
+                    .into_iter()
+                    .map(|held| held.commit.oid)
+                    .collect(),
                 passed: head.and_then(|head| passed(head.commit)),
             }
         };

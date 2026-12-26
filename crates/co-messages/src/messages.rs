@@ -18,30 +18,68 @@ pub mod stops;
 pub mod taken;
 pub mod traffic;
 
-use std::collections::HashSet;
-use std::fmt;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    collections::HashSet,
+    fmt,
+    sync::LazyLock,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, TEAM_LEAD, WordId};
-use co_store::roster::{Directory, Except};
-use co_store::{Need, Needed, Stands};
+use co_core::{
+    At,
+    CompanySession,
+    MANAGER,
+    MemberName,
+    Minute,
+    PullRequestRef,
+    Refusal,
+    StoreJson,
+    TEAM_LEAD,
+    WordId,
+    company::OWNER,
+};
+use co_store::{
+    Need,
+    Needed,
+    Stands,
+    roster::{
+        Directory,
+        Except,
+    },
+};
 use serde::Serialize;
 
-use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Until, Wake};
+use record::{
+    Awaited,
+    AwaitedLater,
+    Ending,
+    Merge,
+    MergeLine,
+    MessageId,
+    Sent,
+    Until,
+    Wake,
+};
 
 use crate::envelope::Received;
 
-pub use co_core::{PANEL, WATCHER};
+pub use co_core::{
+    PANEL,
+    WATCHER,
+};
 /// The watcher's word to every live session when the owner's hold starts.
-pub static HELD: LazyLock<String> =
-    LazyLock::new(|| format!("{OWNER} stops all work: end your turn and start nothing until the lift."));
+pub static HELD: LazyLock<String> = LazyLock::new(|| {
+    format!("{OWNER} stops all work: end your turn and start nothing until the lift.")
+});
 /// The watcher's word when the owner lifts the hold.
-pub static LIFTED: LazyLock<String> =
-    LazyLock::new(|| format!("{OWNER} lifts the hold: go on with your work. What came meanwhile is in your inbox."));
+pub static LIFTED: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{OWNER} lifts the hold: go on with your work. What came meanwhile is in your inbox."
+    )
+});
 /// How the watcher's word of a hold that lets rows or tasks go on begins.
-static HELD_BUT: LazyLock<String> = LazyLock::new(|| format!("{OWNER} stops all work but "));
+static HELD_BUT: LazyLock<String> =
+    LazyLock::new(|| format!("{OWNER} stops all work but "));
 
 /// The watcher's word when the owner holds all work but `except`.
 pub fn held_but(except: &Except) -> String {
@@ -94,7 +132,12 @@ pub struct WatcherNotice {
 
 impl WatcherNotice {
     /// One to the session `member` alone.
-    pub(crate) fn to_member(member: &str, text: String, at: At, wake: Wake) -> WatcherNotice {
+    pub(crate) fn to_member(
+        member: &str,
+        text: String,
+        at: At,
+        wake: Wake,
+    ) -> WatcherNotice {
         WatcherNotice {
             address: member.to_owned(),
             to: vec![member.to_owned()],
@@ -121,7 +164,12 @@ impl WatcherNotice {
     }
 
     /// One to each team lead, or to the managers where the company has none.
-    pub(crate) fn to_leads(directory: &Directory, text: String, at: At, wake: Wake) -> Result<WatcherNotice, Refusal> {
+    pub(crate) fn to_leads(
+        directory: &Directory,
+        text: String,
+        at: At,
+        wake: Wake,
+    ) -> Result<WatcherNotice, Refusal> {
         let Ok(to) = directory.resolve(TEAM_LEAD) else {
             return WatcherNotice::to_managers(directory, text, at, wake);
         };
@@ -165,7 +213,10 @@ impl MergeLine {
     /// and names both.
     pub fn merged(&self, merge: &Merge, at: At) -> WatcherNotice {
         let (text, wake) = if merge.head == self.sha {
-            (format!("{} merged at {}.", self.pr, merge.commit), Wake::Ride)
+            (
+                format!("{} merged at {}.", self.pr, merge.commit),
+                Wake::Ride,
+            )
         } else {
             (
                 format!(
@@ -181,7 +232,10 @@ impl MergeLine {
     /// The watcher's notice to this line's author that its pull request closed unmerged at `at`. It prompts: nobody
     /// merges it any more.
     pub(crate) fn closed(&self, at: At) -> WatcherNotice {
-        let text = format!("{} was closed unmerged, which ends your merge line.", self.pr);
+        let text = format!(
+            "{} was closed unmerged, which ends your merge line.",
+            self.pr
+        );
         WatcherNotice::to_member(&self.by, text, at, Wake::Now)
     }
 }
@@ -219,9 +273,17 @@ impl Came {
 
     /// The watcher's notice to `member` that this came at `at` and returned `asks` to its queue. It prompts: the member
     /// waited for it.
-    pub(crate) fn returned(&self, member: &str, asks: &[MessageId], at: At) -> WatcherNotice {
+    pub(crate) fn returned(
+        &self,
+        member: &str,
+        asks: &[MessageId],
+        at: At,
+    ) -> WatcherNotice {
         let asks: Vec<String> = asks.iter().map(MessageId::to_string).collect();
-        let text = format!("{self}. Back in your queue, parked until then: {}.", asks.join(", "));
+        let text = format!(
+            "{self}. Back in your queue, parked until then: {}.",
+            asks.join(", ")
+        );
         WatcherNotice::to_member(member, text, at, Wake::Now)
     }
 }
@@ -258,7 +320,12 @@ pub(crate) struct TakenOff<'a> {
 impl TakenOff<'_> {
     /// The watcher's message to who added them that `ending` of `pr` at `at` took them off the owner's list.
     /// It prompts: what waited on the owner goes on now.
-    pub(crate) fn ended(self, pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
+    pub(crate) fn ended(
+        self,
+        pr: &PullRequestRef,
+        ending: &Ending,
+        at: At,
+    ) -> WatcherNotice {
         self.off(format!("{pr} {ending} at {at}"), at, Wake::Now)
     }
 
@@ -345,7 +412,11 @@ impl Sent {
     /// message, the panel's and the watcher's ask none, but for a watcher's that says it does.
     pub fn asks_answer(&self) -> bool {
         let owed = self.sender != WATCHER || self.asks_back;
-        !self.notice && !self.closes() && self.meeting.is_none() && owed && self.sender != PANEL
+        !self.notice
+            && !self.closes()
+            && self.meeting.is_none()
+            && owed
+            && self.sender != PANEL
     }
 
     /// Whether it is an ask of `member`'s: a message to it from another member that owes a private answer,
@@ -363,7 +434,11 @@ impl Sent {
 
     /// Its sender's name on the staff when it was logged, or its sender's session for a line that names none.
     pub fn sender_name(&self) -> &str {
-        if self.name.is_empty() { &self.sender } else { &self.name }
+        if self.name.is_empty() {
+            &self.sender
+        } else {
+            &self.name
+        }
     }
 
     /// Its sender as a member: [`Self::sender_name`], or its sender's session where that text is no name. None, with a
@@ -405,12 +480,14 @@ impl Sent {
             if m.sender == self.sender && m.address == self.address {
                 // `reply` too: an answer resolves the ask it names, so the same text answering
                 // another ask is no repeat.
-                let flags = |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
+                let flags =
+                    |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
                 let same = m.text == self.text
                     && m.files == self.files
                     && flags(m) == flags(self)
                     && (m.reply, m.follows) == (self.reply, self.follows);
-                return (same && m.to.iter().all(|to| !answering.contains(to.as_str()))).then_some(m);
+                return (same && m.to.iter().all(|to| !answering.contains(to.as_str())))
+                    .then_some(m);
             }
             if m.reaches(&self.sender) {
                 answering.insert(m.sender.as_str());

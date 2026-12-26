@@ -1,22 +1,45 @@
 //! `cut`: the staff-cut judge over sessions' usage stops.
 
-use std::io::Write;
-use std::process::ExitCode;
-use std::time::SystemTime;
+use std::{
+    io::Write,
+    process::ExitCode,
+    time::SystemTime,
+};
 
 use clap::Subcommand;
-use co_core::company::OWNER;
-use co_core::{Home, Refusal};
+use co_core::{
+    Home,
+    Refusal,
+    company::OWNER,
+};
 use co_messages::queue::QueueCheck;
-use co_session::conversation::Reads;
-use co_session::cuts::Verdict;
-use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
-use co_store::store::ReadStore;
+use co_session::{
+    conversation::Reads,
+    cuts::Verdict,
+};
+use co_store::{
+    roster::{
+        Directory,
+        DirectoryError,
+        Roster,
+        RosterError,
+        Session,
+    },
+    store::ReadStore,
+};
 use thiserror::Error;
 
-use crate::cmd::msg::Print;
-use crate::cmd::msg::ring::Machine;
-use crate::{Checked, Command, Company, Context, NO};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    NO,
+    cmd::msg::{
+        Print,
+        ring::Machine,
+    },
+};
 
 /// `cut`: the staff-cut judge over sessions' usage stops.
 #[derive(Debug, Subcommand)]
@@ -80,9 +103,9 @@ impl Cut<'_> {
             session: company.session()?,
             company,
         };
-        Ok(cut
-            .verdict()
-            .unwrap_or_else(|why| Self::wait(format!("cannot tell: {why}; wait for {OWNER}"))))
+        Ok(cut.verdict().unwrap_or_else(|why| {
+            Self::wait(format!("cannot tell: {why}; wait for {OWNER}"))
+        }))
     }
 
     /// The owner's hold first; then, once this member's newest marker has settled, the cuts' verdict on it. After each

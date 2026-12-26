@@ -3,19 +3,42 @@
 //! approval or end. Beside the items stand the open blockers to the owner, which `co resolve` ends. Every member reads
 //! the list, and a manager follows it.
 
-use std::fmt;
-use std::ops::Not;
+use std::{
+    fmt,
+    ops::Not,
+};
 
-use co_core::daemon::Route;
-use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, Sha, TaskId};
+use co_core::{
+    At,
+    PullRequestRef,
+    QuestionId,
+    Refusal,
+    Refuses,
+    RunRef,
+    Sha,
+    TaskId,
+    daemon::Route,
+    details::{
+        Details,
+        Draft,
+        Say,
+    },
+};
 use co_ledger::decisions::RowName;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::button::{Act, Mark};
-use crate::messages::record::Awaited;
-use crate::question::Whom;
+use crate::{
+    button::{
+        Act,
+        Mark,
+    },
+    messages::record::Awaited,
+    question::Whom,
+};
 
 /// The version of the list's JSON line.
 const VERSION: u8 = 1;
@@ -38,7 +61,11 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Details>,
     /// What its button does; none without a button.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
     /// When it comes back, where the owner put it off: before that it doesn't wait on the owner. Whoever shows the list
     /// compares it with the time.
@@ -120,7 +147,9 @@ impl fmt::Display for Link {
 impl Link {
     fn stands_in(&self, text: &str) -> bool {
         match self {
-            Link::PullRequest(pr) => PullRequestRef::linked(text).any(|linked| linked == *pr),
+            Link::PullRequest(pr) => {
+                PullRequestRef::linked(text).any(|linked| linked == *pr)
+            }
             Link::Run(run) => text.contains(&run.to_string()),
         }
     }
@@ -130,7 +159,9 @@ impl Item {
     /// The commit of `act`, a step of its button's, where that isn't the button's own.
     pub(crate) fn moved_to(&self, act: &Act) -> Option<Sha> {
         let named = self.button.as_ref().map(Act::head);
-        Some(act.head()).filter(|head| named != Some(*head)).cloned()
+        Some(act.head())
+            .filter(|head| named != Some(*head))
+            .cloned()
     }
 
     /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it had.
@@ -145,12 +176,17 @@ impl Item {
     /// may be a question back, so it leaves the item open.
     pub fn offers(&self, text: &str) -> bool {
         let mut choices = self.details.iter().flat_map(|details| &details.choices);
-        self.recommend.is_given_by(text) || choices.any(|choice| choice.say.is_given_by(text))
+        self.recommend.is_given_by(text)
+            || choices.any(|choice| choice.say.is_given_by(text))
     }
 
     /// What it asks, with its link where the text holds none: a decision is found by the pull request it links.
     pub fn named(&self) -> String {
-        match self.link.as_ref().filter(|link| !link.stands_in(&self.what)) {
+        match self
+            .link
+            .as_ref()
+            .filter(|link| !link.stands_in(&self.what))
+        {
             Some(link) => format!("{} {link}", self.what),
             None => self.what.clone(),
         }
@@ -179,9 +215,14 @@ impl Link {
     /// An act that starts or publishes something ends no item by itself.
     pub(crate) fn of(button: &Act) -> Option<Link> {
         match button {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(Link::PullRequest(pr.clone())),
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } => {
+                Some(Link::PullRequest(pr.clone()))
+            }
             Act::ApproveRun { run, .. } => Some(Link::Run(run.clone())),
-            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::Cancel { .. } | Act::PublishRelease { .. } => None,
+            Act::StartWorkflow { .. }
+            | Act::Rerun { .. }
+            | Act::Cancel { .. }
+            | Act::PublishRelease { .. } => None,
         }
     }
 
@@ -232,8 +273,8 @@ impl Line {
 
     /// The line, its newline included.
     pub fn to_json(&self) -> Result<String, Refusal> {
-        let line =
-            serde_json::to_string(self).map_err(|e| Refusal::new(format!("the list does not write as JSON: {e}")))?;
+        let line = serde_json::to_string(self)
+            .map_err(|e| Refusal::new(format!("the list does not write as JSON: {e}")))?;
         Ok(line + "\n")
     }
 }

@@ -1,12 +1,19 @@
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
 use co_core::Refusal;
-use co_watch::callersindex::{CallersIndex, Reviewed};
+use co_watch::callersindex::{
+    CallersIndex,
+    Reviewed,
+};
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::copies::CopyUse;
+use crate::cmd::daemon::{
+    common::Common,
+    copies::CopyUse,
+};
 
 impl Starting<'_> {
     /// Starts [`CallersIndex`].

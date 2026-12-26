@@ -1,22 +1,48 @@
 //! What cut the members' turns, from their transcripts alone: a cut of the staff, on which a member goes on, or a
 //! person's stop, which stands until the owner lifts it.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt;
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    cell::{
+        Cell,
+        RefCell,
+    },
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    fmt,
+    path::PathBuf,
+    rc::Rc,
+    time::{
+        Duration,
+        Instant,
+        SystemTime,
+    },
+};
 
-use co_core::Minute;
-use co_core::company::OWNER;
+use co_core::{
+    Minute,
+    company::OWNER,
+};
 use jiff::Timestamp;
 
-use crate::conversation::{Conversations, Reads, Unreadable};
-use crate::mark::Mark;
-use crate::prompt::{Cut, Prompted, Unparsed};
-use crate::session::SessionId;
-use crate::transcript::Transcript;
+use crate::{
+    conversation::{
+        Conversations,
+        Reads,
+        Unreadable,
+    },
+    mark::Mark,
+    prompt::{
+        Cut,
+        Prompted,
+        Unparsed,
+    },
+    session::SessionId,
+    transcript::Transcript,
+};
 
 /// What a member whose turn was cut reads before it goes on.
 const LOOK: &str = "Look first at what the cut calls left behind, then go on.";
@@ -177,7 +203,9 @@ impl Cuts<'_> {
         if let Some(last) = self.unread(member, found).last() {
             // A lift must follow the newest stop that stands, a person's cut after the line included.
             let cuts = found.iter().filter_map(|mark| match mark {
-                Mark::Cut(cut) if lifted.is_none_or(|lifted| lifted <= cut.at) => Some(cut.at),
+                Mark::Cut(cut) if lifted.is_none_or(|lifted| lifted <= cut.at) => {
+                    Some(cut.at)
+                }
                 _ => None,
             });
             return Some(Stopped::Unread {
@@ -195,8 +223,9 @@ impl Cuts<'_> {
             // Asked before the staff: it reads this member alone, and the staff's question may read every other.
             let read = conversations.get_or_insert_with(|| self.conversations(member));
             let spoken = read.as_ref().is_ok_and(|read| {
-                self.prompts_after(read, mark, lifted)
-                    .is_ok_and(|prompts| prompts.iter().any(|prompt| !prompt.words.is_empty()))
+                self.prompts_after(read, mark, lifted).is_ok_and(|prompts| {
+                    prompts.iter().any(|prompt| !prompt.words.is_empty())
+                })
             });
             // Words after this cut came after every older one too, which they answer as well.
             if spoken {
@@ -205,7 +234,11 @@ impl Cuts<'_> {
             if self.of_staff(cut) {
                 continue;
             }
-            let others = self.together(cut).into_keys().filter(|other| other != member).collect();
+            let others = self
+                .together(cut)
+                .into_keys()
+                .filter(|other| other != member)
+                .collect();
             return Some(Stopped::By { at: cut.at, others });
         }
         None
@@ -232,7 +265,8 @@ impl Cuts<'_> {
         lifted: Option<SystemTime>,
     ) -> Result<Vec<Prompted>, Unreadable> {
         let began = Instant::now();
-        let prompts = conversations.prompts_after(mark, &self.staff.co, lifted, self.kept);
+        let prompts =
+            conversations.prompts_after(mark, &self.staff.co, lifted, self.kept);
         self.spend(|spent| {
             spent.cuts += 1;
             spent.answers += began.elapsed();
@@ -253,7 +287,9 @@ impl Cuts<'_> {
             return wait(stop.line(label));
         }
         let Some(last) = marked.last() else {
-            return wait(format!("cannot tell: no cut in your conversations; wait for {OWNER}"));
+            return wait(format!(
+                "cannot tell: no cut in your conversations; wait for {OWNER}"
+            ));
         };
         if let Some(said) = prompts.iter().rfind(|prompt| prompt.person) {
             return wait(format!(
@@ -286,8 +322,10 @@ impl Cuts<'_> {
             .map(|other| label(other))
             .collect();
         others.sort();
-        let second = Timestamp::try_from(cut.at)
-            .map_or_else(|_| "? UTC".to_owned(), |at| at.strftime("%H:%M:%S UTC").to_string());
+        let second = Timestamp::try_from(cut.at).map_or_else(
+            |_| "? UTC".to_owned(),
+            |at| at.strftime("%H:%M:%S UTC").to_string(),
+        );
         go(format!(
             "cut at {second} with {} ({} within {:.2} s). {LOOK}",
             others.join(", "),
@@ -307,13 +345,19 @@ impl Cuts<'_> {
             return Ok((marked, Vec::new()));
         };
         let conversations = self.conversations(member)?;
-        let prompts = self.prompts_after(&conversations, newest, self.staff.lifted.get(member).copied())?;
+        let prompts = self.prompts_after(
+            &conversations,
+            newest,
+            self.staff.lifted.get(member).copied(),
+        )?;
         Ok((marked, prompts))
     }
 
     /// Whether a marker is old enough to judge.
     fn settled(&self, cut: &Cut) -> bool {
-        self.now.duration_since(cut.at).is_ok_and(|age| age >= Self::SETTLE)
+        self.now
+            .duration_since(cut.at)
+            .is_ok_and(|age| age >= Self::SETTLE)
     }
 
     /// A member's markers; none while a line that does not parse stands unlifted.
@@ -340,7 +384,11 @@ impl Cuts<'_> {
         found
             .iter()
             .filter_map(|mark| match mark {
-                Mark::Unparsed(unparsed) if lifted.is_none_or(|lifted| lifted <= unparsed.at) => Some(unparsed),
+                Mark::Unparsed(unparsed)
+                    if lifted.is_none_or(|lifted| lifted <= unparsed.at) =>
+                {
+                    Some(unparsed)
+                }
                 _ => None,
             })
             .collect()
@@ -389,14 +437,20 @@ impl Cuts<'_> {
             spent.members += 1;
             spent.marks += began.elapsed();
         });
-        self.read.borrow_mut().insert(member.to_owned(), Rc::clone(&read));
+        self.read
+            .borrow_mut()
+            .insert(member.to_owned(), Rc::clone(&read));
         read
     }
 
     /// A member's current transcript; `NoTranscript` when its session has written none, and `Io` while the projects
     /// folder cannot be listed, which stands as a stop.
     fn transcript(&self, member: &str) -> Result<Transcript, Unreadable> {
-        let session = self.staff.sessions.get(member).ok_or(Unreadable::NoTranscript)?;
+        let session = self
+            .staff
+            .sessions
+            .get(member)
+            .ok_or(Unreadable::NoTranscript)?;
         Transcript::of_session(&self.staff.projects, session)
             .map_err(|error| Unreadable::io(&self.staff.projects, &error))?
             .ok_or(Unreadable::NoTranscript)
@@ -414,7 +468,8 @@ impl Cuts<'_> {
 
     /// A time as the member reads it: to the minute, in UTC.
     fn time(at: SystemTime) -> String {
-        let at = Timestamp::try_from(at).map_or_else(|_| "?".to_owned(), |at| Minute(at).to_string());
+        let at = Timestamp::try_from(at)
+            .map_or_else(|_| "?".to_owned(), |at| Minute(at).to_string());
         format!("{at} UTC")
     }
 }
@@ -423,14 +478,20 @@ impl Stopped {
     /// What the member reads first while it stands; `label` names a member as the member reads it.
     pub fn line(&self, label: impl Fn(&str) -> String) -> String {
         match self {
-            Self::Unread { why, .. } => format!("cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"),
+            Self::Unread { why, .. } => format!(
+                "cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"
+            ),
             Self::By { at, others } => {
                 let with = if others.is_empty() {
                     "alone".to_owned()
                 } else {
                     format!(
                         "with {}",
-                        others.iter().map(|other| label(other)).collect::<Vec<_>>().join(", ")
+                        others
+                            .iter()
+                            .map(|other| label(other))
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     )
                 };
                 format!(

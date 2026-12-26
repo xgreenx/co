@@ -2,15 +2,31 @@
 //! macOS's lock holds its member. Both sides of the connection speak in pieces, each behind its length; an empty one ends
 //! a side, with an exit code behind it.
 
-use std::io::{self, ErrorKind, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::{
+    io::{
+        self,
+        ErrorKind,
+        Read,
+        Write,
+    },
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    process::{
+        Command,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::{Exited, Whole as _};
+use co_core::{
+    Exited,
+    Whole as _,
+};
 
 /// What a caller says first: that it hands in a job.
 pub const JOB: &[u8; 4] = b"job\n";
@@ -51,7 +67,8 @@ impl Relayed {
         if answered {
             return Relayed::Answered;
         }
-        let refuses = |said: String| REFUSALS.iter().any(|refusal| said.contains(refusal));
+        let refuses =
+            |said: String| REFUSALS.iter().any(|refusal| said.contains(refusal));
         match code == Some(SSH) && refuses(beside()) {
             true => Relayed::Refused,
             false => Relayed::Closed,
@@ -77,7 +94,8 @@ impl<W: Write> Pieces<W> {
 impl<W: Write> Write for Pieces<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let piece = &bytes[..bytes.len().min(PIECE)];
-        let Some(length) = u32::try_from(piece.len()).ok().filter(|length| *length > 0) else {
+        let Some(length) = u32::try_from(piece.len()).ok().filter(|length| *length > 0)
+        else {
             return Ok(0);
         };
         self.0.write_all(&length.to_be_bytes())?;
@@ -125,7 +143,8 @@ impl<R: Read> Read for Side<R> {
             return Ok(0);
         }
         if self.left == 0 {
-            self.left = usize::try_from(u32::from_be_bytes(self.number()?)).map_err(io::Error::other)?;
+            self.left = usize::try_from(u32::from_be_bytes(self.number()?))
+                .map_err(io::Error::other)?;
             if self.left == 0 {
                 let code = i32::from_be_bytes(self.number()?);
                 *self.ended.lock().whole() = Some(code);

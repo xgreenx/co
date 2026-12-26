@@ -5,12 +5,23 @@
 //! others names the most lines its source may have. No item is shown to some modules of its crate alone,
 //! and an error becomes a refusal in one way.
 
-use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Package, Target};
+use cargo_metadata::{
+    DependencyKind,
+    Metadata,
+    MetadataCommand,
+    Package,
+    Target,
+};
 use serde::Deserialize;
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 /// The test programs beside their crate's own, each `<crate>: <program>`, since `cargo test` runs a program's tests as
 /// threads of one process. Each is linked in every build of the crate's tests.
@@ -103,7 +114,8 @@ struct Place {
 impl Place {
     /// Whether a crate here may depend on a crate at `theirs` with a dependency of `kind`.
     fn reaches(self, theirs: Place, kind: DependencyKind) -> bool {
-        theirs.layer < self.layer || (kind == DependencyKind::Development && theirs.harness)
+        theirs.layer < self.layer
+            || (kind == DependencyKind::Development && theirs.harness)
     }
 
     /// The lints a crate here builds with: the workspace's; or, marked `unsafe_allowed`, a table of its own with the
@@ -117,9 +129,10 @@ impl Place {
         let rust = own.entry("rust".into()).or_default();
         rust.remove("unsafe_code");
         rust.insert("unsafe_op_in_unsafe_fn".into(), Lint::Level(Level::Forbid));
-        own.entry("clippy".into())
-            .or_default()
-            .insert("undocumented_unsafe_blocks".into(), Lint::Level(Level::Forbid));
+        own.entry("clippy".into()).or_default().insert(
+            "undocumented_unsafe_blocks".into(),
+            Lint::Level(Level::Forbid),
+        );
         Lints::Own(own)
     }
 }
@@ -130,7 +143,12 @@ impl TryFrom<&Package> for Place {
     fn try_from(package: &Package) -> Result<Self, Self::Error> {
         Manifest::deserialize(&package.metadata)
             .map(|manifest| manifest.co)
-            .map_err(|e| format!("{} names no `[package.metadata.co] layer`: {e}", package.name))
+            .map_err(|e| {
+                format!(
+                    "{} names no `[package.metadata.co] layer`: {e}",
+                    package.name
+                )
+            })
     }
 }
 
@@ -139,7 +157,10 @@ struct Workspace(Metadata);
 
 impl Workspace {
     fn read() -> Result<Self, cargo_metadata::Error> {
-        Workspace::at(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")))
+        Workspace::at(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        )))
     }
 
     /// The workspace of the manifest at `manifest`.
@@ -208,7 +229,10 @@ impl Workspace {
         let mut found = Vec::new();
         for package in self.0.workspace_packages() {
             let wanted = Place::try_from(package)?.lints(&workspace);
-            let lints = toml::from_str::<CrateLints>(&fs::read_to_string(&package.manifest_path)?)?.lints;
+            let lints = toml::from_str::<CrateLints>(&fs::read_to_string(
+                &package.manifest_path,
+            )?)?
+            .lints;
             if lints.as_ref() != Some(&wanted) {
                 found.push(format!("{}: {lints:?}, not {wanted:?}", package.name));
             }
@@ -245,7 +269,12 @@ impl Workspace {
     /// The Rust files under the `src/` of `package`.
     fn sources(package: &Package) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let mut found = Vec::new();
-        let mut folders = vec![package.manifest_path.with_file_name("src").into_std_path_buf()];
+        let mut folders = vec![
+            package
+                .manifest_path
+                .with_file_name("src")
+                .into_std_path_buf(),
+        ];
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(&folder)? {
                 let path = entry?.path();
@@ -264,7 +293,10 @@ impl Workspace {
         let mut crates: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for package in self.0.workspace_packages() {
             for target in package.targets.iter().filter(|target| target.is_test()) {
-                crates.entry(&target.name).or_default().push(package.name.as_str());
+                crates
+                    .entry(&target.name)
+                    .or_default()
+                    .push(package.name.as_str());
             }
         }
         let shared = crates.into_iter().filter(|(_, crates)| crates.len() > 1);
@@ -277,11 +309,22 @@ impl Workspace {
     fn programs_apart(&self) -> Vec<String> {
         let mut apart = Vec::new();
         for package in self.0.workspace_packages() {
-            let mut tests: Vec<&Target> = package.targets.iter().filter(|target| target.is_test()).collect();
-            if let Some(own) = tests.iter().position(|test| test.src_path.ends_with("main.rs")) {
+            let mut tests: Vec<&Target> = package
+                .targets
+                .iter()
+                .filter(|target| target.is_test())
+                .collect();
+            if let Some(own) = tests
+                .iter()
+                .position(|test| test.src_path.ends_with("main.rs"))
+            {
                 tests.remove(own);
             }
-            apart.extend(tests.iter().map(|test| format!("{}: {}", package.name, test.name)));
+            apart.extend(
+                tests
+                    .iter()
+                    .map(|test| format!("{}: {}", package.name, test.name)),
+            );
         }
         apart.sort();
         apart
@@ -293,7 +336,8 @@ impl Workspace {
         let mut found = Vec::new();
         for package in self.0.workspace_packages() {
             let src = package.manifest_path.with_file_name("src");
-            let untested = |target: &Target| !target.test && target.src_path.starts_with(&src);
+            let untested =
+                |target: &Target| !target.test && target.src_path.starts_with(&src);
             if !package.targets.iter().any(untested) {
                 continue;
             }
@@ -306,7 +350,11 @@ impl Workspace {
     }
 
     /// Each line under the `src/` of `package` that `breaks` a rule, as `<path>:<line>`.
-    fn lines_where(&self, package: &Package, breaks: impl Fn(&str) -> bool) -> Result<Vec<String>, Box<dyn Error>> {
+    fn lines_where(
+        &self,
+        package: &Package,
+        breaks: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
         for path in Workspace::sources(package)? {
             let shown = path.strip_prefix(&self.0.workspace_root)?.display();
@@ -321,7 +369,9 @@ impl Workspace {
     fn half_shown(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
         for package in self.0.workspace_packages() {
-            found.extend(self.lines_where(package, |line| line.contains("pub(super)") || line.contains("pub(in "))?);
+            found.extend(self.lines_where(package, |line| {
+                line.contains("pub(super)") || line.contains("pub(in ")
+            })?);
         }
         Ok(found)
     }
@@ -341,8 +391,10 @@ impl Workspace {
         let mut found = Vec::new();
         for package in self.0.workspace_packages() {
             found.extend(self.lines_where(package, |line| {
-                let bare = |given: &str| Workspace::argument(given).ends_with(".to_string()");
-                let hands_on = line.contains("| Refusal::of(") && !line.contains("|| Refusal::of(");
+                let bare =
+                    |given: &str| Workspace::argument(given).ends_with(".to_string()");
+                let hands_on =
+                    line.contains("| Refusal::of(") && !line.contains("|| Refusal::of(");
                 hands_on || line.split("Refusal::new(").skip(1).any(bare)
             })?);
         }
@@ -416,7 +468,8 @@ fn co_sys_alone_is_marked_unsafe_allowed() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn every_crate_takes_the_workspace_lints_but_the_one_marked_unsafe_allowed() -> Result<(), Box<dyn Error>> {
+fn every_crate_takes_the_workspace_lints_but_the_one_marked_unsafe_allowed()
+-> Result<(), Box<dyn Error>> {
     assert_eq!(Workspace::read()?.unlinted()?, Vec::<String>::new());
     Ok(())
 }
@@ -497,7 +550,9 @@ fn a_test_in_a_library_without_a_test_program_is_named() -> Result<(), Box<dyn E
         fs::write(folder.join("src/parts/mod.rs"), "#[test]\nfn holds() {}\n")?;
         fs::write(
             folder.join("Cargo.toml"),
-            format!("[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{library}"),
+            format!(
+                "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{library}"
+            ),
         )?;
     }
     fs::write(

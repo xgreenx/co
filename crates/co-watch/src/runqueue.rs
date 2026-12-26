@@ -1,14 +1,34 @@
 //! What GitHub's checks say of a run the machine's queue was asked for.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::{Repo, RunRef, Sha};
-use co_github::{Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
-use co_run::{Ci, NamedTests};
+use co_core::{
+    Repo,
+    RunRef,
+    Sha,
+};
+use co_github::{
+    Conclusion,
+    GitHub,
+    GitHubError,
+    JobAttempt,
+    RunEvent,
+};
+use co_run::{
+    Ci,
+    NamedTests,
+};
 
-use crate::listed::FirstFew;
-use crate::runwatch::{JobLog, Results};
+use crate::{
+    listed::FirstFew,
+    runwatch::{
+        JobLog,
+        Results,
+    },
+};
 
 /// How many tests an answer names.
 const FEW: usize = 3;
@@ -58,7 +78,9 @@ pub struct Answer {
 impl Answer {
     /// Whether the command passed: every job, or each test that it picks.
     pub fn passed(&self) -> bool {
-        self.tests.as_ref().is_none_or(|tests| tests.failed.is_empty())
+        self.tests
+            .as_ref()
+            .is_none_or(|tests| tests.failed.is_empty())
     }
 }
 
@@ -67,10 +89,16 @@ impl fmt::Display for Answer {
         f.write_str("on GitHub, on Linux, with the commit merged into its base, ")?;
         match &self.tests {
             None => f.write_str("every job passed")?,
-            Some(Results { passed, .. }) if self.passed() => {
-                write!(f, "these passed: {}", FirstFew::<FEW>::of(passed.iter().cloned()))?
-            }
-            Some(Results { failed, .. }) => write!(f, "these failed: {}", FirstFew::<FEW>::of(failed.iter().cloned()))?,
+            Some(Results { passed, .. }) if self.passed() => write!(
+                f,
+                "these passed: {}",
+                FirstFew::<FEW>::of(passed.iter().cloned())
+            )?,
+            Some(Results { failed, .. }) => write!(
+                f,
+                "these failed: {}",
+                FirstFew::<FEW>::of(failed.iter().cloned())
+            )?,
         }
         write!(f, ": {}", self.run)
     }
@@ -89,7 +117,10 @@ impl Asked<'_> {
         for id in runs {
             let mut jobs = BTreeMap::<String, JobAttempt>::new();
             for job in github.job_attempts(self.repo, id)? {
-                if jobs.get(&job.name).is_none_or(|known| known.attempt < job.attempt) {
+                if jobs
+                    .get(&job.name)
+                    .is_none_or(|known| known.attempt < job.attempt)
+                {
                     jobs.insert(job.name.clone(), job);
                 }
             }
@@ -106,15 +137,26 @@ impl Asked<'_> {
     }
 
     /// The job that lists each test.
-    fn tests<'j>(&self, jobs: &'j BTreeMap<String, JobAttempt>) -> Option<&'j JobAttempt> {
+    fn tests<'j>(
+        &self,
+        jobs: &'j BTreeMap<String, JobAttempt>,
+    ) -> Option<&'j JobAttempt> {
         jobs.get(self.ci.tests.as_ref()?)
     }
 
-    fn of(&self, run: RunRef, jobs: &BTreeMap<String, JobAttempt>, github: &dyn GitHub) -> Result<Said, GitHubError> {
-        let check = jobs.get(&self.ci.check).and_then(|job| job.conclusion.as_ref());
+    fn of(
+        &self,
+        run: RunRef,
+        jobs: &BTreeMap<String, JobAttempt>,
+        github: &dyn GitHub,
+    ) -> Result<Said, GitHubError> {
+        let check = jobs
+            .get(&self.ci.check)
+            .and_then(|job| job.conclusion.as_ref());
         // The log alone tells a test that passed from one that no job ran. Where no job lists the tests, a command for
         // whole crates goes by the check.
-        let named = NamedTests::of(self.command).filter(|named| self.ci.tests.is_some() || !named.whole_crates());
+        let named = NamedTests::of(self.command)
+            .filter(|named| self.ci.tests.is_some() || !named.whole_crates());
         if let Some(named) = named {
             let Some(tests) = self.tests(jobs) else {
                 return Ok(Said::Silent(run));
@@ -149,7 +191,9 @@ impl Asked<'_> {
         }
         let red = jobs
             .values()
-            .filter(|job| job.name != self.ci.check && job.conclusion == Some(Conclusion::Failure))
+            .filter(|job| {
+                job.name != self.ci.check && job.conclusion == Some(Conclusion::Failure)
+            })
             .map(|job| job.name.clone())
             .collect::<Vec<_>>();
         Ok(if red.is_empty() {

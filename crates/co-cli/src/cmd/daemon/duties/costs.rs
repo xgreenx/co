@@ -1,11 +1,19 @@
 use std::sync::Arc;
 
-use co_core::{Clock as _, Refusal};
-use co_watch::costs::{Costs, Serving};
+use co_core::{
+    Clock as _,
+    Refusal,
+};
+use co_watch::costs::{
+    Costs,
+    Serving,
+};
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::provenance::Provenance;
+use crate::{
+    cmd::daemon::common::Common,
+    provenance::Provenance,
+};
 
 impl Starting<'_> {
     /// Starts [`Costs`].

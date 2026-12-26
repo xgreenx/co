@@ -1,12 +1,22 @@
 //! `page.wishes`: what the owner wished for and how far each wish is.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
 use co_core::daemon::Serves as _;
-use co_page::wishes::{WishList, Wishes};
+use co_page::wishes::{
+    WishList,
+    Wishes,
+};
 
-use crate::{Company, MEMBERS, Outcome, TASKS};
+use crate::{
+    Company,
+    MEMBERS,
+    Outcome,
+    TASKS,
+};
 
 const LIST: &str = "\
 # Wishes

@@ -5,8 +5,13 @@ use std::fs;
 use co_fixtures::roles::ORG;
 use co_roles::roles::Member;
 
-use super::fixture::Outcome;
-use super::pinned::{Files, Pinned};
+use super::{
+    fixture::Outcome,
+    pinned::{
+        Files,
+        Pinned,
+    },
+};
 
 /// The pin a brief names.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -61,7 +66,9 @@ fn only_a_role_with_a_layer_carries_its_bullet_after_the_hierarchy() -> Outcome 
     let compose = company.compose(&catalog);
     let reviewer = compose.agent(catalog.role("reviewer")?, &personality)?;
     let developer = compose.agent(catalog.role("developer")?, &personality)?;
-    assert!(reviewer.contains("when unsure.\n- **Your layer** (D-1). Hand work down.\n\n> Write short."));
+    assert!(reviewer.contains(
+        "when unsure.\n- **Your layer** (D-1). Hand work down.\n\n> Write short."
+    ));
     assert!(developer.contains("when unsure.\n\n> Write short."));
     assert!(!developer.contains("Your layer"));
     Ok(())
@@ -74,7 +81,10 @@ fn drift_names_edited_and_orphaned_agents() -> Outcome {
     let personality = company.personality(&catalog);
     personality.sync()?;
     company.compose(&catalog).write(&personality)?;
-    assert_eq!(company.compose(&catalog).drift(&personality)?, Vec::<String>::new());
+    assert_eq!(
+        company.compose(&catalog).drift(&personality)?,
+        Vec::<String>::new()
+    );
     let developer = company.root.join(".claude/agents/developer.md");
     fs::write(&developer, fs::read_to_string(&developer)? + "\nedited\n")?;
     company.roles(false)?;
@@ -98,7 +108,9 @@ fn a_read_row_naming_a_missing_file_fails() -> Outcome {
     let catalog = company.catalog()?;
     let personality = company.personality(&catalog);
     personality.sync()?;
-    let refused = company.compose(&catalog).agent(catalog.role("reviewer")?, &personality);
+    let refused = company
+        .compose(&catalog)
+        .agent(catalog.role("reviewer")?, &personality);
     let refused = refused.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(refused.contains("roles/GONE.md"), "{refused}");
     Ok(())
@@ -129,7 +141,10 @@ fn a_role_with_its_own_text_carries_it_in_place_of_core_and_card() -> Outcome {
     let own = "<!-- build/roles/reviewer.md, verbatim -->\n\nYou taste each dish.\n";
     assert!(reviewer.contains(own), "{reviewer}");
     assert!(reviewer.contains("| roles/HABITS.md"), "{reviewer}");
-    assert!(reviewer.contains("Count the plates before you cook."), "{reviewer}");
+    assert!(
+        reviewer.contains("Count the plates before you cook."),
+        "{reviewer}"
+    );
     for owned in ["**LN-59** Answer first.", "Verify each finding."] {
         assert!(!reviewer.contains(owned), "{owned}");
     }
@@ -139,7 +154,8 @@ fn a_role_with_its_own_text_carries_it_in_place_of_core_and_card() -> Outcome {
 }
 
 #[test]
-fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -> Outcome {
+fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -> Outcome
+{
     let company = Pinned::open()?;
     company.contract()?;
     let catalog = company.catalog()?;
@@ -148,11 +164,14 @@ fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -
     let compose = company.compose(&catalog);
     let role = catalog.role("process-contractor")?;
     let text = compose.agent(role, &personality)?;
-    assert!(text.starts_with("---\nname: process-contractor\n"), "{text}");
-    let brief =
-        "<!-- build/briefs/process-contractor.md, verbatim -->\n\n# Process contractor\n\nFind where time goes.\n";
+    assert!(
+        text.starts_with("---\nname: process-contractor\n"),
+        "{text}"
+    );
+    let brief = "<!-- build/briefs/process-contractor.md, verbatim -->\n\n# Process contractor\n\nFind where time goes.\n";
     assert!(text.contains(brief), "{text}");
-    let you = "You are the **Process contractor** of the company, and not a copy of the owner.";
+    let you =
+        "You are the **Process contractor** of the company, and not a copy of the owner.";
     assert!(text.contains(you), "{text}");
     for owned in [
         "**LN-59** Answer first.",
@@ -179,7 +198,8 @@ fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default();
-    let standing = "standing role that runs from its own brief, build/briefs/process-contractor.md";
+    let standing =
+        "standing role that runs from its own brief, build/briefs/process-contractor.md";
     assert!(refused.contains(standing), "{refused}");
     Ok(())
 }

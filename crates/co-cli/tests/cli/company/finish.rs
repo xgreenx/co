@@ -72,7 +72,10 @@ fn a_word_to_the_leads_that_cannot_be_written_keeps_nothing_from_the_member() {
     let [(Kind::Offer, text)] = heard.as_slice() else {
         panic!("{heard:?}");
     };
-    assert!(text.contains(" done. Did you learn") && text.ends_with(&free), "{text}");
+    assert!(
+        text.contains(" done. Did you learn") && text.ends_with(&free),
+        "{text}"
+    );
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
@@ -91,7 +94,11 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     let task = &case.task;
     let bare = case.co("dev-9", &["finish", task, "A"], "");
     assert_eq!(bare.code, Some(1));
-    assert!(bare.err.contains("nothing shows what row A of"), "{}", bare.err);
+    assert!(
+        bare.err.contains("nothing shows what row A of"),
+        "{}",
+        bare.err
+    );
     let report = case.saved("report.md", "what was found\n");
     let ran = case.co(
         "dev-9",
@@ -104,7 +111,10 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     );
     assert!(ran.out.starts_with(&said), "{}", ran.out);
     let plan = case.file("plan.md");
-    assert!(plan.contains("| A. the docs | dev-9 | | 1 | done |"), "{plan}");
+    assert!(
+        plan.contains("| A. the docs | dev-9 | | 1 | done |"),
+        "{plan}"
+    );
     assert!(ran.out.contains("Did you learn"), "{}", ran.out);
     assert!(ran.out.ends_with(&format!("{PIECE}\n")), "{}", ran.out);
     let again = case.co(
@@ -113,13 +123,20 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
         "",
     );
     assert!(
-        again.out.starts_with("row A was over already: done, since "),
+        again
+            .out
+            .starts_with("row A was over already: done, since "),
         "{}",
         again.out
     );
     assert!(!again.out.contains("Did you learn"), "{}", again.out);
     let dropped = case.co("dev-9", &["finish", task, "B", "--drop"], "");
-    assert_eq!(dropped.code, Some(2), "a row is given up for a reason: {}", dropped.err);
+    assert_eq!(
+        dropped.code,
+        Some(2),
+        "a row is given up for a reason: {}",
+        dropped.err
+    );
 }
 
 /// Breaks: count another member's runs, those of another row, those that ended before the take, or one that picks tests by
@@ -138,7 +155,8 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
     fs::create_dir_all(&runs).expect("the queue");
     let now = Timestamp::now();
     let red = |id: u64, owner: &str, row: &str, words: &str, added: Timestamp| {
-        let words: Vec<String> = words.split(' ').map(|word| format!("{word:?}")).collect();
+        let words: Vec<String> =
+            words.split(' ').map(|word| format!("{word:?}")).collect();
         let at = |minutes| At::from(added + SignedDuration::from_mins(minutes));
         let (words, started, ended) = (words.join(","), at(4), at(7));
         let entry = format!(
@@ -149,22 +167,60 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
         );
         fs::write(runs.join(format!("{id}.json")), entry).expect("a file");
     };
-    red(1, "dev-9", "A", "cargo test", now - SignedDuration::from_hours(9));
+    red(
+        1,
+        "dev-9",
+        "A",
+        "cargo test",
+        now - SignedDuration::from_hours(9),
+    );
     for id in 2..=5 {
-        red(id, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(1));
+        red(
+            id,
+            "dev-9",
+            "A",
+            "cargo test",
+            now + SignedDuration::from_mins(1),
+        );
     }
     for id in 10..=15 {
-        red(id, "dev-9", "A", "cargo test bakes", now + SignedDuration::from_mins(1));
+        red(
+            id,
+            "dev-9",
+            "A",
+            "cargo test bakes",
+            now + SignedDuration::from_mins(1),
+        );
     }
-    red(20, "dev-8", "A", "cargo test", now + SignedDuration::from_mins(30));
-    red(21, "dev-9", "B", "cargo test", now + SignedDuration::from_mins(30));
+    red(
+        20,
+        "dev-8",
+        "A",
+        "cargo test",
+        now + SignedDuration::from_mins(30),
+    );
+    red(
+        21,
+        "dev-9",
+        "B",
+        "cargo test",
+        now + SignedDuration::from_mins(30),
+    );
     let report = case.saved("report.md", "what was found\n");
     let end = ["finish", task, "A", "--result", &report, "--part", "1=done"];
-    red(22, "dev-9", "A", "cargo test", now + SignedDuration::from_mins(3));
+    red(
+        22,
+        "dev-9",
+        "A",
+        "cargo test",
+        now + SignedDuration::from_mins(3),
+    );
     let asked = case.co("dev-9", &end, "");
     assert_eq!(asked.code, Some(1), "{}", asked.out);
     assert!(
-        asked.err.contains("\n1. `cargo test` ended red 5 times: 15 min\n"),
+        asked
+            .err
+            .contains("\n1. `cargo test` ended red 5 times: 15 min\n"),
         "{}",
         asked.err
     );
@@ -195,14 +251,27 @@ fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
                 open |\n";
     case.plan_as("team-lead", plan);
     post.mail("dev-ring");
-    let typed = case.plan_as("team-lead", &plan.replace("dev-ring | open", "dev-ring | done"));
+    let typed = case.plan_as(
+        "team-lead",
+        &plan.replace("dev-ring | open", "dev-ring | done"),
+    );
     assert_eq!(typed.code, Some(1), "{}", typed.out);
     let command = format!("`co finish {} A`", case.task);
     assert!(typed.err.contains(&command), "{}", typed.err);
     let [other, ran] = ["A", "B"].map(|row| case.finished("team-lead", row));
-    assert_eq!((other.code, ran.code), (Some(0), Some(0)), "{} {}", other.err, ran.err);
+    assert_eq!(
+        (other.code, ran.code),
+        (Some(0), Some(0)),
+        "{} {}",
+        other.err,
+        ran.err
+    );
     let own = format!("{} row B done. Did you learn", case.task);
-    assert!(ran.out.lines().any(|line| line.starts_with(&own)), "{}", ran.out);
+    assert!(
+        ran.out.lines().any(|line| line.starts_with(&own)),
+        "{}",
+        ran.out
+    );
     let mail = post.mail("dev-ring");
     let asked = format!("{} row A done. Did you learn", case.task);
     let asks = mail
@@ -210,12 +279,19 @@ fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
         .filter(|(kind, text)| *kind == Kind::Notice && text.starts_with(&asked));
     assert_eq!(asks.count(), 1, "{mail:?}");
     assert_eq!(post.waiting(), 0, "{}", ran.out);
-    let last = format!("{}: dev-ring owns no open row. Free rows that fit: none.", case.task);
+    let last = format!(
+        "{}: dev-ring owns no open row. Free rows that fit: none.",
+        case.task
+    );
     let said: Vec<&str> = other
         .out
         .lines()
         .chain(ran.out.lines())
         .filter(|line| line.contains(" owns no open row"))
         .collect();
-    assert_eq!(said, [last], "the lead who writes reads of dev-ring, and not of itself");
+    assert_eq!(
+        said,
+        [last],
+        "the lead who writes reads of dev-ring, and not of itself"
+    );
 }

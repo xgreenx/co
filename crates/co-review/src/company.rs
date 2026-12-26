@@ -1,45 +1,158 @@
 //! Task actions: assign, take, plan writes, route, step, link, verdict, block and resolve.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
-use std::str::FromStr;
-use std::sync::Arc;
-
-use co_core::company::OWNER;
-use co_core::{
-    Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
-    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Needed, OneLine as _, Pinned, PrLinked,
-    PrRow, PullRequestRef, REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR,
-    SessionRecords, Sha, TEAM_LEAD, TakeSaid, Taken, TaskId, Titled, Unassigned,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    path::Path,
+    str::FromStr,
+    sync::Arc,
 };
-use co_github::{Carry, GitHubError, GitReads, PinState};
-use co_ledger::LogError;
-use co_ledger::decisions::{Ledger, Moment};
+
+use co_core::{
+    Assigned,
+    At,
+    Body,
+    Build,
+    CODE_OWNER,
+    Chatted,
+    CompanyRoles,
+    Config,
+    ConfigError,
+    DEVELOPER,
+    DecisionId,
+    Event,
+    GateName,
+    Joined,
+    KeptBack,
+    LearnedOwed,
+    MANAGER,
+    MergesWithoutOwner,
+    Needed,
+    OneLine as _,
+    Pinned,
+    PrLinked,
+    PrRow,
+    PullRequestRef,
+    REVIEWER,
+    Refusal,
+    Released,
+    Repo,
+    ReposAdded,
+    ReposRemoved,
+    SECURITY_AUDITOR,
+    SessionRecords,
+    Sha,
+    TEAM_LEAD,
+    TakeSaid,
+    Taken,
+    TaskId,
+    Titled,
+    Unassigned,
+    company::OWNER,
+};
+use co_github::{
+    Carry,
+    GitHubError,
+    GitReads,
+    PinState,
+};
+use co_ledger::{
+    LogError,
+    decisions::{
+        Ledger,
+        Moment,
+    },
+};
 use co_messages::button::fixed::FixedError;
-use co_store::called::called;
-use co_store::order::{OrderError, PutError};
-use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{DirectoryError, Member, Roster, RosterError, Session};
-use co_store::steps::StepsError;
-use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
-use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{LastPlanned, Need, Plan, Row, RowState, Stands, Waits, What};
-use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
+use co_store::{
+    LastPlanned,
+    Need,
+    Plan,
+    Row,
+    RowState,
+    Stands,
+    Waits,
+    What,
+    called::called,
+    order::{
+        OrderError,
+        PutError,
+    },
+    raised::{
+        TaskQuestions,
+        TellsQuestions,
+    },
+    roster::{
+        DirectoryError,
+        Member,
+        Roster,
+        RosterError,
+        Session,
+    },
+    steps::StepsError,
+    store::{
+        ReadStore,
+        Store,
+        StoreError,
+        Write,
+        Writer,
+    },
+    task::{
+        Carries,
+        CarryError,
+        LoadError,
+        MissingError,
+        Task,
+        TaskFile,
+        Tasks,
+        Telling,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    tz::TimeZone,
+};
 use thiserror::Error;
 
-use crate::allowance::InWork;
-use crate::at_work::Known;
-use crate::beside::{Area, Group};
-use crate::free::FreeRow;
-use crate::holds::{Holds, TellsStages, Untold};
-use crate::last_row::Open;
-use crate::live::ReadFirst;
-use crate::plan::{HandFile, Planned, Rewrite};
-use crate::sets::QuestionsError;
-use crate::split::{SplitAnswer, Unanswered};
-use crate::take::{Taker, Takes, Taking};
-use crate::wanted::{Filled, Wanted};
+use crate::{
+    allowance::InWork,
+    at_work::Known,
+    beside::{
+        Area,
+        Group,
+    },
+    free::FreeRow,
+    holds::{
+        Holds,
+        TellsStages,
+        Untold,
+    },
+    last_row::Open,
+    live::ReadFirst,
+    plan::{
+        HandFile,
+        Planned,
+        Rewrite,
+    },
+    sets::QuestionsError,
+    split::{
+        SplitAnswer,
+        Unanswered,
+    },
+    take::{
+        Taker,
+        Takes,
+        Taking,
+    },
+    wanted::{
+        Filled,
+        Wanted,
+    },
+};
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,14 +186,21 @@ impl Took {
 
 /// Why `words` name no one row of the plan of `task_id`, `found` the rows they name.
 pub(crate) fn not_one(task_id: &TaskId, words: &[&str], found: &[Row]) -> Refusal {
-    let wanted = words.iter().map(|word| Row::id_of(word)).collect::<Vec<_>>().join(" ");
+    let wanted = words
+        .iter()
+        .map(|word| Row::id_of(word))
+        .collect::<Vec<_>>()
+        .join(" ");
     let many = found.len();
     if many < 2 {
         return Refusal::new(format!(
             "{task_id}'s plan.md has {many} rows named '{wanted}', not one."
         ));
     }
-    let rows: Vec<String> = found.iter().map(|row| format!("- {}", Row::cut(&row.label))).collect();
+    let rows: Vec<String> = found
+        .iter()
+        .map(|row| format!("- {}", Row::cut(&row.label)))
+        .collect();
     Refusal::new(format!(
         "{task_id}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
         rows.join("\n")
@@ -198,9 +318,9 @@ impl Pin {
     pub fn merged(&self, checkout: &impl GitReads, main: &Path) -> Result<(), Refusal> {
         let Pin(commit) = self;
         let pin = commit.as_str();
-        let state = checkout
-            .pin_state(main, commit)
-            .map_err(|e| Refusal::new(format!("cannot read {pin} in {}: {e}", main.display())))?;
+        let state = checkout.pin_state(main, commit).map_err(|e| {
+            Refusal::new(format!("cannot read {pin} in {}: {e}", main.display()))
+        })?;
         match state {
             PinState::Merged => Ok(()),
             PinState::Unmerged => Err(Refusal::new(format!(
@@ -217,9 +337,11 @@ impl FromStr for Pin {
     type Err = Refusal;
 
     fn from_str(text: &str) -> Result<Pin, Refusal> {
-        text.parse()
-            .map(Pin)
-            .map_err(|_| Refusal::new(format!("a pin is a full 40-character company commit, not {text:?}")))
+        text.parse().map(Pin).map_err(|_| {
+            Refusal::new(format!(
+                "a pin is a full 40-character company commit, not {text:?}"
+            ))
+        })
     }
 }
 
@@ -286,7 +408,8 @@ pub(crate) trait QuestionTasks: Tasks {
         for task in &open {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
             let rows = self.plan(&task.id)?.rows();
-            named = !task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question);
+            named = !task.row_lefts.is_empty()
+                || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
                 break;
             }
@@ -295,7 +418,10 @@ pub(crate) trait QuestionTasks: Tasks {
             return Ok(Vec::new());
         }
         // A question's id does not say which task it was asked in.
-        Ok(open.iter().filter_map(|task| task.id.parse().ok()).collect())
+        Ok(open
+            .iter()
+            .filter_map(|task| task.id.parse().ok())
+            .collect())
     }
 }
 
@@ -306,7 +432,11 @@ pub trait Named: TellsQuestions {
     /// How the questions stand that the open ones of `tasks`, all of `store`, wait for, which every wait of a row reads.
     /// Asked before a write, which holds the store while it lasts, and only where one of them has a row that names a
     /// question.
-    fn named_in(&self, store: &ReadStore, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
+    fn named_in(
+        &self,
+        store: &ReadStore,
+        tasks: &[Arc<Task>],
+    ) -> Result<TaskQuestions, CompanyError> {
         let open = store.question_tasks(tasks)?;
         if open.is_empty() {
             return Ok(TaskQuestions::default());
@@ -358,7 +488,10 @@ pub(crate) struct AskedQuestions {
 
 impl AskedQuestions {
     /// The questions for `needed`, or [`AskFirst::Questions`] when a task in `needed` was not asked yet.
-    pub(crate) fn for_tasks(&self, needed: Vec<TaskId>) -> Result<TaskQuestions, AskFirst> {
+    pub(crate) fn for_tasks(
+        &self,
+        needed: Vec<TaskId>,
+    ) -> Result<TaskQuestions, AskFirst> {
         if needed.is_empty() {
             return Ok(TaskQuestions::default());
         }
@@ -375,7 +508,11 @@ impl Company<'_> {
     /// committing and `decide` runs again with those questions.
     pub(crate) fn write_with_questions<T>(
         &mut self,
-        mut decide: impl FnMut(&mut Self, &mut Write<'_>, &AskedQuestions) -> Result<T, AskFirst>,
+        mut decide: impl FnMut(
+            &mut Self,
+            &mut Write<'_>,
+            &AskedQuestions,
+        ) -> Result<T, AskFirst>,
     ) -> Result<T, CompanyError> {
         let store = self.store;
         let mut asked = AskedQuestions::default();
@@ -394,7 +531,10 @@ impl Company<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// [`Named::named_in`], as whoever tells the company its questions knows them.
-    pub fn questions_of(&self, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
+    pub fn questions_of(
+        &self,
+        tasks: &[Arc<Task>],
+    ) -> Result<TaskQuestions, CompanyError> {
         self.questions.named_in(self.store.as_ref(), tasks)
     }
 
@@ -429,7 +569,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The member of `task` this session is, as the task knows it ([`Company::known`]).
-    pub(crate) fn member_of<'t>(&self, task: &'t Task, staff: &Roster) -> Option<&'t str> {
+    pub(crate) fn member_of<'t>(
+        &self,
+        task: &'t Task,
+        staff: &Roster,
+    ) -> Option<&'t str> {
         task.member_of(&self.known(task, staff))
     }
 
@@ -440,12 +584,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The role this session holds in `task`, refused when it left the staff or holds none, or none of `roles` when any
     /// are named.
-    pub(crate) fn member<'t>(&self, task: &'t Task, roles: &[&str]) -> Result<&'t str, CompanyError> {
+    pub(crate) fn member<'t>(
+        &self,
+        task: &'t Task,
+        roles: &[&str],
+    ) -> Result<&'t str, CompanyError> {
         Ok(self.member_in(task, &*self.staff()?, roles)?)
     }
 
     /// [`Company::member`] with the staff read already.
-    pub(crate) fn member_in<'t>(&self, task: &'t Task, staff: &Roster, roles: &[&str]) -> Result<&'t str, Refusal> {
+    pub(crate) fn member_in<'t>(
+        &self,
+        task: &'t Task,
+        staff: &Roster,
+        roles: &[&str],
+    ) -> Result<&'t str, Refusal> {
         let Some(role) = self.role(task, staff) else {
             return Err(Refusal::new(format!(
                 "session {} is not a member of {}; a member joins it by taking a row: co take {} <row>.",
@@ -486,7 +639,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "the name {name:?} is not lowercase letters, digits and dashes."
             )));
         }
-        let held = |position: &str| self.config.approvals.roles.iter().any(|held| held == position);
+        let held = |position: &str| {
+            self.config
+                .approvals
+                .roles
+                .iter()
+                .any(|held| held == position)
+        };
         let Some(on_behalf) = on_behalf else {
             if !held(role) {
                 return Err(Refusal::new(format!(
@@ -548,7 +707,11 @@ impl Company<'_> {
     }
 
     /// The write itself, inside `write`.
-    pub(crate) fn planned(&mut self, write: &mut Write<'_>, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
+    pub(crate) fn planned(
+        &mut self,
+        write: &mut Write<'_>,
+        rewrite: &Rewrite<'_>,
+    ) -> Result<Planned, CompanyError> {
         let task = write.load(rewrite.task_id.as_str())?;
         self.member(&task, rewrite.file.writers())?;
         self.clean(rewrite.text)?;
@@ -559,7 +722,10 @@ impl Company<'_> {
             return Err(refusal.into());
         }
         let file = rewrite.file.file();
-        let roster = task.paused.map(|_| self.store.as_ref().roster()).transpose()?;
+        let roster = task
+            .paused
+            .map(|_| self.store.as_ref().roster())
+            .transpose()?;
         let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_deref()?);
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
@@ -586,7 +752,9 @@ impl Company<'_> {
         let split = match rewrite.file {
             HandFile::Plan if self.config.routing.asks_split => {
                 let held = write.text(id, file)?;
-                rewrite.split_line(&task, &held, &over(&held)?).map_err(Box::new)?
+                rewrite
+                    .split_line(&task, &held, &over(&held)?)
+                    .map_err(Box::new)?
             }
             _ => None,
         };
@@ -639,8 +807,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             && !matches!(body, Body::Joined(_))
         {
             let task = write.load(task_id)?;
-            if !task.aliases.contains_key(&claude) && task.role_of(&self.session) == Some(MANAGER) {
-                self.append(write, task_id, Joined { claude_session: claude }.into(), None)?;
+            if !task.aliases.contains_key(&claude)
+                && task.role_of(&self.session) == Some(MANAGER)
+            {
+                self.append(
+                    write,
+                    task_id,
+                    Joined {
+                        claude_session: claude,
+                    }
+                    .into(),
+                    None,
+                )?;
             }
         }
         Ok(write.append(task_id, body, self.writer(), text)?)
@@ -664,7 +842,12 @@ impl Company<'_> {
     /// `new` in its place; a line per task. The caller manages every such task, and all of it is checked before the
     /// first write. `old`'s verdicts, threads and PRs stay its own, and the conversations `records` holds for it stay
     /// the task's aliases of it, so the owner's word to it is still read once its process is gone.
-    pub fn handover(&mut self, old: &str, new: &str, records: &SessionRecords) -> Result<Vec<String>, CompanyError> {
+    pub fn handover(
+        &mut self,
+        old: &str,
+        new: &str,
+        records: &SessionRecords,
+    ) -> Result<Vec<String>, CompanyError> {
         if old == new {
             return Err(Refusal::new(format!(
                 "a handover moves the {} to another session; both are {old}.",
@@ -781,7 +964,11 @@ impl Company<'_> {
     /// just been offered. Of several named rows it gives those that are still free. It writes nothing where it asks why the
     /// rows come to more points than the member should have in work, or to less while others fit, or why a big one stays
     /// whole.
-    pub fn take(&mut self, task_id: &TaskId, wanted: impl Into<Wanted>) -> Result<Took, CompanyError> {
+    pub fn take(
+        &mut self,
+        task_id: &TaskId,
+        wanted: impl Into<Wanted>,
+    ) -> Result<Took, CompanyError> {
         let wanted = wanted.into();
         let TakeSaid {
             alone,
@@ -791,7 +978,10 @@ impl Company<'_> {
         } = &wanted.said;
         for said in [alone, because, whole, mend].into_iter().flatten() {
             if said.trim().is_empty() {
-                return Err(Refusal::new("say why in a few words: it is kept with the take.").into());
+                return Err(Refusal::new(
+                    "say why in a few words: it is kept with the take.",
+                )
+                .into());
             }
             self.clean(said)?;
         }
@@ -838,7 +1028,9 @@ impl Company<'_> {
         let needed = waits.needed(&task.id, row);
         let open: Vec<String> = needed
             .iter()
-            .filter(|one| one.stands == Stands::Open && left.waits.contains(&one.need.text))
+            .filter(|one| {
+                one.stands == Stands::Open && left.waits.contains(&one.need.text)
+            })
             .map(ToString::to_string)
             .collect();
         (!open.is_empty()).then(|| {
@@ -870,7 +1062,9 @@ impl Company<'_> {
         let one_named = |plan: &Plan, words: &str| {
             let words: Vec<&str> = words.split_whitespace().collect();
             let count = |found: Vec<Row>| not_one(task_id, &words, &found);
-            <[Row; 1]>::try_from(plan.named(&words)).map(|[row]| row).map_err(count)
+            <[Row; 1]>::try_from(plan.named(&words))
+                .map(|[row]| row)
+                .map_err(count)
         };
         let task = write.load(task_id.as_str())?;
         let roster = self.staff()?;
@@ -882,7 +1076,8 @@ impl Company<'_> {
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let now = write.now();
         let mut given: Vec<(&str, Row)> = Vec::new();
-        let (mut joined, mut gone, mut said) = (Vec::new(), Vec::new(), TakeSaid::default());
+        let (mut joined, mut gone, mut said) =
+            (Vec::new(), Vec::new(), TakeSaid::default());
         let mut claim = |text: &str| {
             let plan = Plan::from(text);
             let named: Vec<(&str, Row)> = wanted
@@ -911,12 +1106,19 @@ impl Company<'_> {
                 let stops = match state {
                     RowState::Held(_) => true,
                     RowState::Waits { .. } | RowState::InReview { .. } => board.is_some(),
-                    RowState::Done | RowState::Dropped | RowState::Taken(_) | RowState::Ready(_) => false,
+                    RowState::Done
+                    | RowState::Dropped
+                    | RowState::Taken(_)
+                    | RowState::Ready(_) => false,
                 };
                 if stops {
-                    return Some(Refusal::new(format!("row {} of {task_id} {state}.", row.id())));
+                    return Some(Refusal::new(format!(
+                        "row {} of {task_id} {state}.",
+                        row.id()
+                    )));
                 }
-                let hold = hold.filter(|hold| board.is_some() && hold.stops(&task, row))?;
+                let hold =
+                    hold.filter(|hold| board.is_some() && hold.stops(&task, row))?;
                 Some(Refusal::of(hold))
             };
             for (words, row) in named {
@@ -932,7 +1134,9 @@ impl Company<'_> {
             };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
-                let before = rows().fold(board.in_work(member), |sum, row| sum.without(task_id.as_str(), row));
+                let before = rows().fold(board.in_work(member), |sum, row| {
+                    sum.without(task_id.as_str(), row)
+                });
                 if wanted.said.mend.is_none()
                     && let Some(refusal) = before.refuses(&task, first)
                 {
@@ -940,15 +1144,16 @@ impl Company<'_> {
                 }
                 let open = plan.open_rows();
                 let on_offer = board.on_offer(member, (&task.id, first.id()), now, &[]);
-                let free = FreeRow::among(member, &open, &task, limits, None).filter(|row| {
-                    waits.state(&task.id, row).ready()
-                        && plan.named(&[row.id()]).len() == 1
-                        && Company::awaits_answer(waits, &task, row).is_none()
-                        && board.goes_on(&task, row)
-                        && board.listed(&task, row)
-                        && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
-                        && !rows().any(|one| one.line == row.line)
-                });
+                let free =
+                    FreeRow::among(member, &open, &task, limits, None).filter(|row| {
+                        waits.state(&task.id, row).ready()
+                            && plan.named(&[row.id()]).len() == 1
+                            && Company::awaits_answer(waits, &task, row).is_none()
+                            && board.goes_on(&task, row)
+                            && board.listed(&task, row)
+                            && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
+                            && !rows().any(|one| one.line == row.line)
+                    });
                 let mut free: Vec<Row> = free.cloned().collect();
                 free.sort_by_cached_key(|row| board.places.of(&task.id, row));
                 let group = Group {
@@ -980,7 +1185,9 @@ impl Company<'_> {
                 said = filled.asks()?;
             }
             let rows = given.iter().map(|(_, row)| row).chain(&joined);
-            let owners: HashMap<String, String> = rows.map(|row| (row.line.clone(), row.taken_by(&name))).collect();
+            let owners: HashMap<String, String> = rows
+                .map(|row| (row.line.clone(), row.taken_by(&name)))
+                .collect();
             Ok(plan.with_owners(&owners))
         };
         let (_, after) = write.replace(
@@ -1037,14 +1244,23 @@ impl Company<'_> {
     /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes
     /// its first from any session. One message of a chat gives one task. Refuses a title that holds a credential, and a
     /// pin that `checkout` does not find on origin's main in the `main` checkout, since only main's commits passed review.
-    pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
+    pub fn new_task(
+        &mut self,
+        new: &NewTask<'_>,
+        checkout: &impl GitReads,
+        main: &Path,
+    ) -> Result<Task, CompanyError> {
         new.pin.merged(checkout, main)?;
         let store = self.store;
         store.write(|write| self.open_task(write, new))
     }
 
     /// [`Company::new_task`] inside `write`, its pin read already ([`Pin::merged`]).
-    pub(crate) fn open_task(&mut self, write: &mut Write<'_>, new: &NewTask<'_>) -> Result<Task, CompanyError> {
+    pub(crate) fn open_task(
+        &mut self,
+        write: &mut Write<'_>,
+        new: &NewTask<'_>,
+    ) -> Result<Task, CompanyError> {
         let NewTask {
             title,
             repos,
@@ -1073,7 +1289,11 @@ impl Company<'_> {
                 .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
         };
         if let Some(task) = listing.tasks.iter().find(|task| given(task)) {
-            return Err(Refusal::new(format!("{} is open for that message already.", task.id)).into());
+            return Err(Refusal::new(format!(
+                "{} is open for that message already.",
+                task.id
+            ))
+            .into());
         }
         let build = self.build;
         let task = write.create(title, &names, self.writer(), build)?;
@@ -1081,7 +1301,9 @@ impl Company<'_> {
         if let Some(chatted) = chatted {
             self.append(write, &task.id, chatted.clone().into(), None)?;
         }
-        let pinned = Pinned { commit: commit.clone() };
+        let pinned = Pinned {
+            commit: commit.clone(),
+        };
         self.append(write, &task.id, pinned.into(), None)
     }
 
@@ -1163,7 +1385,12 @@ impl Company<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The session of `task`'s member named `reviews` that links PRs, whom a peer developer assigned as `role` reviews.
-    fn author(&self, task: &Task, role: &str, reviews: &str) -> Result<String, CompanyError> {
+    fn author(
+        &self,
+        task: &Task,
+        role: &str,
+        reviews: &str,
+    ) -> Result<String, CompanyError> {
         let linkers = self
             .config
             .approvals
@@ -1173,13 +1400,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let linking: BTreeMap<&String, &String> = task
             .names
             .iter()
-            .filter(|(member, _)| task.members.get(*member).is_some_and(|held| linkers.contains(held)))
+            .filter(|(member, _)| {
+                task.members
+                    .get(*member)
+                    .is_some_and(|held| linkers.contains(held))
+            })
             .collect();
         let author = linking.iter().find(|(_, name)| name.as_str() == reviews);
         match author {
             Some((member, _)) if role == DEVELOPER => Ok((*member).clone()),
             _ => {
-                let mut names: Vec<&str> = linking.values().map(|name| name.as_str()).collect();
+                let mut names: Vec<&str> =
+                    linking.values().map(|name| name.as_str()).collect();
                 names.sort_unstable();
                 Err(Refusal::new(format!(
                     "--reviews binds a peer {developer} to a member of {} that links PRs, by name; {reviews:?} is none of \
@@ -1219,21 +1451,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => String::new(),
             false => format!(", or a role on a company brief ({})", briefs.join(", ")),
         };
-        Err(Refusal::new(format!("no assignable role {role:?}; roles: {positions:?}{tail}")).into())
+        Err(Refusal::new(format!(
+            "no assignable role {role:?}; roles: {positions:?}{tail}"
+        ))
+        .into())
     }
 }
 
 impl Company<'_> {
     /// Adds repos to a running task, after those named at intake: its PRs may link there and its members' gh and git
     /// writes reach them. A name that is not `owner/name`, one the task holds, or a closed task is refused.
-    pub fn add_repos(&mut self, task_id: &str, repos: &[String]) -> Result<Task, CompanyError> {
+    pub fn add_repos(
+        &mut self,
+        task_id: &str,
+        repos: &[String],
+    ) -> Result<Task, CompanyError> {
         let names = named_repos(repos)?;
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;
             self.member(&task, &[MANAGER])?;
             if !task.open() {
-                return Err(Refusal::new(format!("{task_id} is closed; a new task names its repos at intake.")).into());
+                return Err(Refusal::new(format!(
+                    "{task_id} is closed; a new task names its repos at intake."
+                ))
+                .into());
             }
             let held: Vec<&str> = names
                 .iter()
@@ -1255,7 +1497,11 @@ impl Company<'_> {
     /// Sets who merges the pull requests of an open task, and writes nothing where it stands so already. Any member may
     /// have the owner asked, since that only makes the company ask more. The company merges them again on the manager's
     /// word alone, by a decision that holds for the whole of this task and that the owner took since they are asked.
-    pub fn set_merges(&mut self, task_id: &TaskId, to: Merges) -> Result<Task, CompanyError> {
+    pub fn set_merges(
+        &mut self,
+        task_id: &TaskId,
+        to: Merges,
+    ) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
@@ -1299,13 +1545,20 @@ impl Company<'_> {
     /// Sets whether a task may be told of in a chat with people outside this tool, closed ones too. Its manager and its
     /// team lead release it; a security auditor keeps it back as well, on the task or not, since a pull request's title
     /// can name an open hole, and then the manager alone releases it. Anybody else is refused.
-    pub fn tell(&mut self, task_id: &str, telling: Telling) -> Result<Task, CompanyError> {
+    pub fn tell(
+        &mut self,
+        task_id: &str,
+        telling: Telling,
+    ) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;
             let staff = self.staff()?;
             let standing = staff.by_session(&self.session.id);
-            let roles = [self.role(&task, &staff), standing.map(|member| member.role.as_str())];
+            let roles = [
+                self.role(&task, &staff),
+                standing.map(|member| member.role.as_str()),
+            ];
             let has = |role: &str| roles.contains(&Some(role));
             let manages = has(MANAGER);
             let leads = roles[0] == Some(TEAM_LEAD);
@@ -1329,7 +1582,9 @@ impl Company<'_> {
                 }
                 (Telling::KeptBack, _) if manages || leads => KeptBack::default().into(),
                 (Telling::KeptBack, _) if has(SECURITY_AUDITOR) => {
-                    let name = standing.map(|member| &member.name).or(task.names.get(&self.session.id));
+                    let name = standing
+                        .map(|member| &member.name)
+                        .or(task.names.get(&self.session.id));
                     KeptBack {
                         auditor: Some(name.unwrap_or(&self.session.id).clone()),
                     }
@@ -1361,7 +1616,10 @@ impl Company<'_> {
             let task = write.load(task_id)?;
             self.member(&task, &[MANAGER, TEAM_LEAD])?;
             if !task.open() {
-                return Err(Refusal::new(format!("{task_id} is closed; its title stays as it was.")).into());
+                return Err(Refusal::new(format!(
+                    "{task_id} is closed; its title stays as it was."
+                ))
+                .into());
             }
             if task.title == title {
                 return Ok(task);
@@ -1373,7 +1631,11 @@ impl Company<'_> {
 
     /// Records whether an open task is still needed: `because` says why, and none that whoever leads it can't say. Its
     /// team lead or its manager alone answers.
-    pub fn needed(&mut self, task_id: &str, because: Option<String>) -> Result<Task, CompanyError> {
+    pub fn needed(
+        &mut self,
+        task_id: &str,
+        because: Option<String>,
+    ) -> Result<Task, CompanyError> {
         if let Some(because) = &because {
             self.clean(because)?;
             if because.trim().is_empty() {
@@ -1401,7 +1663,11 @@ impl Company<'_> {
     /// Takes repos off a running task: its members' gh and git writes stop reaching them. A closed task, a name the
     /// task does not hold, the task's last repo, and a repo where the task links an open PR, whose members' gh would
     /// break, are refused.
-    pub fn remove_repos(&mut self, task_id: &str, repos: &[String]) -> Result<Task, CompanyError> {
+    pub fn remove_repos(
+        &mut self,
+        task_id: &str,
+        repos: &[String],
+    ) -> Result<Task, CompanyError> {
         let names = named_repos(repos)?;
         let store = self.store;
         store.write(|write| {
@@ -1448,7 +1714,11 @@ impl Company<'_> {
     /// Ends one member's role on a running task, named by its session or its name: the gate stops serving it the
     /// task's repos, and its role's messages stop ringing it; its verdicts, threads and PRs stay its
     /// own. The free cells of the open rows it took come back in the same write. Returns what it did.
-    pub fn unassign(&mut self, task_id: &TaskId, named: &str) -> Result<String, CompanyError> {
+    pub fn unassign(
+        &mut self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<String, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;

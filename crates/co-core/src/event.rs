@@ -4,37 +4,69 @@
 //! character outside the control range written as itself. Writers at newer commits share the log, so a reader skips a
 //! kind it does not know and fields it does not know, and a field a line predates takes its default.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::ops::Not;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    ops::Not,
+    str::FromStr,
+    sync::Arc,
+};
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    Serializer,
+};
 
-use crate::at::{At, AtError};
-use crate::attached::Attached;
-use crate::blank;
-use crate::chat::{ChatMessage, ChatPerson};
-use crate::company::read_role_or_owner;
-use crate::conclusion::Conclusion;
-use crate::config::Group;
-use crate::details::Details;
-use crate::named;
-use crate::orbit::Orbit;
-use crate::pr_state::PrState;
-use crate::role::RoleKey;
-use crate::row_id::{DecisionId, NoteId, RowId, WordId};
-use crate::sha::Sha;
-use crate::subject::{PullRequestRef, PushRef, ReleaseRef, RunRef, Subject};
+use crate::{
+    at::{
+        At,
+        AtError,
+    },
+    attached::Attached,
+    blank,
+    chat::{
+        ChatMessage,
+        ChatPerson,
+    },
+    company::read_role_or_owner,
+    conclusion::Conclusion,
+    config::Group,
+    details::Details,
+    named,
+    orbit::Orbit,
+    pr_state::PrState,
+    role::RoleKey,
+    row_id::{
+        DecisionId,
+        NoteId,
+        RowId,
+        WordId,
+    },
+    sha::Sha,
+    subject::{
+        PullRequestRef,
+        PushRef,
+        ReleaseRef,
+        RunRef,
+        Subject,
+    },
+};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
     }
-    text.strip_suffix('\n').unwrap_or(text).split('\n').collect()
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect()
 }
 
 /// Why a line reads as no event.
@@ -95,7 +127,9 @@ impl FromStr for Decision {
     type Err = EventError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        named(text).ok_or_else(|| EventError::Decision { found: text.to_owned() })
+        named(text).ok_or_else(|| EventError::Decision {
+            found: text.to_owned(),
+        })
     }
 }
 
@@ -795,7 +829,10 @@ impl Verdict {
         if checks.is_empty() {
             return String::new();
         }
-        format!(", checks {}", checks.join(", ").replace(|c: char| c.is_control(), " "))
+        format!(
+            ", checks {}",
+            checks.join(", ").replace(|c: char| c.is_control(), " ")
+        )
     }
 
     /// What stands behind its decision wherever that is shown: nothing for a verdict that counts.
@@ -1083,14 +1120,21 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "pr-row-left" | "outside" | "settled" | "tagged" | "untagged" => {
+            "pr" | "pr-row" | "pr-row-left" | "outside" | "settled" | "tagged"
+            | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "held" => {
                 names_no::<PullRequestRef>(&named.url)
+                    || names_no::<PullRequestRef>(&named.until)
             }
-            "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
-            "pr-mends" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.mends),
+            "pr-mends" => {
+                names_no::<PullRequestRef>(&named.url)
+                    || names_no::<PullRequestRef>(&named.mends)
+            }
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
-            "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
+            "merged" => {
+                names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha)
+            }
             "message" | "verdict" => {
                 let commits = [&named.sha, &named.since_base, &named.since];
                 names_no::<Subject>(&named.subject)

@@ -1,24 +1,43 @@
 //! approvals.toml: the roles, and who may ready, merge, release or push.
 
-use std::collections::BTreeMap;
-use std::iter;
-use std::path::PathBuf;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    iter,
+    path::PathBuf,
+    str::FromStr,
+    sync::Arc,
+};
 
-use regex::{Match, Regex};
-use serde::{Deserialize, Serialize};
+use regex::{
+    Match,
+    Regex,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::globs::Paths;
-use crate::named;
-use crate::seen::AsSeen;
-use crate::subject::Repo;
+use crate::{
+    globs::Paths,
+    named,
+    seen::AsSeen,
+    subject::Repo,
+};
 
-use super::merge::{MergeRow, MergeTable};
-use super::{Build, ConfigError, Group};
+use super::{
+    Build,
+    ConfigError,
+    Group,
+    merge::{
+        MergeRow,
+        MergeTable,
+    },
+};
 
 /// A gate of approvals.toml.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum GateName {
     /// Marking a PR ready.
@@ -32,7 +51,12 @@ pub enum GateName {
 }
 
 impl GateName {
-    const ALL: [GateName; 4] = [GateName::Ready, GateName::Merge, GateName::Release, GateName::Push];
+    const ALL: [GateName; 4] = [
+        GateName::Ready,
+        GateName::Merge,
+        GateName::Release,
+        GateName::Push,
+    ];
 }
 
 crate::named!(GateName);
@@ -166,7 +190,11 @@ impl CredentialShapes {
                 text.get(from..)?;
                 let found = shape.captures_at(text, from)?;
                 let whole = found.get(0)?;
-                let first = text.get(whole.start()..)?.chars().next().map_or(1, char::len_utf8);
+                let first = text
+                    .get(whole.start()..)?
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8);
                 let next = whole.start() + first;
                 match found
                     .name("mixed")
@@ -174,7 +202,8 @@ impl CredentialShapes {
                 {
                     // A later start inside the word ends where it ends, no more mixed; what counts has its name near there.
                     Some(word) => {
-                        let name = text.floor_char_boundary(word.end().saturating_sub(LONGEST_NAME));
+                        let name = text
+                            .floor_char_boundary(word.end().saturating_sub(LONGEST_NAME));
                         from = name.max(word.start()).max(next);
                     }
                     None => {
@@ -242,7 +271,8 @@ impl Approvals {
     /// The first credential-shaped string in a note's `text`, shortened, or none: a note is held to more kinds than a
     /// message.
     pub fn note_secret(&self, text: &str) -> Option<String> {
-        self.secret(text).or_else(|| Approvals::found(&self.note_secrets, text))
+        self.secret(text)
+            .or_else(|| Approvals::found(&self.note_secrets, text))
     }
 
     /// The shape by which `text` holds a credential that a note may not, as the settings write it, or none.
@@ -257,7 +287,10 @@ impl Approvals {
         let found = kinds
             .iter()
             .find_map(|kind| CredentialShapes::each(kind, text).next())?;
-        Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
+        Some(format!(
+            "{}…",
+            found.as_str().chars().take(6).collect::<String>()
+        ))
     }
 
     /// The row of `[[gate.push.asked]]` that names `path` of `repo`, the first where several do.

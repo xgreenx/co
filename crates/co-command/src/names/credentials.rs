@@ -2,7 +2,11 @@
 
 use std::sync::Arc;
 
-use co_core::{Build, ConfigError, CredentialShapes};
+use co_core::{
+    Build,
+    ConfigError,
+    CredentialShapes,
+};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -21,7 +25,10 @@ impl Credentials {
     /// Those of `build`.
     pub(crate) fn of(build: &Build) -> Result<Credentials, ConfigError> {
         let Listed { threads, notes } = build.read("approvals.toml")?;
-        Ok(Credentials([threads.patterns("threads")?, notes.patterns("notes")?]))
+        Ok(Credentials([
+            threads.patterns("threads")?,
+            notes.patterns("notes")?,
+        ]))
     }
 
     /// Where each credential starts in `text`.

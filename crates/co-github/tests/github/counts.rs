@@ -1,10 +1,26 @@
 //! The count of the calls that went to GitHub, and what GitHub says of the limits.
 
 use co_core::PullRequestRef;
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Answers, Counted, Counts, GitHub, Limit, Part, Payer, Quota, ReadTokens};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_github::{
+    Answers,
+    Counted,
+    Counts,
+    GitHub,
+    Limit,
+    Part,
+    Payer,
+    Quota,
+    ReadTokens,
+};
 
-use crate::{repo, sha};
+use crate::{
+    repo,
+    sha,
+};
 
 const LIMITED: &str = "gh: API rate limit already exceeded for installation ID 1.";
 const LIMITS: &str = r#"{"resources": {"core": {"limit": 5000, "used": 7, "remaining": 4993, "reset": 1798250400},
@@ -23,8 +39,9 @@ impl ReadTokens for Installed {
 /// What was counted, as lines of the payer, the route, the calls and those refused.
 fn taken(counts: &Counts) -> Vec<String> {
     let lines = counts.take().into_iter();
-    let lines = lines
-        .map(|(Counted { payer, route, .. }, times)| format!("{payer}: {route} {} {}", times.calls, times.refused));
+    let lines = lines.map(|(Counted { payer, route, .. }, times)| {
+        format!("{payer}: {route} {} {}", times.calls, times.refused)
+    });
     let mut lines: Vec<String> = lines.collect();
     lines.sort();
     lines
@@ -43,10 +60,12 @@ fn calls_of_one_kind_are_one_route_whatever_they_ask_for() {
             .parse()
             .expect("a PR link");
         gh.reviews(&pr).expect_err("no such PR");
-        gh.contains(&repo, &commit, "main").expect_err("no such commit");
+        gh.contains(&repo, &commit, "main")
+            .expect_err("no such commit");
         gh.job_log(&repo, number).expect_err("no such job");
         gh.branch_head(&repo, &format!("fix/{number}")).ok();
-        gh.repo_default_branch(&repo).expect_err("no such repository");
+        gh.repo_default_branch(&repo)
+            .expect_err("no such repository");
         gh.heads(&[pr]).expect_err("no answer");
         gh.file_text(&repo, "a.txt", "main").expect_err("no answer");
     }
@@ -62,15 +81,25 @@ fn calls_of_one_kind_are_one_route_whatever_they_ask_for() {
             "the login gh holds: repository 2 0",
         ]
     );
-    assert_eq!(taken(&counts), Vec::<String>::new(), "the count begins again");
+    assert_eq!(
+        taken(&counts),
+        Vec::<String>::new(),
+        "the count begins again"
+    );
 }
 
 /// Break: count what a pause held back, or one login's calls for the other.
 #[test]
 fn a_refusal_is_counted_and_what_its_pause_holds_back_is_not() {
-    let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"default_branch": "main"}"#)]);
+    let script = ScriptedGh::new(&[
+        Answer::failed(LIMITED),
+        Answer::ok(r#"{"default_branch": "main"}"#),
+    ]);
     let counts = Counts::default();
-    let gh = script.gh().reading_with(Installed).counted_in(counts.clone());
+    let gh = script
+        .gh()
+        .reading_with(Installed)
+        .counted_in(counts.clone());
     gh.repo_default_branch(&repo("Acme/r")).ok();
     gh.repo_default_branch(&repo("acme/r"))
         .expect_err("a refusal or its pause");
@@ -78,7 +107,10 @@ fn a_refusal_is_counted_and_what_its_pause_holds_back_is_not() {
         .expect("the other login's answer");
     assert_eq!(
         taken(&counts),
-        ["the App on acme: repository 1 1", "the login gh holds: repository 1 0"]
+        [
+            "the App on acme: repository 1 1",
+            "the login gh holds: repository 1 0"
+        ]
     );
 }
 
@@ -88,18 +120,25 @@ fn the_head_of_an_answer_that_gh_carries_tells_the_limit() {
     const MAIN: &str = r#"{"default_branch": "main"}"#;
     let head = "HTTP/2.0 200 OK\nContent-Type: application/json\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: \
                 4991\r\nX-Ratelimit-Reset: 1798250400\r\nX-Ratelimit-Resource: core\r\nX-Ratelimit-Used: 9\r\n\r\n";
-    let script = ScriptedGh::new(&[Answer::ok(format!("{head}{MAIN}")), Answer::ok(MAIN)]);
+    let script =
+        ScriptedGh::new(&[Answer::ok(format!("{head}{MAIN}")), Answer::ok(MAIN)]);
     let counts = Counts::default();
     let gh = script.gh().counted_in(counts.clone()).hearing_limits();
 
-    assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
+    assert_eq!(
+        gh.repo_default_branch(&repo("acme/r")).expect("an answer"),
+        "main"
+    );
     let limit = Limit {
         limit: 5000,
         used: 9,
         reset: 1_798_250_400,
     };
     assert_eq!(gh.told(&Payer::Holder), [(Quota::Rest, limit)].into());
-    assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
+    assert_eq!(
+        gh.repo_default_branch(&repo("acme/r")).expect("an answer"),
+        "main"
+    );
     assert_eq!(gh.told(&Payer::Holder), [].into());
 
     assert_eq!(script.calls()[0], ["api", "repos/acme/r", "--include"]);
@@ -111,8 +150,12 @@ fn the_head_of_an_answer_that_gh_carries_tells_the_limit() {
 fn the_limits_are_read_while_a_pause_holds_every_other_call() {
     let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(LIMITS)]);
     let counts = Counts::default();
-    let gh = script.gh().reading_with(Installed).counted_in(counts.clone());
-    gh.repo_default_branch(&repo("acme/r")).expect_err("a refusal");
+    let gh = script
+        .gh()
+        .reading_with(Installed)
+        .counted_in(counts.clone());
+    gh.repo_default_branch(&repo("acme/r"))
+        .expect_err("a refusal");
     counts.take();
 
     let limits = gh
@@ -126,7 +169,10 @@ fn the_limits_are_read_while_a_pause_holds_every_other_call() {
         reset: 1_798_250_400,
     };
     assert_eq!((limits.graphql, limits.rest.used), (graphql, 7));
-    assert_eq!(gh.limits(&Payer::App("else".to_owned())).expect("no fault"), None);
+    assert_eq!(
+        gh.limits(&Payer::App("else".to_owned())).expect("no fault"),
+        None
+    );
     assert_eq!(script.tokens(), ["reads-acme", "reads-acme"]);
     assert_eq!(taken(&counts), Vec::<String>::new());
 }
@@ -138,7 +184,8 @@ fn calls_on_helper_threads_count_for_the_part_that_starts_them() {
     let counts = Counts::default();
     let gh = script.gh().counted_in(counts.clone());
     let links = (1..=200).map(|number| format!("https://github.com/o/r/pull/{number}"));
-    let prs: Vec<PullRequestRef> = links.map(|link| link.parse().expect("a PR link")).collect();
+    let prs: Vec<PullRequestRef> =
+        links.map(|link| link.parse().expect("a PR link")).collect();
     let part = Part::route("next");
     part.clone().does(|| gh.heads(&prs)).expect("an answer");
     let asked: Vec<(Part, u64)> = counts
@@ -146,8 +193,13 @@ fn calls_on_helper_threads_count_for_the_part_that_starts_them() {
         .into_iter()
         .map(|(asked, times)| (asked.part, times.calls))
         .collect();
-    assert!(matches!(asked.as_slice(), [(one, 2..)] if *one == part), "{asked:?}");
+    assert!(
+        matches!(asked.as_slice(), [(one, 2..)] if *one == part),
+        "{asked:?}"
+    );
 
-    gh.heads(&prs[..1]).and_then(Answers::whole).expect("an answer");
+    gh.heads(&prs[..1])
+        .and_then(Answers::whole)
+        .expect("an answer");
     assert!(counts.take().keys().all(|asked| asked.part != part));
 }

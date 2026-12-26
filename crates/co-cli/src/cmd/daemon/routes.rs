@@ -13,30 +13,73 @@ mod sign_in;
 mod tasks;
 mod work;
 
-use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+    mpsc::SyncSender,
+};
 
-use co_core::daemon::Handler;
-use co_core::{Env, Refusal, System};
+use co_core::{
+    Env,
+    Refusal,
+    System,
+    daemon::Handler,
+};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{FetchLogin, Gh, Mirrors, Source};
-use co_messages::door::SignInDesk;
-use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::judged::Judges;
-use co_messages::msg::press::routes::{Challenges, Presses};
-use co_messages::msg::press::words_alone::WordsAlone;
-use co_messages::server::{Limits, Server};
-use co_messages::word::{WordMail, WorkNotices};
-use co_page::disk::{DiskLooker, DiskLooks};
-use co_page::tasks::OpenTasks;
+use co_github::{
+    FetchLogin,
+    Gh,
+    Mirrors,
+    Source,
+};
+use co_messages::{
+    door::SignInDesk,
+    msg::{
+        buttons::KeptButtons,
+        press::{
+            judged::Judges,
+            routes::{
+                Challenges,
+                Presses,
+            },
+            words_alone::WordsAlone,
+        },
+    },
+    server::{
+        Limits,
+        Server,
+    },
+    word::{
+        WordMail,
+        WorkNotices,
+    },
+};
+use co_page::{
+    disk::{
+        DiskLooker,
+        DiskLooks,
+    },
+    tasks::OpenTasks,
+};
 use co_watch::hook::Misses;
 
-use super::common::Common;
-use super::pressing::{PressNews, Takes, Tended};
-use crate::cmd::slack::members::Members;
-use crate::cmd::slack::released::ReleasedTasks;
-use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
+use super::{
+    common::Common,
+    pressing::{
+        PressNews,
+        Takes,
+        Tended,
+    },
+};
+use crate::cmd::slack::{
+    members::Members,
+    released::ReleasedTasks,
+    shelf::{
+        ShelfSources,
+        ToldPages,
+    },
+};
 
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
@@ -105,7 +148,11 @@ impl Common<'_> {
             clock: self.clock.clone(),
             room: self.room.clone(),
             store: Arc::clone(self.daemon.store.reading()),
-            log: self.daemon.home.state_dir(&self.daemon.id).join(RunLog::FILE),
+            log: self
+                .daemon
+                .home
+                .state_dir(&self.daemon.id)
+                .join(RunLog::FILE),
             screens: self.screens.clone(),
             docker: self.docker(),
         })
@@ -133,11 +180,14 @@ impl Common<'_> {
         };
         let desk = self.sign_in();
         let door = desk.as_ref().map(SignInDesk::page);
-        let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
+        let challenges =
+            door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
-        let pressing = self
-            .daemon
-            .buttons((&self.room, &self.standings), &self.github, self.staff.clone());
+        let pressing = self.daemon.buttons(
+            (&self.room, &self.standings),
+            &self.github,
+            self.staff.clone(),
+        );
         let words = Arc::new(self.word_mail(news.wakes()));
         let takes = match (pressing, door) {
             (Some(pressing), door) => Some(Takes::All(Presses {
@@ -150,12 +200,14 @@ impl Common<'_> {
                 docker: self.docker(),
                 judges,
             })),
-            (None, Some(door)) if self.daemon.is_copy() => Some(Takes::Words(WordsAlone {
-                door: Arc::clone(door),
-                words,
-                seen: self.seen.clone(),
-                judges,
-            })),
+            (None, Some(door)) if self.daemon.is_copy() => {
+                Some(Takes::Words(WordsAlone {
+                    door: Arc::clone(door),
+                    words,
+                    seen: self.seen.clone(),
+                    judges,
+                }))
+            }
             (None, _) => None,
         };
         let buttons = takes.as_ref().and_then(Takes::buttons);
@@ -166,9 +218,15 @@ impl Common<'_> {
             buttons,
             vec![waits.clone(), Arc::new(disk.clone())],
         )?;
-        handlers.extend(desk.map(|desk| desk.handlers(&self.identify)).unwrap_or_default());
+        handlers.extend(
+            desk.map(|desk| desk.handlers(&self.identify))
+                .unwrap_or_default(),
+        );
         handlers.extend(challenges);
-        handlers.extend(chat.map(|chat| chat.handlers(&self.identify)).unwrap_or_default());
+        handlers.extend(
+            chat.map(|chat| chat.handlers(&self.identify))
+                .unwrap_or_default(),
+        );
         handlers.push(Arc::new(Misses {
             missing,
             carry: self.carry.clone(),
@@ -190,7 +248,8 @@ impl Common<'_> {
         handlers.extend(takes.clone().map(Takes::handlers).unwrap_or_default());
         handlers.push(Arc::new(disk));
         handlers.push(self.tally.clone());
-        let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let server = Server::of(handlers, Limits::DAEMON)
+            .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         Ok((server, takes.map(|takes| Tended { takes, heard })))
     }
 }

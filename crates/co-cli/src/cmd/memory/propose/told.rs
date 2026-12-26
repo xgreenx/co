@@ -1,11 +1,16 @@
 //! The lines a member reads without any note: its role's prompt and brief, the company's rules and the lines the
 //! triggers say.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::iter;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    iter,
+};
 
-use co_core::{Build, MANAGER};
+use co_core::{
+    Build,
+    MANAGER,
+};
 use co_memory::search::Bm25;
 use co_roles::roles::Role;
 
@@ -13,7 +18,11 @@ use super::NEAREST;
 use crate::cmd::hook::triggers::Table;
 
 /// The texts every member reads, from the build folder.
-const FOR_ALL: [&str; 3] = ["templates/brief/common.md", "../docs/rules.md", "../docs/flow-steps.md"];
+const FOR_ALL: [&str; 3] = [
+    "templates/brief/common.md",
+    "../docs/rules.md",
+    "../docs/flow-steps.md",
+];
 /// The manager's own text.
 const FOR_THE_MANAGER: &str = "../MANAGER.md";
 
@@ -62,7 +71,10 @@ impl FromIterator<ToldLine> for ToldLines {
 
 impl ToldLines {
     /// What `build` tells a member of each of `roles`. A text that does not read is logged and tells nothing.
-    pub fn of<'r>(build: &Build, roles: impl IntoIterator<Item = Reads<'r>>) -> ToldLines {
+    pub fn of<'r>(
+        build: &Build,
+        roles: impl IntoIterator<Item = Reads<'r>>,
+    ) -> ToldLines {
         let own = roles.into_iter().flat_map(|Reads { role, briefed }| {
             let brief = (!briefed).then(|| format!("templates/brief/{role}.md"));
             let texts = iter::once(format!("../.claude/agents/{role}.md")).chain(brief);
@@ -96,7 +108,10 @@ impl ToldLines {
         let place = name
             .strip_prefix("../")
             .map_or_else(|| format!("build/{name}"), str::to_owned);
-        let said = text.lines().zip(1..).filter(|(line, _)| !line.trim().is_empty());
+        let said = text
+            .lines()
+            .zip(1..)
+            .filter(|(line, _)| !line.trim().is_empty());
         self.0.extend(said.map(|(line, number)| ToldLine {
             place: format!("{place}:{number}"),
             text: line.trim().to_owned(),
@@ -108,14 +123,17 @@ impl ToldLines {
     pub fn nearest(&self, note: &str, roles: &[String]) -> Already<'_> {
         let mut seen = BTreeSet::new();
         let read = |line: &ToldLine| {
-            roles.is_empty() || line.roles.is_empty() || line.roles.iter().any(|role| roles.contains(role))
+            roles.is_empty()
+                || line.roles.is_empty()
+                || line.roles.iter().any(|role| roles.contains(role))
         };
         let lines: Vec<&ToldLine> = self
             .0
             .iter()
             .filter(|line| read(line) && seen.insert(line.text.as_str()))
             .collect();
-        let best = Bm25::of(lines.iter().map(|line| line.text.as_str())).scored(note, NEAREST);
+        let best =
+            Bm25::of(lines.iter().map(|line| line.text.as_str())).scored(note, NEAREST);
         Already(best.into_iter().map(|(at, _)| lines[at]).collect())
     }
 }

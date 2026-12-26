@@ -1,35 +1,93 @@
 //! `co daemon --tasks <copy> --rehearse`: the watcher's duties over a copy of a store, which reach nothing outside it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::env;
-use std::fs;
-use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    env,
+    fs,
+    io::{
+        BufRead as _,
+        BufReader,
+    },
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        self,
+        Command,
+        Stdio,
+    },
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
-use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::daemon::copies::CopyUse;
-use co_cli::unwound::Unwound;
-use co_command::ghapp::Scope;
-use co_command::ghapp::handed::{Handed, TokenRoute, Wanted};
-use co_core::daemon::{Caller, Handler as _, Reply, Restart, Route as _};
-use co_core::{Build, Home, Refusal};
-use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
-use co_fixtures::store::GitStore;
-use co_fixtures::tasks::{TaskFolder, session, step};
+use co_cli::{
+    cmd::daemon::{
+        Daemon,
+        copies::CopyUse,
+    },
+    unwound::Unwound,
+};
+use co_command::ghapp::{
+    Scope,
+    handed::{
+        Handed,
+        TokenRoute,
+        Wanted,
+    },
+};
+use co_core::{
+    Build,
+    Home,
+    Refusal,
+    daemon::{
+        Caller,
+        Handler as _,
+        Reply,
+        Restart,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    cost::{
+        Cost,
+        FEW,
+        HoldsCosts as _,
+        MANY,
+        line,
+    },
+    store::GitStore,
+    tasks::{
+        TaskFolder,
+        session,
+        step,
+    },
+};
 use co_github::GitHub as _;
-use co_messages::answer::{Asking, Identify};
+use co_messages::answer::{
+    Asking,
+    Identify,
+};
 use co_store::task::Step;
-use co_sys::{Process, Used};
+use co_sys::{
+    Process,
+    Used,
+};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
-use crate::context::copy;
-use crate::ran::short_home;
+use crate::{
+    context::copy,
+    ran::short_home,
+};
 
 /// Names no member.
 struct Nobody;
@@ -68,9 +126,12 @@ impl Lab {
         for made in [".git", ".tasks"] {
             fs::create_dir(lab.main().join(made)).expect("a folder of the checkout");
         }
-        fs::write(lab.main().join(".git").join("HEAD"), "ref: refs/heads/main\n").expect("the checkout's head");
-        let runs =
-            "[[watch]]\nrepo = \"acme/app\"\nworkflows = [\"night.yml\"]\nevent = \"schedule\"\nto = \"team-lead\"\n";
+        fs::write(
+            lab.main().join(".git").join("HEAD"),
+            "ref: refs/heads/main\n",
+        )
+        .expect("the checkout's head");
+        let runs = "[[watch]]\nrepo = \"acme/app\"\nworkflows = [\"night.yml\"]\nevent = \"schedule\"\nto = \"team-lead\"\n";
         fs::write(lab.build().path().join("runs.toml"), runs).expect("the watched runs");
         lab
     }
@@ -129,7 +190,8 @@ fn a_rehearsal_needs_a_copy_of_its_own_and_a_home_without_the_company() {
     let git = copy.join(".git");
     let moved = lab.copy.outside().join("elsewhere");
     fs::rename(&git, &moved).expect("the repository elsewhere");
-    fs::write(&git, format!("gitdir: {}\n", moved.display())).expect("a work tree's file");
+    fs::write(&git, format!("gitdir: {}\n", moved.display()))
+        .expect("a work tree's file");
     let tree = refused(copy, home).expect("a work tree of another repository");
     assert!(tree.contains("has no repository of its own"), "{tree}");
 }
@@ -138,7 +200,9 @@ fn a_rehearsal_needs_a_copy_of_its_own_and_a_home_without_the_company() {
 #[test]
 fn a_rehearsal_hands_out_no_token() {
     let lab = Lab::open();
-    let daemon = lab.rehearsing(lab.copy.root(), lab.home.path()).expect("a rehearsal");
+    let daemon = lab
+        .rehearsing(lab.copy.root(), lab.home.path())
+        .expect("a rehearsal");
     let tokens = daemon.tokens(Arc::new(Nobody));
     let pid = process::id().cast_signed();
     let caller = Caller {
@@ -161,9 +225,13 @@ fn a_rehearsal_hands_out_no_token() {
 #[test]
 fn a_rehearsal_asks_no_gh_and_fetches_from_nowhere() {
     let lab = Lab::open();
-    let daemon = lab.rehearsing(lab.copy.root(), lab.home.path()).expect("a rehearsal");
+    let daemon = lab
+        .rehearsing(lab.copy.root(), lab.home.path())
+        .expect("a rehearsal");
     let repo = "acme/app".parse().expect("a repository");
-    let read = daemon.github().pull_request(Some("1"), Some(&repo), lab.home.path());
+    let read = daemon
+        .github()
+        .pull_request(Some("1"), Some(&repo), lab.home.path());
     let read = read.expect_err("no gh").to_string();
     let mirrors = daemon.mirrors(CopyUse::Conflicts);
     let mirror = mirrors.of(&repo);
@@ -180,31 +248,48 @@ fn a_rehearsal_asks_no_gh_and_fetches_from_nowhere() {
 /// The run watch asks `gh` in its first pass. Breaks: run no duty over the copy; read GitHub through the `gh` of the PATH.
 #[test]
 fn the_duties_run_over_the_copy_and_start_no_gh() {
-    if let (Some(build), Some(home), Some(tasks)) = (env::var_os(BUILD), env::var_os(HOME), env::var_os(TASKS)) {
+    if let (Some(build), Some(home), Some(tasks)) =
+        (env::var_os(BUILD), env::var_os(HOME), env::var_os(TASKS))
+    {
         let daemon = Daemon::rehearsing(&Build::at(build), Home::at(home), tasks.into());
         let started = daemon
             .and_then(|daemon| daemon.start())
             .expect("a rehearsal that serves");
         let unwound = Unwound::hold().expect("the signals");
-        return started.serve(&unwound).expect("it serves until it is stopped");
+        return started
+            .serve(&unwound)
+            .expect("it serves until it is stopped");
     }
     let lab = Lab::open();
-    let daemon = lab.rehearsing(lab.copy.root(), lab.home.path()).expect("a rehearsal");
-    let (programs, called) = (lab.company.path().join("programs"), lab.company.path().join("called"));
+    let daemon = lab
+        .rehearsing(lab.copy.root(), lab.home.path())
+        .expect("a rehearsal");
+    let (programs, called) = (
+        lab.company.path().join("programs"),
+        lab.company.path().join("called"),
+    );
     fs::create_dir(&programs).expect("a folder of programs");
     for program in ["gh", "claude", "curl"] {
         let file = programs.join(program);
         fs::write(
             &file,
-            format!("#!/bin/sh\necho {program} \"$@\" >> '{}'\n", called.display()),
+            format!(
+                "#!/bin/sh\necho {program} \"$@\" >> '{}'\n",
+                called.display()
+            ),
         )
         .expect("a program");
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).expect("one that runs");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
+            .expect("one that runs");
     }
     let path = env::var_os("PATH").expect("a PATH");
-    let path = env::join_paths([programs].into_iter().chain(env::split_paths(&path))).expect("a longer PATH");
+    let path = env::join_paths([programs].into_iter().chain(env::split_paths(&path)))
+        .expect("a longer PATH");
 
-    let record = daemon.folder().with_file_name("watch-told").join("runs.json");
+    let record = daemon
+        .folder()
+        .with_file_name("watch-told")
+        .join("runs.json");
     let records = record.parent().expect("the records' folder");
     fs::create_dir_all(records).expect("the records' folder");
     let mut kept = Restart::of(records, DEADLINE).expect("a watch on it");
@@ -236,7 +321,9 @@ fn first_turns(size: usize) -> BTreeMap<String, Used> {
     for _ in 0..size {
         let task = tasks.create("A page", &manager);
         let step = step(Step::Execution, "");
-        tasks.append(&task.id, &manager, step, None).expect("a write");
+        tasks
+            .append(&task.id, &manager, step, None)
+            .expect("a write");
     }
     copy(tasks.root(), lab.copy.root());
     lab.copy.git(&["add", "."]);
@@ -254,9 +341,13 @@ fn first_turns(size: usize) -> BTreeMap<String, Used> {
     for line in out.lines().map_while(Result::ok) {
         if let Some((_, text)) = line.split_once(" duties: one starts duty=") {
             started.insert(text.to_owned());
-        } else if let Some((_, text)) = line.split_once(" duties: what a turn asked of the system duty=") {
+        } else if let Some((_, text)) =
+            line.split_once(" duties: what a turn asked of the system duty=")
+        {
             let (duty, counts) = text.split_once(" programs=").expect("the counts");
-            turned.entry(duty.to_owned()).or_insert_with(|| used(counts));
+            turned
+                .entry(duty.to_owned())
+                .or_insert_with(|| used(counts));
         }
         // The duty that tells of those that did not start is the last to start.
         if started.contains("\"starts\"") && started.len() == turned.len() {
@@ -300,7 +391,14 @@ const APART: [&str; 8] = [
 fn used(counts: &str) -> Used {
     let counts: Vec<u64> = counts
         .split(' ')
-        .map(|count| count.rsplit('=').next().unwrap_or(count).parse().expect("a count"))
+        .map(|count| {
+            count
+                .rsplit('=')
+                .next()
+                .unwrap_or(count)
+                .parse()
+                .expect("a count")
+        })
         .collect();
     let [programs, files, bytes, looks, tallies] = counts[..] else {
         panic!("five counts: {counts:?}")
@@ -318,7 +416,9 @@ fn used(counts: &str) -> Used {
 /// Breaks: have a duty read each task's plan once more in its first turn; or one of [`APART`] read the tasks.
 #[test]
 fn a_start_reads_no_plan_more_often_than_its_line_says() {
-    if let (Some(build), Some(home), Some(tasks)) = (env::var_os(BUILD), env::var_os(HOME), env::var_os(TASKS)) {
+    if let (Some(build), Some(home), Some(tasks)) =
+        (env::var_os(BUILD), env::var_os(HOME), env::var_os(TASKS))
+    {
         tracing_subscriber::fmt()
             .with_max_level(tracing::Level::DEBUG)
             .with_ansi(false)
@@ -328,7 +428,9 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
             .and_then(|daemon| daemon.start())
             .expect("a rehearsal that serves");
         let unwound = Unwound::hold().expect("the signals");
-        return started.serve(&unwound).expect("it serves until it is stopped");
+        return started
+            .serve(&unwound)
+            .expect("it serves until it is stopped");
     }
     let [few, many] = thread::scope(|scope| {
         let runs = [FEW, MANY].map(|size| scope.spawn(move || first_turns(size)));
@@ -338,9 +440,15 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
     // The first to ask reads what the duties share, a few files at each size.
     for duty in APART {
         let Used {
-            programs, files, looks, ..
+            programs,
+            files,
+            looks,
+            ..
         } = many[duty];
         let most = programs.max(files).max(looks);
-        assert!(most < MANY as u64, "{duty} asks {most} times over {MANY} tasks");
+        assert!(
+            most < MANY as u64,
+            "{duty} asks {most} times over {MANY} tasks"
+        );
     }
 }

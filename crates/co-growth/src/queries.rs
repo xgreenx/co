@@ -1,10 +1,19 @@
 //! The queries that sqlx runs, by the event it logs at the end of each.
 
-use tracing::subscriber::DefaultGuard;
-use tracing::{Event, Subscriber};
-use tracing_subscriber::layer::{Context, SubscriberExt as _};
-use tracing_subscriber::util::SubscriberInitExt as _;
-use tracing_subscriber::{Layer, registry};
+use tracing::{
+    Event,
+    Subscriber,
+    subscriber::DefaultGuard,
+};
+use tracing_subscriber::{
+    Layer,
+    layer::{
+        Context,
+        SubscriberExt as _,
+    },
+    registry,
+    util::SubscriberInitExt as _,
+};
 
 use crate::Counter;
 

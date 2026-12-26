@@ -1,14 +1,34 @@
 //! `cmd::hook::heard`: which steps of a session a note's event hears, and how often one happened lately.
 
-use std::error::Error;
-use std::fs;
-use std::path::Path;
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+};
 
-use co_cli::cmd::hook::call::ToolCall;
-use co_cli::cmd::hook::heard::{Firings, Heard, Step, Transcripts};
-use co_cli::cmd::hook::workplace::{Shown as By, Workplace};
-use co_core::{Home, PullRequestRef};
-use co_ledger::notes::{AnyOf, Event, On, Shown};
+use co_cli::cmd::hook::{
+    call::ToolCall,
+    heard::{
+        Firings,
+        Heard,
+        Step,
+        Transcripts,
+    },
+    workplace::{
+        Shown as By,
+        Workplace,
+    },
+};
+use co_core::{
+    Home,
+    PullRequestRef,
+};
+use co_ledger::notes::{
+    AnyOf,
+    Event,
+    On,
+    Shown,
+};
 use serde::Serialize;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -76,7 +96,10 @@ fn a_call_hears_the_words_of_one_line() {
     let mut refused = ran("co msg send dry-peer hello", "");
     refused.tool_response = None;
     refused.error = Some("the hook refused it: no member dry-peer".to_owned());
-    assert!(Heard::call(&refused).fires(&unsent), "a refusal is an event");
+    assert!(
+        Heard::call(&refused).fires(&unsent),
+        "a refusal is an event"
+    );
     let mut looped = event(On::Call, &["for ", " in $"]);
     looped.lacks = vec!["bash -c".to_owned(), "in $(".to_owned()];
     for (command, fires) in [
@@ -84,10 +107,15 @@ fn a_call_hears_the_words_of_one_line() {
         ("bash -c 'for f in $F; do wc -l $f; done'", false),
         ("for f in $(ls); do wc -l $f; done", false),
     ] {
-        assert_eq!(Heard::call(&ran(command, "")).fires(&looped), fires, "{command}");
+        assert_eq!(
+            Heard::call(&ran(command, "")).fires(&looped),
+            fires,
+            "{command}"
+        );
     }
     assert!(
-        !Heard::call(&ran("curl --timeout 5 x", "")).fires(&event(On::Call, &["timeout"])),
+        !Heard::call(&ran("curl --timeout 5 x", ""))
+            .fires(&event(On::Call, &["timeout"])),
         "an option is no word"
     );
     let mut read = ToolCall {
@@ -155,7 +183,11 @@ fn a_missed_event_says_why() {
         ),
     ] {
         let missed = Heard::call(&ran(command, text)).missed(event);
-        assert_eq!(missed.map(|why| why.to_string()).as_deref(), said, "{command}");
+        assert_eq!(
+            missed.map(|why| why.to_string()).as_deref(),
+            said,
+            "{command}"
+        );
     }
 }
 
@@ -177,7 +209,10 @@ fn an_answer_is_heard_with_the_words_of_its_command() {
         ("git fetch", text.to_owned()),
         ("co msg show 7 # git push", text.to_owned()),
     ] {
-        assert!(!Heard::call(&ran(command, &text)).fires(&refused), "{command}");
+        assert!(
+            !Heard::call(&ran(command, &text)).fires(&refused),
+            "{command}"
+        );
     }
 }
 
@@ -196,10 +231,17 @@ fn a_written_file_is_heard_by_its_path() {
     assert!(!Heard::call(&call).fires(&new), "a file that was there");
     call.tool_name = "Write".to_owned();
     call.tool_response.get_or_insert_default().kind = Some("create".to_owned());
-    assert!(Heard::call(&call).fires(&new), "a new file, as a hook tells it");
+    assert!(
+        Heard::call(&call).fires(&new),
+        "a new file, as a hook tells it"
+    );
     call.tool_response.get_or_insert_default().kind = None;
-    call.tool_response.get_or_insert_default().stdout = Some("File created successfully at: /w/x".to_owned());
-    assert!(Heard::call(&call).fires(&new), "a new file, as a transcript tells it");
+    call.tool_response.get_or_insert_default().stdout =
+        Some("File created successfully at: /w/x".to_owned());
+    assert!(
+        Heard::call(&call).fires(&new),
+        "a new file, as a transcript tells it"
+    );
     call.tool_name = "Read".to_owned();
     assert!(!Heard::call(&call).fires(&migration), "a file read");
 }
@@ -207,8 +249,9 @@ fn a_written_file_is_heard_by_its_path() {
 /// A message is heard over its lines, quoted or not. Break: compare its text as it came.
 #[test]
 fn a_message_is_heard_over_its_quoted_lines() {
-    let told =
-        Heard::message("M-12 from lead-2 to dev-1 (dev-1) at 2026-12-22T14:00:00+00:00\n> please merge\n> main in");
+    let told = Heard::message(
+        "M-12 from lead-2 to dev-1 (dev-1) at 2026-12-22T14:00:00+00:00\n> please merge\n> main in",
+    );
     assert!(told.fires(&event(On::Message, &["from lead-2", "merge main in"])));
     assert!(!told.fires(&event(On::Call, &["merge main in"])));
     assert!(!told.fires(&event(On::Message, &[])), "no word is no event");
@@ -266,7 +309,9 @@ fn transcript(calls: &[(&str, &str)], told: &str) -> Result<String, serde_json::
     let said = |kind, uuid, block| Entry {
         kind,
         uuid,
-        message: Some(Message { content: vec![block] }),
+        message: Some(Message {
+            content: vec![block],
+        }),
         attachment: None,
     };
     let mut entries = Vec::new();
@@ -315,7 +360,9 @@ fn an_event_is_counted_over_the_recent_transcripts() -> Outcome {
     let project = projects.path().join("-w");
     fs::create_dir(&project)?;
     let header = "M-000007 from lead-2 to dev-1 (dev-1) at 2026-12-22T14:00:00+00:00";
-    let told = format!("Company messages for you.\n\n{header}\n> a quiet lane\n\nM-000008 from x to y (y) at z\n> no");
+    let told = format!(
+        "Company messages for you.\n\n{header}\n> a quiet lane\n\nM-000008 from x to y (y) at z\n> no"
+    );
     let pushes = vec![("git push", "rejected"); 7];
     fs::write(project.join("one.jsonl"), transcript(&pushes, &told)?)?;
     fs::write(
@@ -325,7 +372,9 @@ fn an_event_is_counted_over_the_recent_transcripts() -> Outcome {
     fs::write(project.join("owners.jsonl"), transcript(&pushes, &told)?)?;
     let old: String = transcript(&pushes, &told)?
         .lines()
-        .map(|line| line.replacen('{', r#"{"timestamp":"2026-01-01T00:00:00Z","#, 1) + "\n")
+        .map(|line| {
+            line.replacen('{', r#"{"timestamp":"2026-01-01T00:00:00Z","#, 1) + "\n"
+        })
         .collect();
     fs::write(project.join("old.jsonl"), old)?;
     let transcripts = Transcripts {
@@ -336,7 +385,10 @@ fn an_event_is_counted_over_the_recent_transcripts() -> Outcome {
     assert_eq!((fired.steps, fired.count, fired.sessions), (9, 8, 2));
     assert!((1..=5).contains(&fired.places.len()), "{:?}", fired.places);
     assert_eq!(fired.places[0].entry, "answered-0");
-    let told = Firings::of(&event(On::Message, &["from lead-2", "quiet lane"]), &transcripts)?;
+    let told = Firings::of(
+        &event(On::Message, &["from lead-2", "quiet lane"]),
+        &transcripts,
+    )?;
     assert_eq!((told.count, told.places[0].entry.as_str()), (1, "told"));
     let mut steps = Vec::new();
     Step::each(&project.join("two.jsonl"), |step| {
@@ -359,8 +411,9 @@ fn checkout(folder: &Path, origin: &str) -> Outcome {
     let git = folder.join(".git");
     fs::create_dir_all(&git)?;
     fs::write(git.join("HEAD"), "ref: refs/heads/main\n")?;
-    let config =
-        format!("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {origin}\n\tfetch = x\n[branch \"main\"]\n");
+    let config = format!(
+        "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {origin}\n\tfetch = x\n[branch \"main\"]\n"
+    );
     Ok(fs::write(git.join("config"), config)?)
 }
 
@@ -372,11 +425,18 @@ fn a_members_place_is_where_its_last_calls_work() -> Outcome {
     let home = Home::at(root.path());
     let company = root.path().join("company");
     checkout(&company, "https://github.com/ada/company.git")?;
-    checkout(&root.path().join("work/deployment"), "git@github.com:acme/infra.git")?;
+    checkout(
+        &root.path().join("work/deployment"),
+        "git@github.com:acme/infra.git",
+    )?;
     let file = root.path().join("s.jsonl");
-    let pull = |repo: &str| format!("https://github.com/{repo}/pull/7").parse::<PullRequestRef>();
+    let pull = |repo: &str| {
+        format!("https://github.com/{repo}/pull/7").parse::<PullRequestRef>()
+    };
     let opened = vec![pull("acme-labs/engine")?];
-    let place = |calls: &[&str], opened: &[PullRequestRef]| -> Result<Option<(String, By)>, Box<dyn Error>> {
+    let place = |calls: &[&str],
+                 opened: &[PullRequestRef]|
+     -> Result<Option<(String, By)>, Box<dyn Error>> {
         let calls: Vec<_> = calls.iter().map(|&command| (command, "ok")).collect();
         fs::write(&file, transcript(&calls, "")?)?;
         let place = Workplace::of(&file, opened.to_vec(), &company, &home)?;
@@ -385,7 +445,11 @@ fn a_members_place_is_where_its_last_calls_work() -> Outcome {
     let infra = "acme/infra".to_owned();
     let folder = By::Path(root.path().join("work/deployment/new/file.yaml"));
     for calls in [
-        ["ls", "cat > ~/work/deployment/new/file.yaml <<'E'\n/x\nE", "date"],
+        [
+            "ls",
+            "cat > ~/work/deployment/new/file.yaml <<'E'\n/x\nE",
+            "date",
+        ],
         [
             "gh pr view 3 -R acme-labs/printer",
             "sh -c 'cat $HOME/work/deployment/new/file.yaml'",
@@ -400,7 +464,10 @@ fn a_members_place_is_where_its_last_calls_work() -> Outcome {
     }
     let named = Some(("acme-labs/printer".to_owned(), By::Named));
     assert_eq!(
-        place(&["cd ~/work/deployment", "gh pr view 3 -R acme-labs/printer"], &opened)?,
+        place(
+            &["cd ~/work/deployment", "gh pr view 3 -R acme-labs/printer"],
+            &opened
+        )?,
         named
     );
     assert_eq!(
@@ -408,6 +475,9 @@ fn a_members_place_is_where_its_last_calls_work() -> Outcome {
         Some(("acme-labs/engine".to_owned(), By::Task))
     );
     let two = [opened[0].clone(), pull("acme-labs/parser")?];
-    assert_eq!(place(&["date"], &two)?, Some(("ada/company".to_owned(), By::Folder)));
+    assert_eq!(
+        place(&["date"], &two)?,
+        Some(("ada/company".to_owned(), By::Folder))
+    );
     Ok(())
 }

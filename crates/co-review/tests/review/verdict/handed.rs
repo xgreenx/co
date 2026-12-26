@@ -2,20 +2,52 @@
 
 use std::fs;
 
-use co_core::company::OWNER;
-use co_core::{PrRow, ReposAdded};
-use co_fixtures::github::Repo as _;
-use co_fixtures::tasks::{REPO, session};
-use co_ledger::decisions::{Ends, Level, Reach};
-use co_review::change::Checkout;
-use co_review::diff::{DiffAsk, Whole};
-use co_review::handed::Others;
+use co_core::{
+    PrRow,
+    ReposAdded,
+    company::OWNER,
+};
+use co_fixtures::{
+    github::Repo as _,
+    tasks::{
+        REPO,
+        session,
+    },
+};
+use co_ledger::decisions::{
+    Ends,
+    Level,
+    Reach,
+};
+use co_review::{
+    change::Checkout,
+    diff::{
+        DiffAsk,
+        Whole,
+    },
+    handed::Others,
+};
 use co_store::task::Task;
 
-use super::{Clone, FOUND, Typed, pr};
-use crate::decided::Decided as _;
-use crate::findings::{Doc, FIXED, Found};
-use crate::fixture::{Outcome, SECOND_REPO, Tree as _};
+use super::{
+    Clone,
+    FOUND,
+    Typed,
+    pr,
+};
+use crate::{
+    decided::Decided as _,
+    findings::{
+        Doc,
+        FIXED,
+        Found,
+    },
+    fixture::{
+        Outcome,
+        SECOND_REPO,
+        Tree as _,
+    },
+};
 
 const PLAN: &str = "| task | owner | files | state |\n|---|---|---|---|\n\
 | **Lock: the lock holds one key.** Two keys never fit | dry-developer | company: a.txt, b1.txt, shop/door, shop/*.md | open |\n\
@@ -46,7 +78,10 @@ impl Clone {
         let rows = |rows: &[&str]| -> Outcome<Level> {
             Ok(Level::Task {
                 task: task.parse()?,
-                rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
+                rows: rows
+                    .iter()
+                    .map(|row| row.parse())
+                    .collect::<Result<_, _>>()?,
             })
         };
         let all = Ends::Replaced;
@@ -107,7 +142,10 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     clone.heads.push(clone.path.head());
     let handed = clone.handed("peer")?.ok_or("nothing handed")?;
     let outside = "files outside those of the row:\n  b2.txt\n  b3.txt\n  b4.txt\n  b5.txt\n  shop/doorbell.txt\n";
-    assert!(handed.contains(&format!("{outside}{OWNER} decided")), "{handed}");
+    assert!(
+        handed.contains(&format!("{outside}{OWNER} decided")),
+        "{handed}"
+    );
     let bare = Clone::open(100)?.handed("peer")?.ok_or("nothing handed")?;
     assert!(!bare.contains("files outside"), "{bare}");
     Ok(())
@@ -132,7 +170,11 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
     ] {
         assert!(before.contains(part), "{part}: {before}");
     }
-    for other in ["the door is", "nobody works on Sunday", "the infra is rented"] {
+    for other in [
+        "the door is",
+        "nobody works on Sunday",
+        "the infra is rented",
+    ] {
         assert!(!before.contains(other), "{other}: {before}");
     }
     Ok(())
@@ -178,13 +220,18 @@ fn whoever_gave_a_verdict_reads_what_others_still_ask_to_change() -> Outcome {
         ..Typed::whole()
     };
     clone.typed("peer", &clone.heads[3], changes("an older round", &[]))?;
-    let task = clone.typed("peer", &clone.heads[4], changes("drops the row", &[FIXED]))?;
-    let read_by =
-        |task: &Task, key: &str, role: &str| Others::on(task, &pr(), &format!("local_{key}"), &role.into()).to_string();
+    let task =
+        clone.typed("peer", &clone.heads[4], changes("drops the row", &[FIXED]))?;
+    let read_by = |task: &Task, key: &str, role: &str| {
+        Others::on(task, &pr(), &format!("local_{key}"), &role.into()).to_string()
+    };
     assert_eq!(read_by(&task, "peer", "developer"), "");
     assert_eq!(read_by(&task, "developer", "developer"), "");
     let read = read_by(&task, "team-lead", "team-lead");
-    let asks = format!("developer at {}:\n1. a.txt:3: drops the row\n", &clone.heads[4][..7]);
+    let asks = format!(
+        "developer at {}:\n1. a.txt:3: drops the row\n",
+        &clone.heads[4][..7]
+    );
     assert!(
         read.ends_with(&asks) && read.contains("Does your verdict stand?"),
         "{read}"

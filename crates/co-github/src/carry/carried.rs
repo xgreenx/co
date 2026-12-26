@@ -1,12 +1,21 @@
 //! The answers a carry gave, each under the commits that decide it, so that the same question is asked once.
 
-use std::collections::HashMap;
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    time::Duration,
+};
 
-use co_core::{PullRequestRef, Sha, Verdict};
+use co_core::{
+    PullRequestRef,
+    Sha,
+    Verdict,
+};
 use thiserror::Error;
 
-use super::{Carries, Step};
+use super::{
+    Carries,
+    Step,
+};
 use crate::github::pull_request::Tips;
 
 /// What a carry was asked and answered in one look. It answers the same again and reads nothing.
@@ -112,20 +121,39 @@ impl Carries for &Carried {
         told.cloned().flatten().ok_or(Untold)
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, Untold> {
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, Untold> {
         self.counts(pr, Question::kept(sha, verdict))
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, Untold> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, Untold> {
         let told = self.steps.get(&(pr.clone(), Question::kept(sha, verdict)));
         told.cloned().flatten().ok_or(Untold)
     }
 
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, Untold> {
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, Untold> {
         self.counts(pr, Question::on_base(verdict))
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, Untold> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, Untold> {
         self.counts(pr, Question::reads_on(before, after))
     }
 
@@ -171,11 +199,23 @@ impl<C: Carries + ?Sized> Carries for Recorder<'_, C> {
         answer
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.count(pr, Question::kept(sha, verdict), |carry| carry.kept(pr, sha, verdict))
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
+        self.count(pr, Question::kept(sha, verdict), |carry| {
+            carry.kept(pr, sha, verdict)
+        })
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, C::Error> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, C::Error> {
         let answer = self.carry.step(pr, sha, verdict);
         let kept = answer.as_ref().ok().cloned();
         self.carried
@@ -184,11 +224,22 @@ impl<C: Carries + ?Sized> Carries for Recorder<'_, C> {
         answer
     }
 
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.count(pr, Question::on_base(verdict), |carry| carry.on_base(pr, verdict))
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
+        self.count(pr, Question::on_base(verdict), |carry| {
+            carry.on_base(pr, verdict)
+        })
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, C::Error> {
         self.count(pr, Question::reads_on(before, after), |carry| {
             carry.reads_on(pr, before, after)
         })

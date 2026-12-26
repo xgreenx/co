@@ -1,6 +1,10 @@
 //! Which build of co this program is, as `co --version` names it.
 
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{
+    self,
+    Display,
+    Formatter,
+};
 
 use jiff::Timestamp;
 
@@ -63,7 +67,10 @@ impl Display for Provenance<'_> {
                 number,
                 commit: Some(commit),
             } => write!(f, "{number} ({commit})"),
-            Self::Version { number, commit: None } => f.write_str(number),
+            Self::Version {
+                number,
+                commit: None,
+            } => f.write_str(number),
             Self::Main { commit } => write!(f, "main at {commit}"),
         }
     }

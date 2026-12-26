@@ -1,17 +1,34 @@
 //! The power duty: tells the manager and a team lead that the Mac runs on its battery, as it runs low, and once it has
 //! power again.
 
-use std::error::Error;
-use std::fmt::{self, Display, Formatter};
-use std::io;
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    error::Error,
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
+    io,
+    str::FromStr,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    RunError,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{
+    Duty,
+    News,
+    Tell,
+};
 
 /// How long after a pass the next one looks where no news brings it sooner.
 const EVERY: Duration = Duration::from_secs(24 * 3600);
@@ -40,9 +57,13 @@ impl FromStr for Charge {
     /// Reads what `pmset -g batt` prints: `Now drawing from '<source>'`, then a line for each battery with its percent
     /// and its `<hours>:<minutes> remaining`.
     fn from_str(text: &str) -> Result<Charge, NoSource> {
-        let source = text.split('\'').nth(1).ok_or_else(|| NoSource(text.to_owned()))?;
+        let source = text
+            .split('\'')
+            .nth(1)
+            .ok_or_else(|| NoSource(text.to_owned()))?;
         let remaining = text.split_once(" remaining").and_then(|(before, _)| {
-            let (hours, minutes) = before.split_whitespace().next_back()?.split_once(':')?;
+            let (hours, minutes) =
+                before.split_whitespace().next_back()?.split_once(':')?;
             Some(hours.parse::<u32>().ok()? * 60 + minutes.parse::<u32>().ok()?)
         });
         Ok(Charge {
@@ -196,7 +217,11 @@ impl<S: Supply> Duty for Power<S> {
         self.supply.news().map(Some)
     }
 
-    fn pass(&mut self, told: &mut PowerTold, now: Timestamp) -> Result<Vec<Tell>, S::Error> {
+    fn pass(
+        &mut self,
+        told: &mut PowerTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, S::Error> {
         let charge = self.supply.charge()?;
         let before = told.outage;
         told.outage = Outage::of(charge, before, now);

@@ -32,7 +32,9 @@ impl<'t> Arguments<'t> {
             return Vec::new();
         };
         let ends = self.begin(line + 1).unwrap_or(self.plain.len());
-        let is_part = |byte: Option<&u8>| byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+        let is_part = |byte: Option<&u8>| {
+            byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        };
         let stands = |at: &usize| {
             let before = at.checked_sub(1).and_then(|before| self.plain.get(before));
             self.plain
@@ -42,11 +44,17 @@ impl<'t> Arguments<'t> {
                 && !is_part(self.plain.get(at + word.len()))
         };
         let told = Some(begins + column as usize).filter(stands);
-        told.map_or_else(|| (begins..ends).filter(stands).collect(), |told| vec![told])
+        told.map_or_else(
+            || (begins..ends).filter(stands).collect(),
+            |told| vec![told],
+        )
     }
 
     /// The arguments in `text`, of which the parts `asides` are no code.
-    pub(crate) fn beside(text: &'t str, asides: impl Iterator<Item = Range<usize>>) -> Arguments<'t> {
+    pub(crate) fn beside(
+        text: &'t str,
+        asides: impl Iterator<Item = Range<usize>>,
+    ) -> Arguments<'t> {
         let mut plain = text.as_bytes().to_vec();
         for aside in asides {
             plain.get_mut(aside).unwrap_or_default().fill(b' ');
@@ -114,7 +122,8 @@ impl<'t> Arguments<'t> {
     pub(crate) fn path_around(&self, at: usize) -> Option<&'t str> {
         const ROUTE: &str = ".route(";
         let routes = self.text.get(..at)?.rmatch_indices(ROUTE);
-        let mut around = routes.filter_map(|(begin, _)| self.after(begin + ROUTE.len() - 1));
+        let mut around =
+            routes.filter_map(|(begin, _)| self.after(begin + ROUTE.len() - 1));
         let given = around.find(|given| given.contains(&at))?;
         let first = self.each(&given).into_iter().next()?;
         (!first.contains(&at)).then(|| self.first(&given)).flatten()
@@ -129,7 +138,9 @@ impl<'t> Arguments<'t> {
             **byte == b',' && deep == 0
         });
         let ends: Vec<usize> = commas.map(|(_, at)| at).chain([given.end]).collect();
-        let begins = [given.start].into_iter().chain(ends.iter().map(|at| at + 1));
+        let begins = [given.start]
+            .into_iter()
+            .chain(ends.iter().map(|at| at + 1));
         let each = begins.zip(ends.iter().copied()).filter_map(|(begin, end)| {
             let one = self.text.get(begin..end)?;
             let begin = begin + (one.len() - one.trim_start().len());
@@ -165,7 +176,11 @@ fn plain(text: &[u8]) -> Vec<u8> {
             at.checked_sub(1).and_then(|at| text.get(at)),
         );
         if length > 1 {
-            plain.iter_mut().skip(at).take(length).for_each(|byte| *byte = b' ');
+            plain
+                .iter_mut()
+                .skip(at)
+                .take(length)
+                .for_each(|byte| *byte = b' ');
         }
         at += length;
     }
@@ -194,11 +209,15 @@ fn passed(rest: &[u8], before: Option<&u8>) -> usize {
         // A lifetime opens with the same mark and has no second one.
         [b'\'', b'\\', ..] | [b'\'', _, b'\'', ..] => quoted(b'\'', 1),
         [b'r', more @ ..]
-            if !before.is_some_and(|byte| byte.is_ascii_alphanumeric() && *byte != b'b' || *byte == b'_') =>
+            if !before.is_some_and(|byte| {
+                byte.is_ascii_alphanumeric() && *byte != b'b' || *byte == b'_'
+            }) =>
         {
             let marks = more.iter().take_while(|byte| **byte == b'#').count();
             match more.get(marks) {
-                Some(b'"') => to(&[b"\"".as_slice(), &vec![b'#'; marks]].concat(), marks + 2),
+                Some(b'"') => {
+                    to(&[b"\"".as_slice(), &vec![b'#'; marks]].concat(), marks + 2)
+                }
                 _ => 1,
             }
         }
