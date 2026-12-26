@@ -96,6 +96,11 @@ impl Server {
                 Ok(caller) => caller,
                 Err(error) => {
                     tracing::warn!(%error, "co daemon: a connection's peer cannot be read");
+                    if Unaccepted::of(&error) == Unaccepted::ForNow {
+                        // Linux names the peer by a descriptor: without one left it waits as an accept does.
+                        drop(stream);
+                        Unaccepted::outlast(error)?;
+                    }
                     continue;
                 }
             };

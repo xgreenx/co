@@ -213,12 +213,18 @@ impl Process {
     /// counts no uses of a pid. A pid comes round again only after every other one, long past one tick. None when no
     /// process runs at it.
     #[cfg(not(target_os = "macos"))]
+    pub fn version(self) -> Option<i32> {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0)).ok()?;
+        Process::version_in(&stat)
+    }
+
+    /// The pid version in the text of a `/proc/<pid>/stat`.
+    #[cfg(not(target_os = "macos"))]
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the low bits tell two uses of a pid apart"
     )]
-    pub fn version(self) -> Option<i32> {
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0)).ok()?;
+    fn version_in(stat: &str) -> Option<i32> {
         // After the name, which ends at the last `)`, the start is the twentieth field.
         let ticks: u64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
         Some(ticks as i32)
@@ -234,7 +240,7 @@ impl Process {
         // SAFETY: the kernel opened `handle` for this call, and nothing else holds it.
         let handle = unsafe { OwnedFd::from_raw_fd(handle) };
         let process = Process(peer.pid);
-        let version = process.version();
+        let version = Process::version_in(&std::fs::read_to_string(format!("/proc/{}/stat", peer.pid))?);
         // The handle is readable once its process exited.
         let now = Timespec { tv_sec: 0, tv_nsec: 0 };
         let exited = poll(&mut [PollFd::new(&handle, PollFlags::IN)], Some(&now))? > 0;
