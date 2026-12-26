@@ -7,16 +7,19 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use co_core::company::OWNER;
 use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::files::{Attached, Files, Picked, Sum};
+use co_messages::messages::WATCHER;
 use co_messages::messages::record::Sent;
 use co_messages::msg::answer_files::{NoteFiles, NoteFilesRoute};
 use co_messages::queue::{Resolve, Resolved};
 use co_messages::word::{Came, Company, Form, Word, WordMail, Words, WorkNotices};
 use co_store::called::called;
 use co_store::task::{Task, Tasks as _};
+use jiff::SignedDuration;
 use tempfile::TempDir;
 
 use crate::question_owner::{Book, questioning};
@@ -325,6 +328,43 @@ fn a_comment_at_a_row_asks_the_managers() {
         ([BOSS.to_owned()].as_slice(), false)
     );
     assert_eq!(sent[0].text, "About T-0001/Oven: is it off?");
+}
+
+/// Breaks: tell of it before its time, at each look, or after its answer; tell of a word about a whole task, whose team
+/// lead has it; or tell of an old one for ever.
+#[test]
+fn a_comment_nobody_answers_in_ten_minutes_is_told_to_the_managers_once() {
+    let post = Post::new();
+    let comment = |row: Option<&str>| Word::About {
+        task: "T-0001".parse().expect("a task"),
+        row: row.map(|row| row.parse().expect("a row")),
+        text: "is it off?".to_owned(),
+    };
+    let [oven, door] = ["Oven", "Door"].map(|row| post.say(1 + u8::from(row == "Door"), comment(Some(row)))[0].id);
+    post.say(3, comment(None));
+    post.answer(BOSS, door, "It is shut.", false).expect("an answer");
+    let told = |minutes: i64| {
+        let now = start() + SignedDuration::from_mins(minutes);
+        let next = WordMail {
+            clock: Arc::new(StoppedAt(now)),
+            ..post.next()
+        };
+        next.tend();
+        let ids = next
+            .room
+            .read(|mailroom| mailroom.traffic().sent_since(WATCHER, start().into()));
+        let sent = ids.into_iter().map(|id| next.room.logged(id));
+        let waits = sent.filter(|sent| sent.text.contains("waits"));
+        waits.map(|sent| (sent.text, sent.to)).collect::<Vec<_>>()
+    };
+    assert_eq!(told(9), []);
+    assert_eq!(told(61), [], "it is an old one");
+    let text = format!(
+        "W-0001 waits 10 minutes for its answer: About T-0001/Oven: is it off?\nAnswer it with `co msg send owner --re {oven}`."
+    );
+    let once = [(text, vec![BOSS.to_owned()])];
+    assert_eq!(told(11), once);
+    assert_eq!(told(12), once);
 }
 
 /// Break: tell the sentence alone, and its reader takes a yes from the internet for one from inside.
