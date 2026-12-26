@@ -16,6 +16,7 @@ use co_github::{
     RunEvent,
 };
 use co_run::{
+    Host,
     HostedEnd,
     Lane,
     Place,
@@ -105,7 +106,7 @@ impl Desk {
             public: true,
             part: None,
             in_turn: None,
-            whole: false,
+            github: None,
         }
     }
 
@@ -316,7 +317,7 @@ fn a_whole_run_has_one_end_once_all_that_share_it_ended() {
         let mut case = Case::new();
         let what = What {
             command: ["cargo", "test", "--workspace"].map(str::to_owned).to_vec(),
-            whole: true,
+            github: Some(Host::Linux),
             ..Desk::named()
         };
         let (place, news) = desk.added(&case.commit, what);

@@ -19,7 +19,10 @@ use co_core::{
     CommandRunner,
     Sha,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use signal_hook::{
     consts::SIGTERM,
     iterator::{
@@ -91,7 +94,8 @@ impl RunBranch {
 }
 
 /// Which of GitHub's machines run a job.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Host {
     /// Those of macOS, for a test that starts a sandbox.
     Mac,

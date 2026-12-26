@@ -270,7 +270,7 @@ impl Bench {
             public: false,
             part: None,
             in_turn: None,
-            whole: false,
+            github: None,
         })
     }
 
@@ -1555,7 +1555,7 @@ fn a_whole_run_is_pushed_in_a_commit_of_its_own_and_only_where_it_may_be_public(
 -> Outcome {
     let bench = shared()?;
     let whole = |what| What {
-        whole: true,
+        github: Some(Host::Linux),
         ..what
     };
     let known = whole(bench.run(&EVERY)?);

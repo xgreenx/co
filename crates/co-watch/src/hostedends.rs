@@ -116,7 +116,7 @@ impl<G: GitHub> HostedEnds<G> {
             return Ok(());
         };
         let (at, command, github) = ((repo, commit), &what.command, &*self.github);
-        let end = if what.whole {
+        let end = if what.github == Some(Host::Linux) {
             let whole = leaves.whole(repo);
             let said = whole.map(|whole| Said::of_whole(whole, at, command, github));
             said.transpose()?.and_then(|said| said.ends(Host::Linux))

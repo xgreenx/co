@@ -57,6 +57,7 @@ use signal_hook::{
 
 use crate::{
     away::{
+        Host,
         Sends,
         Stays,
     },
@@ -332,8 +333,10 @@ impl Turn {
             self.command(starts)
         };
         match end {
-            End::Refused | End::Unstarted(_) if self.entry.what.whole => {
-                self.entry.what.whole = false;
+            End::Refused | End::Unstarted(_)
+                if self.entry.what.github == Some(Host::Linux) =>
+            {
+                self.entry.what.github = None;
                 return self.anew().map(Some);
             }
             End::Refused if let Some(tried) = tried => {
@@ -489,7 +492,7 @@ impl Turn {
         };
         let ends = match what.server {
             Some(_) => "not run",
-            None if what.whole => "at the other machine",
+            None if what.github.is_some() => "at the other machine",
             None => "here",
         };
         if let Err(error) = writeln!(

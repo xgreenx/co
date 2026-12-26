@@ -298,7 +298,11 @@ impl Away<'_> {
             address: self.github,
             runner: self.runner,
         };
-        let hosted = match self.leaves.hosted(repo).filter(|_| !what.whole) {
+        let hosted = match self
+            .leaves
+            .hosted(repo)
+            .filter(|_| what.github != Some(Host::Linux))
+        {
             Some(hosted) => hosted.picked(&git, tree, &what.command)?,
             None => None,
         };
@@ -333,7 +337,7 @@ impl Away<'_> {
             command: command.clone(),
             hosted: Some(host),
         };
-        if what.whole {
+        if what.github == Some(Host::Linux) {
             let goes = files().and_then(public)?;
             // A commit of its own: a request's checks stand on the one that GitHub shows.
             let commit = git.commit(&goes, &git.tree_of(&goes)?)?;

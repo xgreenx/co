@@ -67,6 +67,7 @@ use co_run::{
     Files,
     Follow,
     GRACE,
+    Host,
     Lane,
     Lanes,
     Out,
@@ -328,7 +329,7 @@ impl Machine {
             public: false,
             part: None,
             in_turn: None,
-            whole: false,
+            github: None,
         }
     }
 
@@ -1046,14 +1047,14 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
 }
 
-/// Breaks: count a run that GitHub's machines have among those that take a place there; or have it wait for one.
+/// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
 #[test]
-fn a_run_that_github_shares_takes_no_place_on_another_machine() {
+fn a_run_that_github_has_takes_no_place_on_another_machine() {
     let machine = Machine::new();
-    let add = |whole| {
+    let add = |github| {
         let what = What {
             lane: Lane::Away,
-            whole,
+            github,
             ..machine.what(&["true"])
         };
         let place = machine.runs.add(what, SystemClock.now().into());
@@ -1066,7 +1067,8 @@ fn a_run_that_github_shares_takes_no_place_on_another_machine() {
             .standing(place.entry(), NonZeroUsize::MIN, looks);
         standing.expect("a look")
     };
-    let [first, other, second] = [add(true), add(false), add(true)];
+    let [first, other, second] =
+        [add(Some(Host::Linux)), add(None), add(Some(Host::Mac))];
     assert_eq!(standing(&other), Standing::First(1));
     assert_eq!(standing(&first), Standing::Aside);
     assert_eq!(standing(&second), Standing::Aside);

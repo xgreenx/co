@@ -358,7 +358,7 @@ impl Case {
             public: false,
             part: None,
             in_turn: None,
-            whole: false,
+            github: None,
         };
         let runs = Runs::at(self.queue.path()).unwrap();
         let place = runs.add(what, added.parse().unwrap()).unwrap();

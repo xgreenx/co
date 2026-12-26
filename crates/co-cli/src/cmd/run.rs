@@ -437,7 +437,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.
     fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
-        if what.mac.is_some() || what.whole {
+        if what.mac.is_some() || what.github == Some(Host::Linux) {
             return Ok(false);
         }
         match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
@@ -806,14 +806,15 @@ impl AddArgs {
             mac: self.mac,
             server,
             public: self.public,
-            whole: false,
+            github: None,
             part: front
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
             in_turn: None,
         };
-        if what.server.is_none() && queue.hosted(&what, lanes)? {
-            what.server = Some(SANDBOXED.to_owned());
+        if queue.hosted(&what, lanes)? {
+            what.github = Some(Host::Mac);
+            what.server.get_or_insert_with(|| SANDBOXED.to_owned());
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
@@ -848,8 +849,9 @@ impl AddArgs {
             }
             said => {
                 // A request's own check gives the answer soon.
-                what.whole =
-                    lanes.shares_out(&what) && !matches!(said, Ok(Some(Said::Going(_))));
+                if lanes.shares_out(&what) && !matches!(said, Ok(Some(Said::Going(_)))) {
+                    what.github = Some(Host::Linux);
+                }
                 let wait = match &said {
                     Ok(Some(Said::Unseen)) => {
                         Some("has not seen these files: commit them, push a draft pull request and go on".to_owned())
@@ -885,15 +887,15 @@ impl AddArgs {
             _ => queue.goes(what, lanes),
         };
         let mut shared = String::new();
-        if what.whole
+        if what.github == Some(Host::Linux)
             && let Goes::Here(why) | Goes::Not(why) = goes(&what)
         {
-            what.whole = false;
+            what.github = None;
             shared = format!("GitHub's Linux machines do not take it: {why}\n");
         }
-        let goes = match what.whole {
-            true => Goes::There,
-            false => goes(&what),
+        let goes = match what.github {
+            Some(Host::Linux) => Goes::There,
+            _ => goes(&what),
         };
         let here = match goes {
             Goes::There => String::new(),
@@ -1121,7 +1123,7 @@ impl HoldArgs {
             server: None,
             public: false,
             part: self.span.or(longest),
-            whole: false,
+            github: None,
             in_turn: None,
         })?;
         Ok(format!(

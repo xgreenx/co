@@ -1010,7 +1010,7 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
         public: false,
         part: None,
         in_turn: None,
-        whole: false,
+        github: None,
     };
     let add = |crowding: &Crowding, commit: &str, at: &str| {
         let at = format!("2026-12-17T{at}:00+00:00").parse().expect("a time");
