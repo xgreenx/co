@@ -1440,7 +1440,7 @@ impl Named {
         fn names_no<T: FromStr>(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| text.parse::<T>().is_err())
         }
-        fn is_no_change(text: &String) -> bool {
+        fn is_no_change(text: &str) -> bool {
             text.parse::<ChangeName>().is_err()
         }
         fn names_no_commit(text: &Option<String>) -> bool {
@@ -1450,8 +1450,10 @@ impl Named {
             "pr" | "pr-row" | "pr-row-left" | "pr-joined" | "pr-look" | "pr-helped"
             | "settled" | "tagged" | "untagged" => names_no::<ChangeName>(&named.url),
             "shape-asked" | "shape-settled" => names_no::<ChangeName>(&named.pr),
-            "look-opened" | "look-later" => named.requests.iter().any(is_no_change),
-            "left" => named.handed_on.keys().any(is_no_change),
+            "look-opened" | "look-later" => {
+                named.requests.iter().any(|name| is_no_change(name))
+            }
+            "left" => named.handed_on.keys().any(|name| is_no_change(name)),
             "outside" => names_no::<PullRequestRef>(&named.url),
             "change-opened" => {
                 names_no::<ChangeId>(&named.change)
