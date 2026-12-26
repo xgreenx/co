@@ -63,7 +63,7 @@ impl Desk {
         let mut listed = Vec::new();
         for (id, head, conclusion, told) in runs {
             let (head, told) = (Desk::commit(head), Desk::commit(told));
-            let index = format!(r#"{{"commit":"{told}","items":[],"traits":[]}}"#);
+            let index = format!(r#"{{"commit":"{told}","items":[],"traits":[],"test_modules":[]}}"#);
             github.run_files.insert((*id, format!("callers-{head}")), index);
             listed.push(WorkflowRun {
                 id: *id,
