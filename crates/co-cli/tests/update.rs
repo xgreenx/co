@@ -4797,13 +4797,14 @@ fn a_version_waits_until_the_main_checkout_has_moved() {
     let versions = Versions::open("");
     let folder = versions.checkout._folder.path().join("co-update/versions");
     let moves = Turn::of_a_move(&folder).expect("the folder").expect("its turn");
+    let (ends, ended) = mpsc::channel();
     thread::scope(|scope| {
-        let version = scope.spawn(|| versions.go("0.3.0").map_err(|e| e.to_string()));
-        // Long enough to be refused in; one that starts later finds the move over.
-        thread::sleep(Duration::from_millis(300));
-        assert!(!version.is_finished(), "it ended beside the move");
+        scope.spawn(|| ends.send(versions.go("0.3.0").map_err(|e| e.to_string())));
+        // Nothing announces that it waits; one that starts later finds the move over.
+        let beside = ended.recv_timeout(Duration::from_millis(300));
+        assert!(beside.is_err(), "it ended beside the move: {beside:?}");
         drop(moves);
-        version.join().expect("the version").expect("a request");
+        ended.recv().expect("the version").expect("a request");
     });
 }
 
