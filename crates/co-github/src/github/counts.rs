@@ -148,8 +148,6 @@ pub struct Limits {
     pub rest: Limit,
     /// GraphQL's, by the hour.
     pub graphql: Limit,
-    /// The search's, by the minute.
-    pub search: Limit,
 }
 
 /// GitHub's answer at `rate_limit`.

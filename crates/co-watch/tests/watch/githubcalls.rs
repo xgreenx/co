@@ -15,8 +15,7 @@ use jiff::Timestamp;
 fn a_minute_with_calls_writes_one_line_with_the_most_asked_route_first() {
     let repository = Answer::ok(r#"{"default_branch": "main"}"#);
     let job = Answer::ok("a log");
-    let limits = r#"{"resources": {"core": {"limit": 5000, "used": 7}, "graphql": {"limit": 6000, "used": 90},
-        "search": {"limit": 30, "used": 0}}}"#;
+    let limits = r#"{"resources": {"core": {"limit": 5000, "used": 7}, "graphql": {"limit": 6000, "used": 90}}}"#;
     let script = ScriptedGh::new(&[job, repository.clone(), repository, Answer::ok(limits)]);
     let counts = Counts::default();
     let github = Arc::new(script.gh().counted_in(counts.clone()));
