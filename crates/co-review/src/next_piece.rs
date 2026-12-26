@@ -219,8 +219,8 @@ impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
     /// it. Only for a member the company names next pieces to, none under the owner's hold, and none before a
     /// fresh conversation that the company asks of it: its own rows that it can start, else those that `co take` gives
-    /// it, the free ones before those that name another member; of each, those first that nobody else heard of in the
-    /// last [`OFFERED`], in the one order that rows are offered in.
+    /// it, but for one it gave back, the free ones before those that name another member; of each, those first that
+    /// nobody else heard of in the last [`OFFERED`], in the one order that rows are offered in.
     pub fn next_piece(&self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
             member,
@@ -233,7 +233,7 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
-        if self.awaiting_fresh(&roster)?.contains_key(&member.session) {
+        if !self.awaiting_fresh(&roster, Some(&member.session))?.is_empty() {
             return Ok(None);
         }
         let board = self.board(&roster)?;
@@ -259,7 +259,7 @@ impl Company<'_> {
             let mut others = hearers.iter().filter(|one| one.member != member.session);
             others.any(|one| one.is(piece))
         };
-        free.retain(new);
+        free.retain(|piece| new(piece) && !board.gave_back(piece, member));
         free.sort_by_key(|piece| (piece.meant_for().is_some(), offered(piece)));
         let next = own.into_iter().find(new).or_else(|| free.into_iter().next());
         let Some(FreeRow { task, row }) = next else {

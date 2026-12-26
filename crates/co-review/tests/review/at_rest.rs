@@ -65,7 +65,8 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
             "M-0012 asks lead-1 something, and nothing holds them to it. If you wait for it, send it again as an ask: \
              `co msg send lead-1 --body-file -`.\n\
              {task} A, which you took, has no open request, no run and nothing it waits for: Work. Go on with it, or say \
-             what holds it: send that as an ask, or let the row go with `co leave {task}/A \"<question>\"`.\n\
+             what holds it: send that as an ask, or let the row go with `co leave {task}/A \"<question>\"`. If \
+             you can't get to it, give it back: `co leave {task}/A --back \"<why>\"`.\n\
              If neither fits, or a command of yours still works on it, end your turn: it ends then."
         )
     );

@@ -658,6 +658,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
 
+    /// What the approves of `pr` at `head` lack for its merge, in words; none where every review it needs is in.
+    pub fn lacks_at(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<Option<String>, CompanyError> {
+        let listing = self.store.as_ref().tasks()?;
+        let approved = Approved::read(&listing, self.config, github, self.carry.as_mut(), (pr, head))?;
+        Ok(approved.lacks())
+    }
+
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
     pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {

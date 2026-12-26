@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves;
 use co_core::{PrState, Refusal, RowCancelled};
+use co_fixtures::orders::Orders as _;
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
 use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
@@ -83,11 +84,10 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
         "Attic | dev-1 | any | 3 | | | | done",
     ];
     page.write("T-0001", "plan.md", &plan(&rows));
-    page.orders(&[
-        r#""kind":"tasks","base":0,"keys":["T-0002","T-0001"]"#,
-        r#""kind":"subtasks","base":0,"of":"T-0001","keys":["T-0001/Till","T-0001/Menu"]"#,
-        r#""kind":"set","base":0,"keys":[{"key":"T-0001/Menu","ahead":[]}]"#,
-    ]);
+    let store = page.store();
+    store.order_tasks(&["T-0002", "T-0001"]);
+    store.order_rows("T-0001", &["Till", "Menu"]);
+    store.put_first("T-0001", "Menu");
     page.log("T-0001", 5, "local_dev", settled(&format!("{PR}3"), PrState::Merged));
     let [draft, open, merged] = [7, 8, 3].map(|n| format!("{PR}{n}"));
     let mut till = standing(

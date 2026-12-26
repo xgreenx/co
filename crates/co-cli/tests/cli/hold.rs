@@ -194,6 +194,7 @@ impl Case {
             fresh_reviews: None,
             allowance: 5,
             questions: Box::new(Untold),
+            stages: Box::new(Untold),
             work: PathBuf::new(),
         }
         .read()
