@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use clap::Args;
 use co_callers::{Asked, Count, Shelf, Step, TraceShelf, Traces, Way};
-use co_core::{PullRequestRef, Refusal, ShortSha as _, System};
+use co_core::{PullRequestRef, Refusal, System};
 
 use super::{By, Here, name};
 use crate::Context;
