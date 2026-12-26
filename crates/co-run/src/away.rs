@@ -12,6 +12,7 @@ use serde::Deserialize;
 use crate::entry::What;
 use crate::lanes::{NamedTests, Program};
 
+mod door;
 mod git;
 mod machine;
 mod macos;
@@ -19,7 +20,7 @@ mod seen;
 mod sends;
 
 use git::{Change, Git};
-pub use machine::{Machine, Parcel};
+pub use machine::{Machine, Parcel, Reach};
 use macos::MacCode;
 use seen::{GitHub, Shown};
 pub use sends::Sends;

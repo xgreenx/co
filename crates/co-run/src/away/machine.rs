@@ -3,18 +3,21 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write};
-use std::net::IpAddr;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::net::{IpAddr, Shutdown};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::LazyLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{AsSeen as _, Repo, Sha, pattern};
+use co_core::{AsSeen as _, Repo, Sha, Whole as _, pattern};
 use regex::Regex;
 use serde::Serialize;
 
+use super::door::{Pieces, Side, relay};
 use super::{Job, Stays};
 
 /// What the machine says while every place is taken: how many calls came earlier.
@@ -58,11 +61,20 @@ struct Asked<'a> {
     send: &'static str,
 }
 
-/// Another machine, as the words of the call that reaches it.
+/// How a call reaches the machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The program of the call and its words.
+    Program(Vec<String>),
+    /// The socket of whoever makes the call for this process.
+    Door(PathBuf),
+}
+
+/// Another machine, and how a call reaches it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
-    /// The program of the call and its words.
-    pub call: Vec<String>,
+    /// The way there.
+    pub call: Reach,
     /// How long it may take to say its first line.
     pub opens: Duration,
     /// How long it may then say nothing: a proof is silent until its end.
@@ -122,13 +134,43 @@ impl Machine {
         );
         call.extend(["-l", "job", "--"].map(str::to_owned));
         call.extend([address.to_string(), "job".to_owned()]);
-        Ok(Machine {
+        Ok(Machine::by(Reach::Program(call)))
+    }
+
+    /// The machine that whoever listens at `socket` calls.
+    pub fn through(socket: PathBuf) -> Machine {
+        Machine::by(Reach::Door(socket))
+    }
+
+    fn by(call: Reach) -> Machine {
+        Machine {
             call,
             opens: Duration::from_secs(20),
             // Its jobs end after 30 minutes.
             silent: Duration::from_secs(31 * 60),
             kept: 2_000_000,
-        })
+        }
+    }
+
+    /// Makes the call for the process at the other end of `caller`, which decides what goes over.
+    pub fn relays(&self, caller: &UnixStream) -> io::Result<()> {
+        match &self.call {
+            Reach::Program(call) => relay(&mut Machine::command(call)?, caller),
+            Reach::Door(_) => Err(io::Error::other("a call goes through one door")),
+        }
+    }
+
+    /// The program of `call`, with nothing of what the session holds.
+    fn command(call: &[String]) -> io::Result<Command> {
+        let (program, words) = call
+            .split_first()
+            .ok_or_else(|| io::Error::other("the call has no program"))?;
+        let mut command = Command::new(program);
+        command
+            .args(words)
+            .env_clear()
+            .envs([("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")]);
+        Ok(command)
     }
 
     /// Runs `job` and gives the exit code of its command. `files` makes what goes over, told which commit the machine holds
@@ -153,34 +195,19 @@ impl Machine {
         let mut sent =
             serde_json::to_vec(&asked).map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
         sent.push(b'\n');
-        let (program, words) = self
+        let (mut call, mut to, lines) = self
             .call
-            .split_first()
-            .ok_or_else(|| Stays::here("the call has no program"))?;
-        let mut call = Command::new(program);
-        // What the session holds stays here.
-        call.args(words)
-            .env_clear()
-            .envs([("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")]);
-        call.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let child = call
-            .spawn()
+            .start()
             .map_err(|error| Stays::Here(format!("the call does not start: {error}")))?;
-        let mut call = Call(child);
         let mut heard = Heard {
             job,
             said: Said {
-                lines: call.lines()?,
+                lines,
                 patience: self.opens,
                 silent: self.silent,
             },
             log: Log::of(log, self.kept),
         };
-        let mut to = call
-            .0
-            .stdin
-            .take()
-            .ok_or_else(|| Stays::here("the call hears nothing"))?;
         // A machine that is closed ends the call before it read all, and says so by its silence.
         let told = to.write_all(&sent);
         let parcel = match job.public {
@@ -204,7 +231,8 @@ impl Machine {
             if public {
                 to.write_all(kind.as_bytes())?;
             }
-            to.write_all(bytes)
+            to.write_all(bytes)?;
+            to.end()
         });
         heard.end(&mut call, waits)
     }
@@ -214,17 +242,90 @@ impl Machine {
     }
 }
 
+impl Reach {
+    /// The call, its input and the lines it says.
+    fn start(&self) -> io::Result<(Call, Input, Receiver<String>)> {
+        match self {
+            Reach::Program(call) => {
+                let mut command = Machine::command(call)?;
+                command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null());
+                let mut child = command.spawn()?;
+                let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+                    return Err(io::Error::other("the call has no input or output"));
+                };
+                let lines = Call::lines(output);
+                Ok((Call::Child(child), Input::Child(input), lines))
+            }
+            Reach::Door(socket) => {
+                let stream = UnixStream::connect(socket)?;
+                let side = Side::of(stream.try_clone()?);
+                let input = Input::Door(Pieces(stream.try_clone()?));
+                let code = side.code();
+                Ok((Call::Door { stream, code }, input, Call::lines(side)))
+            }
+        }
+    }
+}
+
+/// Where a job goes in.
+enum Input {
+    Child(ChildStdin),
+    Door(Pieces<UnixStream>),
+}
+
+impl Input {
+    /// Says that nothing more comes.
+    fn end(self) -> io::Result<()> {
+        match self {
+            Input::Child(input) => {
+                drop(input);
+                Ok(())
+            }
+            Input::Door(pieces) => pieces.end(0),
+        }
+    }
+}
+
+impl Write for Input {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Input::Child(input) => input.write(bytes),
+            Input::Door(pieces) => pieces.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Input::Child(input) => input.flush(),
+            Input::Door(pieces) => pieces.flush(),
+        }
+    }
+}
+
 /// A call under way, which ends with this value.
-struct Call(Child);
+enum Call {
+    Child(Child),
+    Door {
+        stream: UnixStream,
+        /// The call's exit code, behind the last of what it says.
+        code: Arc<Mutex<Option<i32>>>,
+    },
+}
 
 impl Call {
-    /// The lines it says, a very long one in pieces.
-    fn lines(&mut self) -> Result<Receiver<String>, Stays> {
-        let out = self
-            .0
-            .stdout
-            .take()
-            .ok_or_else(|| Stays::here("the call says nothing"))?;
+    /// Its exit code, once it said its last line.
+    fn code(&mut self) -> Option<i32> {
+        match self {
+            Call::Child(child) => child.wait().ok()?.code(),
+            Call::Door { code, .. } => *code.lock().whole(),
+        }
+    }
+
+    /// The lines that `out` says, a very long one in pieces.
+    fn lines(out: impl Read + Send + 'static) -> Receiver<String> {
         let (told, lines) = mpsc::sync_channel(AHEAD);
         thread::spawn(move || {
             let mut out = BufReader::new(out);
@@ -242,15 +343,22 @@ impl Call {
                 }
             }
         });
-        Ok(lines)
+        lines
     }
 }
 
 impl Drop for Call {
     fn drop(&mut self) {
         // One that ended already is no fault.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        match self {
+            Call::Child(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Call::Door { stream, .. } => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
     }
 }
 
@@ -343,7 +451,7 @@ impl<W: Write> Heard<'_, W> {
             .and_then(|end| end[2].parse::<u8>().ok())
             .map(i32::from);
         // The call ends with the job's code too.
-        let ended = code.filter(|code| call.0.wait().is_ok_and(|status| status.code() == Some(*code)));
+        let ended = code.filter(|code| call.code() == Some(*code));
         let code = ended.ok_or_else(|| Stays::Shut("the other machine was lost before the end".to_owned()))?;
         let tests = ran.tests.unwrap_or(0);
         if tests == 0 {
