@@ -89,14 +89,22 @@ impl Sending {
             .map_err(|e| e.or(NotOrdered::Unlogged))
     }
 
-    /// Writes down what GitHub showed of order `n`, which ends it.
+    /// Writes down what GitHub showed of order `n`, which ends it; nothing where another reader ended it first.
     pub fn order_ended(&self, n: u32, seen: Seen) -> Result<(), Refusal> {
         let ended = OrderEnded {
             n,
             at: self.clock.now().into(),
             seen: self.secrets.without_secrets(seen),
         };
-        let staged = |_: &Mailroom| Ok::<_, Refusal>((vec![Record::OrderEnded(ended.clone())], ()));
+        let staged = |mailroom: &Mailroom| {
+            let open = mailroom.open_orders().any(|order| order.n == n);
+            let records = if open {
+                vec![Record::OrderEnded(ended.clone())]
+            } else {
+                Vec::new()
+            };
+            Ok::<_, Refusal>((records, ()))
+        };
         self.room
             .append(staged, |_, ()| ())
             .map_err(|e| e.or(|e| Refusal::new(format!("the end of order {n} did not log: {e}"))))

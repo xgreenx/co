@@ -77,10 +77,10 @@ impl RunOrders {
         }
     }
 
-    /// Why `now` takes no order: a run of another's code, one that waits for a person, one that deploys, or one whose
-    /// inputs GitHub doesn't tell again.
-    fn refuses(&self, run: &RunRef, now: &ActionsRun) -> Option<String> {
-        let file = now.path.rsplit('/').next().unwrap_or(&now.path);
+    /// Why `now` takes order `does`: a run of another's code, one that waits for a person, one that deploys, or a start
+    /// again of one whose inputs GitHub doesn't tell again.
+    fn refuses(&self, run: &RunRef, now: &ActionsRun, does: OnRun) -> Option<String> {
+        let file = now.workflow();
         let deploys = self.deploys.contains(&(run.repo.clone(), file.to_owned()));
         if !now.head_repo.eq_ignore_ascii_case(&run.repo.to_string()) {
             Some(format!("{run} runs code of {}, another repository", now.head_repo))
@@ -90,7 +90,7 @@ impl RunOrders {
             Some(format!("{run} waits for an environment's approval"))
         } else if deploys {
             Some(format!("{run} is of {file}, which deploys: its owner starts it"))
-        } else if now.event.hides_inputs() {
+        } else if does == OnRun::Again && now.event.hides_inputs() {
             Some(format!(
                 "{run} was started by hand or by a program, with inputs GitHub doesn't tell again"
             ))
@@ -137,7 +137,7 @@ impl RunOrders {
     }
 }
 
-impl Answer<RunOrderRoute> for RunOrders {
+impl Answer<RunOrderRoute> for Arc<RunOrders> {
     fn answer(&self, asking: &Asking, order: RunOrder) -> Result<Seen, Refusal> {
         if !self.staff.reach()?.directory.is_manager(asking.member.as_str()) {
             return Err(Refusal::new("only a manager orders a run started again or stopped"));
@@ -151,7 +151,7 @@ impl Answer<RunOrderRoute> for RunOrders {
             )));
         }
         let now = self.github.run(&run).map_err(Refusal::of)?;
-        if let Some(why) = self.refuses(&run, &now) {
+        if let Some(why) = self.refuses(&run, &now, order.does) {
             return Err(Refusal::new(why));
         }
         self.settle();

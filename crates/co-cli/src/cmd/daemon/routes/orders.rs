@@ -1,6 +1,7 @@
 //! The managers' orders of acts on GitHub, which the company's daemon alone takes.
 
 use std::sync::Arc;
+use std::thread;
 
 use co_core::Acts;
 use co_github::AskAgain;
@@ -23,7 +24,16 @@ impl Common<'_> {
         }
         match self.run_orders() {
             Ok(orders) => {
-                orders.settle();
+                // GitHub is read for the orders a stopped daemon left beside the start, which binds the socket
+                // meanwhile; each order reads them again before it acts.
+                let orders = Arc::new(orders);
+                let settling = Arc::clone(&orders);
+                if let Err(error) = thread::Builder::new()
+                    .name("co open orders".to_owned())
+                    .spawn(move || settling.settle())
+                {
+                    tracing::warn!(%error, "co daemon: the open orders are read at the next order");
+                }
                 vec![Arc::new(Served::<RunOrderRoute, _>::of(orders, self.identify.clone()))]
             }
             Err(error) => {

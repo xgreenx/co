@@ -144,7 +144,7 @@ impl Desk {
 
     /// `who`'s `order`.
     fn order(&self, orders: RunOrders, who: &'static str, order: &RunOrder) -> Result<Seen, String> {
-        Desk::ask::<RunOrderRoute, _>(orders, who, order)
+        Desk::ask::<RunOrderRoute, _>(Arc::new(orders), who, order)
     }
 
     /// The orders without an end, by number.
@@ -213,10 +213,10 @@ fn an_order_acts_as_the_app_alone() {
     assert!(hands.started().is_empty());
 }
 
-/// Break: drop any one refusal, and its run starts.
+/// Break: drop any one refusal, and its run starts; or keep the ref GitHub writes behind a workflow path.
 #[test]
 fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_hand_takes_no_order() {
-    let cases: [(&[(&str, &str)], &str); 6] = [
+    let cases: [(&[(&str, &str)], &str); 7] = [
         (
             &[("head_repository", r#"{"full_name": "eve/company"}"#)],
             "another repository",
@@ -227,6 +227,10 @@ fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_ha
             "an environment's approval",
         ),
         (&[("path", r#"".github/workflows/deploy.yml""#)], "which deploys"),
+        (
+            &[("path", r#"".github/workflows/deploy.yml@refs/heads/main""#)],
+            "which deploys",
+        ),
         (&[("event", r#""workflow_dispatch""#)], "started by hand"),
         (&[("event", r#""repository_dispatch""#)], "started by hand"),
     ];
@@ -243,6 +247,29 @@ fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_ha
         assert!(why.contains(said), "{said}: {why}");
         assert_eq!((hands.started(), desk.next()), (Vec::new(), 1), "{said}");
     }
+}
+
+/// A stop needs no inputs, so a run started by hand ends on a manager's order like any other.
+///
+/// Break: refuse every order on a run whose inputs GitHub doesn't tell again.
+#[test]
+fn a_run_started_by_hand_is_stopped() {
+    let desk = Desk::new();
+    let github = ScriptedGh::new(&[Answer::ok(github_run(&[
+        ("event", r#""workflow_dispatch""#),
+        ("status", r#""in_progress""#),
+        ("conclusion", "null"),
+    ]))]);
+    let hands = Hands::showing(runs());
+    assert_eq!(
+        desk.order(
+            desk.orders(&github, &hands, true),
+            BOSS,
+            &ordered(OnRun::Stop, Some(run()), None)
+        ),
+        Ok(runs())
+    );
+    assert_eq!(hands.started().len(), 1);
 }
 
 /// Break: take the order's own link over the message's, and an answer to one ask stops another run; or take a message
