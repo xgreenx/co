@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use co_core::Home;
 use co_core::daemon::{Request, Socket, StoreId, StoreKind};
@@ -15,7 +17,8 @@ use crate::ran::short_home;
 use crate::stand_in::{Answer, StandIn};
 
 /// Breaks: ask GitHub beside a daemon that tells, and the hourly limit goes; take its failed fetch for no answer, and
-/// GitHub's shorter list decides; ask a daemon again that gave no answer, and each compare waits for it; or refuse where no daemon is there or an older one knows no such question.
+/// GitHub's shorter list decides; ask a daemon again that gave no answer, and each compare waits for it; or
+/// refuse where no daemon is there or an older one knows no such question.
 #[test]
 fn a_command_asks_the_daemon_and_github_only_where_none_tells() {
     let origin = TempDir::new().expect("a folder");
@@ -69,11 +72,8 @@ fn a_command_asks_the_daemon_and_github_only_where_none_tells() {
             ("older" | "none", Ok(compare)) => {
                 assert_eq!(compare.merge_base, base.as_str());
                 let again = daemon.compare(&github, &REPO.parse().expect("a repository"), (&base, &head));
-                assert_eq!(
-                    again.expect("GitHub tells").merge_base,
-                    base.as_str(),
-                    "it asks that daemon once"
-                );
+                assert_eq!(again.expect("GitHub tells").merge_base, base.as_str());
+                assert!(questions.load(Ordering::Relaxed) <= 1, "it asks that daemon once");
             }
             (case, compared) => panic!("{case}: {compared:?}"),
         }
