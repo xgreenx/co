@@ -293,6 +293,7 @@ impl VerdictArgs {
             pr,
             sha: &head,
             callers,
+            linted: None,
         };
         let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
         // The questions stand without the words of before.

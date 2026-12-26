@@ -142,9 +142,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             pr: link,
             sha: &pr.head_sha,
             callers: &NoCallers,
+            linted,
         };
-        let head =
-            self.head_now(&mut HeadTexts::new(github, at).linted(linted), &questions)?;
+        let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
         let waits = |head: &AskedHead| {
             let open = head.questions(|standing| *standing == Standing::Open);
             open.iter().any(|question| {

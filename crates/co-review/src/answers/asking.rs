@@ -102,6 +102,8 @@ pub struct AskedAt<'a> {
     pub sha: &'a Sha,
     /// Tells what its change reaches.
     pub callers: &'a dyn Callers,
+    /// What the lints say of the change; none where nobody asked them.
+    pub linted: Option<&'a Linted>,
 }
 
 /// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
@@ -127,8 +129,6 @@ pub(crate) struct HeadTexts<'a, G> {
     unindexed: Option<Sha>,
     /// What the change reaches, once it is followed.
     followed: Option<Option<Reaches>>,
-    /// What the lints say of the change; none where nobody asked them.
-    linted: Option<&'a Linted>,
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
@@ -140,13 +140,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             read: HashMap::new(),
             unindexed: None,
             followed: None,
-            linted: None,
         }
-    }
-
-    /// The same where the lints read the change.
-    fn linted(self, linted: Option<&'a Linted>) -> HeadTexts<'a, G> {
-        HeadTexts { linted, ..self }
     }
 
     /// What the change does to each file; none where GitHub cuts the list. A file that `questions` don't read may lack its
@@ -394,7 +388,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             (Some(_), None) => None,
             _ => Some(texts.asked(questions, &log, reaches.as_ref())?),
         };
-        let asked = AskedHere::linted(asked, here, texts.linted, &questions.lints);
+        let asked = AskedHere::linted(asked, here, texts.at.linted, &questions.lints);
         Ok((log, asked))
     }
 
@@ -521,13 +515,12 @@ impl Company<'_, Store> {
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
-    /// where no questions are on, or nobody of the staff wrote it. `linted` is what the lints say of the head. The questions past the limit come with `all`. In
+    /// where no questions are on, or nobody of the staff wrote it. The questions past the limit come with `all`. In
     /// `told` a head that can't be asked is a line of it, unless `given` would be lost.
     pub fn ask_author(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
-        linted: Option<&Linted>,
         given: Option<&GivenAnswers>,
         all: bool,
     ) -> Result<String, CompanyError> {
@@ -550,7 +543,7 @@ impl Company<'_, Store> {
                 None => Ok(String::new()),
             };
         }
-        let mut texts = HeadTexts::new(github, at).linted(linted);
+        let mut texts = HeadTexts::new(github, at);
         let mut head = match self.ask(&mut texts, &questions) {
             Err(why) if !questions.held() && given.is_none() => {
                 return Ok(NotAsked(&why).to_string())
@@ -710,17 +703,17 @@ impl Company<'_, Store> {
             pr,
             sha,
             callers: &NoCallers,
+            linted,
         };
-        let mut head =
-            match self.ask(&mut HeadTexts::new(github, at).linted(linted), questions) {
-                Err(why) if !questions.held() => {
-                    return Ok(Weighed {
-                        said: NotAsked(&why).to_string(),
-                        ..Weighed::default()
-                    });
-                }
-                asked => asked?,
-            };
+        let mut head = match self.ask(&mut HeadTexts::new(github, at), questions) {
+            Err(why) if !questions.held() => {
+                return Ok(Weighed {
+                    said: NotAsked(&why).to_string(),
+                    ..Weighed::default()
+                });
+            }
+            asked => asked?,
+        };
         let mut judgements: Vec<Judged> = Vec::new();
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         for given in given {

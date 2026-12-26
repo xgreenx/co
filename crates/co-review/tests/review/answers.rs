@@ -380,6 +380,7 @@ impl Case {
             pr: &pull(URL),
             sha: &self.head,
             callers,
+            linted: self.linted.as_ref(),
         };
         Ok(self.desk.co(key).ask_reviewer(&self.github, at, None)?)
     }
@@ -520,6 +521,7 @@ impl Case {
             pr: &pull(URL),
             sha: &self.head,
             callers: &NoCallers,
+            linted: self.linted.as_ref(),
         };
         Ok(self.desk.co(key).ask_author(
             &self.github,
