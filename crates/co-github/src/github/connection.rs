@@ -398,7 +398,12 @@ pub struct Connections {
 impl Connections {
     /// Connections to `reach`. None is open yet.
     pub fn to(reach: Reach) -> Result<Connections, ConnectionError> {
-        let tls = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        #[expect(
+            deprecated,
+            reason = "ring has no post-quantum key exchange, and is the only cryptography built in"
+        )]
+        let provider = ring::default_provider();
+        let tls = ClientConfig::builder_with_provider(Arc::new(provider))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(reach.roots.clone())
             .with_no_client_auth();

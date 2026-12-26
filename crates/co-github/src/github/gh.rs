@@ -20,6 +20,7 @@ use tempfile::TempDir;
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::Api;
 use crate::github::commit::{Commit, MAIN};
+use crate::github::connection::Connections;
 use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
