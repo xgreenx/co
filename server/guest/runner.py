@@ -2,6 +2,7 @@
 
 Runs once, as root, where a disk named `order` hangs on the machine; then the machine goes off.
 """
+import contextlib
 import json
 import os
 import pwd
@@ -59,7 +60,11 @@ def bring_in():
     for entry in must(["git", "ls-files", "-s", "-z"], stdin=subprocess.DEVNULL).split(b"\0"):
         kind, _, name = entry.partition(b"\t")
         if name and not kind.startswith(SUBMODULE.encode()) and not os.path.lexists(os.fsencode(NEW) + b"/" + name):
-            os.unlink(os.fsencode(CHECKOUT) + b"/" + name)
+            gone = os.fsencode(CHECKOUT) + b"/" + name
+            os.unlink(gone)
+            # A folder left empty goes too, as git has it: a test may make it itself. This ends at the first that holds more.
+            with contextlib.suppress(OSError):
+                os.removedirs(os.path.dirname(gone))
     must(["rsync", "-rlpc", f"{NEW}/", f"{CHECKOUT}/"], stdin=subprocess.DEVNULL)
     must(["git", "add", "-A"], stdin=subprocess.DEVNULL)
     must(["git", "commit", "-q", "--allow-empty", "--no-verify", "-m", "job"], stdin=subprocess.DEVNULL)

@@ -2,6 +2,7 @@
 
 python3 -I server/end_test.py
 """
+import importlib.util
 import json
 import os
 import socket
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HOST = Path(__file__).resolve().parent / "host"
 sys.path.insert(0, str(HOST))
@@ -160,6 +162,31 @@ class RowOfCalls(unittest.TestCase):
         first.stdin.close()
         third = self.call()
         self.assertEqual(third.stdout.readline(), b"in\n")
+
+
+class Checkout(unittest.TestCase):
+    """The checkout of `main` in the image, once a job's files are in it."""
+
+    def test_it_holds_the_job_s_files_and_folders_alone(self):
+        """Break: leave the folder of the last file that goes. A test of the job that makes it then finds it there."""
+        with tempfile.TemporaryDirectory() as place, mock.patch("pwd.getpwnam"):
+            checkout, new = Path(place) / "checkout", Path(place) / "new"
+            for path in ["checkout/kept/old", "checkout/kept/stays", "checkout/gone/deep/old", "new/kept/stays", "new/added/file"]:
+                (Path(place) / path).parent.mkdir(parents=True, exist_ok=True)
+                (Path(place) / path).write_text(path.split("/", 1)[1])
+            git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com"]
+            for words in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "main"]):
+                subprocess.run([*git, *words], cwd=checkout, check=True)
+            place_of = importlib.util.spec_from_file_location("runner", HOST.parent / "guest" / "runner.py")
+            runner = importlib.util.module_from_spec(place_of)
+            place_of.loader.exec_module(runner)
+            runner.CHECKOUT, runner.NEW = checkout, new
+            runner.start = lambda command, **more: subprocess.Popen(
+                [*git, *command[1:]] if command[0] == "git" else command, cwd=checkout, **more,
+            )
+            runner.bring_in()
+            held = sorted(str(path.relative_to(checkout)) for path in checkout.rglob("*") if ".git" not in path.parts)
+            self.assertEqual(held, ["added", "added/file", "kept", "kept/stays"])
 
 
 if __name__ == "__main__":
