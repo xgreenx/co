@@ -85,6 +85,7 @@ fn a_member_the_limits_keep_off_reads_as_off() {
             never: Never::Anything,
             reason: "a test".into(),
         }],
+        ..StaffLimits::default()
     };
     let (_git, off) = limited(&[&HIRED], limits);
     assert!(off.read().off(&company_session("local_peer")));

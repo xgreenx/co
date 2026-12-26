@@ -72,18 +72,19 @@ impl TryFrom<String> for Bundle {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LockedMembers {
-    /// Those of these names.
+    /// Those with one of these names or roles.
     Only(BTreeSet<String>),
     /// Each of the staff but these.
     AllBut(BTreeSet<String>),
 }
 
 impl LockedMembers {
-    /// Whether the commands of the member `name` are.
-    pub fn holds(&self, name: &str) -> bool {
+    /// Whether the commands of the member `name` are, whose role is `role`.
+    pub fn holds(&self, name: &str, role: &str) -> bool {
+        let named = |names: &BTreeSet<String>| names.contains(name) || names.contains(role);
         match self {
-            LockedMembers::Only(names) => names.contains(name),
-            LockedMembers::AllBut(names) => !names.contains(name),
+            LockedMembers::Only(names) => named(names),
+            LockedMembers::AllBut(names) => !named(names),
         }
     }
 }
