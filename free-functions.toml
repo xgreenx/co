@@ -63,6 +63,7 @@ stays = []
 "crates/co-command/src/names.rs" = ["taken"]
 "crates/co-command/tests/command/gh_login.rs" = ["token"]
 "crates/co-command/tests/command/laid.rs" = ["text"]
+"crates/co-command/tests/command/reads.rs" = ["owners"]
 "crates/co-core/src/config/newer.rs" = [
     "at",
     "take",
@@ -178,6 +179,7 @@ stays = []
 ]
 "crates/co-watch/tests/watch/checks.rs" = ["disk_looks"]
 "crates/co-watch/tests/watch/crowded.rs" = ["in_line"]
+"crates/co-watch/tests/watch/mergelooks.rs" = ["ask"]
 "crates/co-watch/tests/watch/moves.rs" = ["end"]
 "crates/co-watch/tests/watch/notices.rs" = [
     "twelve_linked",
