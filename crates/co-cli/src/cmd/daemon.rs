@@ -952,7 +952,7 @@ impl Daemon {
                 .serves
                 .github(&self.main, &self.refused, &self.asked)
                 .with_reserve(),
-            build: self.build.clone(),
+            build: Build::at(self.main.join(BUILD)),
             installed: Installed { identify },
         }
     }
