@@ -19,6 +19,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
     Sha,
     Whole as _,
 };
@@ -44,10 +45,15 @@ const CLOSED: &str = "https://github.com/acme/designs/pull/6";
 #[derive(Default)]
 struct Opening {
     down: bool,
+    seen_by: Option<&'static str>,
     opened: Mutex<Vec<String>>,
 }
 
 impl Requests for Opening {
+    fn visibility(&self, _: &Repo) -> Result<String, Refusal> {
+        Ok(self.seen_by.unwrap_or("private").to_owned())
+    }
+
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         if self.down {
             return Err(Refusal::new("GitHub is down"));
@@ -94,6 +100,31 @@ fn opens(
         requests,
     };
     opener.opened()
+}
+
+/// Break: push a design where strangers read it, or where GitHub says a word that nobody knows.
+#[test]
+fn a_design_goes_to_no_repository_that_strangers_see() {
+    let root = tempfile::tempdir().expect("a folder");
+    let origin = root.path().join("origin");
+    origin.init("main");
+    fs::write(origin.join("README.md"), "kept\n").expect("a file");
+    origin.commit_all("first");
+    for (seen_by, may) in [
+        ("public", false),
+        ("", false),
+        ("private", true),
+        ("internal", true),
+    ] {
+        let requests = Opening {
+            seen_by: Some(seen_by),
+            ..Opening::default()
+        };
+        let opened = opens(&origin, &FakeGitHub::new(), &requests);
+        assert_eq!(opened.is_ok(), may, "{seen_by}: {opened:?}");
+        let pushed = origin.run(&["branch", "--list", BRANCH]);
+        assert_eq!(!pushed.is_empty(), may, "{seen_by}: {pushed}");
+    }
 }
 
 /// Breaks: put another file into the commit or lose one; open the request as no draft; push a second commit where the call

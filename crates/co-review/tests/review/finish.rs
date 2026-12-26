@@ -21,6 +21,8 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
+    ScopePlaces,
     Verdict,
 };
 use co_fixtures::{
@@ -203,6 +205,45 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         .iter()
         .filter(|event| event.body == Body::from(finished.clone()));
     assert_eq!(said.count(), 1);
+    Ok(())
+}
+
+/// Breaks: hold the end of a row for its open design; or leave the design as what the row made.
+#[test]
+fn a_design_neither_holds_a_row_s_end_nor_is_what_it_leaves() -> Outcome {
+    for merged in [false, true] {
+        let desk = desk(&["| A. one | free (developer) | | open |"])?;
+        desk.co("dev-row").take(desk.id(), "A")?;
+        desk.linked_by("dev-row", TWO)?;
+        let seat = PrTagged {
+            url: pull(TWO),
+            importance: "design:developer".to_owned(),
+            groups: vec![vec!["developer".to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        desk.write_as(
+            "dev-row",
+            PrRow {
+                url: pull(TWO),
+                row: "A".to_owned(),
+                beside: Vec::new(),
+            },
+        )?;
+        desk.write_as("manager", seat)?;
+        if merged {
+            let state = PrState::Merged;
+            desk.write_as(
+                "manager",
+                PrSettled {
+                    url: pull(TWO),
+                    state,
+                },
+            )?;
+        }
+        desk.settled("dev-row", ONE, PrState::Merged)?;
+        let closed = desk.ended("dev-row", "A", done(&[]))?;
+        assert_eq!(closed.results, [ONE], "merged: {merged}");
+    }
     Ok(())
 }
 

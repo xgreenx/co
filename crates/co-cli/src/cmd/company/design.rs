@@ -78,12 +78,6 @@ impl Command for DesignArgs {
             env: place.env(),
         };
         let repo = &design.repository;
-        let visibility = requests.visibility(repo)?;
-        if !["private", "internal"].contains(&visibility.as_str()) {
-            return Err(Refusal::new(format!(
-                "{repo} is {visibility}, so strangers would read the design: a private repository holds them"
-            )));
-        }
         let opener = Opener {
             design: &design,
             folder: folder.path(),
@@ -114,14 +108,21 @@ pub struct Opener<'a> {
     pub address: String,
     /// Where an open request is found.
     pub github: &'a dyn GitHub,
-    /// What opens one.
+    /// What tells who sees the repository, and opens one.
     pub requests: &'a dyn Requests,
 }
 
 impl Opener<'_> {
-    /// The open request of the design, which a call that stopped halfway may have left; else a new one.
+    /// The open request of the design, which a call that stopped halfway may have left; else a new one. Refused, before
+    /// anything is pushed, where strangers see the repository.
     pub fn opened(&self) -> Result<PullRequestRef, Refusal> {
         let (design, repo) = (self.design, &self.design.repository);
+        let visibility = self.requests.visibility(repo)?;
+        if !["private", "internal"].contains(&visibility.as_str()) {
+            return Err(Refusal::new(format!(
+                "{repo} is {visibility}, so strangers would read the design: a private repository holds them"
+            )));
+        }
         let branch = design.branch();
         let here = GitIn::of(self.folder, self.env);
         here.git(&["init", "--quiet"])?;

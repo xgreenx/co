@@ -99,7 +99,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
     ) -> Result<Option<Untold>, CompanyError> {
         let plan = self.store.as_ref().plan(&task.id)?;
-        let of_pr = task.rows_of(pr);
+        let of_pr = task.work_in(pr);
         let rows: Vec<_> = plan
             .unfinished()
             .iter()

@@ -198,6 +198,8 @@ impl Offered<'_> {
 
 /// Where the request that names the page's commit is opened and merged.
 pub trait Requests {
+    /// Who sees `repo`, in GitHub's word.
+    fn visibility(&self, repo: &Repo) -> Result<String, Refusal>;
     /// Opens `offer`.
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal>;
     /// Links `offered` to `row` with the caller as its author: what `co pr link` prints, the questions on it.
@@ -215,6 +217,25 @@ pub(crate) struct CompanyRequests<'a> {
 }
 
 impl Requests for CompanyRequests<'_> {
+    fn visibility(&self, repo: &Repo) -> Result<String, Refusal> {
+        let route = format!("repos/{repo}");
+        let gh = [
+            "gh-app",
+            "gh",
+            "api",
+            "--method=GET",
+            "--jq=.visibility",
+            &route,
+        ];
+        let said = self.ran(Command::new(
+            [CompanyRequests::own()?]
+                .into_iter()
+                .chain(gh.map(str::to_owned)),
+            CALL,
+        ))?;
+        Ok(String::from_utf8_lossy(&said.stdout).trim().to_owned())
+    }
+
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let gh = [
             CompanyRequests::own()?,
@@ -262,26 +283,6 @@ impl Requests for CompanyRequests<'_> {
 }
 
 impl CompanyRequests<'_> {
-    /// Who sees `repo`, in GitHub's word.
-    pub(crate) fn visibility(&self, repo: &Repo) -> Result<String, Refusal> {
-        let route = format!("repos/{repo}");
-        let gh = [
-            "gh-app",
-            "gh",
-            "api",
-            "--method=GET",
-            "--jq=.visibility",
-            &route,
-        ];
-        let said = self.ran(Command::new(
-            [CompanyRequests::own()?]
-                .into_iter()
-                .chain(gh.map(str::to_owned)),
-            CALL,
-        ))?;
-        Ok(String::from_utf8_lossy(&said.stdout).trim().to_owned())
-    }
-
     /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
     pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
         let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);

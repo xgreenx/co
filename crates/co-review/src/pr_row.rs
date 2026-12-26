@@ -509,10 +509,10 @@ impl Company<'_> {
                 );
             }
             // A design stays that of its row, whoever writes it.
-            if let Some(rows) = task.designs.get(pr) {
-                return Ok(RowOfPr::Named(rows.clone()));
-            }
             let held = task.rows_of(pr);
+            if task.designs.contains_key(pr) {
+                return Ok(RowOfPr::Named(held.to_vec()));
+            }
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
             let (row, beside) = match &named {
                 Some(OpenRow { id, beside }) => (

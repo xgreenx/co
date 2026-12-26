@@ -28,7 +28,9 @@ use co_review::{
     pr_row::RowOfPr,
 };
 use co_store::{
+    Waits,
     order::Subtask,
+    raised::TaskQuestions,
     task::Tasks as _,
 };
 
@@ -144,7 +146,7 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
     let design = lead.design(&menu, &named(&["security-auditor"]))?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.designs[&pull(DRAFT)], ["Menu"]);
+    assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
     assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_team-lead"));
     let seats: Vec<Group> = task
         .design_seats(&pull(DRAFT))
@@ -173,10 +175,11 @@ fn a_task_whose_texts_stay_with_its_members_gets_no_design() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count a design among the requests of its row, so that its merge ends the row's work or ticks a step of it off; or
-/// go on by the roles that it calls, and one from which the manager took each counts.
+/// Breaks: count a design among the requests of its row, so that the row reads as in review while it is open and as merged
+/// once it is; ask how its merge is seen live; or go on by the roles that it calls, and one from which the manager took each
+/// counts.
 #[test]
-fn the_merge_of_a_design_ends_no_work_on_its_row() -> Outcome {
+fn no_work_of_a_row_is_in_its_design() -> Outcome {
     const CODE: &str = pr!(12);
     let desk = desk()?;
     let mut lead = desk.co("team-lead");
@@ -191,6 +194,24 @@ fn the_merge_of_a_design_ends_no_work_on_its_row() -> Outcome {
         said: TakeSaid::default(),
     };
     desk.write_as("developer", taken)?;
+    let plan = desk.path("plan.md");
+    let took = "| Menu. dishes | dry-developer (took; was free) |";
+    let text = fs::read_to_string(&plan)?.replace("| Menu. dishes | free |", took);
+    fs::write(plan, text)?;
+    let stands = || -> Outcome<String> {
+        let store = desk.store();
+        let tasks = store.tasks()?.tasks;
+        let waits = Waits::of(&tasks, |id| store.plan(id), &TaskQuestions::default())?;
+        let row = &waits.rows(&desk.task)[0];
+        Ok(waits.state(&desk.task, row).to_string())
+    };
+    let looks = |url: &str| desk.co("developer").asks_looks(desk.id(), &pull(url));
+    let before = stands()?;
+    assert!(!before.contains("review"), "{before}");
+    assert_eq!(looks(DRAFT)?, "");
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
+    assert_eq!(task.open_requests_of("Menu").next(), None);
     for role in ["architect", "developer"] {
         let tag = format!("design:{role}");
         let why = Some("it is written");
@@ -216,6 +237,9 @@ fn the_merge_of_a_design_ends_no_work_on_its_row() -> Outcome {
         beside: Vec::new(),
     };
     desk.write_as("developer", of_row)?;
+    let now = stands()?;
+    assert!(now.contains("review"), "{now}");
+    assert_ne!(looks(CODE)?, "", "its work is there");
     desk.write_as("manager", merged(CODE))?;
     let task = desk.store().load(&desk.task)?;
     let merged = task.merged_rows(None);
@@ -287,7 +311,7 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
         if may {
             let task = desk.store().load(&desk.task)?;
             assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_architect"));
-            assert_eq!(task.designs[&pull(DRAFT)], ["Menu"]);
+            assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
             let row = desk.co("architect").row_of(desk.id(), &pull(DRAFT), None)?;
             assert_eq!(row, RowOfPr::Named(named(&["Menu"])));
             assert_eq!(task.design_seats(&pull(DRAFT)).len(), 2);

@@ -190,6 +190,26 @@ fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
     Ok(())
 }
 
+/// Break: count the merge of the row's design as that of its work.
+#[test]
+fn a_design_that_merges_after_the_code_leaves_the_time_of_its_row() -> Outcome {
+    let mut lines = rounds();
+    let seat = r#""url":"URL","importance":"design:architect","groups":[["architect"]]"#;
+    let mut design = links("10:05").to_vec();
+    design.push(line("10:06", "tagged", "lead", &seat.replace("URL", URL)));
+    let of_design = |line: &String| line.replace("/pull/12", "/pull/13");
+    let end = lines.len() - 1;
+    lines.insert(end, of_design(&merges("11:20")));
+    lines.splice(1..1, design.iter().map(of_design));
+    let task = task(lines)?;
+
+    let ended = task.ended_in(&(at("11:00")?..at("12:00")?));
+
+    let merged: Vec<Timestamp> = ended.iter().map(|ended| ended.merged).collect();
+    assert_eq!(merged, [at("11:07")?]);
+    Ok(())
+}
+
 /// Break: count a repair that merged after the row's end.
 #[test]
 fn a_repair_leaves_the_time_of_the_row_that_ended() -> Outcome {
