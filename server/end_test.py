@@ -203,13 +203,17 @@ class Strangers(unittest.TestCase):
         self.assertEqual(self.made, [])
 
     def test_a_job_says_which_packages_it_needs_and_runs_once_they_are_there(self):
-        """Breaks: start from an image of other packages; ask for none; or run nothing once it is there."""
+        """Breaks: start from an image of other packages; ask for none; run nothing once it is there; name the packages of
+        files that an archive leaves out; or say that an image is asked for where nobody hears it."""
         checkout = self.place / "checkout"
         checkout.mkdir()
         git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com"]
         (checkout / "Cargo.toml").write_text("[package]\n")
         (checkout / "Cargo.lock").symlink_to("Cargo.toml")
         (checkout / "code.rs").write_text("fn f() {}\n")
+        (checkout / ".gitattributes").write_text("tests export-ignore\n")
+        (checkout / "tests").mkdir()
+        (checkout / "tests" / "Cargo.toml").write_text("[package]\n")
         for words in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "one"]):
             subprocess.run([*git, *words], cwd=checkout, check=True)
         tar = subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=checkout, check=True, stdout=subprocess.PIPE).stdout
@@ -233,11 +237,13 @@ class Strangers(unittest.TestCase):
 
         def answer(send, files) -> bytes:
             order = {"repository": "Ada/loom.rs", "commit": "0" * 40, "command": ["true"], "send": send}
-            return subprocess.run(
+            done = subprocess.run(
                 [sys.executable, "-c", start.format(host=str(HOST), place=str(self.place))],
-                input=json.dumps(order).encode() + b"\n" + files, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                input=json.dumps(order).encode() + b"\n" + files, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env={**os.environ, "PATH": f"{self.place / 'bin'}:{os.environ['PATH']}"},
-            ).stdout
+            )
+            self.journal = done.stderr
+            return done.stdout
 
         self.assertIn(b"base none\nrefused: this project has no image here yet", answer("diff", b"tar\n" + tar))
         asked = stranger.Asked.read(asks.recv(stranger.LONGEST))
@@ -253,6 +259,12 @@ class Strangers(unittest.TestCase):
         self.assertEqual(stranger.Asked.read(asks.recv(stranger.LONGEST)), asked)
         self.assertIn(b"refused: a difference needs an image", answer("diff", b"diff\nfiles"))
         self.assertIn(b"refused: the files are no whole tar", answer("tar", b"no tar"))
+        (self.place / "asks").unlink()
+        self.assertEqual(door.code(*[answer("tar", tar)] * 2), 0)
+        self.assertIn(b"FileNotFoundError", self.journal)
+        asked.image.unlink()
+        self.assertIn(b"refused: this project has no image here, and none can be asked for", answer("tar", tar))
+        self.assertIn(b"FileNotFoundError", self.journal)
 
 
 class RowOfCalls(unittest.TestCase):

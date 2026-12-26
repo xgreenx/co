@@ -10,7 +10,6 @@ of its jobs says to stranger.py which one it needs; where that is not there yet,
 `started <number> <word>`, the log, then `ended <word> <exit code> <seconds>`. No first line: nothing ran. No last line with
 the first line's word: the result is unknown, whatever the log says of itself; the machine never sees the word. systemd starts this as a user made for this one connection and removes its files afterwards.
 """
-import contextlib
 import json
 import os
 import re
@@ -81,13 +80,21 @@ def stranger(asked: Order, files: Path) -> Path:
         raise Refused("the files are no whole tar") from error
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as asks:
         asks.setblocking(False)
-        # With many asked already this one is passed over: a later job asks again.
-        with contextlib.suppress(OSError):
+        heard = True
+        try:
             asks.sendto(json.dumps(asdict(wanted)).encode(), ASKS)
+        except BlockingIOError:
+            # Many are asked for already: a later job asks again.
+            pass
+        except OSError as error:
+            heard = False
+            print(f"no image can be asked for: {type(error).__name__}: {error}", file=sys.stderr)
     if wanted.image.exists():
         return wanted.image
     if wanted.failed.exists():
         raise Refused("no image could be made for this project's packages, and none is tried again within a day")
+    if not heard:
+        raise Refused("this project has no image here, and none can be asked for")
     raise Refused("this project has no image here yet: one is asked for, and a later run finds it once it is made")
 
 

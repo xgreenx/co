@@ -1,10 +1,11 @@
 """Names the packages that a project's files ask for: one word for the same files that name packages, another for others.
 
-In a checkout: python3 -I locks.py prints the word of the files that git holds there.
+In a checkout: python3 -I locks.py prints the word of its commit's files, as a job brings them.
 """
 import hashlib
 import os
 import subprocess
+import sys
 import tarfile
 
 NAMES = {
@@ -27,7 +28,7 @@ def word(files: dict[str, bytes]) -> str:
 def of_tar(tar) -> str:
     """The word of a commit's files as `git archive` gives them. Nothing is unpacked."""
     held = {}
-    with tarfile.open(fileobj=tar, mode="r:") as entries:
+    with tarfile.open(fileobj=tar, mode="r|") as entries:
         for entry in entries:
             if names(entry.name):
                 if entry.issym():
@@ -37,18 +38,12 @@ def of_tar(tar) -> str:
     return word(held)
 
 
-def of_checkout() -> str:
-    held = {}
-    for path in subprocess.run(["git", "ls-files", "-z"], check=True, stdout=subprocess.PIPE).stdout.split(b"\0"):
-        path = os.fsdecode(path)
-        if names(path):
-            if os.path.islink(path):
-                held[path] = os.fsencode(os.readlink(path))
-            else:
-                with open(path, "rb") as file:
-                    held[path] = file.read()
-    return word(held)
-
-
 if __name__ == "__main__":
-    print("packages", of_checkout())
+    with subprocess.Popen(["git", "archive", "--format=tar", "HEAD"], stdout=subprocess.PIPE) as archive:
+        packages = of_tar(archive.stdout)
+        # The end of an archive is filled up, and git fails where nobody reads that.
+        while archive.stdout.read(1 << 16):
+            pass
+    if archive.returncode:
+        sys.exit("git gives no archive of the checkout")
+    print("packages", packages)
