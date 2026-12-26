@@ -163,6 +163,7 @@ impl Judged {
             home: place.home()?,
             env: place.env(),
         };
+        let ahead = co.ahead(&github, prs);
         let tasks = co.store.tasks()?;
         let mut found = Vec::new();
         for pr in prs {
@@ -171,6 +172,7 @@ impl Judged {
                 lines: &Told(place),
                 mains: &mains,
                 files: &files,
+                ahead: &ahead,
                 own: main.brings(&head, task.and_then(|task| task.prs.get(pr)).map(String::as_str))?,
             };
             found.push(co.tried(&github, &by, pr));

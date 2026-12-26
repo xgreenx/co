@@ -1,6 +1,6 @@
 //! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
-use co_callers::{Answer, Changed, Entry, Kind, Place, Reaches, Step, Way};
+use co_callers::{Answer, Changed, Entry, Kind, Place, Reaches, Source, Step, Way};
 use co_core::{PullRequestRef, Sha};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
 use co_review::answers::{AskedAt, Callers, GivenAnswers};
@@ -77,6 +77,7 @@ fn way(name: &str, line: u32, callers: &[&str]) -> Way {
 fn index(ways: Vec<Way>) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
+        source: Source::Run,
         gaps: Vec::new(),
         behind: 0,
         changed: vec![Changed {
@@ -88,6 +89,7 @@ fn index(ways: Vec<Way>) -> Index {
             callers: Vec::new(),
             above: ways.len(),
             ways,
+            open_end: None,
         }],
     }))
 }
@@ -201,9 +203,11 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
         callers: Vec::new(),
         above: ways.len(),
         ways: ways.to_vec(),
+        open_end: None,
     });
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
+        source: Source::Run,
         gaps: Vec::new(),
         behind: 0,
         changed: changed.collect(),

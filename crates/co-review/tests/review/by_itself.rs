@@ -8,15 +8,17 @@ use co_core::{
     At, Conclusion, Decision, MergesWithoutOwner, PrRow, PrState, PrTagged, PullRequestRef, Refusal, Verdict,
     Whole as _,
 };
+use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line as cost_line};
 use co_fixtures::github::{FakeGitHub, TRUNK, app};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, verdict_of};
 use co_github::{
     Act, Carry, Ci, Committed, JobAttempt, Lent, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched,
     WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
+use co_review::ahead::Ahead;
 use co_review::by_itself::{Found, Hand, Judging, Leaves, MergeLines};
 use co_review::merge::Files;
 use co_store::roster::Change;
@@ -96,6 +98,8 @@ struct Complete {
     files: Checks,
     /// Whether the daemon opened it.
     own: bool,
+    /// What was read of it before.
+    ahead: Ahead,
 }
 
 impl Complete {
@@ -131,6 +135,7 @@ impl Complete {
             mains,
             files: Checks::telling(Ok(Files::Clean(PASSES.to_owned()))),
             own: false,
+            ahead: Ahead::default(),
         };
         for workflow in ["ci.yml", "macos.yml"] {
             request.pushes(workflow, vec![pushed(1, workflow, Conclusion::Success)?]);
@@ -234,6 +239,7 @@ impl Complete {
             lines: &self.lines,
             mains: &self.mains,
             files: &self.files,
+            ahead: &self.ahead,
             own: self.own,
         }
     }
@@ -257,6 +263,57 @@ impl Complete {
     fn told(found: &Found) -> Vec<String> {
         found.leaves.iter().map(Leaves::to_string).collect()
     }
+}
+
+/// The judgement of `size` lines at once, as a turn of the duty makes it, and what it asks for. Each is found as it is
+/// where it is read alone.
+fn judged_at_once(size: usize) -> Outcome<Cost> {
+    let mut request = Complete::open()?;
+    let mut prs = Vec::new();
+    for number in 100..100 + size {
+        let url = format!("https://github.com/{REPO}/pull/{number}");
+        request.desk.write_as("developer", linked(&url))?;
+        request.lines.0.insert(url.clone(), vec![line(&url, &[])?]);
+        request.github.stands_as(URL, &url);
+        prs.push(pull(&url));
+    }
+    let mut co = request.desk.co("manager");
+    let (found, cost) = Cost::of(&request.github, || -> Outcome<Vec<Found>> {
+        let ahead = co.ahead(&request.github, &prs);
+        let by = Judging {
+            ahead: &ahead,
+            ..request.judging()
+        };
+        let found = prs.iter().map(|pr| co.by_itself(&request.github, &by, pr));
+        Ok(found.collect::<Result<_, _>>()?)
+    });
+    let first = pr!(100);
+    let alone = Complete::told(&co.by_itself(&request.github, &request.judging(), &pull(first))?);
+    for (found, pr) in found?.iter().zip(&prs) {
+        let own: Vec<String> = alone.iter().map(|why| why.replace(first, &pr.to_string())).collect();
+        assert_eq!(Complete::told(found), own);
+    }
+    Ok(cost)
+}
+
+/// The duty judges a line once and then none again until something tells of it: `co_watch`'s tests hold that.
+///
+/// Break: ask how each request stands by a call of its own, or how the default branch does.
+#[test]
+fn the_lines_of_a_turn_are_judged_by_one_question_for_all() -> Outcome {
+    let (few, many) = (judged_at_once(FEW)?, judged_at_once(MANY)?);
+    cost_line("selfmerge").holds_first_costs(&few, &many);
+    Ok(())
+}
+
+/// A push falls between the two answers. Break: judge by the checks of one head and the rest of another.
+#[test]
+fn a_request_that_moved_while_it_was_read_ahead_is_read_again() -> Outcome {
+    let mut request = Complete::open()?;
+    request.github.looked_heads = vec![OLDER.parse()?, HEAD.parse()?];
+    request.ahead = request.desk.co("manager").ahead(&request.github, &[URL.parse()?]);
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    Ok(())
 }
 
 /// A change to a complete request.

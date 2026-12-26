@@ -46,11 +46,7 @@ impl Added {
             let closes = line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
             closes && self::indent(line) <= indent
         });
-        let above = lines.iter().take(at).rev().take_while(|line| {
-            let line = line.trim_start();
-            line.starts_with("///") || line.starts_with("#[")
-        });
-        let first = line - u32::try_from(above.count()).ok()?;
+        let first = line - u32::try_from(above(lines.get(..at)?)).ok()?;
         let last = if one_line { at } else { at + 1 + more? };
         let around = lines
             .iter()
@@ -74,6 +70,29 @@ impl Added {
             implements: implements.flatten(),
         })
     }
+}
+
+/// How many of the last of `lines` are the documentation and the attributes of the item that follows them, an attribute
+/// over several lines whole.
+fn above(lines: &[&str]) -> usize {
+    let mut rest = lines;
+    while let Some((last, before)) = rest.split_last() {
+        let last = last.trim();
+        if last.starts_with("///") || last.starts_with("#[") {
+            rest = before;
+            continue;
+        }
+        let inside = |line: &&&str| !line.trim().is_empty() && defines(line).is_none();
+        let opens = before.iter().rev().take_while(inside);
+        let opens = opens
+            .map(|line| line.trim_start())
+            .position(|line| line.starts_with("#["));
+        match opens.and_then(|more| before.len().checked_sub(more + 1)) {
+            Some(opens) if last.ends_with(']') => rest = before.get(..opens).unwrap_or_default(),
+            _ => break,
+        }
+    }
+    lines.len() - rest.len()
 }
 
 /// How far `line` is set in.

@@ -370,6 +370,11 @@ impl Post {
         write(self.folder.path(), file, text);
     }
 
+    /// A commit of all that was written.
+    pub(crate) fn commit(&self) -> Sha {
+        self.folder.path().commit_all("a change").parse().expect("a commit")
+    }
+
     pub(crate) fn git(&self, args: &[&str]) {
         self.folder.path().run(args);
     }
