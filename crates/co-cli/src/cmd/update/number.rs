@@ -139,6 +139,7 @@ impl Way<'_> {
             pr: open,
             head: request.head_sha,
             passed: Vec::new(),
+            laid: Vec::new(),
         }))
     }
 
@@ -242,6 +243,7 @@ impl Way<'_> {
             pr: request,
             head,
             passed: Vec::new(),
+            laid: Vec::new(),
         })
     }
 }
