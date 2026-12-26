@@ -1,6 +1,6 @@
 //! What a duty's turn asks of GitHub and of the system, over 10 and over 300 tasks that hold a request each.
 //!
-//! [`Line::of`] gives what each may ask for.
+//! [`line`] gives what each may ask for.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,7 +12,7 @@ use co_core::{
 };
 use co_fixtures::AnySystem;
 use co_fixtures::clock::StoppedAt;
-use co_fixtures::cost::{Cost, FEW, Line, MANY};
+use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::settings::{configured, settings};
@@ -565,7 +565,7 @@ fn holds<D: Duty>(duty: impl Fn(&Company) -> D) {
         company.approves();
         company.turns(duty(&company))
     });
-    Line::of(D::NAME).holds(&few, &many);
+    line(D::NAME).holds_costs(&few, &many);
 }
 
 /// Break: ask for each request's head by a call of its own.
@@ -576,7 +576,7 @@ fn the_approved_duty_asks_for_all_requests_at_once() {
         company.approves();
         company.turns(company.approved())
     });
-    Line::of(Approved::<FakeGitHub>::NAME).holds(&few, &many);
+    line(Approved::<FakeGitHub>::NAME).holds_costs(&few, &many);
 }
 
 /// Break: ask GitHub again for a merge that was told.
@@ -586,7 +586,7 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
         let company = Company::of(size, PrState::Merged);
         company.turns(company.last_merge())
     });
-    Line::of(LastMerge::<FakeGitHub>::NAME).holds(&few, &many);
+    line(LastMerge::<FakeGitHub>::NAME).holds_costs(&few, &many);
 }
 
 /// A look at every open request, then one after the end of a check at the head of one.
@@ -614,7 +614,7 @@ fn an_event_asks_only_about_the_request_at_its_commit() {
         let again = company.look(&first.0, &moved);
         [first.1, again.1]
     });
-    Line::of(OPEN_REQUESTS).holds(&few, &many);
+    line(OPEN_REQUESTS).holds_costs(&few, &many);
 }
 
 #[test]
@@ -624,7 +624,7 @@ fn the_lead_last_duty_asks_for_all_requests_at_once() {
         company.approves();
         company.turns(company.lead_last())
     });
-    Line::of(LeadLast::<FakeGitHub>::NAME).holds(&few, &many);
+    line(LeadLast::<FakeGitHub>::NAME).holds_costs(&few, &many);
 }
 
 #[test]
@@ -635,7 +635,7 @@ fn the_authorless_duty_asks_for_all_requests_at_once() {
         company.desk.fire("dry-peer");
         company.turns(company.authorless())
     });
-    Line::of(Authorless::<FakeGitHub>::NAME).holds(&few, &many);
+    line(Authorless::<FakeGitHub>::NAME).holds_costs(&few, &many);
 }
 
 #[test]
@@ -644,7 +644,7 @@ fn the_leadless_duty_reads_an_unchanged_store_once() {
         let company = Company::of(size, PrState::Open);
         company.turns(company.desk.leadless())
     });
-    Line::of(Leadless::NAME).holds(&few, &many);
+    line(Leadless::NAME).holds_costs(&few, &many);
 }
 
 #[test]
@@ -653,7 +653,7 @@ fn the_left_rows_duty_reads_an_unchanged_store_once() {
         let company = Company::of(size, PrState::Open);
         company.turns(company.left_rows())
     });
-    Line::of(LeftRows::NAME).holds(&few, &many);
+    line(LeftRows::NAME).holds_costs(&few, &many);
 }
 
 #[test]
@@ -662,7 +662,7 @@ fn the_reminders_duty_reads_an_unchanged_store_once() {
         let company = Company::of(size, PrState::Open);
         company.turns(company.reminders())
     });
-    Line::of(DueReminders::NAME).holds(&few, &many);
+    line(DueReminders::NAME).holds_costs(&few, &many);
 }
 
 #[test]

@@ -20,6 +20,7 @@ co-disk = { path = "crates/co-disk" }
 co-docker = { path = "crates/co-docker" }
 co-fixtures = { path = "crates/co-fixtures" }
 co-github = { path = "crates/co-github" }
+co-growth = { path = "crates/co-growth" }
 co-ledger = { path = "crates/co-ledger" }
 co-memory = { path = "crates/co-memory" }
 co-messages = { path = "crates/co-messages" }

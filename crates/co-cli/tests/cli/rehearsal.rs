@@ -17,7 +17,7 @@ use co_command::ghapp::Scope;
 use co_command::ghapp::handed::{Handed, TokenRoute, Wanted};
 use co_core::daemon::{Caller, Handler as _, Reply, Restart, Route as _};
 use co_core::{Build, Home, Refusal};
-use co_fixtures::cost::{Cost, FEW, Line, MANY};
+use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_github::GitHub as _;
@@ -332,7 +332,7 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
         let runs = [FEW, MANY].map(|size| scope.spawn(move || first_turns(size)));
         runs.map(|run| run.join().expect("a daemon's first turns"))
     });
-    Line::of("start").holds_first(&together(&few), &together(&many));
+    line("start").holds_first_costs(&together(&few), &together(&many));
     // The first to ask reads what the duties share, a few files at each size.
     for duty in APART {
         let Used {
