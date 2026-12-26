@@ -11,7 +11,7 @@ use co_messages::queue::QueueCheck;
 use co_review::answers::{Callers, NoCallers};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::Company;
-use co_review::diff::DiffAsk;
+use co_review::diff::{DiffAsk, Whole};
 use co_store::store::ReadStore;
 
 use crate::cmd::callers::InClone;
@@ -82,6 +82,7 @@ impl DiffArgs {
         let asked = DiffAsk {
             pr: &pull,
             clone: clone.checkout(),
+            whole: &Whole::of(&pull, clone.checkout())?,
             since,
             on_behalf: on_behalf.as_deref(),
         };

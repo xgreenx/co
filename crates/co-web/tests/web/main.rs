@@ -30,6 +30,7 @@ use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::disk::{AskDisk, DiskRoute, DiskStands};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::gripes::{Griped, GripesRoute};
 use co_page::history::{self, HistoryRoute, Past};
 use co_page::look;
 use co_page::members::{Crew, MembersRoute};
@@ -1201,11 +1202,13 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         wishes: Vec::new(),
         unread: 5,
     };
+    let griped = Griped { gripes: Vec::new() };
     let walked = Walked {
         steps: Vec::new(),
         ahead: Vec::new(),
     };
     let company = Company::default()
+        .replies::<GripesRoute>(&Reply::Answer(griped.clone()))
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
         .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
         .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
@@ -1222,6 +1225,13 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
     );
     let task = "T-0001".parse().expect("a task");
     assert_eq!(company.asked::<StepsRoute>(), [steps::Ask { task }]);
+
+    let answer = page.get("/answers/page.gripes");
+    assert_eq!(
+        serde_json::from_str::<Griped>(&answer.body).expect("the answer"),
+        griped
+    );
+    assert_eq!(company.asked::<GripesRoute>(), [()]);
 
     let answer = page.get("/answers/page.notes");
     assert_eq!(

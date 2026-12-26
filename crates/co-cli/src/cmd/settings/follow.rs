@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 
 use co_core::{Env, Home, ORIGIN_MAIN, Refusal, Sha};
+use co_github::FetchesMain as _;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows};
 
@@ -43,13 +44,9 @@ impl<C: Comes> Follows for MainCheckout<C> {
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
-        git(&[
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "origin",
-            &format!("+refs/heads/main:{ORIGIN_MAIN}"),
-        ])?;
+        let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
+        self.folder
+            .fetches_main(|| git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop))?;
         let (here, main) = (git(&["rev-parse", "HEAD"])?, git(&["rev-parse", ORIGIN_MAIN])?);
         if here == main {
             return Ok(Followed::AtMain);
