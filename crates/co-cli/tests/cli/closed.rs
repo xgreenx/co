@@ -708,6 +708,74 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: judge a command inside a line in the first and the last folder alone; add the first folder to a line that has
+/// surely left it; or let a line go on past the folders it may be judged in.
+#[test]
+fn a_command_inside_a_line_is_judged_in_each_folder_the_line_goes_to() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let home = desk.home.path();
+    for folder in ["notes/more", "drafts", ".vault"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    symlink(home, home.join("notes/up"))?;
+    let drafts = home.join("drafts").canonicalize()?;
+    let decided = |folder: &Path, line: &str| -> Result<bool, Box<dyn Error>> {
+        let answer = desk.answer_in(folder, line)?;
+        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    };
+    for inner in [
+        "echo \"$(grep -r key .)\"",
+        "x=\"a $(grep -r key .) b\"",
+        "x=$(grep -r key .)",
+        "x=`grep -r key .`",
+        "echo \"`grep -r key .`\"",
+        "echo \"${y:-$(grep -r key .)}\"",
+        "echo \"$(echo \"$(grep -r key .)\")\"",
+        "echo $(echo $(grep -r key .))",
+        "cat <(grep -r key .)",
+        "cat <<E\n$(grep -r key .)\nE\n",
+        "{ grep -r key .; }",
+        "( grep -r key . )",
+        "eval \"grep -r key .\"",
+        "bash -c 'grep -r key .'",
+    ] {
+        for line in [
+            format!("cd ~; {inner}; cd ~/drafts"),
+            format!("cd ~/notes; cd ~; {inner}; cd ~/drafts"),
+            format!("cd ~/notes && pushd ~ && {inner}; popd"),
+            format!("x=$(cd ~; {inner}; cd ~/drafts)"),
+        ] {
+            // A heredoc's end stands alone on its line.
+            let line = line.replace("\n;", "\n").replace("\n &&", "\n");
+            assert!(decided(&drafts, &line)?, "runs: {line}");
+        }
+        let line = format!("cd ~/notes; {inner}; cd ~/drafts").replace("\n;", "\n");
+        assert!(!decided(home, &line)?, "refused: {line}");
+    }
+    for line in [
+        "f() { grep -r key .; }; cd ~; f; cd ~/drafts",
+        "function f { grep -r key .; }; cd ~; f; cd ~/drafts",
+        "bash -c 'cd ~; echo \"$(grep -r key .)\"; cd ~/drafts'",
+    ] {
+        assert!(decided(&drafts, line)?, "runs: {line}");
+    }
+    for line in [
+        "cd ~/notes; cd ..; a=\"$(cat .vault/a)\"; cd ~/drafts",
+        "cd ~/notes; cd up; a=\"$(cat .vault/a)\"; cd ~/drafts",
+        "cd ~/notes; chdir ..; a=\"$(cat .vault/a)\"; cd ~/drafts",
+        "cd ~/notes; cd ~/drafts ~; a=\"$(cat .vault/a)\"; cd ~/notes",
+        "a=\"$(cat .vault/a)\"; cd ~/notes; cd ~/drafts",
+    ] {
+        assert!(decided(home, line)?, "runs: {line}");
+    }
+    let line = "cd ~/notes; f=$(find . -type f | head -1); cd ~/drafts; cat \"$f\"";
+    assert!(!decided(home, line)?, "refused: {line}");
+    let far = (0..40).map(|at| format!("cd ~/notes/{at}; ")).collect::<String>();
+    let line = format!("{far}{}", "echo \"$(ls)\"; ".repeat(40));
+    assert!(decided(home, &line)?, "a line too crowded to judge");
+    Ok(())
+}
+
 /// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
 /// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length; or copy a
 /// command's words for each of them.
