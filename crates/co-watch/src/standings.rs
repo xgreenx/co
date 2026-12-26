@@ -350,6 +350,31 @@ impl Told {
         }
     }
 
+    /// The open requests of the open tasks in `listing`.
+    fn open(listing: &Listing) -> BTreeSet<PullRequestRef> {
+        let open = listing.iter().filter(|task| task.open());
+        open.flat_map(Task::unsettled).cloned().collect()
+    }
+
+    /// Logs each request that GitHub did not tell of now and had told of in `before`, the look before, where there was
+    /// one; and once that it told of all, where it had not before.
+    fn say_untold(&self, before: Option<&Told>) {
+        let untold = |told: &Told| told.carried.untold().cloned().collect::<BTreeSet<_>>();
+        let (now, last) = (untold(self), before.map(untold));
+        for pr in now
+            .iter()
+            .filter(|pr| !last.as_ref().is_some_and(|last| last.contains(pr)))
+        {
+            tracing::warn!(%pr, "co_watch::standings: GitHub did not tell which earlier verdicts count");
+        }
+        if now.is_empty() && last.is_none_or(|last| !last.is_empty()) {
+            tracing::info!(
+                requests = self.requests.len(),
+                "co_watch::standings: GitHub told of each open request"
+            );
+        }
+    }
+
     /// How the open requests stand now, by `outside` and `carry`. What `last` told stands where neither its task nor its
     /// repository, by `moved`, moved since; what a failed read did not tell stays as `last` has it, with its time.
     pub fn read<C: Carries + ?Sized>(
@@ -371,8 +396,7 @@ impl Told {
             whole: true,
         };
         let listing = outside.store.tasks()?;
-        let open = listing.iter().filter(|task| task.open());
-        let mut refs: BTreeSet<PullRequestRef> = open.flat_map(Task::unsettled).cloned().collect();
+        let mut refs = Told::open(&listing);
         refs.extend(outside.named.iter().cloned());
         let mut checks = look.checks(&refs);
         let (folds, carried) = look.folds(&listing, &refs, &checks, carry);
@@ -739,6 +763,14 @@ impl OpenRequests {
     /// One look at GitHub, which takes the place of the last.
     pub fn look(&self, looks: &RequestSources, files: &KeptFiles) -> Result<(), StoreError> {
         let last = self.told();
+        let first = self.looked() == 0;
+        if first {
+            let requests = Told::open(&looks.store.tasks()?).len();
+            tracing::info!(
+                requests,
+                "co_watch::standings: whose move an open request is is not known until GitHub told it"
+            );
+        }
         // Every task is due then, so its requests are read several at once.
         if last.tasks.is_empty() {
             looks.carry.read_ahead(&looks.store)?;
@@ -757,6 +789,7 @@ impl OpenRequests {
         let told = looks.carry.lend(|carry| Told::read(&outside, carry, &last, &moved));
         match told {
             Ok(told) => {
+                told.say_untold((!first).then_some(&*last));
                 self.tell(told);
                 Ok(())
             }
