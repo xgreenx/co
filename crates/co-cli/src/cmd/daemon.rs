@@ -22,6 +22,7 @@ pub mod routes;
 pub mod serves;
 pub mod spent;
 pub mod staffed;
+pub mod states;
 
 use std::env;
 use std::fmt;
@@ -44,7 +45,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     SettingsReader, StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, KeptCarry, Known, Mirrors};
+use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -103,6 +104,7 @@ use co_watch::passedkeys::PassedKeys;
 use co_watch::power::{Pmset, Power};
 use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
+use co_watch::recalls::Pushes;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
@@ -521,7 +523,8 @@ impl Daemon {
             store
         });
         let known = Known::home(&home);
-        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic());
+        let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
             carry: Arc::new(carry),
@@ -1071,6 +1074,7 @@ impl Daemon {
                 attendance: Present(self.standings(room, self.limits()?)),
                 news: calls,
                 board,
+                pushes: Pushes(Records::of(&self.home, &self.id).folder.join(Pushes::FILE)),
                 looked: calls::Looked::default(),
             };
             running.start(&duties, calls).map_err(started)?;

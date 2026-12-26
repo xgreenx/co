@@ -6,7 +6,7 @@ use std::mem;
 use std::time::Duration;
 
 use co_core::At;
-use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Until, Wake};
+use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Wake};
 use co_messages::messages::{Prompt, WATCHER};
 
 pub(crate) fn id(text: &str) -> MessageId {
@@ -18,26 +18,6 @@ fn at(s: u32) -> At {
     format!("2026-12-17T{:02}:{:02}:{:02}+00:00", 10 + s / 3600, s / 60 % 60, s % 60)
         .parse()
         .unwrap()
-}
-
-/// Names: a park's moment is any full RFC 3339 time, kept in co's own form of it, or a day. Breaks: read co's form alone, and a
-/// time that ends in Z is refused; read a time without its zone, and nobody can say which moment it is.
-#[test]
-fn a_park_s_moment_is_any_full_time() {
-    let read = |text: &str| text.parse::<Until>().map(|until| until.to_string()).ok();
-    for text in [
-        "2026-12-22T09:15:00Z",
-        "2026-12-22 09:15:00Z",
-        "2026-12-22T09:15:00+00:00",
-    ] {
-        assert_eq!(read(text).as_deref(), Some("2026-12-22T09:15:00+00:00"), "{text}");
-    }
-    let east = "2026-12-22T09:15:00+03:00";
-    assert_eq!(read(east).as_deref(), Some(east));
-    assert_eq!(read("2026-12-22").as_deref(), Some("2026-12-22"), "a day");
-    for text in ["2026-12-22T09:15:00", "tomorrow", "09:15Z"] {
-        assert_eq!(read(text), None, "{text}");
-    }
 }
 
 /// The id `M-0007` of 7: one the history gave.

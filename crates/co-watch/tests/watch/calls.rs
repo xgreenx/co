@@ -1,6 +1,7 @@
 //! The reviewers' calls: when each seat of a request is called, for whom, once, what ends a call, and what an author is
 //! told who asks a reviewer by hand.
 
+use std::fs;
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,6 +25,7 @@ use co_watch::duty::{Duty as _, Passed};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind as EventKind;
 use co_watch::prs::Hears as _;
+use co_watch::recalls::{Push, Pushes};
 use co_watch::unbegun::Attendance;
 
 use crate::duties::Desk;
@@ -148,6 +150,7 @@ impl Seats {
             attendance: rows.clone(),
             news: CallNews::of(Arc::clone(&desk.room)),
             board: CallBoard::default(),
+            pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
             looked: Looked::default(),
         };
         let seats = Seats { desk, rows, duty };
@@ -263,12 +266,15 @@ impl Seats {
         self.turn().into_iter().map(|(to, _)| to).collect()
     }
 
+    /// What is written of each push, oldest first.
+    fn pushed(&self) -> Vec<Push> {
+        let text = fs::read_to_string(&self.duty.pushes.0).unwrap_or_default();
+        text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+
     /// How many asks `member` has open.
     fn open(&self, member: &str) -> usize {
-        let now = self.desk.duties.clock.now().into();
-        self.desk
-            .room
-            .read(|mailroom| mailroom.inbox(member).queue(now).count())
+        self.desk.room.read(|mailroom| mailroom.inbox(member).queue().count())
     }
 
     /// `member` closes its asks and says no more than that it has them.
@@ -283,7 +289,7 @@ impl Seats {
         let ids: Vec<MessageId> = self
             .desk
             .room
-            .read(|mailroom| mailroom.inbox(member).queue(now).map(|sent| sent.id).collect());
+            .read(|mailroom| mailroom.inbox(member).queue().map(|sent| sent.id).collect());
         let closed = ids.into_iter().map(taken).map(Record::Taken);
         self.desk.room.add(closed.collect()).unwrap();
     }
@@ -728,4 +734,35 @@ fn a_request_whose_files_do_not_read_is_read_again_soon() {
     assert_eq!(seats.duty.every(NOW.parse().unwrap()), Duration::from_secs(5 * 60));
     seats.reads(Arc::new(READY.into()));
     assert_eq!(seats.called(), [FIRST, LEAD]);
+}
+
+/// Breaks: write a push that nobody judged a commit before, write one at each pass, or leave out who asked for a change.
+#[test]
+fn each_push_to_a_judged_request_is_written_once() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    assert_eq!(seats.pushed(), []);
+    seats.verdict(FIRST, "developer", Decision::Changes);
+    seats.called();
+    seats.github(Told { sha: NEXT, ..READY });
+    seats.called();
+    seats.write(AUTHOR, linked("https://github.com/ada/company/pull/77"));
+    seats.called();
+    let pushed = seats.pushed();
+    let [push] = pushed.as_slice() else {
+        panic!("one push: {pushed:?}")
+    };
+    assert_eq!(
+        (&push.pr, &push.head, push.enforced),
+        (&pull(URL), &commit_id(NEXT), true)
+    );
+    let [reader] = push.readers.as_slice() else {
+        panic!("one reader: {push:?}")
+    };
+    assert_eq!(
+        (reader.name.as_str(), reader.role.as_str()),
+        (name(FIRST).as_str(), "developer")
+    );
+    assert_eq!(reader.given, Some(commit_id(HEAD)));
+    assert_eq!(reader.called.as_deref(), Some("asked for a change"));
 }

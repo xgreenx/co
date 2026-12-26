@@ -5,9 +5,12 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::Build;
+use co_core::{At, Build};
+use co_messages::messages::WatcherNotice;
+use co_messages::messages::record::{MessageId, Parked, Record, Sent, Wake};
 use co_run::Runs;
 use co_store::roster::{Change, Except};
+use co_store::{Need, Needed, Stands};
 use co_watch::duty::Passed;
 use co_watch::overtime::Overtime;
 
@@ -78,14 +81,14 @@ impl Desk {
         self.roster(lifted, "lifted");
     }
 
-    /// What a pass at `clock` asked the cook, where three points have 40 minutes.
+    /// What a pass at `clock` asked the cook, where one point has 15 minutes and three have 40.
     fn asks(&self, clock: &str) -> Vec<String> {
         self.at(&format!("2026-12-17T{clock}:00Z"));
         let [build, queue] = ["build", "queue"].map(|name| self.tasks.root().join(name));
         for folder in [&build, &queue] {
             fs::create_dir_all(folder).unwrap();
         }
-        fs::write(build.join("times.toml"), "[points]\n3 = \"40m\"\n").unwrap();
+        fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n3 = \"40m\"\n").unwrap();
         let mut duty = Overtime {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
@@ -102,6 +105,83 @@ impl Desk {
         })
         .collect()
     }
+}
+
+impl Desk {
+    /// An ask of the baker's that `reader` reads at `clock`.
+    fn hands(&self, reader: &str, clock: &str, id: &str) -> MessageId {
+        let (id, at) = (id.parse().unwrap(), Desk::moment(clock));
+        let ask = WatcherNotice {
+            address: reader.to_owned(),
+            to: vec![reader.to_owned()],
+            text: "Which flour?".to_owned(),
+            at,
+            wake: Wake::Now,
+        };
+        let sent = Sent {
+            sender: "local_baker".to_owned(),
+            name: "baker".to_owned(),
+            notice: false,
+            ..ask.sent(id)
+        };
+        self.room.add(vec![Record::Sent(sent)]).unwrap();
+        self.room.mark_read(reader, &[id], at).unwrap();
+        id
+    }
+
+    /// The cook parks the ask `id` until run 128.
+    fn waits_for_a_run(&self, clock: &str, id: MessageId) {
+        let parked = Parked {
+            id,
+            by: COOK.to_owned(),
+            at: Desk::moment(clock),
+            until: "run 128".parse().unwrap(),
+            reason: "It weighs the flour.".to_owned(),
+        };
+        self.room.add(vec![parked.into()]).unwrap();
+    }
+
+    fn moment(clock: &str) -> At {
+        format!("2026-12-17T{clock}:00+00:00").parse().unwrap()
+    }
+}
+
+/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked, or of one whose member left; or count the time before the park's
+/// end.
+#[test]
+fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
+    let desk = Desk::kitchen(&[]);
+    let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")].map(|(clock, id)| desk.hands(COOK, clock, id));
+    desk.hands("local_gone", "10:00", "M-200103");
+    desk.waits_for_a_run("10:05", second);
+    assert_eq!(desk.asks("10:14"), [""; 0]);
+    let question = |ask: MessageId, used: &str| {
+        format!(
+            "The time of these asks is over, 15 min each. What holds them up?\n- {ask} from baker, {used} with you\nAnswer \
+             each now, hand it on, or park it until what it waits for: `co msg park M-… --until <cause> --reason <why>`. \
+             Work that is larger gets a row of a plan, and the ask an answer that names it."
+        )
+    };
+    assert_eq!(desk.asks("10:15"), [question(first, "15 min")]);
+    assert_eq!(desk.asks("10:40"), [""; 0]);
+
+    let over = Needed {
+        need: Need::of("run 128"),
+        stands: Stands::Done,
+    };
+    desk.room.meet(&[over], Desk::moment("11:00")).unwrap();
+    assert_eq!(desk.asks("11:14"), [""; 0]);
+    assert_eq!(desk.asks("11:16"), [question(second, "16 min")]);
+}
+
+/// Break: ask at the first pass of asks that lay there before it.
+#[test]
+fn the_first_pass_asks_of_no_ask() {
+    let desk = Desk::new();
+    desk.hire(COOK, "cook", "developer");
+    desk.hands(COOK, "10:00", "M-200101");
+    assert_eq!(desk.asks("12:00"), [""; 0]);
+    assert_eq!(desk.asks("12:05"), [""; 0]);
 }
 
 const OVEN: &str = "| Oven. bake | cook (took; was free (developer)) | a.rs | – | 3 | open |";
