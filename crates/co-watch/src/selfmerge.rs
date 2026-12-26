@@ -10,6 +10,7 @@ use std::time::Duration;
 use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo};
 use co_github::{Acting, AskAgain, GitHub, Seen};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{MergeLine, Wake};
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::msg::self_merge::{Complete, MergeEnd, NotStarted, Standing};
@@ -126,20 +127,22 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         for StartedMerge { start, .. } in open {
             let seen = self.acting.seen(&start.act, &start.before, None);
             if let Some(pr) = start.pr() {
-                self.ends(pr, seen)?;
+                self.ends(pr, seen, MergeEnd::Refused)?;
             }
         }
         Ok(())
     }
 
-    /// Writes down the end of the merge started on `pr` that GitHub shows as `seen`; nothing while more is to come.
-    fn ends(&mut self, pr: &PullRequestRef, seen: Seen) -> Result<(), Refusal> {
+    /// Writes down the end of the merge started on `pr` that GitHub shows as `seen`, a refusal as `refused`, and gives it;
+    /// nothing while more is to come.
+    fn ends(&mut self, pr: &PullRequestRef, seen: Seen, refused: MergeEnd) -> Result<Option<MergeEnd>, Refusal> {
         let end = match &seen {
             Seen::Done { .. } => MergeEnd::Merged,
             Seen::Unknown { until: None, .. } => MergeEnd::Otherwise,
-            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(()),
+            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(None),
             // GitHub's refusal and a merge by somebody else read alike there.
             Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)) {
+                Ok(states) if states.get(pr) == Some(&PrState::Open) => refused,
                 Ok(states) if states.get(pr).is_some_and(|state| *state != PrState::Merged) => MergeEnd::Refused,
                 Ok(states) if states.contains_key(pr) => MergeEnd::Otherwise,
                 unread => {
@@ -147,18 +150,20 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
                     let tries = self.judged.unread.entry(pr.clone()).or_default();
                     *tries += 1;
                     if *tries < TRIES {
-                        return Ok(());
+                        return Ok(None);
                     }
                     MergeEnd::Otherwise
                 }
             },
         };
         self.judged.unread.remove(pr);
-        self.sending.self_merge_ended(pr, seen, end)
+        self.sending.self_merge_ended(pr, seen, end)?;
+        Ok(Some(end))
     }
 
-    /// Merges `complete`, or tells what stopped it in the last moment.
-    fn merge(&mut self, complete: &Complete) -> Result<Standing, Refusal> {
+    /// Merges `complete` at `now`, or tells what stopped it in the last moment. What GitHub refuses is judged anew after a
+    /// [`PAUSE`] and started once more, since its base may have moved in that moment.
+    fn merge(&mut self, complete: &Complete, now: Timestamp) -> Result<Standing, Refusal> {
         let Complete { line, act, .. } = complete;
         let doer = self.acts.of_member(act.kind(), act.repo()).clone();
         let before = self.acting.before(act, &doer, false);
@@ -186,8 +191,15 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
                 !untold(&seen)
             });
         }
-        self.ends(&line.pr, seen)?;
-        Ok(Standing::Waits)
+        let last = |mailroom: &Mailroom| mailroom.self_merges_again(&line.pr, act.head());
+        let refused = match self.sending.room.read(last) {
+            true => MergeEnd::Refused,
+            false => MergeEnd::Again,
+        };
+        Ok(match self.ends(&line.pr, seen, refused)? {
+            Some(MergeEnd::Again) => Standing::Until(now + PAUSE),
+            _ => Standing::Waits,
+        })
     }
 
     /// When the wait of `complete` after its line and the last verdict on it ends; none where it is over at `now`, or there is none.
@@ -214,7 +226,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         }
         match first {
             Standing::Merges(_) => match self.judge.standing(pr)? {
-                Standing::Merges(complete) => self.merge(&complete),
+                Standing::Merges(complete) => self.merge(&complete, now),
                 other => Ok(other),
             },
             other => Ok(other),

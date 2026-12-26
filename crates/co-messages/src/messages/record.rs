@@ -853,6 +853,9 @@ pub struct SelfMergeEnded {
     /// What GitHub showed; for an end this co does not know, that nobody can tell.
     #[serde(deserialize_with = "PressSeen::known")]
     pub seen: Seen,
+    /// Whether it may start once more at its head: GitHub refused it though nothing was missing.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub again: bool,
 }
 
 /// One line of the messages log.

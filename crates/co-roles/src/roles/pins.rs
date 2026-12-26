@@ -338,12 +338,16 @@ impl TaskPin {
         fs::symlink_metadata(&self.prompts).is_ok_and(|meta| meta.is_dir())
     }
 
+    /// The prompt of the role `key`, once the folder is written.
+    pub fn card(&self, key: &str) -> PathBuf {
+        self.prompts.join(format!("{key}.md"))
+    }
+
     /// That the prompts folder, once written, holds no prompt for the role `key`; none where it does.
     pub fn lacks(&self, key: &str) -> Option<String> {
-        let card = format!("{key}.md");
-        (self.written() && !self.prompts.join(&card).is_file()).then(|| {
+        (self.written() && !self.card(key).is_file()).then(|| {
             format!(
-                "task pin {} has no {AGENTS}/{card}, so this role cannot load there; ask who named the pin for a newer one",
+                "task pin {} has no {AGENTS}/{key}.md, so this role cannot load there; ask who named the pin for a newer one",
                 self.short()
             )
         })

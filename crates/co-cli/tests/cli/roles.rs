@@ -330,6 +330,48 @@ fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> O
     Ok(())
 }
 
+/// A standing member's card at main's head, served by its session alone: a newer head brings the newer card and lets the
+/// earlier pin go. Breaks: take the pin the member kept before; answer a session of nobody on the staff.
+#[test]
+fn a_member_s_card_is_served_at_main_s_head_and_its_path_printed() -> Outcome {
+    let world = World::open()?;
+    let nobody = world.co(&["roles", "card"])?;
+    assert_eq!((nobody.code, nobody.stdout.as_str()), (Some(1), ""), "{nobody}");
+    assert!(nobody.stderr.contains("no standing member"), "{nobody}");
+    world.hire("dev-1", "dev")?;
+    for newer in [false, true] {
+        let pin = match newer {
+            true => world.commit_again()?,
+            false => world.pin.clone(),
+        };
+        let served = world.co(&["roles", "card"])?;
+        let card = world.prompts(&pin).join("developer.md");
+        assert_eq!(served.stdout, format!("{}\n", card.display()), "{served}");
+        assert!(card.is_file() && served.code == Some(0), "{served}");
+        assert_eq!(world.kept()?, [(pin, vec!["dev-1".to_owned()])]);
+    }
+    Ok(())
+}
+
+/// Main's head has no prompt for the member's role, then none at all. Breaks: print the path of a card that is not
+/// there; or take a pin that did not serve for one that has the card.
+#[test]
+fn a_card_that_main_s_head_lacks_is_refused() -> Outcome {
+    let world = World::open()?;
+    world.hire_as("architect", "arch-1", "dev")?;
+    let refused = |why: &str| -> Outcome {
+        let ran = world.co(&["roles", "card"])?;
+        assert_eq!((ran.code, ran.stdout.as_str()), (Some(1), ""), "{ran}");
+        assert!(ran.stderr.contains(why), "{ran}");
+        Ok(())
+    };
+    refused("has no .claude/agents/architect.md")?;
+    world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
+    world.root.run(&["commit", "-qm", "no prompts"]);
+    world.root.run(&["fetch", "-q", "origin"]);
+    refused(&format!(".claude/agents is missing at {}", &world.root.head()[..7]))
+}
+
 /// A pin without role prompts serves none: the sync names what main lacks and says of no folder that it holds them.
 /// Break: name every kept pin's folder.
 #[test]
