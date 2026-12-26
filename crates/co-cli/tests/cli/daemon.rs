@@ -26,6 +26,7 @@ use co_cli::cmd::env_file::EnvFile;
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
+use co_cli::cmd::update::{TakeSettingsRoute, Took};
 use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
@@ -223,11 +224,9 @@ fn a_daemon_reads_every_table_from_the_build_folder_it_was_given() -> Result<(),
     let build = folder.path().join("main").company()?;
     let lab = Lab::open();
     let tasks = Some(lab.store.root().to_owned());
-    let daemon = Daemon::over(&build, Home::at(lab.home.path()), tasks)?;
-    let refused = daemon
-        .start()
+    let refused = Daemon::over(&build, Home::at(lab.home.path()), tasks)
         .err()
-        .ok_or("a daemon without its company's limits started")?;
+        .ok_or("a daemon without its company's limits was made")?;
     let reason = refused.reason();
     assert!(
         reason.starts_with("co daemon: limits.toml is unreadable: No such file"),
@@ -1861,6 +1860,46 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
         "{}",
         refused.err
     );
+}
+
+/// Through a real daemon: new settings count in the process that runs, and broken ones leave it as it was. Break: leave
+/// `settings.take` out of the daemon's routes, and each change of the settings starts it anew.
+#[test]
+fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read() -> Result<(), Box<dyn Error>> {
+    if let (Some(build), Some(home), Some(tasks)) = (
+        env::var_os(SERVE_BUILD),
+        env::var_os(SERVE_HOME),
+        env::var_os(SERVE_TASKS),
+    ) {
+        serve(Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?);
+        return Ok(());
+    }
+    let lab = Lab::open();
+    let build = lab.main_with(|_| Ok(()))?;
+    let mut serving = lab.serving_build(
+        "daemon::a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read",
+        &build,
+    );
+    let socket = Socket::at(lab.socket)?;
+    let take = || ask::<TakeSettingsRoute>(&socket, &(), DEADLINE);
+    let limits = fs::read_to_string(build.join("limits.toml"))?;
+
+    assert_eq!(take()?, Took::Nothing);
+    fs::write(build.join("limits.toml"), "")?;
+    assert_eq!(take()?, Took::These(vec!["limits.toml".to_owned()]));
+    fs::write(build.join("limits.toml"), "[half")?;
+    let broken = take()?;
+    assert!(
+        matches!(&broken, Took::Refused(why) if why.starts_with("limits.toml does not parse")),
+        "{broken:?}"
+    );
+    fs::write(build.join("limits.toml"), "")?;
+    assert_eq!(take()?, Took::Nothing, "it goes by the ones it took");
+    fs::write(build.join("limits.toml"), limits)?;
+    assert_eq!(take()?, Took::These(vec!["limits.toml".to_owned()]), "back again");
+    assert_eq!(serving.child.try_wait()?, None, "the same process");
+    serving.crash();
+    Ok(())
 }
 
 /// The page of a company whose settings on its main name no sign-in, through a real daemon: nobody signs in, and nobody
