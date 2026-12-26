@@ -594,19 +594,21 @@ impl<'a> Running<'a> {
         self.ended || matches!(self.child.try_wait(), Ok(Some(_)))
     }
 
-    /// Waits for the line of its log that holds each of `words`.
-    pub(crate) fn until(&mut self, words: &[&str]) -> Result<(), Refusal> {
-        let mut last = String::new();
+    /// Waits for the line of its log that holds each of `words`: the lines that came by then, that one the last.
+    pub(crate) fn until(&mut self, words: &[&str]) -> Result<Vec<String>, Refusal> {
+        let mut lines = Vec::new();
         let why = match self.hears(START, |line| {
-            last = line;
-            words.iter().all(|word| last.contains(word))
+            let heard = words.iter().all(|word| line.contains(word));
+            lines.push(line);
+            heard
         }) {
-            Waited::Heard => return Ok(()),
+            Waited::Heard => return Ok(lines),
             Waited::Passed => format!("ran {START:?}"),
             Waited::Ended => "ended".to_owned(),
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };
         let (name, words) = (&self.name, words.join("…"));
+        let last = lines.pop().unwrap_or_default();
         Err(Refusal::new(format!(
             "`{name}` {why} before it said `{words}`; its last line: {last}"
         )))

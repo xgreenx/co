@@ -513,17 +513,14 @@ impl Copy {
         Running::start(name, daemon, &self.folder.join(DAEMON_LOG), &self.unwound)
     }
 
-    /// Lets the daemon of the laid program take the first turn of each duty, for `time`: the records that did not read,
-    /// each by the line of its log that says so. Some come before the daemon says that it serves, which it has to.
+    /// Lets the daemon of the laid program take the first turn of each duty, for `time` from when it serves: the records that
+    /// did not read, each by the line of its log that says so. Some come before it serves.
     fn turns(&self, time: Duration) -> Result<BTreeSet<String>, Refusal> {
-        let said = self
-            .daemon()?
-            .says(time, |line| line.contains(SERVES) || StateError::unread(line))?;
-        let (serves, unread): (BTreeSet<String>, _) = said.into_iter().partition(|line| line.contains(SERVES));
-        match serves.is_empty() {
-            true => Err(Refusal::new(format!("the daemon did not serve within {time:?}"))),
-            false => Ok(unread),
-        }
+        let mut daemon = self.daemon()?;
+        let before = daemon.until(&[SERVES])?;
+        let mut unread = daemon.says(time, StateError::unread)?;
+        unread.extend(before.into_iter().filter(|line| StateError::unread(line)));
+        Ok(unread)
     }
 
     /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
