@@ -227,12 +227,9 @@ pub struct RanOut(BTreeMap<String, i64>);
 
 impl Duty for GitHubCalls {
     const NAME: &'static str = "github-calls";
+    const EVERY: Duration = EVERY;
     type Told = RanOut;
     type Error = io::Error;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, told: &mut RanOut, now: Timestamp) -> Result<Vec<Tell>, io::Error> {
         let minutes = self.minutes(now);

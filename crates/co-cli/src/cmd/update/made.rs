@@ -85,7 +85,8 @@ impl Update<'_> {
         fs::create_dir_all(&target)
             .and_then(|()| fs::write(&settings, committed))
             .map_err(Stop::file(Some(tree), &settings))?;
-        let mut env = self.env.clone();
+        // The real cargo, past the stand-in that sends a member's cargo to the queue.
+        let mut env = self.env.clone().real();
         for (name, value) in [
             ("CO_SETTINGS", settings.into_os_string()),
             ("CO_BUILD", self.checkout.join("build").into_os_string()),

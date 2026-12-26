@@ -44,12 +44,9 @@ pub enum SlowBuildsError {
 
 impl Duty for SlowBuilds {
     const NAME: &'static str = "slow-builds";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = SlowBuildsError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![self.store.root().join(FOLDER).join(CURRENT), self.file.clone()]

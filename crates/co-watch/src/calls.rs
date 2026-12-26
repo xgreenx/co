@@ -13,30 +13,29 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{
-    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
+    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, RoleKey, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
 use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry, Measured};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Wake;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_messages::msg::notices::WatcherSends;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, Standing};
 use co_store::store::ReadStore;
-use co_store::task::{Cast, OwnChecks, Task, TaskFile, Tasks as _, Turn};
+use co_store::task::{Asking, Cast, OwnChecks, Task, TaskFile, Tasks as _, Turn};
 use co_store::{OwnerCell, Plan};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 pub use board::{
     CallBoard, CallNews, CalledSends, CallsRoute, Followed, HearRoute, NotTaken, OpenSeat, SeatTakes, TakeRoute,
 };
 
 use self::board::Moved;
-use crate::duty::{Duty, News, STORE_REST, Tell};
+use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
 use crate::recalls::{Push, Pushes, Reader as PushReader};
 use crate::unbegun::Attendance;
 
@@ -131,25 +130,15 @@ struct Call {
     rode: BTreeSet<String>,
 }
 
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum CallsError {
-    /// The tasks, the roster or who is at work did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-    /// An ask was not taken back.
-    #[error(transparent)]
-    Taking(#[from] NoticeError),
-}
-
 /// A seat that no verdict fills at the newest commit.
 #[derive(Debug, Clone)]
 struct Vacant {
     group: Group,
     last: Option<Judged>,
+    /// Whose `changes` of an older commit stand for it, with findings another review can judge.
+    asking: Vec<String>,
+    /// Whose `changes` stand without such findings, which nobody else can end.
+    bound: Option<String>,
 }
 
 /// The last verdict for a seat, given at an older commit.
@@ -157,8 +146,6 @@ struct Vacant {
 struct Judged {
     by: String,
     at: At,
-    /// Whether it asked for changes, which only its giver can lift.
-    binds: bool,
 }
 
 impl Vacant {
@@ -244,8 +231,8 @@ struct Round<'a> {
 /// Who gets the ask for a seat without a take.
 struct Given {
     to: String,
-    /// Whether nobody else can fill it: whoever asked for the changes that wait there, whom no other verdict lifts; or
-    /// the lead or the manager where no lead can judge. Any other is the last reader, while free.
+    /// Whether nobody else can fill it: whoever asked for changes without findings that another could judge; or the lead,
+    /// or the manager, where no lead can judge. Any other is the last reader, while free.
     alone: bool,
 }
 
@@ -321,9 +308,24 @@ impl Words {
                  no other call comes before your verdict.{until}"
             )
         };
+        let lifts = |besides: Option<&str>| {
+            let asking = vacant.asking.iter().filter(|by| Some(by.as_str()) != besides);
+            let asking: Vec<&str> = asking.map(|by| members.directory.label(by)).collect();
+            match asking.as_slice() {
+                [] => String::new(),
+                by => format!(
+                    " {} asked for changes that still stand: the same command shows the findings, and `lifts` in your \
+                     file ends another's.",
+                    by.join(" and ")
+                ),
+            }
+        };
+        let others = lifts(vacant.last.as_ref().map(|last| last.by.as_str()));
+        // Only a read of the whole change shows another's findings.
+        let since = if others.is_empty() { " --since" } else { "" };
         Words {
-            first: ask("your review", ""),
-            again: ask("your review again, at a commit newer than your verdict", " --since"),
+            first: ask("your review", "") + &lifts(None),
+            again: ask("your review again, at a commit newer than your verdict", since) + &others,
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. Everybody \
                  of that role who is free hears of it at once, and the first take gets it."
@@ -445,16 +447,26 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             given.next().map(|entry| Judged {
                 by: task.member_id(&entry.event.session).to_owned(),
                 at: entry.event.at,
-                binds: entry
-                    .counted()
-                    .is_some_and(|verdict| verdict.decision == Decision::Changes),
             })
+        };
+        let asking = |group: &Group| -> (Vec<String>, Vec<String>) {
+            let standing = group
+                .iter()
+                .flat_map(|role| task.asking(pr, &RoleKey::from(role.as_str())));
+            let (typed, bare): (Vec<_>, Vec<_>) = standing.partition(|one| !one.verdict.findings.is_empty());
+            let names = |asking: Vec<Asking<'_>>| asking.into_iter().map(|one| one.member.to_owned()).collect();
+            (names(typed), names(bare))
         };
         let unmet = cast.unmet(&groups, &[]).into_iter().filter(|group| !answered(group));
         Ok(unmet
-            .map(|group| Vacant {
-                last: last(&group),
-                group,
+            .map(|group| {
+                let (asking, bare) = asking(&group);
+                Vacant {
+                    last: last(&group),
+                    asking,
+                    bound: bare.into_iter().next(),
+                    group,
+                }
             })
             .collect())
     }
@@ -606,12 +618,16 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 
     /// Who gets the ask for `vacant` without a take.
     fn given(&self, round: &Round<'_>, vacant: &Vacant, sitters: &Sitters) -> Option<Given> {
+        if let Some(by) = &vacant.bound
+            && sitters.able.contains(by)
+            && !round.off(by)
+        {
+            let to = by.clone();
+            return Some(Given { to, alone: true });
+        }
         if let Some(last) = &vacant.last {
             let to = last.by.clone();
-            if last.binds && sitters.able.contains(&to) && !round.off(&to) {
-                return Some(Given { to, alone: true });
-            }
-            if !last.binds && sitters.free.contains(&to) {
+            if sitters.free.contains(&to) {
                 return Some(Given { to, alone: false });
             }
         }
@@ -762,20 +778,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "calls";
+    const EVERY: Duration = EVERY;
+    const PAUSE: Duration = PAUSE;
     type Told = CallsTold;
-    type Error = CallsError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        self.looked.next.map_or(EVERY, |next| {
-            Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.clamp(PAUSE, EVERY))
-        })
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.looked.next
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(Moved::of(self.news.clone()))))
     }
 
-    fn pass(&mut self, told: &mut CallsTold, now: Timestamp) -> Result<Vec<Tell>, CallsError> {
+    fn pass(&mut self, told: &mut CallsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));

@@ -187,13 +187,10 @@ pub struct PowerTold {
 
 impl<S: Supply> Duty for Power<S> {
     const NAME: &'static str = "power";
+    const EVERY: Duration = EVERY;
 
     type Told = PowerTold;
     type Error = S::Error;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         self.supply.news().map(Some)

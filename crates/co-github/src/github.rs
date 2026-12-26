@@ -38,8 +38,8 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::commit::Commit;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    OpenPull, Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull,
+    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
@@ -71,8 +71,6 @@ pub trait GitHub: Sync {
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>>;
     /// Each PR's state.
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
-    /// Each PR's state and opener.
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>>;
     /// The base branch of each PR, with the commit GitHub compares it with.
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
     /// `pr` as one answer shows it; none where GitHub does not show it, or it has no commit.

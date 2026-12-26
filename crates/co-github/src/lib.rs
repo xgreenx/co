@@ -46,8 +46,8 @@ pub use github::object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use github::pause::Quota;
 pub use github::pull_request::{
     Activity, Asked, Association, Base, CheckStands, Checks, Ci, Compare, FileDiff, GitHubReview, Head, HeadCheck,
-    Headline, LinkState, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, OpenPull, Opened, Outcome,
-    PinState, PostId, PrText, PullRequest, RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
+    Headline, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, OpenPull, Opened, Outcome, PinState, PostId,
+    PrText, PullRequest, RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
 };
 pub use github::reader::ReadTokens;
 pub use github::record::{Found, HeadRecord, HeadRun, Push, PushKind, RequiredRun, Unproven};
