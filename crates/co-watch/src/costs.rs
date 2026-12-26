@@ -48,6 +48,7 @@ pub use compared::{
 pub use ran::Ran;
 pub use table::Table;
 
+use self::ran::Times;
 use crate::{
     checks::Worked,
     duty::{
@@ -144,8 +145,10 @@ pub struct Stretch {
     pub whole: Cost,
     /// Its parts: `duty offers`, `route stages.read`.
     pub parts: BTreeMap<String, Cost>,
-    /// How long each run of a command took, in milliseconds.
+    /// How long each run of a command took that did its work, in milliseconds.
     pub commands: BTreeMap<String, Vec<u32>>,
+    /// The same of the runs that did not. An earlier co counted them among `commands`.
+    pub refused: BTreeMap<String, Vec<u32>>,
 }
 
 impl Stretch {
@@ -176,7 +179,8 @@ impl Stretch {
 
     /// The commands that ran in it.
     pub fn runs(&self) -> usize {
-        self.commands.values().map(Vec::len).sum()
+        let ran = self.commands.values().chain(self.refused.values());
+        ran.map(Vec::len).sum()
     }
 
     /// Adds what the daemon spent over `served`.
@@ -185,15 +189,18 @@ impl Stretch {
         served: Duration,
         whole: Work,
         parts: BTreeMap<Part, Work>,
-        commands: BTreeMap<String, Vec<u32>>,
+        ran: Times,
     ) {
         self.served_ms += u64::try_from(served.as_millis()).unwrap_or(u64::MAX);
         self.whole += Cost::from(whole);
         for (part, work) in parts {
             *self.parts.entry(part.to_string()).or_default() += Cost::from(work);
         }
-        for (command, times) in commands {
+        for (command, times) in ran.done {
             self.commands.entry(command).or_default().extend(times);
+        }
+        for (command, times) in ran.refused {
+            self.refused.entry(command).or_default().extend(times);
         }
     }
 }

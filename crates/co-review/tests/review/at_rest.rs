@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    Published,
     QuestionId,
     TaskId,
 };
@@ -160,6 +161,33 @@ fn a_taken_row_that_waits_for_a_question_stands_still_once_that_is_answered() ->
         Answer::Words("one file".to_owned()),
     )]);
     assert_eq!(still()?, 1, "it is answered");
+    Ok(())
+}
+
+/// A taken row that its lead lets wait for a release is not asked about before that is out. Break: take a release that
+/// nobody saw published for one that is out.
+#[test]
+fn a_taken_row_that_waits_for_a_release_stands_still_once_that_is_out() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    let table = "| row | owner | after | state |\n|---|---|---|---|\n| A. the gate | dev-row | | open |\n";
+    fs::write(desk.path("plan.md"), table)?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    let release = "release:o/r@main-e5d23c5d";
+    let taken = desk.file("plan.md");
+    let waits = taken.replace(") | | open |", &format!(") | {release} | open |"));
+    assert_ne!(waits, taken);
+    fs::write(desk.path("plan.md"), waits)?;
+    let still = || {
+        desk.standing("dev-row", &BTreeSet::new())
+            .map(|rows| rows.len())
+    };
+    assert_eq!(still()?, 0, "the release is not out");
+    let published = Published {
+        release: release.parse()?,
+    };
+    desk.write_as("dev-row", published)?;
+    assert_eq!(still()?, 1, "it is out");
     Ok(())
 }
 

@@ -2,16 +2,13 @@
 
 use std::{
     ffi::OsString,
-    fs::{
-        self,
-        Permissions,
-    },
+    fs,
     io,
-    os::unix::fs::PermissionsExt as _,
     path::PathBuf,
 };
 
 use co_core::Env;
+use co_fixtures::Program as _;
 use tempfile::TempDir;
 
 /// The folder the program stands in and writes to.
@@ -25,8 +22,7 @@ impl Caught {
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PATH/argv\"\n/bin/cat > \"$PATH/given\"\n/usr/bin/env > \"$PATH/env\"\necho '{answer}'\n"
         );
-        fs::write(&program, script)?;
-        fs::set_permissions(&program, Permissions::from_mode(0o700))?;
+        program.script(&script)?;
         Ok(Caught(folder))
     }
 

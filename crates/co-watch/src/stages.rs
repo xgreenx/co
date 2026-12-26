@@ -269,7 +269,8 @@ impl Moved for Task {
             let thread = self.thread(&(*pr).into());
             let said = thread.last().map(|entry| entry.event.at);
             let settled = self.settled.get(*pr).map(|settled| settled.at);
-            [said, settled, self.linked_at(pr)]
+            let joined = self.join_of(pr, row.id()).map(|join| join.at);
+            [said, settled, self.linked_at(pr).max(joined)]
         });
         of_requests.flatten().chain(taken).max()
     }
@@ -283,8 +284,12 @@ struct OpenRow<'t> {
 }
 
 impl OpenRow<'_> {
-    /// Whether `pr` is the request of another member, who has a row of their own in it and took this one's change in.
+    /// Whether `pr` is the request of another task or member, who has a row of their own in it and took this one's change
+    /// in.
     fn is_taken_in(&self, pr: &PullRequestRef) -> bool {
+        if !self.task.prs.contains_key(pr) {
+            return true;
+        }
         let taker =
             |row: &str| self.task.row_takes.get(row).map(|take| take.name.as_str());
         let author = self.task.self_reviewer(pr);

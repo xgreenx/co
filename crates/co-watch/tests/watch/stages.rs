@@ -20,6 +20,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    PrJoined,
     PrRow,
     PrSettled,
     PrState,
@@ -598,6 +599,48 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
     );
     let changes = verdict_of("team-lead", Decision::Changes);
     assert_eq!(writes(Some(changes), &|_| {}), authors_alone);
+}
+
+/// Break: ask the request's own task alone, and a row whose change another task's request took in reads as one to write.
+#[test]
+fn a_change_that_another_task_s_request_took_in_leaves_nothing_to_write() {
+    let epic = Epic::open();
+    let other = epic.folder.create("The roof", &session("local_manager")).id;
+    let plan = "| task | owner | after | state |\n|---|---|---|---|\n\
+                | Roof: it holds | dry-peer (took; was free (developer)) | | open |\n";
+    fs::write(
+        epic.folder
+            .root()
+            .join(&other)
+            .join(TaskFile::Plan.to_string()),
+        plan,
+    )
+    .expect("a plan");
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_peer".to_owned(),
+        name: "dry-peer".to_owned(),
+        row: "Roof".to_owned(),
+        repos: Vec::new(),
+        said: TakeSaid::default(),
+    };
+    let joined = PrJoined {
+        url: pull(URL),
+        rows: vec!["Roof".to_owned()],
+    };
+    for body in [Body::from(taken), joined.into()] {
+        epic.folder
+            .append(&other, &session("local_peer"), body, None)
+            .expect("an event");
+    }
+    let mut github = github();
+    github.ci.get_mut(URL).expect("the request").draft = true;
+    let stages = epic
+        .reads(github)
+        .serve(Ask::default())
+        .expect("the store reads");
+    let roof = stages.rows.iter().find(|(key, _)| key.row == "Roof");
+    assert_eq!(roof.map(|(_, row)| row.writes), Some(Some(false)));
 }
 
 /// The time counts from the take and stops with the last merge, which the row then tells how long ago it was; a row that

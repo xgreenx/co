@@ -270,7 +270,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The next event the task's own events call for, or none. A linked PR moves intake and triage to execution, on the
     /// direct route when none was written, once the route's agreements are in; a PR linked at knowledge or learning
-    /// moves the task back to execution. Every linked PR merged or closed, one of them merged, with no row of
+    /// moves the task back to execution. Every PR it links or joined merged or closed, one of them merged, with no row of
     /// `plan.md` open, moves execution through knowledge, whose updates the merged PRs carry, to learning; at learning,
     /// with no open blocker and no open question, the task records who has not said yet what they learned
     /// and closes. A standing task stays at execution.
@@ -285,13 +285,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let links: Vec<String> = prs.iter().map(ToString::to_string).collect();
             links.join(", ")
         };
-        for url in &prs {
-            let held = task.settled.contains_key(*url);
+        let carrying: Vec<&PullRequestRef> =
+            prs.iter().copied().chain(task.joined()).collect();
+        for &url in &carrying {
+            let held = task.settled.contains_key(url);
             if let Some(state) = seen.state(url)
                 && held == (state == PrState::Open)
             {
                 let settled = PrSettled {
-                    url: (*url).clone(),
+                    url: url.clone(),
                     state,
                 };
                 return Ok(Some(settled.into()));
@@ -305,7 +307,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(Body::from(step))
         };
         let linked = format!("{} linked", named(&prs));
-        let merged: Vec<&PullRequestRef> = prs
+        let merged: Vec<&PullRequestRef> = carrying
             .iter()
             .copied()
             .filter(|url| seen.state(url) == Some(PrState::Merged))
@@ -340,7 +342,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Step::Execution | Step::Knowledge | Step::Learning if task.standing => None,
             Step::Execution | Step::Knowledge
                 if !merged.is_empty()
-                    && prs.iter().all(|url| seen.settles(url))
+                    && carrying.iter().all(|url| seen.settles(url))
                     && write.plan(&task.id)?.open_rows().is_empty() =>
             {
                 let next = if step == Step::Execution {

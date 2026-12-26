@@ -329,7 +329,8 @@ impl Kept<'_> {
     }
 }
 
-/// The pull requests of a task that may be a row's: those linked for it, and those its owner linked for no row.
+/// The pull requests of a task that may be a row's: those linked for it or that it joined, and those its owner linked for
+/// no row.
 pub(crate) struct Requests<'t> {
     pub(crate) task: &'t Task,
     pub(crate) row: &'t Row,
@@ -349,8 +350,7 @@ impl<'t> Requests<'t> {
     /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
     /// company opened holds a row only where it is linked for it: the owner linked it to review it.
     pub(crate) fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
-        let open = self.task.unsettled_links().map(|(pr, _)| pr);
-        open.filter(move |pr| {
+        self.task.awaited().filter(move |pr| {
             let rowless = rowless && self.task.self_reviewer(pr) == Some(self.owner);
             self.own(pr).unwrap_or(rowless)
         })
@@ -381,10 +381,11 @@ impl<'t> Requests<'t> {
             .collect();
         let mut found: Vec<PullRequestRef> = Vec::new();
         for event in &self.task.events {
-            let Body::PrLinked(linked) = &event.body else {
-                continue;
+            let pr = match &event.body {
+                Body::PrLinked(linked) => &linked.url,
+                Body::PrJoined(joined) => &joined.url,
+                _ => continue,
             };
-            let pr = &linked.url;
             let taken =
                 || since.is_some_and(|since| event.at >= since) || named.contains(pr);
             let (own, link) = (self.own(pr), pr.to_string());
@@ -592,7 +593,7 @@ impl Company<'_> {
         let store = self.store;
         let task = store.load(task_id.as_str())?;
         let row = Company::one_row(task_id, &*store.plan(&task.id)?, &words)?;
-        let linked = task.prs.keys().cloned();
+        let linked = task.prs.keys().chain(task.joined()).cloned();
         let given = match how {
             How::Done(done) => done.results,
             How::Dropped(_) => &[],
@@ -736,7 +737,8 @@ impl Company<'_> {
             };
             let mut closed = self.end_row(write, task_id, end)?;
             closed.beside = beside;
-            let own: BTreeSet<&PullRequestRef> = closed.task.prs.keys().collect();
+            let own: BTreeSet<&PullRequestRef> =
+                closed.task.prs.keys().chain(closed.task.joined()).collect();
             let mut named: Vec<PullRequestRef> = Vec::new();
             for pr in PullRequestRef::linked(&closed.row.line) {
                 if states.of(&pr) == Some(PrState::Open) && !own.contains(&pr) && !named.contains(&pr) {

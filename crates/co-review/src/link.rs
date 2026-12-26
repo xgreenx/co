@@ -13,6 +13,7 @@ use co_core::{
     PrTagged,
     PrUntagged,
     PullRequestRef,
+    PushCounts,
     Refusal,
     Sha,
     ShortSha as _,
@@ -57,6 +58,8 @@ pub struct Link {
     pub default: Option<String>,
     /// Where the member runs `co pr link`.
     pub from: LinkedFrom,
+    /// The push whose verdicts count on it ([`Company::read_on_push`]).
+    pub pushed: Option<PushCounts>,
 }
 
 /// A link's outcome: the task after the steps the link decided, and whether the link gave it co's own route.
@@ -172,6 +175,9 @@ impl Company<'_> {
                 .into(),
                 None,
             )?;
+            if let Some(pushed) = &link.pushed {
+                self.append(write, task_id, pushed.clone().into(), None)?;
+            }
             let linked = self.advanced(write, task_id, &Seen::default())?;
             Ok(Linked {
                 routed: task.route.is_none() && linked.route.is_some(),

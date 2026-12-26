@@ -145,7 +145,8 @@ impl Desk {
 }
 
 #[test]
-fn a_job_runs_claude_on_sonnet_with_the_read_tools_and_none_of_the_company_s_context() {
+fn a_job_runs_claude_on_the_reading_model_with_the_read_tools_and_none_of_the_company_s_context()
+ {
     let desk = Desk::new();
 
     desk.answer(&desk.job("find the lock")).expect("an answer");
@@ -171,11 +172,11 @@ fn a_job_runs_claude_on_sonnet_with_the_read_tools_and_none_of_the_company_s_con
 }
 
 #[test]
-fn a_web_job_on_haiku_gets_the_web_tools_and_none_that_read_its_folders() {
+fn a_web_job_on_the_searching_model_gets_the_web_tools_and_none_that_read_its_folders() {
     let desk = Desk::new();
     let job = Job::of(
         "find the release notes".to_owned(),
-        Model::Haiku,
+        Model::Search,
         true,
         desk.folders(&["repo-a"]),
     )
@@ -275,7 +276,7 @@ fn the_answer_carries_every_model_s_tokens_its_searches_and_claude_s_whole_cost(
 
     let answer = desk.answer(&desk.job("find the lock")).expect("an answer");
 
-    assert_eq!(answer.spent.model, Model::Sonnet);
+    assert_eq!(answer.spent.model, Model::Read);
     assert_eq!(
         answer.spent.tokens,
         Tokens {
@@ -294,7 +295,7 @@ fn what_a_job_spent_reads_as_one_line() {
 
     assert_eq!(
         answer.spent.to_string(),
-        "sonnet: 102 input, 762 cache write, 2638 cache read, 50 output tokens, 2 web searches, $0.0216 at list price"
+        "claude-sonnet-5-5: 102 input, 762 cache write, 2638 cache read, 50 output tokens, 2 web searches, $0.0216 at list price"
     );
 }
 
@@ -423,10 +424,15 @@ fn a_claude_that_prints_no_result_is_refused_with_its_exit_and_what_it_said() {
 
 #[test]
 fn a_model_reads_from_its_name() {
-    assert_eq!("sonnet".parse::<Model>(), Ok(Model::Sonnet));
-    assert_eq!("haiku".parse::<Model>(), Ok(Model::Haiku));
-    assert_eq!(Model::Haiku.to_string(), "haiku");
-    assert!("opus".parse::<Model>().is_err());
+    for (model, word, before) in [
+        (Model::Read, "read", "sonnet"),
+        (Model::Search, "search", "haiku"),
+    ] {
+        assert_eq!(model.to_string(), word);
+        assert_eq!(word.parse(), Ok(model));
+        assert_eq!(before.parse(), Ok(model));
+    }
+    assert!("judge".parse::<Model>().is_err());
 }
 
 #[test]

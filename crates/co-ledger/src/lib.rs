@@ -15,6 +15,7 @@ mod day;
 pub mod decisions;
 pub mod gripes;
 mod guides;
+mod likeness;
 mod log;
 pub mod needs;
 pub mod notes;
@@ -36,6 +37,7 @@ pub use day::{
 };
 pub use gripes::Gripes;
 pub use guides::Guide;
+pub use likeness::Likeness;
 pub use log::LogError;
 pub use projects::{
     ProjectName,

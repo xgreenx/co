@@ -126,9 +126,12 @@ impl Sight {
                 };
                 let links = task.prs_of(row).iter().filter(stands);
                 let mark = |pr: &'t PullRequestRef| {
-                    let mark = Mark {
-                        at: task.linked_at(pr)?,
-                        session: task.prs.get(pr)?.clone(),
+                    let mark = match task.prs.get(pr) {
+                        Some(author) => Mark {
+                            at: task.linked_at(pr)?,
+                            session: author.clone(),
+                        },
+                        None => task.join_of(pr, row)?.clone(),
                     };
                     Some(Sighted {
                         pr: Some(pr),

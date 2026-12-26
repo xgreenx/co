@@ -411,6 +411,44 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
     Ok(())
 }
 
+/// A row whose whole work is a review goes to nobody who takes no reviews, and names them as passed over; any other row does.
+///
+/// Break: ask the limits about the row's repositories alone, or take each row that links a request for its review.
+#[test]
+fn a_row_that_is_a_review_passes_over_who_takes_no_reviews() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    desk.hire("dev-b", "developer", "claude")?;
+    let task = desk.store().load(&desk.task)?;
+    let roster = Roster::of(desk.store())?;
+    let limits = StaffLimits {
+        limits: vec![Limit {
+            member: member_name("dev-b"),
+            never: Never::Reviews,
+            reason: "a test".into(),
+        }],
+        ..StaffLimits::default()
+    };
+    for (files, takers, over) in [
+        (
+            "none, a review",
+            vec!["dev-a"],
+            vec!["dev-b takes no reviews (a test)"],
+        ),
+        ("`docs/review.md`", vec!["dev-a", "dev-b"], Vec::new()),
+    ] {
+        let line = format!(
+            "| C. ring, https://github.com/ada/company/pull/9 | free (developer) | {files} |"
+        );
+        let one = task.free(&line, &roster, &limits)?;
+        let names = one.takers.iter().flatten().map(|m| m.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), takers, "{files}");
+        let passed = one.passed_over.iter().map(ToString::to_string);
+        assert_eq!(passed.collect::<Vec<_>>(), over, "{files}");
+    }
+    Ok(())
+}
+
 /// A freed row is not offered to a member that is off, nor named as passed over, and its take is refused, whether or
 /// not the row names a repository.
 ///

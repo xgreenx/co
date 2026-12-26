@@ -51,6 +51,10 @@ pub struct Public {
     home: Home,
 }
 
+/// The word that starts each GraphQL operation that writes. A document has no other spelling of it: GraphQL reads escapes
+/// in its texts alone.
+const MUTATION: &str = "mutation";
+
 /// The long flags of a gh command that name a file it sends the text of.
 const FILES: [&str; 3] = ["--body-file", "--notes-file", "--recover"];
 
@@ -190,9 +194,8 @@ impl Shim<'_> {
     }
 
     /// Refuses `call`, a write to a repository of `public`, when the search finds something in what it sends or cannot
-    /// run. `input` is the standard input already read, else it is read from `stdin`
-    /// where the call takes it; either way
-    /// gh reads it from its start.
+    /// run. A GraphQL call that nowhere says `mutation` only reads, and shows its words to nobody. `input` is the standard
+    /// input already read, else it is read from `stdin` where the call takes it; either way gh reads it from its start.
     pub(crate) fn screen(
         &self,
         public: &Public,
@@ -201,8 +204,12 @@ impl Shim<'_> {
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
         let (sent, input) = self.sent(call, input, stdin)?;
+        let sent = String::from_utf8_lossy(&sent);
+        if call.graphql() && !sent.contains(MUTATION) {
+            return Ok(input);
+        }
         let names = Names::of(&public.build, &public.home, self.env.clone().real())?;
-        let finds = names.text(&String::from_utf8_lossy(&sent));
+        let finds = names.text(&sent);
         match finds.is_empty() {
             true => Ok(input),
             false => Err(ShimError::Public {

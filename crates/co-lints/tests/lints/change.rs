@@ -89,11 +89,10 @@ fn a_file_that_does_not_read_is_told_and_adds_nothing() {
         }])
         .expect("it is read");
     assert!(broken.new.is_empty());
+    let unread = broken.linted().unread().unwrap_or_default();
     assert!(
-        broken
-            .to_string()
-            .starts_with("- a.rs does not read, so nothing is said of it: line 1"),
-        "{broken}"
+        unread.starts_with("- a.rs does not read, so nothing is said of it: line 1"),
+        "{unread}"
     );
 }
 
