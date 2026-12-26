@@ -2,7 +2,13 @@
 # and review with its author, the author's tie to the repo and its last edit, an inline comment's too. Each list comes
 # with its length, so one that is cut shows.
 fragment Touched on PullRequest {
-  commits(first: 100) { totalCount nodes { commit { oid committedDate author { user { login } } } } }
+  id
+  headRefOid
+  commits(first: 100) {
+    totalCount
+    nodes { commit { oid committedDate author { user { login } } } }
+    pageInfo { hasNextPage endCursor }
+  }
   comments(first: 100) {
     totalCount
     nodes { author { login __typename } authorAssociation createdAt lastEditedAt url body }
