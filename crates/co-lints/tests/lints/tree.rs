@@ -56,9 +56,9 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
         .collect();
     let over = OverTree {
-        lints: vec![named.to_owned().try_into().expect("a lint's name")],
+        lints: [named.to_owned().try_into().expect("a lint's name")].into(),
         entries: Globs::new(vec!["main.ts".to_owned()]).ok(),
-        lacks: None,
+        lacks: BTreeMap::new(),
     };
     let reader = Reader(Arc::new(Here));
     let finds = reader.over_tree(&over, &edited, files).expect("it is read");

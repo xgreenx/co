@@ -34,6 +34,7 @@ mod words;
 
 pub use apart::{
     Answers,
+    Handed,
     Program,
     ReadError,
     Reader,

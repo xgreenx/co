@@ -17,7 +17,7 @@ fn edited<'c>(before: &'c str, after: &'c str) -> Edited<'c> {
 
 /// What the lint `name` finds in `file`.
 fn finds(name: &str, file: &Edited<'_>) -> Vec<Find> {
-    let (found, unread) = Lint::in_file(Lint::ALL, file);
+    let (found, unread) = Lint::in_file(Lint::ALL.iter(), file);
     assert_eq!(unread, None, "it is Rust");
     let own = found.into_iter().filter(|one| one.lint.as_str() == name);
     own.map(|one| one.find).collect()

@@ -43,7 +43,7 @@ use crate::{
 };
 
 /// One question about each of at most two ways.
-const WAYS: &str = r#"
+pub(crate) const WAYS: &str = r#"
 author = "Show each."
 asked_at_once = { small = 1, large = 1, lines = 10 }
 [ways]
@@ -72,7 +72,7 @@ const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
 
 /// An index that gives one answer for every change.
 #[derive(Debug)]
-struct Index(Answer);
+pub(crate) struct Index(Answer);
 
 /// At most two names are told that are used outside the code.
 const USES: &str = r#"
@@ -140,7 +140,7 @@ fn at(line: u32) -> Place {
 }
 
 /// The way up to the command `name` at `line` through `callers`.
-fn way(name: &str, line: u32, callers: &[&str]) -> Way {
+pub(crate) fn way(name: &str, line: u32, callers: &[&str]) -> Way {
     let step = |name: &&str| Step {
         name: (*name).to_owned(),
         at: at(70),
@@ -159,7 +159,7 @@ fn way(name: &str, line: u32, callers: &[&str]) -> Way {
 }
 
 /// What a change of `net::go` reaches by `ways`.
-fn index(ways: Vec<Way>) -> Index {
+pub(crate) fn index(ways: Vec<Way>) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
         source: Source::Run,
