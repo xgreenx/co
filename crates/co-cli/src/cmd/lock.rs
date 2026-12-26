@@ -49,8 +49,9 @@ impl LockArgs {
 /// What the lock leaves open, as the one who asks may read it.
 pub(crate) struct Gaps {
     found: Vec<Gap>,
-    /// How many closed files and folders the last walk found at any depth.
-    walked: usize,
+    /// How many closed files and folders the last walk found at any depth, and how many of them lie in the members' work
+    /// folders.
+    walked: (usize, usize),
     /// Whether the places are named, or only counted.
     named: bool,
 }
@@ -69,13 +70,17 @@ impl Gaps {
             .map(|state| Places::walked(&state))
             .unwrap_or_default();
         let found = lock.map(|lock| lock.gaps(folder.home(), &walked)).transpose();
+        let work = ctx.company.home()?.work();
         let found = found.map_err(|error| match named {
             true => LockArgs::refused(&error),
             false => Refusal::new(format!("co lock: a closed place did not read: {}", error.kind())),
         })?;
         Ok(Gaps {
             found: found.unwrap_or_default(),
-            walked: walked.len(),
+            walked: (
+                walked.len(),
+                walked.iter().filter(|path| path.starts_with(&work)).count(),
+            ),
             named,
         })
     }
@@ -143,9 +148,10 @@ impl Command for LockArgs {
         for line in gaps.lines() {
             ctx.out.print(format_args!("{line}\n"))?;
         }
-        if matches!(self.act, Act::Check) && gaps.walked > 0 {
-            ctx.out
-                .print(format_args!("{} closed at any depth, by the last walk\n", gaps.walked))?;
+        if let (Act::Check, (found @ 1.., members)) = (self.act, gaps.walked) {
+            ctx.out.print(format_args!(
+                "{found} closed at any depth, by the last walk; {members} of them in members' work folders\n"
+            ))?;
         }
         Ok(match self.act {
             Act::Check if !gaps.is_empty() => ExitCode::from(NO),

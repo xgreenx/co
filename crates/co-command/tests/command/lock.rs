@@ -353,7 +353,7 @@ fn a_star_in_a_place_stands_for_part_of_one_name() -> Outcome {
 
 /// Breaks: hold the names below the start of the `**` alone, and a moved folder opens them; hold one with a `*` everywhere,
 /// and the word beside the home closes; let the folders of such a one move; hold more than the whole name; let such a file
-/// be removed, and a renamed one reads; or refuse to write it, and no package that brings one unpacks.
+/// be removed, and a renamed one reads; let one that stands be overwritten; or refuse to make one, and no package that brings one unpacks.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
@@ -400,7 +400,11 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
         "cat team/a/b/k.seal".to_owned(),
         "cp work/a/b/secret work/told && cat work/told".to_owned(),
         "cp -c work/a/b/secret work/told && cat work/told".to_owned(),
-        "rm -f work/a/b/secret && ls work/a/b/secret".to_owned(),
+        "rm -f work/a/b/secret".to_owned(),
+        "echo x > work/a/b/secret".to_owned(),
+        "echo x >> work/a/b/secret".to_owned(),
+        "echo x > work/new && mv -f work/new work/a/b/secret".to_owned(),
+        "echo x > work/a/.cloud/x/y".to_owned(),
         "echo made up > keys/shut/secret".to_owned(),
         "mv work/a/b/secret work/a/b/told && cat work/a/b/told".to_owned(),
         "ln work/a/b/secret work/told && cat work/told".to_owned(),
