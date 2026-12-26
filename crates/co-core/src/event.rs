@@ -1148,6 +1148,7 @@ struct Named {
     subject: Option<String>,
     sha: Option<String>,
     base_sha: Option<String>,
+    base: Option<String>,
     since_base: Option<String>,
     since: Option<String>,
     commit: Option<String>,
@@ -1175,6 +1176,10 @@ impl Named {
             "pr-mends" => {
                 names_no::<PullRequestRef>(&named.url)
                     || names_no::<PullRequestRef>(&named.mends)
+            }
+            "push-let-go" | "push-counts" => {
+                names_no::<PullRequestRef>(&named.url)
+                    || [&named.sha, &named.base].into_iter().any(names_no::<Sha>)
             }
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
