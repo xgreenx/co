@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use clap::CommandFactory as _;
 use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
 use co_command::lock::LockFolder;
+use co_command::lock::rules::ToolRules;
 use co_core::company::Settings;
 use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
@@ -237,17 +238,25 @@ impl Found {
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What
     /// reads all the same in a closed place is no state of the checkout: `co lock check` looks for it. A table that does not
-    /// read is told with the others.
+    /// read is told with the others. Each path of the table has its rule for Claude Code's own tools too.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
         };
+        // Whether that file reads is told with the hooks.
+        let rules = fs::read_to_string(self.root.join(SETTINGS)).ok();
+        if let Some(rules) = rules.and_then(|text| serde_json::from_str::<ToolRules>(&text).ok()) {
+            let open = rules.leave_open(&lock, home);
+            self.wrong.extend(open.iter().map(|open| format!("{SETTINGS}: {open}")));
+        }
         let compared = LockFolder::of(home).and_then(|parts| {
+            let gone = parts.gone(&lock)?;
             let (lock, said) = lock.standing(parts.home())?;
-            Ok((parts.unlike(&lock)?, said, parts.idle(&lock)?))
+            Ok((parts.unlike(&lock)?, said, parts.idle(&lock)?, gone))
         });
         match compared {
-            Ok((unlike, said, idle)) => {
+            Ok((unlike, said, idle, gone)) => {
+                self.wrong.extend(gone.iter().map(|gone| format!("the lock: {gone}")));
                 self.told.extend(idle.map(|idle| idle.to_string()));
                 self.told.extend(unlike.iter().map(|part| {
                     format!(

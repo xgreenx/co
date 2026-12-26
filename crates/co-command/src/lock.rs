@@ -18,6 +18,8 @@ use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
+pub mod rules;
+
 /// `[lock]` of `shell.toml`: what the lock closes, and what starts without it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +258,14 @@ impl LockedPath {
         read.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
+    /// It in `home`, each `*` as it is spelled.
+    fn spelled(&self, home: &Path) -> PathBuf {
+        match self.0.strip_prefix("~/") {
+            Some(below) => home.join(below),
+            None => PathBuf::from(&self.0),
+        }
+    }
+
     /// The filter of a sandbox profile that holds it and all below it.
     fn filter(&self, home: &Path) -> String {
         let (fixed, names) = self.split(home);
@@ -297,6 +307,11 @@ pub enum Remark {
         real: PathBuf,
     },
 }
+
+/// A path of the table that stood when the lock was laid and is gone, so what moved from there is open.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("{0} stood there and is gone: write its new place into the table, or take its line out")]
+pub struct Gone(pub LockedPath);
 
 /// Something that the table closes and that can be read under the lock all the same, so that a person has to decide.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -359,6 +374,12 @@ impl Looked {
 }
 
 impl Lock {
+    /// Its closed and kept paths that name one thing each. Behind a `*` things come and go.
+    fn fixed(&self) -> impl Iterator<Item = &LockedPath> {
+        let paths = self.places.iter().chain(&self.kept);
+        paths.filter(|path| !path.0.contains('*'))
+    }
+
     /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
     /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
     pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
@@ -440,6 +461,9 @@ pub struct Turned {
     laid: Option<SystemTime>,
 }
 
+/// The file of the paths that stood when the lock was laid, a line each.
+const STOOD: &str = "stood";
+
 /// The folder of the lock's files on this machine.
 #[derive(Clone, Debug)]
 pub struct LockFolder {
@@ -487,10 +511,40 @@ impl LockFolder {
         if !lock.on {
             self.switch(false)?;
         }
+        let stood = self.stood()?;
+        let mut stands = String::new();
+        for path in lock.fixed() {
+            // One that is gone stays on the list until it is back or its line leaves the table.
+            if stood.contains(path) || !path.stands(&self.home)?.is_empty() {
+                stands += &format!("{path}\n");
+            }
+        }
+        self.folder.join(STOOD).replace_with(stands.as_bytes())?;
         for (name, text, mode) in self.files(lock) {
             self.folder.join(name).replace_as(text.as_bytes(), mode)?;
         }
         Ok(())
+    }
+
+    /// The paths that stood when a lock was laid.
+    fn stood(&self) -> io::Result<BTreeSet<LockedPath>> {
+        let lines = fs::read_to_string(self.folder.join(STOOD))
+            .if_there()?
+            .unwrap_or_default();
+        let read = lines.lines().map(str::parse).collect::<Result<_, _>>();
+        read.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    /// The paths of `lock` that stood when it was laid and are gone.
+    pub fn gone(&self, lock: &Lock) -> io::Result<Vec<Gone>> {
+        let stood = self.stood()?;
+        let mut gone = Vec::new();
+        for path in lock.fixed().filter(|path| stood.contains(path)) {
+            if path.stands(&self.home)?.is_empty() {
+                gone.push(Gone(path.clone()));
+            }
+        }
+        Ok(gone)
     }
 
     /// Why `lock` holds nobody though its table says it is on; none where it holds, or is meant to be off.
