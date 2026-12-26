@@ -4,7 +4,6 @@
 
 use std::{
     collections::VecDeque,
-    fs,
     io,
     path::PathBuf,
     sync::{
@@ -407,16 +406,12 @@ impl Keeper {
     /// Reads the holds. A file that does not read is set aside and counts as no hold.
     fn open(&mut self) {
         let path = self.keeping.file.clone();
-        let opened = StateFile::<Kept>::open(path.clone()).or_else(|error| {
+        let opened = StateFile::<Kept>::open_or_set_aside(path, |error| {
             tracing::error!(%error, "docker: the holds do not read, so nobody holds the machine");
             self.tell(
                 MANAGER,
                 &format!("The holds of Docker's machine do not read, so it counts as held by nobody: {error}"),
             );
-            if let Err(error) = fs::rename(&path, path.with_extension("unread")) {
-                tracing::error!(%error, "docker: the file that does not read stands where it was");
-            }
-            StateFile::open(path)
         });
         match opened {
             Ok(file) => {

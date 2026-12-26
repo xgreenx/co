@@ -8,6 +8,7 @@ use std::{
 use co_command::ghapp::{
     Age,
     AppConfig,
+    Elsewhere,
     Mint,
 };
 use co_core::Build;
@@ -56,9 +57,11 @@ impl ReadTokens for AppReads {
         if !AppConfig::named(&self.build) {
             return None;
         }
-        self.app.reads(account, Age::Kept).unwrap_or_else(|error| {
-            self.refused.note(account, &error);
-            None
-        })
+        self.app
+            .reads(account, Age::Kept, Elsewhere::Nothing)
+            .unwrap_or_else(|error| {
+                self.refused.note(account, &error);
+                None
+            })
     }
 }

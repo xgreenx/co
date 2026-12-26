@@ -30,6 +30,7 @@ pub mod raised;
 pub mod roster;
 pub mod settings;
 pub mod spec;
+pub mod stamp;
 pub mod steps;
 pub mod store;
 pub mod task;

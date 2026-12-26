@@ -39,6 +39,7 @@ use co_ledger::{
 use co_store::{
     called::called,
     log::LogRow as _,
+    stamp::UtcDay as _,
     store::{
         ReadStore,
         Write,
@@ -48,11 +49,6 @@ use co_store::{
         Tasks,
     },
 };
-use jiff::{
-    Timestamp,
-    civil::Date,
-    tz::TimeZone,
-};
 
 use crate::{
     company::{
@@ -61,11 +57,6 @@ use crate::{
     },
     state::LastVerdict,
 };
-
-/// The day of `now`, as every end of a decision is held against it.
-fn day(now: Timestamp) -> Date {
-    now.to_zoned(TimeZone::UTC).date()
-}
 
 /// The owner's recorded yes to a merge that is theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,7 +161,7 @@ impl Holdings for ReadStore {
         projects: &Projects,
     ) -> Result<BTreeMap<String, usize>, CompanyError> {
         let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, day(self.now()));
+        let moment = Moment::at(self, self.now().utc_day());
         let listing = self.tasks()?;
         let mut counts = BTreeMap::new();
         for task in listing.iter().filter(|task| task.open()) {
@@ -188,8 +179,8 @@ impl Holdings for ReadStore {
         projects: &Projects,
     ) -> Result<WholeTask, CompanyError> {
         let ledger = Ledger::of(self)?;
-        let moment =
-            Moment::at(self, day(self.now())).knowing([(task.id.clone(), task.open())]);
+        let moment = Moment::at(self, self.now().utc_day())
+            .knowing([(task.id.clone(), task.open())]);
         Ok(WholeTask::of(
             task,
             &ledger.holding(task, projects, &moment),
@@ -219,7 +210,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let holding = ledger.holding(
                 &task,
                 &Projects::of(self.build)?,
-                &Moment::at(&*write, day(write.now())),
+                &Moment::at(&*write, write.now().utc_day()),
             );
             if holding == Holding::default() {
                 return Ok(());
@@ -243,7 +234,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let holding = ledger.holding(
             task,
             &projects,
-            &Moment::at(self.store.as_ref(), day(self.store.as_ref().now())),
+            &Moment::at(self.store.as_ref(), self.store.as_ref().now().utc_day()),
         );
         Ok(Wider(&holding).to_string())
     }
@@ -263,7 +254,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         let projects = Projects::of(self.build)?;
         let holding =
-            ledger.holding(task, &projects, &Moment::at(store, day(store.now())));
+            ledger.holding(task, &projects, &Moment::at(store, store.now().utc_day()));
         let line = |held: &Held<'_>| {
             format!("- {}: {}\n", held.decision.id, held.decision.settles)
         };
@@ -357,7 +348,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         used: Result<(), String>,
     ) -> Result<(), CompanyError> {
         let store = self.store.as_ref();
-        match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
+        match ledger.hold(decision, &Moment::at(store, store.now().utc_day())) {
             Hold::Holds => Ok(()),
             Hold::Over(Over::Used) => used,
             Hold::Over(over) => Err(format!("it is over, {over}")),
