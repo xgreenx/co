@@ -14,12 +14,14 @@ use co_messages::queue::QueueCheck;
 use co_review::company::Pin;
 use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
-    Roles, TaskPin,
+    Roles, Served, TaskPin,
 };
 use co_store::called::called;
+use co_store::roster::Roster;
 use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
+use crate::main_head::MainHead;
 use crate::{Checked, Command, Company, Context, NO};
 
 /// The variable `bin/co` sets to the checkout it runs from, whose role files `co roles` serves.
@@ -58,6 +60,8 @@ pub enum CatalogAction {
         #[arg(long)]
         task: Option<String>,
     },
+    /// Serve your own role card at main's head and print its path.
+    Card,
     /// Drop a finished task's pins, remove a session's work folder; refuses while the member holds another open task
     /// or the folder keeps unsaved work.
     #[command(group = clap::ArgGroup::new("what").required(true).multiple(true))]
@@ -147,7 +151,7 @@ impl CatalogAction {
         match self {
             CatalogAction::Gen | CatalogAction::Check => Reads::Own,
             CatalogAction::Show { .. } | CatalogAction::Brief { .. } | CatalogAction::Review { .. } => Reads::Named,
-            CatalogAction::Sync { .. } | CatalogAction::Release { .. } => Reads::Started,
+            CatalogAction::Sync { .. } | CatalogAction::Card | CatalogAction::Release { .. } => Reads::Started,
         }
     }
 }
@@ -291,6 +295,7 @@ impl Run<'_, '_> {
     fn action(&self, action: CatalogAction, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         match action {
             CatalogAction::Sync { pin, task: task_id } => self.sync(pin, task_id, out),
+            CatalogAction::Card => self.card(out),
             CatalogAction::Release { task, work } => {
                 let folder = self.company.home()?.work();
                 let removed = self
@@ -410,35 +415,23 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Keeps `pin` for `task_id` when given, then serves what is new; with no pin, compares every export and prompts
-    /// folder with its commit and replaces what differs. A pin the task already keeps and serves starts no git; a new one
-    /// drops the keep lines no open task or standing member names. Exits 1 on a problem, one being a pin without the
+    /// Keeps `pin` for `task_id` when given ([`Run::keep`]); with no pin, compares every export and prompts folder with
+    /// its commit and replaces what differs. Exits 1 on a problem, one being a pin without the
     /// prompt of the member it is synced for.
     fn sync(&self, pin: Option<Pin>, task_id: Option<String>, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
-        let pass = match pin {
-            Some(_) => Pass::New,
-            None => Pass::Verify,
-        };
-        let asked = pin.zip(task_id);
-        if let Some((pin, task_id)) = &asked {
-            let keeps = Checkout(self.root.clone())
-                .keeps_only(pin.commit(), task_id)
-                .map_err(Run::refuse)?;
-            if !keeps || TaskPin::new(self.root, pin.commit()).served().is_none() {
-                let task = self.members()?.task(task_id).map_err(Run::refuse)?;
-                self.pins(&states)
-                    .keep(pin.commit(), task_id, task.as_ref())
-                    .map_err(Run::refuse)?;
-                self.drop_stale(task_id, out)?;
+        let served = match pin.zip(task_id) {
+            Some((pin, task_id)) => {
+                let mut served = self.keep(pin.commit(), &task_id, out)?;
+                let role = self.synced(&task_id)?;
+                let lacks = role.and_then(|role| TaskPin::new(self.root, pin.commit()).lacks(&role));
+                served.problems.extend(lacks);
+                served
             }
-        }
-        let mut served = self.roles(&states).serve(pass).map_err(Run::refuse)?;
-        if let Some((pin, task_id)) = &asked {
-            let role = self.synced(task_id)?;
-            let lacks = role.and_then(|role| TaskPin::new(self.root, pin.commit()).lacks(&role));
-            served.problems.extend(lacks);
-        }
+            None => {
+                let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
+                self.roles(&states).serve(Pass::Verify).map_err(Run::refuse)?
+            }
+        };
         let mut lines: Vec<String> = served.changed.iter().chain(&served.problems).cloned().collect();
         let kept = Checkout(self.root.clone()).kept().map_err(Run::refuse)?;
         lines.extend(kept.keys().filter_map(|commit| {
@@ -456,6 +449,44 @@ impl Run<'_, '_> {
             true => ExitCode::SUCCESS,
             false => ExitCode::FAILURE,
         })
+    }
+
+    /// Serves the prompts of main's head for the standing member whose session asks, and prints the path of its card
+    /// there. Refused for a session of nobody on the staff, and where the head has no such card.
+    fn card(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+        let roster = Roster::of(&**self.company.reader()?).map_err(Run::refuse)?;
+        let member = roster
+            .by_session(&self.company.session()?.id)
+            .ok_or_else(|| Run::refuse("your session is no standing member's: your brief names your card"))?;
+        let head = MainHead::of(self.company.env(), self.root).pin()?;
+        let commit: Sha = head.parse().map_err(Run::refuse)?;
+        let mut dropped = io::stderr();
+        for problem in self.keep(&commit, &member.name, &mut dropped)?.problems {
+            writeln!(dropped, "co roles: {problem}").ok();
+        }
+        let pin = TaskPin::new(self.root, &commit);
+        if let Some(lacks) = pin.lacks(&member.role) {
+            return Err(Run::refuse(lacks));
+        }
+        out.print(format_args!("{}\n", pin.card(&member.role).display()))?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Keeps the pin `commit` for `name`, a task or a standing member, and serves what is new. A pin it already keeps and
+    /// that is served starts no git; a new one drops the keep lines no open task or standing member names.
+    fn keep(&self, commit: &Sha, name: &str, out: &mut dyn Write) -> Result<Served, Refusal> {
+        let states = |root: &Path, commit: &Sha| self.merged.pin_state(root, commit);
+        let keeps = Checkout(self.root.clone())
+            .keeps_only(commit, name)
+            .map_err(Run::refuse)?;
+        if !keeps || TaskPin::new(self.root, commit).served().is_none() {
+            let task = self.members()?.task(name).map_err(Run::refuse)?;
+            self.pins(&states)
+                .keep(commit, name, task.as_ref())
+                .map_err(Run::refuse)?;
+            self.drop_stale(name, out)?;
+        }
+        self.roles(&states).serve(Pass::New).map_err(Run::refuse)
     }
 
     /// The role of the member a sync for `name`, a task or a standing member, serves; none where the store knows none.
