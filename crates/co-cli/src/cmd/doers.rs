@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{env, fs};
 
-use co_command::ghapp::{AppConfig, AppError, Mint as _};
+use co_command::ghapp::{AppConfig, AppError, Mint, Scope};
 use co_command::git::GitValue;
 use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, PullRequestRef, Repo, Sha, SystemClock};
 use co_github::{
@@ -34,25 +34,25 @@ impl FetchesAs for Build {
     }
 }
 
-/// The App `app.toml` of this build names, read at each act.
-struct Signs(Build);
+/// The App, whose token each act has by itself.
+struct Signs(Arc<dyn Mint + Send + Sync>);
 
 impl AppSignIn for Signs {
     type Error = AppError;
 
     fn token(&self, repo: &Repo) -> Result<String, AppError> {
-        self.0.token(&repo.to_string())
+        self.0.token(&repo.to_string(), Scope::Everything)
     }
 
     fn unanswered(error: &AppError) -> bool {
-        matches!(error, AppError::Curl { .. } | AppError::Unreached { .. })
+        error.unanswered()
     }
 }
 
 /// The company's doers, over the `gh` that whoever starts an act holds.
 pub struct CompanyDoers {
     github: Arc<Gh>,
-    build: Build,
+    app: Arc<dyn Mint + Send + Sync>,
     approvals: Approvals,
     /// The folder of the company's own programs.
     programs: PathBuf,
@@ -62,7 +62,8 @@ pub struct CompanyDoers {
 }
 
 impl CompanyDoers {
-    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`.
+    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`. They
+    /// mint the App's tokens themselves.
     pub fn installed(
         github: &Arc<Gh>,
         build: &Build,
@@ -75,7 +76,7 @@ impl CompanyDoers {
             .map_err(ActsError::Program)?;
         Ok(CompanyDoers {
             github: Arc::clone(github),
-            build: build.clone(),
+            app: Arc::new(build.clone()),
             approvals: approvals.clone(),
             programs: Acts::beside(&program),
             home: home.path().to_owned(),
@@ -87,10 +88,18 @@ impl CompanyDoers {
         })
     }
 
+    /// These doers, with the App's tokens from `app`.
+    pub fn signed_by(self, app: impl Mint + Send + Sync + 'static) -> CompanyDoers {
+        CompanyDoers {
+            app: Arc::new(app),
+            ..self
+        }
+    }
+
     fn doers(&self) -> Doers<'_, Signs, SystemClock> {
         Doers {
             github: &self.github,
-            app: Signs(self.build.clone()),
+            app: Signs(Arc::clone(&self.app)),
             programs: Programs {
                 folder: self.programs.clone(),
                 home: self.home.clone(),

@@ -21,7 +21,8 @@ use crate::cmd::daemon::states::States;
 use crate::cmd::daemon::{Daemon, MIRRORS};
 
 impl Common<'_> {
-    /// The handlers of a member's next piece, its rest and its news, and of where a request stands.
+    /// The handlers of a member's next piece, its rest and its news, of where a request stands, and of the
+    /// App's tokens for its calls.
     pub fn work(&self) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
         let identify = &self.identify;
@@ -81,6 +82,7 @@ impl Common<'_> {
             records: Records::of(home, id),
             mirrors: self.daemon.mirrors(MIRRORS),
         };
+        let tokens = self.daemon.tokens(identify.clone());
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
@@ -89,6 +91,7 @@ impl Common<'_> {
             Arc::new(freshness),
             Arc::new(pieces),
             Arc::new(news),
+            Arc::new(tokens),
         ]
     }
 }
