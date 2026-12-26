@@ -647,7 +647,7 @@ fn a_row_taken_again_after_its_merge_counts_only_a_new_request() {
     epic.takes("Oven");
 
     let mut reads = epic.reads(github());
-    let mut used = |reads: &mut StageReads<FakeGitHub>| {
+    let used = |reads: &mut StageReads<FakeGitHub>| {
         reads.clock = Arc::new(Hands::at(again + SignedDuration::from_mins(5)));
         let stages = reads.serve(Ask::default()).expect("the store reads");
         let used = stages.rows.values().next().and_then(|row| row.time);

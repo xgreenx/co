@@ -45,6 +45,7 @@ use co_fixtures::{
         settings,
     },
     tasks::{
+        AT,
         HEAD,
         REPO,
         URL,
@@ -1382,6 +1383,47 @@ fn a_request_whose_seats_are_all_filled_has_all_its_reviews() {
     assert!(judge.through(9).is_some(), "all its reviews are in");
     let why = seats.take(SECOND, Some(URL)).expect_err("no seat");
     assert!(why.contains("waits for no review"), "{why}");
+}
+
+/// Breaks: go by the commit that the changes name: those at an older one may stand still, and those at the newest may be
+/// ended by another's review.
+#[test]
+fn the_changes_that_stand_say_whether_its_author_has_to_push() {
+    let older = Verdict {
+        sha: Some(commit_id(NEXT)),
+        name: name(FIRST),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    let newest = Verdict {
+        sha: Some(commit_id(HEAD)),
+        ..older.clone()
+    };
+    for (changes, lifted) in [(older, false), (newest, true)] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Idle);
+        seats.verdict(LEAD, "team-lead", Decision::Approve);
+        seats.write(FIRST, changes);
+        if lifted {
+            let ends = Verdict {
+                name: name(SECOND),
+                lifts: [(FIRST.to_owned(), AT.parse().expect("a moment"))].into(),
+                ..verdict_of("developer", Decision::Approve)
+            };
+            seats.write(SECOND, ends);
+        }
+        let mut github = FakeGitHub::default();
+        let ninth = OpenPull {
+            commits: vec![commit_id(NEXT), commit_id(HEAD)],
+            ..open(9, PLAIN)
+        };
+        github.open_in.insert(REPO.to_owned(), vec![ninth]);
+        let board = seats.duty.board.clone();
+        let judge = Judge::over(&seats.desk, Arc::new(github), board.clone());
+        seats.turn();
+        let open = board.seats(&pull(URL)).map(|followed| followed.seats.len());
+        assert_eq!(open, Some(0), "lifted: {lifted}");
+        assert_eq!(judge.through(9).is_some(), lifted);
+    }
 }
 
 /// Breaks: name one that every reviewer approved, or hold one back that its author has to push to.

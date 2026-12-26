@@ -173,7 +173,7 @@ impl Standing {
 }
 
 impl fmt::Display for Standing {
-    /// `in review, 3 of 5 steps done, 40 min of 55 min used, 15 min left: waits for the approval of an architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
+    /// `in review, 3 of 5 steps done, 40 min of 55 min used: 25 min of work, 10 min for reviews, 5 min in queues; 15 min left: waits for the approval of an architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.stage)?;
         if let Some(StepsDone { done, all }) = self.steps {

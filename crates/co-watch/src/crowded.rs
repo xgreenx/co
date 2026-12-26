@@ -329,23 +329,16 @@ impl<'l> Look<'l> {
         })
     }
 
-    /// Each who judged `one`, but for its author, and whether their last word asks for changes at its newest commit. After a
-    /// push the seats tell who reads again.
-    fn judged(&self, one: &OpenPull) -> BTreeMap<&str, bool> {
-        let head = one.commits.last();
+    /// Each who judged `one`, but for its author.
+    fn judges(&self, one: &OpenPull) -> BTreeSet<&str> {
         let author = self.author(&one.pr).map(|(member, _)| member);
-        let judged = self.index.open().flat_map(|task| {
+        let judges = self.index.open().flat_map(|task| {
             let verdicts = task.verdicts().filter(|given| {
                 given.body.subject == Subject::PullRequest(one.pr.clone())
             });
-            verdicts.map(move |given| {
-                let stands =
-                    head.is_none_or(|head| given.body.sha.as_ref() == Some(head));
-                let changes = given.body.decision == Decision::Changes;
-                (task.member_id(given.session), stands && changes)
-            })
+            verdicts.map(|given| task.member_id(given.session))
         });
-        judged.filter(|(judge, _)| Some(*judge) != author).collect()
+        judges.filter(|judge| Some(*judge) != author).collect()
     }
 
     /// How far the checks of `one` are.
@@ -356,15 +349,14 @@ impl<'l> Look<'l> {
     /// Why `one` merges within minutes; none where it doesn't, as its author has to push first or as it has only begun.
     fn through(&self, one: &OpenPull) -> Option<Through> {
         let tested = self.tested(one);
-        let judged = self.judged(one);
-        let changes = judged.values().any(|changes| *changes);
+        let followed = self.board.seats(&one.pr);
+        let changes = followed.as_ref().is_some_and(|followed| followed.changes);
         if one.draft || tested.red || changes {
             return None;
         }
-        let seats = self.board.seats(&one.pr);
         let through = Through {
-            reviews: judged.len(),
-            all: seats.is_some_and(|seats| seats.seats.is_empty()),
+            reviews: self.judges(one).len(),
+            all: followed.is_some_and(|followed| followed.seats.is_empty()),
             tenths: tested.tenths,
         };
         (through.all || tested.past_half()).then_some(through)
@@ -373,7 +365,7 @@ impl<'l> Look<'l> {
     /// What a join into `one` holds up.
     fn holds_up(&self, one: &OpenPull) -> HoldsUp {
         let reads = |seats: Followed| seats.seats.iter().any(|seat| seat.to.is_some());
-        let judges = self.judged(one);
+        let judges = self.judges(one);
         if !judges.is_empty() || self.board.seats(&one.pr).is_some_and(reads) {
             HoldsUp::Readers(judges.len())
         } else if one.is_large() {

@@ -133,6 +133,8 @@ pub struct Followed {
     pub author: String,
     /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
+    /// Whether a reviewer's changes stand at its newest commit, so that its author has to push.
+    pub changes: bool,
 }
 
 /// The requests whose reviewers the duty calls, as its last pass left them.
