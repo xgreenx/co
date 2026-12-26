@@ -1923,6 +1923,23 @@ fn a_release_and_a_route_verdict_record_without_github() -> Outcome {
     Ok(())
 }
 
+/// Break: take a number that no change of the task has, and a verdict stands on nothing.
+#[test]
+fn a_verdict_on_a_change_that_the_task_has_not_is_refused_and_writes_nothing() -> Outcome
+{
+    let bench = Bench::seated(&[])?;
+    let before = bench.load()?.events.len();
+    let done = bench.co("peer").verdict(&Judgment {
+        subject: &subject("C-0001"),
+        ..bench.approve()
+    });
+    let refused = done.refused();
+    let why = format!("{} has no change C-0001.", bench.task);
+    assert!(refused.contains(&why), "{refused}");
+    assert_eq!(bench.load()?.events.len(), before);
+    Ok(())
+}
+
 #[test]
 fn one_write_carries_the_verdict_and_its_message_under_the_subagent_s_name() -> Outcome {
     let bench = Bench::seated(&[])?;
