@@ -44,7 +44,7 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::{Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
 use co_review::handed::Others;
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
 use co_review::leave::{HowFar, Leaving};
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::{Live, Reads};
@@ -142,8 +142,11 @@ pub enum ForwardArgs {
         /// Why nobody else can do a part of a row of more than three points now.
         #[arg(long, requires = "row")]
         whole: Option<String>,
+        /// What of your own broke live: its mend goes before the piece you have in work.
+        #[arg(long, value_name = "what", requires = "row")]
+        mend: Option<String>,
         /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
-        #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole"])]
+        #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend"])]
         not: Option<String>,
     },
     /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
@@ -432,6 +435,7 @@ impl Command for ForwardArgs {
                 alone,
                 because,
                 whole,
+                mend,
                 not,
             } => {
                 if let Some(why) = not {
@@ -446,7 +450,12 @@ impl Command for ForwardArgs {
                 let roster = Roster::of(&**store)?;
                 let wanted = Wanted {
                     rows: [row.join(" ")].into_iter().chain(with).collect(),
-                    said: TakeSaid { alone, because, whole },
+                    said: TakeSaid {
+                        alone,
+                        because,
+                        whole,
+                        mend,
+                    },
                 };
                 let took = co.take(&id, wanted)?;
                 for gone in &took.gone {
@@ -1809,6 +1818,12 @@ impl TellsQuestions for crate::Company<'_> {
     }
 }
 
+impl TellsStages for &crate::Company<'_> {
+    fn stages(&self) -> Option<Stages> {
+        crate::Company::stages(self, None).ok()
+    }
+}
+
 impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
@@ -1849,6 +1864,7 @@ impl crate::Company<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
             questions: Box::new(self),
+            stages: Box::new(self),
         })
     }
 

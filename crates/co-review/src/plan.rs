@@ -214,6 +214,11 @@ pub struct Rewrite<'a> {
 }
 
 impl Rewrite<'_> {
+    /// Whether it can give a member a row.
+    pub(crate) fn hands(&self) -> bool {
+        self.file == HandFile::Plan
+    }
+
     /// Why the text is no hand file, read before the file it replaces: empty, or a plan with a row whose cells differ
     /// from its header's or an owner table that reads as text.
     pub fn refusal(&self) -> Option<Refusal> {
@@ -242,22 +247,25 @@ impl Rewrite<'_> {
         None
     }
 
+    /// The open rows that name one of `names`, which the same row did not name in `held`, each with that name.
+    pub(crate) fn handed<'n>(&self, held: &str, names: &BTreeSet<&'n String>) -> Vec<(Row, &'n String)> {
+        let before = Plan::from(held).open_rows();
+        let anew = |row: Row| {
+            let had = |name: &str| before.iter().any(|old| old.id() == row.id() && old.owned_by(name));
+            let anew = names.iter().filter(|name| row.owned_by(name) && !had(name));
+            anew.map(|name| (row.clone(), *name)).collect::<Vec<_>>()
+        };
+        Plan::from(self.text).open_rows().into_iter().flat_map(anew).collect()
+    }
+
     /// Why the plan is not written over `held` while `task` is paused: an open row names a member, of the task or of the
     /// staff in `roster`, that the same row did not name before.
     pub(crate) fn pause_refusal(&self, held: &str, task: &Task, roster: &Roster) -> Option<Refusal> {
         let refusal = task.pause_refusal().filter(|_| self.file == HandFile::Plan)?;
-        let before = Plan::from(held).open_rows();
         let staff = roster.members().iter().map(|member| &member.name);
         let names: BTreeSet<&String> = task.names.values().chain(staff).collect();
-        let given: Vec<String> = Plan::from(self.text)
-            .open_rows()
-            .iter()
-            .flat_map(|row| {
-                let had = |name: &str| before.iter().any(|old| old.id() == row.id() && old.owned_by(name));
-                let anew = names.iter().filter(move |name| row.owned_by(name) && !had(name));
-                anew.map(|name| format!("{} to {name}", row.id())).collect::<Vec<_>>()
-            })
-            .collect();
+        let given = self.handed(held, &names).into_iter();
+        let given: Vec<String> = given.map(|(row, name)| format!("{} to {name}", row.id())).collect();
         (!given.is_empty()).then(|| Refusal::new(format!("{} The plan gives {}.", refusal.reason(), given.join(", "))))
     }
 

@@ -618,6 +618,7 @@ impl Common<'_> {
             clock: self.clock.clone(),
         };
         let stages = Arc::new(stages);
+        self.daemon.stages.follow(Arc::clone(&stages));
         let followed = Arc::clone(&stages).follow();
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
