@@ -33,6 +33,7 @@ use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull,
     Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
+use crate::github::rate::Rates;
 use crate::github::reader::{AppLogin, ReadTokens};
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
@@ -83,6 +84,8 @@ impl Gh {
                 counts: Counts::default(),
                 tokens: None,
                 reserve: false,
+                connections: None,
+                rates: Rates::default(),
             },
             files: Mutex::new(HashMap::new()),
             mains: Vec::new(),
@@ -118,6 +121,17 @@ impl Gh {
         Self {
             api: Api {
                 tokens: Some(Box::new(tokens)),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, the App's reads carried by `connections` in place of a program for each.
+    pub fn over(self, connections: Connections) -> Self {
+        Self {
+            api: Api {
+                connections: Some(connections),
                 ..self.api
             },
             ..self

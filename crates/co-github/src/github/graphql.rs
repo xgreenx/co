@@ -101,6 +101,9 @@ pub(crate) struct Answer<T> {
 pub(crate) struct Failure {
     #[serde(default)]
     pub(crate) message: String,
+    /// What kind of failure it is, in GitHub's word.
+    #[serde(default, rename = "type")]
+    kind: String,
     /// The field, from the query's root down.
     #[serde(default)]
     path: Vec<Step>,
@@ -115,6 +118,11 @@ enum Step {
 }
 
 impl Failure {
+    /// Whether the login's limit is used up.
+    pub(crate) fn limited(&self) -> bool {
+        self.kind == "RATE_LIMITED"
+    }
+
     /// Whether it is of a field inside the PR `alias` names, which GitHub did resolve. Whom a review is asked of does
     /// not count: a team the login may not see is no user either way.
     pub(crate) fn refuses_a_part_of(&self, alias: &str) -> bool {

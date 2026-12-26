@@ -70,6 +70,7 @@ rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 regex = "1.13.2"
 rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_path_to_error = "0.1.20"

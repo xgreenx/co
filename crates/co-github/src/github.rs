@@ -1,4 +1,4 @@
-//! GitHub's reads and writes through `gh`: pull requests, checks, merge states and files. `Gh`
+//! GitHub's reads and writes through `gh`, and those of the App over connections where a [`gh::Gh`] has them: pull requests, checks, merge states and files. `Gh`
 //! answers `GitHub` live, a test double from maps; a local checkout has its own trait in [`checkout`].
 
 pub mod actions;
@@ -6,9 +6,11 @@ pub mod acts;
 pub mod again;
 pub mod ancestry;
 pub(crate) mod api;
+mod asks;
 pub mod beside;
 pub mod checkout;
 pub mod commit;
+pub mod connection;
 mod copied;
 pub mod counts;
 pub mod error;
@@ -23,6 +25,7 @@ pub mod object;
 pub mod pause;
 mod process;
 pub mod pull_request;
+mod rate;
 pub mod reader;
 pub mod record;
 pub(crate) mod rest;

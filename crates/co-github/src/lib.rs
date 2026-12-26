@@ -39,6 +39,7 @@ pub use github::ancestry::{Ancestry, Fork, Holds};
 pub use github::beside::Beside;
 pub use github::checkout::{Git, GitReads};
 pub use github::commit::{Commit, CommitError};
+pub use github::connection::{ConnectionError, Connections, Reach};
 pub use github::counts::{Counted, Counts, Limit, Limits, Part, Payer, Route, Times};
 pub use github::error::GitHubError;
 pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};
