@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_callers::{Asked, Index, Shelf, ShelfError, TraceShelf};
-use co_core::{PullRequestRef, Repo, RunRef, Sha, System, Whole as _};
+use co_core::{Build, ConfigError, PullRequestRef, Repo, RunRef, Sha, System, Whole as _};
 use co_github::{Conclusion, GitHub, GitHubError, Mirror, Mirrors, WorkflowRun};
+use co_ledger::Projects;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -27,6 +28,8 @@ use crate::standings::OpenRequests;
 const WORKFLOW: &str = "callers.yml";
 /// How often its runs are read though nobody told of one.
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
+const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most bytes that an index may have.
 const MOST: u64 = 64 * 1024 * 1024;
 
@@ -66,6 +69,7 @@ pub struct IndexNews {
     bell: SyncSender<()>,
     /// The repositories of those runs.
     of: Arc<Mutex<BTreeSet<Repo>>>,
+    pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
 }
 
 /// Where the duty hears it.
@@ -74,6 +78,8 @@ pub struct IndexHeard {
     bell: Arc<Mutex<Option<Receiver<()>>>>,
     /// The repositories whose runs ended since the last look, and those at which that look failed.
     of: Arc<Mutex<BTreeSet<Repo>>>,
+    /// The branches pushed to since the last look.
+    pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
 }
 
 impl IndexNews {
@@ -81,12 +87,13 @@ impl IndexNews {
     pub fn of() -> (IndexNews, IndexHeard) {
         // One place: news that waits already covers the next.
         let (bell, rung) = mpsc::sync_channel(1);
-        let of = Arc::new(Mutex::default());
+        let (of, pushed) = (Arc::new(Mutex::default()), Arc::new(Mutex::default()));
         let heard = IndexHeard {
             bell: Arc::new(Mutex::new(Some(rung))),
             of: Arc::clone(&of),
+            pushed: Arc::clone(&pushed),
         };
-        (IndexNews { bell, of }, heard)
+        (IndexNews { bell, of, pushed }, heard)
     }
 }
 
@@ -96,6 +103,10 @@ impl Hears for IndexNews {
             self.of.lock().whole().insert(event.repo.clone());
             // Full or closed: a look is due already, or nobody looks.
             let _ = self.bell.try_send(());
+        }
+        // The next look is soon enough.
+        if let (Kind::Push, Some(branch)) = (event.kind, &event.branch) {
+            self.pushed.lock().whole().insert((event.repo.clone(), branch.clone()));
         }
     }
 }
@@ -109,6 +120,12 @@ pub struct CallersIndex<G> {
     pub state: PathBuf,
     /// The copies that tell what a request changes. Nobody else fetches into them.
     pub mirrors: Mirrors,
+    /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
+    pub beside: Mirrors,
+    /// The repositories whose newest commit came into `beside`, but for those pushed to since.
+    pub newest: BTreeMap<Repo, Newest>,
+    /// Tells which repositories make a project.
+    pub build: Build,
     /// Tells whose branches have one.
     pub reviewed: Arc<dyn Reviewed>,
     /// What tells of a run that ended.
@@ -125,6 +142,15 @@ pub struct CallersIndex<G> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Without(pub BTreeSet<Repo>);
 
+/// The newest commit of a repository beside one under review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Newest {
+    /// The branch it is of, the repository's main one.
+    pub main: String,
+    /// When it came.
+    pub came: Timestamp,
+}
+
 /// The indexes of one repository.
 struct Watched<'d, G> {
     duty: &'d CallersIndex<G>,
@@ -137,6 +163,9 @@ pub enum CallersIndexError {
     /// GitHub did not tell the runs, give the file or let the commits be fetched.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// The projects do not read.
+    #[error(transparent)]
+    Projects(#[from] ConfigError),
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
@@ -194,11 +223,41 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             }
         }
         self.without = Some(told.clone());
-        kept.map(|()| Vec::new())
+        kept.and(self.fetch_beside(now)).map(|()| Vec::new())
     }
 }
 
 impl<G: GitHub> CallersIndex<G> {
+    /// Brings the newest commit of each repository beside one under review where it never came, its main branch was pushed
+    /// to, or it is older than [`STANDS`] at `now`. One that does not come is asked for at the next pass too, and keeps none
+    /// of the others back.
+    fn fetch_beside(&mut self, now: Timestamp) -> Result<(), CallersIndexError> {
+        let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
+        let moved = |repo: &Repo, main: &str| pushed.contains(&(repo.clone(), main.to_owned()));
+        self.newest
+            .retain(|repo, newest| newest.came + STANDS > now && !moved(repo, &newest.main));
+        let projects = Projects::of(&self.build)?;
+        let reviewed = self.reviewed.repositories();
+        let beside: BTreeSet<Repo> = reviewed.iter().flat_map(|repo| projects.beside(repo)).collect();
+        let mut fetched = Ok(());
+        for repo in beside {
+            if self.newest.contains_key(&repo) {
+                continue;
+            }
+            match self.newest(&repo, now) {
+                Ok(newest) => drop(self.newest.insert(repo, newest)),
+                Err(error) => fetched = fetched.and(Err(error)),
+            }
+        }
+        fetched
+    }
+
+    fn newest(&self, repo: &Repo, now: Timestamp) -> Result<Newest, CallersIndexError> {
+        let main = self.github.repo_default_branch(repo)?;
+        self.beside.of(repo).fetch_newest()?;
+        Ok(Newest { main, came: now })
+    }
+
     /// Keeps what is due of `repo`; false where it has no such workflow.
     fn keep(&mut self, repo: &Repo) -> Result<bool, CallersIndexError> {
         let main = match self.mains.get(repo) {

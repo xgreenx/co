@@ -7,6 +7,7 @@ mod doors;
 mod lists;
 mod newcode;
 mod page;
+mod uses;
 
 use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, Source, TraceShelf, WIDE, Way};
 use co_core::{Sha, System};

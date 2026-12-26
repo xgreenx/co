@@ -137,7 +137,12 @@ pub struct Mirrors {
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
-        self.source.at(repo, self.folder.join(format!("{repo}.git")))
+        self.source.at(repo, Mirrors::git_dir(&self.folder, repo))
+    }
+
+    /// Where the copy of `repo` stands among those in `folder`.
+    pub fn git_dir(folder: &Path, repo: &Repo) -> PathBuf {
+        folder.join(format!("{repo}.git"))
     }
 
     /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
@@ -270,6 +275,9 @@ impl Ancestry for Mirror<'_> {
 }
 
 impl Mirror<'_> {
+    /// Where [`Mirror::fetch_newest`] keeps the commit.
+    pub const NEWEST: &'static str = "refs/heads/newest";
+
     /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go. Answers those of `bases`
     /// that the repository has no longer, of which nothing stays either.
     pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<BTreeSet<String>> {
@@ -297,6 +305,23 @@ impl Mirror<'_> {
             self.weighed()?;
         }
         Ok(gone)
+    }
+
+    /// Fetches the newest commit of the repository's main branch alone, without what it stands on, as
+    /// [`Mirror::NEWEST`].
+    pub fn fetch_newest(&self) -> Result<()> {
+        self.open()?;
+        let call = [&FETCH[..], &["--depth", "1"]].concat();
+        self.asks(&call, &[format!("+HEAD:{}", Mirror::NEWEST)])?;
+        self.weighed()
+    }
+
+    /// Whether the copy in `git_dir` holds [`Mirror::NEWEST`].
+    pub fn has_newest(git_dir: &Path) -> bool {
+        let folder = format!("--git-dir={}", git_dir.display());
+        let git = Tool::own_git();
+        let asked = git.command(&[&folder, "rev-parse", "--verify", "--quiet", Mirror::NEWEST]);
+        git.process.run(&asked).is_ok_and(|done| done.code == Some(0))
     }
 
     /// Keeps what it weighs after its first fetch.
