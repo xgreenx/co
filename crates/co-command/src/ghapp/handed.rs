@@ -120,8 +120,8 @@ impl From<Handed> for Result<String, AppError> {
     }
 }
 
-/// The App for a program of the company: the daemon hands it each token. Where the daemon answers it none, as outside a
-/// member's session, it mints with the key itself, if it may read that.
+/// The App for a program of the company: the daemon hands it each token. Where no daemon answers, as in a
+/// trial, it mints with the key itself, if it may read that.
 #[derive(Clone, Debug)]
 pub struct ByDaemon<D, M> {
     /// The daemon; none where the program knows no socket of it.

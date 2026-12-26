@@ -9,7 +9,7 @@ use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_core::daemon::{Daemon, Reply, Route as _, Unanswered};
 use serde_json::value::{RawValue, to_raw_value};
 
-/// A daemon that answers each ask of a token alike; none for one that refuses to say who asks.
+/// A daemon that answers each ask of a token alike; none for one that refuses the caller.
 struct Hands {
     answer: Option<Handed>,
     wanted: RefCell<Vec<Wanted>>,
@@ -29,7 +29,7 @@ impl Hands {
 impl Daemon for &Hands {
     fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
         let Some(answer) = &self.answer else {
-            return Ok(to_raw_value(&Reply::<()>::Refused("nobody's session".to_owned()))?);
+            return Ok(to_raw_value(&Reply::<()>::Refused("another program".to_owned()))?);
         };
         match route {
             TokenRoute::NAME => {
@@ -152,13 +152,13 @@ fn the_daemon_s_no_stands_and_keeps_its_kind() {
     );
 }
 
-/// Outside a member's session the daemon hands out none: the program mints where the key is open to it, and else says
+/// Where the daemon refuses or none runs, the program mints where the key is open to it, and else says
 /// what the daemon said. Break: end at the daemon's refusal, or say that the key does not read.
 #[test]
-fn where_the_daemon_knows_no_member_the_key_s_reader_mints() {
-    let nobody = Hands::new(None);
+fn where_the_daemon_answers_no_token_the_key_s_reader_mints() {
+    let refuses = Hands::new(None);
     let own = Own::default();
-    for daemon in [Some(&nobody), None] {
+    for daemon in [Some(&refuses), None] {
         let app = ByDaemon { daemon, own: &own };
         assert_eq!(app.token("ada/company", Scope::Push).expect("a token"), "own");
         assert_eq!(app.reading("ada", Age::Kept).expect("a token"), "own");
@@ -169,11 +169,11 @@ fn where_the_daemon_knows_no_member_the_key_s_reader_mints() {
         ..Own::default()
     };
     let app = ByDaemon {
-        daemon: Some(&nobody),
+        daemon: Some(&refuses),
         own: &closed,
     };
     let error = app.token("ada/company", Scope::Push).expect_err("no token").to_string();
-    assert_eq!(error, "the co daemon hands out no token: nobody's session");
+    assert_eq!(error, "the co daemon hands out no token: another program");
 }
 
 /// Break: derive its `Debug`.

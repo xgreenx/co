@@ -10,6 +10,7 @@ use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_core::daemon::{Caller, Handler as _, Reply, Route};
 use co_core::{Build, Refusal};
 use co_messages::answer::{Asking, Identify};
+use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
@@ -83,7 +84,7 @@ impl Desk {
     fn ask<R: Route>(&self, pid: u32, ask: &R::Ask) -> Result<R::Answer, String> {
         let caller = Caller {
             pid: pid.cast_signed(),
-            pid_version: 0,
+            pid_version: Process(pid.cast_signed()).version().unwrap_or(0),
         };
         let ask = to_raw_value(ask).expect("an ask");
         match self.tokens.handle(&caller, R::NAME, &ask) {
@@ -122,21 +123,21 @@ fn a_member_s_co_gets_the_token_it_asks_for() {
     assert_eq!(forgot, [("ada/company".to_owned(), "old".to_owned())]);
 }
 
-/// Break: answer without a look at the caller's session or at its program.
+/// A run's own process has no session above it any more. Break: end at the walk's refusal.
 #[test]
-fn no_other_program_and_nobody_outside_a_session_gets_one() {
+fn a_co_that_outlived_its_session_gets_one() {
+    let desk = Desk::new(Roster::Nobody);
+    let handed = desk.ask::<TokenRoute>(process::id(), &pushes()).expect("an answer");
+    assert_eq!(handed, Handed::Token(Secret("Push ada/company".to_owned())));
+}
+
+/// Break: answer without a look at the caller's program.
+#[test]
+fn no_other_program_gets_one() {
     let refused = Refused {
         repo: "ada/company".to_owned(),
         token: Secret("old".to_owned()),
     };
-    let nobody = Desk::new(Roster::Nobody);
-    let own = process::id();
-    assert_eq!(
-        nobody.ask::<TokenRoute>(own, &pushes()).expect_err("a refusal"),
-        "nobody's session"
-    );
-    assert!(nobody.ask::<ForgetRoute>(own, &refused).is_err());
-
     let mut other = Command::new("/bin/cat")
         .stdin(Stdio::piped())
         .spawn()
