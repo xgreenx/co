@@ -12,17 +12,10 @@ use co_fixtures::store::{
 };
 use co_lints::{
     Edited,
-    Linted,
     Program,
     Reader,
 };
 use co_watch::lints::Linter;
-
-/// What `linted` found and what did not read, a line each.
-fn lines(linted: &Linted) -> String {
-    let finds = linted.finds.iter().map(|found| format!("- {found}\n"));
-    finds.chain(linted.unread()).collect()
-}
 
 /// A text that nests deep enough to end the process that parses it ends that one alone. Break: parse in the caller's.
 #[test]
@@ -41,7 +34,7 @@ fn a_text_that_nests_too_deep_ends_no_caller() {
         after: Some(after),
     });
     let told = reader.added(&files).expect("the change is read").linted();
-    let told = lines(&told);
+    let told = told.to_string();
     assert!(
         told.contains("- next.rs:1: fn next belongs on Row: "),
         "{told}"
@@ -84,7 +77,7 @@ fn a_change_in_a_clone_tells_what_it_adds_and_what_did_not_read() {
     let paths = ["deep.rs", "notes.md", "old.rs"].map(|path| (path, path));
     let told =
         Linter::read(&reader, clone, (&start, &head), paths).expect("the change is read");
-    let told = lines(&told);
+    let told = told.to_string();
     assert!(
         told.contains("- old.rs:2: fn next belongs on Row: "),
         "{told}"
