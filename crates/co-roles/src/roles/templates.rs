@@ -71,6 +71,11 @@ impl Part {
         path: "card/stop.md",
         blanks: &["co"],
     };
+    /// What a member reads beside its card after a compaction.
+    pub const COMPACTED: Part = Part {
+        path: "card/compacted.md",
+        blanks: &[],
+    };
     /// The persona step of a member that works from the owner's text.
     pub const PERSONA: Part = Part {
         path: "card/persona.md",
@@ -112,7 +117,7 @@ impl Part {
         blanks: &[],
     };
     /// Every part.
-    pub const ALL: [Part; 15] = [
+    pub const ALL: [Part; 16] = [
         Part::STANDING,
         Part::CONTRACTOR,
         Part::READ,
@@ -120,6 +125,7 @@ impl Part {
         Part::SEAT,
         Part::TAKE,
         Part::STOP,
+        Part::COMPACTED,
         Part::PERSONA,
         Part::ANGLE,
         Part::LOAD,

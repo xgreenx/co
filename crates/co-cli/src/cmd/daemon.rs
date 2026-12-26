@@ -26,6 +26,7 @@ pub mod pressing;
 pub mod rests;
 pub mod routes;
 pub mod serves;
+pub mod sessions;
 pub mod spent;
 pub mod staffed;
 pub mod states;
@@ -50,6 +51,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
+use co_command::aws::Sessions;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
@@ -115,6 +117,7 @@ use open_files::OpenFiles;
 use parts::Parts;
 use pressing::{LiveStages, Tended};
 use serves::{Rehearsal, Serves};
+use sessions::AwsSessions;
 use tokens::Tokens;
 
 use crate::cmd::doers::FetchesAs as _;
@@ -918,6 +921,17 @@ impl Daemon {
         Tokens {
             mint: self.serves.app(&self.build),
             build: self.build.clone(),
+            installed: Installed { identify },
+        }
+    }
+
+    /// What hands out sessions of the company's AWS accounts, to the members that `identify` names; over a copy of the
+    /// store it signs in nowhere.
+    pub fn aws_sessions(&self, identify: Arc<dyn Identify>) -> AwsSessions<System, SystemClock> {
+        AwsSessions {
+            sessions: (self.serves == Serves::Company).then(|| Sessions::of(System::default(), SystemClock)),
+            main: self.main.clone(),
+            env: Env::current(),
             installed: Installed { identify },
         }
     }

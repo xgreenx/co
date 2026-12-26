@@ -1,6 +1,8 @@
 //! The decisions that a member was not told: those for its own rows, and those that hold wider than for one task.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::mem;
 
 use co_core::TaskId;
 use co_store::Row;
@@ -52,6 +54,26 @@ impl OwnRows {
         }
     }
 
+    /// Whether it names none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Takes out those that `stops` holds, asked by task and row, and gives them.
+    pub fn take_held(&mut self, stops: impl Fn(&TaskId, &RowName) -> bool) -> OwnRows {
+        let mut held = OwnRows::default();
+        for (task, rows) in mem::take(&mut self.0) {
+            let (stopped, going): (BTreeSet<RowName>, BTreeSet<RowName>) =
+                rows.into_iter().partition(|row| stops(&task, row));
+            for (whose, rows) in [(&mut held, stopped), (&mut *self, going)] {
+                if !rows.is_empty() {
+                    whose.0.insert(task.clone(), rows);
+                }
+            }
+        }
+        held
+    }
+
     /// Whether what holds for `level` holds for one of them by its task or its name.
     fn under(&self, level: &Level) -> bool {
         match level {
@@ -61,6 +83,21 @@ impl OwnRows {
                 .is_some_and(|own| rows.is_empty() || rows.iter().any(|row| own.contains(row))),
             Level::Repository(_) | Level::Project(_) | Level::Company => false,
         }
+    }
+}
+
+impl fmt::Display for OwnRows {
+    /// Each as `T-0001/Row`, in order.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let rows = self
+            .0
+            .iter()
+            .flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)));
+        for (at, (task, row)) in rows.enumerate() {
+            let between = if at == 0 { "" } else { ", " };
+            write!(f, "{between}{task}/{row}")?;
+        }
+        Ok(())
     }
 }
 
