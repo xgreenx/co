@@ -228,7 +228,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     held.extend(rests);
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "co_store::task::Turns::pr_owners: whose move the PR is is not known");
+                    // Each ask for the moves comes by here: whoever asks tells of what is `unread`.
+                    tracing::debug!(%error, %pr, "co_store::task::Turns::pr_owners: whose move the PR is is not known");
                     held.push(format!("{pr}: GitHub did not tell which earlier verdicts count"));
                     unread.push(pr.clone());
                 }

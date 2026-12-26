@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Leadless`].
-    pub fn leadless(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn leadless(&mut self) -> Result<(), Refusal> {
         let Common { daemon, room, .. } = self.common;
         let leadless = Leadless {
             store: Arc::clone(daemon.store.reading()),

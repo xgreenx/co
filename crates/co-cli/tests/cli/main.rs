@@ -18,6 +18,7 @@ mod command;
 mod company;
 mod compares;
 mod context;
+mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
 mod daemon;
@@ -78,7 +79,6 @@ mod taking;
 mod task;
 mod ten_rows;
 mod tokens;
-#[cfg(target_os = "macos")]
 mod trial;
 mod triggers;
 mod unlisted;

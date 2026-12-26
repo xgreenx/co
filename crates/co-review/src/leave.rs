@@ -1,7 +1,7 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and what the row waits for since, so the member
-//! who goes on with it reads where it stands.
+//! who goes on with it reads where it stands; or it gives the row back as it is, with one sentence why.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::iter;
 use std::path::Path;
 use std::time::Duration;
@@ -9,9 +9,11 @@ use std::time::Duration;
 use co_core::{
     At, Command, CommandRunner, Env, Left, PrRowLeft, PullRequestRef, PushRef, QuestionId, Refusal, Repo, TaskId,
 };
+use co_store::called::called;
+use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{LastPlanned, Plan, Row};
+use co_store::{LastPlanned, OwnerCell, Plan, Row};
 
 use crate::company::{Company, CompanyError};
 
@@ -19,7 +21,7 @@ use crate::company::{Company, CompanyError};
 const GIT_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How far a member came with a row, in its own words, for the one who goes on with it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HowFar {
     /// What is done, and where: the branch, the request, the files.
     pub done: String,
@@ -40,9 +42,34 @@ pub struct Leaving {
     summary: HowFar,
     branch: Option<PushRef>,
     waits: Vec<String>,
+    back: Option<Back>,
+}
+
+/// A row given back as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Back {
+    /// Why.
+    why: String,
+    /// The member who goes on with its open requests.
+    goes_on: Option<String>,
 }
 
 impl Leaving {
+    /// The row given back as it is, for the reason `why`; `goes_on` names the member who goes on with its open request.
+    pub fn back(why: String, goes_on: Option<String>) -> Result<Leaving, Refusal> {
+        if why.trim().is_empty() {
+            return Err(Refusal::new(
+                "say in one sentence why you give the row back: --back \"<why>\".",
+            ));
+        }
+        Ok(Leaving {
+            summary: HowFar::default(),
+            branch: None,
+            waits: Vec::new(),
+            back: Some(Back { why, goes_on }),
+        })
+    }
+
     /// The let-go of `summary`, refused where a part of it is empty: the one who goes on reads nothing else.
     pub fn of(summary: HowFar) -> Result<Leaving, Refusal> {
         let HowFar {
@@ -74,6 +101,7 @@ impl Leaving {
             summary,
             branch: None,
             waits: Vec::new(),
+            back: None,
         })
     }
 
@@ -185,8 +213,13 @@ impl Company<'_> {
             let roster = self.staff()?;
             let task = write.load(task_id.as_str())?;
             let name = self.name_in(&task)?;
-            let Leaving { summary, branch, waits } = leaving;
-            let left = Left {
+            let Leaving {
+                summary,
+                branch,
+                waits,
+                back,
+            } = leaving;
+            let mut left = Left {
                 name,
                 row: named.to_owned(),
                 waits,
@@ -197,10 +230,17 @@ impl Company<'_> {
                 known: summary.known,
                 changes: summary.changes,
                 because: None,
+                back: None,
+                handed_on: BTreeMap::new(),
             };
             let words: Vec<&str> = left.row.split_whitespace().collect();
             let plan = write.plan(task_id.as_str())?;
             let (going, _) = Company::taken(task_id, &plan, &words, &left.name)?;
+            if let Some(Back { why, goes_on }) = back {
+                self.clean(&why)?;
+                left.handed_on = self.handed_on(&task, &roster, going.id(), goes_on)?;
+                left.back = Some(why);
+            }
             let shared = task.unsettled_links().map(|(pr, _)| (pr, task.rows_of(pr)));
             let shared = shared.filter(|(_, rows)| rows.len() > 1 && rows.iter().any(|one| one == going.id()));
             let shared: Vec<&PullRequestRef> = shared.map(|(pr, _)| pr).collect();
@@ -220,6 +260,58 @@ impl Company<'_> {
         })
     }
 
+    /// This session's open requests for `row` alone, each with `goes_on`; refused where they have nobody to go on with
+    /// them, and where a member is named for none. One for other rows too stays with this session.
+    fn handed_on(
+        &self,
+        task: &Task,
+        roster: &Roster,
+        row: &str,
+        goes_on: Option<String>,
+    ) -> Result<BTreeMap<PullRequestRef, String>, Refusal> {
+        let me = task.member_of(&self.session).unwrap_or(&self.session.id);
+        let mine = task
+            .unsettled_links()
+            .filter(|(pr, by)| *by == me && matches!(task.rows_of(pr), [only] if only == row));
+        let mine: Vec<&PullRequestRef> = mine.map(|(pr, _)| pr).collect();
+        match (mine.first(), goes_on) {
+            (None, None) => Ok(BTreeMap::new()),
+            (None, Some(name)) => Err(Refusal::new(format!(
+                "no open request of yours is for row {row} alone, so {name} has none to go on with: leave out --request."
+            ))),
+            (Some(pr), None) => Err(Refusal::new(format!(
+                "your request {pr} for row {row} is open: name who goes on with it, --request <member>."
+            ))),
+            (Some(_), Some(name)) => match roster.member(&name) {
+                Some(member) if member.session == self.session.id => {
+                    Err(Refusal::new("--request names another member than you."))
+                }
+                // Whoever took the row has the role it is for.
+                Some(member)
+                    if roster
+                        .by_session(&self.session.id)
+                        .is_some_and(|own| own.role != member.role) =>
+                {
+                    Err(Refusal::new(format!(
+                        "{name} is a {}, and `co take` does not give them row {row}: name a member of your own role.",
+                        called(&member.role)
+                    )))
+                }
+                Some(member)
+                    if mine
+                        .iter()
+                        .any(|pr| task.is_reviewer(pr, task.member_id(&member.session))) =>
+                {
+                    Err(Refusal::new(format!(
+                        "{name} reviewed your request for row {row}, so it can't become its author: name another member."
+                    )))
+                }
+                Some(_) => Ok(mine.into_iter().map(|pr| (pr.clone(), name.clone())).collect()),
+                None => Err(Refusal::new(format!("{name} is no member of the staff."))),
+            },
+        }
+    }
+
     /// Gives back the row that the take of `left.name` at `taken` holds: its owner cell reads again what the take
     /// replaced, and the task records `left`, in one write; refused where that take no longer holds it.
     pub fn take_back(&mut self, task_id: &TaskId, taken: Option<At>, left: Left) -> Result<(Task, Row), CompanyError> {
@@ -237,10 +329,33 @@ impl Company<'_> {
         })
     }
 
+    /// The owner cell of `row` once the member `name`, whose take replaced the cell `was`, gave it back: one that was meant
+    /// for that member is free for its role. Refused where the row is that member's alone.
+    fn given_back(roster: &Roster, task_id: &TaskId, row: &Row, was: &str, name: &str) -> Result<String, Refusal> {
+        let cell = OwnerCell::try_from(was).ok();
+        Ok(match cell.filter(|cell| cell.begun_by(name)) {
+            Some(OwnerCell::Wish(_)) => {
+                let member = roster
+                    .member(name)
+                    .ok_or_else(|| Refusal::new(format!("{name} is no member.")))?;
+                OwnerCell::Free(&member.role).to_string()
+            }
+            Some(_) => {
+                return Err(Refusal::new(format!(
+                    "row {} of {task_id} is yours alone, as its owner cell says: '{was}'. Ask a team lead to give it to \
+                     somebody else.",
+                    row.id()
+                )));
+            }
+            None => was.to_owned(),
+        })
+    }
+
     /// Writes the let-go `left` of the open row that its `row` names by the first words of its label.
     fn let_go(&mut self, write: &mut Write<'_>, task_id: &TaskId, left: Left) -> Result<(Task, Row), CompanyError> {
         let words: Vec<&str> = left.row.split_whitespace().collect();
         let last = LastPlanned::of(self.store, task_id.as_str())?;
+        let roster = self.staff()?;
         let file = TaskFile::Plan;
         let restore = |text: &str| {
             let plan = Plan::from(text);
@@ -248,7 +363,11 @@ impl Company<'_> {
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal);
             }
-            Ok(plan.with_owners(&HashMap::from([(row.line, was)])))
+            let owner = match left.back {
+                Some(_) => Company::given_back(&roster, task_id, &row, &was, &left.name)?,
+                None => was,
+            };
+            Ok(plan.with_owners(&HashMap::from([(row.line, owner)])))
         };
         let (_, after) = write.replace(
             task_id.as_str(),

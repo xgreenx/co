@@ -307,7 +307,7 @@ fn document(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
             let first = line(text, item);
             let last = match item.is_empty() {
                 true => u8::try_from(text.lines().count() - 1).expect("a small file"),
-                false => last(text, first),
+                false => last(text, first.max(at)),
             };
             name.extend([3 << 3, 1]);
             name.extend(field(7, &[first, 0, last, 1]));
@@ -364,10 +364,18 @@ impl Post {
     /// A program of the text `code` alone, in which the `names` stand, beside a test of the text `test`; it has no file
     /// that tells its entry points.
     pub(crate) fn plain(code: &str, names: &[Name], test: &str) -> Post {
+        Post::placed(LIB, code, names, test)
+    }
+
+    /// The same, whose text is the file `file`.
+    pub(crate) fn placed(file: &'static str, code: &str, names: &[Name], test: &str) -> Post {
         let mut scip = field(1, b"");
-        scip.extend(field(2, &document(LIB, code, names)));
+        scip.extend(field(2, &document(file, code, names)));
         scip.extend(field(2, &document(TESTS, test, &[])));
-        Post::of(&[(LIB, code), (TESTS, test)], &scip)
+        Post {
+            file,
+            ..Post::of(&[(file, code), (TESTS, test)], &scip)
+        }
     }
 
     /// A page of the `scripts`, each a file with its text and the names in it, beside a browser's test of the text `test`.

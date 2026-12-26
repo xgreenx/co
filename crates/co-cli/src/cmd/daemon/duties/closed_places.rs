@@ -6,7 +6,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`ClosedPlaces`].
-    pub fn closed_places(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn closed_places(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         let closed = ClosedPlaces {
             main: daemon.main.clone(),

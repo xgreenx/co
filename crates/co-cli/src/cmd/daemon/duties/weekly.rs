@@ -9,7 +9,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`WeeklyRuns`].
-    pub fn weekly(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn weekly(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         let build = Build::at(daemon.main.join(BUILD));
         let queue = self.queue()?;

@@ -105,6 +105,21 @@ fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
     Ok(())
 }
 
+/// Break: count a repair that merged after the row's end.
+#[test]
+fn a_repair_leaves_the_time_of_the_row_that_ended() -> Outcome {
+    let mut lines = rounds();
+    let repair = [links("15:00").to_vec(), vec![merges("15:07")]].concat();
+    lines.extend(repair.iter().map(|line| line.replace("/pull/12", "/pull/13")));
+    let task = task(lines)?;
+
+    let ended = task.ended_in(&(at("11:00")?..at("12:00")?));
+
+    let merged: Vec<Timestamp> = ended.iter().map(|ended| ended.merged).collect();
+    assert_eq!(merged, [at("11:07")?]);
+    Ok(())
+}
+
 /// Breaks: let a wait begin at the approve of a reviewer who came before the author called; or count no wait at a commit that
 /// its author never approved.
 #[test]

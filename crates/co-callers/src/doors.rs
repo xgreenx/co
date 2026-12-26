@@ -88,6 +88,8 @@ const NO_METHOD: [&str; 5] = ["any", "fallback", "from_fn", "from_fn_with_state"
 /// An attribute by which actix-web and its like hand a path to the function below it.
 static PATH: LazyLock<Regex> =
     pattern!(r#"#\[(?:\w+::)*(get|post|put|patch|delete|head|options|trace|connect|route)\(\s*"([^"]*)""#);
+/// The same as utoipa describes it, for the function that it gives to a server.
+static DESCRIBED: LazyLock<Regex> = pattern!(r#"#\[utoipa::path\(\s*(\w+),(?s:.*?)\bpath\s*=\s*"([^"]*)""#);
 /// What opens a function to other programs and languages.
 static OPENED: LazyLock<Regex> =
     pattern!(r#"(?m)^\s*(?:#\[(?:unsafe\()?(?:no_mangle|export_name|wasm_bindgen)\b|(?:pub )?(?:unsafe )?extern ")"#);
@@ -186,7 +188,7 @@ impl<'s> Doors<'_, '_, 's> {
         let opened = functions.filter_map(|(number, symbol)| {
             let item = self.items.items.get(number as usize)?;
             let head = self.items.code.head(symbol);
-            if let Some(found) = PATH.captures(&head) {
+            if let Some(found) = PATH.captures(&head).or_else(|| DESCRIBED.captures(&head)) {
                 let (method, path) = (found.get(1)?.as_str(), found.get(2)?.as_str());
                 let name = match method {
                     "route" => path.to_owned(),

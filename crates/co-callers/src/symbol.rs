@@ -129,6 +129,12 @@ impl<'s> Symbol<'s> {
         Some((of, around.next().map(|part| bare(part.name))))
     }
 
+    /// The modules around it, the outermost first.
+    pub(crate) fn modules(&self) -> Vec<&'s str> {
+        let modules = self.parts.iter().take_while(|part| part.kind == PartKind::Module);
+        modules.map(|part| part.name).collect()
+    }
+
     /// The type or trait it is defined in, outside an `impl`.
     pub(crate) fn within(&self) -> Option<&'s str> {
         match self.parts.as_slice() {
