@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves;
-use co_core::{PrState, Refusal};
+use co_core::{PrState, Refusal, RowCancelled};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
 use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
@@ -206,4 +206,51 @@ fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
     let oven = "Oven".parse().expect("a row");
     desk.seen.seen(&task("T-0001"), Some(&oven), &read).expect("a mark");
     assert_eq!(said(), [(2, 1), (0, 0)]);
+}
+
+/// Breaks: count a cancelled row in the sum; show one that somebody else dropped, or that is open again in the plan; or
+/// show one that was taken back.
+#[test]
+fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
+    let desk = Desk::open(BEGAN);
+    let page = &desk.said.page;
+    let rows = [
+        "Till | dev-1 | any | 5 | | | | open",
+        "Menu **What we sell** | dev-1 | any | 3 | You see it. | | | dropped",
+        "Lamp | dev-1 | any | 2 | | | | dropped",
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows));
+    let cancelled = |state: Option<&str>| RowCancelled {
+        row: "Menu".into(),
+        state: state.map(str::to_owned),
+        word: "W-0007".parse().expect("a word"),
+    };
+    page.log("T-0001", 60, "owner", cancelled(Some("open")).into());
+    let table = || desk.table(Err("GitHub is still being read")).epics.remove(0);
+
+    let epic = table();
+    assert_eq!((epic.sum.rows, epic.sum.points), (1, 5));
+    let [menu] = &epic.cancelled[..] else {
+        panic!("one row: {:?}", epic.cancelled)
+    };
+    assert_eq!(menu.key.to_string(), "T-0001/Menu");
+    assert_eq!((&menu.label, menu.at), (&Some(text("What we sell")), at(60)));
+    assert_eq!(menu.word.to_string(), "W-0007");
+
+    let again = [
+        rows[0],
+        "Menu **What we sell** | dev-1 | any | 3 | You see it. | | | open",
+        rows[2],
+    ];
+    page.write("T-0001", "plan.md", &plan(&again));
+    assert_eq!(
+        (table().cancelled, table().sum.rows),
+        (Vec::new(), 2),
+        "somebody opened it again"
+    );
+    page.write("T-0001", "plan.md", &plan(&rows));
+    assert_eq!(table().cancelled.len(), 1);
+
+    page.log("T-0001", 120, "owner", cancelled(None).into());
+    assert_eq!(table().cancelled, []);
 }

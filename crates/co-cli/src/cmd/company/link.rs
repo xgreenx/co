@@ -51,7 +51,7 @@ impl Command for LinkArgs {
     }
 
     fn about(&self) -> Option<About> {
-        Some(About::requests([&self.url]).rows(&self.row))
+        Some(About::requests([&self.url]).rows(&self.row).within(&self.id))
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {

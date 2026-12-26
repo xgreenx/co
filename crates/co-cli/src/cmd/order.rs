@@ -7,12 +7,12 @@ use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use co_core::{Refusal, TaskId};
 use co_messages::question::About;
 use co_messages::queue::QueueCheck;
-use co_review::order::{By, Sequence, Set};
+use co_review::order::Set;
 use co_store::order::{Base, End, Subtask};
 use co_store::store::Store;
-use jiff::Timestamp;
 
 use crate::cmd::msg::BodyFile;
+use crate::cmd::pages::{Ordered, Which};
 use crate::{Checked, Company};
 
 /// `co order [<task>]` and `co order set`.
@@ -87,46 +87,16 @@ impl OrderArgs {
                 Ok(co.unset_place(&row, base)?.to_string())
             }
             None => {
-                let co = company.looking()?;
-                let order = match &self.task {
-                    Some(task) => co.row_order(task)?,
-                    None if self.all => co.whole_order()?,
-                    None => co.board_order()?,
+                let which = match self.task {
+                    Some(task) => Which::RowsOf(task),
+                    None if self.all => Which::AllRows,
+                    None => Which::Tasks,
                 };
-                let stages = match (&self.task, self.all) {
-                    (None, false) => return Ok(order.to_string()),
-                    (task, _) => company.stages(task.as_ref()),
-                };
-                // Each line of the answer is a row, so a program reads it: what is not known stands beside it.
-                let untold = match &stages {
-                    Err(why) => Some(why.to_string()),
-                    Ok(stages) => stages
-                        .failed
-                        .as_ref()
-                        .map(|why| format!("how far some rows are is not known: {why}"))
-                        .into_iter()
-                        .chain(
-                            stages
-                                .old(Timestamp::now())
-                                .map(|old| format!("how far the rows are, {old}")),
-                        )
-                        .reduce(|one, other| format!("{one}; {other}")),
-                };
+                let Ordered { text, untold } = company.order_of(&which)?;
                 if let Some(why) = untold {
                     writeln!(io::stderr(), "co order: {why}").ok();
                 }
-                let rows = stages.map(|stages| stages.rows).unwrap_or_default();
-                let with = |(key, by, about): (String, By, String)| {
-                    let stands = key.parse::<Subtask>().ok().and_then(|row| rows.get(&row));
-                    let about = match stands {
-                        Some(stands) if self.all => format!("{about} [{}]", stands.stage),
-                        Some(stands) => format!("{about} [{stands}]"),
-                        None => about,
-                    };
-                    (key, by, about)
-                };
-                let lines = order.lines.into_iter().map(with).collect();
-                Ok(Sequence { lines, ..order }.to_string())
+                Ok(text)
             }
         }
     }

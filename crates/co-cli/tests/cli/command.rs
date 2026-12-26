@@ -366,6 +366,94 @@ fn a_step_on_a_request_goes_on_over_a_message_about_another() {
     }
 }
 
+/// A step on a row of a task.
+struct OnRow {
+    task: TaskId,
+    row: String,
+}
+
+impl Command for OnRow {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Forward
+    }
+
+    fn about(&self) -> Option<About> {
+        Some(About::default().rows([&self.row]).within(&self.task))
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        writeln!(ctx.out, "ran").map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// Breaks: stop every step at the word of a stop; let a row go on that the stop does not name; take a member's text for
+/// `co`'s own word; or take the rows from the word, where the stop that stands says otherwise.
+#[test]
+fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
+    let id: MessageId = "M-0001".parse().expect("an id");
+    let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
+    let only = |row: &str| Except::from([format!("T-0001/{row}")]);
+    let peer = Sender::Member("local_peer".parse().expect("a session"));
+    for (stands, told, sender, row, runs) in [
+        (Some("Oven"), "Oven", Sender::Watcher, "Oven", true),
+        (Some("Oven"), "Oven", Sender::Watcher, "Door", false),
+        (Some("Oven"), "Oven", peer, "Oven", false),
+        (Some("Door"), "Oven", Sender::Watcher, "Oven", false),
+        (None, "Oven", Sender::Watcher, "Oven", false),
+    ] {
+        let case = Case::new("local_developer");
+        if let Some(goes) = stands {
+            let held = Change::Held {
+                at,
+                entry: "stop".to_owned(),
+                words: "stop".to_owned(),
+                except: only(goes),
+            };
+            let line = held.line().expect("a line");
+            let held = |_: &_| Ok::<_, StoreError>(vec![line]);
+            case.folder.store().log(FOLDER, "staff", held).expect("the staff");
+        }
+        let said = format!("{told} from {sender:?} for {row}, {stands:?}");
+        let mut word = message(id, &held_but(&only(told)));
+        word.envelope.sender = sender;
+        let word = Received {
+            at,
+            moved_from: None,
+            message: word,
+            labels: vec!["dev-1".to_owned()],
+        };
+        let mut open = vec![Item::Unread {
+            id,
+            from: member_name("co-watch"),
+            at,
+            wake: Wake::Now,
+            quiet: false,
+            landed: None,
+        }];
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(
+            move |request: Request<Option<MailAsk>>| match (request.route.as_str(), request.ask) {
+                (OpenRoute::NAME, None) => Answer::of(&open),
+                (ShowRoute::NAME, Some(MailAsk::Show(_))) => Answer::of(&word),
+                (ReadRoute::NAME, Some(MailAsk::Read(ids))) => {
+                    open.clear();
+                    Answer::of(&ids)
+                }
+                (route, _) => Answer::refused(route),
+            },
+        );
+        let step = OnRow {
+            task: "T-0001".parse().expect("a task"),
+            row: row.to_owned(),
+        };
+        assert_eq!(case.printed(step).0.is_ok(), runs, "{said}");
+    }
+}
+
 /// An unread notice is shown, never waited on. Break: refuse on every open item, and the step waits for a read.
 #[test]
 fn a_forward_step_runs_over_an_unread_notice() {
@@ -490,6 +578,7 @@ fn a_command_says_which_request_and_row_it_is_about() {
     let sha = "a".repeat(40);
     let line: MessageId = "M-0001".parse().expect("an id");
     let oven = "Oven".to_owned();
+    let task: TaskId = "T-0001".parse().expect("a task");
     assert_eq!(
         about(&format!("verdict T-0001 {URL} approve --sha {sha}")),
         Some(one.clone())
@@ -502,11 +591,11 @@ fn a_command_says_which_request_and_row_it_is_about() {
     assert_eq!(about("pr merge --re M-0001"), Some(merge));
     assert_eq!(
         about(&format!("pr link T-0001 {URL} --row Oven")),
-        Some(one.rows([&oven]))
+        Some(one.rows([&oven]).within(&task))
     );
-    assert_eq!(about("take T-0001 Oven"), Some(About::default().rows([&oven])));
+    let row = Some(About::default().rows([&oven]).within(&task));
+    assert_eq!(about("take T-0001 Oven"), row);
     assert_eq!(about("take"), None);
-    let row = Some(About::default().rows([&oven]));
     assert_eq!(about("plan row T-0001/Oven --set points=3"), row);
     assert_eq!(about("plan steps T-0001/Oven --done 1"), row);
     assert_eq!(about("plan T-0001 plan.md --body-file - --base-file plan.md"), None);
@@ -893,6 +982,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update",
                 "update name .",
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
+                "update try co",
                 "commands",
                 "settings",
                 "settings acts folder",
