@@ -37,6 +37,8 @@ use co_sys::{
 };
 use tempfile::TempDir;
 
+use crate::compiled::Written as _;
+
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// A project of somebody else: its clone, and the folder that its build is kept in.
@@ -61,25 +63,13 @@ impl Project {
             project.write(file, text)?;
         }
         if !files.iter().any(|(file, _)| *file == "Cargo.lock") {
-            let made = Command::new(env!("CARGO"))
-                .args(["generate-lockfile", "--offline"])
-                .current_dir(project.clone.path())
-                // The project's own settings are not for this step.
-                .env_remove("RUSTC_WRAPPER")
-                .output()?;
-            assert!(
-                made.status.success(),
-                "{}",
-                String::from_utf8_lossy(&made.stderr)
-            );
+            project.clone.path().lock()?;
         }
         Ok(project)
     }
 
     fn write(&self, file: &str, text: &str) -> Outcome {
-        let path = self.clone.path().join(file);
-        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
-        Ok(fs::write(path, text)?)
+        self.clone.path().put(file, text)
     }
 
     fn kept(&self) -> Outcome<PathBuf> {
