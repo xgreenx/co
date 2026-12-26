@@ -101,8 +101,11 @@ use crate::{
         Apart,
         Finished,
         First,
+        KEPT,
         PlaceLine,
         Places,
+        Plans,
+        Size,
         Taken,
         Tip,
     },
@@ -123,12 +126,17 @@ const PACE: Duration = Duration::from_secs(10 * 60);
 /// How long a list of open requests stands where no event told of a change: one may have been lost.
 const STANDS: SignedDuration = SignedDuration::from_mins(15);
 
+/// How long after it was added a run keeps the place of its draft at most: one may stand as going on though it is over.
+const RUN_KEEPS: SignedDuration = SignedDuration::from_hours(1);
+
 /// The open requests of each repository as GitHub last told them, asked again only once an event of the repository came.
 pub struct OpenPulls<G> {
     github: Arc<G>,
     told: Mutex<BTreeMap<Repo, Told>>,
     /// The repositories an event came of since.
     moved: Mutex<BTreeSet<Repo>>,
+    /// Those that were ready at one look and drafts at the next, until they are in line.
+    aside: Mutex<BTreeSet<PullRequestRef>>,
 }
 
 /// What GitHub told of a repository.
@@ -146,6 +154,7 @@ impl<G: GitHub> OpenPulls<G> {
             github,
             told: Mutex::default(),
             moved: Mutex::default(),
+            aside: Mutex::default(),
         }
     }
 
@@ -171,8 +180,24 @@ impl<G: GitHub> OpenPulls<G> {
             at: now,
             pulls: pulls.clone(),
         };
-        self.told.lock().whole().insert(repo.clone(), told);
+        let before = self.told.lock().whole().insert(repo.clone(), told);
+        let ready = |pr: &PullRequestRef| {
+            let mut before = before.iter().flat_map(|told| told.pulls.iter());
+            before.any(|one| one.pr == *pr && !one.draft)
+        };
+        let aside = pulls.iter().filter(|one| one.draft && ready(&one.pr));
+        self.aside
+            .lock()
+            .whole()
+            .extend(aside.map(|one| one.pr.clone()));
         Ok(pulls)
+    }
+
+    /// Those of `open` that their authors made drafts again, each once.
+    fn made_drafts<'o>(&self, open: &'o [OpenPull]) -> Vec<&'o OpenPull> {
+        let mut aside = self.aside.lock().whole();
+        let drafts = open.iter().filter(|one| aside.remove(&one.pr) && one.draft);
+        drafts.collect()
     }
 }
 
@@ -204,6 +229,9 @@ pub struct CrowdAsk {
     pub own: Option<PullRequestRef>,
     /// The paths it changes.
     pub files: Vec<String>,
+    /// How many lines it changes; none where the caller does not know, as an older co.
+    #[serde(default)]
+    pub lines: Option<u64>,
     /// The text its pull request is to have.
     pub text: String,
     /// Its branch; none where the caller stands on none, or an older co asks.
@@ -280,6 +308,23 @@ pub struct Crowd<G> {
     pub runs: Option<Runs>,
 }
 
+/// Why a change gets no request of its own.
+struct NoPlace {
+    /// How many requests are open.
+    start: String,
+    /// How many changes in line go before it, for one that does not stand there.
+    ahead: String,
+    /// What its author does instead.
+    rest: String,
+}
+
+impl fmt::Display for NoPlace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NoPlace { start, ahead, rest } = self;
+        write!(f, "{start}{ahead}{rest}")
+    }
+}
+
 /// The open requests of a repository beside who works on them.
 struct Look<'l> {
     index: &'l Index,
@@ -289,6 +334,10 @@ struct Look<'l> {
     done: Vec<&'l OpenPull>,
     /// How far their checks are, where that is told.
     tested: BTreeMap<PullRequestRef, Tested>,
+    /// How large each is, where that is told.
+    sizes: BTreeMap<PullRequestRef, Size>,
+    /// How many points one of them has at most, where several changes go into it.
+    most_points: u32,
 }
 
 impl<'l> Look<'l> {
@@ -309,7 +358,28 @@ impl<'l> Look<'l> {
             board,
             done: done.collect(),
             tested: BTreeMap::new(),
+            sizes: BTreeMap::new(),
+            most_points: MainRow::most_points(),
         }
+    }
+
+    /// The same where `plans` tells how large each is, and one that takes others in has `most` points.
+    fn with_sizes<G: GitHub>(self, plans: &RowPlans<'_, G>, most: u32) -> Look<'l> {
+        let size = |one: &&OpenPull| {
+            let rows = plans.rows(Some(&one.pr), None);
+            (one.pr.clone(), plans.of_rows(&rows, Some(one.lines)))
+        };
+        Look {
+            sizes: self.done.iter().map(size).collect(),
+            most_points: most,
+            ..self
+        }
+    }
+
+    /// Whether a change of `size` is small enough to go into `one`.
+    fn has_room(&self, one: &OpenPull, size: Size) -> bool {
+        let own = self.sizes.get(&one.pr);
+        own.is_none_or(|own| own.goes_with(size, self.most_points))
     }
 
     /// The same where `tested` tells how far the checks are.
@@ -412,19 +482,26 @@ impl<'l> Look<'l> {
         }
     }
 
-    /// The files of `change` that `one` changes too, where it takes that in: not one that merges within minutes without it.
-    fn takes(&self, one: &'l OpenPull, change: &Change<'_>) -> Option<Vec<&'l str>> {
-        (one.takes_in() && self.through(one).is_none()).then(|| change.shares(one))
+    /// The files of `change`, which is of `size`, that `one` changes too, where it takes that in: not one that merges
+    /// within minutes without it, nor one that is large with it.
+    fn takes(
+        &self,
+        one: &'l OpenPull,
+        (change, size): (&Change<'_>, Size),
+    ) -> Option<Vec<&'l str>> {
+        let takes =
+            one.takes_in() && self.has_room(one, size) && self.through(one).is_none();
+        takes.then(|| change.shares(one))
     }
 
-    /// The one of `others` that `change` is best joined with, of those where that holds up least and starts the fewest tests
-    /// anew; none where none takes another in or each that does merges within minutes.
+    /// The one of `others` that `change`, which is of `size`, is best joined with, of those where that holds up least and
+    /// starts the fewest tests anew; none where none takes another in or each that does merges within minutes.
     fn nearest(
         &self,
-        change: &Change<'_>,
+        (change, size): (&Change<'_>, Size),
         others: impl Iterator<Item = &'l OpenPull>,
     ) -> Option<Nearest<'l>> {
-        let takes = others.filter(|one| self.takes(one, change).is_some());
+        let takes = others.filter(|one| self.takes(one, (change, size)).is_some());
         let holds_up = |one| (self.holds_up(one), self.tested(one).tenths);
         let takes: Vec<((HoldsUp, u8), &OpenPull)> =
             takes.map(|one| (holds_up(one), one)).collect();
@@ -437,6 +514,84 @@ impl<'l> Look<'l> {
             author: self.author(&into.pr).map(|(_, name)| name),
             into,
         })
+    }
+}
+
+/// The rows of the finished changes and of the open requests, by the plans of their tasks.
+struct RowPlans<'p, G> {
+    crowd: &'p Crowd<G>,
+    index: &'p Index,
+}
+
+impl<G: GitHub> RowPlans<'_, G> {
+    /// The rows, each by its task and its name, of the request `own`, else `row`. A request that took others in is for
+    /// several.
+    fn rows(
+        &self,
+        own: Option<&PullRequestRef>,
+        row: Option<&Subtask>,
+    ) -> Vec<(String, String)> {
+        let named = own.into_iter().flat_map(|own| {
+            let rows = self.index.open().rows_for(own);
+            rows.flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)))
+        });
+        let named: Vec<(String, String)> = named
+            .map(|(task, row)| (task.id.clone(), row.clone()))
+            .collect();
+        if !named.is_empty() {
+            return named;
+        }
+        let row = row.into_iter();
+        row.map(|row| (row.task.to_string(), row.row.clone()))
+            .collect()
+    }
+
+    /// How large a change for `rows` is that changes `lines`.
+    fn of_rows(&self, rows: &[(String, String)], lines: Option<u64>) -> Size {
+        let points = rows.iter().filter_map(|(task, row)| {
+            let open = self.crowd.open_rows(task);
+            let points = open.iter().find(|one| one.id() == row)?.points?;
+            Some(u32::from(u8::from(points)))
+        });
+        points
+            .reduce(|sum, points| sum + points)
+            .map_or(Size::Lines(lines), Size::Points)
+    }
+
+    /// Whether the `row` of `task` waits for one of `others`, each a task with its row. A plan that does not read counts as
+    /// if it did.
+    fn waits_for(&self, task: &str, row: &str, others: &[(String, String)]) -> bool {
+        let plan = self.crowd.store.plan(task).inspect_err(|error| {
+            tracing::warn!(%error, "crowded: whether a finished change waits for another did not read");
+        });
+        let Ok(plan) = plan else { return true };
+        let rows = plan.open_rows();
+        let needs = rows
+            .iter()
+            .filter(|one| one.id() == row)
+            .flat_map(|one| &one.needs);
+        let mut needs = needs.filter_map(|need| need.row(task));
+        needs.any(|(task, row)| {
+            others.iter().any(|other| other.0 == task && other.1 == row)
+        })
+    }
+}
+
+impl<G: GitHub> Plans for RowPlans<'_, G> {
+    fn in_order(&self, one: &Finished, other: &Finished) -> bool {
+        let rows =
+            |change: &Finished| self.rows(change.own.as_ref(), change.row.as_ref());
+        let (one, other) = (rows(one), rows(other));
+        let waits = |rows: &[(String, String)], others: &[(String, String)]| {
+            rows.iter()
+                .any(|(task, row)| self.waits_for(task, row, others))
+        };
+        waits(&one, &other) || waits(&other, &one)
+    }
+
+    fn size(&self, one: &Finished) -> Size {
+        let rows = self.rows(one.own.as_ref(), one.row.as_ref());
+        self.of_rows(&rows, one.lines)
     }
 }
 
@@ -519,7 +674,7 @@ impl<G: GitHub> Crowd<G> {
             self.pulls.moves(&ask.repo);
         }
         let open = self.changes(&ask.repo, now)?;
-        self.let_go(&ask.repo, &open)?;
+        self.let_go(&ask.repo, &open, now)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
         let change = own.map_or(
             Change {
@@ -566,30 +721,44 @@ impl<G: GitHub> Crowd<G> {
             true => BTreeMap::new(),
             false => self.tested(&open, now),
         };
+        let lines = own.map(|own| own.lines).or(ask.lines);
         let refused = self.staff.read(|index, roster| {
-            let look =
-                Look::of((index, roster), &self.board, &open, now).with_tested(tested);
+            let plans = RowPlans { crowd: self, index };
+            let look = Look::of((index, roster), &self.board, &open, now)
+                .with_tested(tested)
+                .with_sizes(&plans, few.most_points);
+            let row = match ask.own {
+                Some(_) => None,
+                None => {
+                    look.row(asking.name.as_str(), &ask.repo, |task| self.open_rows(task))
+                }
+            };
+            let rows = plans.rows(ask.own.as_ref(), row.as_ref());
+            let size = plans.of_rows(&rows, lines);
             let others = || look.done.iter().copied().filter(|one| Some(&one.pr) != ask.own.as_ref());
             let (repo, most) = (&ask.repo, few.most);
             let taken = self.taken(&look, ask, most, now);
             if taken.leave_one(most) {
                 return None;
             }
+            let start = format!(
+                "Refused: {repo} has {} open requests, and at most {most} may be",
+                taken.done
+            );
             let ahead = match taken.ahead {
                 0 => String::new(),
                 1 => ", and 1 change is in line before yours".to_owned(),
                 ahead => format!(", and {ahead} changes are in line before yours"),
             };
-            let done = taken.done;
             let told = self.standings.told();
             let mut lines = String::new();
             for one in others() {
-                let takes = look.takes(one, &change).filter(|_| !change.alone());
+                let takes = look.takes(one, (&change, size)).filter(|_| !change.alone());
                 let stands = told.of(&one.pr);
                 let help = Help::of(&look, one, stands, asking.member.as_str(), takes);
                 lines.push_str(&format!("\n- {help}"));
             }
-            let into = match look.nearest(&change, others()).filter(|_| !change.alone()) {
+            let into = match look.nearest((&change, size), others()).filter(|_| !change.alone()) {
                 None if change.alone() => {
                     "Yours says why it stands alone, so it goes into none of them".to_owned()
                 }
@@ -607,6 +776,15 @@ impl<G: GitHub> Crowd<G> {
                          branch, puts your commits onto its branch"
                     )
                 }
+                None if others().any(|one| one.takes_in() && !look.has_room(one, size))
+                    && !others().any(|one| one.takes_in() && look.has_room(one, size)) =>
+                {
+                    format!(
+                        "None of them takes yours in: with it one request would have more than {} points, or yours is large \
+                         by itself",
+                        look.most_points
+                    )
+                }
                 None if others().any(OpenPull::takes_in) => {
                     "Each that takes another in merges within minutes, and a join would start its reviews and tests anew: a \
                      place comes free soon"
@@ -614,8 +792,8 @@ impl<G: GitHub> Crowd<G> {
                 }
                 None => "None of them takes yours in: each says why it stands alone".to_owned(),
             };
-            let text = format!(
-                "Refused: {repo} has {done} open requests, and at most {most} may be{ahead}. Work with their authors: help \
+            let rest = format!(
+                ". Work with their authors: help \
                  one of them to its merge, or put your change into one together with its author.{lines}\n{into}.\nWhat is \
                  not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
                  a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
@@ -624,36 +802,23 @@ impl<G: GitHub> Crowd<G> {
                  One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
             );
             let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
-            let row = match ask.own {
-                Some(_) => None,
-                None => look.row(asking.name.as_str(), repo, |task| self.open_rows(task)),
-            };
+            let text = NoPlace { start, ahead, rest };
             Some((text, ask.tip.as_ref().is_some_and(|tip| finished(&tip)), row))
         })?;
         let Some(tip) = &ask.tip else {
-            return Ok(refused.map(|(text, ..)| text));
+            return Ok(refused.map(|(text, ..)| text.to_string()));
         };
         let change_in_line = |row, mends| Finished {
-            member: asking.member.to_string(),
-            name: asking.name.to_string(),
-            repo: ask.repo.clone(),
             own: ask.own.clone(),
             row,
-            tip: tip.clone(),
-            since: now.into(),
-            told: None,
             mends,
-            room: false,
-            works: None,
-            moved: None,
-            warned: false,
-            ran_out: false,
-            first: None,
-            files: change.files.to_vec(),
-            alone: change.alone(),
-            took: change.joined(),
-            together: None,
-            apart: None,
+            ..Finished::of(
+                (asking.member.as_str(), asking.name.as_str()),
+                &ask.repo,
+                tip.clone(),
+                (&change, lines),
+                now.into(),
+            )
         };
         Ok(match refused {
             None => {
@@ -687,6 +852,7 @@ impl<G: GitHub> Crowd<G> {
                     )
                 });
                 let before = self.line.join(change_in_line(row, mends));
+                let held = self.line.held(&ask.repo, &tip.branch, now);
                 let first = self.line.first(&ask.repo, &tip.branch).and_then(|one| {
                     let first = one.first?;
                     Some(format!(
@@ -695,9 +861,11 @@ impl<G: GitHub> Crowd<G> {
                     ))
                 });
                 Some(format!(
-                    "{text}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}. \
-                     Help one of those above meanwhile: that is what frees a place, and you hear of it. A push to `{}` takes \
+                    "{}{}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}. \
+                     {held}Help one of those above meanwhile: that is what frees a place, and you hear of it. A push to `{}` takes \
                      yours out of the line",
+                    text.start,
+                    text.rest,
                     first.unwrap_or_default(),
                     tip.branch
                 ))
@@ -742,6 +910,7 @@ impl<G: GitHub> Crowd<G> {
         let places = Places {
             repo: &ask.repo,
             most,
+            most_points: look.most_points,
             done: &look.done,
             now,
         };
@@ -807,49 +976,6 @@ impl<G: GitHub> Crowd<G> {
         plan.map_or_else(|_| Vec::new(), |plan| plan.open_rows())
     }
 
-    /// Whether one of two changes waits for the other, as the plans of their rows say; those that do not read count as such.
-    fn in_order(&self, index: &Index, one: &Finished, other: &Finished) -> bool {
-        // A request that took others in is for several rows.
-        let rows = |change: &Finished| {
-            let named = change.own.iter().flat_map(|own| {
-                let rows = index.open().rows_for(own);
-                rows.flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)))
-            });
-            let named: Vec<(String, String)> = named
-                .map(|(task, row)| (task.id.clone(), row.clone()))
-                .collect();
-            if !named.is_empty() {
-                return named;
-            }
-            let row = change.row.iter();
-            row.map(|row| (row.task.to_string(), row.row.clone()))
-                .collect()
-        };
-        let (one, other) = (rows(one), rows(other));
-        let waits = |rows: &[(String, String)], others: &[(String, String)]| {
-            rows.iter()
-                .any(|(task, row)| self.waits_for(task, row, others))
-        };
-        waits(&one, &other) || waits(&other, &one)
-    }
-
-    /// Whether the `row` of `task` waits for one of `others`, each a task with its row.
-    fn waits_for(&self, task: &str, row: &str, others: &[(String, String)]) -> bool {
-        let plan = self.store.plan(task).inspect_err(|error| {
-            tracing::warn!(%error, "crowded: whether a finished change waits for another did not read");
-        });
-        let Ok(plan) = plan else { return true };
-        let rows = plan.open_rows();
-        let needs = rows
-            .iter()
-            .filter(|one| one.id() == row)
-            .flat_map(|one| &one.needs);
-        let mut needs = needs.filter_map(|need| need.row(task));
-        needs.any(|(task, row)| {
-            others.iter().any(|other| other.0 == task && other.1 == row)
-        })
-    }
-
     /// The team lead who asks, by name, with the reason `because` as it may be kept.
     fn lead_says(
         &self,
@@ -870,8 +996,39 @@ impl<G: GitHub> Crowd<G> {
         Ok((asking.name.to_string(), self.secrets.reason(because)?))
     }
 
-    /// Takes out of the line what needs no place of `repo` any more, by its `open` requests and the cancelled rows.
-    fn let_go(&self, repo: &Repo, open: &[OpenPull]) -> Result<(), PassError> {
+    /// Takes out of the line what needs no place of `repo` any more, by its `open` requests and the cancelled rows. A
+    /// request that its author made a draft again gives its place back at `now`, and stands in line for another.
+    fn let_go(
+        &self,
+        repo: &Repo,
+        open: &[OpenPull],
+        now: Timestamp,
+    ) -> Result<(), PassError> {
+        let drafts = self.pulls.made_drafts(open);
+        if !drafts.is_empty() {
+            self.staff.read(|index, roster| {
+                for one in drafts {
+                    let author = roster.goes_on(index.open(), &one.pr);
+                    let Some((author, head)) = author.zip(one.commits.last()) else {
+                        continue;
+                    };
+                    let tip = Tip {
+                        branch: one.branch.clone(),
+                        head: head.clone(),
+                    };
+                    self.line.gives_back(Finished {
+                        own: Some(one.pr.clone()),
+                        ..Finished::of(
+                            author,
+                            repo,
+                            tip,
+                            (&one.change(), Some(one.lines)),
+                            now.into(),
+                        )
+                    });
+                }
+            })?;
+        }
         Ok(self.staff.read(|index, _| {
             let cancelled = |row: &Subtask| {
                 let task = index.task(&row.task);
@@ -881,8 +1038,8 @@ impl<G: GitHub> Crowd<G> {
         })?)
     }
 
-    /// When the last run at `head` of `repo` that was added at `since` or later ended, `now` for one that waits or goes on;
-    /// none where there is none.
+    /// Until when the runs at `head` of `repo` that were added at `since` or later moved it: to their end, or to `now` for one
+    /// that waits or goes on, and none keeps a place for longer than [`RUN_KEEPS`]. None where there is none.
     fn last_run(&self, repo: &Repo, head: &Sha, since: At, now: Timestamp) -> Option<At> {
         let runs = self.runs.as_ref()?;
         let added = runs.added_since(since).inspect_err(|error| {
@@ -893,7 +1050,9 @@ impl<G: GitHub> Crowd<G> {
         });
         own.filter_map(|run| {
             let goes = || runs.one(run.id).is_ok_and(|seen| seen.state.open());
-            run.ended.or_else(|| goes().then(|| now.into()))
+            let moved = run.ended.or_else(|| goes().then(|| now.into()))?;
+            let most = Timestamp::from(run.added) + RUN_KEEPS - KEPT;
+            Some(moved.min(most.into()))
         })
         .max()
     }
@@ -915,21 +1074,21 @@ impl<G: GitHub> Crowd<G> {
             {
                 self.line.still_mends(&repo, red.as_deref());
             }
-            self.let_go(&repo, &open)?;
+            self.let_go(&repo, &open, now)?;
             self.line
                 .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
-            let most = Few::of(&rows, repo.as_str()).most;
+            let few = Few::of(&rows, repo.as_str());
             tells.extend(self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open, now);
                 let places = Places {
                     repo: &repo,
-                    most,
+                    most: few.most,
+                    most_points: few.most_points,
                     done: &look.done,
                     now,
                 };
-                let in_order =
-                    |one: &Finished, other: &Finished| self.in_order(index, one, other);
-                self.line.call(&places, &open, in_order)
+                self.line
+                    .call(&places, &open, &RowPlans { crowd: self, index })
             })?);
         }
         Ok(tells)
@@ -984,7 +1143,13 @@ impl Look<'_> {
         let mut done = self.done.clone();
         done.sort_by_key(|one| (Reverse(!one.draft), one.opened));
         let tell = |(at, one): (usize, &&OpenPull)| {
-            let nearest = self.nearest(&one.change(), done.iter().take(at).copied())?;
+            let size = self
+                .sizes
+                .get(&one.pr)
+                .copied()
+                .unwrap_or(Size::Lines(None));
+            let change = (&one.change(), size);
+            let nearest = self.nearest(change, done.iter().take(at).copied())?;
             let (member, _) = self.author(&one.pr)?;
             let (pr, repo, link, all) =
                 (&one.pr, &one.pr.repo, &nearest.into.pr, done.len());
@@ -1046,9 +1211,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
             told.0
                 .retain(|pr| pr.repo != row.repo || open.iter().any(|one| one.pr == *pr));
             // Its author hears of a place, and goes on with other work until then.
-            // How far the tests are is asked only where somebody is to hear which one to join.
+            // How far the tests are and how large each is is asked only where somebody is to hear which one to join.
             let done = open.iter().filter(|one| !one.fork && one.done(now));
-            let tested = match done.count() > row.most_ready {
+            let is_full = done.count() > row.most_ready;
+            let tested = match is_full {
                 true => crowd.tested(&open, now),
                 false => BTreeMap::new(),
             };
@@ -1056,6 +1222,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
             let heard = crowd.staff.read(|index, roster| {
                 let mut look = Look::of((index, roster), &crowd.board, &open, now)
                     .with_tested(tested);
+                if is_full {
+                    look = look.with_sizes(&RowPlans { crowd, index }, row.most_points);
+                }
                 look.done.retain(|one| !in_line.contains(&one.pr));
                 look.tells(row.most_ready, told)
             })?;

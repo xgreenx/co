@@ -12,7 +12,7 @@ RuntimeMaxSec=35min
 KillMode=control-group
 # A user made for this job; its files go with it.
 DynamicUser=yes
-SupplementaryGroups=kvm
+SupplementaryGroups=kvm asks
 PrivateTmp=yes
 PrivateNetwork=yes
 PrivateIPC=yes
@@ -40,6 +40,6 @@ SystemCallFilter=@system-service seccomp
 MemoryMax=13G
 MemorySwapMax=0
 TasksMax=256
-# A job writes 3 GB at most today; ten of these fit on the disk beside the images.
+# A job writes 3 GB at most today; twelve of these fit on the disk beside the images.
 LimitFSIZE=40G
 LimitCORE=0
