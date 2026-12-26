@@ -37,6 +37,6 @@ pub use lent::{LentError, LentRepo};
 pub use parts::Parts;
 pub use quiet::Quiet;
 pub use room::RoomError;
-pub use runs::{GRACE, Over, Place, Runs, RunsError, Seen, Standing};
+pub use runs::{GRACE, Over, Place, Runs, RunsError, Seen, Standing, USUAL_BACK};
 pub use tree::{Files, TreeError};
 pub use turn::{Follow, Starts, Stop, Turn, TurnError};
