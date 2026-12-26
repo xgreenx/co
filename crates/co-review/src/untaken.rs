@@ -12,14 +12,14 @@ use jiff::Timestamp;
 use crate::company::{Company, CompanyError, not_one};
 use crate::next_piece::OFFERED;
 
-/// A free row that somebody heard of since its last take.
+/// A free row that somebody heard of since its last take, by its newest offer to all.
 #[derive(Clone, Debug)]
 pub struct Untaken {
     /// Its task.
     pub task: Arc<Task>,
     /// The row.
     pub row: Row,
-    /// When the first one heard of it.
+    /// When the first one heard of that offer.
     pub since: Timestamp,
     /// The sessions of those who heard, each with why it leaves the row to others, where it said so.
     pub heard: BTreeMap<String, Option<String>>,
@@ -41,6 +41,11 @@ impl Untaken {
                     heard.clear();
                 }
                 Body::PieceNamed(named) if named.row == row.id() => {
+                    // Nobody hears of it twice but with an offer to all anew, as when the owner's hold ends.
+                    if named.why.is_none() && heard.contains_key(&named.member) {
+                        since = None;
+                        heard.clear();
+                    }
                     since.get_or_insert(Timestamp::from(event.at));
                     let why = heard.entry(named.member.clone()).or_insert(None);
                     *why = named.why.clone().or(why.take());

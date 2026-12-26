@@ -455,3 +455,34 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     assert_eq!(named, [b, c, d, e, f, None]);
     Ok(())
 }
+
+/// Breaks: count from the first offer ever, and a lead hears that nobody took the row the moment it is offered anew; or
+/// begin anew with each word of a member that leaves the row.
+#[test]
+fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
+    let mut desk = desk()?;
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    let roster = Roster::of(desk.store())?;
+    let first = desk.store().now();
+    let offer = |desk: &Desk| -> Outcome {
+        let mut co = desk.co("dev-row");
+        let [row, two] = ["dev-row", "dev-two"].map(|name| roster.by_session(&format!("local_{name}")).expect("staff"));
+        let free = co.free_rows(row)?.0;
+        co.offered(&desk.task, &[(row, vec![&free[0].row]), (two, vec![&free[0].row])])?;
+        Ok(())
+    };
+    let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {
+        let untaken = desk.co("dev-row").untaken(&roster, desk.store().now())?;
+        let heard = untaken.iter().map(|one| one.heard.len()).sum();
+        Ok((untaken.iter().map(|one| one.since).collect(), heard))
+    };
+    offer(&desk)?;
+    assert_eq!(since(&desk)?, (vec![first], 2));
+    let later = first + SignedDuration::from_mins(10);
+    desk.go_to(later);
+    desk.co("dev-two").pass(desk.id(), &["F"], "no time")?;
+    assert_eq!(since(&desk)?, (vec![first], 2), "a word is no offer");
+    offer(&desk)?;
+    assert_eq!(since(&desk)?, (vec![later], 2));
+    Ok(())
+}
