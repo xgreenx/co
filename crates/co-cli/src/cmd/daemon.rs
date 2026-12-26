@@ -1009,8 +1009,9 @@ impl Log {
     fn commit(store: &ReadStore) -> Result<String, Refusal> {
         let root = store.root();
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co daemon: the tasks branch's commit: {e}"));
-        let argv = ["git", "rev-parse", "--show-toplevel", "HEAD"].map(String::from);
-        let command = Command::new(argv, GIT).cwd(root).env(Env::current().real().for_repo());
+        let command = Command::git(["rev-parse", "--show-toplevel", "HEAD"], GIT)
+            .cwd(root)
+            .env(Env::current().real().for_repo());
         let done = System::default()
             .run(&command)
             .and_then(|done| done.checked())

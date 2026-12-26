@@ -211,22 +211,21 @@ impl Joined {
 }
 
 impl Tools<'_> {
-    fn ran(&self, argv: Vec<String>, input: &str) -> Result<Done, RunError> {
-        let command = Run::new(argv, CALL).cwd(self.folder).env(self.env.clone());
-        System::default().run(&command.input(input)).and_then(Done::checked)
+    fn ran(&self, command: Run<'_>) -> Result<Done, RunError> {
+        let command = command.cwd(self.folder).env(self.env.clone());
+        System::default().run(&command).and_then(Done::checked)
     }
 
     /// What `git <args>` prints, trimmed.
     fn git(&self, args: &[&str]) -> Result<String, RunError> {
-        let argv = ["git"].iter().chain(args).map(|&word| word.to_owned()).collect();
-        let done = self.ran(argv, "")?;
+        let done = self.ran(Run::git(args, CALL).input(""))?;
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
     /// Runs `gh <args>` with `input` on its standard input.
     fn gh(&self, args: &[&str], input: &str) -> Result<(), Refusal> {
-        let argv = ["gh"].iter().chain(args).map(|&word| word.to_owned()).collect();
-        self.ran(argv, input)?;
+        let argv = ["gh"].iter().chain(args).map(|&word| word.to_owned());
+        self.ran(Run::new(argv, CALL).input(input))?;
         Ok(())
     }
 

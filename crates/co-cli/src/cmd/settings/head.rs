@@ -158,14 +158,14 @@ impl HeadCheck<'_> {
 
     /// Runs git with `words` in the main checkout, `index` its index where given: what it printed.
     pub(crate) fn git(&self, words: &[&str], index: Option<&Path>) -> Result<String, String> {
-        let mut argv = vec!["git".to_owned(), "-C".to_owned(), self.checkout.display().to_string()];
-        argv.extend(words.iter().map(|word| (*word).to_owned()));
+        let checkout = self.checkout.display().to_string();
+        let argv = ["-C", &checkout].into_iter().chain(words.iter().copied());
         let mut env = self.env.clone();
         if let Some(index) = index {
             env.0.insert("GIT_INDEX_FILE".into(), index.into());
         }
         let done = System::default()
-            .run(&Command::new(argv, LAY).env(env))
+            .run(&Command::git(argv, LAY).env(env))
             .map_err(|e| e.to_string())?;
         let done = done.checked().map_err(|e| e.to_string())?;
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())

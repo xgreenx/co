@@ -140,9 +140,9 @@ impl UpdateArgs {
         let Some(checkout) = missing.parent().and_then(Path::parent) else {
             return refused(&"it has no folder");
         };
-        let show = ["git", "show", &format!("{ORIGIN_MAIN}:{SETTINGS}")].map(str::to_owned);
+        let show = ["show", &format!("{ORIGIN_MAIN}:{SETTINGS}")];
         let written = System::default()
-            .run(&Command::new(show, START).cwd(checkout))
+            .run(&Command::git(show, START).cwd(checkout))
             .and_then(Done::checked);
         let written = match written {
             Ok(shown) => missing.replace_with(&shown.stdout),
@@ -322,9 +322,8 @@ impl Tree {
         let Some(pinned) = pinned else {
             return Err(Refusal::new(format!("{} pins no commit", pin.display())));
         };
-        let hash = ["git", "hash-object", "--", SETTINGS].map(str::to_owned);
         let id = System::default()
-            .run(&Command::new(hash, GIT).cwd(checkout))
+            .run(&Command::git(["hash-object", "--", SETTINGS], GIT).cwd(checkout))
             .and_then(Done::checked)
             .map_err(Refusal::of)?;
         Ok(Tree::of(&(pinned.names() + &String::from_utf8_lossy(&id.stdout))))

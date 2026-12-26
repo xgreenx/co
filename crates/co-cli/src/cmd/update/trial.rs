@@ -322,9 +322,10 @@ impl Place<'_> {
     /// the checkout that holds the program has it: that commit, for a task is pinned to a merged one.
     fn first_commit(&self) -> Result<String, Refusal> {
         let git = |folder: &Path, args: &[&str]| {
-            let known = ["git", "-c", "user.name=trial", "-c", "user.email=trial@localhost"];
-            let argv = known.iter().chain(args).map(|arg| (*arg).to_owned());
-            let git = Command::new(argv, CALL).cwd(folder).env(self.env().real());
+            let known = ["-c", "user.name=trial", "-c", "user.email=trial@localhost"];
+            let git = Command::git(known.iter().chain(args), CALL)
+                .cwd(folder)
+                .env(self.env().real());
             System::default().run(&git).and_then(Done::checked)
         };
         let store = self.store();
