@@ -1332,6 +1332,21 @@ fn a_stand_in_s_queued_call_ends_without_a_result_and_a_light_one_with_its_own()
     );
 }
 
+/// A stand-in's call that GitHub's jobs answered queues nothing, says the answer and ends with it, so a script goes on.
+/// Break: tell it that the run is in the queue, or end it with the queue's code.
+#[test]
+fn a_stand_in_s_call_that_github_answered_ends_with_the_answer() {
+    let case = Case::new();
+    case.checked("success");
+    let answered = case.stand_in("cargo", &["test"]);
+    let said = String::from_utf8_lossy(&answered.stdout);
+    assert_eq!(answered.status.code(), Some(0), "{said}");
+    assert!(said.starts_with("not queued: on GitHub"), "{said}");
+    assert!(!said.contains("no result yet"), "{said}");
+    assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+    assert_eq!(case.journal(), "");
+}
+
 /// A stand-in's call that the queue does not take starts the real program at once, as it started before the stand-in,
 /// while `co cargo` typed by hand refuses it. Breaks: refuse a stand-in's `cargo update`, or start one typed by hand.
 #[test]
