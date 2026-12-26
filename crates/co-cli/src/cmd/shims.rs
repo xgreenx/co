@@ -570,7 +570,7 @@ impl RealGh<'_> {
             tip,
         };
         let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
-        Ok(crowded.map(|why| format!("nothing is opened. {why}")))
+        Ok(crowded)
     }
 
     /// The pull request that `opening` puts before its reviewers: the one `named`, else that of the branch the folder

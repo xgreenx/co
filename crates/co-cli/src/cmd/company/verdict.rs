@@ -14,6 +14,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    At,
     Body,
     Decision,
     GitDir,
@@ -96,6 +97,7 @@ use co_store::{
         Who,
     },
 };
+use co_watch::calls::ReadingRoute;
 
 use super::{
     Asked,
@@ -416,6 +418,20 @@ impl VerdictArgs {
         )))
     }
 
+    /// Since when this session has the review of `pr`. A daemon that does not tell holds no verdict up.
+    fn taken(&self, place: &crate::Company<'_>, pr: &PullRequestRef) -> Option<At> {
+        if self.on_behalf.is_some() {
+            return None;
+        }
+        let told = place
+            .daemon()
+            .and_then(|daemon| Ok(ask::<ReadingRoute>(daemon, pr, ANSWER)?));
+        told.unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: since when it was read is not known");
+            None
+        })
+    }
+
     /// Records the verdict as [`VerdictArgs::write`] does, and prints then what the member's earlier reviews missed, which
     /// its next verdict answers for.
     pub fn record(
@@ -553,6 +569,7 @@ impl VerdictArgs {
             words: &words,
             judged: &[],
             clone: clone.map(Checkout::path),
+            taken: pr.and_then(|pr| self.taken(place, pr)),
         };
         let weighed = co.weigh(github, &judgment)?;
         if let Some(Ring { member, text }) = weighed.rings {

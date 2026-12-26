@@ -554,6 +554,12 @@ impl PlaceLine {
         waiting.find(|one| one.first.is_some()).cloned()
     }
 
+    /// Whether the change on `branch` of `repo` is in it.
+    pub(crate) fn holds(&self, repo: &Repo, branch: &str) -> bool {
+        let line = self.line.lock().whole();
+        line.state().iter().any(|one| one.is(repo, branch))
+    }
+
     /// Those that wait and whose author has not heard of a place.
     pub fn waiting(&self) -> Vec<Finished> {
         let line = self.line.lock().whole();

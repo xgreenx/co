@@ -85,6 +85,7 @@ pub use clock::{
     Clock,
     Ended,
     Goes,
+    Helped,
     Stretch,
     Turned,
 };

@@ -1,0 +1,25 @@
+FAIL ./oven.test.js
+  ✓ heats (2 ms)
+  ✕ cools (2 ms)
+  ○ skipped cleans
+
+  ● cools
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 3
+    Received: 2
+
+      1 | test("heats", () => expect(1 + 1).toBe(2));
+    > 2 | test("cools", () => expect(1 + 1).toBe(3));
+        |                                   ^
+      3 | test.skip("cleans", () => {});
+      4 |
+
+      at Object.toBe (oven.test.js:2:35)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 1 skipped, 1 passed, 3 total
+Snapshots:   0 total
+Time:        0.574 s
+Ran all test suites.

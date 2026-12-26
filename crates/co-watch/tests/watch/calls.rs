@@ -13,6 +13,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Body,
     Build,
     Config,
@@ -95,6 +96,7 @@ use co_watch::{
         Calls,
         HearRoute,
         Looked,
+        ReadingRoute,
         SeatTakes,
         TakeRoute,
     },
@@ -357,6 +359,11 @@ impl Seats {
         let taken =
             Answer::<TakeRoute>::answer(&self.takes(), &asking(member), url.map(pull));
         taken.map_err(|refusal| refusal.to_string())
+    }
+
+    /// Since when `member` has the review.
+    fn reading(&self, member: &str) -> Option<At> {
+        Answer::<ReadingRoute>::answer(&self.takes(), &asking(member), pull(URL)).unwrap()
     }
 
     /// What `member` hears as its turn ends.
@@ -768,7 +775,12 @@ fn the_first_take_gets_the_seat() {
     let nothing = "no review waits that you can take: you hear of the next one";
     assert_eq!(seats.take(ARCHITECT, None).unwrap_err(), nothing);
     assert_eq!(seats.take(AUTHOR, None).unwrap_err(), nothing);
+    assert_eq!(seats.reading(FIRST), None, "nobody has it");
     let ask = seats.take(FIRST, Some(URL)).unwrap();
+    let since = seats.duty.board.seats(&pull(URL)).unwrap().seats;
+    let since = since.iter().find(|seat| seat.name.is_some()).unwrap().since;
+    assert_eq!(seats.reading(FIRST), Some(since));
+    assert_eq!(seats.reading(SECOND), None, "it is another's");
     assert!(
         ask.contains("waits for your review, as developer")
             && ask.contains("co verdict T-0001"),
@@ -1353,8 +1365,14 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     let judge = Judge::over(&seats.desk, Arc::new(github), seats.duty.board.clone());
     seats.turn();
     assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
+    let first = || judge.open_ones(FIRST, &[PLAIN]).swap_remove(0);
+    let gives =
+        format!("needs a review by developer, which you can give: `co pr take {URL}`.");
+    assert!(first().contains(&gives), "{}", first());
     seats.take(FIRST, Some(URL)).expect("the seat");
     assert_eq!(judge.nearest(&[PLAIN]), Some(10));
+    let read = first();
+    assert!(!read.contains("co pr take"), "{read}");
 }
 
 /// Breaks: let a word at an older commit stand, though another of that role approved the newest since; or say of a request
@@ -1386,7 +1404,7 @@ fn a_request_whose_seats_are_all_filled_has_all_its_reviews() {
 }
 
 /// Breaks: go by the commit that the changes name: those at an older one may stand still, and those at the newest may be
-/// ended by another's review.
+/// ended by another's review; or name nobody who asked for them where a request says what it needs.
 #[test]
 fn the_changes_that_stand_say_whether_its_author_has_to_push() {
     let older = Verdict {
@@ -1401,6 +1419,7 @@ fn the_changes_that_stand_say_whether_its_author_has_to_push() {
     for (changes, lifted) in [(older, false), (newest, true)] {
         let mut seats = Seats::of(READY);
         seats.second("dry-second", Presence::Idle);
+        seats.requests(10..=10);
         seats.verdict(LEAD, "team-lead", Decision::Approve);
         seats.write(FIRST, changes);
         if lifted {
@@ -1416,13 +1435,18 @@ fn the_changes_that_stand_say_whether_its_author_has_to_push() {
             commits: vec![commit_id(NEXT), commit_id(HEAD)],
             ..open(9, PLAIN)
         };
-        github.open_in.insert(REPO.to_owned(), vec![ninth]);
+        github
+            .open_in
+            .insert(REPO.to_owned(), vec![ninth, open(10, "elsewhere.rs")]);
         let board = seats.duty.board.clone();
         let judge = Judge::over(&seats.desk, Arc::new(github), board.clone());
         seats.turn();
         let open = board.seats(&pull(URL)).map(|followed| followed.seats.len());
         assert_eq!(open, Some(0), "lifted: {lifted}");
         assert_eq!(judge.through(9).is_some(), lifted);
+        let help = judge.open_ones(SECOND, &[PLAIN]).swap_remove(0);
+        let asked = format!("needs the changes that {} asked for", name(FIRST));
+        assert_eq!(help.contains(&asked), !lifted, "{help}");
     }
 }
 

@@ -91,6 +91,7 @@ use co_watch::{
     deploys::DeployRow,
     hook::IssueWatch,
     pace::Budget,
+    runners::Runners,
     watched::WatchedRows,
     weekly::WeeklyRuns,
 };
@@ -465,6 +466,8 @@ pub enum Setting {
     Shell,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
     Slack,
+    /// How the runners of tests print how many ran.
+    Tests,
     /// How long a row may take, by its points.
     Times,
     /// The hints a session gets at a certain command or output.
@@ -488,7 +491,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 39] = [
+    pub const ALL: [Setting; 40] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -524,6 +527,7 @@ impl Setting {
         Setting::SecondLook,
         Setting::Shell,
         Setting::Slack,
+        Setting::Tests,
         Setting::Times,
         Setting::Triggers,
         Setting::Version,
@@ -568,6 +572,7 @@ impl Setting {
             Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
+            Setting::Tests => "tests.toml",
             Setting::Times => "times.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Version => "version.toml",
@@ -595,6 +600,7 @@ impl Setting {
             | Setting::Scopes
             | Setting::Shell
             | Setting::Slack
+            | Setting::Tests
             | Setting::Times
             | Setting::Triggers => Read::AtEachUse,
             Setting::Approvals | Setting::Limits | Setting::Routing | Setting::Runs => {
@@ -701,6 +707,7 @@ impl Setting {
             Setting::Runs => drop(WatchedRows::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
+            Setting::Tests => drop(Runners::of(build)?),
             Setting::Times => drop(Times::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Version => drop(Trials::of(build)?),

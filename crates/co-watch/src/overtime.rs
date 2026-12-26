@@ -46,6 +46,7 @@ use co_store::{
     store::ReadStore,
     task::{
         Clock,
+        Helped,
         Task,
         Tasks as _,
     },
@@ -66,7 +67,10 @@ use crate::{
         Tell,
     },
     rowtimes::RowTurns as _,
-    taken::Taken,
+    taken::{
+        Rests,
+        Taken,
+    },
 };
 
 /// How often the duty looks: often enough beside the least time that points give.
@@ -275,6 +279,13 @@ impl Duty for Overtime {
             questions,
         };
 
+        let takes = open.iter().flat_map(|task| task.row_takes.values());
+        let first = takes.map(|take| Timestamp::from(take.at)).min();
+        let helped = Helped::of(all.iter().map(Arc::as_ref), first.unwrap_or(now));
+        let rests = Rests {
+            roster: &look.roster,
+            helped: &helped,
+        };
         let mut asked = BTreeMap::new();
         let mut tells = Vec::new();
         for task in open {
@@ -310,7 +321,7 @@ impl Duty for Overtime {
                     continue;
                 };
                 let whole = SignedDuration::from_mins(i64::from(given.0));
-                let clock = |row: &Row, turns| taken.clock(row, &look.roster, turns, now);
+                let clock = |row: &Row, turns| taken.clock(row, rests, turns, now);
                 // The one that waited least tells how long its member could work.
                 let clocks = own.iter().map(|row| (*row, clock(row, Vec::new()).used()));
                 let Some((longest, used)) = clocks.max_by_key(|(_, used)| *used) else {

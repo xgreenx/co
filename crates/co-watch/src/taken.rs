@@ -12,12 +12,22 @@ use co_store::{
     task::{
         Beside,
         Clock,
+        Helped,
         Take,
         Task,
         Turned,
     },
 };
 use jiff::Timestamp;
+
+/// What stands outside the log of a row's task and rests its clock.
+#[derive(Clone, Copy)]
+pub(crate) struct Rests<'r> {
+    /// It tells when the owner held a row.
+    pub(crate) roster: &'r Roster,
+    /// When each member reviewed requests of others.
+    pub(crate) helped: &'r Helped,
+}
 
 /// The rows that one member took together: they have one time.
 pub(crate) struct Taken<'t> {
@@ -49,23 +59,29 @@ impl<'t> Taken<'t> {
     pub(crate) fn clock(
         &self,
         row: &Row,
-        roster: &Roster,
+        rests: Rests<'_>,
         turns: Vec<Range<Timestamp>>,
         until: Timestamp,
     ) -> Clock {
-        self.turned(row, roster, turns, until).until(until)
+        self.turned(row, rests, turns, until).until(until)
     }
 
     /// The same as of its last turn before `until`.
     pub(crate) fn turned(
         &self,
         row: &Row,
-        roster: &Roster,
+        rests: Rests<'_>,
         turns: Vec<Range<Timestamp>>,
         until: Timestamp,
     ) -> Turned {
-        let held = roster.held_times(&self.task.id, row.id());
+        let held = rests.roster.held_times(&self.task.id, row.id());
         let since = self.take.at.into()..until;
-        self.task.turned(row.id(), &since, &Beside { turns, held })
+        let helped = rests.helped.beside(self.task, row.id());
+        let beside = Beside {
+            turns,
+            held,
+            helped,
+        };
+        self.task.turned(row.id(), &since, &beside)
     }
 }

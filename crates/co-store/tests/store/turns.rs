@@ -152,6 +152,7 @@ impl On<'_> {
             beside: None,
             lifts: BTreeMap::new(),
             back: Vec::new(),
+            taken: None,
         }
     }
 }
@@ -351,6 +352,7 @@ impl Case {
             beside: None,
             lifts: BTreeMap::new(),
             back: Vec::new(),
+            taken: None,
         }
     }
 

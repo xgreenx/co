@@ -410,7 +410,7 @@ impl TimeUsed {
             None => Some(TimePart::Work),
             Some(Goes::InReview) => Some(TimePart::Reviews),
             Some(Goes::InQueue | Goes::ReadyToMerge) => Some(TimePart::Queues),
-            Some(Goes::Waiting) => None,
+            Some(Goes::Waiting | Goes::Helping) => None,
         }
     }
 }

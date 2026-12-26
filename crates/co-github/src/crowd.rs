@@ -35,6 +35,10 @@ pub const ALONE: &str = "Alone:";
 /// How the text of a pull request begins the line that names the red run on the main branch that it mends, by its link.
 pub const MENDS: &str = "Mends:";
 
+/// How the text of a pull request begins the line that says why its author can neither help an open one to its merge nor put
+/// the change into one.
+pub const WAITS: &str = "Waits:";
+
 /// How a request's list of what it took in names, at the end of a line, a branch that had no request of its own.
 #[derive(Clone, Copy, Debug)]
 pub struct FromBranch<'b>(pub &'b str);
@@ -76,6 +80,11 @@ impl Change<'_> {
     /// Whether its text says why it stands alone, or which red run it mends.
     pub fn alone(&self) -> bool {
         self.says(ALONE).or_else(|| self.mends()).is_some()
+    }
+
+    /// Whether its text says why it needs a place of its own among the open ones.
+    pub fn may_wait(&self) -> bool {
+        self.alone() || self.says(WAITS).is_some()
     }
 
     /// Whether its text names `branch` among what it took in.

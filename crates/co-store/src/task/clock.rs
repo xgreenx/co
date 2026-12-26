@@ -2,7 +2,10 @@
 //! of its task tells.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     ops::Range,
 };
 
@@ -24,6 +27,8 @@ use super::Task;
 /// for its merge and another for its reviews is in review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Goes {
+    /// Its member reviews a request of somebody else. It rests the member's own work alone: a wait goes on beside it.
+    Helping,
     /// A run waits for its turn.
     InQueue,
     /// A request with every approve waits for its merge.
@@ -46,7 +51,8 @@ pub struct Clock {
     pub reviews: SignedDuration,
     /// The wait for a run's turn and for the merge.
     pub queue: SignedDuration,
-    /// The time in which nobody could work on it: it counts as used for nobody.
+    /// The time in which nobody could work on it, or its member helped another in place of its own work: it counts as used
+    /// for nobody.
     pub parked: SignedDuration,
 }
 
@@ -111,7 +117,7 @@ impl Clock {
             None => &mut self.work,
             Some(Goes::InQueue | Goes::ReadyToMerge) => &mut self.queue,
             Some(Goes::InReview) => &mut self.reviews,
-            Some(Goes::Waiting) => &mut self.parked,
+            Some(Goes::Waiting | Goes::Helping) => &mut self.parked,
         }
     }
 }
@@ -123,6 +129,53 @@ pub struct Beside {
     pub turns: Vec<Range<Timestamp>>,
     /// When the owner held it.
     pub held: Vec<Range<Timestamp>>,
+    /// When its member reviewed requests of others.
+    pub helped: Vec<Range<Timestamp>>,
+}
+
+/// When each member reviewed requests of others, by the member's name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Helped(BTreeMap<String, Vec<Range<Timestamp>>>);
+
+impl Helped {
+    /// How long before its verdict a review counts at most: whoever is called to one that nobody else can give may be away
+    /// for hours before they begin.
+    const LONGEST: SignedDuration = SignedDuration::from_mins(30);
+
+    /// The reviews that ended with a verdict from `since` on, by the logs of `tasks`. One that does not say when it was
+    /// taken is left out.
+    pub fn of<'t>(tasks: impl IntoIterator<Item = &'t Task>, since: Timestamp) -> Helped {
+        let mut helped = Helped::default();
+        for task in tasks {
+            let late = task.events.iter().rev();
+            let late = late.take_while(|event| Timestamp::from(event.at) >= since);
+            for event in late {
+                let Body::Verdict(verdict) = &event.body else {
+                    continue;
+                };
+                let Some(taken) = verdict.taken else {
+                    continue;
+                };
+                let member = task.member_id(&event.session);
+                let name = match verdict.name.is_empty() {
+                    true => task.names.get(member).map_or(member, String::as_str),
+                    false => &verdict.name,
+                };
+                let end = Timestamp::from(event.at);
+                let from = Timestamp::from(taken).max(end - Helped::LONGEST);
+                let own = helped.0.entry(name.to_owned()).or_default();
+                own.push(from..end);
+            }
+        }
+        helped
+    }
+
+    /// Those of the member that took `row` of `task`.
+    pub fn beside(&self, task: &Task, row: &str) -> Vec<Range<Timestamp>> {
+        let take = task.row_takes.get(row);
+        let own = take.and_then(|take| self.0.get(&take.name));
+        own.cloned().unwrap_or_default()
+    }
 }
 
 /// A row that its member ended, with its result.
@@ -214,7 +267,11 @@ impl Task {
             .iter()
             .map(|turn| (turn.clone(), Goes::InQueue));
         let held = beside.held.iter().map(|held| (held.clone(), Goes::Waiting));
-        let mut stretches: Vec<Stretch> = turns.chain(held).collect();
+        let helped = beside
+            .helped
+            .iter()
+            .map(|read| (read.clone(), Goes::Helping));
+        let mut stretches: Vec<Stretch> = turns.chain(held).chain(helped).collect();
         for (_, event) in self.events_of(row) {
             match &event.body {
                 Body::Taken(_) => {
