@@ -192,7 +192,6 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "names text").given("hello").may(&[NAME_AND_ADDRESS]),
     typed("developer", "names tree .").may(&[NAME_AND_ADDRESS]),
     typed("developer", "shims"),
-    typed("developer", "disk").may(&[grows(What::Programs, 0, "one program tells how full the disk is")]),
     typed("manager", "task repos $TASK add ada/other").may(&[NAMED]),
     typed("manager", "task title $TASK Page").may(&[NAMED]),
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
@@ -239,7 +238,8 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "docker done $TASK", &["docker.done"]),
 ];
 
-/// The commands without a line: one that gets its line leaves, and none comes in.
+/// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
+/// depends on the programs that run beside it.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "answer",
@@ -254,6 +254,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "decision show",
     "decision sort",
     "decision work",
+    "disk",
     "docker extend",
     "docker hold",
     "forge",
