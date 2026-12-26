@@ -4,10 +4,9 @@ use co_core::{Build, Refusal};
 use co_run::Runs as Queue;
 use co_watch::weekly::WeeklyRuns;
 
-use crate::cmd::daemon::common::Common;
-
 use super::Starting;
 use crate::cmd::daemon::BUILD;
+use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`WeeklyRuns`].

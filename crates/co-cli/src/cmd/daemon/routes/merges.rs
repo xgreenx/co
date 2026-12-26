@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_messages::answer::Served;
 use co_messages::queue::{
     HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, SelfMergeRoute, SelfMergeSwitchRoute, SelfMergesRoute,
     UnholdRoute,
 };
+
+use super::Handlers;
+use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
     /// The handlers of the merge lines, the holds and the merges without a hand.

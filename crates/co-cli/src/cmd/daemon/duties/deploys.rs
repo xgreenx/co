@@ -3,10 +3,9 @@ use std::sync::Arc;
 use co_core::Refusal;
 use co_watch::deploys::Deploys;
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::staffed::StoreStaffed;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts [`Deploys`], where the settings name a workflow that deploys.

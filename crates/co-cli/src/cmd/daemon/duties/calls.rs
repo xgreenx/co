@@ -5,10 +5,9 @@ use co_watch::calls::{self, Calls};
 use co_watch::duty::Records;
 use co_watch::recalls::Pushes;
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::Present;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts [`Calls`], where the settings have reviewers called.

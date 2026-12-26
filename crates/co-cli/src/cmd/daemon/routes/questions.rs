@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_messages::answer::Served;
 use co_messages::awaited;
 use co_messages::question;
 use co_messages::word;
+
+use super::Handlers;
+use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
     /// The handlers of the questions, the items the owner's list holds, and his words.

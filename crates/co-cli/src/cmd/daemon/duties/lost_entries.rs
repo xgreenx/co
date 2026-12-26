@@ -2,10 +2,9 @@ use co_core::{Build, Refusal};
 use co_shown::PageFile;
 use co_watch::unnamed::LostEntries;
 
-use crate::cmd::daemon::common::Common;
-
 use super::Starting;
 use crate::cmd::daemon::BUILD;
+use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`LostEntries`].

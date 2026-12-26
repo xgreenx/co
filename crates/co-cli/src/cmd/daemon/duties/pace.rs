@@ -1,10 +1,9 @@
 use co_core::Refusal;
 use co_watch::pace::{Budget, Pace};
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::spent::TallySpending;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts [`Pace`], where the settings name the file of the accounts.

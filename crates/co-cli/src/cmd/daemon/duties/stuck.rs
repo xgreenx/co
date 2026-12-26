@@ -3,11 +3,10 @@ use std::sync::Arc;
 use co_core::Refusal;
 use co_watch::stuck::Stuck;
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::Present;
 use crate::cmd::daemon::staffed::StoreStaffed;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts [`Stuck`].

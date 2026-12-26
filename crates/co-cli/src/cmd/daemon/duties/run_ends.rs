@@ -5,9 +5,8 @@ use co_run::Runs as Queue;
 use co_watch::runends::RunEnds;
 use co_watch::runsover::RunsOver;
 
-use crate::cmd::daemon::common::Common;
-
 use super::Starting;
+use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`RunsOver`] and [`RunEnds`].

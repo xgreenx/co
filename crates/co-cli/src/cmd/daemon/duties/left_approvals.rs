@@ -1,9 +1,8 @@
 use co_core::Refusal;
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::serves::Serves;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts what takes back an approval that a dead run left, for the company's daemon alone.

@@ -79,6 +79,7 @@ use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
 use co_watch::moves::{Moves, Sources};
+use co_watch::ownlogin::Refused;
 use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
 use co_watch::unnamed::StoreScreens;
@@ -382,6 +383,8 @@ pub struct Daemon {
     id: StoreId,
     /// The main checkout, whose `gh` the daemon reads GitHub through.
     main: PathBuf,
+    /// The accounts the App gave it no reading token for.
+    refused: Refused,
     /// Whose store it serves, and so what it may reach.
     serves: Serves,
     /// What the settings of its optional parts say; nothing for a copy of a store, which must watch and tell nobody, and
@@ -448,9 +451,12 @@ impl Daemon {
         });
         let known = Known::home(&home);
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic()).looking(second_look);
+        let refused = Refused::default();
+        let carry =
+            KeptCarry::new(serves.github(&main, &refused), known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
+            refused,
             carry: Arc::new(carry),
             home,
             socket,
@@ -840,7 +846,7 @@ impl Daemon {
 
     /// GitHub, as what it serves may reach it.
     pub fn github(&self) -> Arc<Gh> {
-        self.serves.github(&self.main)
+        self.serves.github(&self.main, &self.refused)
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

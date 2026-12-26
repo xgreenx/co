@@ -2,8 +2,6 @@
 
 use std::sync::Arc;
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_core::StaffLimits;
 use co_messages::msg::buttons::KeptButtons;
 use co_page::deploys::TaskDeploys;
@@ -14,8 +12,11 @@ use co_page::steps::TaskSteps;
 use co_page::talk::TaskTalk;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
+use co_staff::staff::Standings;
 
+use super::Handlers;
 use crate::cmd::daemon::Daemon;
+use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
     /// The handlers of the tasks, their rows, talk and history, and of what waits for the owner, which says where
@@ -39,16 +40,7 @@ impl Common<'_> {
             clock: self.clock.clone(),
             build: self.daemon.build.clone(),
         };
-        let talk = Arc::new(TaskTalk {
-            store: Arc::clone(store.reading()),
-            words: self.words.clone(),
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
-            screens: self.screens.clone(),
-            build: self.daemon.build.clone(),
-            clock: self.clock.clone(),
-        });
+        let talk = Arc::new(self.talk());
         let unread = Unread {
             talk: Arc::clone(&talk),
             seen: Arc::clone(&self.seen),
@@ -88,5 +80,19 @@ impl Common<'_> {
             Arc::new(unread),
             Arc::new(history),
         ]
+    }
+
+    /// What was said about each task.
+    pub fn talk(&self) -> TaskTalk<Standings> {
+        TaskTalk {
+            store: Arc::clone(self.daemon.store.reading()),
+            words: self.words.clone(),
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            clock: self.clock.clone(),
+        }
     }
 }

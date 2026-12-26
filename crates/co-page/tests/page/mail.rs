@@ -20,15 +20,15 @@ use crate::day::HIDDEN;
 use crate::talk::{Said, question, task};
 
 /// What the owner said and got, and how far they read, by a clock of its own.
-struct Desk {
-    said: Said,
+pub(crate) struct Desk {
+    pub(crate) said: Said,
     clock: Hands,
-    seen: Arc<Seen>,
+    pub(crate) seen: Arc<Seen>,
 }
 
 impl Desk {
     /// The file of the marks begins at `began`, and it is past every entry then.
-    fn open(began: &str) -> Desk {
+    pub(crate) fn open(began: &str) -> Desk {
         let said = Said::open();
         let clock = Hands::at(began.parse().expect("a moment"));
         let seen = Arc::new(Desk::marks(&said, &clock));
@@ -61,7 +61,7 @@ impl Desk {
     }
 
     /// The same at the row `row`.
-    fn answered_at(&self, row: Option<&str>, n: u32, text: &str) {
+    pub(crate) fn answered_at(&self, row: Option<&str>, n: u32, text: &str) {
         let word = Word::About {
             task: task("T-0001"),
             row: row.map(|row| row.parse().expect("a row")),
@@ -72,7 +72,7 @@ impl Desk {
     }
 
     /// The newest entry of T-0001's talk.
-    fn newest(&self) -> Entry {
+    pub(crate) fn newest(&self) -> Entry {
         self.said.of("T-0001").entries.remove(0)
     }
 

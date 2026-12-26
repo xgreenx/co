@@ -3,8 +3,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_core::{Clock, StaffLimits};
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
@@ -24,7 +22,9 @@ use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
 
+use super::Handlers;
 use crate::cmd::daemon::Daemon;
+use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
     /// The handlers of the board, the queue, the staff list and what the page shows of the whole company.

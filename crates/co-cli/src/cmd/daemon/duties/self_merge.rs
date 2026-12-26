@@ -1,10 +1,9 @@
 use co_core::Refusal;
 use co_watch::selfmerge::Unmerged;
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::serves::Serves;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts what merges the complete lines, else [`Unmerged`], which says why none merges by itself.

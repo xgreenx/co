@@ -32,7 +32,7 @@ use thiserror::Error;
 pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat};
 
 use self::board::Moved;
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, STORE_REST, Tell};
 use crate::recalls::{Push, Pushes, Reader as PushReader};
 use crate::unbegun::Attendance;
 
@@ -183,7 +183,7 @@ struct Open {
     own: bool,
     events: usize,
     /// Its task, where that changed since the last look.
-    changed: Option<Task>,
+    changed: Option<Arc<Task>>,
 }
 
 impl Open {
@@ -195,7 +195,7 @@ impl Open {
         looked: &Looked,
     ) -> Vec<Open> {
         let mut open = Vec::new();
-        for task in index.tasks() {
+        for task in &index.shared() {
             let events = task.events.len();
             for (pr, author) in task.unsettled_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
@@ -219,7 +219,7 @@ impl Open {
                         .map(str::to_owned),
                     own: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
                     events,
-                    changed: (!same).then(|| task.clone()),
+                    changed: (!same).then(|| Arc::clone(task)),
                 });
             }
         }
@@ -737,6 +737,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 }
 
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "calls";
     type Told = CallsTold;
     type Error = CallsError;

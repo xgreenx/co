@@ -1,10 +1,9 @@
 use co_core::{Refusal, SettingsReader};
 use co_watch::passedkeys::PassedKeys;
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::settings::Setting;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts [`PassedKeys`].

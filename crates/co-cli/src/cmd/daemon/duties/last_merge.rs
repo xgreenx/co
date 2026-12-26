@@ -3,10 +3,9 @@ use std::sync::Arc;
 use co_core::Refusal;
 use co_watch::lastmerge::LastMerge;
 
+use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::provenance::Provenance;
-
-use super::Starting;
 
 impl Starting<'_> {
     /// Starts [`LastMerge`].

@@ -3,11 +3,10 @@ use std::sync::Arc;
 use co_core::{Build, Env, Refusal, System};
 use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
 
-use crate::cmd::daemon::common::Common;
-use crate::cmd::hook::repaired::ShellToml;
-
 use super::Starting;
 use crate::cmd::daemon::BUILD;
+use crate::cmd::daemon::common::Common;
+use crate::cmd::hook::repaired::ShellToml;
 
 impl Starting<'_> {
     /// Starts [`Checks`], where the settings name one.

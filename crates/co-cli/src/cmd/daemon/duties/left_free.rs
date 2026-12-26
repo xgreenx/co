@@ -1,8 +1,7 @@
 use co_core::Refusal;
 
-use crate::cmd::daemon::common::Common;
-
 use super::Starting;
+use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts what [`Daemon::left_free`] gives.

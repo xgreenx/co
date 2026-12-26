@@ -3,9 +3,8 @@ use std::sync::Arc;
 use co_core::{Refusal, System};
 use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 
-use crate::cmd::daemon::common::Common;
-
 use super::Starting;
+use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`SiteAlerts`] and [`DailyLine`], where the settings name a source of alerts.

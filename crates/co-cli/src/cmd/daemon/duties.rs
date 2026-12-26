@@ -23,6 +23,7 @@ mod lost_entries;
 mod note_sources;
 mod offers;
 mod overtime;
+mod own_login;
 mod pace;
 mod passed_keys;
 mod power;
@@ -109,6 +110,7 @@ impl<'c> Starting<'c> {
         starting.note_sources()?;
         starting.offers()?;
         starting.overtime()?;
+        starting.own_login()?;
         starting.pace()?;
         starting.passed_keys()?;
         starting.power()?;

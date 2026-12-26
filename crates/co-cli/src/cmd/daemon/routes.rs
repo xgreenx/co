@@ -15,7 +15,6 @@ mod work;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
-use super::common::Common;
 use co_core::daemon::Handler;
 use co_core::{Env, Refusal, System};
 use co_disk::RunLog;
@@ -33,6 +32,7 @@ use co_page::tasks::OpenTasks;
 use co_page::written::Written;
 use co_watch::hook::Misses;
 
+use super::common::Common;
 use super::pressing::{PressNews, Takes, Tended};
 use crate::cmd::slack::members::Members;
 use crate::cmd::slack::released::ReleasedTasks;
