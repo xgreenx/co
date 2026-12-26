@@ -72,7 +72,6 @@ impl Nextest {
                 "--no-fail-fast" => continue,
                 "--" => {
                     Nextest::behind(rest.as_slice())?;
-                    texts = texts && rest.as_slice().is_empty();
                     words.push(word.clone());
                     words.extend(rest.cloned());
                     break;
@@ -83,10 +82,8 @@ impl Nextest {
                     texts = texts && !NAMED.contains(&option);
                     continue;
                 }
-                _ if ALIKE.contains(&option) => {}
-                _ if PROGRAMS.contains(&option) || !option.starts_with('-') => {
-                    texts = false;
-                }
+                _ if ALIKE.contains(&option) || !option.starts_with('-') => {}
+                _ if PROGRAMS.contains(&option) => texts = false,
                 _ => return None,
             }
             words.push(word.clone());
