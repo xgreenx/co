@@ -681,6 +681,7 @@ impl Company {
     fn run_ends(&self) -> RunEnds {
         RunEnds {
             runs: self.runs(),
+            build: Build::compiled(),
             staff: self.staff(),
             room: Arc::clone(&self.desk.room),
             due: None,

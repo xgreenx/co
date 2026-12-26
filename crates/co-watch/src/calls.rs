@@ -93,6 +93,7 @@ pub use board::{
     HearRoute,
     NotTaken,
     OpenSeat,
+    ReadingRoute,
     SeatTakes,
     TakeRoute,
 };

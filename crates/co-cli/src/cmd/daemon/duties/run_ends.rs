@@ -35,6 +35,7 @@ impl Starting<'_> {
             let room = Arc::clone(room);
             self.start(RunEnds {
                 runs,
+                build: daemon.build.clone(),
                 staff,
                 room,
                 due: None,

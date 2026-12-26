@@ -1,0 +1,9 @@
+
+ RUN  v5.1.2 /oven
+
+
+ Test Files  1 passed (1)
+      Tests  2 passed | 1 skipped (3)
+   Start at  15:55:41
+   Duration  123ms (transform 57%, import 27%, worker 11%, tests 5%)
+

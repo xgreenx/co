@@ -462,6 +462,7 @@ impl Office {
             words: &[],
             judged: &[],
             clone: None,
+            taken: None,
         });
         Ok(judged.map(drop))
     }

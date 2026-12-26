@@ -274,6 +274,7 @@ impl Case {
             beside: None,
             lifts: BTreeMap::new(),
             back: Vec::new(),
+            taken: None,
         };
         self.by(who, verdict)
     }

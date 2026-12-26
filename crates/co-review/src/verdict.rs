@@ -109,6 +109,8 @@ pub struct Judgment<'a> {
     pub judged: &'a [AnswerRow],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
     pub clone: Option<&'a Path>,
+    /// Since when the session has the review.
+    pub taken: Option<At>,
 }
 
 /// A message a typed review names, as the messages log holds it.
@@ -757,6 +759,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             beside,
             lifts,
             back,
+            taken: asked.taken,
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))

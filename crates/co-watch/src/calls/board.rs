@@ -388,6 +388,16 @@ impl Route for TakeRoute {
     type Answer = String;
 }
 
+/// `calls.reading`: since when the caller has a review seat of the request; none where it has none.
+pub struct ReadingRoute;
+
+impl Route for ReadingRoute {
+    const NAME: &'static str = "calls.reading";
+    type Ask = PullRequestRef;
+    type Answer = Option<At>;
+    const WRITES: bool = false;
+}
+
 /// `calls.hear`: what the caller hears of the seat that has waited longest of those it may take and did not hear of; none
 /// where there is none.
 pub struct HearRoute;
@@ -492,6 +502,14 @@ impl Answer<TakeRoute> for SeatTakes {
         pr: Option<PullRequestRef>,
     ) -> Result<String, Refusal> {
         Ok(self.take(asking.member.as_str(), asking.name.as_str(), pr.as_ref())?)
+    }
+}
+
+impl Answer<ReadingRoute> for SeatTakes {
+    fn answer(&self, asking: &Asking, pr: PullRequestRef) -> Result<Option<At>, Refusal> {
+        let seats = self.board.seats(&pr).unwrap_or_default().seats;
+        let own = |seat: &&OpenSeat| seat.to.as_deref() == Some(asking.member.as_str());
+        Ok(seats.iter().find(own).map(|seat| seat.since))
     }
 }
 
