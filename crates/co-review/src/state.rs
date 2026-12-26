@@ -409,11 +409,14 @@ impl fmt::Display for Quoted<'_> {
 
 impl LastVerdict {
     /// Each reviewer's last verdict on `pr` in `task`, by member and position, in the order they first spoke. One given
-    /// beside the seats stands next to the member's last that counts.
+    /// beside the seats stands next to the member's last that counts; one that another review lifted is none.
     fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
         for entry in task.thread(&pr.into()) {
             let Some(verdict) = entry.verdict() else { continue };
+            for lifted in verdict.lifts.keys() {
+                last.shift_remove(&(lifted.as_str(), verdict.role.as_str(), false));
+            }
             let member = task.member_id(&entry.event.session);
             let beside = verdict.beside.is_some();
             last.insert(
@@ -467,8 +470,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(state)
     }
 
-    /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them finds
-    /// that kept.
+    /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them
+    /// finds that kept.
     pub(crate) fn judge_pin(&mut self, github: &impl GitHub, pr: &PullRequestRef, state: &State) {
         let config = self.config;
         let table = &config.approvals.merge;

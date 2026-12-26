@@ -173,20 +173,18 @@ fn an_offer_ends_with_the_small_rows_for_the_same_pull_request_and_one_take_give
     );
 }
 
-/// A freed row goes to the developers, the one with the fewest open points in front, but for the one at work with a row to
-/// work on; one whose request waits for its reviews hears it, and so does one at rest, whose points leave room for the
-/// row. Breaks: name them as the staff has them, and dev-pr stands in front; offer every developer, and dev-row hears row
-/// D; count an open request as work, and dev-pr hears nothing; ask nobody who is at rest, and dev-rest hears nothing;
-/// count a session that is down as one at rest, and dev-down hears row D;
-/// ask one at rest whatever it has open, and dev-full, with five points in work, hears row D.
+/// A freed row goes to the developers with nothing to work on, the one with the fewest open points in front; one whose
+/// request waits for its reviews hears it. Breaks: name them as the staff has them, and dev-pr stands in front; offer
+/// every developer, and dev-row hears row D; count an open request as work, and dev-pr hears nothing; go by the session
+/// alone, and dev-rest, whose turn ended with a row in work, hears row D, or dev-down, which is not there.
 #[test]
 fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
     case.daemon();
-    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "dev-down", "dev-full"] {
+    for key in ["dev-pr", "dev-row", "dev-idle", "dev-rest", "dev-down"] {
         case.hire(key, "developer");
     }
-    let running = [("dev-row", "busy"), ("dev-rest", "idle"), ("dev-full", "idle")];
+    let running = [("dev-row", "busy"), ("dev-rest", "idle")];
     let _running = running.map(|(key, status)| case.session(key, status));
     let linked = PrLinked {
         url: pull(URL),
@@ -195,22 +193,10 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     case.folder
         .append(&case.task, &session("local_dev-pr"), Body::from(linked), None)
         .expect("dev-pr's open PR");
-    let free = [
-        ("C. ring", 5),
-        ("E. bell", 5),
-        ("F. gate", 3),
-        ("G. door", 5),
-        ("H. roof", 5),
-    ]
-    .map(|(label, points)| format!("| {label} | free (developer) | `build/co/cli.py` | {points} | open |\n"));
+    let free = [("C. ring", 5), ("E. bell", 5), ("F. gate", 3), ("G. door", 5)]
+        .map(|(label, points)| format!("| {label} | free (developer) | `build/co/cli.py` | {points} | open |\n"));
     case.plan(&format!("{POINTED}{}", free.concat()));
-    for (key, row) in [
-        ("dev-row", "C"),
-        ("dev-pr", "E"),
-        ("dev-rest", "F"),
-        ("dev-down", "G"),
-        ("dev-full", "H"),
-    ] {
+    for (key, row) in [("dev-row", "C"), ("dev-pr", "E"), ("dev-rest", "F"), ("dev-down", "G")] {
         let ran = case.co(key, &["take", &case.task, row], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
     }
@@ -220,7 +206,7 @@ fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
     case.plan(&format!("{held}{row}\n"));
     case.commit_plan();
-    let names = ["dev-idle", "dev-rest", "dev-pr"];
+    let names = ["dev-idle", "dev-pr"];
     let offer = case.offer("D", row, &names);
     assert_eq!(offers.next(), names.map(|key| (key.to_owned(), offer.clone())));
 }

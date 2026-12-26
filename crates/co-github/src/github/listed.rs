@@ -22,6 +22,8 @@ pub(crate) struct ViewedPr {
     state: PrState,
     #[serde(default)]
     head_ref_name: String,
+    #[serde(default)]
+    is_draft: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,6 +50,7 @@ impl ViewedPr {
             state: self.state,
             head_branch: self.head_ref_name,
             base_sha: self.base_ref_oid,
+            draft: self.is_draft,
         })
     }
 }

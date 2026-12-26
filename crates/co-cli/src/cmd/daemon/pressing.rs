@@ -1,15 +1,16 @@
 //! What a press of the owner's page reads on GitHub and starts there, as the daemon does both.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{io, slice, thread};
 
 use co_core::company::REPOSITORY;
-use co_core::daemon::Handler;
+use co_core::daemon::{Handler, Serves as _};
 use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock};
 use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
+use co_ledger::stages::{Ask, Stages};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
 use co_messages::members::{KeptStaff, Staff};
@@ -28,7 +29,7 @@ use co_messages::send::Sending;
 use co_messages::word::{FileRooms, Speakers};
 use co_review::by_itself::{Judging, MergeLines};
 use co_review::company::Company;
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
 use co_review::state::Kept;
 use co_store::roster::Session;
 use co_store::store::Store;
@@ -37,6 +38,7 @@ use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::offers::{Judges, OfferNews};
 use co_watch::prs::Hears;
 use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
+use co_watch::stages::StageReads;
 use co_watch::standings::OpenRequests;
 
 use super::Daemon;
@@ -57,12 +59,41 @@ pub struct LiveLooks {
     known: Known,
     second_look: SecondLook,
     room: Arc<Room>,
+    stages: LiveStages,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
     /// The main checkout.
     main: PathBuf,
     /// The home whose skills the check of the company's settings knows.
     home: Home,
+}
+
+/// The daemon's own reads of how far the rows are, once it has made them.
+#[derive(Clone, Default)]
+pub struct LiveStages(Arc<OnceLock<Arc<StageReads<Gh>>>>);
+
+impl LiveStages {
+    /// Asks `reads` from now on.
+    pub fn follow(&self, reads: Arc<StageReads<Gh>>) {
+        self.0.get_or_init(|| reads);
+    }
+}
+
+impl TellsStages for &LiveStages {
+    fn stages(&self) -> Option<Stages> {
+        ReadStages(self.0.get()?).stages()
+    }
+}
+
+/// How far the rows are, as the daemon's reads tell it.
+pub(crate) struct ReadStages<'r, G>(pub(crate) &'r StageReads<G>);
+
+impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
+    fn stages(&self) -> Option<Stages> {
+        let told = self.0.serve(Ask { task: None });
+        told.inspect_err(|error| tracing::debug!(%error, "co daemon: the tasks' logs alone say who is at work"))
+            .ok()
+    }
 }
 
 /// The holds in the daemon's own mailroom.
@@ -90,6 +121,7 @@ impl LiveLooks {
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
             questions: Box::new(&*self.room),
+            stages: Box::new(&self.stages),
         }
     }
 
@@ -214,7 +246,7 @@ impl KeptRequests for PressedRequests {
             return Ok(None);
         };
         let Some(files) = standing.whole_files() else {
-            // GitHub is asked for the files of a draft, and where it did not list them.
+            // GitHub is asked once more for the files it did not list.
             return match standing.lists_soon(store.now()) {
                 true => Ok(None),
                 false => self.looks.look(act).map(Some),
@@ -277,6 +309,7 @@ impl Daemon {
             known: self.known.clone(),
             second_look: self.carry.second_look().clone(),
             room: Arc::clone(room),
+            stages: self.stages.clone(),
             mirrors: self.mirrors(PRESSED),
             main: self.main.clone(),
             home: self.home.clone(),
@@ -461,8 +494,8 @@ pub struct Tended {
 }
 
 impl Tended {
-    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press about no
-    /// pull request: an event may be lost, and a late act sends none.
+    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press
+    /// about no pull request: an event may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads

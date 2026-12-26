@@ -456,6 +456,7 @@ fn what_a_killed_run_started_keeps_its_place() {
     machine.ended(third);
 }
 
+/// Breaks: leave out the last number given, and the last run is not found; take an empty order for no runs, and none is.
 #[test]
 fn only_the_runs_asked_for_are_read() {
     let machine = Machine::new();
@@ -464,11 +465,19 @@ fn only_the_runs_asked_for_are_read() {
         machine.ended(id);
     }
     let [first, second, third] = ids;
-    let read = machine.runs.only(|id| id != second).expect("the runs");
+    let only = |from| {
+        let read = machine.runs.only(from, |id| id != second).expect("the runs");
+        read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>()
+    };
     assert_eq!(
-        read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(),
-        [first, third]
+        [only(0), only(second), only(third + 1)],
+        [vec![first, third], vec![third], vec![]]
     );
+    fs::remove_file(machine.path(&format!("runs/{first}.json"))).expect("no file");
+    assert_eq!(only(0), [third]);
+    // Whoever gives a number empties the file before they write the next.
+    fs::write(machine.path("runs/order"), "").expect("a file");
+    assert_eq!([only(0), only(third + 1)], [vec![third], vec![]]);
 }
 
 /// Break: keep no run in `Runs::queued` that is over, and each look reads every run there was.

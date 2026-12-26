@@ -95,7 +95,7 @@ impl Company<'_> {
 
     /// Records `why` the caller leaves the free row of `task` that begins with `words` to others.
     pub fn pass(&mut self, task: &TaskId, words: &[&str], why: &str) -> Result<Row, CompanyError> {
-        let member = self.standing(&self.staff()?)?.session.clone();
+        let member = self.standing(&*self.staff()?)?.session.clone();
         let store = self.store;
         store.write(|write| {
             let named = Plan::from(write.text(task.as_str(), TaskFile::Plan)?.as_str()).named(words);

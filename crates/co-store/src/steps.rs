@@ -462,6 +462,17 @@ impl Steps {
         open.find(|text| text.sight() != Some(Sight::Live))
     }
 
+    /// The first open step of a member's own that stands before a merge or a look at it live: while there is one, a request
+    /// that waits holds only a part.
+    pub fn to_write(&self) -> Option<&StepText> {
+        let over =
+            |step: &RowStep| step.mark.is_none() && matches!(step.text.sight(), Some(Sight::Merged | Sight::Live));
+        let last = self.list.len().saturating_sub(1);
+        let until = self.list.iter().position(over).unwrap_or(last);
+        let mut open = self.list.iter().take(until).filter(|step| step.mark.is_none());
+        open.find(|step| step.text.sight().is_none()).map(|step| &step.text)
+    }
+
     /// The steps that are done and that `now` does not have, so that their marks go with them.
     pub fn undone_by(&self, now: &Steps) -> impl Iterator<Item = &RowStep> {
         let done = self.list.iter().filter(|step| step.mark.is_some());

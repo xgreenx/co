@@ -339,6 +339,23 @@ mod changed_files {
     }
 }
 
+/// The answer is one that `gh pr view` gave, with other names. Breaks: leave the field out of what is read; or call
+/// a draft that closed unready.
+#[test]
+fn a_draft_is_unready_while_it_is_open() {
+    let unready = |draft: bool, state: &str| {
+        let answer = format!(
+            r#"{{"author":{{"is_bot":true,"login":"app/ada"}},"baseRefName":"main","baseRefOid":"{HEAD}","changedFiles":28,
+            "headRefName":"menu","headRefOid":"{HEAD}","isDraft":{draft},"state":"{state}","url":"{URL}"}}"#
+        );
+        let script = ScriptedGh::new(&[Answer::ok(&answer)]);
+        let read = script.gh().pull_request(Some(URL), None, Path::new("."));
+        read.expect("a request").unready()
+    };
+    let answers = [(true, "OPEN"), (true, "CLOSED"), (false, "OPEN")].map(|(draft, state)| unready(draft, state));
+    assert_eq!(answers, [true, false, false]);
+}
+
 /// Every call gets its deadline. Break: `within` waiting with no timeout, and a hung `gh` holds the caller.
 #[test]
 fn a_hung_call_ends_at_its_deadline() {

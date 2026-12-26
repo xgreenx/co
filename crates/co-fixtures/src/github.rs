@@ -15,9 +15,9 @@ use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Commit, Compare,
     FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
-    JobAttempt, Landed, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, Opened,
-    PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement,
-    TakenBack, Tips, Touched, WorkflowRun,
+    JobAttempt, Landed, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, OpenPull,
+    Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen,
+    Settlement, TakenBack, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -55,6 +55,7 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
         state: PrState::Open,
         head_branch: String::new(),
         base_sha: None,
+        draft: false,
     }
 }
 
@@ -126,6 +127,8 @@ pub struct FakeGitHub {
     pub reverts: BTreeMap<String, (String, At)>,
     /// Each PR's state by its link.
     pub states: BTreeMap<String, PrState>,
+    /// The PRs GitHub marks drafts, by link.
+    pub drafts: BTreeSet<String>,
     /// `gh search` results by kind and filter flags joined by a space.
     pub found: BTreeMap<(SearchKind, String), Vec<SearchHit>>,
     /// Each PR's pushes, comments and reviews by its link.
@@ -179,6 +182,8 @@ pub struct FakeGitHub {
     pub opened: BTreeMap<(String, String), Vec<Opened>>,
     /// The open and merged pull requests of each repository, the newest first.
     pub newest_in: BTreeMap<String, Vec<Headline>>,
+    /// The open pull requests of each repository.
+    pub open_in: BTreeMap<String, Vec<OpenPull>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -748,9 +753,10 @@ impl Acting for FakeGitHub {
 impl GitHub for FakeGitHub {
     fn pull_request(&self, pr: Option<&str>, _repo: Option<&RepoName>, _cwd: &Path) -> Result<PullRequest> {
         self.pull_reads.fetch_add(1, Ordering::Relaxed);
-        pr.and_then(|pr| self.prs.get(pr))
-            .cloned()
-            .ok_or_else(|| Self::none(format!("no PR {pr:?}")))
+        let asked = pr.and_then(|pr| self.prs.get(pr)).cloned();
+        let mut found = asked.ok_or_else(|| Self::none(format!("no PR {pr:?}")))?;
+        found.draft |= self.drafts.contains(&found.reference.to_string());
+        Ok(found)
     }
 
     fn search(&self, kind: SearchKind, _owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {
@@ -1088,6 +1094,13 @@ impl GitHub for FakeGitHub {
         opened
             .cloned()
             .ok_or_else(|| Self::none(format!("no pull requests of {author} in {repo}")))
+    }
+
+    fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
+        if self.hidden.contains(repo) {
+            return Err(Self::none(format!("no repository {repo}")));
+        }
+        Ok(self.open_in.get(&repo.to_string()).cloned().unwrap_or_default())
     }
 
     fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {

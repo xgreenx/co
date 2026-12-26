@@ -63,7 +63,7 @@ impl Rests {
     /// What the member that `caller` asks for left with nobody and did not hear of yet.
     fn rest(&self, caller: &Caller) -> Result<Option<GivenRest>, Refusal> {
         let asking = self.identify.asking(caller)?;
-        let roster = Roster::of(&**self.store.reading())?;
+        let roster = self.store.reading().roster()?;
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };

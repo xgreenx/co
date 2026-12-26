@@ -3,6 +3,7 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -10,7 +11,8 @@ use co_fixtures::github::Repo as _;
 use co_fixtures::store::command;
 use co_fixtures::tasks::commit_id;
 use co_fixtures::{Prepared, Suite};
-use co_review::change::{ChangeError, Checkout, SinceError, SinceRead};
+use co_github::{FetchLogin, Source};
+use co_review::change::{AtHand, ChangeError, Checkout, SinceError, SinceRead};
 
 use crate::fixture::{Outcome, Tree};
 
@@ -449,6 +451,51 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
     fs::remove_file(path.join(".git/objects").join(folder).join(file))?;
     let step = c.checkout().measure(&since)?.step;
     assert_eq!((step.merged, step.diff), (None, c.checkout().tree_diff(&read, &head)?));
+    Ok(())
+}
+
+/// A commit that the clone lacks is read beside it: the clone gets no object, and its hooks and its address of the origin
+/// have no say. Breaks: fetch into the clone; fetch from its `origin`; or do either for a clone of another repository.
+#[test]
+fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
+    let c = Clone::new()?;
+    let github = c.suite.root().join("github");
+    let public = github.join("acme/tool.git");
+    fs::create_dir_all(github.join("acme"))?;
+    c.path().copy_to(&public);
+    public.put("a.txt", "three\n")?;
+    let next = commit_id(&public.commit_all("the next head"));
+    public.run(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    public.copy_to(&github.join("acme/other.git"));
+
+    let hook = c.path().join(".git/hooks/reference-transaction");
+    fs::create_dir_all(c.path().join(".git/hooks"))?;
+    fs::write(&hook, "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n")?;
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+    c.path()
+        .run(&["config", "remote.origin.url", "https://github.com/acme/tool.git"]);
+    let elsewhere = format!("url.file://{}/.insteadOf", c.suite.root().join("elsewhere").display());
+    c.path()
+        .run(&["config", &elsewhere, &format!("file://{}/", github.display())]);
+
+    let source = Source {
+        address: format!("file://{}/", github.display()),
+        protocol: "file",
+        login: FetchLogin::Nobody,
+    };
+    let base = commit_id(&c.base);
+    let read =
+        |repo: &str| -> Outcome<AtHand> { Ok(AtHand::of(c.checkout(), &source, &repo.parse()?, &[&next, &base])) };
+    let beside = read("acme/tool")?;
+    let changed = beside.checkout().tree_diff(&c.head, next.as_str())?;
+    assert!(String::from_utf8(changed)?.contains("-two\n+three\n"));
+    assert!(matches!(
+        c.checkout().resolve(next.as_str()),
+        Err(ChangeError::Missing { .. })
+    ));
+    assert!(!hook.with_file_name("ran").exists(), "a hook of the clone ran");
+
+    assert_eq!(read("acme/other")?.checkout(), &c.checkout());
     Ok(())
 }
 

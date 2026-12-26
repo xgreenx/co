@@ -23,6 +23,7 @@ use co_cli::cmd::msg::{
     BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, MergeFolder, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout,
     Unread, Wait,
 };
+use co_cli::piped::{Output, Piped};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Stamp, StoreId, Unanswered};
 use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, Pid, PullRequestRef, Refusal, Sha};
@@ -48,7 +49,7 @@ use serde::de::IgnoredAny;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
 
-use crate::ran::short_home;
+use crate::ran::{Closed, short_home};
 use crate::settings::settings;
 
 /// One request the daemon took.
@@ -205,7 +206,7 @@ impl Member {
         })
     }
 
-    fn mail<'a>(&'a self, daemon: &'a dyn Daemon, out: &'a mut Vec<u8>) -> Mail<'a> {
+    fn mail<'a>(&'a self, daemon: &'a dyn Daemon, out: &'a mut dyn Output) -> Mail<'a> {
         Mail {
             daemon,
             github: &*self.github,
@@ -285,6 +286,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -320,6 +322,43 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
     assert_eq!(outgoing, want);
 }
 
+/// Break: print nothing of the draft, and its author waits for a review.
+#[test]
+fn a_sender_is_told_that_the_request_is_a_draft() {
+    let sent = SentTo {
+        id: id("M-0009"),
+        to: vec![recipient("dev-3", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        draft: Some("https://github.com/ada/company/pull/9".parse().expect("a link")),
+        question: None,
+        line: None,
+    };
+    let member = Member::with(Scripted::new().then(&sent));
+    let send = Send {
+        to: "dev-3".to_owned(),
+        body_file: body("send-draft", "Please review https://github.com/ada/company/pull/9.\n"),
+        notice: false,
+        no_deadline: false,
+        re: None,
+        ask: false,
+        merge: None,
+        sha: None,
+        joint: false,
+        by_itself: false,
+        after: Vec::new(),
+        file: Vec::new(),
+    };
+    let ran = member.run(Msg::Send(send)).expect("the send answers");
+    assert_eq!(
+        ran.out,
+        "sent M-0009 to dev-3: dev-3\n\
+         https://github.com/ada/company/pull/9 is a draft, which nobody reviews: make it ready with `gh pr ready`, and \
+         `co` calls its reviewers by itself.\n"
+    );
+    assert_eq!(ran.code, ExitCode::SUCCESS);
+}
+
 /// Citeid: a send whose text cites messages a recipient cannot open prints, under the sent line, one line naming
 /// them; the message went out and the command succeeds. Break: print the sent line alone.
 #[test]
@@ -329,6 +368,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         to: vec![recipient("dev-3", false)],
         unopened: vec![id("M-74001"), id("M-74002")],
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -391,6 +431,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         to: vec![recipient("manager", true)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -519,6 +560,7 @@ impl<'a> Merging<'a> {
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -549,6 +591,7 @@ impl<'a> Merging<'a> {
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -896,6 +939,7 @@ fn a_merge_line_names_the_changed_settings_that_do_not_read() -> Result<(), Box<
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -978,6 +1022,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1385,6 +1430,24 @@ fn show_prints_the_one_message_asked_for_and_marks_it_read() {
     assert_eq!(member.daemon.asked::<ReadRoute>(1).0, vec![id("M-74009")]);
 }
 
+/// A message whose reader left before its end, as `head` does, stays unread, and the command still ends well. Break: mark
+/// it once it was written, in either command, and an ask nobody saw counts as read.
+#[test]
+fn a_message_whose_reader_left_stays_unread() {
+    let message = received("M-74009", Kind::Ask, "the text");
+    let shown = Member::with(Scripted::new().then(&message));
+    let listed = Member::with(Scripted::new().then(&vec![message]));
+    for (member, msg) in [
+        (&shown, Msg::Show(Show { id: id("M-74009") })),
+        (&listed, Msg::Inbox(Inbox { all: false })),
+    ] {
+        let code = msg
+            .run(&mut member.mail(&member.daemon, &mut Piped::new(Closed)))
+            .expect("it goes on");
+        assert_eq!((code, member.daemon.requests()), (ExitCode::SUCCESS, 1));
+    }
+}
+
 #[test]
 fn an_empty_inbox_says_so() {
     let member = Member::with(Scripted::new().then(&Vec::<Received>::new()));
@@ -1635,6 +1698,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         to: vec![recipient("perf-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1669,6 +1733,7 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         };
@@ -1739,6 +1804,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         to: vec![recipient("lead-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1820,6 +1886,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         to: vec![recipient("dev-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question,
         line: None,
     };
@@ -1858,6 +1925,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         to: Vec::new(),
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };
@@ -1929,6 +1997,7 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
         to: Vec::new(),
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };

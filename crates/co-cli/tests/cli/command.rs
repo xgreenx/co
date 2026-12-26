@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use clap::{CommandFactory as _, Parser};
 use co_cli::about::About;
 use co_cli::cmd::self_merge::Hands;
+use co_cli::piped::{Output, Piped};
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
@@ -29,7 +30,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
-use crate::ran::short_home;
+use crate::ran::{Closed, short_home};
 use crate::stand_in::{Answer, StandIn};
 
 /// How long a test waits for the fake daemon to be asked; a step that never asks fails the test rather than hang it.
@@ -136,12 +137,17 @@ impl Case {
     /// Runs `step` as [`Case::run`]: its exit code or its refusal, and what it printed either way.
     fn printed(&self, step: impl Command) -> (Result<ExitCode, Refusal>, String) {
         let mut out = Vec::new();
+        let ran = self.run_into(&mut out, step);
+        (ran, String::from_utf8(out).expect("text"))
+    }
+
+    /// Runs `step` as [`Case::run`], printing into `out`.
+    fn run_into(&self, out: &mut dyn Output, step: impl Command) -> Result<ExitCode, Refusal> {
         let mut ctx = Context {
             company: Company::new(&self.env, Build::compiled(), SystemClock),
-            out: &mut out,
+            out,
         };
-        let ran = ctx.run(step);
-        (ran, String::from_utf8(out).expect("text"))
+        ctx.run(step)
     }
 
     /// The lines the store's [`NOTES`] log holds.
@@ -282,6 +288,51 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
     assert!(out.ends_with("\nStop: the base is wrong.\n"), "{out}");
     let (_, out) = case.run(Step(QueueCheck::Forward)).expect("the message was read");
     assert_eq!(out, "ran\n");
+}
+
+/// Break: mark the message once it was written, and the refusal calls read what nobody saw.
+#[test]
+fn a_message_shown_to_a_reader_that_left_still_holds_the_step() {
+    let case = Case::new("local_developer");
+    let id: MessageId = "M-0001".parse().expect("an id");
+    let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
+    let shown = Received {
+        at,
+        moved_from: None,
+        message: message(id, "Stop: the base is wrong."),
+        labels: vec!["dev-1".to_owned()],
+    };
+    let mut open = vec![Item::Unread {
+        id,
+        from: member_name("dev-2"),
+        at,
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    }];
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(
+        move |request: Request<Option<MailAsk>>| match (request.route.as_str(), request.ask) {
+            (OpenRoute::NAME, None) => Answer::of(&open),
+            (ShowRoute::NAME, Some(MailAsk::Show(_))) => Answer::of(&shown),
+            (ReadRoute::NAME, Some(MailAsk::Read(ids))) => {
+                open.clear();
+                Answer::of(&ids)
+            }
+            (route, _) => Answer::refused(route),
+        },
+    );
+
+    let mut gone = Piped::new(Closed);
+    for _ in 0..2 {
+        let refused = case.run_into(&mut gone, Step(QueueCheck::Forward)).expect_err("unread");
+        assert!(!refused.to_string().contains("now read"), "{refused}");
+    }
+    assert!(case.run(Step(QueueCheck::Forward)).is_err(), "it comes again");
+    assert!(case.run(Step(QueueCheck::Forward)).is_ok(), "the message was read");
 }
 
 /// A forward step on the pull request [`URL`].
@@ -919,6 +970,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory read N-0001",
                 "memory propose --body-file -",
                 "pr diff https://github.com/ada/company/pull/9",
+                "pr take",
+                "pr take https://github.com/ada/company/pull/9",
                 "wait add ask --recommend yes",
                 "wait edit 1 --why because",
                 "wait done 1",
@@ -1088,6 +1141,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff fire dev-1",
                 "staff quiet on",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
+                "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr merge --re M-0001 M-0002",
                 "pr tag https://github.com/ada/company/pull/9 security",

@@ -172,6 +172,27 @@ fn a_file_that_nobody_named_is_read_by_one() {
     assert_eq!(case.called(pushed), whys(&[]));
 }
 
+/// Breaks: call who asked for a change though another's review lifted that; or call it for the approve it gave before.
+#[test]
+fn whose_changes_another_lifted_reads_nothing_again() {
+    let mut case = approved();
+    case.refuses("peer", SECOND);
+    let pushed = Pushed {
+        files: &["src/main.rs"],
+        ..Pushed::default()
+    };
+    assert!(case.called(pushed).contains_key("peer"));
+    let given = case.at;
+    let lifting = Verdict {
+        lifts: [(id("peer"), given)].into(),
+        back: vec!["web/**".to_owned()],
+        ..On::pr(SECOND, SEATS).ballot("developer", Decision::Approve)
+    };
+    case.by("other", lifting);
+    assert!(!case.called(pushed).contains_key("peer"));
+    assert!(!case.counted(pushed).contains("peer"));
+}
+
 /// Break: count the author's list among those that name a file.
 #[test]
 fn the_author_s_own_list_names_nothing() {

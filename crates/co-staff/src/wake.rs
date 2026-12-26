@@ -15,7 +15,7 @@ use std::time::Duration;
 use co_core::{Build, CLAUDE_CHILD, Env, Exited, HOST_SESSION, Home};
 use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::RosterError;
 use co_store::store::ReadStore;
 use co_sys::{NewSession, OwnFolder as _};
 use co_usage::SignedIn as _;
@@ -139,7 +139,7 @@ impl Resume {
     /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
     /// staff does not hold.
     fn flags(&self, store: &ReadStore, session: &str) -> Result<Vec<OsString>, RosterError> {
-        let roster = Roster::of(store)?;
+        let roster = store.roster()?;
         Ok(roster
             .by_session(session)
             .map(|member| Profile::of(member, &self.build).argv(&self.home, &self.servers))

@@ -232,7 +232,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: Task,
         pr: &PullRequestRef,
     ) -> Result<Task, CompanyError> {
-        let staff = Roster::of(self.store.as_ref())?;
+        let staff = self.store.as_ref().roster()?;
         let left = task.self_reviewer(pr).and_then(|author| staff.left(author));
         if left.and_then(|left| left.heir) != Some(self.session.id.as_str()) {
             return Ok(task);
