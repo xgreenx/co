@@ -12,11 +12,13 @@ use crate::send::Sending;
 use co_core::{Acts, Conclusion, Doer, Kind, Refusal, Repo, RunRef, Sha};
 use co_github::{Act, Acting, ActionsRun, AskAgain, Gh, Mirrors, RunStatus, Seen};
 
-/// The folder of the workflows and their actions, in which a start again looks for the field that names who started
-/// the run, and for calls of another repository's workflows.
-const WORKFLOWS: &str = ".github";
+/// The folder of the workflows, in which a start again looks for calls of another repository's workflows.
+const WORKFLOWS: &[&str] = &[".github"];
+/// The workflows and every action of the head, wherever a workflow takes it from, in which a start again looks for
+/// GitHub's expressions that name who started the run.
+const EXPRESSIONS: &[&str] = &[".github", ":(glob)**/*.yml", ":(glob)**/*.yaml"];
 /// Every file of the run's head, in which a start again looks for the variable that names who started the run.
-const TREE: &str = ".";
+const TREE: &[&str] = &["."];
 /// The field of GitHub's context that names who started a run's attempt, which a start again by another login changes.
 const STARTER: &str = "triggering_actor";
 /// The variable that gives a step's script the same name. It stands here in two pieces, so that this repository's own
@@ -117,18 +119,18 @@ impl RunOrders {
         }
     }
 
-    /// Why a start again of `run` at `head` is refused: a workflow or script there names who started the run, which a
-    /// start again by another login changes, or a workflow hands on the whole context or calls one of another
-    /// repository, whose text is not read; or the files can't be read. A word search, so a script that builds the name
+    /// Why a start again of `run` at `head` is refused: a workflow, action or script there names who started the run,
+    /// which a start again by another login changes, a workflow or action hands on the whole context, or a workflow calls
+    /// one of another repository, whose text is not read; or the files can't be read. A word search, so a script that builds the name
     /// or asks GitHub's API for it passes. A pull request's run takes its workflows from the merge with its base, whose
     /// own names go unseen.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
         let copy = self.copies.of(&run.repo);
         let found = copy.hold(&[head]).and_then(|()| {
             // Both in any case: expressions are read so, and so are a Windows runner's variables.
-            let mut naming = copy.grep(head, WORKFLOWS, &["-l", "-i", "-F", "-e", STARTER])?;
+            let named = ["-l", "-i", "-E", "-e", STARTER, "-e", WHOLE_CONTEXT];
+            let mut naming = copy.grep(head, EXPRESSIONS, &named)?;
             naming.extend(copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER_VARIABLE])?);
-            naming.extend(copy.grep(head, WORKFLOWS, &["-l", "-i", "-E", "-e", WHOLE_CONTEXT])?);
             naming.sort();
             naming.dedup();
             let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;

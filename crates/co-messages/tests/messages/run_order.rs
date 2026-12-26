@@ -281,11 +281,12 @@ fn an_order_acts_by_the_login_that_merges() {
 }
 
 /// A start again changes who GitHub names as the attempt's starter, so it is refused where a workflow or a script of
-/// the head names who started the run, where a workflow hands the whole context on to a script, where a workflow calls one of another repository, and where the files can't be
+/// the head names who started the run, where a workflow or an action of any folder hands the whole context on to a
+/// script, where a workflow calls one of another repository, and where the files can't be
 /// read; a stop, which changes no starter, ends the same runs.
 ///
 /// Break: start any run again without reading its workflows, look for the variable in `.github/` alone or in one
-/// case, or let the whole context pass.
+/// case, look for the field or the whole context in `.github/` alone, or let the whole context pass.
 #[test]
 fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() {
     let starter = "jobs:\n  gate:\n    if: github.Triggering_Actor == 'ada'\n";
@@ -296,11 +297,15 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
         "jobs:\n  gate:\n    env:\n      CTX: ${{ ToJson( github ) }}\n    steps:\n      - run: scripts/gate.py\n";
     let reads = "import json, os\nassert json.loads(os.environ['CTX'])['triggering_actor'] == 'ada'\n";
     let named = "names who started the run";
-    let cases: [(&[(&str, &str)], &str); 6] = [
+    let action = "runs:\n  using: composite\n  steps:\n    - run: test \"${{ github.triggering_actor }}\" = ada\n      shell: sh\n";
+    let hands_on = "runs:\n  using: node20\n  main: gate.js\n  env:\n    CTX: ${{ toJSON(github) }}\n";
+    let cases: [(&[(&str, &str)], &str); 8] = [
         (&[(".github/workflows/ci.yml", starter)], named),
         (&[CI, ("scripts/gate.sh", &script)], named),
         (&[CI, ("scripts/gate.ps1", &windows)], named),
         (&[CI, (".github/actions/gate/action.yml", starter)], named),
+        (&[CI, ("tools/gate/action.yml", action)], named),
+        (&[CI, ("ci/setup/action.yaml", hands_on)], named),
         (
             &[(".github/workflows/ci.yml", whole), ("scripts/gate.py", reads)],
             named,
