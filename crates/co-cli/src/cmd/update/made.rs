@@ -9,6 +9,7 @@ use cargo_metadata::Message;
 use co_core::{Command, CommandRunner as _, IfThere as _, System};
 use co_sys::{Bytes, FreeSpace as _};
 
+use super::cargo::FindsCargo as _;
 use super::pin::{FOLDER, Pin};
 use super::{BUILD, CURRENT, Sources, Step, Stop, Tree, Update, WORKSPACE};
 
@@ -86,7 +87,7 @@ impl Update<'_> {
             .and_then(|()| fs::write(&settings, committed))
             .map_err(Stop::file(Some(tree), &settings))?;
         // The real cargo, past the stand-in that sends a member's cargo to the queue.
-        let mut env = self.env.clone().real();
+        let mut env = self.env.clone().real().with_cargo();
         for (name, value) in [
             ("CO_SETTINGS", settings.into_os_string()),
             ("CO_BUILD", self.checkout.join("build").into_os_string()),

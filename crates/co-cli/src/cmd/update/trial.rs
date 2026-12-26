@@ -51,12 +51,30 @@ pub trait Tries {
     fn run(&self, program: &Path) -> Result<(), Refusal>;
 }
 
+/// What answers a trial's program for GitHub: a shell script after the lines that set `base`, `head` and `link`.
+pub const GITHUB: &str = include_str!("trial/gh.sh");
+
 /// The trial in a folder of its own under a home, which holds the last one that failed until the next.
-pub struct Trial(pub Home);
+pub struct Trial {
+    /// That home.
+    pub home: Home,
+    /// What answers for GitHub: [`GITHUB`], or that of another version.
+    pub github: String,
+}
+
+impl Trial {
+    /// The trial under `home` as a version gives it to the next one.
+    pub fn at(home: Home) -> Trial {
+        Trial {
+            home,
+            github: GITHUB.to_owned(),
+        }
+    }
+}
 
 impl Tries for Trial {
     fn run(&self, program: &Path) -> Result<(), Refusal> {
-        let folder = self.0.path().join(FOLDER);
+        let folder = self.home.path().join(FOLDER);
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(folder.parent().unwrap_or(&folder)).map_err(at)?;
         let Some(_held) = FileLock::try_open(&folder.with_extension("lock")).map_err(at)? else {
@@ -71,6 +89,7 @@ impl Tries for Trial {
             claude: program.with_file_name("claude"),
             program: program.to_owned(),
             folder: folder.clone(),
+            github: &self.github,
         };
         let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
@@ -157,8 +176,10 @@ impl Who {
 }
 
 /// A trial's folder, which is the home of each of its processes, and the program it tries.
-struct Place {
+struct Place<'a> {
     folder: PathBuf,
+    /// What answers its programs for GitHub.
+    github: &'a str,
     program: PathBuf,
     /// Its copy that a member's session runs as: the daemon knows a claude by the name of its file.
     claude: PathBuf,
@@ -166,7 +187,7 @@ struct Place {
     unwound: Unwound,
 }
 
-impl Place {
+impl Place<'_> {
     fn store(&self) -> PathBuf {
         self.folder.join("store")
     }
@@ -262,7 +283,7 @@ impl Place {
         let base = git(checkout, &["rev-parse", "refs/remotes/origin/main"])?.stdout;
         let base = String::from_utf8_lossy(&base).trim().to_owned();
         let gh = self.folder.join("bin/gh");
-        let answers = include_str!("trial/gh.sh");
+        let answers = self.github;
         fs::write(
             &gh,
             format!("#!/bin/sh\nbase={base}\nhead={HEAD}\nlink={LINK}\n{answers}"),

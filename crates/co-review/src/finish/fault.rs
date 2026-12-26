@@ -49,7 +49,12 @@ impl Company<'_> {
         speaker: &Speaker<'_>,
         asked: Asked,
     ) -> Result<Vec<MetEnd>, CompanyError> {
-        let directory = Directory::load(self.store)?;
+        let mut answers = asked.answers().peekable();
+        if answers.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        let roster = self.store.roster()?;
+        let directory = Directory::of(speaker.tasks.iter().map(Arc::as_ref), &roster);
         let closed = self.build.closed_tasks()?;
         let shows = |id: &str| {
             let mut tasks = speaker.tasks.iter();
@@ -60,7 +65,7 @@ impl Company<'_> {
         };
         let mut ends = Vec::new();
         let mut near = String::new();
-        for (number, met, saying) in asked.answers() {
+        for (number, met, saying) in answers {
             let what = met.to_string();
             let (which, text) = match saying {
                 Saying::Note(note) => {

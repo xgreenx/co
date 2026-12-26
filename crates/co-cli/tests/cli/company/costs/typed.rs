@@ -158,11 +158,11 @@ pub(super) const TYPED: &[Typed] = &[
         ),
         grows(
             What::Looks,
-            9,
-            "breach: the time of each task's log is asked for nine times in one finish",
+            3,
+            "the time of each task's log: before the write, inside it, and for the post-finish last-row write",
         ),
     ])
-    .then(&[PLANS, STAMPS_TWICE]),
+    .then(&[NAMED]),
     typed("team-lead", "plan row --set points=2 $TASK/Menu")
         .may(&[LOGS, STAMPS])
         .then(&[NAMED]),
@@ -287,6 +287,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "page secret",
     "page take-new",
     "page take-off",
+    "playwright",
     "pr diff",
     "pr halves",
     "pr join",

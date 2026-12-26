@@ -154,6 +154,8 @@ struct Call {
 struct Vacant {
     group: Group,
     last: Option<Judged>,
+    /// Who read for it the merged request that this one mends.
+    knows: Option<String>,
     /// Whose `changes` of an older commit stand for it, with findings another review can judge.
     asking: Vec<String>,
     /// Whose `changes` stand without such findings, which nobody else can end.
@@ -185,8 +187,12 @@ struct Open {
     title: String,
     /// The plan rows it is for.
     rows: Vec<String>,
+    /// The merged request it mends.
+    mends: Option<PullRequestRef>,
     /// The session of the member that linked it.
     author: String,
+    /// The members that wrote a part of it before that one.
+    wrote: BTreeSet<String>,
     /// The session of its task's lead; none where the task has none or the lead wrote it.
     lead: Option<String>,
     /// Whether its author may stand for the reviews every request needs.
@@ -224,10 +230,12 @@ impl Open {
                     task: task.id.clone(),
                     title: task.title.clone(),
                     rows: task.rows_of(pr).to_vec(),
+                    mends: task.mends.get(pr).cloned(),
                     author: author.to_owned(),
+                    wrote: task.wrote.get(pr).cloned().unwrap_or_default(),
                     lead: task
                         .standing_lead(roster)
-                        .filter(|lead| *lead != author)
+                        .filter(|lead| *lead != author && !task.has_written(pr, lead))
                         .map(str::to_owned),
                     own: OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links),
                     events,
@@ -245,7 +253,7 @@ struct Round<'a> {
     sha: &'a Sha,
     members: &'a Members,
     rows: &'a [StaffRow],
-    /// The sessions that work on it beside its author.
+    /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
 }
 
@@ -253,7 +261,8 @@ struct Round<'a> {
 struct Given {
     to: String,
     /// Whether nobody else can fill it: whoever asked for changes without findings that another could judge; or the lead,
-    /// or the manager, where no lead can judge. Any other is the last reader, while free.
+    /// or the manager, where no lead can judge. Any other is the last reader, of the merged request it mends where it had
+    /// none, while free.
     alone: bool,
 }
 
@@ -308,11 +317,15 @@ impl Words {
             task,
             title,
             author,
+            mends,
             ..
         } = open;
         let positions = Turn::positions(slice::from_ref(&vacant.group));
         let author = members.directory.label(author);
-        let whose = format!("It is {author}'s, for {task}, \"{title}\".");
+        let mut whose = format!("It is {author}'s, for {task}, \"{title}\".");
+        if let Some(merged) = mends {
+            whose += &format!(" It mends {merged}: ask for changes where it does more than that.");
+        }
         let sha = sha.short_sha();
         let minutes = READ.as_secs() / 60;
         let until = match alone {
@@ -495,6 +508,17 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 at: entry.event.at,
             })
         };
+        let merged = task.mends.get(pr);
+        let wrote = merged.and_then(|merged| task.self_reviewer(merged));
+        let read = merged.map(|merged| task.thread(&merged.into()));
+        let knows = |group: &Group| {
+            let entries = read.iter().flat_map(|thread| thread.iter().rev());
+            let of_group = entries.filter(|entry| entry.counted().is_some_and(|verdict| verdict.role.is_in(group)));
+            let mut readers = of_group.map(|entry| task.member_id(&entry.event.session));
+            readers
+                .find(|&reader| reader != open.author && Some(reader) != wrote)
+                .map(str::to_owned)
+        };
         let asking = |group: &Group| -> (Vec<String>, Vec<String>) {
             let standing = group
                 .iter()
@@ -509,6 +533,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 let (asking, bare) = asking(&group);
                 Vacant {
                     last: last(&group),
+                    knows: knows(&group),
                     asking,
                     bound: bare.into_iter().next(),
                     group,
@@ -613,20 +638,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         (vacant, unknown)
     }
 
-    /// The sessions of the members that the rows of `open` name beside its author.
+    /// The sessions of the members that wrote a part of `open`, or that its rows name, beside its author.
     fn helpers(&self, open: &Open, roster: &Roster) -> BTreeSet<String> {
+        let mut helpers = open.wrote.clone();
         if open.rows.is_empty() {
-            return BTreeSet::new();
+            return helpers;
         }
         let plan = match self.store.plan(&open.task) {
             Ok(plan) => plan,
             Err(error) => {
                 tracing::warn!(task = %open.task, %error, "co_watch::calls: a plan did not read");
-                return BTreeSet::new();
+                return helpers;
             }
         };
         let rows = open.rows.iter().filter_map(|id| plan.unfinished_row(id));
-        let mut helpers = BTreeSet::new();
         for row in rows {
             let names: Vec<&str> = match OwnerCell::try_from(row.owner.as_str()) {
                 Ok(OwnerCell::Only(names)) => names,
@@ -678,11 +703,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let to = by.clone();
             return Some(Given { to, alone: true });
         }
-        if let Some(last) = &vacant.last {
-            let to = last.by.clone();
-            if sitters.free.contains(&to) {
-                return Some(Given { to, alone: false });
-            }
+        let last = vacant.last.as_ref().map(|last| &last.by).or(vacant.knows.as_ref());
+        if let Some(to) = last.filter(|to| sitters.free.contains(*to)) {
+            let to = to.clone();
+            return Some(Given { to, alone: false });
         }
         (vacant.is_leads() && sitters.nobody).then(|| Given {
             to: round.open.lead.clone().unwrap_or_else(|| MANAGER.to_owned()),

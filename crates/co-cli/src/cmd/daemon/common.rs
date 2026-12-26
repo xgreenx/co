@@ -24,8 +24,10 @@ use co_watch::conflicts::{ConflictNews, ConflictsHeard};
 use co_watch::crowded::{Crowd, OpenPulls};
 use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
+use co_watch::followmain::{MainBell, MainNews};
 use co_watch::hook::GitHubSettlements;
 use co_watch::offers::OfferNews;
+use co_watch::placeline::PlaceLine;
 use co_watch::program::{Built, Program};
 use co_watch::standings::OpenRequests;
 use co_watch::train::{TrainBell, TrainNews};
@@ -99,6 +101,10 @@ pub struct Common<'d> {
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
     pub train_heard: TrainBell,
+    /// What hears of a push to main of the company's repository.
+    pub main: Arc<MainNews>,
+    /// What it heard, for the duty.
+    pub main_heard: MainBell,
     /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
@@ -136,6 +142,7 @@ impl<'d> Common<'d> {
         let (conflicts, conflicts_heard) = ConflictNews::of();
         let (indexes, indexes_heard) = IndexNews::of();
         let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, Release::workflow(), REPOSITORY.parse()?);
+        let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
@@ -178,8 +185,12 @@ impl<'d> Common<'d> {
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
+            store: Arc::clone(daemon.store.reading()),
             pulls: Arc::new(OpenPulls::of(github.clone())),
             board: board.clone(),
+            line: Arc::new(PlaceLine::open(
+                daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+            )?),
             clock: clock.clone(),
         };
         let built = Provenance::here()
@@ -207,6 +218,8 @@ impl<'d> Common<'d> {
             indexes_heard,
             train: Arc::new(train),
             train_heard,
+            main: Arc::new(main),
+            main_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             calls: CallNews::of(Arc::clone(&room)),

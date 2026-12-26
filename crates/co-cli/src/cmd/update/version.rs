@@ -29,6 +29,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::beside::ACTS;
+use super::cargo::FindsCargo as _;
 use super::faults::Faults;
 use super::fetch::{Release, Version};
 use super::live::{CompanyRequests, Offer, Offered, Requests};
@@ -47,7 +48,7 @@ pub(crate) const REQUEST: &str = "request.json";
 /// The new faults that its looks named, beside it.
 const FAULTS: &str = "faults.json";
 /// Where a way that is under way is to.
-const UNDER_WAY: &str = "under-way";
+pub(crate) const UNDER_WAY: &str = "under-way";
 /// When it passed its look, beside it.
 pub(crate) const LIVE: &str = "live.json";
 /// How long one command of a trial or a look may take.
@@ -229,6 +230,9 @@ pub struct Trials {
     log: Option<Log>,
     /// Has the daemon bring each version by itself; without it a member calls `co version`.
     pub next: Option<ByDaemon>,
+    /// Has the daemon move the main checkout to main at each merge; without it a member pulls there.
+    #[serde(default)]
+    pub follow: bool,
 }
 
 /// How the daemon brings the versions.
@@ -329,7 +333,7 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
-        let trial = Trial(home);
+        let trial = Trial::at(home);
         let way = Way {
             update: Update {
                 checkout: main.clone(),
@@ -817,7 +821,7 @@ impl Way<'_> {
 
     /// Runs `command` in `folder` with `vars`; its words where it fails.
     pub(crate) fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
-        let mut env = self.update.env.clone().real();
+        let mut env = self.update.env.clone().real().with_cargo();
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());
         }
