@@ -3,8 +3,7 @@
 
 use std::fmt;
 
-use co_core::daemon::Route;
-use co_core::{At, Group, PullRequestRef, Refuses, StaffLimits};
+use co_core::{At, Group, PullRequestRef, StaffLimits};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -12,16 +11,6 @@ use thiserror::Error;
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
 use crate::task::{Carries, Seated, Task, Tasks};
-
-/// `store.queue`: `co queue` in either form.
-pub struct QueueRoute;
-
-impl Route for QueueRoute {
-    const NAME: &'static str = "store.queue";
-    type Ask = ();
-    type Answer = Queue;
-    const WRITES: bool = false;
-}
 
 /// Each seat type PRs wait on, the one with the oldest wait first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,8 +52,6 @@ pub enum QueueError {
     #[error(transparent)]
     Store(#[from] StoreError),
 }
-
-impl Refuses for QueueError {}
 
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads

@@ -28,7 +28,6 @@ use co_messages::messages::record::Wake;
 use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
-use co_store::queue::Queue;
 use co_store::raised::TaskQuestions;
 use co_store::roster::FOLDER;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said, Tasks as _};
@@ -40,7 +39,7 @@ use co_watch::next::{
     Behind, Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unbuilt, Unconfirmed, Unknown, Unread, Unsaid,
 };
 use co_watch::prs::Hears as _;
-use co_watch::queues::Queues;
+use co_watch::queues::{Queued, Queues};
 use co_watch::standings::{MovedRepos, OpenRequests, Outside, RequestSources, Told};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -379,6 +378,21 @@ fn taken(id: &str, by: &str) -> TakenBy {
         by: by.to_owned(),
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
     }
+}
+
+/// The queue says how old it is, in both forms. Break: print the queue alone.
+#[test]
+fn an_old_queue_tells_its_age() {
+    let queued = Queued {
+        behind: Some(Behind::Minutes(7)),
+        ..Queued::default()
+    };
+    assert_eq!(
+        queued.to_string(),
+        "no PR waits on a review seat\nwhat GitHub told of the open requests is 7 minutes old\n"
+    );
+    let json = serde_json::to_string(&queued).expect("JSON");
+    assert_eq!(json, r#"{"lines":[],"unread":[],"behind":{"minutes":7}}"#);
 }
 
 /// Each move prints on one line, its PR once before its reasons. Break: print the reasons as the wire holds them, and
@@ -764,7 +778,8 @@ impl Takers for Taken {
 
 /// The daemon answers `co next` from its last look, as a process with a carry of its own reads it, and asks GitHub
 /// nothing, however long ago the look was: neither a `co next` nor a `co queue` after it compares two commits again.
-/// Break: read the checks, a merge state or a carry at the ask, or answer the queue before the first look.
+/// Break: read the checks, a merge state or a carry at the ask, or leave out that nothing is
+/// read yet.
 #[test]
 fn an_ask_after_a_look_asks_github_nothing() {
     let desk = Desk::open();
@@ -827,8 +842,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let next = |nexts: &Nexts| Answer::<NextRoute>::answer(nexts, &manager, ()).expect("the moves");
     let unlooked = next(&nexts);
     assert_eq!((unlooked.behind, unlooked.unread), (Some(Behind::Starting), Vec::new()));
-    let early = queues.serve(()).map_err(|refusal| refusal.to_string());
-    assert_eq!(early, Err("GitHub is still being read".to_owned()));
+    assert_eq!(queues.serve(()).expect("the queue").behind, Some(Behind::Starting));
 
     let before = compares();
     let reading = github.clone();
@@ -855,7 +869,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
     assert!(github.asked.lock().expect("the reads").is_empty());
     assert!(github.batched.lock().expect("the reads").is_empty());
     let queue = queues.serve(()).expect("the queue");
-    assert_eq!(queue, Queue::default(), "nothing waits and nothing is untold");
+    assert_eq!(queue, Queued::default(), "nothing waits, and nothing is untold or old");
     assert!(github.asked.lock().expect("the reads").is_empty());
 }
 
