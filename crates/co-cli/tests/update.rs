@@ -37,7 +37,7 @@ use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_command::shim::Shim;
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::daemon::{Route, Serves as _, Socket, Unanswered, ask};
+use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
     SystemClock, WATCHER, Whole as _,
