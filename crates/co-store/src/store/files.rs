@@ -75,8 +75,7 @@ impl OnDisk<'_> {
             fs::create_dir_all(folder)?;
         }
         let (spare, _) = beside(self.0, ".status-", data, MODE)?;
-        spare.persist(self.0).map_err(|error| error.error)?;
-        Ok(())
+        spare.persist(self.0).map(drop).map_err(|error| error.error)
     }
 }
 

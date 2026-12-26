@@ -35,8 +35,7 @@ pub fn beside<'p>(path: &'p Path, name: &str, bytes: &[u8], mode: u32) -> io::Re
 impl Replace for Path {
     fn replace_with(&self, bytes: &[u8]) -> io::Result<()> {
         let (spare, _) = beside(self, SPARE, bytes, 0o600)?;
-        spare.persist(self).map_err(|error| error.error)?;
-        Ok(())
+        spare.persist(self).map(drop).map_err(|error| error.error)
     }
 
     fn replace_synced(&self, bytes: &[u8]) -> io::Result<()> {
