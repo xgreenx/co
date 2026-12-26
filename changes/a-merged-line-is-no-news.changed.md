@@ -1,0 +1,1 @@
+- **A request that merges while its merge line is judged brings no notice** that the line does not merge by itself.
