@@ -786,12 +786,23 @@ fn written_code_is_told_as_missing_in_one_sentence() -> Outcome {
         "shop/build.rs",
         "fn main() {
     let made = |n| format!(\"pub fn made_{n}() {{ crate::plain(); }}\\n\");
-    let to = std::path::Path::new(&std::env::var(\"OUT_DIR\").unwrap()).join(\"made.rs\");
-    std::fs::write(to, (0..5).map(made).collect::<String>()).unwrap();
+    let to = std::path::PathBuf::from(std::env::var(\"OUT_DIR\").unwrap());
+    std::fs::write(to.join(\"made.rs\"), (0..5).map(made).collect::<String>()).unwrap();
+    std::fs::write(to.join(\"inner.rs\"), \"{ const INNER: () = { let _ = &crate::SIZE; }; INNER }\").unwrap();
 }
 ",
     )?;
-    let made = "pub mod made {\n    include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n}\n";
+    // What is written into a method is the method's, also where a module has its name.
+    let made = "pub mod made {
+    include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));
+}
+pub struct Pot;
+impl Pot {
+    pub fn made(&self) {
+        include!(concat!(env!(\"OUT_DIR\"), \"/inner.rs\"))
+    }
+}
+";
     program.write("shop/src/lib.rs", &format!("{SHOP}\n{made}"))?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
     let gap = "The calls of 5 functions are missing, such as `made::made_0`: their places are in no item.";

@@ -749,7 +749,10 @@ impl Crates<'_> {
         let around = outer(name)?;
         let unnamed = name.get(around.len()..).is_some_and(|rest| rest.starts_with("::{"));
         let source = self.sources.get(number)?;
-        (unnamed || !source.modules.contains_key(&segments(around))).then_some(around)
+        // A method's path holds its type's place too, a module's only names.
+        let path = segments(around);
+        let module = path.join("::") == around && source.modules.contains_key(&path);
+        (unnamed || !module).then_some(around)
     }
 
     /// The item that `body` of the crate `number` belongs to.
