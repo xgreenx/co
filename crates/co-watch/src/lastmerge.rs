@@ -144,6 +144,11 @@ impl RipeLooks {
         self.0.lock().whole().clone()
     }
 
+    /// Leaves `looks` in place of those before.
+    pub fn leave(&self, looks: Vec<Subtask>) {
+        *self.0.lock().whole() = looks;
+    }
+
     /// Whether looks are given to members of the role of `member`.
     pub fn are_for(member: &Member) -> bool {
         member.role == DEVELOPER || RipeLooks::come_first(member)
@@ -201,6 +206,9 @@ impl LastMergeTold {
 /// To whom looks were given.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Given {
+    /// None: a version that offered free looks to everybody reads no record without them.
+    #[serde(default)]
+    looks: BTreeSet<Subtask>,
     /// Each member that was given one, with when it last was. Earlier versions kept here who heard of free ones.
     heard: BTreeMap<String, At>,
 }
@@ -687,7 +695,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         }
         round.asks(now);
         round.gives(ripe, &told.given, &self.looks, now);
-        *self.ripe.0.lock().whole() = mem::take(&mut round.free);
+        self.ripe.leave(mem::take(&mut round.free));
         // One text stands at each of the rows that it asks about, and stays open while one of them has it.
         let stand = round.said.texts();
         for text in told.texts() {

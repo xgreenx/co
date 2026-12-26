@@ -1,7 +1,10 @@
 //! The last looks: which merged rows get one, whom it is offered to and when, and what silences it.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     sync::{
         Arc,
@@ -10,6 +13,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Body,
     Found,
     LookEnded,
@@ -56,6 +60,7 @@ use co_messages::{
     messages::mailroom::Mailroom,
 };
 use co_store::{
+    order::Subtask,
     roster::Member,
     steps::{
         StepRow,
@@ -74,7 +79,10 @@ use co_store::{
     },
 };
 use co_watch::{
-    duty::Passed,
+    duty::{
+        Duty as _,
+        Passed,
+    },
     lastmerge::{
         LastMerge,
         LastMergeTold,
@@ -804,6 +812,8 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
     case.told();
     assert_eq!(case.given().len(), 1);
     assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
+    let hour = "2026-12-17T11:05:00Z".parse().unwrap();
+    assert_eq!(case.duty.next(NOW.parse().unwrap()), Some(hour));
     let open = |case: &Case, member: &str| {
         let queue = |mailroom: &Mailroom| mailroom.inbox(member).queue().count();
         case.desk.room.read(queue)
@@ -917,6 +927,31 @@ fn the_rows_of_one_builder_are_one_question() {
     assert_eq!(case.told(), []);
     let open = rows.map(|row| case.task().open_look(row).is_some());
     assert_eq!(open, [false, true, true]);
+}
+
+/// What the version before reads of the looks that were free, none of it with a default.
+#[derive(serde::Deserialize)]
+struct Offered {
+    looks: BTreeSet<Subtask>,
+    heard: BTreeMap<String, At>,
+}
+
+/// Break: leave out what the version before reads, and after a way back its duty stands still.
+#[test]
+fn the_version_before_reads_the_record_of_this_one() {
+    #[derive(serde::Deserialize)]
+    struct Before {
+        offered: Offered,
+    }
+    let mut case = Case::merged();
+    case.rest(&[("dev-2", "developer")]);
+    let mut told = LastMergeTold::default();
+    for _ in 0..3 {
+        case.duty.pass(&mut told, NOW.parse().unwrap()).unwrap();
+    }
+    let kept = serde_json::to_string(&told).unwrap();
+    let Before { offered } = serde_json::from_str(&kept).unwrap();
+    assert_eq!((offered.looks.len(), offered.heard.len()), (0, 1));
 }
 
 /// Break: forget the asks that stand open since an earlier version.

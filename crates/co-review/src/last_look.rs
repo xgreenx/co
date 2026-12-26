@@ -527,15 +527,37 @@ impl Company<'_> {
         if !fresh.is_empty() || busy.contains_key(&member.session) {
             return Ok(false);
         }
-        // One that it built, or that somebody has by now, is refused.
-        Ok(free.iter().any(|Subtask { task, row }| {
-            let given = self.give_look(task, row, member, None);
-            given
-                .inspect_err(
-                    |why| tracing::debug!(%task, row, %why, "co-review: a look goes to another member"),
-                )
-                .is_ok()
-        }))
+        let for_it = |one: &&Subtask| self.is_for(one, member, staff).unwrap_or(false);
+        let Some(Subtask { task, row }) = free.iter().find(for_it) else {
+            return Ok(false);
+        };
+        // Somebody may have got it meanwhile.
+        let given = self.give_look(task, row, member, None);
+        Ok(given
+            .inspect_err(
+                |why| tracing::debug!(%task, row, %why, "co-review: a look goes to another member"),
+            )
+            .is_ok())
+    }
+
+    /// Whether the look at `one` is open, had by nobody of `staff`, held by nobody, and at a row that `member` did not build,
+    /// as the store's index has it.
+    fn is_for(
+        &self,
+        one: &Subtask,
+        member: &Member,
+        staff: &Roster,
+    ) -> Result<bool, CompanyError> {
+        let task = self.store.shared(one.task.as_str())?;
+        let plan = self.store.plan(&task.id)?;
+        let row = plan.every().iter().find(|row| row.id() == one.row);
+        let (Some(row), Some(look)) = (row, task.open_look(&one.row)) else {
+            return Ok(false);
+        };
+        let holder = look.holder.as_ref();
+        let had = holder.is_some_and(|holder| staff.member(&holder.name).is_some());
+        let built = task.built_by(row, &member.session, &member.name);
+        Ok(!had && !built && Company::seen_now(&one.task, &task, staff, row).is_ok())
     }
 
     /// Ends the look at the row that `named` gives by what was `found`, in one write with the row: one that works is over

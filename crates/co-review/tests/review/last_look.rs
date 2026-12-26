@@ -372,6 +372,43 @@ fn who_comes_to_rest_gets_a_look_that_it_did_not_build() -> Outcome {
     Ok(())
 }
 
+/// Break: try each look by a write of its own, which is refused to who built the row.
+#[test]
+fn a_look_that_a_member_built_costs_it_no_write() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let staff = Roster::of(desk.store())?;
+    let builder = staff.member("dev-9").ok_or("a member")?;
+    let free = vec![
+        Subtask {
+            task: desk.id().clone(),
+            row: "A".to_owned(),
+        };
+        3
+    ];
+    let writes = || fs::read_to_string(desk.store().root().join(".lock"));
+    let before = writes()?;
+    assert!(!desk.co("team-lead").look_at_rest(builder, &staff, &free)?);
+    assert_eq!(writes()?, before);
+    Ok(())
+}
+
+/// Break: ask the open tasks alone who has a look.
+#[test]
+fn a_look_in_a_closed_task_keeps_its_member_from_another() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let closed = StepTaken {
+        step: "done".to_owned(),
+        note: "the work is done".to_owned(),
+    };
+    desk.write_as("manager", closed)?;
+    let staff = Roster::of(desk.store())?;
+    let busy = desk.co("team-lead").members_now(&staff)?.busy;
+    let holder = &staff.member("rel-1").ok_or("a member")?.session;
+    assert!(busy.contains_key(holder));
+    Ok(())
+}
+
 /// Breaks: give the look to its builder, or over the head of who has it; or name a new piece to who has a look.
 #[test]
 fn a_look_is_given_where_nobody_else_has_it() -> Outcome {
