@@ -29,6 +29,7 @@ pub mod staffed;
 pub mod states;
 pub mod taking;
 pub mod tokens;
+pub mod train;
 pub mod untaken;
 
 use std::env;

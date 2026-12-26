@@ -197,6 +197,13 @@ impl Requests for CompanyRequests<'_> {
 }
 
 impl CompanyRequests<'_> {
+    /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
+    pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);
+        self.ran(Command::new([CompanyRequests::own()?].into_iter().chain(gh), CALL))
+            .map(drop)
+    }
+
     /// This program.
     fn own() -> Result<String, Refusal> {
         let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;

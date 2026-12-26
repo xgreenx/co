@@ -369,6 +369,7 @@ fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
             by: "local_lead".to_owned(),
             at: at(3),
             reason: "The index is missing.".to_owned(),
+            finder: None,
         };
         let mut records = vec![item.into()];
         records.extend(past);
@@ -397,6 +398,7 @@ fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
         by: "dev-1".to_owned(),
         at: at(4),
         reason: "It drops a column.".to_owned(),
+        finder: None,
     };
     let other = (
         Some(part.to_owned()),

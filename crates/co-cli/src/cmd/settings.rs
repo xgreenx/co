@@ -460,8 +460,7 @@ impl Setting {
             | Setting::Shell
             | Setting::Slack
             | Setting::Times
-            | Setting::Triggers
-            | Setting::Version => Read::AtEachUse,
+            | Setting::Triggers => Read::AtEachUse,
             Setting::Approvals | Setting::Limits | Setting::Routing => Read::AsItRuns,
             Setting::Acts
             | Setting::Alerts
@@ -478,6 +477,7 @@ impl Setting {
             | Setting::Roles
             | Setting::Runs
             | Setting::SecondLook
+            | Setting::Version
             | Setting::Wake => Read::AtTheStart,
         }
     }

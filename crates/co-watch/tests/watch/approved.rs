@@ -267,6 +267,7 @@ fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
         by: LEAD.into(),
         at: "2026-12-17T12:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
+        finder: None,
     };
     merges.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     let held = "the end of dry-team-lead's hold, set 2026-12-17T12:00:00+00:00: The index is missing.";

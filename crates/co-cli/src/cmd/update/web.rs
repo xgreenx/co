@@ -16,7 +16,7 @@ use co_web::{Served, WebPage};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::beside::{Folder, Listed};
+use super::beside::{CONTENT, Folder, Listed};
 use super::{CURRENT, Job, Sources, Step, Stop, Tree, Unfit, Update};
 
 /// The settings that name the page.
@@ -67,22 +67,21 @@ impl Folder {
     /// The files of `page`, fetched into the empty folder `into`. They come from the commit's own objects and never from a
     /// checkout, so no filter and no hook of that repository runs.
     pub(crate) fn of_page(page: &Commit, into: &Path, env: &Env) -> Result<Folder, String> {
-        let git = |args: &[&str]| {
+        let told = |args: &[&str], input: &str| {
             let command = Command::git(args, FETCH).cwd(into).env(env.clone().real().own_git());
+            let command = command.input(input.as_bytes());
             let done = System::default().run(&command).and_then(Done::checked);
             done.map(|done| done.stdout).map_err(|e| e.to_string())
         };
+        let git = |args: &[&str]| told(args, "");
         git(&["init", "-q", "--bare"])?;
         // Checked, or git takes a tree whose entry is `..` or `.git`.
         let checked = ["-c", "fetch.fsckObjects=true", "fetch", "-q", "--depth=1", "--no-tags"];
         git(&[&checked[..], &[&page.url(), page.rev.as_str()]].concat())?;
         let listed = git(&["ls-tree", "-r", "-z", page.rev.as_str(), "--", PAGE])?;
         let listed = Listed::below(&listed, PAGE).map_err(|e| e.to_string())?;
-        let files = listed.0.into_iter().map(|(name, held)| {
-            let content = git(&["cat-file", "blob", &held.id])?;
-            Ok((name, (held, content)))
-        });
-        Ok(Folder(files.collect::<Result<_, String>>()?))
+        let content = told(&CONTENT, &listed.ids())?;
+        listed.holding(&content).map_err(|e| e.to_string())
     }
 }
 

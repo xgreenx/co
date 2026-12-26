@@ -423,6 +423,7 @@ fn a_held_or_listed_request_is_not_offered() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     };
     desk.add(Record::PrHeld(hold));
     assert_eq!(desk.passes(0).1, []);
@@ -431,6 +432,8 @@ fn a_held_or_listed_request_is_not_offered() {
         holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: desk.now.into(),
+        finder: None,
+        yes: None,
     }));
     let own = Awaited {
         n: 7,
@@ -550,6 +553,7 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     }));
     assert_eq!(desk.passes(1).0, 1);
     desk.add(Record::PrUnheld(PrUnhold {
@@ -557,6 +561,8 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
         holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: desk.now.into(),
+        finder: None,
+        yes: None,
     }));
     assert_eq!(desk.passes(1).0, 1);
 }
@@ -624,6 +630,7 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     }));
     rang("a hold");
     desk.room.moved(Part::Store);

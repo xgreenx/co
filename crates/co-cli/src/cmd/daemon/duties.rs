@@ -43,6 +43,7 @@ mod still_needed;
 mod store_link;
 mod stuck;
 mod toolless;
+mod train;
 mod unbegun;
 mod unjudged;
 mod weekly;
@@ -135,6 +136,7 @@ impl<'c> Starting<'c> {
         starting.store_link()?;
         starting.stuck()?;
         starting.toolless()?;
+        starting.train()?;
         starting.unbegun()?;
         starting.unjudged()?;
         starting.weekly()?;

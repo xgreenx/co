@@ -179,7 +179,7 @@ impl Desk {
 }
 
 /// GitHub's event of a run or a check of the commit `head` repeats.
-fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
+pub(crate) fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
     GitHubEvent {
         delivery: None,
         kind,
