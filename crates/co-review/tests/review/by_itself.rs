@@ -12,7 +12,8 @@ use co_fixtures::github::{FakeGitHub, TRUNK, app};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
 use co_github::{
-    Act, Ci, Committed, JobAttempt, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
+    Act, Carry, Ci, Committed, JobAttempt, Lent, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched,
+    WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
@@ -21,7 +22,7 @@ use co_review::merge::Files;
 use co_store::roster::Change;
 
 use crate::fixture::{Checks, Desk, LATER, Outcome, RUN, Told};
-use crate::merge::github;
+use crate::merge::{Down, github};
 
 /// When the head was made, and a moment on each side of it.
 /// The line a passed check of the merge's files tells.
@@ -276,6 +277,18 @@ fn a_complete_request_tells_when_its_last_verdict_was_given() -> Outcome {
     };
     request.desk.write_as("team-lead", again)?;
     assert_eq!(judged(&request)?, Some(later));
+    Ok(())
+}
+
+/// Break: count no earlier approval in place of the refusal, and the request waits for reviews that were given.
+#[test]
+fn a_merge_by_itself_without_the_daemon_is_refused_with_what_is_not_known() -> Outcome {
+    let request = Complete::open()?;
+    let mut co = request.desk.co("manager");
+    co.carry = Box::new(Lent::new(&Down, Carry::monotonic()).anew());
+    let tried = co.tried(&request.github, &request.judging(), &request.pr.parse()?);
+    let why = tried.expect_err("no answer came").to_string();
+    assert!(why.contains(&Down::unknown()), "{why}");
     Ok(())
 }
 

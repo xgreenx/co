@@ -10,9 +10,7 @@ use co_core::{Decision, IfThere as _, Repo as Name, Sha, Verdict};
 use co_fixtures::github::{FakeGitHub, REPO, Repo as _, TRUNK};
 use co_fixtures::tasks::{URL, commit_id, pull, verdict_of};
 use co_github::carry::KEPT_PATCHES;
-use co_github::{
-    Carry, Compare, Copies, FetchLogin, FileDiff, GitHub, GitHubError, Known, Mirrors, Source, TellsCompares,
-};
+use co_github::{Carry, Compare, Copies, FetchLogin, FileDiff, GitHubError, Known, Mirrors, Source, TellsCompares};
 use tempfile::TempDir;
 
 use crate::repo;
@@ -314,7 +312,7 @@ fn a_review_of_more_files_than_github_lists_counts_at_the_next_commit() {
 struct Long(usize, AtomicUsize);
 
 impl TellsCompares for Long {
-    fn compare(&self, _: &dyn GitHub, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+    fn compare(&self, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
         self.1.fetch_add(1, Ordering::Relaxed);
         let file = FileDiff {
             filename: "a.txt".to_owned(),
@@ -328,6 +326,10 @@ impl TellsCompares for Long {
             files: vec![file],
             merge_base: base.to_string(),
         })
+    }
+
+    fn holds(&self, _: &Name, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
+        Ok(false)
     }
 }
 

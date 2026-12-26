@@ -8,7 +8,7 @@ use clap::Args;
 use co_core::company::{OWNER, REPOSITORY};
 use co_core::daemon::ask;
 use co_core::{Acts, DecisionId, MANAGER, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha, TEAM_LEAD};
-use co_github::{AskAgain, Gh};
+use co_github::{AskAgain, Gh, Lent};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, QueueCheck};
@@ -111,7 +111,8 @@ impl Command for MergeArgs {
         let config = place.gated()?;
         let mut co = Company {
             config: &config,
-            ..place.judging(place.store(&checked)?, &github)?
+            carry: Box::new(place.carry()?.map(Lent::anew)),
+            ..place.acting(place.store(&checked)?)?
         };
         let out = &mut *ctx.out;
         self.act(&mut co, Post { place, out }, &github)?;

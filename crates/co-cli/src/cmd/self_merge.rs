@@ -8,7 +8,7 @@ use clap::Subcommand;
 use co_core::company::REPOSITORY;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
-use co_github::MainRow;
+use co_github::{Lent, MainRow};
 use co_messages::messages::record::MergeLine;
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::queue::{
@@ -153,7 +153,7 @@ impl Judged {
         let mains = main.mains(&head)?;
         let mut co = Company {
             config: &config,
-            carry: Box::new(place.carry(&github)?),
+            carry: Box::new(place.carry()?.map(Lent::anew)),
             ..place.looking()?
         };
         let files = HeadCheck {
