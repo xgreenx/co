@@ -61,9 +61,20 @@ impl Said {
         let from = from.timestamp();
         let to = match self.time {
             Some(_) => Some(from),
-            None => from.checked_add(SignedDuration::from_hours(24)).ok(),
+            None => self.end(),
         };
         from <= end && to.is_none_or(|to| to > start)
+    }
+
+    /// The moment its last second, minute or day ends, whichever is the smallest written; none past every moment jiff knows.
+    pub fn end(self) -> Option<Timestamp> {
+        let start = self.civil().to_zoned(TimeZone::UTC).ok()?.timestamp();
+        let length = match self.time {
+            Some(Clock { seconds: true, .. }) => SignedDuration::from_secs(1),
+            Some(_) => SignedDuration::from_mins(1),
+            None => SignedDuration::from_hours(24),
+        };
+        start.checked_add(length).ok()
     }
 
     /// As the ledger's lines print it: `2026-11-26 23:40`, or the day alone.

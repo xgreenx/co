@@ -1,4 +1,4 @@
-//! limits.toml: what a member never takes, beside its role.
+//! limits.toml: what a member never takes, beside its role, and which asks are their reader's alone.
 
 use std::fmt;
 
@@ -11,6 +11,8 @@ use crate::subject::{PullRequestRef, Repo};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StaffLimits {
+    /// The words of an ask that nobody but its reader is offered; none where the file leaves them to the program.
+    pub alone: Option<Vec<String>>,
     /// The limits, in the file's order.
     #[serde(default, rename = "limit")]
     pub limits: Vec<Limit>,
@@ -86,9 +88,8 @@ impl StaffLimits {
 impl Never {
     fn covers(&self, work: Work<'_>) -> bool {
         match (self, work) {
-            (Never::Anything, _) => true,
+            (Never::Anything, _) | (Never::Reviews, Work::Seat(_)) => true,
             (Never::Reviews, Work::Message(text)) => PullRequestRef::linked(text).next().is_some(),
-            (Never::Reviews, Work::Seat(_)) => true,
             (Never::Reviews, Work::Row(_)) => false,
             (Never::Repos(repos), Work::Message(text)) => repos.iter().any(|repo| repo.named_in(text)),
             (Never::Repos(repos), Work::Seat(pr)) => repos.contains(&pr.repo),

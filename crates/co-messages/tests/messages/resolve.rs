@@ -1248,6 +1248,7 @@ fn an_answer_to_a_member_that_is_off_closes_its_ask() {
             never: Never::Anything,
             reason: "a test".to_owned(),
         }],
+        ..StaffLimits::default()
     });
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
     let ask = desk.send(LEAD, "me", "which base?");

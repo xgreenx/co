@@ -11,6 +11,7 @@
 )]
 
 pub mod alertwatch;
+pub mod alone;
 pub mod approved;
 pub mod authorless;
 mod awaited;

@@ -86,24 +86,26 @@ fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_
     assert_eq!(asks(), (true, true));
 }
 
-/// Break: take a missing line for every member, or read `all` as the name of one.
+/// Break: take a missing line for every member, read `all` as the name of one, or a role as nobody.
 #[test]
 fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
     for key in ["next_piece", "fresh_start"] {
         let company = Rewritten::new();
-        let serves = |name: &str| {
+        let serves = |name: &str, role: &str| {
             let routing = Config::load(&company.build()).expect("the tables load").routing;
             let rule = match key {
                 "next_piece" => routing.next_piece,
                 _ => routing.fresh_start,
             };
-            rule.serves(name)
+            rule.serves(name, role)
         };
-        assert!(!serves("dev-1"), "{key}");
+        assert!(!serves("dev-1", "developer"), "{key}");
         company.rewrite("routing.toml", "", &format!("{key} = [\"dev-1\"]\n"));
-        assert!(serves("dev-1") && !serves("dev-2"), "{key}");
-        company.rewrite("routing.toml", "[\"dev-1\"]", "\"all\"");
-        assert!(serves("dev-2"), "{key}");
+        assert!(serves("dev-1", "developer") && !serves("dev-2", "developer"), "{key}");
+        company.rewrite("routing.toml", "[\"dev-1\"]", "[\"architect\"]");
+        assert!(serves("arch-1", "architect") && !serves("dev-1", "developer"), "{key}");
+        company.rewrite("routing.toml", "[\"architect\"]", "\"all\"");
+        assert!(serves("dev-2", "developer"), "{key}");
     }
 }
 
