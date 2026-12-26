@@ -611,9 +611,9 @@ impl Orders {
         let mut failed = HashSet::new();
         let rows = open.into_iter().filter_map(|(task, rows)| {
             let id: TaskId = task.id.parse().ok()?;
-            let broken = task.failed_looks.iter().map(|row| Subtask {
+            let broken = task.failed_rows().map(|row| Subtask {
                 task: id.clone(),
-                row: row.clone(),
+                row: row.to_owned(),
             });
             failed.extend(broken);
             Some(self.placed_rows(task, &id, rows))

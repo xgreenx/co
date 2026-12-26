@@ -105,6 +105,7 @@ pub use event::{
     LearnedOwed,
     Left,
     LookEnded,
+    LookLater,
     LookOpened,
     LookTaken,
     LookWaits,

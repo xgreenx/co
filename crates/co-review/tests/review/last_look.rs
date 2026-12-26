@@ -27,6 +27,7 @@ use co_review::{
         How,
     },
     last_look::Settled,
+    leave::Leaving,
     wanted::Wanted,
 };
 use co_store::{
@@ -114,7 +115,7 @@ fn a_look_is_taken_by_one_member_that_did_not_build_the_row() -> Outcome {
     assert!(early.contains("nobody has the look at row A"), "{early}");
 
     let (after, _) = desk.co("rel-1").take_look(desk.id(), "A")?;
-    let holder = after.look_at("A").and_then(|look| look.holder.as_ref());
+    let holder = after.open_look("A").and_then(|look| look.holder.as_ref());
     assert_eq!(holder.map(|one| &*one.name), Some("rel-1"));
     let second = desk.co("dev-3").take_look(desk.id(), "A").refused();
     assert!(second.contains("rel-1 has the look at row A"), "{second}");
@@ -144,13 +145,47 @@ fn a_lead_ends_a_look_but_not_at_a_row_it_built() -> Outcome {
         .refused();
     assert!(own.contains("nobody has the look at row A"), "{own}");
     desk.co("team-lead").settle_look(desk.id(), "A", works())?;
-    assert_eq!(desk.store().load(&desk.task)?.look_at("A"), None);
+    assert_eq!(desk.store().load(&desk.task)?.open_look("A"), None);
+    Ok(())
+}
+
+/// Breaks: let the builder, or anybody once the plan says free, take the row away from its look and end it without one.
+#[test]
+fn a_row_with_an_open_look_is_neither_let_go_of_nor_taken() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let left = desk
+        .co("dev-9")
+        .leave(desk.id(), "A", Leaving::back("it is merged".into(), None)?)
+        .refused();
+    assert!(left.contains("co look take"), "{left}");
+    let plan = desk.file("plan.md");
+    let free = plan.replace("dev-9 (took; was free (developer))", "free (developer)");
+    fs::write(desk.path("plan.md"), free)?;
+    for member in ["dev-9", "dev-3"] {
+        let taken = desk.co(member).take(desk.id(), alone("A")).refused();
+        assert!(taken.contains("co look take"), "{member}: {taken}");
+    }
+    assert!(desk.store().load(&desk.task)?.open_look("A").is_some());
+    Ok(())
+}
+
+/// Break: keep a row waiting for one that is merged until somebody saw that one live.
+#[test]
+fn a_row_that_waits_for_a_merged_one_begins_beside_its_look() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("dev-3").take(desk.id(), alone("B"))?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(
+        task.row_takes.get("B").map(|take| &*take.name),
+        Some("dev-3")
+    );
+    assert!(task.open_look("A").is_some());
     Ok(())
 }
 
 /// Break: end the look and leave the row open, or leave out what was seen.
 #[test]
-fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
+fn a_row_that_works_is_over_with_what_was_seen() -> Outcome {
     let desk = desk("free (developer)")?;
     desk.co("rel-1").take_look(desk.id(), "A")?;
     let Settled::Closed(closed) =
@@ -159,8 +194,7 @@ fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
         return Err("the row is open".into());
     };
     assert_eq!(closed.results, [ONE]);
-    let others: Vec<&str> = closed.others.iter().map(|(_, row)| row.id()).collect();
-    assert_eq!(others, ["B"]);
+    assert!(closed.others.is_empty(), "B could begin before");
     let plan = desk.file("plan.md");
     assert!(
         plan.contains(
@@ -169,7 +203,7 @@ fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
         "{plan}"
     );
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.look_at("A"), None);
+    assert_eq!(task.open_look("A"), None);
     let again = desk
         .co("rel-1")
         .settle_look(desk.id(), "A", works())
@@ -236,7 +270,7 @@ fn a_look_that_waits_stays_with_its_holder() -> Outcome {
     let (after, _) = desk
         .co("rel-1")
         .look_waits(desk.id(), "A", "the next push")?;
-    let look = after.look_at("A").ok_or("the look")?;
+    let look = after.open_look("A").ok_or("the look")?;
     assert_eq!(look.waits.as_deref(), Some("the next push"));
     assert!(look.holder.is_some());
     Ok(())

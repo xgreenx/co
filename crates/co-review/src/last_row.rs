@@ -337,7 +337,10 @@ impl<'r> Board<'r> {
                 .filter(|row| row.unfinished())
                 .cloned();
             let rows: Vec<Row> = rows.collect();
-            let owners = rows.iter().map(sole).collect();
+            // One that somebody looks at live counts among nobody's rows.
+            let built =
+                |row: &Row| sole(row).filter(|_| task.open_look(row.id()).is_none());
+            let owners = rows.iter().map(built).collect();
             OpenTask { task, rows, owners }
         };
         let tasks: Vec<OpenTask<'_>> = open.map(read).collect();

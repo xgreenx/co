@@ -288,6 +288,9 @@ impl Company<'_> {
             let words: Vec<&str> = left.row.split_whitespace().collect();
             let plan = write.plan(task_id.as_str())?;
             let (going, _) = Company::taken(task_id, &plan, &words, &left.name)?;
+            if let Some(refusal) = Company::held_by_look(&task, &going) {
+                return Err(refusal.into());
+            }
             if let Some(Back { why, goes_on }) = back {
                 self.clean(&why)?;
                 left.handed_on = self.handed_on(&task, &roster, going.id(), goes_on)?;

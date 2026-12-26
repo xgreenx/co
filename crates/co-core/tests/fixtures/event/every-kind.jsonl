@@ -64,3 +64,4 @@
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-waits","session":"local_s","row":"A","on":"the next refused push"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"works":"the page shows both rows"}}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"fails":"the second row is missing"}}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-later","session":"local_s","row":"A","requests":["https://github.com/acme/site/pull/7"],"comes":"the page"}

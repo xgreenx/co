@@ -1,13 +1,18 @@
 //! The last look at a plan row whose work is merged: a member who did not build it takes it, and says that it works, that
 //! it does not, or what it still waits for.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::{
     Finished,
     Found,
     Left,
     LookEnded,
+    LookLater,
+    LookOpened,
     LookTaken,
     LookWaits,
     MANAGER,
@@ -66,7 +71,7 @@ impl Company<'_> {
     ) -> Result<(Row, &'t LastLook), CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
-        let look = task.look_at(row.id()).ok_or_else(|| {
+        let look = task.open_look(row.id()).ok_or_else(|| {
             Refusal::new(format!("no look at row {} of {task_id} is open.", row.id()))
         })?;
         Ok((row, look))
@@ -146,6 +151,83 @@ impl Company<'_> {
                 name,
             };
             let task = self.append(write, task_id.as_str(), taken.into(), None)?;
+            Ok((task, row))
+        })
+    }
+
+    /// Why nobody takes `row` of `task` or lets go of it now: its last look is open, and only that look ends it or frees
+    /// it.
+    pub(crate) fn held_by_look(task: &Task, row: &Row) -> Option<Refusal> {
+        task.open_look(row.id())?;
+        let (task, row) = (&task.id, row.id());
+        Some(Refusal::new(format!(
+            "row {row} of {task} is merged, and somebody looks whether it works: `co look take {task} {row}` makes that look \
+             yours, unless you built the row."
+        )))
+    }
+
+    /// Opens the look that `opened` tells, unless the log had one about the same merges since it was worked out.
+    pub fn open_look(
+        &mut self,
+        task_id: &TaskId,
+        opened: LookOpened,
+    ) -> Result<(), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            if let Some(opened) = task.opens_look(&opened.row, opened.requests) {
+                self.append(write, task_id.as_str(), opened.into(), None)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Notes that more `comes` in the row that `named` gives, as its builder says: nobody looks at what is merged of it
+    /// before the next merge. Refused where somebody has the look already.
+    pub fn look_later(
+        &mut self,
+        task_id: &TaskId,
+        named: &str,
+        comes: &str,
+    ) -> Result<(Task, Row), CompanyError> {
+        let comes = Company::worded(comes, "say what comes.")?;
+        self.clean(comes)?;
+        let words: Vec<&str> = named.split_whitespace().collect();
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
+            let (_, name) = self.looker(&task, &*self.staff()?);
+            if task.take_of(&row).is_none_or(|take| take.name != name) {
+                return Err(Refusal::new(format!(
+                    "only who built row {} of {task_id} says what is still to come there.",
+                    row.id()
+                ))
+                .into());
+            }
+            let look = task.open_look(row.id());
+            if let Some(holder) = look.and_then(|look| look.holder.as_ref()) {
+                return Err(Refusal::new(format!(
+                    "{} has the look at row {} of {task_id} already: tell them what comes.",
+                    holder.name,
+                    row.id()
+                ))
+                .into());
+            }
+            let merged = task.merged_rows(None);
+            let Some(merged) = merged.get(row.id()) else {
+                return Err(Refusal::new(format!(
+                    "row {} of {task_id} has an open request or no merged one, so nobody looks at it yet.",
+                    row.id()
+                ))
+                .into());
+            };
+            let later = LookLater {
+                row: row.id().to_owned(),
+                requests: merged.iter().map(|(pr, _)| (*pr).clone()).collect::<BTreeSet<_>>(),
+                comes: comes.to_owned(),
+            };
+            let task = self.append(write, task_id.as_str(), later.into(), None)?;
             Ok((task, row))
         })
     }

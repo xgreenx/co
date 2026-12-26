@@ -578,10 +578,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             let steps = steps
                 .get(task.id.as_str())
                 .and_then(|steps| steps.of_row(row.id()));
+            // Its builder is done with a row that somebody looks at, whatever steps are open.
+            let to_do = steps.filter(|_| task.open_look(row.id()).is_none());
             let mut stood = Stood::of(
                 &waits.state(&task.id, row),
                 &requests,
-                steps,
+                to_do,
                 task.moved(row, prs),
             );
             if stood.next == Next::Write && resting.holds(task, row) {
@@ -590,7 +592,8 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
-            rows_told.insert(key, Standing::of(&stood, &requests, steps, used));
+            let standing = Standing::of(&stood, &requests, steps, used);
+            rows_told.insert(key, standing.with_look(task, row.id()));
         }
         Ok(Stages {
             before: self.last.keep(ask.task.as_ref(), &rows_told, &left_out),
