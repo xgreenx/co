@@ -35,6 +35,7 @@ use co_store::{
         Orders,
         Subtask,
     },
+    roster::Change,
     task::Tasks as _,
 };
 
@@ -45,6 +46,8 @@ use crate::fixture::{
 };
 
 const ONE: &str = pr!(21);
+/// Another request, linked while the look is open.
+const NEXT: &str = pr!(22);
 const SEEN: &str = "the page shows both rows";
 const PLAN: &str = "| row | owner | after | state | points |\n|---|---|---|---|---|\n\
     | B. the door | free (developer) | A | open | 1 |\n\
@@ -66,25 +69,39 @@ fn desk(was: &str) -> Outcome<Desk> {
         format!("{PLAN}| A. the gate | {was} | | open | 1 |\n"),
     )?;
     desk.co("dev-9").take(desk.id(), alone("A"))?;
-    let (url, author) = (pull(ONE), String::new());
-    desk.write_as("dev-9", PrLinked { url, author })?;
-    let named = PrRow {
-        url: pull(ONE),
-        row: "A".into(),
-        beside: Vec::new(),
-    };
-    desk.write_as("dev-9", named)?;
-    let merged = PrSettled {
-        url: pull(ONE),
-        state: PrState::Merged,
-    };
-    desk.write_as("manager", merged)?;
+    desk.links_gate("dev-9", ONE)?;
+    desk.merges_gate(ONE)?;
     let opened = LookOpened {
         row: "A".into(),
         requests: BTreeSet::from([pull(ONE)]),
     };
     desk.write_as("manager", opened)?;
     Ok(desk)
+}
+
+impl Desk {
+    /// `member` links `url` for row A.
+    fn links_gate(&self, member: &str, url: &str) -> Outcome {
+        let (url, author) = (pull(url), String::new());
+        let named = PrRow {
+            url: url.clone(),
+            row: "A".into(),
+            beside: Vec::new(),
+        };
+        self.write_as(member, PrLinked { url, author })?;
+        self.write_as(member, named)?;
+        Ok(())
+    }
+
+    /// `url` merges.
+    fn merges_gate(&self, url: &str) -> Outcome {
+        let merged = PrSettled {
+            url: pull(url),
+            state: PrState::Merged,
+        };
+        self.write_as("manager", merged)?;
+        Ok(())
+    }
 }
 
 /// A take of `row` without another beside it.
@@ -291,5 +308,120 @@ fn its_builder_does_not_end_a_row_that_somebody_looks_at() -> Outcome {
         refused.contains("row A of") && refused.contains("co look works"),
         "{refused}"
     );
+    Ok(())
+}
+
+/// Breaks: end a row while a request of it is open; or leave out what merged since its look opened.
+#[test]
+fn a_row_ends_once_each_request_is_in_and_names_them_all() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    desk.links_gate("dev-9", NEXT)?;
+    let early = desk
+        .co("rel-1")
+        .settle_look(desk.id(), "A", works())
+        .refused();
+    assert!(
+        early.contains("has open pull requests") && early.contains(NEXT),
+        "{early}"
+    );
+    let task = desk.store().load(&desk.task)?;
+    assert!(task.open_look("A").is_some(), "the look stays open");
+
+    desk.merges_gate(NEXT)?;
+    let Settled::Closed(closed) =
+        desk.co("rel-1").settle_look(desk.id(), "A", works())?
+    else {
+        return Err("the row is open".into());
+    };
+    assert_eq!(closed.results, [ONE, NEXT]);
+    Ok(())
+}
+
+/// Breaks: hold a row that does not work until its open request is in; or leave out what merged since its look opened.
+#[test]
+fn a_row_that_does_not_work_is_let_go_of_with_each_merge() -> Outcome {
+    for (merged, done) in [(false, ONE.to_owned()), (true, format!("{ONE}, {NEXT}"))] {
+        let desk = desk("free (developer)")?;
+        desk.co("rel-1").take_look(desk.id(), "A")?;
+        desk.links_gate("dev-9", NEXT)?;
+        if merged {
+            desk.merges_gate(NEXT)?;
+        }
+        let found = Found::Fails("the second row is missing".into());
+        let Settled::Freed { task, .. } =
+            desk.co("rel-1").settle_look(desk.id(), "A", found)?
+        else {
+            return Err("the row is over".into());
+        };
+        let left = task.row_lefts.get("A").ok_or("what was seen")?;
+        assert_eq!(left.done, done);
+    }
+    Ok(())
+}
+
+/// Breaks: go by the row's last take alone, in the take of a look or in a lead's word on it.
+#[test]
+fn whoever_took_the_row_once_does_not_look_at_it() -> Outcome {
+    let desk = Desk::open()?;
+    for name in ["dev-9", "dev-3"] {
+        desk.hire(name, "developer", "claude")?;
+    }
+    let row = "| A. the gate | free (developer) | | open | 1 |\n";
+    fs::write(desk.path("plan.md"), format!("{PLAN}{row}"))?;
+    desk.co("dev-3").take(desk.id(), alone("A"))?;
+    desk.links_gate("dev-3", ONE)?;
+    let on = Leaving::back("somebody else goes on".into(), Some("dev-9".into()))?;
+    desk.co("dev-3").leave(desk.id(), "A", on)?;
+    desk.co("dev-9").take(desk.id(), alone("A"))?;
+    desk.merges_gate(ONE)?;
+    let opened = LookOpened {
+        row: "A".into(),
+        requests: BTreeSet::from([pull(ONE)]),
+    };
+    desk.write_as("manager", opened)?;
+    let taken = desk.co("dev-3").take_look(desk.id(), "A").refused();
+    assert!(taken.contains("you built row A"), "{taken}");
+
+    let lead = Assigned {
+        role: TEAM_LEAD.into(),
+        member: "local_dev-3".into(),
+        name: "dev-3".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_as("manager", lead)?;
+    let said = desk
+        .co("dev-3")
+        .settle_look(desk.id(), "A", works())
+        .refused();
+    assert!(said.contains("nobody has the look at row A"), "{said}");
+    Ok(())
+}
+
+/// Break: hand out the look at a row that the owner's hold or a person stops.
+#[test]
+fn nobody_takes_the_look_at_a_row_that_is_held() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let plan = desk.file("plan.md");
+    let gate = "| A. the gate | dev-9 (took; was free (developer)) | |";
+    let held = plan.replace(
+        &format!("{gate} open |"),
+        &format!("{gate} held (the printer) |"),
+    );
+    assert_ne!(held, plan);
+    fs::write(desk.path("plan.md"), held)?;
+    let person = desk.co("rel-1").take_look(desk.id(), "A").refused();
+    assert!(person.contains("held (the printer)"), "{person}");
+
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.staff(Change::Held {
+        at: "2026-01-01T00:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but the fee".to_owned(),
+        except: [format!("{}/Fee", desk.id())].into(),
+    })?;
+    let owner = desk.co("rel-1").take_look(desk.id(), "A").refused();
+    assert!(owner.contains("held by Ada since"), "{owner}");
     Ok(())
 }
