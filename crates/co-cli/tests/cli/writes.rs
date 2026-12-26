@@ -5,10 +5,15 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        mpsc::channel,
     },
+    thread,
 };
 
-use co_cli::cmd::daemon::writes::Writes;
+use co_cli::cmd::daemon::{
+    together::Together,
+    writes::Writes,
+};
 use co_core::{
     Refusal,
     daemon::{
@@ -108,11 +113,11 @@ impl Seat {
         let store = Arc::clone(folder.shared());
         let answered = Arc::default();
         let applier = Applier {
-            writes: Writes {
-                staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-                store,
-                identify: Arc::new(self),
-            },
+            writes: Writes::of(
+                Arc::clone(&store),
+                Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+                Arc::new(self),
+            ),
             answered: Arc::clone(&answered),
         };
         let gripe = Gripe {
@@ -149,4 +154,43 @@ fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     assert!(matches!(nobody, Applied::Nobody(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
     assert_eq!(lines.lines().count(), 1);
+}
+
+/// Three jobs, the first of which holds its round until the others are on their way. Nothing tells when a job stands in the
+/// line, so the case is tried until a round took both; what each is answered holds at every try. Breaks: do each job in a
+/// round of its own; or answer a job with another's.
+#[test]
+fn jobs_that_arrive_during_a_round_are_done_together_in_the_next() {
+    let gathered = (0..200).any(|_| {
+        let (line, rounds) = (Together::<u8, u8>::default(), Mutex::new(Vec::new()));
+        let work = |jobs: Vec<u8>| {
+            rounds.lock().expect("the rounds").push(jobs.len());
+            jobs.iter().map(|job| job + 10).collect()
+        };
+        let (began, begins) = channel();
+        let (sent, comes) = channel();
+        thread::scope(|scope| {
+            let (line, work) = (&line, &work);
+            scope.spawn(move || {
+                let answer = line.done(0, |jobs| {
+                    began.send(()).expect("a listener");
+                    comes.iter().take(2).for_each(drop);
+                    work(jobs)
+                });
+                assert_eq!(answer, Some(10));
+            });
+            begins.recv().expect("the first round");
+            for job in [1, 2] {
+                let sent = sent.clone();
+                scope.spawn(move || {
+                    sent.send(()).expect("a listener");
+                    assert_eq!(line.done(job, work), Some(job + 10));
+                });
+            }
+        });
+        let rounds = rounds.lock().expect("the rounds");
+        assert_eq!(rounds.iter().sum::<usize>(), 3);
+        *rounds == [1, 2]
+    });
+    assert!(gathered);
 }

@@ -70,9 +70,11 @@ impl Turn {
         Ok((lock, before, turn))
     }
 
-    /// Raises the number once more: the store is whole again.
-    pub(crate) fn end(self, lock: &File) -> io::Result<()> {
-        Turn(self.0.wrapping_add(1)).put(lock)
+    /// Raises the number once more, and answers it: the store is whole again.
+    pub(crate) fn end(self, lock: &File) -> io::Result<Turn> {
+        let whole = Turn(self.0.wrapping_add(1));
+        whole.put(lock)?;
+        Ok(whole)
     }
 
     /// Writes the number over the smaller one that `lock` holds.
