@@ -50,6 +50,7 @@ use co_store::{
     },
     roster::Member,
     store::Store,
+    task::Looker,
 };
 use co_watch::{
     duty::Tell,
@@ -273,6 +274,18 @@ impl Looks for LiveOffers {
         let mut company = self.looks.company(&set);
         company.settle_look(task, row, Found::Works(seen))?;
         Ok(())
+    }
+
+    fn give(
+        &self,
+        task: &TaskId,
+        row: &str,
+        member: &Member,
+        from: Option<&Looker>,
+    ) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        Ok(company.give_look(task, row, member, from)?)
     }
 
     fn at_rest(&self) -> Result<Vec<Member>, Refusal> {

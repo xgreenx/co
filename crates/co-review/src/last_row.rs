@@ -551,11 +551,22 @@ impl<'r> Board<'r> {
             .sum()
     }
 
-    /// Whether `member` has no row to work on now, of whatever task.
+    /// Whether `member` has no row to work on now, of whatever task, and no last look.
     fn rests(&self, member: &Member) -> bool {
-        self.tasks
-            .iter()
-            .all(|open| open.share(member, self).to_start() == 0)
+        let to_start = |open: &OpenTask| open.share(member, self).to_start();
+        !self.looks(member) && self.tasks.iter().all(|open| to_start(open) == 0)
+    }
+
+    /// Whether `member` has the last look at a row, of whatever task.
+    pub(crate) fn looks(&self, member: &Member) -> bool {
+        self.tasks.iter().any(|open| {
+            let looks = open.task.looked_rows();
+            let mut looks = looks.filter_map(|row| open.task.open_look(row));
+            looks.any(|look| {
+                let holder = look.holder.as_ref();
+                holder.is_some_and(|one| one.member == member.session)
+            })
+        })
     }
 
     /// Whether the leads heard already that `member` has no row after `rows`.

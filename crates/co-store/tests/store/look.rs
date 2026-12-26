@@ -7,6 +7,7 @@ use co_core::{
     Finished,
     Found,
     LookEnded,
+    LookGiven,
     LookOpened,
     LookTaken,
     LookWaits,
@@ -20,6 +21,10 @@ use co_fixtures::tasks::{
     session,
 };
 use co_store::task::Task;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 const ONE: &str = "https://github.com/acme/site/pull/7";
 const TWO: &str = "https://github.com/acme/site/pull/8";
@@ -80,9 +85,10 @@ fn about(prs: &[&str]) -> BTreeSet<PullRequestRef> {
     prs.iter().map(|pr| pull(pr)).collect()
 }
 
-/// Break: drop the holder at the word of what it waits for.
+/// Breaks: leave the look with whoever said that it waits; forget who built the row; or take the watcher for the member that
+/// it gives the look to.
 #[test]
-fn a_look_keeps_who_has_it_and_what_it_waits_for() {
+fn a_look_keeps_who_has_it_until_it_waits() {
     let case = Case::new();
     let task = case.opened(&[ONE]);
     let look = task.open_look("Menu").expect("a look");
@@ -93,17 +99,33 @@ fn a_look_keeps_who_has_it_and_what_it_waits_for() {
         row: "Menu".into(),
         name: "rel-1".into(),
     };
-    case.after("local_other", took);
-    let waits = LookWaits {
-        row: "Menu".into(),
-        on: "the next refused push".into(),
-    };
-    let task = case.after("local_other", waits);
+    let task = case.after("local_other", took);
     let look = task.open_look("Menu").expect("the same look");
     let holder = look.holder.as_ref().expect("a holder");
     assert_eq!((&*holder.member, &*holder.name), ("local_other", "rel-1"));
-    assert_eq!(look.waits.as_deref(), Some("the next refused push"));
+
+    // As earlier versions wrote it: a day after it somebody looks again.
+    let waits: LookWaits =
+        serde_json::from_str(r#"{"row":"Menu","on":"the next refused push"}"#)
+            .expect("a line");
+    let task = case.after("local_other", waits);
+    let look = task.open_look("Menu").expect("the same look");
+    let wait = look.waits.as_ref().expect("a wait");
+    assert_eq!(wait.on, "the next refused push");
+    let said = Timestamp::from(wait.at);
+    assert_eq!(wait.due(), said + SignedDuration::from_hours(24));
+    assert_eq!(look.holder, None);
     assert!(task.row_takes.contains_key("Menu"), "its builder is known");
+
+    let given = LookGiven {
+        row: "Menu".into(),
+        member: "local_third".into(),
+        name: "dev-3".into(),
+    };
+    let task = case.after("co-watch", given);
+    let look = task.open_look("Menu").expect("the same look");
+    let holder = look.holder.as_ref().expect("a holder");
+    assert_eq!((&*holder.member, holder.given), ("local_third", true));
 }
 
 /// Breaks: open a look at each pass over the same merges; or none for a merge that came later.

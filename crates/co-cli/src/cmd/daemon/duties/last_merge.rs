@@ -24,6 +24,7 @@ impl Starting<'_> {
             staff,
             program,
             room,
+            ripe,
             ..
         } = self.common;
         let binary = env::current_exe()
@@ -36,7 +37,8 @@ impl Starting<'_> {
             daemon.github(),
             Arc::new(live),
             daemon.offers(room, staff),
-        );
+        )
+        .leaving(Arc::clone(ripe));
         self.start(last)
     }
 }

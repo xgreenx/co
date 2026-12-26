@@ -239,7 +239,8 @@ impl Hands {
             | Body::Unplaced(_)
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
-            | Body::LookOpened(_) => Hands::Daemon,
+            | Body::LookOpened(_)
+            | Body::LookGiven(_) => Hands::Daemon,
             // co writes the second with a step that it takes by itself.
             Body::Learned(_)
             | Body::LearnedOwed(_)
@@ -261,6 +262,7 @@ impl Hands {
             | Body::LookTaken(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)
+            | Body::PrHelped(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
@@ -385,6 +387,7 @@ impl Giver<'_> {
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
             Body::LookTaken(look) => self.is(path, &look.name)?,
+            Body::PrHelped(help) => self.is(path, &help.name)?,
             Body::KeptBack(kept) => {
                 kept.auditor.iter().try_for_each(|by| self.is(path, by))?;
             }

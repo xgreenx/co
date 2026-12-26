@@ -105,6 +105,7 @@ use co_store::{
     roster::Member,
     task::{
         KeptFiles,
+        Looker,
         NoCarry,
         Step,
         Tasks as _,
@@ -205,6 +206,16 @@ impl Looks for NoLooks {
     }
 
     fn close(&self, _: &TaskId, _: &str, _: String) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn give(
+        &self,
+        _: &TaskId,
+        _: &str,
+        _: &Member,
+        _: Option<&Looker>,
+    ) -> Result<(), Refusal> {
         Ok(())
     }
 

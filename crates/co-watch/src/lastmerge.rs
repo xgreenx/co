@@ -3,11 +3,14 @@
 //! Each pass compares the merged rows with the looks in the tasks' logs and opens each that is missing, so a merge that
 //! nobody heard of has its look too. Where steps that build something are open, the builder is asked once whether more is
 //! to come, unless a member set a later look at the row; no answer in ten minutes is a no. A look is ripe while what serves
-//! holds each merge of its repository, and at once for a repository of which nothing is known to serve. The ripe ones that
-//! nobody has are offered together, one message for each member at rest, release operators and assistants first and none
-//! that ever took the row, then each hour to the next one at rest; whoever has a look is reminded of it each hour. Nobody
-//! hears of a look that is not ripe, of a row that the owner's stop or a person holds, and before the day that a member set
-//! for a later look.
+//! holds each merge of its repository, and at once for a repository of which nothing is known to serve.
+//!
+//! A ripe look is given to one member at rest, the oldest look first: never to one that ever took the row or has a look,
+//! release operators and assistants before developers, and of those whoever was given one longest ago. It is theirs from
+//! then on, by a line of the task's log, and the next pass tells them. A look that nobody settled in an hour goes to the
+//! next at rest, and whoever had it hears so; where there is none, it stays and is reminded of each hour. One that waits is
+//! given once it can be seen. Nobody hears of a look that is not ripe, of a row that the owner's stop or a person holds,
+//! and before the day that a member set for a later look.
 
 use std::{
     collections::{
@@ -17,7 +20,10 @@ use std::{
     },
     io,
     mem,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
     time::Duration,
 };
 
@@ -30,6 +36,7 @@ use co_core::{
     Refusal,
     Sha,
     TaskId,
+    Whole as _,
 };
 use co_github::{
     Answers,
@@ -51,6 +58,7 @@ use co_store::{
     store::ReadStore,
     task::{
         LastLook,
+        LookWait,
         Looker,
         Task,
         Tasks as _,
@@ -83,17 +91,17 @@ use crate::{
 
 /// How each part of a question to a builder begins; its row and task follow, then ` is merged`.
 pub const ASKS_OF_A_ROW: &str = "Each request linked for your row ";
-/// How the offer of the looks begins; how many follows, then `.**`.
-pub const LOOKS_ARE_FREE: &str = "**Last looks are free: ";
+/// How the word to a member that it has a look begins; its row and task follow, then `.**`.
+pub const LOOK_IS_YOURS: &str = "**A last look is yours: ";
 /// How often the rows are read with no change of a task, at least: a plan that did not read is read again.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long the builder has to say that more is to come.
 const ANSWER: SignedDuration = SignedDuration::from_mins(10);
 /// How long the word of a builder that more is to come stands with no further merge.
 const LATER: SignedDuration = SignedDuration::from_hours(24);
-/// How long the release operators and assistants alone know of the free looks.
-const FIRST: SignedDuration = SignedDuration::from_mins(3);
-/// How long after a word about a look the next one comes.
+/// How long after a pass that found nobody at rest for a look the next one asks again.
+const NOBODY: SignedDuration = SignedDuration::from_mins(3);
+/// How long a member has for a look, and how long after a reminder the next one comes.
 const AGAIN: SignedDuration = SignedDuration::from_hours(1);
 /// The role that helps the manager.
 const ASSISTANT: &str = "assistant";
@@ -107,8 +115,38 @@ pub trait Looks: Send + 'static {
     /// Ends the look at `row` of `task`, which works by what was `seen`.
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal>;
 
+    /// Gives the look at `row` of `task` to `member`, in place of `from`, who has it; none where nobody has.
+    fn give(
+        &self,
+        task: &TaskId,
+        row: &str,
+        member: &Member,
+        from: Option<&Looker>,
+    ) -> Result<(), Refusal>;
+
     /// The members of the staff that have nothing to do now.
     fn at_rest(&self) -> Result<Vec<Member>, Refusal>;
+}
+
+/// The ripe looks that nobody has, the oldest first, as the last pass left them.
+#[derive(Debug, Default)]
+pub struct RipeLooks(Mutex<Vec<Subtask>>);
+
+impl RipeLooks {
+    /// The looks.
+    pub fn free(&self) -> Vec<Subtask> {
+        self.0.lock().whole().clone()
+    }
+
+    /// Whether looks are given to members of the role of `member`.
+    pub fn are_for(member: &Member) -> bool {
+        member.role == DEVELOPER || RipeLooks::come_first(member)
+    }
+
+    /// Whether `member` gets a look before a developer does.
+    fn come_first(member: &Member) -> bool {
+        [RELEASE_OPERATOR, ASSISTANT].contains(&&*member.role)
+    }
 }
 
 /// The duty: one pass at each change of a task.
@@ -125,6 +163,8 @@ pub struct LastMerge<G, L> {
     serving: Arc<dyn Serving>,
     /// Writes the looks.
     looks: L,
+    /// What it leaves for who comes to rest.
+    ripe: Arc<RipeLooks>,
     /// The commit of each merge that a pass asked for: it never changes.
     merges: HashMap<PullRequestRef, Sha>,
     /// When the last pass has something to do again.
@@ -134,9 +174,9 @@ pub struct LastMerge<G, L> {
 /// What was said of the merged rows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LastMergeTold {
-    /// Of the looks that nobody has.
-    #[serde(default)]
-    offered: Offered,
+    /// To whom looks were given.
+    #[serde(default, rename = "offered")]
+    given: Given,
     /// Of each row alone, by task and row, beside `offered`: so earlier versions wrote it.
     #[serde(flatten)]
     rows: BTreeMap<String, BTreeMap<String, Said>>,
@@ -152,15 +192,11 @@ impl LastMergeTold {
     }
 }
 
-/// What was said of the looks that nobody has.
+/// To whom looks were given.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Offered {
-    /// Those that the last offer named.
-    looks: BTreeSet<Subtask>,
-    /// The members that heard an offer, each with when it last did.
+struct Given {
+    /// Each member that was given one, with when it last was. Earlier versions kept here who heard of free ones.
     heard: BTreeMap<String, At>,
-    /// When the next offer goes out; none before the first one.
-    next: Option<At>,
 }
 
 /// What was said of one row.
@@ -168,7 +204,7 @@ struct Offered {
 struct Said {
     /// The merged requests it was about.
     merged: BTreeSet<PullRequestRef>,
-    /// The ask that stands open: to the builder, or to whoever has the look.
+    /// The ask that stands open to whoever has the look; to the builder, where an earlier version asked.
     #[serde(default)]
     text: String,
     /// When the builder was asked whether more is to come.
@@ -177,6 +213,9 @@ struct Said {
     /// When whoever has the look was last reminded.
     #[serde(default)]
     reminded: Option<At>,
+    /// Since when the member has the look that was told of it.
+    #[serde(default)]
+    told: Option<At>,
 }
 
 /// A merged row at one pass.
@@ -188,6 +227,14 @@ struct Merged<'p> {
     /// Reads the steps of a task's rows, for a row that has something to say of them.
     steps: &'p dyn Fn(&Arc<Task>) -> Option<RowSteps>,
     now: Timestamp,
+}
+
+/// A look that a member at rest may get.
+struct Ripe<'p> {
+    merged: Merged<'p>,
+    look: &'p LastLook,
+    /// Who has it for an hour already, and what was said to them; none where nobody has it.
+    holder: Option<(&'p Looker, Option<Said>)>,
 }
 
 /// Whether more is to come for a merged row.
@@ -211,6 +258,8 @@ struct Round {
     due: Option<Timestamp>,
     /// Who is at rest, once a look asked.
     at_rest: Option<Vec<Member>>,
+    /// The ripe looks that found nobody at rest.
+    free: Vec<Subtask>,
 }
 
 impl Round {
@@ -234,7 +283,8 @@ impl Round {
         task.insert(merged.row.id().to_owned(), said);
     }
 
-    /// Asks each builder about all its rows in one message.
+    /// Asks each builder about all its rows in one message: a notice, since no answer is one too, so nobody's turn waits
+    /// for it.
     fn asks(&mut self, now: Timestamp) {
         for (builder, questions) in mem::take(&mut self.questions) {
             let words: String = questions.iter().map(|one| one.words.as_str()).collect();
@@ -242,13 +292,11 @@ impl Round {
                 "{words}No answer for a row in ten minutes is a no: you are done with it, and somebody else looks whether it \
                  works."
             );
-            self.tells.push(Tell::owed(builder, &text, Wake::Now));
-            self.renewed.insert(text.clone());
+            self.tells.push(Tell::notice(builder, text, Wake::Now));
             self.wakes(now + ANSWER);
             for one in questions {
                 let said = Said {
                     merged: one.requests,
-                    text: text.clone(),
                     asked: Some(now.into()),
                     ..Said::default()
                 };
@@ -258,83 +306,71 @@ impl Round {
         }
     }
 
-    /// Offers the `free` looks, which nobody has, to those at rest who heard no offer yet, then each hour to the next one;
-    /// `before` is what was said of such looks. One that becomes free meanwhile goes with the next offer, or at once where
-    /// nobody heard of any that is free.
-    fn offers(
+    /// Gives each of the `ripe` looks, the oldest first, to a member at rest that has none; `before` is to whom looks were
+    /// given.
+    fn gives(
         &mut self,
-        free: &[Merged<'_>],
-        before: &Offered,
+        mut ripe: Vec<Ripe<'_>>,
+        before: &Given,
         looks: &impl Looks,
         now: Timestamp,
     ) {
-        let rows: BTreeSet<Subtask> =
-            free.iter().map(|one| one.subtask.clone()).collect();
-        if rows.is_empty() {
+        self.said.given.clone_from(before);
+        if ripe.is_empty() {
             return;
         }
-        let named: BTreeSet<Subtask> =
-            before.looks.intersection(&rows).cloned().collect();
-        let mut offered = match named.is_empty() {
-            true => Offered::default(),
-            false => Offered {
-                looks: named,
-                ..before.clone()
-            },
-        };
-        if let Some(next) = offered.next.map(Timestamp::from).filter(|next| *next > now) {
-            self.wakes(next);
-            self.said.offered = offered;
-            return;
-        }
-        let since = |at: At| now.duration_since(at.into());
-        let first = offered.heard.values().min();
-        let to_developers = first.is_some_and(|first| since(*first) >= FIRST);
-        let last = offered.heard.values().max();
-        let hour = last.is_none_or(|last| since(*last) >= AGAIN);
-        let helps = |one: &Member| [RELEASE_OPERATOR, ASSISTANT].contains(&&*one.role);
-        let mut takers: Vec<&Member> = self
-            .at_rest(looks)
-            .iter()
-            .filter(|one| helps(one) || one.role == DEVELOPER)
-            .filter(|one| free.iter().any(|look| !look.built_by(one)))
-            .collect();
-        takers.sort_by_key(|one| (offered.heard.get(&one.session).copied(), !helps(one)));
-        let alone = to_developers || !takers.iter().any(|one| helps(one));
-        let new = |one: &&Member| {
-            !offered.heard.contains_key(&one.session) && (alone || helps(one))
-        };
-        let mut hearers: Vec<Member> =
-            takers.iter().copied().filter(new).cloned().collect();
-        if hearers.is_empty() && hour {
-            hearers.extend(takers.first().map(|one| (*one).clone()));
-        }
-        // Where nobody is at rest, it is asked again as soon as for developers.
-        let wait = if alone && !hearers.is_empty() {
-            AGAIN
-        } else {
-            FIRST
-        };
-        if !hearers.is_empty() {
-            let lines: Vec<(&Merged<'_>, String)> =
-                free.iter().map(|look| (look, look.offer())).collect();
-            for one in hearers {
-                let its = lines.iter().filter(|(look, _)| !look.built_by(&one));
-                let its: Vec<&str> = its.map(|(_, line)| line.as_str()).collect();
-                let text = format!(
-                    "{LOOKS_ARE_FREE}{}.** What serves holds these merged rows. A row's command makes its look yours: see live, \
-                     in some 15 minutes, whether it works. Everybody at rest hears of them, and the first take gets it.\n{}",
-                    its.len(),
-                    its.concat()
-                );
-                self.tells.push(Tell::notice(&one.session, text, Wake::Now));
-                offered.heard.insert(one.session, now.into());
+        ripe.sort_by_key(|one| one.look.opened);
+        let mut takers = self.at_rest(looks).to_vec();
+        takers.retain(RipeLooks::are_for);
+        takers.sort_by_key(|one| {
+            (
+                !RipeLooks::come_first(one),
+                before.heard.get(&one.session).copied(),
+            )
+        });
+        for Ripe {
+            merged,
+            look,
+            holder,
+        } in ripe
+        {
+            let from = holder.as_ref().map(|(holder, _)| *holder);
+            let has = |one: &Member| from.is_some_and(|from| from.member == one.session);
+            let next = takers
+                .iter()
+                .position(|one| !has(one) && !merged.built_by(one));
+            let Some(next) = next else {
+                match holder {
+                    Some((holder, said)) => merged.reminds(look, holder, said, self),
+                    None => {
+                        self.free.push(merged.subtask);
+                        self.wakes(now + NOBODY);
+                    }
+                }
+                continue;
+            };
+            let Subtask { task, row } = &merged.subtask;
+            if let Err(error) = looks.give(task, row, &takers[next], from) {
+                tracing::warn!(%task, row, %error, "co_watch::lastmerge: a look is given at the next pass");
+                self.wakes(now + NOBODY);
+                if let Some((_, Some(said))) = holder {
+                    self.keeps(&merged, said);
+                }
+                continue;
             }
+            let member = takers.remove(next);
+            if let Some(from) = from {
+                let text = format!(
+                    "**The last look at row `{row}` of {task} left you:** nobody settled it in an hour, so {} has it now. You \
+                     have nothing to do there.",
+                    member.name
+                );
+                self.tells.push(Tell::notice(&from.member, text, Wake::Now));
+            }
+            self.said.given.heard.insert(member.session, now.into());
+            // The next pass finds it in the log and tells the member.
+            self.wakes(now);
         }
-        offered.looks = rows;
-        offered.next = Some((now + wait).into());
-        self.wakes(now + wait);
-        self.said.offered = offered;
     }
 }
 
@@ -389,31 +425,55 @@ impl Merged<'_> {
         )
     }
 
-    /// Its line in the offer of the looks.
-    fn offer(&self) -> String {
+    /// What `holder` is told of the look, which is theirs: at first, or as a reminder.
+    fn yours(&self, look: &LastLook, holder: &Looker, first: bool) -> String {
         let Subtask { task, row } = &self.subtask;
+        let opens = match first {
+            true => format!(
+                "{LOOK_IS_YOURS}`{row}` of {task}.** {} built it, and what serves holds it. See live, in some 15 minutes, \
+                 whether it works. In an hour it goes to the next member at rest.",
+                self.builder()
+            ),
+            false => format!(
+                "**The last look at row `{row}` of {task} is yours since {}.**",
+                holder.at
+            ),
+        };
+        let waits = look.waits.as_ref();
+        let waits =
+            waits.map_or(String::new(), |waits| format!("It waited for: {waits}\n"));
         format!(
-            "- `{row}` of {task}, built by {}: `bin/co look take {task} {row}`\n{}",
-            self.builder(),
+            "{opens}\n{}{}{waits}\
+             - It works: `bin/co look works {task} {row} \"<what, where, what it showed>\"` ends the look.\n\
+             - It does not: `bin/co look fails {task} {row} \"<what you saw>\"` opens the row for anybody.\n\
+             - Nothing to see yet: `bin/co look waits {task} {row} \"<for what>\" --at <time>`, or `--event \"<what has to \
+             happen>\"`, and you are free of it.",
+            self.links(),
             self.sight()
         )
     }
 
-    /// The reminder of the look, which `holder` has.
-    fn reminder(&self, look: &LastLook, holder: &Looker) -> String {
-        let Subtask { task, row } = &self.subtask;
-        let waits = look.waits.as_ref();
-        let waits =
-            waits.map_or(String::new(), |on| format!("You said it waits for: {on}\n"));
-        format!(
-            "**The last look at row `{row}` of {task} is yours since {}.**\n{}{}{waits}\
-             - It works: `bin/co look works {task} {row} \"<what, where, what it showed>\"` ends the look.\n\
-             - It does not: `bin/co look fails {task} {row} \"<what you saw>\"` opens it for anybody.\n\
-             - Nothing to see yet: `bin/co look waits {task} {row} \"<for what>\"`.",
-            holder.at,
-            self.links(),
-            self.sight()
-        )
+    /// Tells `holder` once of the `look` that it was given, and wakes the duty when its hour is over.
+    fn has(
+        &self,
+        look: &LastLook,
+        holder: &Looker,
+        before: Option<Said>,
+        round: &mut Round,
+    ) {
+        round.wakes(Timestamp::from(holder.at) + AGAIN);
+        let mut said = before.unwrap_or_default();
+        said.merged.clone_from(&self.requests);
+        if holder.given && said.told != Some(holder.at) {
+            let text = self.yours(look, holder, true);
+            round
+                .tells
+                .push(Tell::owed(&holder.member, &text, Wake::Now));
+            round.renewed.insert(text.clone());
+            said.told = Some(holder.at);
+            said.text = text;
+        }
+        round.keeps(self, said);
     }
 
     /// Opens the look, once the builder does not say that more is to come; `before` is what was said of the same merges.
@@ -488,7 +548,7 @@ impl Merged<'_> {
         let mut said = before.unwrap_or_default();
         said.merged.clone_from(&self.requests);
         if next <= self.now {
-            let text = self.reminder(look, holder);
+            let text = self.yours(look, holder, false);
             round
                 .tells
                 .push(Tell::owed(&holder.member, &text, Wake::Now));
@@ -577,7 +637,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             self.later_days(now)?
         };
         let steps = |task: &Arc<Task>| self.steps(task, &tasks);
-        let mut free = Vec::new();
+        let mut ripe = Vec::new();
         for (task, row, requests) in &rows {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
@@ -619,13 +679,30 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 }
                 continue;
             }
-            match look.holder.as_ref().filter(|one| names.contains(&one.name)) {
-                Some(holder) => merged.reminds(look, holder, before, &mut round),
-                None => free.push(merged),
+            let holder = look.holder.as_ref().filter(|one| names.contains(&one.name));
+            match holder {
+                Some(holder) if Timestamp::from(holder.at) + AGAIN > now => {
+                    merged.has(look, holder, before, &mut round);
+                    continue;
+                }
+                Some(_) => {}
+                None => {
+                    let due = look.waits.as_ref().map(LookWait::due);
+                    if let Some(due) = due.filter(|due| *due > now) {
+                        round.wakes(due);
+                        continue;
+                    }
+                }
             }
+            ripe.push(Ripe {
+                merged,
+                look,
+                holder: holder.map(|holder| (holder, before)),
+            });
         }
         round.asks(now);
-        round.offers(&free, &told.offered, &self.looks, now);
+        round.gives(ripe, &told.given, &self.looks, now);
+        *self.ripe.0.lock().whole() = mem::take(&mut round.free);
         // One text stands at each of the rows that it asks about, and stays open while one of them has it.
         let stand = round.said.texts();
         for text in told.texts() {
@@ -655,9 +732,15 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
             github,
             serving,
             looks,
+            ripe: Arc::default(),
             merges: HashMap::new(),
             due: None,
         }
+    }
+
+    /// This duty, which leaves in `ripe` the looks that found nobody at rest.
+    pub fn leaving(self, ripe: Arc<RipeLooks>) -> LastMerge<G, L> {
+        LastMerge { ripe, ..self }
     }
 
     /// The rows that a member set a later look at, for a day still to come.
