@@ -22,6 +22,9 @@ const STARTER: &str = "triggering_actor";
 /// The variable that gives a step's script the same name. It stands here in two pieces, so that this repository's own
 /// files name it nowhere and its runs start again.
 const STARTER_VARIABLE: &str = concat!("GITHUB_TRIGGERING", "_ACTOR");
+/// The whole of GitHub's context handed on as JSON, from which a script reads the same name, as `git grep -i -E`
+/// matches it.
+const WHOLE_CONTEXT: &str = r"tojson[[:space:]]*\([[:space:]]*github[[:space:]]*\)";
 /// A call of a reusable workflow of a repository named by its owner and name, as `git grep -E` matches it.
 const CALLED: &str = r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
 
@@ -115,14 +118,16 @@ impl RunOrders {
     }
 
     /// Why a start again of `run` at `head` is refused: a workflow or script there names who started the run, which a
-    /// start again by another login changes, or a workflow calls one of another repository, whose text is not read; or
-    /// the files can't be read. A word search, so a script that builds the name or asks GitHub's API for it passes.
+    /// start again by another login changes, or a workflow hands on the whole context or calls one of another
+    /// repository, whose text is not read; or the files can't be read. A word search, so a script that builds the name
+    /// or asks GitHub's API for it passes.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
         let copy = self.copies.of(&run.repo);
         let found = copy.hold(&[head]).and_then(|()| {
             // Both in any case: expressions are read so, and so are a Windows runner's variables.
             let mut naming = copy.grep(head, WORKFLOWS, &["-l", "-i", "-F", "-e", STARTER])?;
             naming.extend(copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER_VARIABLE])?);
+            naming.extend(copy.grep(head, WORKFLOWS, &["-l", "-i", "-E", "-e", WHOLE_CONTEXT])?);
             naming.sort();
             naming.dedup();
             let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;

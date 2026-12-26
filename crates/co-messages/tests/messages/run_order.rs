@@ -281,23 +281,30 @@ fn an_order_acts_by_the_login_that_merges() {
 }
 
 /// A start again changes who GitHub names as the attempt's starter, so it is refused where a workflow or a script of
-/// the head names who started the run, where a workflow calls one of another repository, and where the files can't be
+/// the head names who started the run, where a workflow hands the whole context on to a script, where a workflow calls one of another repository, and where the files can't be
 /// read; a stop, which changes no starter, ends the same runs.
 ///
-/// Break: start any run again without reading its workflows, or look for the variable in `.github/` alone or in one
-/// case.
+/// Break: start any run again without reading its workflows, look for the variable in `.github/` alone or in one
+/// case, or let the whole context pass.
 #[test]
 fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() {
     let starter = "jobs:\n  gate:\n    if: github.Triggering_Actor == 'ada'\n";
     // The variable's name in two pieces, as co's own source holds it.
     let script = format!("test \"${}{}\" = ada\n", "GITHUB_TRIGGERING", "_ACTOR");
     let windows = format!("if ($env:{}{} -eq 'ada') {{ exit 1 }}\n", "github_triggering", "_actor");
+    let whole =
+        "jobs:\n  gate:\n    env:\n      CTX: ${{ ToJson( github ) }}\n    steps:\n      - run: scripts/gate.py\n";
+    let reads = "import json, os\nassert json.loads(os.environ['CTX'])['triggering_actor'] == 'ada'\n";
     let named = "names who started the run";
-    let cases: [(&[(&str, &str)], &str); 5] = [
+    let cases: [(&[(&str, &str)], &str); 6] = [
         (&[(".github/workflows/ci.yml", starter)], named),
         (&[CI, ("scripts/gate.sh", &script)], named),
         (&[CI, ("scripts/gate.ps1", &windows)], named),
         (&[CI, (".github/actions/gate/action.yml", starter)], named),
+        (
+            &[(".github/workflows/ci.yml", whole), ("scripts/gate.py", reads)],
+            named,
+        ),
         (
             &[(
                 ".github/workflows/ci.yml",
