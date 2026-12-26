@@ -5,10 +5,12 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashMap,
         HashSet,
     },
     fs,
     io,
+    iter,
     path::{
         Path,
         PathBuf,
@@ -43,6 +45,7 @@ use crate::{
         error::GitHubError,
         gh::Gh,
         merging::Merging,
+        object::GitObjects,
         process::{
             Run,
             Tool,
@@ -57,6 +60,8 @@ use crate::{
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
+/// How many bytes of files one read of a copy gives at most: whoever writes a change says how large they are.
+const LONGEST: u64 = 16 * 1024 * 1024;
 /// How much a copy grows, in KiB, before it is made anew.
 const GROWN: u64 = 1024 * 1024;
 /// The file in a copy that holds its size after its first fetch, in KiB.
@@ -456,6 +461,80 @@ impl Mirror<'_> {
             Holds::No => Some(false),
             Holds::NotHere => None,
         })
+    }
+
+    /// The text of each of `paths` at `commit`, none for a file that is not there; none at all where it lacks the commit.
+    pub fn texts(
+        &self,
+        commit: &Sha,
+        paths: &[&str],
+    ) -> Result<Option<HashMap<String, Option<String>>>> {
+        if !self.whole()? {
+            return Ok(None);
+        }
+        let what = || format!("the files of {commit} in the copy of {}", self.repo);
+        // A line is a name to git, so a path of two lines would ask for two objects.
+        if let Some(path) = paths.iter().find(|path| path.contains('\n')) {
+            return Err(GitHubError::Shape {
+                what: what(),
+                answer: format!("{path:?} is no path of one line"),
+            });
+        }
+        let names = paths.iter().map(|path| format!("{commit}:{path}\n"));
+        let asks: String = iter::once(format!("{commit}\n")).chain(names).collect();
+        let read = |how: &str| {
+            let done = self
+                .git
+                .process
+                .run(&self.command(&["cat-file", how]).input(asks.clone()))
+                .and_then(Done::checked);
+            done.map(|done| done.stdout)
+                .map_err(|source| GitHubError::Run {
+                    command: format!("git cat-file {how}"),
+                    source,
+                })
+        };
+        // The sizes come before the bytes. What is not there has a line that is no number.
+        let sizes = read("--batch-check=%(objectsize)")?;
+        let sizes = String::from_utf8_lossy(&sizes);
+        let bytes = sizes.lines().filter_map(|size| size.parse::<u64>().ok());
+        let bytes = bytes.fold(0, u64::saturating_add);
+        if bytes > LONGEST {
+            return Err(GitHubError::Shape {
+                what: what(),
+                answer: format!("{bytes} bytes, and one read gives {LONGEST} at most"),
+            });
+        }
+        let told = read("--batch")?;
+        let mut objects = GitObjects::of(&told);
+        let mut next = || {
+            objects.read().map_err(|error| GitHubError::Shape {
+                what: what(),
+                answer: error.to_string(),
+            })
+        };
+        if next()?.is_none() {
+            return Ok(None);
+        }
+        let mut texts = HashMap::new();
+        for path in paths {
+            // As GitHub tells it: a folder holds no text, nor does a file with a zero byte.
+            let text = match next()? {
+                Some(object) => {
+                    let blob = Some(object).filter(|object| object.kind == "blob");
+                    let text = blob.and_then(|blob| String::from_utf8(blob.data).ok());
+                    Some(text.filter(|text| !text.contains('\0')).ok_or_else(|| {
+                        GitHubError::NoText {
+                            repo: self.repo.clone(),
+                            path: (*path).to_owned(),
+                        }
+                    })?)
+                }
+                None => None,
+            };
+            texts.insert((*path).to_owned(), text);
+        }
+        Ok(Some(texts))
     }
 
     /// What `head` changes since it left `base`; none where it lacks one of them.
