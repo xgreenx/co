@@ -1,9 +1,10 @@
 //! One write of a store: what it adds stays in memory, where its own reads see it, until the write ends; then all of
 //! it lands in one commit, or none of it does.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeSet;
 use std::fs;
+use std::sync::Arc;
 
 use co_core::StoreJson;
 use indexmap::IndexMap;
@@ -11,6 +12,7 @@ use jiff::Timestamp;
 
 use super::files::OnDisk;
 use super::{CURRENT, MESSAGES, Store, StoreError};
+use crate::index::Index;
 use crate::log::{LogRow, TaskRow};
 use crate::task::TaskFile;
 
@@ -20,6 +22,8 @@ pub struct Write<'s> {
     pub(crate) store: &'s Store,
     /// Each file only co writes, as the write first read it; none when it was missing.
     base: RefCell<Vec<(String, Option<Vec<u8>>)>>,
+    /// The task index at this write's first look: nobody else writes while the lock holds.
+    pub(crate) index: OnceCell<Arc<Index>>,
     /// What the write appends to each file, in the order it first added to it.
     added: Vec<(String, Vec<u8>)>,
     /// Each hand file written whole: its content as the write read it, and the new one.
@@ -38,6 +42,7 @@ impl<'s> Write<'s> {
         Write {
             store,
             base: RefCell::default(),
+            index: OnceCell::new(),
             added: Vec::new(),
             replaced: Vec::new(),
             status: IndexMap::new(),

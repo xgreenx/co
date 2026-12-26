@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes a fresh Ubuntu 24.04 into the build server, and an old one equal to these files again. Run as root from the copied
-# folder, with the queue's public key beside it as job.pub.
+# folder, with the queue's public key beside it as job.pub, and in `commits`, if you like, what these files are.
 set -euo pipefail
 cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ]
@@ -55,4 +55,6 @@ systemctl try-restart build-job.socket
   systemctl enable -q --now "$unit.timer"
   systemctl start --no-block "$unit.service"
 done
+# The folder was emptied above, so these stand there only once every step before this one passed.
+if [ -e commits ]; then install -m 0644 commits /usr/local/lib/build-server/commits; fi
 echo "the build server is set up; journalctl -fu 'build-base@*' shows the images being made"

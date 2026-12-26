@@ -11,12 +11,13 @@ use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Brought, Carry, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
+use co_github::{Brought, Carry, Ci, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
+use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
 use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
@@ -146,6 +147,7 @@ impl Epic {
             room,
             program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
+            line: Arc::new(PlaceLine::open(self._kept.path().join(PlaceLine::FILE)).expect("a line")),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
     }
@@ -237,6 +239,109 @@ fn each_open_row_has_its_stage() {
         oven.contains(URL) && oven.contains("last change 2026-12-17T10:00:00"),
         "{oven}"
     );
+}
+
+/// `dry-developer`'s change on `branch` at `head`, which waits for a place, with the draft `own` where it has one.
+fn finished(own: Option<&str>, head: &str) -> Finished {
+    Finished {
+        member: AUTHOR.to_owned(),
+        name: "dry-developer".to_owned(),
+        repo: pull(URL).repo,
+        own: own.map(pull),
+        row: own.is_none().then(|| "T-0001/Oven".parse().expect("a row")),
+        tip: Tip {
+            branch: "oven".to_owned(),
+            head: commit_id(head),
+        },
+        since: AT.parse().expect("a moment"),
+        told: None,
+    }
+}
+
+/// Breaks: go by the draft alone, whatever was pushed to it since; go on after its author heard of a place; or let the
+/// branch of another row, or one of which nobody knows the row, free this one.
+#[test]
+fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
+    let stood = |has_request: bool, github, waits: Finished| {
+        let epic = Epic::open();
+        epic.takes("Oven");
+        if !has_request {
+            epic.closes(URL);
+        }
+        let reads = epic.reads(github);
+        reads.line.join(waits);
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let row = stages.rows.into_iter().find(|(key, _)| key.row == "Oven");
+        let (_, row) = row.expect("the row");
+        (row.stage, row.writes)
+    };
+    let draft = || {
+        let mut github = github();
+        github.ci.get_mut(URL).expect("the request").draft = true;
+        github
+    };
+    let (rests, works) = ((Stage::Waiting, Some(false)), (Stage::Working, Some(true)));
+    assert_eq!(stood(true, draft(), finished(Some(URL), HEAD)), rests);
+    assert_eq!(
+        stood(true, draft(), finished(Some(URL), MERGE)),
+        works,
+        "a push came since"
+    );
+    let heard = Finished {
+        told: Some(AT.parse().expect("a moment")),
+        ..finished(Some(URL), HEAD)
+    };
+    assert_eq!(stood(true, draft(), heard), works);
+
+    assert_eq!(stood(false, github(), finished(None, HEAD)), rests);
+    for row in [None, Some("T-0001/Door".parse().expect("a row"))] {
+        let others = Finished {
+            row,
+            ..finished(None, HEAD)
+        };
+        assert_eq!(stood(false, github(), others), works);
+    }
+}
+
+/// The author of the request has `Oven`, the member whose change it took in has `Door`. Breaks: leave `Door` with its member,
+/// who has nothing left to write; count a draft alone, and not a request with a red check or changes asked for; or free the
+/// author too.
+#[test]
+fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
+    let writes = |judged: Option<Verdict>, change: &dyn Fn(&mut Ci)| {
+        let epic = Epic::open();
+        epic.takes("Oven");
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_peer".to_owned(),
+            name: "dry-peer".to_owned(),
+            row: "Door".to_owned(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        let row = PrRow {
+            url: pull(URL),
+            row: "Oven".to_owned(),
+            beside: vec!["Door".to_owned()],
+        };
+        let judged = judged.map(|verdict| ("local_team-lead", verdict.into()));
+        let events = [("local_peer", taken.into()), (AUTHOR, row.into())];
+        for (by, body) in events.into_iter().chain(judged) {
+            epic.folder
+                .append(&epic.task, &session(by), body, None)
+                .expect("an event");
+        }
+        let mut github = github();
+        change(github.ci.get_mut(URL).expect("the request"));
+        let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
+        let rows = stages.rows.iter().filter(|(key, _)| key.row != "Sign");
+        rows.map(|(key, row)| (key.row.clone(), row.writes)).collect::<Vec<_>>()
+    };
+    let authors_alone = [("Door".to_owned(), Some(false)), ("Oven".to_owned(), Some(true))];
+    assert_eq!(writes(None, &|ci| ci.draft = true), authors_alone);
+    assert_eq!(writes(None, &|ci| ci.state = Some(RollupState::Failure)), authors_alone);
+    let changes = verdict_of("team-lead", Decision::Changes);
+    assert_eq!(writes(Some(changes), &|_| {}), authors_alone);
 }
 
 /// The time counts from the take and stops with the last merge; a row that nobody took has none. Breaks: count on after the

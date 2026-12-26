@@ -37,8 +37,7 @@ impl Command for TagArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let TagArgs { url, importance, off } = self;
         let place = &ctx.company;
-        let github = place.github()?.with_reserve();
-        let mut co = place.judging(place.store(&checked)?, &github)?;
+        let mut co = place.judging(place.store(&checked)?)?;
         let task = match off {
             true => co.untag(&url, &importance)?,
             false => co.tag(&url, &importance)?,

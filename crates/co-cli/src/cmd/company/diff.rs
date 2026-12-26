@@ -10,7 +10,7 @@ use co_github::{GitHub, Source};
 use co_messages::queue::QueueCheck;
 use co_review::change::{AtHand, Checkout};
 use co_review::company::Company;
-use co_review::diff::DiffAsk;
+use co_review::diff::{DiffAsk, Whole};
 use co_store::store::ReadStore;
 
 use crate::cmd::doers::FetchesAs as _;
@@ -47,8 +47,8 @@ impl Command for DiffArgs {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
-        let co = place.reviewing(&github)?;
-        let acting = || place.judging(place.store(&checked)?, &github);
+        let co = place.showing()?;
+        let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
         ctx.out.print(self.diff(&co, acting, (&github, &source), &cwd)?)?;
         Ok(ExitCode::SUCCESS)
@@ -78,6 +78,7 @@ impl DiffArgs {
         let asked = DiffAsk {
             pr: &pull,
             clone: clone.checkout(),
+            whole: &Whole::of(&pull, clone.checkout())?,
             since,
             on_behalf: on_behalf.as_deref(),
         };

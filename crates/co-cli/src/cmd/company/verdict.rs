@@ -19,7 +19,7 @@ use co_messages::queue::{QueueCheck, Stop};
 use co_review::answers::{AskedAt, Ring};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::{Company, CompanyError};
-use co_review::diff::DiffAsk;
+use co_review::diff::{DiffAsk, Whole};
 use co_review::early::{Early, EarlyFile};
 use co_review::findings::Findings;
 use co_review::finish::MetAnswer;
@@ -110,7 +110,7 @@ impl Command for VerdictArgs {
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
             github: &github,
-            carry: place.lent_carry(&github)?,
+            carry: Box::new(place.carry()?.map(Lent::lenient)),
             source: Source::github(place.build().fetches_as()),
         };
         self.record(place, place.store(&checked)?, reads, &mut *ctx.out)?;
@@ -123,7 +123,7 @@ pub struct VerdictReads<'g, G> {
     /// Answers for the PR's live head.
     pub github: &'g G,
     /// Tells which earlier verdicts a merge of the PR's base carried; none where the store is a copy.
-    pub carry: Option<Lent<'g>>,
+    pub carry: Box<dyn Carries<Error = CarryError> + 'g>,
     /// Where the commits come from that the reviewer's clone lacks.
     pub source: Source,
 }
@@ -154,6 +154,7 @@ impl VerdictArgs {
             None => co.diff(&DiffAsk {
                 pr: &pull,
                 clone,
+                whole: &Whole::of(&pull, clone)?,
                 since: false,
                 on_behalf: self.on_behalf.as_deref(),
             })?,
@@ -353,7 +354,7 @@ impl VerdictArgs {
         }
         let config = place.config()?;
         let mut co = Company {
-            carry: Box::new(carry),
+            carry,
             ..place.acting(store)?
         };
         let live = match (pr, &self.sha) {

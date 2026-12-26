@@ -89,6 +89,7 @@ impl Common<'_> {
             room: self.room.clone(),
             program: self.program.clone(),
             held: Mutex::default(),
+            line: self.crowd.line.clone(),
             clock: self.clock.clone(),
         };
         let stages = Arc::new(stages);
@@ -136,10 +137,13 @@ impl Common<'_> {
             self.conflicts.clone(),
             self.indexes.clone(),
             self.train.clone(),
+            self.main.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
             Arc::new(self.calls.clone()),
             self.crowd.pulls.clone(),
+            // After the open requests, so that the look it asks for reads them anew.
+            self.crowd.line.clone(),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let approves = route.approves();

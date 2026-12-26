@@ -663,6 +663,12 @@ impl Company {
             }),
             roles: vec!["developer".into()],
             repositories: vec!["acme/site".into()],
+            source: Source::File {
+                repository: "acme/site".parse()?,
+                path: "docs/printer.md".into(),
+                quote: "its own key".into(),
+            },
+            learned_in: Some("acme/site".into()),
             ..note("Unlock the label printer with its own key: https://github.com/acme/site/pull/12 has the steps.")?
         };
         let found = Topic {
@@ -684,6 +690,10 @@ impl Company {
         fs::write(self.shown(), shown)?;
         let price = Form {
             needed: on(On::Message, &[&["new price"]], &[])?,
+            source: Source::Message {
+                id: "M-000001".into(),
+                quote: "from tomorrow on".into(),
+            },
             ..note("A `new price` holds from the next morning on.")?
         };
         self.learn("2026-05-02", price, true, None)?;

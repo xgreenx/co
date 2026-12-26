@@ -267,6 +267,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             allowance: 5,
             work: PathBuf::new(),
             questions: Box::new(Untold),
+            stages: Box::new(Untold),
         };
         company.read().held()
     };

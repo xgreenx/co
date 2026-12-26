@@ -18,6 +18,7 @@ mod leftovers;
 mod machine;
 mod routes;
 mod rules;
+mod words;
 
 pub use containers::{Container, Docker, DockerError};
 pub use disk::{GaveBack, Kept, NoSize, Size, TRIMMER, TrimError, UNHURRIED};
@@ -30,3 +31,4 @@ pub use routes::{
     OwnersMachine, Power, Stands, Wish,
 };
 pub use rules::{DockerRules, Mount, MountError, MountPath};
+pub use words::{DockerWords, Ground, NotForDocker, RunOptions, Starter};
