@@ -298,5 +298,10 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     let elsewhere = "https://github.com/acme-labs/lamps/pull/3";
     write("developer", linked(elsewhere), None);
     approve(elsewhere, "peer", "developer", Vec::new());
+    // The board tells of it once its lead had half an hour.
+    case.passes(30 * 60 - 1);
+    case.look();
+    assert_eq!(unread(), [].into());
+    case.passes(1);
     assert_eq!(unread(), [pull(elsewhere)].into());
 }
