@@ -8,6 +8,7 @@ fn ran(line: &str) -> String {
     let labels = Labels {
         test_of: "shop.test-of".to_owned(),
         keep: "shop.keep".to_owned(),
+        member: None,
     };
     Unlabelled::of(line, &labels).labelled(line, "T-0001")
 }

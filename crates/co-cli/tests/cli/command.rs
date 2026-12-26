@@ -1008,6 +1008,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "docker hold T-0001 --because tests --for 20m",
                 "docker extend T-0001",
                 "docker done T-0001",
+                "docker run --rm postgres:18",
                 "next",
                 "github",
                 "github --day",

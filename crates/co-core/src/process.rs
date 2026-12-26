@@ -330,13 +330,11 @@ impl Env {
     /// PATH without the folders that hold a company shim, which would judge co's own calls again; and `tools`,
     /// where it holds a git, once and right before `/usr/bin`, so git starts without the system's stub.
     pub fn real_with(mut self, tools: &Path) -> Env {
-        let path = self
-            .0
-            .get(OsStr::new("PATH"))
-            .cloned()
-            .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        let path = self.0.get(OsStr::new("PATH")).cloned();
+        let path = path.unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        let shims = ["gh", "git", "cargo", "forge", "docker"];
         let mut dirs: Vec<PathBuf> = env::split_paths(&path)
-            .filter(|d| !["gh", "git", "cargo", "forge"].iter().any(|t| d.join(t).is_shim()))
+            .filter(|d| !shims.iter().any(|t| d.join(t).is_shim()))
             .collect();
         let system = dirs.iter().position(|d| d == Path::new(SYSTEM_BIN));
         if let Some(system) = system
