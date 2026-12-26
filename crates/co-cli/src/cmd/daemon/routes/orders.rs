@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread;
 
 use co_core::Acts;
-use co_github::AskAgain;
+use co_github::{AskAgain, Mirrors, Source};
 use co_messages::answer::Served;
 use co_messages::msg::order::RunOrderRoute;
 use co_messages::msg::run_order::RunOrders;
@@ -13,7 +13,10 @@ use co_watch::deploys::DeployRow;
 use super::Handlers;
 use crate::cmd::daemon::Serves;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::doers::CompanyDoers;
+use crate::cmd::doers::{CompanyDoers, FetchesAs as _};
+
+/// The folder of the daemon's state that holds the copies in which a start again reads a run's workflows.
+const HEADS: &str = "run-heads";
 
 impl Common<'_> {
     /// The handler of the orders on runs; none for a daemon over a copy of the store, which starts nothing on GitHub,
@@ -58,6 +61,10 @@ impl Common<'_> {
             acts: Arc::new(acts),
             deploys: deploys.into_iter().map(|row| (row.repo, row.workflow)).collect(),
             again: AskAgain::default(),
+            copies: Mirrors {
+                folder: folder.join(HEADS),
+                source: Source::github(daemon.build.fetches_as()),
+            },
         })
     }
 }

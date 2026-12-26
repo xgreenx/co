@@ -2,13 +2,15 @@
 //! daemon writes it down from its start to what GitHub showed.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_core::{Acts, At, Doer, RunRef};
-use co_fixtures::github::{Answer, ScriptedGh, nothing_before};
-use co_github::{Act, ActError, Acting, AskAgain, Before, HeldBack, Seen};
+use co_core::{Account, Acts, At, Doer, RunRef};
+use co_fixtures::Suite;
+use co_fixtures::github::{Answer, Repo as _, ScriptedGh, nothing_before};
+use co_github::{Act, ActError, Acting, AskAgain, Before, FetchLogin, HeldBack, Mirrors, Seen, Source};
 use co_messages::envelope::MessageId;
 use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
 use co_messages::msg::run_order::RunOrders;
@@ -23,15 +25,70 @@ fn run() -> RunRef {
     RUN.parse().expect("a run")
 }
 
-/// GitHub's answer for run 7, with each `"field": value` of `with` in place of the usual one.
-fn github_run(with: &[(&str, &str)]) -> String {
+/// The usual workflow, which calls one of its own repository's.
+const CI: (&str, &str) = (
+    ".github/workflows/ci.yml",
+    "jobs:\n  test:\n    uses: Ada/Company/.github/workflows/test.yml@main\n",
+);
+
+/// The repository of run 7 as GitHub serves its commits, with one commit, the run's head.
+struct Origin {
+    suite: Suite,
+    head: String,
+}
+
+impl Origin {
+    /// The repository whose head holds `files`, each by its path and text.
+    fn with(files: &[(&str, &str)]) -> Origin {
+        let suite = Suite::open().expect("a folder");
+        let at = suite.root().join("work");
+        at.init("main");
+        for (file, text) in files {
+            let path = at.join(file);
+            fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+            fs::write(path, text).expect("a file");
+        }
+        let head = at.commit_all("workflows");
+        let origin = suite.root().join("ada/company.git");
+        fs::create_dir_all(&origin).expect("a folder");
+        at.run(&["clone", "-q", "--bare", ".", &origin.display().to_string()]);
+        Origin { suite, head }
+    }
+
+    /// The copies the daemon reads it in.
+    fn copies(&self) -> Mirrors {
+        Mirrors {
+            folder: self.suite.root().join("mirrors"),
+            source: Source {
+                address: format!("file://{}/", self.suite.root().display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+            },
+        }
+    }
+}
+
+/// Copies of a repository that serves nothing, for orders that read no commit.
+fn nowhere() -> Mirrors {
+    Mirrors {
+        folder: "no copies".into(),
+        source: Source {
+            address: "file:///no-origin/".to_owned(),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+        },
+    }
+}
+
+/// GitHub's answer for run 7 at `head`, with each `"field": value` of `with` in place of the usual one.
+fn github_run(head: &str, with: &[(&str, &str)]) -> String {
     let mut fields = vec![
         ("id", "7".to_owned()),
         ("html_url", format!("\"{RUN}\"")),
         ("path", "\".github/workflows/ci.yml\"".to_owned()),
         ("head_repository", r#"{"full_name": "Ada/company"}"#.to_owned()),
         ("head_branch", "\"main\"".to_owned()),
-        ("head_sha", format!("\"{HEAD}\"")),
+        ("head_sha", format!("\"{head}\"")),
         ("event", "\"push\"".to_owned()),
         ("status", "\"completed\"".to_owned()),
         ("conclusion", "\"failure\"".to_owned()),
@@ -57,6 +114,7 @@ fn github_run(with: &[(&str, &str)]) -> String {
 #[derive(Default)]
 struct Hands {
     started: Mutex<Vec<Act>>,
+    doers: Mutex<Vec<Doer>>,
     shows: Mutex<Option<Seen>>,
 }
 
@@ -75,6 +133,10 @@ impl Hands {
     fn started(&self) -> Vec<Act> {
         self.started.lock().expect("the starts").clone()
     }
+
+    fn doers(&self) -> Vec<Doer> {
+        self.doers.lock().expect("the doers").clone()
+    }
 }
 
 impl Acting for Hands {
@@ -85,8 +147,9 @@ impl Acting for Hands {
         })
     }
 
-    fn start(&self, act: &Act, _: &Doer, before: &Before) -> Seen {
+    fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
         self.started.lock().expect("the starts").push(act.clone());
+        self.doers.lock().expect("the doers").push(doer.clone());
         self.seen(act, before, None)
     }
 
@@ -125,20 +188,21 @@ fn ordered(does: OnRun, run: Option<RunRef>, re: Option<MessageId>) -> RunOrder 
 }
 
 impl Desk {
-    /// The answer to orders over this desk, with GitHub's run answered `github` and its acts by `hands`, done by the
-    /// App where `app`.
-    fn orders(&self, github: &ScriptedGh, hands: &Arc<Hands>, app: bool) -> RunOrders {
+    /// The answer to orders over this desk, with GitHub's run answered `github`, its commits read in `copies` and its
+    /// acts by `hands`, in a company with the App.
+    fn orders(&self, github: &ScriptedGh, hands: &Arc<Hands>, copies: Mirrors) -> RunOrders {
         RunOrders {
             sending: self.sending.clone(),
             staff: Arc::clone(&self.sending.staff),
             github: Arc::new(github.gh()),
             acting: hands.clone(),
-            acts: Arc::new(Acts::read(Path::new("no folder"), app).expect("the usual doers")),
+            acts: Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers")),
             deploys: BTreeSet::from([(run().repo, "deploy.yml".to_owned())]),
             again: AskAgain {
                 times: 0,
                 apart: Duration::ZERO,
             },
+            copies,
         }
     }
 
@@ -160,12 +224,13 @@ impl Desk {
 
 /// Break: take the attempt from the order's count, or leave the order open once GitHub shows the new attempt.
 #[test]
-fn a_manager_s_order_starts_the_run_again_as_the_app_and_ends_with_what_github_showed() {
+fn a_manager_s_order_starts_the_run_again_and_ends_with_what_github_showed() {
     let desk = Desk::new();
-    let github = ScriptedGh::new(&[Answer::ok(github_run(&[]))]);
+    let origin = Origin::with(&[CI]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
     let hands = Hands::showing(runs());
     let seen = desk.order(
-        desk.orders(&github, &hands, true),
+        desk.orders(&github, &hands, origin.copies()),
         BOSS,
         &ordered(OnRun::Again, Some(run()), None),
     );
@@ -173,7 +238,7 @@ fn a_manager_s_order_starts_the_run_again_as_the_app_and_ends_with_what_github_s
     let again = Act::Rerun {
         run: run(),
         attempt: 2,
-        head: HEAD.parse().expect("a sha"),
+        head: origin.head.parse().expect("a sha"),
     };
     assert_eq!(hands.started(), [again]);
     assert_eq!((desk.open_orders(), desk.next()), (Vec::new(), 2));
@@ -183,10 +248,10 @@ fn a_manager_s_order_starts_the_run_again_as_the_app_and_ends_with_what_github_s
 #[test]
 fn a_member_who_is_no_manager_orders_nothing() {
     let desk = Desk::new();
-    let github = ScriptedGh::new(&[Answer::ok(github_run(&[]))]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(HEAD, &[]))]);
     let hands = Hands::showing(runs());
     let refused = desk.order(
-        desk.orders(&github, &hands, true),
+        desk.orders(&github, &hands, nowhere()),
         ME,
         &ordered(OnRun::Stop, Some(run()), None),
     );
@@ -197,19 +262,77 @@ fn a_member_who_is_no_manager_orders_nothing() {
     assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
 }
 
-/// Break: let a company without the App start the run as its owner.
+/// A start again and a stop go by the login the company merges with, which the App's rights don't widen.
+///
+/// Break: act as whoever starts a workflow.
 #[test]
-fn an_order_acts_as_the_app_alone() {
+fn an_order_acts_by_the_login_that_merges() {
     let desk = Desk::new();
-    let github = ScriptedGh::new(&[Answer::ok(github_run(&[]))]);
+    let origin = Origin::with(&[CI]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
     let hands = Hands::showing(runs());
-    let refused = desk.order(
-        desk.orders(&github, &hands, false),
+    let seen = desk.order(
+        desk.orders(&github, &hands, origin.copies()),
         BOSS,
         &ordered(OnRun::Again, Some(run()), None),
     );
-    let why = refused.expect_err("the owner's login does no order");
-    assert!(why.contains("not as the App"), "{why}");
+    assert_eq!(seen, Ok(runs()));
+    assert_eq!(hands.doers(), [Doer::Account(Account::Owner)]);
+}
+
+/// A start again changes who GitHub names as the attempt's starter, so it is refused where a file under `.github/`
+/// reads that name, where a workflow calls one of another repository, and where the files can't be read; a stop, which
+/// changes no starter, ends the same runs.
+///
+/// Break: start any run again without reading its workflows.
+#[test]
+fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() {
+    let starter = "jobs:\n  gate:\n    if: github.triggering_actor == 'ada'\n";
+    let cases: [(&[(&str, &str)], &str); 3] = [
+        (&[(".github/workflows/ci.yml", starter)], "names triggering_actor"),
+        (
+            &[CI, (".github/actions/gate/action.yml", starter)],
+            "names triggering_actor",
+        ),
+        (
+            &[(
+                ".github/workflows/ci.yml",
+                "jobs:\n  build:\n    uses: 'eve/tools/.github/workflows/build.yml@main'\n",
+            )],
+            "another repository",
+        ),
+    ];
+    for (files, said) in cases {
+        let desk = Desk::new();
+        let origin = Origin::with(files);
+        let answer = || {
+            Answer::ok(github_run(
+                &origin.head,
+                &[("status", r#""in_progress""#), ("conclusion", "null")],
+            ))
+        };
+        let github = ScriptedGh::new(&[answer(), answer()]);
+        let hands = Hands::showing(runs());
+        let orders = || desk.orders(&github, &hands, origin.copies());
+        let refused = desk.order(orders(), BOSS, &ordered(OnRun::Again, Some(run()), None));
+        let why = refused.expect_err(said);
+        assert!(why.contains(said), "{said}: {why}");
+        assert!(hands.started().is_empty(), "{said}");
+        let stopped = desk.order(orders(), BOSS, &ordered(OnRun::Stop, Some(run()), None));
+        assert_eq!(stopped, Ok(runs()), "{said}");
+    }
+
+    let desk = Desk::new();
+    let origin = Origin::with(&[CI]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(HEAD, &[]))]);
+    let hands = Hands::showing(runs());
+    let refused = desk.order(
+        desk.orders(&github, &hands, origin.copies()),
+        BOSS,
+        &ordered(OnRun::Again, Some(run()), None),
+    );
+    let why = refused.expect_err("a head GitHub doesn't serve");
+    assert!(why.contains("can't be read"), "{why}");
     assert!(hands.started().is_empty());
 }
 
@@ -236,10 +359,10 @@ fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_ha
     ];
     for (with, said) in cases {
         let desk = Desk::new();
-        let github = ScriptedGh::new(&[Answer::ok(github_run(with))]);
+        let github = ScriptedGh::new(&[Answer::ok(github_run(HEAD, with))]);
         let hands = Hands::showing(runs());
         let refused = desk.order(
-            desk.orders(&github, &hands, true),
+            desk.orders(&github, &hands, nowhere()),
             BOSS,
             &ordered(OnRun::Again, Some(run()), None),
         );
@@ -255,15 +378,18 @@ fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_ha
 #[test]
 fn a_run_started_by_hand_is_stopped() {
     let desk = Desk::new();
-    let github = ScriptedGh::new(&[Answer::ok(github_run(&[
-        ("event", r#""workflow_dispatch""#),
-        ("status", r#""in_progress""#),
-        ("conclusion", "null"),
-    ]))]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(
+        HEAD,
+        &[
+            ("event", r#""workflow_dispatch""#),
+            ("status", r#""in_progress""#),
+            ("conclusion", "null"),
+        ],
+    ))]);
     let hands = Hands::showing(runs());
     assert_eq!(
         desk.order(
-            desk.orders(&github, &hands, true),
+            desk.orders(&github, &hands, nowhere()),
             BOSS,
             &ordered(OnRun::Stop, Some(run()), None)
         ),
@@ -277,11 +403,11 @@ fn a_run_started_by_hand_is_stopped() {
 #[test]
 fn an_order_in_answer_to_a_message_acts_on_the_run_that_message_names() {
     let desk = Desk::new();
-    let github = ScriptedGh::new(&[Answer::ok(github_run(&[]))]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(HEAD, &[]))]);
     let hands = Hands::showing(Seen::Done { link: None, by: None });
     let asked = desk.send(ME, "boss", &format!("Please stop {RUN}: it hangs."));
     let other: RunRef = "https://github.com/ada/company/actions/runs/8".parse().expect("a run");
-    let orders = || desk.orders(&github, &hands, true);
+    let orders = || desk.orders(&github, &hands, nowhere());
     let refused = desk.order(orders(), BOSS, &ordered(OnRun::Stop, Some(other), Some(asked)));
     assert!(refused.expect_err("another run").contains("not for"));
     assert!(hands.started().is_empty());
@@ -305,9 +431,10 @@ fn an_order_in_answer_to_a_message_acts_on_the_run_that_message_names() {
 #[test]
 fn a_second_order_on_a_run_waits_for_the_first_to_end() {
     let desk = Desk::new();
-    let github = ScriptedGh::new(&[Answer::ok(github_run(&[]))]);
+    let origin = Origin::with(&[CI]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
     let hands = Hands::showing(unknown());
-    let orders = || desk.orders(&github, &hands, true);
+    let orders = || desk.orders(&github, &hands, origin.copies());
     assert_eq!(
         desk.order(orders(), BOSS, &ordered(OnRun::Again, Some(run()), None)),
         Ok(unknown())

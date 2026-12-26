@@ -1,5 +1,5 @@
 //! The answer to `order.run`: a manager has a workflow run started again or stopped. The daemon reads the run first,
-//! acts as the App alone, writes the order down before its start, and answers with what GitHub showed.
+//! acts by the login that merges, writes the order down before its start, and answers with what GitHub showed.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -9,8 +9,15 @@ use crate::members::Staff;
 use crate::messages::record::{MessageId, OrderStarted};
 use crate::msg::order::{OnRun, RunOrder, RunOrderRoute};
 use crate::send::Sending;
-use co_core::{Account, Acts, Conclusion, Doer, Kind, Refusal, Repo, RunRef};
-use co_github::{Act, Acting, ActionsRun, AskAgain, Gh, RunStatus, Seen};
+use co_core::{Acts, Conclusion, Doer, Kind, Refusal, Repo, RunRef, Sha};
+use co_github::{Act, Acting, ActionsRun, AskAgain, Gh, Mirrors, RunStatus, Seen};
+
+/// The folder whose files a start again reads at the run's head.
+const WORKFLOWS: &str = ".github";
+/// The key of GitHub's context that names who started a run's attempt, which a start again by another login changes.
+const STARTER: &str = "triggering_actor";
+/// A call of a reusable workflow of a repository named by its owner and name, as `git grep -E` matches it.
+const CALLED: &str = r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
 
 /// The daemon's answer to managers' orders on runs.
 pub struct RunOrders {
@@ -28,6 +35,8 @@ pub struct RunOrders {
     pub deploys: BTreeSet<(Repo, String)>,
     /// How GitHub is asked again for an end it doesn't show yet.
     pub again: AskAgain,
+    /// The copies of the repositories, in which a start again reads the workflows at the run's head.
+    pub copies: Mirrors,
 }
 
 /// What GitHub shows of an ordered act, as the order reads it.
@@ -99,6 +108,40 @@ impl RunOrders {
         }
     }
 
+    /// Why a start again of `run` at `head` is refused: a file under `.github/` there names who started the attempt,
+    /// which a start again by another login changes, or calls a workflow of another repository, whose text is not
+    /// read; or the files can't be read.
+    fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
+        let copy = self.copies.of(&run.repo);
+        let found = copy.hold(head).and_then(|()| {
+            let naming = copy.grep(head, WORKFLOWS, &["-l", "-F", "-e", STARTER])?;
+            let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;
+            Ok((naming, calls))
+        });
+        let (naming, calls) = match found {
+            Ok(found) => found,
+            Err(error) => return Some(format!("the workflows of {run} at {head} can't be read: {error}")),
+        };
+        if !naming.is_empty() {
+            return Some(format!(
+                "{} at {head} names {STARTER}, which a start again changes: its owner starts it",
+                naming.join(", ")
+            ));
+        }
+        let elsewhere = |call: &String| {
+            let called = call
+                .trim_start_matches("uses:")
+                .trim_start()
+                .trim_start_matches(['\'', '"']);
+            let mut parts = called.splitn(3, '/');
+            let (owner, name) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+            !format!("{owner}/{name}").eq_ignore_ascii_case(run.repo.as_str())
+        };
+        calls.iter().find(|call| elsewhere(call)).map(|call| {
+            format!("a workflow of {run} at {head} calls one of another repository, whose text is not read: `{call}`")
+        })
+    }
+
     /// Reads each order without an end, which a stop of the daemon leaves, and ends those GitHub took or refused by
     /// now: at the daemon's start, and before each order.
     pub fn settle(&self) {
@@ -143,15 +186,20 @@ impl Answer<RunOrderRoute> for Arc<RunOrders> {
             return Err(Refusal::new("only a manager orders a run started again or stopped"));
         }
         let run = self.run(asking, &order)?;
-        let doer = self.acts.of_member(Kind::Apply, &run.repo);
-        if *doer != Doer::Account(Account::App) {
+        let doer = self.acts.of_member(Kind::Merge, &run.repo);
+        if !matches!(doer, Doer::Account(_)) {
             return Err(Refusal::new(format!(
-                "a run of {} is started as {doer}, not as the App: an order acts as the App alone",
+                "{} merges by {doer}: an order acts by an account alone",
                 run.repo
             )));
         }
         let now = self.github.run(&run).map_err(Refusal::of)?;
         if let Some(why) = self.refuses(&run, &now, order.does) {
+            return Err(Refusal::new(why));
+        }
+        if order.does == OnRun::Again
+            && let Some(why) = self.unread(&run, &now.head_sha)
+        {
             return Err(Refusal::new(why));
         }
         self.settle();
