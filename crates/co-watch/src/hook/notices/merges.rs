@@ -51,11 +51,12 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Reads GitHub's state of `pr` once when an ask is parked until it, an item on the owner's list waits on it or an
-    /// open task links or joined it, at no GitHub call when none does: takes the items off once it merged or closed, logs
-    /// that for the parked asks, tells of it, then records its state in each such task whose record differs, and tells the reviewers a push to an open one left behind and its member of a
-    /// person's commit. Recording a task's last merge may close the task, so a merge or close left untold stays
-    /// unrecorded too, for the next event or start; one recorded here was told, and a later event on the PR tells it to
-    /// nobody. `linked` names who hears of `pr`.
+    /// open task links or joined it, at no GitHub call when none does: takes the items off once it merged or closed,
+    /// logs that for the parked asks, tells of it, then records its state in each such task whose record differs, and
+    /// tells the reviewers a push to an open one left behind and its member of a person's commit. Recording a task's
+    /// last merge may close the task, so a merge or close left untold stays unrecorded too, for the next event or
+    /// start; one recorded here was told, and a later event on the PR tells it to nobody. `linked` names who hears of
+    /// `pr`.
     pub(crate) fn moved(
         &mut self,
         pr: &PullRequestRef,
