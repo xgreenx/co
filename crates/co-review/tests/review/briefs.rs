@@ -281,6 +281,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
             never: Never::Repos(vec![task.repos[0].parse()?]),
             reason: "a test".into(),
         }],
+        ..StaffLimits::default()
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
     let one = task.free(line, &roster, &limits)?;
@@ -324,6 +325,7 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
             never: Never::Anything,
             reason: "a test".into(),
         }],
+        ..StaffLimits::default()
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
     let one = task.free(line, &roster, &limits)?;
