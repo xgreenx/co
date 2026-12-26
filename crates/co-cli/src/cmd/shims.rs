@@ -310,7 +310,8 @@ impl RealGh<'_> {
         let Advice { lines, text, mut input } = match shim.advice(&self.args, &mut io::stdin(), |args| {
             match self.asked(&OwnersRead::of(args, &shim).ok()?) {
                 Ok(Answered::Shown(shown)) => Some(shown),
-                Ok(Answered::Spent(_)) | Err(_) => None,
+                // A look at a login is not worth a wait for a place.
+                Ok(Answered::Spent(_) | Answered::Full) | Err(_) => None,
             }
         }) {
             Ok(advice) => advice,

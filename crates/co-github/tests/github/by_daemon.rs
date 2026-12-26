@@ -527,7 +527,7 @@ fn a_caller_names_neither_the_base_of_a_request_nor_a_head_it_left() {
         };
         ask.of(&daemon.0)
     };
-    assert!(matches!(read(&opened(pr(), HEAD)), Told::Read(_)));
+    assert!(matches!(read(&opened(pr(), HEAD)), Told::Read { .. }));
     let moved = read(&opened(pr(), OLDER));
     assert!(
         matches!(&moved, Told::Unread(Cause { why, answered: true, .. }) if why.contains("moved from")),
@@ -570,7 +570,7 @@ fn each_page_on_the_owners_login_is_a_call_of_its_own() {
         let gh = ScriptedGh::new(&[page(next, "[]"), page(last, "[]")]);
         let told = read.of(&gh.gh().metered(Purse(AtomicUsize::new(calls))));
         match whole {
-            true => assert!(matches!(told, Told::Read(_)), "{told:?}"),
+            true => assert!(matches!(told, Told::Read { .. }), "{told:?}"),
             false => assert!(matches!(&told, Told::Spent(why) if why == "used up"), "{told:?}"),
         }
         assert_eq!(gh.tokens().len(), calls);
