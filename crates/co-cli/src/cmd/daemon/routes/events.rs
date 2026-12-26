@@ -159,10 +159,18 @@ impl Common<'_> {
             program: self.program.clone(),
             held: Mutex::default(),
             line: self.crowd.line.clone(),
+            runs: self.row_runs.clone(),
             last: LastTold::open(home.state_dir(id).join(LastTold::FILE)),
             clock: self.clock.clone(),
         };
         let stages = Arc::new(stages);
+        let read =
+            Arc::clone(&self.row_runs).follow(self.room.clone(), self.clock.clone());
+        read.map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: the thread of the rows' runs did not start: {error}"
+            ))
+        })?;
         self.daemon.stages.follow(Arc::clone(&stages));
         let followed = Arc::clone(&stages).follow();
         followed.map_err(|error| {

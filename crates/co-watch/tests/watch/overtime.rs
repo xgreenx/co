@@ -13,6 +13,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Clock as _,
 };
 use co_messages::messages::{
     WatcherNotice,
@@ -37,6 +38,8 @@ use co_store::{
 use co_watch::{
     duty::Passed,
     overtime::Overtime,
+    placeline::PlaceLine,
+    rowruns::RowRuns,
 };
 
 use crate::duties::Desk;
@@ -148,10 +151,19 @@ impl Desk {
             "[points]\n1 = \"15m\"\n3 = \"40m\"\n",
         )
         .unwrap();
+        let line = PlaceLine::open(
+            self.tasks.root().join(PlaceLine::FILE),
+            Arc::clone(&self.room),
+            Arc::new(self.tasks.clock().clone()),
+        )
+        .unwrap();
+        let runs = RowRuns::of(Some(Runs::at(queue).unwrap()));
+        runs.renew(self.tasks.clock().now()).unwrap();
         let mut duty = Overtime {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
-            runs: Runs::at(queue).unwrap(),
+            runs: Arc::new(runs),
+            line: Arc::new(line),
             build: Build::at(build),
             sends: self.duties.sends.clone(),
         };
@@ -258,7 +270,7 @@ fn a_member_is_asked_once_at_half_of_the_time_and_once_at_its_end() {
         half,
         [
             "The time of T-0001/Oven is half over: 20 min used of 40 min, and no request is open. What holds it up, and is \
-             there a quicker way? Most of it went to work: `co` saw 0 min in reviews and 0 min in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m \
+             there a quicker way? Most of it went to work, 20 min of it writing: `co` saw 0 min in reviews and 0 min in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m \
           --row T-0001/Oven`, so that it is mended for everybody. Leave out no review and no test for the time."
         ]
     );

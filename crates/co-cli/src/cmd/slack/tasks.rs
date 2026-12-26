@@ -248,7 +248,7 @@ impl ChatTasks {
             Handover::Taken => vec![self.to_managers(
                 format!(
                     "{from} gives a task, {id}:\n{words}\n{NO_RIGHT} Open it with `co task new \"<title>\" --repo \
-                     <owner/name> --slack {id}`."
+                     <owner/name> --goal \"<what it is for>\" --slack {id}`."
                 ),
                 true,
             )?],

@@ -222,6 +222,7 @@ pub(crate) fn created() -> Body {
     Created {
         title: "Shop".into(),
         repos: vec!["acme/shop".into()],
+        differs: None,
     }
     .into()
 }
@@ -488,6 +489,7 @@ fn no_event_names_what_the_page_never_shows() {
     let named = Created {
         title: "After T-0008".into(),
         repos: Vec::new(),
+        differs: None,
     };
     page.log("T-0005", 0, "local_manager", named.into());
     page.log("T-0005", 2, "local_dev", taken("Till"));

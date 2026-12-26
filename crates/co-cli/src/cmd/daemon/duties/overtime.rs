@@ -15,12 +15,19 @@ use crate::cmd::daemon::{
 impl Starting<'_> {
     /// Starts [`Overtime`].
     pub(crate) fn overtime(&mut self) -> Result<(), Refusal> {
-        let Common { daemon, room, .. } = self.common;
+        let Common {
+            daemon,
+            room,
+            crowd,
+            row_runs,
+            ..
+        } = self.common;
         let build = Build::at(daemon.main.join(BUILD));
         let overtime = Overtime {
             store: Arc::clone(daemon.store.reading()),
             room: Arc::clone(room),
-            runs: self.queue()?,
+            runs: Arc::clone(row_runs),
+            line: Arc::clone(&crowd.line),
             build,
             sends: self.duties.sends.clone(),
         };

@@ -233,7 +233,7 @@ fn a_feature_without_its_work_writes_nothing() -> Outcome {
         .plan(&desk.rewrite(HandFile::Plan, &plan("Files"), None))?;
     let file = new_features(&desk.task);
     let own = format!("task = \"{}\"\n", desk.task);
-    let new_task = "task = { title = \"Mail\", repos = [\"acme/shop\"] }\n";
+    let new_task = "task = { title = \"Mail\", repos = [\"acme/shop\"], goal = \"Mail for the shop.\" }\n";
     let points = "points = 3,";
     for (was, now, why) in [
         (own.as_str(), "", "missing field `task`"),

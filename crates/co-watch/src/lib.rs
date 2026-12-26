@@ -71,6 +71,7 @@ pub mod resolved;
 pub mod ring;
 pub mod ringing;
 pub mod rowfree;
+pub mod rowruns;
 mod rowtimes;
 pub mod runends;
 pub mod runners;
