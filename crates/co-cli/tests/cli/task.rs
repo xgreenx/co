@@ -179,7 +179,7 @@ fn a_lead_says_whether_a_task_is_still_needed() {
 #[test]
 fn a_lead_gives_a_task_another_title() {
     let case = Case::new();
-    let names = |key: &str, title: &str| case.co(key, &["task", "title", &case.staffed, title], &[]);
+    let names = |key: &str, title: &str| case.co(key, &["task", "title", &case.staffed], &[title]);
     let other = names("developer", "Buy seeds");
     assert_eq!((other.code, other.out.as_str()), (Some(1), ""), "{}", other.err);
     for title in [" ", "Buy\nseeds"] {
