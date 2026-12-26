@@ -901,6 +901,41 @@ fn an_ask_after_a_look_asks_github_nothing() {
     assert!(github.asked.lock().expect("the reads").is_empty());
 }
 
+/// Break: list a draft among what waits for a role.
+#[test]
+fn a_draft_waits_for_no_role() {
+    let desk = Desk::open();
+    desk.self_review(HEAD);
+    let waiting = |draft: bool| {
+        let running = Ci {
+            draft,
+            ..ci(HEAD, RollupState::Pending, &[])
+        };
+        let mut github = github(running);
+        github.add(URL, HEAD, &["src/lib.rs"]);
+        let github = Arc::new(github);
+        let cache = TempDir::new().expect("a folder");
+        let standings = Arc::new(OpenRequests::of(room(cache.path())));
+        let reading = github.clone();
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            merge: desk.config.approvals.merge.clone(),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        standings.look(&looks, &KeptFiles::default()).expect("a look");
+        let queues = Queues {
+            store: Arc::clone(desk.folder.shared().reading()),
+            standings,
+            limits: StaffLimits::default(),
+        };
+        let queue = queues.serve(()).expect("the queue").queue;
+        queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>()
+    };
+    assert_eq!([waiting(false) > 0, waiting(true) > 0], [true, false]);
+}
+
 /// Breaks, each in turn: keep no list; keep it at another head, or past the hour; keep a list that was not read.
 #[test]
 fn a_prs_files_are_read_once_for_a_head_and_an_hour() {

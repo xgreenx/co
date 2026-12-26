@@ -300,6 +300,9 @@ pub struct SentTo {
     /// The merge line it answers as a notice, which stays open until its pull request merges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<MessageId>,
+    /// The draft it names beside a word of a review: nobody reviews one. The sender alone reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<PullRequestRef>,
 }
 
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.

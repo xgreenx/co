@@ -156,9 +156,16 @@ pub struct PullRequest {
     pub head_branch: String,
     /// The base as [`Base::tip`] tells it; none where it was not read.
     pub base_sha: Option<Sha>,
+    /// Whether GitHub marks it a draft, which it still does once a draft closed.
+    pub draft: bool,
 }
 
 impl PullRequest {
+    /// Whether its author has yet to mark it ready.
+    pub fn unready(&self) -> bool {
+        self.draft && self.state == PrState::Open
+    }
+
     /// Whether someone outside the company opened it: a person other than the owner.
     pub fn outside(&self) -> bool {
         self.author.opened_outside(self.bot)

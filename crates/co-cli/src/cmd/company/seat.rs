@@ -1,0 +1,34 @@
+//! `co pr take`: a review taken.
+
+use std::process::ExitCode;
+
+use clap::Args;
+use co_core::daemon::ask;
+use co_core::{PullRequestRef, Refusal};
+use co_messages::queue::QueueCheck;
+use co_watch::calls::TakeRoute;
+
+use crate::cmd::msg::{ANSWER, Print};
+use crate::{Checked, Command, Context};
+
+/// Take a review: the seat of this PR that is open to your role, or without a link the one that has waited longest. It
+/// prints what the ask says that you get for it, and your verdict ends that ask. A second time, for a review of yours that
+/// takes longer, it keeps the seat for as long again.
+#[derive(Debug, Args)]
+pub struct SeatArgs {
+    /// https://github.com/<owner>/<repo>/pull/<n>
+    url: Option<PullRequestRef>,
+}
+
+impl Command for SeatArgs {
+    /// Someone else's request waits for it, so it waits on nothing.
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Resolve
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let ask = ask::<TakeRoute>(ctx.company.daemon()?, &self.url, ANSWER)?;
+        ctx.out.print(format_args!("{ask}\n"))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}

@@ -10,7 +10,9 @@ use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
-use co_core::{Clock as _, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _};
+use co_core::{
+    Clock as _, Conclusion, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _,
+};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -214,7 +216,7 @@ impl GitHub for Gh {
         if let Some(repo) = repo {
             args.extend(["--repo", repo.as_str()]);
         }
-        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
+        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
         args.extend(["--json", fields]);
         let out = self.api.pauses.ask(None, Quota::GraphQl, || {
             self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
@@ -502,7 +504,15 @@ impl GitHub for Gh {
             .api
             .of(repo)
             .jobs(&format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100"))?;
-        Ok(jobs.into_iter().map(JobAttempt::from).collect())
+        let mut attempts: Vec<JobAttempt> = jobs.into_iter().map(JobAttempt::from).collect();
+        let cut = |job: &&mut JobAttempt| job.machine && job.conclusion == Some(Conclusion::Cancelled);
+        for job in attempts.iter_mut().filter(cut) {
+            // GitHub ends one that hangs and one that a person stops alike; its note tells them apart.
+            if self.annotations(repo, job.id)?.iter().any(Annotation::over_time) {
+                job.conclusion = Some(Conclusion::TimedOut);
+            }
+        }
+        Ok(attempts)
     }
 
     fn job_log(&self, repo: &Repo, job: u64) -> Result<String> {

@@ -1,11 +1,12 @@
 //! approvals.toml: the roles, and who may ready, merge, release or push.
 
 use std::collections::BTreeMap;
+use std::iter;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use regex::{Captures, Regex};
+use regex::{Match, Regex};
 use serde::{Deserialize, Serialize};
 
 use crate::named;
@@ -106,6 +107,9 @@ struct Gates {
     push: GateRow,
 }
 
+/// The most bytes that name a credential before its value, as `secret_access_key=` does.
+const LONGEST_NAME: usize = 64;
+
 /// The shapes of a credential that a table of approvals.toml refuses.
 #[derive(Deserialize)]
 pub struct CredentialShapes {
@@ -127,6 +131,40 @@ impl CredentialShapes {
             })
         };
         self.refuse.iter().map(compiled).collect()
+    }
+
+    /// Each credential of the kind `shape` in `text`. What a shape's `mixed` group names, when it has one, holds a digit
+    /// and a letter: a word alone is none, and another credential may begin inside it.
+    pub fn each<'t>(shape: &Regex, text: &'t str) -> impl Iterator<Item = Match<'t>> {
+        let mut from = 0;
+        iter::from_fn(move || {
+            loop {
+                text.get(from..)?;
+                let found = shape.captures_at(text, from)?;
+                let whole = found.get(0)?;
+                let first = text.get(whole.start()..)?.chars().next().map_or(1, char::len_utf8);
+                let next = whole.start() + first;
+                match found
+                    .name("mixed")
+                    .filter(|value| !CredentialShapes::mixed(value.as_str()))
+                {
+                    // A later start inside the word ends where it ends, no more mixed; what counts has its name near there.
+                    Some(word) => {
+                        let name = text.floor_char_boundary(word.end().saturating_sub(LONGEST_NAME));
+                        from = name.max(word.start()).max(next);
+                    }
+                    None => {
+                        from = whole.end().max(next);
+                        return Some(whole);
+                    }
+                }
+            }
+        })
+    }
+
+    fn mixed(value: &str) -> bool {
+        let has = |kind: fn(&char) -> bool| value.chars().any(|c| kind(&c));
+        has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)
     }
 }
 
@@ -181,18 +219,19 @@ impl Approvals {
         self.secret(text).or_else(|| Approvals::found(&self.note_secrets, text))
     }
 
-    fn found(kinds: &[Regex], text: &str) -> Option<String> {
-        let first = |kind: &Regex| kind.captures_iter(text).find(Approvals::counts)?.get(0);
-        let found = kinds.iter().find_map(first)?;
-        Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
+    /// The shape by which `text` holds a credential that a note may not, as the settings write it, or none.
+    pub fn note_shape(&self, text: &str) -> Option<&str> {
+        let mut shapes = self.secrets.iter().chain(&*self.note_secrets);
+        shapes
+            .find(|shape| CredentialShapes::each(shape, text).next().is_some())
+            .map(Regex::as_str)
     }
 
-    /// Whether what a pattern's `mixed` group names, when it has one, holds a digit and a letter: a word alone is none.
-    pub fn counts(found: &Captures<'_>) -> bool {
-        found.name("mixed").is_none_or(|value| {
-            let has = |kind: fn(&char) -> bool| value.as_str().chars().any(|c| kind(&c));
-            has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)
-        })
+    fn found(kinds: &[Regex], text: &str) -> Option<String> {
+        let found = kinds
+            .iter()
+            .find_map(|kind| CredentialShapes::each(kind, text).next())?;
+        Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
     }
 
     /// The gate `name`; every gate is present once loaded.

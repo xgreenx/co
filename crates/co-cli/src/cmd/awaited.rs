@@ -22,12 +22,14 @@ use co_messages::question::{About, AboutError};
 use co_messages::queue::QueueCheck;
 
 use self::button::{Acts, ButtonArgs, Now};
+use self::hint::Hint;
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
 use super::question::{AlikeArgs, Joined};
 use crate::{Checked, Command, Context, NO};
 use co_store::called::called;
 
 pub mod button;
+pub mod hint;
 
 /// `co wait`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -511,7 +513,7 @@ pub(crate) struct Hinted<'a>(pub(crate) Option<&'a Details>);
 
 impl fmt::Display for Hinted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hints = self.0.map(Details::hints).unwrap_or_default();
+        let hints = self.0.map(Hint::of).unwrap_or_default();
         hints.iter().try_for_each(|hint| writeln!(f, "hint: {hint}"))
     }
 }

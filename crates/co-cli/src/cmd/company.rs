@@ -16,6 +16,7 @@ mod merge;
 mod plan;
 mod resolve;
 mod route;
+mod seat;
 mod state;
 mod step;
 mod tag;
@@ -71,6 +72,7 @@ pub use merge::MergeArgs;
 pub use plan::PlanArgs;
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
+pub use seat::SeatArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use tag::TagArgs;
@@ -146,6 +148,7 @@ handed! {
         Link(LinkArgs),
         Join(JoinArgs),
         Tag(TagArgs),
+        Take(SeatArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }
@@ -331,14 +334,7 @@ impl crate::Company<'_> {
     }
 }
 
-/// The messages a write sends as the caller's own over `msg.send`, once it landed: each rings a live session and
-/// waits in a down one's inbox. What came of them is printed to `out`.
-struct Post<'p, 'c> {
-    place: &'p crate::Company<'c>,
-    out: &'p mut dyn Write,
-}
-
-impl Post<'_, '_> {
+impl crate::Company<'_> {
     /// Sends `text` to `member`, a session id, as `kind`: who got it and whose session rang.
     fn send(&self, member: &str, text: String, kind: Kind) -> Result<SentTo, Refusal> {
         let outgoing = Outgoing {
@@ -348,9 +344,25 @@ impl Post<'_, '_> {
             no_deadline: false,
             merge: None,
         };
-        Ok(ask::<SendRoute>(self.place.daemon()?, &outgoing, ANSWER)?)
+        Ok(ask::<SendRoute>(self.daemon()?, &outgoing, ANSWER)?)
     }
 
+    /// Sends `text` to `member` as `kind`. Answers who got it with which message.
+    pub(crate) fn tell(&self, member: &str, text: String, kind: Kind) -> Result<String, Refusal> {
+        let sent = self.send(member, text, kind)?;
+        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
+        Ok(format!("{} with {}", names.join(", "), sent.id))
+    }
+}
+
+/// The messages a write sends as the caller's own over `msg.send`, once it landed: each rings a live session and
+/// waits in a down one's inbox. What came of them is printed to `out`.
+struct Post<'p, 'c> {
+    place: &'p crate::Company<'c>,
+    out: &'p mut dyn Write,
+}
+
+impl Post<'_, '_> {
     /// Prints the piece the caller, who ended a row or let one go, starts next, where there is one to name.
     fn next_piece(&mut self) -> Result<(), Refusal> {
         match ask::<PieceRoute>(self.place.daemon()?, &PieceAsk::Ended, ANSWER) {
@@ -370,7 +382,7 @@ impl Post<'_, '_> {
 
     /// Sends `text` to `member` as `kind` and prints who got it.
     fn tell(&mut self, member: &str, text: String, kind: Kind) -> Result<(), Refusal> {
-        let sent = self.send(member, text, kind)?;
+        let sent = self.place.send(member, text, kind)?;
         self.out.print(Sent {
             address: member,
             sent: &sent,

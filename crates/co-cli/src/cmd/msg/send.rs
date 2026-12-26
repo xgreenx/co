@@ -646,6 +646,13 @@ impl fmt::Display for Sent<'_> {
             write!(f, "; {name} was {deaf}")?;
         }
         writeln!(f)?;
+        if let Some(pr) = &self.sent.draft {
+            writeln!(
+                f,
+                "{pr} is a draft, which nobody reviews: make it ready with `gh pr ready`, and `co` calls its reviewers by \
+                 itself."
+            )?;
+        }
         for over in &self.sent.passed_over {
             writeln!(f, "passed over {over}.")?;
         }

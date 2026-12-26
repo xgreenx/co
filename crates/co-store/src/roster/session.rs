@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::sync::Arc;
 
-use co_core::{CompanySession, Env, HOST_SESSION, Home, LauncherRoots, Pid, Refuses, SessionRecords, System};
+use co_core::{CompanySession, Env, HOST_SESSION, Home, LauncherRoots, Pid, Refuses, SessionRecords, System, WATCHER};
 use thiserror::Error;
 
 use super::callers::Callers;
@@ -37,6 +37,14 @@ impl Refuses for SessionError {}
 impl Session {
     /// The forms [`Session::is_id`] takes, for a refusal to name.
     pub const ID_FORMS: &str = "a local_… id from the desktop app or a headless Claude session's id";
+
+    /// The one under which the daemon writes what no member did.
+    pub fn watcher() -> Session {
+        Session {
+            id: WATCHER.to_owned(),
+            claude: None,
+        }
+    }
 
     /// Whether `value` is a session id: a desktop session's `local_…` id, its first character a lowercase letter or
     /// digit and the rest those or `-`, or a headless claude's lowercase uuid.

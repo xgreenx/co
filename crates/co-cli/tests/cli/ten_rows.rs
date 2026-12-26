@@ -347,6 +347,7 @@ fn sent(outgoing: &Outgoing) -> SentTo {
         }],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     }

@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Build, Env, Home, System};
+use co_core::{Build, Config, Env, Home, System};
 use co_fixtures::Program as _;
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -120,6 +120,7 @@ impl Office {
                 program: self.at("claude"),
                 env: Env::current(),
                 folder: self.home.path().to_owned(),
+                approvals: Config::load(&Build::compiled()).unwrap().approvals,
             },
         };
         assert_eq!(duty.pass(&mut self.told, now.parse().unwrap()).unwrap(), []);
@@ -228,12 +229,15 @@ fn a_day_is_paid_for_once_whatever_ends_its_session() {
 /// Breaks: start the reader over a key; write what the key is; or say nothing of a chat that is no longer the manager's.
 #[test]
 fn a_key_or_an_empty_chat_stops_the_day_and_its_file_says_so() {
-    let key = concat!("sk-", "ant-made0up0for0the0test0only0aaaaaaaaaa");
+    let key = "made-up-key-0123456789abcdefghijABCDEFGHIJ012345";
     let mut office = Office::open();
     office.chat("manager", &[("2026-12-25T06:00:00Z", key)]);
     office.pass("2026-12-26T05:00:00Z");
     let list = office.list(LAST);
-    assert!(list.contains("\"Anthropic or OpenAI key\" at line 2"), "{list}");
+    assert!(
+        list.contains("line 2 of the day's text has the shape `made-up-key-[A-Za-z0-9]{36,}`"),
+        "{list}"
+    );
     assert!(!list.contains("made0up"), "{list}");
 
     let mut idle = Office::open();

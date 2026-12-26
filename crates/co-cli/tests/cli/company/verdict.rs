@@ -238,6 +238,33 @@ card = "cards/developer.md:5"
     assert!(!desk.thread().exists(), "no verdict is recorded");
 }
 
+/// Breaks: record a review of a draft; refuse its author's; lose the words; print none once it is ready; or print them
+/// again after the verdict.
+#[test]
+fn a_review_of_a_draft_is_not_recorded_and_its_words_wait() {
+    let mut desk = Desk::new();
+    desk.github.drafts.insert(URL.to_owned());
+    let refused = desk.verdict("peer", &[URL]).expect_err("a draft").to_string();
+    assert!(refused.contains("is a draft") && !refused.contains("kept"), "{refused}");
+    let early = desk.verdict("peer", &[URL, "changes", "--sha", HEAD, "--note", "a race in the menu"]);
+    let early = early.expect_err("a draft").to_string();
+    assert!(
+        early.contains("is a draft") && early.contains("Your words are kept"),
+        "{early}"
+    );
+    assert!(!desk.thread().exists(), "no verdict is recorded");
+    desk.judge("developer", &["approve"]);
+
+    desk.github.drafts.clear();
+    let offered = desk.verdict("peer", &[URL]).expect("the words");
+    for part in ["a race in the menu", "changes", HEAD] {
+        assert!(offered.contains(part), "{part}: {offered}");
+    }
+    desk.judge("peer", &["approve"]);
+    let none = desk.verdict("peer", &[URL]).expect_err("nothing is kept").to_string();
+    assert!(none.starts_with("name the decision"), "{none}");
+}
+
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
 /// and a route verdict names a file that is no thread.
 #[test]

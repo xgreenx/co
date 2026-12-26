@@ -64,6 +64,7 @@ use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
+use co_watch::calls::HearRoute;
 use co_watch::duty::{Duty, Tell};
 use co_watch::event::ApprovedRoute;
 use co_watch::resolved::{Resolved as OpenRows, ResolvedTold};
@@ -125,6 +126,8 @@ struct Queue {
     rest: Option<GivenRest>,
     /// The news of the tasks the caller runs.
     news: Option<GivenNews>,
+    /// The open review that the caller hears of.
+    review: Option<String>,
 }
 
 /// The line of a next piece.
@@ -192,6 +195,7 @@ impl Post {
             to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         }
@@ -330,6 +334,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),

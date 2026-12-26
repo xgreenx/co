@@ -22,6 +22,7 @@ pub mod company;
 pub mod crowd;
 pub mod decided;
 pub mod diff;
+pub mod early;
 mod features;
 pub mod fence;
 pub mod findings;

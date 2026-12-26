@@ -14,6 +14,9 @@ use jiff::Timestamp;
 
 use crate::cmd::offer::LiveOffers;
 
+/// How the message to a lead begins; how long the rows were free follows.
+pub const NOBODY_TOOK: &str = "Nobody took these free rows ";
+
 /// The duty over the rows that members heard of and nobody took.
 pub struct LeftFree {
     /// Who hears of a free row.
@@ -66,7 +69,7 @@ impl Duty for LeftFree {
         }
         tells.extend(lists.into_iter().map(|(lead, rows)| {
             let text = format!(
-                "Nobody took these free rows in the {} minutes after their offer. Change what keeps members from \
+                "{NOBODY_TOOK}in the {} minutes after their offer. Change what keeps members from \
                  them.\n{}",
                 OFFERED.as_mins(),
                 rows.join("\n")
