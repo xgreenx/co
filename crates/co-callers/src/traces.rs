@@ -3,14 +3,32 @@
 
 #[cfg(doc)]
 use crate::Changed;
-use crate::index::Index;
-use crate::walk::Above;
-use crate::{Entry, Kind, Place, Source, Step, Way};
+use crate::{
+    Entry,
+    Kind,
+    Place,
+    Source,
+    Step,
+    Way,
+    index::Index,
+    walk::Above,
+};
 use co_core::Sha;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque, hash_map};
-use std::fmt;
-use std::ops::Range;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        HashSet,
+        VecDeque,
+        hash_map,
+    },
+    fmt,
+    ops::Range,
+};
 
 /// The form that [`Traces::written`] writes. A later form reads this one too: it adds fields that may be missing.
 const FORM: u32 = 2;
@@ -125,12 +143,20 @@ impl fmt::Display for Count {
 }
 
 impl Traces {
-    pub(crate) fn of(above: &Above<'_, '_>, head: Sha, index: &Index, behind: u32) -> Traces {
+    pub(crate) fn of(
+        above: &Above<'_, '_>,
+        head: Sha,
+        index: &Index,
+        behind: u32,
+    ) -> Traces {
         let graph = above.graph;
         let starts: BTreeSet<u32> = graph.starts().collect();
         // What has an entry point above it, and each changed name.
         let below = above.below();
-        let mut open: Vec<u32> = above.items().filter(|item| graph.entry(*item).is_some()).collect();
+        let mut open: Vec<u32> = above
+            .items()
+            .filter(|item| graph.entry(*item).is_some())
+            .collect();
         let mut kept: BTreeSet<u32> = open.iter().copied().collect();
         while let Some(by) = open.pop() {
             for (item, _) in below.get(&by).into_iter().flatten() {
@@ -175,7 +201,10 @@ impl Traces {
                         name: name.to_owned(),
                         tested,
                     }),
-                    open_end: unreached.contains(item).then(|| above.open_end(*item)).flatten(),
+                    open_end: unreached
+                        .contains(item)
+                        .then(|| above.open_end(*item))
+                        .flatten(),
                 })
                 .collect(),
         }
@@ -232,7 +261,8 @@ impl Traces {
     pub fn shortest<'p>(&self, of: impl Into<Pick<'p>>) -> Vec<Way> {
         let above = self.above();
         let mut open: VecDeque<usize> = self.starts(of.into()).collect();
-        let mut came: HashMap<usize, Option<&Link>> = open.iter().map(|start| (*start, None)).collect();
+        let mut came: HashMap<usize, Option<&Link>> =
+            open.iter().map(|start| (*start, None)).collect();
         let mut arrived = HashSet::new();
         let mut ways = Vec::new();
         while let Some(item) = open.pop_front() {
@@ -272,7 +302,11 @@ impl Traces {
     fn starts(&self, of: Pick<'_>) -> impl Iterator<Item = usize> {
         let items = self.items.iter().zip(0..);
         items
-            .filter(move |(item, _)| item.changed && item.name == of.name && of.at.is_none_or(|at| item.at == *at))
+            .filter(move |(item, _)| {
+                item.changed
+                    && item.name == of.name
+                    && of.at.is_none_or(|at| item.at == *at)
+            })
             .map(|(_, at)| at)
     }
 
@@ -317,7 +351,12 @@ impl Traces {
 
     /// How many ways lead up from `start`, by those from each of its callers, which `known` keeps; none where they come
     /// back in a circle, or are too many for a number.
-    fn sum(&self, start: usize, above: &[Vec<&Link>], known: &mut HashMap<usize, usize>) -> Option<usize> {
+    fn sum(
+        &self,
+        start: usize,
+        above: &[Vec<&Link>],
+        known: &mut HashMap<usize, usize>,
+    ) -> Option<usize> {
         // Each item that is open, with how many of its callers are summed, and that sum.
         let mut open: Vec<(usize, usize, usize)> = Vec::new();
         let mut on: HashSet<usize> = HashSet::new();
@@ -398,12 +437,20 @@ impl Traces {
     }
 
     /// Adds what `item` reaches by `next` and `seen` lacks to `order`, each after all that it reaches.
-    fn after(item: usize, next: &[Vec<usize>], seen: &mut [bool], order: &mut Vec<usize>) {
+    fn after(
+        item: usize,
+        next: &[Vec<usize>],
+        seen: &mut [bool],
+        order: &mut Vec<usize>,
+    ) {
         let mut open = vec![(item, 0)];
         if seen.get(item).copied().unwrap_or(true) {
             return;
         }
-        seen.iter_mut().skip(item).take(1).for_each(|seen| *seen = true);
+        seen.iter_mut()
+            .skip(item)
+            .take(1)
+            .for_each(|seen| *seen = true);
         while let Some((item, at)) = open.pop() {
             match next.get(item).and_then(|next| next.get(at)) {
                 None => order.push(item),
@@ -449,7 +496,11 @@ impl<'t> Each<'t> {
                 continue;
             };
             let item = *item;
-            let link = self.above.get(item).and_then(|above| above.get(*tried)).copied();
+            let link = self
+                .above
+                .get(item)
+                .and_then(|above| above.get(*tried))
+                .copied();
             *tried += 1;
             match link {
                 Some(link) if self.on.get(link.by) == Some(&false) => {

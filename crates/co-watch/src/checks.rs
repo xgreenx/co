@@ -10,33 +10,83 @@ mod mcp_server;
 mod role_pin;
 mod same_copy;
 
-use std::collections::{BTreeMap, HashSet};
-use std::convert::Infallible;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
-use std::{fs, io};
+use std::{
+    collections::{
+        BTreeMap,
+        HashSet,
+    },
+    convert::Infallible,
+    fs,
+    io,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Build, Command, CommandRunner, ConfigError, Env, ProgramFile, RunError};
-use co_docker::{Docker, DockerError};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    ConfigError,
+    Env,
+    ProgramFile,
+    RunError,
+};
+use co_docker::{
+    Docker,
+    DockerError,
+};
 use co_github::GitHub;
 use co_messages::messages::record::Wake;
-use jiff::{Span, SpanRelativeTo, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Span,
+    SpanRelativeTo,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::day::DAY;
-use crate::diskspace::Room;
-use crate::dockerkeep::DockerHeard;
-use crate::duty::{Duty, News, RETRY, Tell};
-use crate::tried::Tried;
-use daemon_cost::{Judged, Looked};
+use crate::{
+    day::DAY,
+    diskspace::Room,
+    dockerkeep::DockerHeard,
+    duty::{
+        Duty,
+        News,
+        RETRY,
+        Tell,
+    },
+    tried::Tried,
+};
+use daemon_cost::{
+    Judged,
+    Looked,
+};
 
-pub use daemon_cost::{Costs, DaemonCost, OwnCosts, Worked};
+pub use daemon_cost::{
+    Costs,
+    DaemonCost,
+    OwnCosts,
+    Worked,
+};
 pub use deployed_image::DeployedImage;
 pub use docker_disk::DockerDisk;
-pub use docker_tests::{DockerTests, LabelsNow, TestsError, TestsOf};
-pub use mcp_server::{McpServer, McpServerError};
-pub use role_pin::{RolePin, RolePinError};
+pub use docker_tests::{
+    DockerTests,
+    LabelsNow,
+    TestsError,
+    TestsOf,
+};
+pub use mcp_server::{
+    McpServer,
+    McpServerError,
+};
+pub use role_pin::{
+    RolePin,
+    RolePinError,
+};
 pub use same_copy::SameCopy;
 
 /// The table in the build folder.
@@ -157,7 +207,12 @@ impl TryFrom<Written> for Check {
         let (Some(work), None) = (works.next(), works.next()) else {
             return Err(NoCheck::NotOne(name));
         };
-        Ok(Check { name, work, every, to })
+        Ok(Check {
+            name,
+            work,
+            every,
+            to,
+        })
     }
 }
 
@@ -189,7 +244,9 @@ impl TryFrom<String> for Every {
     type Error = NoPace;
 
     fn try_from(text: String) -> Result<Every, NoPace> {
-        let length = text.parse::<Span>()?.to_duration(SpanRelativeTo::days_are_24_hours())?;
+        let length = text
+            .parse::<Span>()?
+            .to_duration(SpanRelativeTo::days_are_24_hours())?;
         match Duration::try_from(length) {
             Ok(length) if length >= Duration::from_secs(60) => Ok(Every(length)),
             _ => Err(NoPace::Short(text)),
@@ -233,7 +290,10 @@ impl Check {
 impl Room {
     /// `[room]` of `checks.toml` in `build`; the defaults where there is no such file or table.
     pub fn in_build(build: &Build) -> Result<Room, ConfigError> {
-        Ok(build.read_if_there::<ChecksFile>(FILE)?.unwrap_or_default().room)
+        Ok(build
+            .read_if_there::<ChecksFile>(FILE)?
+            .unwrap_or_default()
+            .room)
     }
 }
 
@@ -260,7 +320,13 @@ pub struct Checks<R> {
 impl<R> Checks<R> {
     /// The duty that runs `checks` in the checkout `main` by `runner`, each program with [`KEPT`] of `env`; co's own look
     /// at what `own` names.
-    pub fn new(checks: Vec<Check>, main: PathBuf, runner: R, mut env: Env, own: OwnChecks) -> Checks<R> {
+    pub fn new(
+        checks: Vec<Check>,
+        main: PathBuf,
+        runner: R,
+        mut env: Env,
+        own: OwnChecks,
+    ) -> Checks<R> {
         env.0.retain(|name, _| KEPT.iter().any(|kept| name == kept));
         Checks {
             checks,
@@ -288,7 +354,9 @@ impl<R> Checks<R> {
                 ..
             } => self.docker.as_ref().is_none_or(DockerHeard::answers),
             // It removes, so it runs in the daemon that keeps the machine alone, never in one over a copy of the store.
-            Work::DockerTests(_) => self.docker.as_ref().is_some_and(DockerHeard::answers),
+            Work::DockerTests(_) => {
+                self.docker.as_ref().is_some_and(DockerHeard::answers)
+            }
             Work::Run { needs: None, .. }
             | Work::DockerDisk(_)
             | Work::DaemonCost(_)
@@ -354,10 +422,19 @@ enum Found {
 
 impl<R: CommandRunner> Checks<R> {
     /// What `check` finds at `now`, after its run `last`.
-    fn found(&self, check: &Check, last: Option<Ran>, now: Timestamp) -> Result<Found, CheckError> {
+    fn found(
+        &self,
+        check: &Check,
+        last: Option<Ran>,
+        now: Timestamp,
+    ) -> Result<Found, CheckError> {
         Ok(match &check.work {
-            Work::Run { program, .. } => Found::Said(self.printed(program)?, Ran::At(now)),
-            Work::RolePin(pin) => Found::Said(pin.trailing(&self.main, &*self.own.github)?, Ran::At(now)),
+            Work::Run { program, .. } => {
+                Found::Said(self.printed(program)?, Ran::At(now))
+            }
+            Work::RolePin(pin) => {
+                Found::Said(pin.trailing(&self.main, &*self.own.github)?, Ran::At(now))
+            }
             Work::McpServer(server) => {
                 let home = self.own.tests.home.path();
                 let text = server.lacking(home, &self.main, &self.runner, &self.env)?;
@@ -398,8 +475,13 @@ impl<R: CommandRunner> Checks<R> {
                     Some(Ran::Judged(last)) => Some(last),
                     Some(Ran::At(_) | Ran::Over { .. }) | None => None,
                 };
-                match cost.judged(&*self.own.costs, last, now).map_err(CheckError::Cost)? {
-                    Looked::Judged(text, judged) => Found::Said(text, Ran::Judged(judged)),
+                match cost
+                    .judged(&*self.own.costs, last, now)
+                    .map_err(CheckError::Cost)?
+                {
+                    Looked::Judged(text, judged) => {
+                        Found::Said(text, Ran::Judged(judged))
+                    }
                     Looked::Later(left) => Found::Later(left),
                 }
             }
@@ -479,7 +561,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
     }
 
     /// A check that fails is logged and stays due, as does one that Docker left while it ran.
-    fn pass(&mut self, told: &mut ChecksTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut ChecksTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         told.0
             .retain(|name, _| self.checks.iter().any(|check| check.name == *name));
         let mut tells = Vec::new();
@@ -488,7 +574,9 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         for check in &self.checks {
             let Every(every) = check.every;
             let last = told.0.get(&check.name).copied();
-            let since = last.map(|ran| Duration::try_from(now.duration_since(ran.at())).unwrap_or_default());
+            let since = last.map(|ran| {
+                Duration::try_from(now.duration_since(ran.at())).unwrap_or_default()
+            });
             if let Some(left) = since
                 .and_then(|since| every.checked_sub(since))
                 .filter(|left| !left.is_zero())

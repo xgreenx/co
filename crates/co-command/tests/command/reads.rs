@@ -1,12 +1,39 @@
 //! A member's reads on the owner's login: which words are one, how gh gets them, and what the daemon gives.
 
-use std::sync::{Arc, Barrier, Mutex};
-use std::thread;
+use std::{
+    sync::{
+        Arc,
+        Barrier,
+        Mutex,
+    },
+    thread,
+};
 
-use co_command::reads::{AT_ONCE, Answered, Here, MOST, NoRead, Of, OwnersGh, Read, ReadError, Shown};
-use co_core::{Clock, Command, CommandRunner, Done, Repo, RunError};
+use co_command::reads::{
+    AT_ONCE,
+    Answered,
+    Here,
+    MOST,
+    NoRead,
+    Of,
+    OwnersGh,
+    Read,
+    ReadError,
+    Shown,
+};
+use co_core::{
+    Clock,
+    Command,
+    CommandRunner,
+    Done,
+    Repo,
+    RunError,
+};
 use co_fixtures::clock::Hands;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 /// A folder of ada/company, on the branch `oven`.
 struct Folder;
@@ -40,25 +67,40 @@ fn gh_gets_words_put_together_anew() {
         ),
         ("-R o/r pr view 9", "pr view --repo=o/r -- 9"),
         ("pr view", "pr view --repo=ada/company -- oven"),
-        ("pr view https://github.com/o/r/pull/9/files", "pr view --repo=o/r -- 9"),
+        (
+            "pr view https://github.com/o/r/pull/9/files",
+            "pr view --repo=o/r -- 9",
+        ),
         (
             "pr view -R a/b https://github.com/o/r/pull/9",
             "pr view --repo=o/r -- 9",
         ),
-        ("pr checks 9 --required", "pr checks --repo=ada/company --required -- 9"),
+        (
+            "pr checks 9 --required",
+            "pr checks --repo=ada/company --required -- 9",
+        ),
         (
             "pr list -L5 -s=all --search is:open~oven",
             "pr list --repo=ada/company --limit=5 --state=all --search=is:open oven",
         ),
-        ("issue view 4 -c", "issue view --repo=ada/company --comments -- 4"),
+        (
+            "issue view 4 -c",
+            "issue view --repo=ada/company --comments -- 4",
+        ),
         ("release view", "release view --repo=ada/company"),
         (
             "release view pkg/v1.2.0-rc.1",
             "release view --repo=ada/company -- pkg/v1.2.0-rc.1",
         ),
         ("pr view #9", "pr view --repo=ada/company -- #9"),
-        ("pr view feat/oven_2", "pr view --repo=ada/company -- feat/oven_2"),
-        ("release list -R https://github.com/o/r", "release list --repo=o/r"),
+        (
+            "pr view feat/oven_2",
+            "pr view --repo=ada/company -- feat/oven_2",
+        ),
+        (
+            "release list -R https://github.com/o/r",
+            "release list --repo=o/r",
+        ),
         ("repo view", "repo view -- ada/company"),
         ("repo view O/R --json name", "repo view --json=name -- o/r"),
         ("repo list ada -L 9", "repo list --limit=9 -- ada"),
@@ -85,7 +127,11 @@ fn gh_gets_words_put_together_anew() {
         assert_eq!(got, gets, "{asked}");
         // The daemon reads the same out of what is sent.
         let sent = serde_json::to_string(&read).expect("words");
-        assert_eq!(serde_json::from_str::<Read>(&sent).expect("a read"), read, "{asked}");
+        assert_eq!(
+            serde_json::from_str::<Read>(&sent).expect("a read"),
+            read,
+            "{asked}"
+        );
     }
 }
 
@@ -312,7 +358,8 @@ fn on_ada(account: &str) -> bool {
 #[test]
 fn a_member_gets_what_gh_prints_and_its_exit_code() {
     let gh = Gh::of("private", b"open\n");
-    let shown = owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
+    let shown =
+        owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
     let shown = shown.expect("an answer");
     let printed = Shown {
         out: "open\n".to_owned(),
@@ -336,7 +383,8 @@ fn outside_the_app_s_accounts_a_public_repository_alone_is_read() {
     let refused = owners(&closed, Hands::at(noon())).read(&elsewhere, on_ada);
     assert!(matches!(refused, Err(ReadError::Private(_))), "{refused:?}");
     assert_eq!(closed.started().len(), 1, "the read itself did not run");
-    let account = owners(&closed, Hands::at(noon())).read(&read("repo list o").expect("a read"), on_ada);
+    let account = owners(&closed, Hands::at(noon()))
+        .read(&read("repo list o").expect("a read"), on_ada);
     assert!(matches!(account, Err(ReadError::Outside(_))), "{account:?}");
 
     let clock = Hands::at(noon());
@@ -360,8 +408,16 @@ fn a_look_that_failed_says_so() {
     ] {
         let reads = OwnersGh::of(Fails(said), Hands::at(noon()), "gh".into(), "/".into());
         let refused = reads.read(&elsewhere, on_ada).expect_err("a refusal");
-        assert_eq!(matches!(refused, ReadError::Private(_)), private, "{refused}");
-        assert_eq!(refused.to_string().contains("HTTP 502"), !private, "{refused}");
+        assert_eq!(
+            matches!(refused, ReadError::Private(_)),
+            private,
+            "{refused}"
+        );
+        assert_eq!(
+            refused.to_string().contains("HTTP 502"),
+            !private,
+            "{refused}"
+        );
     }
 }
 
@@ -407,12 +463,16 @@ impl CommandRunner for Pages {
         started.push(line);
         let page = started.len();
         let link = |page: usize, rel: &str| {
-            format!("<https://api.github.com/repositories/1/pulls?per_page=100&page={page}>; rel=\"{rel}\"")
+            format!(
+                "<https://api.github.com/repositories/1/pulls?per_page=100&page={page}>; rel=\"{rel}\""
+            )
         };
         let mut links = vec![link(1, "prev")];
         links.extend((page < self.all).then(|| link(page + 1, "next")));
         let links = links.join(", ");
-        let stdout = format!("HTTP/2.0 200 OK\r\nLink: {links}\r\nX-Other: 1\r\n\r\n[{page},\"]\"]");
+        let stdout = format!(
+            "HTTP/2.0 200 OK\r\nLink: {links}\r\nX-Other: 1\r\n\r\n[{page},\"]\"]"
+        );
         Ok(Done {
             program: "gh".to_owned(),
             code: Some(0),
@@ -431,13 +491,23 @@ fn a_route_s_pages_are_asked_for_one_by_one() {
     let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
     let shown = |line: &str| {
         let shown = reads.read(&read(line).expect("a read"), on_ada);
-        gh.started.lock().expect("the calls").drain(..).for_each(drop);
+        gh.started
+            .lock()
+            .expect("the calls")
+            .drain(..)
+            .for_each(drop);
         shown.expect("an answer").out
     };
     let asked = "api repos/ada/company/pulls?state=all&per_page=1 --paginate -X GET -f base=main -f per_page=2";
-    reads.read(&read(asked).expect("a read"), on_ada).expect("an answer");
+    reads
+        .read(&read(asked).expect("a read"), on_ada)
+        .expect("an answer");
     let first = "gh api --method=GET --raw-field=base=main --include -- repos/ada/company/pulls?state=all&per_page=100";
-    let next = |page| format!("gh api --method=GET --include -- repos/ada/company/pulls?per_page=100&page={page}");
+    let next = |page| {
+        format!(
+            "gh api --method=GET --include -- repos/ada/company/pulls?per_page=100&page={page}"
+        )
+    };
     let started: Vec<_> = gh.started.lock().expect("the calls").drain(..).collect();
     assert_eq!(started, [first.to_owned(), next(2), next(3)]);
 
@@ -470,8 +540,16 @@ fn a_route_with_too_many_pages_ends_at_the_most() {
 #[test]
 fn reads_leave_the_daemon_places_for_all_else() {
     let gate = Arc::new(Barrier::new(AT_ONCE + 1));
-    let reads = OwnersGh::of(Gate(gate.clone()), Hands::at(noon()), "gh".into(), "/".into());
-    let (held, free) = (read("pr view 9").expect("a read"), read("pr view 1").expect("a read"));
+    let reads = OwnersGh::of(
+        Gate(gate.clone()),
+        Hands::at(noon()),
+        "gh".into(),
+        "/".into(),
+    );
+    let (held, free) = (
+        read("pr view 9").expect("a read"),
+        read("pr view 1").expect("a read"),
+    );
     thread::scope(|scope| {
         let running: Vec<_> = (0..AT_ONCE)
             .map(|_| scope.spawn(|| reads.read(&held, on_ada).is_ok()))
@@ -502,7 +580,8 @@ fn gh_s_environment_is_the_same_for_all() {
 #[test]
 fn what_is_no_text_is_not_given() {
     let gh = Gh::of("private", &[0xff, 0xfe]);
-    let given = owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
+    let given =
+        owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
     assert!(matches!(given, Err(ReadError::NoText)), "{given:?}");
 }
 

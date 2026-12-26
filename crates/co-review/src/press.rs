@@ -3,18 +3,63 @@
 
 use std::sync::OnceLock;
 
-use co_core::{Critical, PrState, PullRequestRef, Ruling};
-use co_github::{FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
-use co_messages::button::fixed::{Fixed, Look};
-use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
-use co_messages::queue::HeldPr;
-use co_store::store::ReadStore;
-use co_store::task::{Carries, CarryError, ChangedPaths, Judge, NoReviews, Task, Tasks as _};
+use co_core::{
+    Critical,
+    PrState,
+    PullRequestRef,
+    Ruling,
+};
+use co_github::{
+    FileDiff,
+    Gh,
+    GitHub,
+    MergeMethod,
+    MergeStatus,
+};
+use co_messages::{
+    button::{
+        Act,
+        Buttons,
+        Doing,
+        Shown,
+        ShownPart,
+        fixed::{
+            Fixed,
+            Look,
+        },
+    },
+    queue::HeldPr,
+};
+use co_store::{
+    store::ReadStore,
+    task::{
+        Carries,
+        CarryError,
+        ChangedPaths,
+        Judge,
+        NoReviews,
+        Task,
+        Tasks as _,
+    },
+};
 
-use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
-use crate::plain::Plain as _;
-use crate::state::{Kept, State};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    merge::{
+        MergeRequest,
+        PartStop,
+        Stop,
+        StopKind,
+    },
+    plain::Plain as _,
+    state::{
+        Kept,
+        State,
+    },
+};
 
 /// What stands on the requests that a joint one brings in.
 #[derive(Default)]
@@ -37,11 +82,18 @@ impl State {
             MergeMethod::Squash => merge.methods.squash,
         };
         match how {
-            _ if !allowed => Some(format!("{} doesn't allow this kind of merge ({how}).", pr.repo)),
-            // One in conflict can't be rebased either, and that is told as the conflict.
-            MergeMethod::Rebase if !merge.rebaseable && merge.status != MergeStatus::Dirty => Some(format!(
-                "GitHub can't put {pr} on top of the branch it merges into. Its author has to update it."
+            _ if !allowed => Some(format!(
+                "{} doesn't allow this kind of merge ({how}).",
+                pr.repo
             )),
+            // One in conflict can't be rebased either, and that is told as the conflict.
+            MergeMethod::Rebase
+                if !merge.rebaseable && merge.status != MergeStatus::Dirty =>
+            {
+                Some(format!(
+                    "GitHub can't put {pr} on top of the branch it merges into. Its author has to update it."
+                ))
+            }
             _ => None,
         }
     }
@@ -50,7 +102,12 @@ impl State {
 impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
     /// `approves` the owner's approval goes first, but on a pull request of their own, which GitHub lets nobody approve.
-    pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
+    pub fn merge_of(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        approves: bool,
+    ) -> Result<Act, CompanyError> {
         let standing = self.state(github, pr)?.standing;
         let request = MergeRequest {
             pr: pr.clone(),
@@ -71,7 +128,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     }
 
     /// The approval of `pr` at the commit it ends at now.
-    pub fn approval_of(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Act, CompanyError> {
+    pub fn approval_of(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Act, CompanyError> {
         let standing = self.state(github, pr)?.standing;
         Ok(Act::Approve {
             pr: pr.clone(),
@@ -81,28 +142,44 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
 
     /// What the owner reads of the requests that `request` joins. Nothing tells a press that it is of a joint request but
     /// the parts its head holds.
-    fn parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<Parts, CompanyError> {
+    fn parts(
+        &self,
+        github: &impl GitHub,
+        request: MergeRequest,
+    ) -> Result<Parts, CompanyError> {
         let mut parts = Parts::default();
         // Its description is read from GitHub only where a hold may stand, a stop does or a task asks at all.
         if !self.holds.may_be()
             && self.staff()?.hold.is_none()
-            && self.store.as_ref().tasks()?.iter().all(Task::merges_without_owner)
+            && self
+                .store
+                .as_ref()
+                .tasks()?
+                .iter()
+                .all(Task::merges_without_owner)
         {
             return Ok(parts);
         }
-        for stop in self.stopped_parts(github, &MergeRequest { joint: true, ..request })? {
+        for stop in self.stopped_parts(
+            github,
+            &MergeRequest {
+                joint: true,
+                ..request
+            },
+        )? {
             match stop {
                 PartStop::Held(hold) => parts.held.push(hold),
                 // The stop is the owner's own, and the press is too.
                 PartStop::Stopped { part, .. } => {
-                    parts
-                        .stopped
-                        .push(format!("It also brings in {part}, which belongs to work you stopped."));
+                    parts.stopped.push(format!(
+                        "It also brings in {part}, which belongs to work you stopped."
+                    ));
                 }
                 PartStop::AsksOwner { part, task } => {
-                    parts
-                        .asking
-                        .push(format!("{part}, which it joins: {}", Critical::Task(task).plain()));
+                    parts.asking.push(format!(
+                        "{part}, which it joins: {}",
+                        Critical::Task(task).plain()
+                    ));
                 }
             }
         }
@@ -137,7 +214,9 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         buttons: &Buttons,
         act: &Act,
     ) -> Result<Option<Look>, CompanyError> {
-        self.look_by(github, buttons, act, |company, pr| company.state(github, pr).map(Some))
+        self.look_by(github, buttons, act, |company, pr| {
+            company.state(github, pr).map(Some)
+        })
     }
 
     /// [`Company::before_press`] by what was `kept` of GitHub's answers and by the `files` as it listed them: `github`
@@ -228,19 +307,23 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 }
                 StopKind::Conflict => blocks.push(why),
                 StopKind::Approval if approves => {} // the press gives it
-                StopKind::Approval | StopKind::Rule | StopKind::Denied if merges.is_some() => {
+                StopKind::Approval | StopKind::Rule | StopKind::Denied
+                    if merges.is_some() =>
+                {
                     notes.push(format!(
                         "{why} If you press, we try to merge it anyway; GitHub may refuse."
                     ));
                 }
-                StopKind::Approval | StopKind::Rule | StopKind::Denied => blocks.push(why),
+                StopKind::Approval | StopKind::Rule | StopKind::Denied => {
+                    blocks.push(why)
+                }
                 StopKind::Draft if merges.is_some() => {
                     notes.push(format!(
                         "The author of {pr} hasn't marked it finished. If you press, it is marked finished and merged."
                     ));
                 }
                 StopKind::Review if approvers.is_empty() => {} // told above
-                StopKind::Held if merges.is_some() => {}       // told where the press is taken
+                StopKind::Held if merges.is_some() => {} // told where the press is taken
                 StopKind::Draft
                 | StopKind::Held
                 | StopKind::Company
@@ -280,14 +363,22 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             None => {
                 notes.extend(blocks);
                 if let Err(why) = &state.holds {
-                    notes.push(format!("We can't tell right now whether {pr} is on hold: {why}"));
+                    notes.push(format!(
+                        "We can't tell right now whether {pr} is on hold: {why}"
+                    ));
                 }
             }
         }
         if approves && state.standing.ci.opener.is_owner() {
-            why.push(format!("You opened {pr}, and GitHub lets nobody approve their own."));
+            why.push(format!(
+                "You opened {pr}, and GitHub lets nobody approve their own."
+            ));
         }
-        let Parts { held, asking, stopped } = self.parts(github, request)?;
+        let Parts {
+            held,
+            asking,
+            stopped,
+        } = self.parts(github, request)?;
         if merges.is_some() && !held.is_empty() {
             return Ok(Some(Look::Held { by: held, why }));
         }
@@ -297,7 +388,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         notes.extend(HeldPr::closes(&held));
         notes.extend(stopped);
 
-        let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        let paths: Vec<String> = files
+            .iter()
+            .flat_map(FileDiff::paths)
+            .map(str::to_owned)
+            .collect();
         let says = buttons.meaning(Doing::Merge {
             repo: &pr.repo,
             branch: &state.standing.ci.base,

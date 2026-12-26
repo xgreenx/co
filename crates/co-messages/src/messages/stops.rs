@@ -1,14 +1,27 @@
 //! What keeps a pull request from merging: the holds members set on it, and whether complete merge lines merge by
 //! themselves.
 
-use std::collections::HashMap;
-use std::iter;
+use std::{
+    collections::HashMap,
+    iter,
+};
 
-use co_core::{PullRequestRef, Repo};
+use co_core::{
+    PullRequestRef,
+    Repo,
+};
 use co_store::roster::Directory;
 
-use super::mailroom::Mailroom;
-use super::record::{PrHold, PrUnhold, Record, SelfMergeOff, Switch};
+use super::{
+    mailroom::Mailroom,
+    record::{
+        PrHold,
+        PrUnhold,
+        Record,
+        SelfMergeOff,
+        Switch,
+    },
+};
 use crate::queue::SelfMergeSwitch;
 
 /// A switch of whether complete merge lines merge by themselves.
@@ -57,7 +70,9 @@ impl Stops {
                 holds.retain(|held| (&held.by, &held.finder) != (&hold.by, &hold.finder));
                 holds.push(hold.clone());
             }
-            Record::PrUnheld(PrUnhold { pr, holder, finder, .. }) => {
+            Record::PrUnheld(PrUnhold {
+                pr, holder, finder, ..
+            }) => {
                 if let Some(holds) = self.holds.get_mut(pr) {
                     holds.retain(|held| (&held.by, &held.finder) != (holder, finder));
                 }
@@ -76,22 +91,41 @@ impl Mailroom {
     /// The holds that stand on `pr`, in the order set: of each member its own, and one for each other whose finding it
     /// holds it for.
     pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
-        self.stops().holds.get(pr).map(Vec::as_slice).unwrap_or_default()
+        self.stops()
+            .holds
+            .get(pr)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     /// The pull requests that `member`, by its session, keeps from merging, each with why, in their order.
     pub(crate) fn holds_of(&self, member: &str) -> Vec<(PullRequestRef, String)> {
-        let holds = self.stops().holds.values().flatten().filter(|hold| hold.by == member);
-        let mut holds: Vec<_> = holds.map(|hold| (hold.pr.clone(), hold.reason.clone())).collect();
+        let holds = self
+            .stops()
+            .holds
+            .values()
+            .flatten()
+            .filter(|hold| hold.by == member);
+        let mut holds: Vec<_> = holds
+            .map(|hold| (hold.pr.clone(), hold.reason.clone()))
+            .collect();
         holds.sort();
         holds
     }
 
     /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
     pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
-        let mut holds: Vec<_> = self.stops().holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
+        let mut holds: Vec<_> = self
+            .stops()
+            .holds
+            .iter()
+            .filter(|(pr, _)| pr.repo == *repo)
+            .collect();
         holds.sort_by_key(|(pr, _)| pr.number);
-        holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
+        holds
+            .into_iter()
+            .flat_map(|(_, holds)| holds.clone())
+            .collect()
     }
 
     /// Every hold that stands, the oldest first.
@@ -123,7 +157,12 @@ impl Mailroom {
     /// The records by which `switch` turns merging by itself `to`: none where it stands so already. An off tells the
     /// managers in `staff` of the lines left to them, and stands without that where no staff reads or no manager is on
     /// it.
-    pub(crate) fn self_merge_to(&self, to: SelfMergeSwitch, switch: Switch, staff: Option<&Directory>) -> Vec<Record> {
+    pub(crate) fn self_merge_to(
+        &self,
+        to: SelfMergeSwitch,
+        switch: Switch,
+        staff: Option<&Directory>,
+    ) -> Vec<Record> {
         match (to, self.self_merge()) {
             (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(switch)],
             (SelfMergeSwitch::Off, Some(_)) => {

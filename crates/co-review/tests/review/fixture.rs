@@ -1,34 +1,107 @@
 //! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
 //! through; and git in a folder of the test's.
 
-use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-
-use co_core::company::OWNER_WORD;
-use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, Globs, MANAGER, MergeTable, PathRule,
-    PinnedLine, PullRequestRef, QuestionId, Refusal, ReposAdded, SECURITY_AUDITOR, TaskId, Verdict,
+use std::{
+    cell::{
+        Cell,
+        OnceCell,
+        RefCell,
+    },
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
-use co_fixtures::store::Clones;
-use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
+
+use co_core::{
+    At,
+    Blocker,
+    Body,
+    Build,
+    Clock,
+    CompanyRoles,
+    Config,
+    Decision,
+    ForWhom,
+    Globs,
+    MANAGER,
+    MergeTable,
+    PathRule,
+    PinnedLine,
+    PullRequestRef,
+    QuestionId,
+    Refusal,
+    ReposAdded,
+    SECURITY_AUDITOR,
+    TaskId,
+    Verdict,
+    company::OWNER_WORD,
+};
+use co_fixtures::{
+    store::Clones,
+    tasks::{
+        REPO,
+        TaskFolder,
+        URL,
+        subject,
+        verdict_of,
+    },
+};
 use co_github::Carry;
 use co_ledger::stages::Stages;
 use co_messages::queue::HeldPr;
-use co_review::company::{Company, CompanyError};
-use co_review::holds::{Holds, TellsStages};
-use co_review::merge::{Files, HeadFiles, MergeRequest};
-use co_review::plan::{HandFile, Rewrite};
-use co_review::split::SplitAnswer;
-use co_review::wanted::Wanted;
-use co_store::log::LogRow as _;
-use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
-use co_store::roster::{Change, FOLDER, Session};
-use co_store::store::{Store, StoreError, Writer, Writers};
-use co_store::task::{LoadError, NoCarry, Tasks};
+use co_review::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    holds::{
+        Holds,
+        TellsStages,
+    },
+    merge::{
+        Files,
+        HeadFiles,
+        MergeRequest,
+    },
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+    split::SplitAnswer,
+    wanted::Wanted,
+};
+use co_store::{
+    log::LogRow as _,
+    raised::{
+        Answer,
+        Raised,
+        RaisedId,
+        Stands,
+        TaskQuestions,
+        TellsQuestions,
+    },
+    roster::{
+        Change,
+        FOLDER,
+        Session,
+    },
+    store::{
+        Store,
+        StoreError,
+        Writer,
+        Writers,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        Tasks,
+    },
+};
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -95,7 +168,8 @@ impl Told {
 impl Holds for &Told {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         let told = self.0.borrow().clone();
-        let told = told.ok_or_else(|| Refusal::new(format!("nobody tells whether {pr} is held")))?;
+        let told = told
+            .ok_or_else(|| Refusal::new(format!("nobody tells whether {pr} is held")))?;
         Ok(told.into_iter().filter(|hold| hold.pr == *pr).collect())
     }
 
@@ -159,7 +233,10 @@ impl TellsQuestions for AskedOf {
                     let RaisedId::Question(id) = &raised.id else {
                         return true;
                     };
-                    self.2.borrow().get(id).is_none_or(|asked_in| asked_in == task)
+                    self.2
+                        .borrow()
+                        .get(id)
+                        .is_none_or(|asked_in| asked_in == task)
                 })
                 .map(|raised| (task.clone(), raised.clone()))
                 .collect::<Vec<_>>()
@@ -194,8 +271,7 @@ pub(crate) fn token() -> String {
 }
 
 /// The refusal of a text that holds [`token`], which shows only its start.
-pub(crate) const HOLDS_TOKEN: &str =
-    "the text holds a credential (ghp_aa…); task files are pushed to the tasks branch, so remove it.";
+pub(crate) const HOLDS_TOKEN: &str = "the text holds a credential (ghp_aa…); task files are pushed to the tasks branch, so remove it.";
 
 impl Desk {
     /// co-fixtures' staffed task, in a plain folder.
@@ -249,7 +325,8 @@ impl Desk {
 
     /// The task's id, as the company's functions take it.
     pub(crate) fn id(&self) -> &TaskId {
-        self.id.get_or_init(|| self.task.parse().expect("a task's id"))
+        self.id
+            .get_or_init(|| self.task.parse().expect("a task's id"))
     }
 
     /// The same desk an hour later, at [`LATER`]: what it writes and reads from now on.
@@ -317,7 +394,12 @@ impl Desk {
     }
 
     /// `body` appended to `task_id` by the member `key`, as the store takes it with no check.
-    pub(crate) fn write_to(&self, task_id: &str, key: &str, body: impl Into<Body>) -> Outcome {
+    pub(crate) fn write_to(
+        &self,
+        task_id: &str,
+        key: &str,
+        body: impl Into<Body>,
+    ) -> Outcome {
         let (writer, body) = (member(key), body.into());
         let writer = Writer {
             session: &writer,
@@ -339,13 +421,20 @@ impl Desk {
 
     /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
-        self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
+        self.config.approvals.merge =
+            merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
         Ok(self)
     }
 
     /// The same desk where one of `requires` alone reviews a move of the line in `path` that names a commit of `of`,
     /// and none where it is empty.
-    pub(crate) fn with_a_line_pinned(mut self, repo: &str, path: &str, of: &str, requires: &[&str]) -> Outcome<Desk> {
+    pub(crate) fn with_a_line_pinned(
+        mut self,
+        repo: &str,
+        path: &str,
+        of: &str,
+        requires: &[&str],
+    ) -> Outcome<Desk> {
         self.config.approvals.merge.pins.push(PinnedLine {
             repo: repo.parse()?,
             path: path.to_owned(),
@@ -358,7 +447,9 @@ impl Desk {
 
     /// The same desk in a company without a team lead.
     pub(crate) fn without_a_lead(mut self) -> Desk {
-        self.config.roles = CompanyRoles::of([MANAGER, "developer", "security-auditor"].map(|role| (role, false)));
+        self.config.roles = CompanyRoles::of(
+            [MANAGER, "developer", "security-auditor"].map(|role| (role, false)),
+        );
         self
     }
 
@@ -424,7 +515,9 @@ impl Desk {
     pub(crate) fn audited(mut self, glob: &str) -> Outcome<Desk> {
         let routing = &mut self.config.routing;
         let auditor = vec![SECURITY_AUDITOR.to_owned()];
-        routing.importance.insert("audited".to_owned(), vec![auditor]);
+        routing
+            .importance
+            .insert("audited".to_owned(), vec![auditor]);
         routing.paths.push(PathRule {
             repo: "*".to_owned(),
             globs: Globs::new(vec![glob.to_owned()])?,
@@ -441,7 +534,12 @@ impl Desk {
 
     /// The same desk where a change of a workflow needs an approve of one of `roles` too.
     pub(crate) fn with_workflows_of(mut self, roles: &[&str]) -> Desk {
-        let security = self.config.routing.importance.entry("security".to_owned()).or_default();
+        let security = self
+            .config
+            .routing
+            .importance
+            .entry("security".to_owned())
+            .or_default();
         security.push(roles.iter().map(|role| (*role).to_owned()).collect());
         self
     }
@@ -455,7 +553,12 @@ impl Desk {
     }
 
     /// The settings file `name` holds `text`, in a settings folder `at` that has every other file of the build.
-    pub(crate) fn with_settings(mut self, at: &Path, name: &str, text: &str) -> Outcome<Desk> {
+    pub(crate) fn with_settings(
+        mut self,
+        at: &Path,
+        name: &str,
+        text: &str,
+    ) -> Outcome<Desk> {
         for file in fs::read_dir(self.build.path())? {
             let file = file?;
             if file.file_name() != name {
@@ -493,7 +596,13 @@ impl Desk {
     }
 
     /// The session `local_<key>` hired onto the staff as `name` in `role`, in `harness`.
-    pub(crate) fn hire_as(&self, key: &str, name: &str, role: &str, harness: &str) -> Outcome {
+    pub(crate) fn hire_as(
+        &self,
+        key: &str,
+        name: &str,
+        role: &str,
+        harness: &str,
+    ) -> Outcome {
         let hired = Change::Hired {
             at: "2026-12-17T10:00:00+00:00".parse::<At>()?,
             session: format!("local_{key}"),
@@ -507,7 +616,8 @@ impl Desk {
     /// `change` on the staff log.
     pub(crate) fn staff(&self, change: Change) -> Outcome {
         let line = change.line()?;
-        self.store().log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
+        self.store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
         Ok(())
     }
 
@@ -546,7 +656,12 @@ impl Desk {
     }
 
     /// A rewrite of this task's `file` to `text`, built from `base`.
-    pub(crate) fn rewrite<'a>(&'a self, file: HandFile, text: &'a str, base: Option<&'a str>) -> Rewrite<'a> {
+    pub(crate) fn rewrite<'a>(
+        &'a self,
+        file: HandFile,
+        text: &'a str,
+        base: Option<&'a str>,
+    ) -> Rewrite<'a> {
         Rewrite {
             task_id: self.id(),
             file,
@@ -628,7 +743,10 @@ struct SelfMerges {
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
 /// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
 /// `own_checks` names in a repo stand for the reviews every PR needs. `tested` are the runs that changes ask for.
-fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome<MergeTable> {
+fn merges(
+    own_checks: BTreeMap<&str, Vec<&str>>,
+    tested: Vec<Tested>,
+) -> Outcome<MergeTable> {
     Table::of(own_checks, tested).read()
 }
 
@@ -682,7 +800,9 @@ pub(crate) trait Refused {
 
 impl<T> Refused for Result<T, CompanyError> {
     fn refused(self) -> String {
-        self.err().map(|e| Refusal::from(e).to_string()).unwrap_or_default()
+        self.err()
+            .map(|e| Refusal::from(e).to_string())
+            .unwrap_or_default()
     }
 }
 

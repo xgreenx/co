@@ -1,21 +1,43 @@
 //! Where a merged pull request stands. GitHub's part of it stays as it is, so it is kept on disk; the reviewers' verdicts
 //! are the store's own.
 
-use std::fs;
-use std::io;
-use std::path::PathBuf;
-use std::slice;
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    path::PathBuf,
+    slice,
+    time::Duration,
+};
 
-use co_core::{At, IfThere as _, PrState, PullRequestRef, Replace as _, Sha};
+use co_core::{
+    At,
+    IfThere as _,
+    PrState,
+    PullRequestRef,
+    Replace as _,
+    Sha,
+};
 use co_github::GitHub;
 use co_store::store::ReadStore;
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::state::{Opening, Remembered, Reviews, Standing};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    state::{
+        Opening,
+        Remembered,
+        Reviews,
+        Standing,
+    },
+};
 
 /// How long after its merge a check of a request may still begin.
 const CALM: Duration = Duration::from_secs(60 * 60);
@@ -47,7 +69,9 @@ pub struct SettledStates(pub PathBuf);
 
 impl SettledStates {
     fn path(&self, pr: &PullRequestRef) -> PathBuf {
-        self.0.join(pr.repo.as_str()).join(format!("{}.json", pr.number))
+        self.0
+            .join(pr.repo.as_str())
+            .join(format!("{}.json", pr.number))
     }
 
     /// That of `pr`; none where it is not kept. A file that does not read is none, and is written anew.
@@ -93,13 +117,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(settled) => settled,
             None => {
                 let now = self.store.as_ref().now();
-                let settlement = github.settlements(slice::from_ref(pr))?.whole()?.remove(pr);
-                let Some(settlement) = settlement.filter(|one| one.state == PrState::Merged) else {
+                let settlement =
+                    github.settlements(slice::from_ref(pr))?.whole()?.remove(pr);
+                let Some(settlement) =
+                    settlement.filter(|one| one.state == PrState::Merged)
+                else {
                     return Ok(None);
                 };
                 let (standing, _) = Standing::read(github, pr)?;
                 let settled = Settled::of(&standing, now.into());
-                let calm = settlement.at.is_some_and(|at| Timestamp::from(at) + CALM <= now);
+                let calm = settlement
+                    .at
+                    .is_some_and(|at| Timestamp::from(at) + CALM <= now);
                 if calm && standing.ci.running.is_empty() {
                     kept.keep(pr, &settled);
                 }
@@ -112,7 +141,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             head: &head,
         };
         Ok(Some(Remembered {
-            text: format!("{before}{reviews}people: not looked up for a merged request, see {pr}\n"),
+            text: format!(
+                "{before}{reviews}people: not looked up for a merged request, see {pr}\n"
+            ),
             at,
             // A later push to its branch is none of its own.
             head: None,

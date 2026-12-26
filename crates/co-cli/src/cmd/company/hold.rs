@@ -3,13 +3,30 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{MANAGER, PullRequestRef, Refusal};
-use co_messages::queue::{Finding, HoldPr, HoldRoute, QueueCheck, Stop};
+use co_core::{
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    daemon::ask,
+};
+use co_messages::queue::{
+    Finding,
+    HoldPr,
+    HoldRoute,
+    QueueCheck,
+    Stop,
+};
 use co_store::called::called;
 
-use crate::cmd::msg::{ANSWER, Print};
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::msg::{
+        ANSWER,
+        Print,
+    },
+};
 
 /// Keep a PR from merging, at this head and every later one, until you or the manager let it go: for a finding that
 /// comes after its approvals. A second hold of yours takes the first one's place, but for one for another's finding.
@@ -31,8 +48,16 @@ impl Command for HoldArgs {
         QueueCheck::Stop(Stop::Hold)
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let HoldArgs { url, reason, finding } = self;
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let HoldArgs {
+            url,
+            reason,
+            finding,
+        } = self;
         let whose = match finding {
             Some(_) => "the member whose finding it is",
             None => "you",

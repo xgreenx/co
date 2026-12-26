@@ -1,15 +1,25 @@
 //! What GitHub says of a login's limits in the head of each answer.
 
-use std::collections::BTreeMap;
-use std::str::FromStr;
-use std::sync::Mutex;
+use std::{
+    collections::BTreeMap,
+    str::FromStr,
+    sync::Mutex,
+};
 
 use co_core::Whole as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::github::counts::{Limit, Payer};
-use crate::github::error::GitHubError;
-use crate::github::pause::Quota;
+use crate::github::{
+    counts::{
+        Limit,
+        Payer,
+    },
+    error::GitHubError,
+    pause::Quota,
+};
 
 /// An answer's words on the limit it took from.
 #[derive(Clone, Copy, Debug, Default)]
@@ -68,23 +78,38 @@ impl Rate {
         let head: String = printed.drain(..end).collect();
         Rate::of(|name| {
             let mut headers = head.lines().filter_map(|line| line.split_once(':'));
-            let (_, value) = headers.find(|(header, _)| header.eq_ignore_ascii_case(name))?;
+            let (_, value) =
+                headers.find(|(header, _)| header.eq_ignore_ascii_case(name))?;
             Some(value.trim())
         })
     }
 
     /// The refusal of `what` with `status` in GitHub's words `message`: one for a limit where it names a limit, or a time
     /// to come back at.
-    pub(crate) fn refuses(&self, what: String, status: u16, message: String) -> GitHubError {
+    pub(crate) fn refuses(
+        &self,
+        what: String,
+        status: u16,
+        message: String,
+    ) -> GitHubError {
         let waits = self.until.is_some() || message.contains("rate limit");
         if status == 429 || (status == 403 && waits) {
             return self.limits(what, status, message);
         }
-        GitHubError::Refused { what, status, message }
+        GitHubError::Refused {
+            what,
+            status,
+            message,
+        }
     }
 
     /// The refusal of `what` for a limit that is used up.
-    pub(crate) fn limits(&self, what: String, status: u16, message: String) -> GitHubError {
+    pub(crate) fn limits(
+        &self,
+        what: String,
+        status: u16,
+        message: String,
+    ) -> GitHubError {
         GitHubError::Limited {
             what,
             status,
@@ -103,7 +128,9 @@ impl Rates {
     pub(crate) fn note(&self, account: Option<&str>, rate: Rate) {
         if let Some((quota, limit)) = rate.limit {
             let mut told = self.0.lock().whole();
-            told.entry(Payer::of(account)).or_default().insert(quota, limit);
+            told.entry(Payer::of(account))
+                .or_default()
+                .insert(quota, limit);
         }
     }
 

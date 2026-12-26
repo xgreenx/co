@@ -1,68 +1,101 @@
 //! The records of the daemon's duties, as the version before wrote them.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    sync::Arc,
+};
 
-use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
-use co_cli::cmd::daemon::locked::LockedSessions;
-use co_cli::cmd::daemon::needing::Needing;
-use co_cli::cmd::daemon::present::{AtLimits, Present};
-use co_cli::cmd::daemon::pressing::{LiveLines, LiveLooks};
-use co_cli::cmd::daemon::spent::TallySpending;
-use co_cli::cmd::daemon::staffed::{StoreStaffed, WakeGiven};
-use co_cli::cmd::daemon::untaken::LeftFree;
-use co_cli::cmd::offer::LiveOffers;
-use co_cli::cmd::update::duties::OldRehearsals;
+use co_cli::cmd::{
+    daemon::{
+        closedplaces::ClosedPlaces,
+        locked::LockedSessions,
+        needing::Needing,
+        present::{
+            AtLimits,
+            Present,
+        },
+        pressing::{
+            LiveLines,
+            LiveLooks,
+        },
+        spent::TallySpending,
+        staffed::{
+            StoreStaffed,
+            WakeGiven,
+        },
+        untaken::LeftFree,
+    },
+    offer::LiveOffers,
+    update::duties::OldRehearsals,
+};
 use co_core::System;
 use co_fixtures::github::FakeGitHub;
 use co_github::Gh;
-use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
-use co_watch::approved::Approved;
-use co_watch::authorless::Authorless;
-use co_watch::callersindex::CallersIndex;
-use co_watch::calls::Calls;
-use co_watch::checks::Checks;
-use co_watch::conflicts::Conflicts;
-use co_watch::costs::Costs;
-use co_watch::crowded::Crowded;
-use co_watch::dayreader::ReadDays;
-use co_watch::deploys::Deploys;
-use co_watch::diskspace::{DiskOf, DiskSpace};
-use co_watch::duty::{Duty, Records};
-use co_watch::githubcalls::GitHubCalls;
-use co_watch::gripes::TopGripes;
-use co_watch::lastmerge::LastMerge;
-use co_watch::leadlast::LeadLast;
-use co_watch::leadless::Leadless;
-use co_watch::leftapprovals::LeftApprovalsDuty;
-use co_watch::leftrows::LeftRows;
-use co_watch::notesources::NoteSources;
-use co_watch::offers::Offers;
-use co_watch::overtime::Overtime;
-use co_watch::ownlogin::OwnLogin;
-use co_watch::pace::Pace;
-use co_watch::passedkeys::PassedKeys;
-use co_watch::power::{Pmset, Power};
-use co_watch::published::Releases;
-use co_watch::quiet::SlowBuilds;
-use co_watch::reminders::DueReminders;
-use co_watch::resolved::Resolved;
-use co_watch::rowfree::Rowfree;
-use co_watch::runends::RunEnds;
-use co_watch::runsover::RunsOver;
-use co_watch::runwatch::Runs;
-use co_watch::safeguards::Safeguards;
-use co_watch::selfmerge::SelfMerging;
-use co_watch::stillneeded::StillNeeded;
-use co_watch::storelink::StoreLink;
-use co_watch::stuck::Stuck;
-use co_watch::toolless::Toolless;
-use co_watch::tried::Starts;
-use co_watch::unbegun::Unbegun;
-use co_watch::unjudged::Unjudged;
-use co_watch::unnamed::LostEntries;
-use co_watch::weekly::WeeklyRuns;
+use co_watch::{
+    alertwatch::{
+        DailyLine,
+        Kubectl,
+        SiteAlerts,
+    },
+    approved::Approved,
+    authorless::Authorless,
+    callersindex::CallersIndex,
+    calls::Calls,
+    checks::Checks,
+    conflicts::Conflicts,
+    costs::Costs,
+    crowded::Crowded,
+    dayreader::ReadDays,
+    deploys::Deploys,
+    diskspace::{
+        DiskOf,
+        DiskSpace,
+    },
+    duty::{
+        Duty,
+        Records,
+    },
+    githubcalls::GitHubCalls,
+    gripes::TopGripes,
+    lastmerge::LastMerge,
+    leadlast::LeadLast,
+    leadless::Leadless,
+    leftapprovals::LeftApprovalsDuty,
+    leftrows::LeftRows,
+    notesources::NoteSources,
+    offers::Offers,
+    overtime::Overtime,
+    ownlogin::OwnLogin,
+    pace::Pace,
+    passedkeys::PassedKeys,
+    power::{
+        Pmset,
+        Power,
+    },
+    published::Releases,
+    quiet::SlowBuilds,
+    reminders::DueReminders,
+    resolved::Resolved,
+    rowfree::Rowfree,
+    runends::RunEnds,
+    runsover::RunsOver,
+    runwatch::Runs,
+    safeguards::Safeguards,
+    selfmerge::SelfMerging,
+    stillneeded::StillNeeded,
+    storelink::StoreLink,
+    stuck::Stuck,
+    toolless::Toolless,
+    tried::Starts,
+    unbegun::Unbegun,
+    unjudged::Unjudged,
+    unnamed::LostEntries,
+    weekly::WeeklyRuns,
+};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -78,7 +111,11 @@ struct Before {
 impl Before {
     /// Reads the record of duty `D` as its turn does.
     fn read<D: Duty>(&mut self) {
-        assert!(self.left.remove(D::NAME), "no record of {} stands here", D::NAME);
+        assert!(
+            self.left.remove(D::NAME),
+            "no record of {} stands here",
+            D::NAME
+        );
         if let Err(error) = self.records.told::<D>() {
             self.unread.push(format!("{}: {error}", D::NAME));
         }
@@ -90,9 +127,11 @@ impl Before {
 /// its line here, and its record once a version that served has written one. Breaks: rename a field that a duty remembers;
 /// or have a duty that kept nothing expect a map.
 #[test]
-fn every_duty_reads_what_the_version_before_remembered() -> Result<(), Box<dyn std::error::Error>> {
+fn every_duty_reads_what_the_version_before_remembered()
+-> Result<(), Box<dyn std::error::Error>> {
     let folder = TempDir::new()?;
-    let kept: BTreeMap<String, Box<RawValue>> = serde_json::from_str(include_str!("records/before.json"))?;
+    let kept: BTreeMap<String, Box<RawValue>> =
+        serde_json::from_str(include_str!("records/before.json"))?;
     for (duty, record) in &kept {
         fs::write(folder.path().join(format!("{duty}.json")), record.get())?;
     }
@@ -156,6 +195,10 @@ fn every_duty_reads_what_the_version_before_remembered() -> Result<(), Box<dyn s
     before.read::<WeeklyRuns>();
 
     assert_eq!(before.unread, Vec::<String>::new());
-    assert_eq!(before.left, BTreeSet::new(), "records that no duty here reads");
+    assert_eq!(
+        before.left,
+        BTreeSet::new(),
+        "records that no duty here reads"
+    );
     Ok(())
 }

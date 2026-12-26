@@ -1,13 +1,26 @@
 //! Who is counted for a stop of a session: the standing members and the managers, each in its current conversation.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
-use std::time::SystemTime;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    path::PathBuf,
+    time::SystemTime,
+};
 
-use co_core::{MANAGER, Sessions};
-use co_session::cuts::Staff;
-use co_session::session::SessionId;
-use co_store::roster::{Directory, Roster};
+use co_core::{
+    MANAGER,
+    Sessions,
+};
+use co_session::{
+    cuts::Staff,
+    session::SessionId,
+};
+use co_store::roster::{
+    Directory,
+    Roster,
+};
 use co_watch::ring::RingState;
 use jiff::Timestamp;
 
@@ -22,14 +35,25 @@ pub(crate) struct Counted {
 impl Counted {
     /// Those of `directory`, each in the conversation that `state` and `records` name; `beside` them the conversations
     /// of members who are not counted.
-    pub(crate) fn of(state: &RingState, records: &Sessions, directory: &Directory, beside: &[&str]) -> Counted {
+    pub(crate) fn of(
+        state: &RingState,
+        records: &Sessions,
+        directory: &Directory,
+        beside: &[&str],
+    ) -> Counted {
         let managers = directory.roles.get(MANAGER).into_iter().flatten();
-        let members: BTreeSet<String> = directory.staff.keys().chain(managers).cloned().collect();
+        let members: BTreeSet<String> =
+            directory.staff.keys().chain(managers).cloned().collect();
         let sessions = members
             .iter()
             .map(String::as_str)
             .chain(beside.iter().copied())
-            .filter_map(|member| Some((member.to_owned(), state.current(records, directory, member)?)))
+            .filter_map(|member| {
+                Some((
+                    member.to_owned(),
+                    state.current(records, directory, member)?,
+                ))
+            })
             .collect();
         Counted { members, sessions }
     }
@@ -43,7 +67,9 @@ impl Counted {
             sessions: self.sessions,
             counted: self.members,
             lifted: lifted
-                .map(|(member, at)| (member.clone(), SystemTime::from(Timestamp::from(*at))))
+                .map(|(member, at)| {
+                    (member.clone(), SystemTime::from(Timestamp::from(*at)))
+                })
                 .collect(),
             co,
         }

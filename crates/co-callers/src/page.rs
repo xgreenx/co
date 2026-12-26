@@ -3,14 +3,28 @@
 //! A listener often goes through functions of the page's own, such as one that makes a button: what such a function hands
 //! on to `addEventListener` is a parameter of it, so each call of it gives a listener as well.
 
-use crate::Kind;
-use crate::arguments::Arguments;
-use crate::build::Items;
-use crate::doors::Door;
-use crate::scip::{Document, Occurrence};
-use crate::script::{self, Aside};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ops::Range;
+use crate::{
+    Kind,
+    arguments::Arguments,
+    build::Items,
+    doors::Door,
+    scip::{
+        Document,
+        Occurrence,
+    },
+    script::{
+        self,
+        Aside,
+    },
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    ops::Range,
+};
 
 /// What the browser calls to have a listener called.
 const LISTENS: &str = "addEventListener";
@@ -99,7 +113,8 @@ impl Page<'_, '_, '_> {
                         .filter_map(|parameter| script.takes(parameter, event))
                         .collect();
                     if (handed.is_empty() || !words.is_empty())
-                        && let Some(item) = self.items.innermost(script.document.file, name.line)
+                        && let Some(item) =
+                            self.items.innermost(script.document.file, name.line)
                     {
                         let heard = heard.entry(item).or_default();
                         heard.events.insert(event);
@@ -111,7 +126,10 @@ impl Page<'_, '_, '_> {
         }
         let doors = heard.into_iter().filter_map(|(number, heard)| {
             let item = self.items.items.get(number as usize)?;
-            let says = |words: &String| self.spoken.contains(&words.split_whitespace().collect::<String>());
+            let says = |words: &String| {
+                self.spoken
+                    .contains(&words.split_whitespace().collect::<String>())
+            };
             (!item.test).then(|| Door {
                 item: number,
                 kind: heard.kind(),
@@ -125,7 +143,8 @@ impl Page<'_, '_, '_> {
 
 impl<'d, 's> Script<'d, 's> {
     fn of(document: &'d Document<'s>, items: &Items<'_, 's>) -> Option<Script<'d, 's>> {
-        let text = script::is_script(document.file).then(|| items.code.texts.get(document.file))??;
+        let text = script::is_script(document.file)
+            .then(|| items.code.texts.get(document.file))??;
         let asides = script::Bytes(text.as_bytes()).asides();
         let mut script = Script {
             document,
@@ -166,10 +185,17 @@ impl<'d, 's> Script<'d, 's> {
     }
 
     /// Where it calls the function of `takes`.
-    fn calls(&self, takes: Takes<'s>, items: &Items<'_, 's>) -> impl Iterator<Item = &'d Occurrence<'s>> {
+    fn calls(
+        &self,
+        takes: Takes<'s>,
+        items: &Items<'_, 's>,
+    ) -> impl Iterator<Item = &'d Occurrence<'s>> {
         self.document.names.iter().filter(move |name| {
             let is_meant = match takes.of {
-                Some(own) => name.symbol == own.symbol && own.within.is_none_or(|file| file == self.document.file),
+                Some(own) => {
+                    name.symbol == own.symbol
+                        && own.within.is_none_or(|file| file == self.document.file)
+                }
                 None => items
                     .code
                     .symbols
@@ -204,7 +230,9 @@ impl<'d, 's> Script<'d, 's> {
             .filter(|(at, _)| *at != listener)
             .map(|(_, one)| one);
         let within = others.flat_map(|one| {
-            let holds = move |aside: &Range<usize>| one.start <= aside.start && aside.end <= one.end;
+            let holds = move |aside: &Range<usize>| {
+                one.start <= aside.start && aside.end <= one.end
+            };
             self.asides
                 .iter()
                 .filter(move |(aside, kind)| *kind == Aside::Words && holds(aside))
@@ -218,13 +246,20 @@ impl<'d, 's> Script<'d, 's> {
 
     /// The names that the argument `listener` is, or that it calls.
     fn handed_on(&self, listener: &Range<usize>) -> BTreeSet<&'s str> {
-        let named = self.document.names.iter().filter(|name| name.defines.is_none());
+        let named = self
+            .document
+            .names
+            .iter()
+            .filter(|name| name.defines.is_none());
         let handed = named.filter(|name| {
-            self.at(name).filter(|at| listener.contains(at)).is_some_and(|at| {
-                let end = self.end(at);
-                let rest = self.text.get(end..).unwrap_or_default();
-                (at..end) == *listener || rest.strip_prefix("?.").unwrap_or(rest).starts_with('(')
-            })
+            self.at(name)
+                .filter(|at| listener.contains(at))
+                .is_some_and(|at| {
+                    let end = self.end(at);
+                    let rest = self.text.get(end..).unwrap_or_default();
+                    (at..end) == *listener
+                        || rest.strip_prefix("?.").unwrap_or(rest).starts_with('(')
+                })
         });
         handed.map(|name| name.symbol).collect()
     }
@@ -235,7 +270,10 @@ impl<'d, 's> Script<'d, 's> {
         let at = *self.begins.get(name)?;
         let given = self.arguments.around(at)?;
         let after = self.text.get(given.end + 1..)?.trim_start();
-        if !["{", "=>", ":"].iter().any(|begin| after.starts_with(begin)) {
+        if !["{", "=>", ":"]
+            .iter()
+            .any(|begin| after.starts_with(begin))
+        {
             return None;
         }
         // `function made(` or `const made = async (`.
@@ -248,7 +286,11 @@ impl<'d, 's> Script<'d, 's> {
                 symbol,
                 within: symbol.starts_with("local ").then_some(self.document.file),
             }),
-            argument: self.arguments.each(&given).iter().position(|one| one.contains(&at))?,
+            argument: self
+                .arguments
+                .each(&given)
+                .iter()
+                .position(|one| one.contains(&at))?,
             event: Some(event),
         })
     }
@@ -257,7 +299,8 @@ impl<'d, 's> Script<'d, 's> {
 impl Heard<'_> {
     /// A button for what a person presses, writes or chooses.
     fn kind(&self) -> Kind {
-        let by_hand = |event: &&str| matches!(*event, "click" | "submit" | "change" | "input");
+        let by_hand =
+            |event: &&str| matches!(*event, "click" | "submit" | "change" | "input");
         match self.events.iter().any(by_hand) {
             true => Kind::Button,
             false => Kind::Handler,

@@ -1,21 +1,43 @@
 //! `co slack`: the company's application in Slack.
 
-use std::fmt::Display;
-use std::fs;
-use std::io;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::{
+    fmt::Display,
+    fs,
+    io,
+    path::PathBuf,
+    process::ExitCode,
+};
 
-use clap::{Args, Subcommand};
-use co_core::{Refusal, System};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    Refusal,
+    System,
+};
 use co_messages::queue::QueueCheck;
-use co_reader::{Server, Shelf, ShelfLooks};
+use co_reader::{
+    Server,
+    Shelf,
+    ShelfLooks,
+};
 
-use self::application::Application;
-use self::key::SlackKeys;
-use self::members::{Drops, Forgets, Say};
-use crate::cmd::update::Job;
-use crate::{Checked, Command, Context};
+use self::{
+    application::Application,
+    key::SlackKeys,
+    members::{
+        Drops,
+        Forgets,
+        Say,
+    },
+};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::update::Job,
+};
 
 pub mod application;
 pub mod handed;
@@ -72,11 +94,17 @@ impl Command for SlackArgs {
     fn queue(&self) -> QueueCheck {
         match self.act {
             None | Some(SlackCommand::Look(_) | SlackCommand::Key) => QueueCheck::Read,
-            Some(SlackCommand::Say(_) | SlackCommand::Drops(_) | SlackCommand::Forgets(_)) => QueueCheck::Resolve,
+            Some(
+                SlackCommand::Say(_) | SlackCommand::Drops(_) | SlackCommand::Forgets(_),
+            ) => QueueCheck::Resolve,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match (self.act, self.door) {
             (Some(SlackCommand::Look(look)), _) => look.run(ctx),
             (Some(SlackCommand::Key), _) => SlackKeys::renew(ctx),
@@ -87,7 +115,9 @@ impl Command for SlackArgs {
                 Job::Slack.begin(ctx.company.build());
                 Err(Application::of(ctx)?.run(door))
             }
-            (None, None) => Err(Refusal::new("co slack: --door names the socket of the team's door")),
+            (None, None) => Err(Refusal::new(
+                "co slack: --door names the socket of the team's door",
+            )),
         }
     }
 }
@@ -110,7 +140,8 @@ impl SlackLook {
     }
 
     fn opened(&self) -> Result<Shelf, Refusal> {
-        let refused = |why: &dyn Display| Refusal::new(format!("{}: {why}", self.shelf.display()));
+        let refused =
+            |why: &dyn Display| Refusal::new(format!("{}: {why}", self.shelf.display()));
         let text = fs::read(&self.shelf).map_err(|e| refused(&e))?;
         serde_json::from_slice(&text).map_err(|e| refused(&e))
     }

@@ -6,36 +6,105 @@
 
 mod topics;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::mem;
-use std::ops;
-use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        VecDeque,
+    },
+    mem,
+    ops,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::AtomicUsize,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, MemberName, Refusal, TaskId, Whole as _};
+use co_core::{
+    At,
+    Clock,
+    MemberName,
+    Refusal,
+    TaskId,
+    Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_disk::KindName;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::room::{Part, Room};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    room::{
+        Part,
+        Room,
+    },
+};
 use co_shown::Line;
 use co_store::order::Subtask;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-pub use topics::{OpenWork, Source, Told, Topic, Topical};
+pub use topics::{
+    OpenWork,
+    Source,
+    Told,
+    Topic,
+    Topical,
+};
 
-use crate::disk::{DiskFacts, ShownKind};
-use crate::follow::{DEAF, Waiting};
-use crate::link::PrLink;
-use crate::mail::TaskMail;
-use crate::members::Member;
-use crate::merges::{HeldRequest, MergedRequest, Switched};
-use crate::runs::{QueuedRun, Tested};
-use crate::stream::topics::Moved;
-use crate::table::{EpicFacts, RowFacts, Table, TableRow};
-use crate::tasks::{Bases, Decided, OpenPr, RowMore, Standing, TaskLists, TaskMore};
-use crate::waits::{WaitingBlocker, WaitingItem, WaitingList, WaitingRef};
+use crate::{
+    disk::{
+        DiskFacts,
+        ShownKind,
+    },
+    follow::{
+        DEAF,
+        Waiting,
+    },
+    link::PrLink,
+    mail::TaskMail,
+    members::Member,
+    merges::{
+        HeldRequest,
+        MergedRequest,
+        Switched,
+    },
+    runs::{
+        QueuedRun,
+        Tested,
+    },
+    stream::topics::Moved,
+    table::{
+        EpicFacts,
+        RowFacts,
+        Table,
+        TableRow,
+    },
+    tasks::{
+        Bases,
+        Decided,
+        OpenPr,
+        RowMore,
+        Standing,
+        TaskLists,
+        TaskMore,
+    },
+    waits::{
+        WaitingBlocker,
+        WaitingItem,
+        WaitingList,
+        WaitingRef,
+    },
+};
 
 /// How many entries that went are remembered. Whoever was away for more gets the whole.
 const GONE: usize = 1000;
@@ -485,10 +554,16 @@ impl Entry {
         let mut more_of = BTreeMap::new();
         for task in open.tasks {
             tasks.insert(task.id, (task.last, task.more, task.lists));
-            more_of.extend(task.rows.into_iter().filter_map(|row| Some((row.key?, row.more))));
+            more_of.extend(
+                task.rows
+                    .into_iter()
+                    .filter_map(|row| Some((row.key?, row.more))),
+            );
         }
         let head = Head {
-            epics: Entry::placed(table.epics.iter().map(|epic| (epic.place, &epic.facts.id))),
+            epics: Entry::placed(
+                table.epics.iter().map(|epic| (epic.place, &epic.facts.id)),
+            ),
             hidden: table.hidden,
             bases: table.bases,
             unread_in: table.unread_in,
@@ -498,22 +573,26 @@ impl Entry {
         let order = Entry::placed(rows().map(|row| (row.global, &row.facts.key)));
         let mut entries = vec![Entry::Table(head), Entry::Order(order)];
         for epic in table.epics {
-            let rows = Entry::placed(epic.rows.iter().map(|row| (row.place, &row.facts.key)));
+            let rows =
+                Entry::placed(epic.rows.iter().map(|row| (row.place, &row.facts.key)));
             let task = epic.facts.id.clone();
-            let more = tasks.remove(&task).map(|(last, more, TaskLists { prs, decisions })| {
-                entries.extend([
-                    Entry::Last(TaskLast {
-                        task: task.clone(),
-                        last,
-                    }),
-                    Entry::Decided(TaskDecided {
-                        task: task.clone(),
-                        decisions,
-                    }),
-                    Entry::Requests(TaskRequests { task, prs }),
-                ]);
-                EpicMore { more, lists: None }
-            });
+            let more =
+                tasks
+                    .remove(&task)
+                    .map(|(last, more, TaskLists { prs, decisions })| {
+                        entries.extend([
+                            Entry::Last(TaskLast {
+                                task: task.clone(),
+                                last,
+                            }),
+                            Entry::Decided(TaskDecided {
+                                task: task.clone(),
+                                decisions,
+                            }),
+                            Entry::Requests(TaskRequests { task, prs }),
+                        ]);
+                        EpicMore { more, lists: None }
+                    });
             entries.push(Entry::Epic(Box::new(StreamEpic {
                 more,
                 facts: epic.facts,
@@ -528,7 +607,9 @@ impl Entry {
     }
 
     /// Each key at its place, counted from 1; one without a place stands behind the last.
-    fn placed<'k, K: Clone + 'k>(keys: impl Iterator<Item = (Option<usize>, &'k K)>) -> Vec<Option<K>> {
+    fn placed<'k, K: Clone + 'k>(
+        keys: impl Iterator<Item = (Option<usize>, &'k K)>,
+    ) -> Vec<Option<K>> {
         let mut placed = Vec::new();
         let mut last = Vec::new();
         for (place, key) in keys {
@@ -595,24 +676,33 @@ impl Kept {
 
     /// The same, with the lists of each task in its [`Entry::Epic`].
     fn joined_after(&self, from: u64) -> Vec<Entry> {
-        let joined = self.entries.values().filter_map(|(change, entry)| match entry {
-            Entry::Decided(_) | Entry::Requests(_) => None,
-            Entry::Epic(epic) => {
-                let lists = self.lists(&epic.facts.id);
-                let last = lists.map_or(*change, |(moved, ..)| moved.max(*change));
-                (last > from).then(|| Entry::Epic(Box::new(epic.with(lists.map(|(_, lists)| lists)))))
-            }
-            entry => (*change > from).then(|| entry.clone()),
-        });
+        let joined = self
+            .entries
+            .values()
+            .filter_map(|(change, entry)| match entry {
+                Entry::Decided(_) | Entry::Requests(_) => None,
+                Entry::Epic(epic) => {
+                    let lists = self.lists(&epic.facts.id);
+                    let last = lists.map_or(*change, |(moved, ..)| moved.max(*change));
+                    (last > from).then(|| {
+                        Entry::Epic(Box::new(epic.with(lists.map(|(_, lists)| lists))))
+                    })
+                }
+                entry => (*change > from).then(|| entry.clone()),
+            });
         joined.collect()
     }
 
     /// The lists of `task`, with the change that last moved one; none where the task is read by half.
     fn lists(&self, task: &TaskId) -> Option<(u64, (&TaskRequests, &TaskDecided))> {
-        let (listed, Entry::Requests(requests)) = self.entries.get(&Key::Requests(task.clone()))? else {
+        let (listed, Entry::Requests(requests)) =
+            self.entries.get(&Key::Requests(task.clone()))?
+        else {
             return None;
         };
-        let (said, Entry::Decided(decided)) = self.entries.get(&Key::Decided(task.clone()))? else {
+        let (said, Entry::Decided(decided)) =
+            self.entries.get(&Key::Decided(task.clone()))?
+        else {
             return None;
         };
         Some((*listed.max(said), (requests, decided)))
@@ -637,7 +727,11 @@ impl State {
     /// Forgets all of it where what the page never shows moved: nothing worked out before may stay with a caller, also
     /// where a topic can't be read now.
     fn shows(&mut self, unnamed: u64) {
-        if self.unnamed.replace(unnamed).is_some_and(|before| before != unnamed) {
+        if self
+            .unnamed
+            .replace(unnamed)
+            .is_some_and(|before| before != unnamed)
+        {
             let change = self.change + 1;
             *self = State {
                 change,
@@ -706,14 +800,20 @@ impl State {
                 .collect()
         });
         self.take(topic, entries);
-        self.topics.entry(topic).or_default().read = Some(Read { moved, rests, again });
+        self.topics.entry(topic).or_default().read = Some(Read {
+            moved,
+            rests,
+            again,
+        });
     }
 
     /// What a caller that asks for the topics of `held` and holds `known` lacks; none where it lacks nothing.
     fn since(&self, known: Option<&Held>, held: &Held, by_topic: bool) -> Option<Answer> {
         // Numbers of this daemon, none from before an entry that is forgotten.
-        let here =
-            |known: &&Held| known.started == held.started && (self.forgotten..=self.change).contains(&known.change);
+        let here = |known: &&Held| {
+            known.started == held.started
+                && (self.forgotten..=self.change).contains(&known.change)
+        };
         let known = known.filter(here);
         if by_topic {
             self.each_since(known, held).map(Answer::ByTopic)
@@ -737,7 +837,9 @@ impl State {
             (*topic, change)
         });
         let topics: BTreeMap<Topic, TopicChange> = changes
-            .filter(|(_, change)| change.whole || !change.set.is_empty() || !change.gone.is_empty())
+            .filter(|(_, change)| {
+                change.whole || !change.set.is_empty() || !change.gone.is_empty()
+            })
             .collect();
         (!topics.is_empty()).then(|| TopicChanges {
             held: held.clone(),
@@ -752,9 +854,10 @@ impl State {
         let set: Vec<Entry> = asked
             .flat_map(|(_, kept)| kept.joined_after(from.unwrap_or(0)))
             .collect();
-        let gone = self
-            .gone_after(from)
-            .filter(|key| held.topics.contains(&key.topic()) && !matches!(key, Key::Decided(_) | Key::Requests(_)));
+        let gone = self.gone_after(from).filter(|key| {
+            held.topics.contains(&key.topic())
+                && !matches!(key, Key::Decided(_) | Key::Requests(_))
+        });
         let gone: Vec<Key> = gone.cloned().collect();
         let lacks = from.is_none() || !set.is_empty() || !gone.is_empty();
         lacks.then(|| Changes {
@@ -767,7 +870,9 @@ impl State {
 
     /// What is kept of the topics of `held`.
     fn asked(&self, held: &Held) -> impl Iterator<Item = (&Topic, &Kept)> {
-        self.topics.iter().filter(|(topic, _)| held.topics.contains(topic))
+        self.topics
+            .iter()
+            .filter(|(topic, _)| held.topics.contains(topic))
     }
 
     /// The entries that went after the change `from`; none for a caller that held nothing.
@@ -802,7 +907,11 @@ enum Found {
 
 impl Streams {
     /// The state of what `sources` tell, whose changes `room` tells of, in a daemon that starts now by `clock`.
-    pub fn of(sources: Vec<Arc<dyn Source>>, room: Arc<Room>, clock: Arc<dyn Clock + Send + Sync>) -> Streams {
+    pub fn of(
+        sources: Vec<Arc<dyn Source>>,
+        room: Arc<Room>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Streams {
         Streams {
             sources,
             room,
@@ -816,7 +925,9 @@ impl Streams {
     /// The sources of `topics`.
     fn asked(&self, topics: &BTreeSet<Topic>) -> Vec<&dyn Source> {
         let sources = self.sources.iter().map(|source| &**source);
-        sources.filter(|source| topics.contains(&source.topic())).collect()
+        sources
+            .filter(|source| topics.contains(&source.topic()))
+            .collect()
     }
 
     fn marks(&self, sources: &[&dyn Source], mailroom: &Mailroom) -> Marks {
@@ -836,10 +947,15 @@ impl Streams {
         state.shows(marks.unnamed);
         let mut next = None;
         for (source, moved) in sources.iter().zip(&marks.topics) {
-            let read = state.topics.get(&source.topic()).and_then(|kept| kept.read.as_ref());
+            let read = state
+                .topics
+                .get(&source.topic())
+                .and_then(|kept| kept.read.as_ref());
             match read.filter(|_| !ask.anew).map(|read| read.next(moved)) {
                 Some(None) => {}
-                Some(Some(at)) if at > Instant::now() => next = next.into_iter().chain([at]).min(),
+                Some(Some(at)) if at > Instant::now() => {
+                    next = next.into_iter().chain([at]).min()
+                }
                 Some(Some(_)) | None => state.read(*source, moved.clone(), &*self.clock),
             }
         }
@@ -875,8 +991,10 @@ impl Serves for Streams {
             };
             ask.anew = false;
             let until = next.map_or(deadline, |next| next.min(deadline));
-            let news =
-                |mailroom: &Mailroom| (self.room.deaf() || self.marks(&sources, mailroom) != marks).then_some(());
+            let news = |mailroom: &Mailroom| {
+                (self.room.deaf() || self.marks(&sources, mailroom) != marks)
+                    .then_some(())
+            };
             if self.room.wait(until, news).is_none() && until == deadline {
                 break Answer::unchanged(held, ask.by_topic);
             }

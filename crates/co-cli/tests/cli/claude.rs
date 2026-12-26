@@ -1,14 +1,17 @@
 //! `co claude` on the binary, an `sh` script standing in for Claude Code.
 
-use std::error::Error;
-use std::process::Command;
+use std::{
+    error::Error,
+    process::Command,
+};
 
 use co_fixtures::Program as _;
 
 /// The arguments go on as they are, a flag and a text with spaces too, and claude's own exit code comes back. The
 /// settings' variables stand in for the caller's. Break: leave the variables out; let co read claude's flags.
 #[test]
-fn claude_starts_with_its_arguments_and_the_settings_variables() -> Result<(), Box<dyn Error>> {
+fn claude_starts_with_its_arguments_and_the_settings_variables()
+-> Result<(), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
     home.path()
         .join("claude")

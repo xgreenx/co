@@ -2,8 +2,16 @@
 
 use std::time::Duration;
 
-use co_core::{Body, PullRequestRef, Sha, Verdict};
-use co_github::{Step, Tips};
+use co_core::{
+    Body,
+    PullRequestRef,
+    Sha,
+    Verdict,
+};
+use co_github::{
+    Step,
+    Tips,
+};
 
 use super::Carries;
 
@@ -40,7 +48,12 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
         }
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
         if self.judges(pr) {
             self.carry.kept(pr, sha, verdict)
         } else {
@@ -48,7 +61,12 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
         }
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, C::Error> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, C::Error> {
         if self.judges(pr) {
             self.carry.step(pr, sha, verdict)
         } else {
@@ -57,7 +75,11 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
     }
 
     /// Another PR's verdicts are shown at their own commits as they stand.
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
         if self.judges(pr) {
             self.carry.on_base(pr, verdict)
         } else {
@@ -65,7 +87,12 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
         }
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, C::Error> {
         if self.judges(pr) {
             self.carry.reads_on(pr, before, after)
         } else {

@@ -1,12 +1,27 @@
 //! The decisions log as last read, for whatever asks it again and again.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_core::{FileStamp, Whole as _};
-use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, ReadStore, StoreError};
+use co_core::{
+    FileStamp,
+    Whole as _,
+};
+use co_store::{
+    log::LogRow as _,
+    store::{
+        CURRENT,
+        ReadStore,
+        StoreError,
+    },
+};
 
-use super::{Ledger, Line};
+use super::{
+    Ledger,
+    Line,
+};
 use crate::log::LogError;
 
 /// The decisions of a store, read again only once their log changed.
@@ -37,7 +52,8 @@ impl KeptLedger {
     /// the next call read it again.
     pub fn read(&self) -> Result<ReadLedger, LogError> {
         let path = self.store.root().join(Line::FOLDER).join(CURRENT);
-        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        let stamp =
+            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
         let mut kept = self.read.lock().whole();
         if let Some(read) = kept.as_ref().filter(|read| read.stamp == stamp) {
             return Ok(read.clone());

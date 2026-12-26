@@ -2,13 +2,32 @@
 
 use std::fmt;
 
-use co_core::daemon::Route;
-use co_core::{PullRequestRef, Refusal, Sha};
-use co_github::{Gh, MergeMethod, Merging, Mirrors};
-use co_messages::answer::{Answer, Asking};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Sha,
+    daemon::Route,
+};
+use co_github::{
+    Gh,
+    MergeMethod,
+    Merging,
+    Mirrors,
+};
+use co_messages::answer::{
+    Answer,
+    Asking,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::{Conflicts, ConflictsTold, Untried};
+use super::{
+    Conflicts,
+    ConflictsTold,
+    Untried,
+};
 use crate::duty::Records;
 
 /// `watch.given`: what a merge would do to the other open requests.
@@ -48,7 +67,8 @@ impl fmt::Display for Given {
             ("whether it gives one is not known of", &self.untried),
         ] {
             if !requests.is_empty() {
-                let named: Vec<String> = requests.iter().map(ToString::to_string).collect();
+                let named: Vec<String> =
+                    requests.iter().map(ToString::to_string).collect();
                 writeln!(f, "{said} {}", named.join(", "))?;
             }
         }
@@ -80,14 +100,20 @@ impl ConflictsTold {
             return Err(Untried::NotFollowed(pr.clone()));
         };
         let others = self.0.iter().filter(|(other, request)| {
-            *other != pr && other.repo == pr.repo && request.base == *base && request.conflict.is_none()
+            *other != pr
+                && other.repo == pr.repo
+                && request.base == *base
+                && request.conflict.is_none()
         });
         let mirror = mirrors.of(&pr.repo);
         let Some(after) = mirror.merged(&mirror.base(base)?, head, *how)? else {
             return Ok(given);
         };
         let others: Vec<_> = others.collect();
-        let pairs: Vec<(&Sha, &Sha)> = others.iter().map(|(_, request)| (&after, &request.head)).collect();
+        let pairs: Vec<(&Sha, &Sha)> = others
+            .iter()
+            .map(|(_, request)| (&after, &request.head))
+            .collect();
         for ((other, _), merging) in others.iter().zip(mirror.merges(&pairs)?) {
             match merging {
                 Ok(Merging::Clean(_)) => {}

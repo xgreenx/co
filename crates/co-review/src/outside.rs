@@ -1,15 +1,33 @@
 //! `outside.toml`: how a call to another service is told in a changed file, which kinds there are, and what each kind's
 //! author is asked. A call is a statement that the change touches and one of its language's patterns matches.
 
-use std::collections::{HashMap, HashSet};
-use std::mem;
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    mem,
+};
 
-use co_core::{Build, ConfigError, Refuses, checked_text};
+use co_core::{
+    Build,
+    ConfigError,
+    Refuses,
+    checked_text,
+};
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::lines::{AnyOf, Line, Regexp, indent};
+use crate::lines::{
+    AnyOf,
+    Line,
+    Regexp,
+    indent,
+};
 
 /// The settings' name in the build folder.
 const OUTSIDE: &str = "outside.toml";
@@ -145,7 +163,9 @@ pub enum OutsideCallsError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     /// A pattern gives a kind that is not there.
-    #[error("{OUTSIDE}: a call of {language} has the kind {kind}, which [kind] does not hold")]
+    #[error(
+        "{OUTSIDE}: a call of {language} has the kind {kind}, which [kind] does not hold"
+    )]
     NoKind {
         /// The pattern's language.
         language: String,
@@ -212,9 +232,9 @@ impl CallId {
     /// The removed `line` of `file`, counted among those of `lines` that the change removes there.
     pub(crate) fn removed(file: &str, line: &Line<'_>, lines: &[Line<'_>]) -> CallId {
         let text = line.text.trim();
-        let before = lines
-            .iter()
-            .filter(|other| other.file == line.file && !other.added && other.at <= line.at);
+        let before = lines.iter().filter(|other| {
+            other.file == line.file && !other.added && other.at <= line.at
+        });
         CallId {
             file: file.to_owned(),
             text: text.to_owned(),
@@ -241,7 +261,9 @@ impl OutsideCalls {
     /// Refuses a pattern's kind, or a question asked, that the settings don't hold.
     fn holds_its_names(&self) -> Result<(), OutsideCallsError> {
         for (language, Language { call, .. }) in &self.language {
-            if let Some(CallPattern { kind, .. }) = call.iter().find(|call| !self.kind.contains_key(&call.kind)) {
+            if let Some(CallPattern { kind, .. }) =
+                call.iter().find(|call| !self.kind.contains_key(&call.kind))
+            {
                 return Err(OutsideCallsError::NoKind {
                     language: language.clone(),
                     kind: kind.clone(),
@@ -296,7 +318,8 @@ impl OutsideCalls {
                 continue;
             };
             statement.rank = Some(statement.rank.map_or(rank, |before| before.min(rank)));
-            if statement.call.is_none() && !tests.iter().any(|tests| tests.contains(&at)) {
+            if statement.call.is_none() && !tests.iter().any(|tests| tests.contains(&at))
+            {
                 let id = CallId {
                     file: file.path.to_owned(),
                     text: text.to_owned(),
@@ -322,7 +345,12 @@ impl OutsideCalls {
     }
 
     fn language_of(&self, path: &str) -> Option<&Language> {
-        let ends = |language: &&Language| language.files.iter().any(|end| path.ends_with(end.as_str()));
+        let ends = |language: &&Language| {
+            language
+                .files
+                .iter()
+                .any(|end| path.ends_with(end.as_str()))
+        };
         self.language
             .values()
             .find(ends)
@@ -333,7 +361,9 @@ impl OutsideCalls {
 impl Language {
     /// Which of its patterns, from 0, is the first to match `line`.
     fn rank_of(&self, line: &str) -> Option<usize> {
-        let calls = |call: &CallPattern| call.find.0.is_match(line) && !call.unless.0.is_match(line);
+        let calls = |call: &CallPattern| {
+            call.find.0.is_match(line) && !call.unless.0.is_match(line)
+        };
         self.call
             .iter()
             .position(calls)
@@ -372,7 +402,8 @@ impl<'t> Statement<'t> {
     /// Whether `line` goes on with it.
     fn goes_on_with(&self, line: &str) -> bool {
         let text = line.trim();
-        let goes_on = |depth| indent(line) > depth || text.starts_with(['.', ')', ']', '}', '?']);
+        let goes_on =
+            |depth| indent(line) > depth || text.starts_with(['.', ')', ']', '}', '?']);
         !self.ended && !text.is_empty() && self.depth.is_some_and(goes_on)
     }
 
@@ -384,8 +415,12 @@ impl<'t> Statement<'t> {
             self.moved.push(text);
         }
         // An object or a struct among a call's arguments goes on with the call.
-        let opens_argument = |before: &str| before.trim_end().ends_with(['(', ',', ':', '=']);
-        self.ended = text.ends_with([';', '}']) || text.strip_suffix('{').is_some_and(|before| !opens_argument(before));
+        let opens_argument =
+            |before: &str| before.trim_end().ends_with(['(', ',', ':', '=']);
+        self.ended = text.ends_with([';', '}'])
+            || text
+                .strip_suffix('{')
+                .is_some_and(|before| !opens_argument(before));
     }
 
     /// Takes those of `removed` that stood in it, up to the first that didn't.
@@ -398,7 +433,9 @@ impl<'t> Statement<'t> {
 
     /// Whether the change adds a line to it, or takes one that it doesn't put back, above or below.
     fn changed(&self) -> bool {
-        let times = |lines: &[&str], text: &str| lines.iter().filter(|line| **line == text).count();
+        let times = |lines: &[&str], text: &str| {
+            lines.iter().filter(|line| **line == text).count()
+        };
         let gone = |text: &&str| times(&self.lost, text) > times(&self.moved, text);
         self.added || self.lost.iter().any(gone)
     }
@@ -423,12 +460,20 @@ impl<'p> ChangedLines<'p> {
             removed.entry(line.head).or_default().push(line.text);
         }
         let numbers = |lines: &[Line<'_>]| -> HashSet<usize> {
-            lines.iter().filter(|line| line.added).map(|line| line.at).collect()
+            lines
+                .iter()
+                .filter(|line| line.added)
+                .map(|line| line.at)
+                .collect()
         };
         let changed = numbers(&all);
         let added = numbers(&Line::unmoved(all));
         let moved = &changed - &added;
-        ChangedLines { added, moved, removed }
+        ChangedLines {
+            added,
+            moved,
+            removed,
+        }
     }
 
     /// The lines that stood right before line `number` of the head.

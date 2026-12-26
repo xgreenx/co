@@ -1,17 +1,48 @@
 //! Which run may leave: clones with a GitHub of the test's own, a folder that shows what was pushed there.
 
-use std::collections::BTreeSet;
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    fs,
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    time::Duration,
+};
 
-use co_core::{At, Build, CommandRunner, Done, RunError, Sha, System};
-use co_run::{Away, Files, Goes, Job, Lane, Lanes, Machine, Reach, Search, Sends, Stays, What};
+use co_core::{
+    At,
+    Build,
+    CommandRunner,
+    Done,
+    RunError,
+    Sha,
+    System,
+};
+use co_run::{
+    Away,
+    Files,
+    Goes,
+    Job,
+    Lane,
+    Lanes,
+    Machine,
+    Reach,
+    Search,
+    Sends,
+    Stays,
+    What,
+};
 use tempfile::TempDir;
 
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -27,7 +58,8 @@ front = ["next", "pin"]
 threads = 4
 pins = ["pnpm-lock.yaml"]
 "#;
-pub(crate) const TEST: [&str; 6] = ["cargo", "test", "--workspace", "--test", "cli", "layers"];
+pub(crate) const TEST: [&str; 6] =
+    ["cargo", "test", "--workspace", "--test", "cli", "layers"];
 /// A line over code that macOS alone compiles.
 const MAC: &str = "#[cfg(target_os = \"macos\")]\n";
 const LONG_AGO: &str = "2000-01-01T00:00:00+00:00";
@@ -37,11 +69,22 @@ const LATER: &str = "2100-01-01T00:00:00+00:00";
 pub(crate) struct Finds;
 
 impl Search for Finds {
-    fn finds(&self, clone: &Path, base: &Sha, commit: &Sha) -> Result<Option<String>, String> {
+    fn finds(
+        &self,
+        clone: &Path,
+        base: &Sha,
+        commit: &Sha,
+    ) -> Result<Option<String>, String> {
         let changes = Command::new("git")
             .arg("-C")
             .arg(clone)
-            .args(["diff", "--no-ext-diff", "--no-color", base.as_str(), commit.as_str()])
+            .args([
+                "diff",
+                "--no-ext-diff",
+                "--no-color",
+                base.as_str(),
+                commit.as_str(),
+            ])
             .output()
             .map_err(|error| error.to_string())?;
         let found = String::from_utf8_lossy(&changes.stdout).contains("our-secret-name");
@@ -124,9 +167,17 @@ impl Bench {
     }
 
     pub(crate) fn git_in(folder: &Path, words: &[&str]) -> Outcome<String> {
-        let done = Command::new("git").arg("-C").arg(folder).args(words).output()?;
+        let done = Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(words)
+            .output()?;
         if !done.status.success() {
-            return Err(format!("git {words:?}: {}", String::from_utf8_lossy(&done.stderr)).into());
+            return Err(format!(
+                "git {words:?}: {}",
+                String::from_utf8_lossy(&done.stderr)
+            )
+            .into());
         }
         Ok(String::from_utf8(done.stdout)?.trim().to_owned())
     }
@@ -158,13 +209,20 @@ impl Bench {
     /// Pushes the clone's commit to `branch`.
     pub(crate) fn push(&self, branch: &str) -> Outcome {
         let to = self.shown().display().to_string();
-        self.git(&["push", "-q", "--no-verify", &to, &format!("HEAD:refs/heads/{branch}")])?;
+        self.git(&[
+            "push",
+            "-q",
+            "--no-verify",
+            &to,
+            &format!("HEAD:refs/heads/{branch}"),
+        ])?;
         Ok(())
     }
 
     /// `HEAD` is what the clone has of `main`.
     fn fetched(&self) -> Outcome {
-        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]).map(drop)
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])
+            .map(drop)
     }
 
     /// The tree of the clone's files with this one, as the queue writes it, and git knows the file.
@@ -211,7 +269,12 @@ impl Bench {
         })
     }
 
-    fn asks<T>(&self, search: &dyn Search, runner: &dyn CommandRunner, ask: impl FnOnce(&Away<'_>) -> T) -> Outcome<T> {
+    fn asks<T>(
+        &self,
+        search: &dyn Search,
+        runner: &dyn CommandRunner,
+        ask: impl FnOnce(&Away<'_>) -> T,
+    ) -> Outcome<T> {
         let github = format!("file://{}", self.folder.path().join("github").display());
         Ok(ask(&Away {
             leaves: self.lanes.leaving().ok_or("nothing leaves")?,
@@ -223,7 +286,9 @@ impl Bench {
 
     fn since(&self, what: &What, added: &str) -> Outcome<Result<Job, Stays>> {
         let added: At = added.parse()?;
-        self.asks(&Finds, &System::default(), |away| away.job(what, added, None))
+        self.asks(&Finds, &System::default(), |away| {
+            away.job(what, added, None)
+        })
     }
 
     fn job(&self, what: &What) -> Outcome<Job> {
@@ -341,7 +406,11 @@ fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
     bench.commit(&[("src/b.rs", "fn g() {}\n")])?;
     let lists = Calls::of("for-each-ref");
     bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
-    assert_eq!(lists.seen(), 2, "a commit behind the last one is looked for");
+    assert_eq!(
+        lists.seen(),
+        2,
+        "a commit behind the last one is looked for"
+    );
     Ok(())
 }
 
@@ -380,7 +449,10 @@ fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
     let what = bench.run(&TEST)?;
     let job = bench.job(&what)?;
     assert_eq!(Some(&job.commit), what.commit.as_ref());
-    assert_eq!((job.repo.as_str(), &job.command), ("acme/tool", &what.command));
+    assert_eq!(
+        (job.repo.as_str(), &job.command),
+        ("acme/tool", &what.command)
+    );
     assert_eq!(bench.goes(&what)?, Goes::There);
     Ok(())
 }
@@ -391,7 +463,13 @@ fn a_run_for_this_machine_and_words_that_a_shell_reads_stay() -> Outcome {
     let bench = Bench::open()?;
     let what = bench.run(&TEST)?;
     let mac = Some("it asks launchd".to_owned());
-    bench.stays("for this machine", &What { mac, ..what.clone() })?;
+    bench.stays(
+        "for this machine",
+        &What {
+            mac,
+            ..what.clone()
+        },
+    )?;
     let front = |front: &str| What {
         front: Some(front.to_owned()),
         ..what.clone()
@@ -453,10 +531,14 @@ fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
     let bench = Bench::open()?;
     let what = bench.run(&TEST)?;
     let added: At = LATER.parse()?;
-    let said = |says| bench.asks(&Finds, &Says(says), |away| away.job(&what, added, None));
-    let hidden = said("fatal: could not read Username for 'https://github.com': terminal prompts disabled")?;
+    let said =
+        |says| bench.asks(&Finds, &Says(says), |away| away.job(&what, added, None));
+    let hidden = said(
+        "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    )?;
     assert!(matches!(hidden, Err(Stays::Here(why)) if why.contains("no stranger")));
-    let lost = said("fatal: unable to access 'https://github.com/': Could not resolve host")?;
+    let lost =
+        said("fatal: unable to access 'https://github.com/': Could not resolve host")?;
     assert!(matches!(lost, Err(Stays::Shut(why)) if why.contains("does not answer")));
     Ok(())
 }
@@ -483,7 +565,10 @@ fn github_is_asked_by_its_address_s_scheme_alone() -> Outcome {
         "next",
     ];
     Bench::git_in(&other, &words)?;
-    Bench::git_in(&other, &["push", "-q", "--no-verify", "origin", "HEAD:main"])?;
+    Bench::git_in(
+        &other,
+        &["push", "-q", "--no-verify", "origin", "HEAD:main"],
+    )?;
     let github = format!("file://{}", bench.folder.path().join("github").display());
     bench.git(&[
         "config",
@@ -551,14 +636,20 @@ fn a_clone_behind_main_still_sends_its_run_from_the_main_it_has() -> Outcome {
         "next",
     ];
     Bench::git_in(&other, &words)?;
-    Bench::git_in(&other, &["push", "-q", "--no-verify", "origin", "HEAD:main"])?;
+    Bench::git_in(
+        &other,
+        &["push", "-q", "--no-verify", "origin", "HEAD:main"],
+    )?;
     let refs = bench.git(&["for-each-ref"])?;
     let what = What {
         tree: Some(bench.edited("kept.txt", "edited\n")?),
         ..bench.run(&["cargo", "check"])?
     };
     let goes = bench.job(&what)?.commit;
-    assert_eq!(bench.git(&["rev-parse", &format!("{goes}^")])?, has.as_str());
+    assert_eq!(
+        bench.git(&["rev-parse", &format!("{goes}^")])?,
+        has.as_str()
+    );
     assert_eq!(bench.git(&["for-each-ref"])?, refs);
     Ok(())
 }
@@ -582,7 +673,10 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
         repo: Some("acme/none".parse()?),
         ..alone(&what)
     };
-    assert!(matches!(bench.goes(&none)?, Goes::Here(_)), "it waits for GitHub");
+    assert!(
+        matches!(bench.goes(&none)?, Goes::Here(_)),
+        "it waits for GitHub"
+    );
     let local = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
     bench.git(&["checkout", "-q", "--detach", local.as_str()])?;
     bench.git(&["branch", "-q", "-f", "main", "HEAD^"])?;
@@ -590,7 +684,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
         return Err("a commit on no branch goes".into());
     };
     assert!(
-        why.contains("no branch holds it: --mac unpublished") && why.contains("else git switch -c"),
+        why.contains("no branch holds it: --mac unpublished")
+            && why.contains("else git switch -c"),
         "{why}"
     );
     Ok(())
@@ -606,7 +701,10 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         ("tests/main.rs", &format!("{MAC}mod launch;\nmod plain;\n")),
         ("tests/launch.rs", "fn starts() {}\n"),
         ("tests/plain.rs", "fn adds() {}\n"),
-        ("tests/power.rs", &format!("{MAC}#[test]\nfn a_lid_closes() {{}}\n")),
+        (
+            "tests/power.rs",
+            &format!("{MAC}#[test]\nfn a_lid_closes() {{}}\n"),
+        ),
     ])?;
     bench.commit(&[
         ("src/lib.rs", &format!("{MAC}mod kernel;\n")),
@@ -761,7 +859,10 @@ fn what_browser_tests_left_behind_does_not_go() -> Outcome {
     let left = bench.edited("kept.txt", "edited\n")?;
     let tree = bench.loose("web/test-results/.last-run.json", "{}\n")?;
     let goes = bench.job(&bench.of(tree)?)?.commit;
-    assert_eq!(bench.git(&["rev-parse", &format!("{goes}^{{tree}}")])?, left.as_str());
+    assert_eq!(
+        bench.git(&["rev-parse", &format!("{goes}^{{tree}}")])?,
+        left.as_str()
+    );
     let known = bench.edited("web/test-results/kept.md", "kept\n")?;
     let goes = bench.job(&bench.of(known)?)?.commit;
     let files = bench.git(&["ls-tree", "-r", "--name-only", goes.as_str()])?;
@@ -791,11 +892,18 @@ fn changes_go_on_the_newest_commit_that_github_shows() -> Outcome {
     let tree = bench.edited("kept.txt", "edited\n")?;
     let index = fs::read(bench.clone.join(".git/index"))?;
     let goes = bench.job(&bench.of(tree.clone())?)?.commit;
-    let made = bench.git(&["rev-parse", &format!("{goes}^"), &format!("{goes}^{{tree}}")])?;
+    let made = bench.git(&[
+        "rev-parse",
+        &format!("{goes}^"),
+        &format!("{goes}^{{tree}}"),
+    ])?;
     assert_eq!(made, format!("{first}\n{tree}"));
     assert_eq!(bench.head()?, local);
     assert_eq!(fs::read(bench.clone.join(".git/index"))?, index);
-    assert_eq!(bench.git(&["for-each-ref", "--contains", goes.as_str()])?, "");
+    assert_eq!(
+        bench.git(&["for-each-ref", "--contains", goes.as_str()])?,
+        ""
+    );
     bench.push("main")?;
     assert_eq!(bench.job(&bench.run(&TEST)?)?.commit, local);
     bench.git(&["checkout", "-q", "--orphan", "other"])?;
@@ -834,8 +942,12 @@ fn a_search_that_does_not_run_keeps_the_changes_here() -> Outcome {
     let bench = Bench::open()?;
     let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
     let added: At = LATER.parse()?;
-    let stays = bench.asks(&Broken, &System::default(), |away| away.job(&what, added, None))?;
-    assert!(matches!(stays, Err(Stays::Shut(why)) if why.contains("did not run: no words")));
+    let stays = bench.asks(&Broken, &System::default(), |away| {
+        away.job(&what, added, None)
+    })?;
+    assert!(
+        matches!(stays, Err(Stays::Shut(why)) if why.contains("did not run: no words"))
+    );
     Ok(())
 }
 
@@ -863,7 +975,10 @@ fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
     bench.git(&["checkout", "-q", "--detach", fix.as_str()])?;
     bench.stays("no branch holds it", &bench.run(&TEST)?)?;
     bench.git(&["update-ref", "refs/remotes/dev/fix-sec-one", fix.as_str()])?;
-    bench.stays("dev/fix-sec-one yet, and its commit holds", &bench.run(&TEST)?)?;
+    bench.stays(
+        "dev/fix-sec-one yet, and its commit holds",
+        &bench.run(&TEST)?,
+    )?;
     bench.git(&["checkout", "-q", "-b", "work", "main"])?;
     bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
     bench.job(&bench.run(&TEST)?)?;
@@ -902,7 +1017,10 @@ fn a_file_goes_as_the_search_read_it() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["config", "filter.other.smudge", "tr a-z A-Z"])?;
     bench.put(".git/info/attributes", "kept.txt filter=other\n")?;
-    bench.stays("writes kept.txt otherwise than it holds it", &bench.run(&TEST)?)?;
+    bench.stays(
+        "writes kept.txt otherwise than it holds it",
+        &bench.run(&TEST)?,
+    )?;
     Ok(())
 }
 
@@ -932,7 +1050,10 @@ fn a_commit_that_holds_work_of_such_a_branch_stays() -> Outcome {
 fn a_repository_whose_changes_may_not_go_sends_its_pushed_commits_alone() -> Outcome {
     let bench = Bench::with(&SETTINGS.replace("unpushed = [\"acme/tool\"]\n", ""))?;
     bench.job(&bench.run(&TEST)?)?;
-    bench.stays("no pushed commit", &bench.of(bench.edited("kept.txt", "edited\n")?)?)?;
+    bench.stays(
+        "no pushed commit",
+        &bench.of(bench.edited("kept.txt", "edited\n")?)?,
+    )?;
     Ok(())
 }
 
@@ -948,8 +1069,17 @@ fn after_a_merge_the_changes_are_those_of_the_branch() -> Outcome {
     bench.git(&["checkout", "-q", "work"])?;
     bench.git(&["merge", "-q", "--no-verify", "-m", "main", "main"])?;
     let goes = bench.job(&bench.run(&TEST)?)?.commit;
-    assert_eq!(bench.git(&["rev-parse", &format!("{goes}^")])?, shown.as_str());
-    let changed = bench.git(&["diff-tree", "-r", "--name-only", shown.as_str(), goes.as_str()])?;
+    assert_eq!(
+        bench.git(&["rev-parse", &format!("{goes}^")])?,
+        shown.as_str()
+    );
+    let changed = bench.git(&[
+        "diff-tree",
+        "-r",
+        "--name-only",
+        shown.as_str(),
+        goes.as_str(),
+    ])?;
     assert_eq!(changed, "work.txt");
     Ok(())
 }
@@ -994,7 +1124,8 @@ fn a_commit_that_names_other_packages_than_main_stays() -> Outcome {
 #[test]
 fn the_name_of_a_browser_test_goes_as_one_word() -> Outcome {
     let bench = Bench::open()?;
-    let browsers = |words: &[&str]| bench.run(&[&["npx", "playwright", "test"], words].concat());
+    let browsers =
+        |words: &[&str]| bench.run(&[&["npx", "playwright", "test"], words].concat());
     for name in [
         "a card opens|a card closes",
         "it's (his|hers) $",
@@ -1031,7 +1162,8 @@ fn the_name_of_a_browser_test_goes_as_one_word() -> Outcome {
 #[test]
 fn a_browser_run_asks_for_no_more_workers_than_a_place_has_threads() -> Outcome {
     let bench = Bench::open()?;
-    let browsers = |words: &[&str]| bench.run(&[&["npx", "playwright", "test"], words].concat());
+    let browsers =
+        |words: &[&str]| bench.run(&[&["npx", "playwright", "test"], words].concat());
     for words in [
         &["--workers=5"][..],
         &["--workers", "5"],

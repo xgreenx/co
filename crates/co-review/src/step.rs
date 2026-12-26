@@ -1,17 +1,47 @@
 //! `co route` and `co step`: the route a task takes from triage, and its steps along that route to done, by hand or
 //! as its own events and its PRs' states on GitHub decide them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 
 use co_core::{
-    Body, LearnedOwed, MANAGER, PrSettled, PrState, PullRequestRef, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
+    Body,
+    LearnedOwed,
+    MANAGER,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    RouteName,
+    Routed,
+    StepTaken,
+    TEAM_LEAD,
 };
-use co_store::raised::{RaisedId, TaskQuestions};
-use co_store::roster::Roster;
-use co_store::store::{ReadStore, Write, Writer};
-use co_store::task::{NoCarry, Step, Task, Tasks};
+use co_store::{
+    raised::{
+        RaisedId,
+        TaskQuestions,
+    },
+    roster::Roster,
+    store::{
+        ReadStore,
+        Write,
+        Writer,
+    },
+    task::{
+        NoCarry,
+        Step,
+        Task,
+        Tasks,
+    },
+};
 
-use crate::company::{Company, CompanyError};
+use crate::company::{
+    Company,
+    CompanyError,
+};
 
 /// What the note of a step begins with that co takes because the task's events already decided it.
 const AUTO: &str = "auto:";
@@ -28,7 +58,10 @@ pub struct Seen(HashMap<PullRequestRef, PrState>);
 impl Seen {
     /// GitHub's word on some of `task`'s linked PRs, over the settles the task
     /// records for the others, so a task whose last PR settles moves on although GitHub was read for that one alone.
-    pub fn reported<'a>(task: &Task, states: impl IntoIterator<Item = (&'a PullRequestRef, PrState)>) -> Seen {
+    pub fn reported<'a>(
+        task: &Task,
+        states: impl IntoIterator<Item = (&'a PullRequestRef, PrState)>,
+    ) -> Seen {
         let recorded = task
             .settled
             .iter()
@@ -66,7 +99,11 @@ impl Company<'_> {
     /// Writes the task's route from the triage questions answered yes, for its manager: at triage, or in place of
     /// the `auto:` route co wrote for a PR linked before triage, until learning, so the route's agreements still
     /// reach the merge.
-    pub fn route(&mut self, task_id: &str, yes: &BTreeSet<String>) -> Result<Task, CompanyError> {
+    pub fn route(
+        &mut self,
+        task_id: &str,
+        yes: &BTreeSet<String>,
+    ) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;
@@ -96,7 +133,12 @@ impl Company<'_> {
     /// close needs its blockers resolved and its questions ended, and one that is not `stopped:` records who has not
     /// said yet what they learned (`learned-owed`), whose queues then hold the task until each does. A note that holds a
     /// credential is refused.
-    pub fn step(&mut self, task_id: &str, step: Step, note: &str) -> Result<Task, CompanyError> {
+    pub fn step(
+        &mut self,
+        task_id: &str,
+        step: Step,
+        note: &str,
+    ) -> Result<Task, CompanyError> {
         let roles: &[&str] = match step {
             Step::Done => &[MANAGER],
             _ => &[MANAGER, TEAM_LEAD],
@@ -184,7 +226,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The questions asked in the task once none is open; none while one is, or where nobody can tell.
     fn all_ended(&self, task_id: &str) -> Option<TaskQuestions> {
         let asked = self.asked(task_id);
-        let asked = asked.inspect_err(|error| tracing::warn!(%error, %task_id, "the task stays open"));
+        let asked = asked
+            .inspect_err(|error| tracing::warn!(%error, %task_id, "the task stays open"));
         asked.ok().filter(|asked| asked.open(task_id).is_empty())
     }
 }
@@ -194,13 +237,19 @@ impl Company<'_> {
     /// linked PR merged or closed on GitHub is recorded settled, and a settled one open again reopened
     /// (`decided`). Any session may take these steps; a manager's `co step` still moves the task.
     pub fn advance(&self, task_id: &str, seen: &Seen) -> Result<Task, CompanyError> {
-        self.store.write(|write| self.advanced(write, task_id, seen))
+        self.store
+            .write(|write| self.advanced(write, task_id, seen))
     }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// `advance` inside `write`, so a command's own writes and the steps they decide land in one commit.
-    pub(crate) fn advanced(&self, write: &mut Write<'_>, task_id: &str, seen: &Seen) -> Result<Task, CompanyError> {
+    pub(crate) fn advanced(
+        &self,
+        write: &mut Write<'_>,
+        task_id: &str,
+        seen: &Seen,
+    ) -> Result<Task, CompanyError> {
         // An advance writes no verdict, so the status each step leaves asks the carry about no PR.
         let writer = Writer {
             session: &self.session,
@@ -208,7 +257,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             carry: &mut NoCarry,
         };
         let was_open = write.load(task_id)?.open();
-        let task = write.advance(task_id, |write, task| self.decided(write, task, seen), writer)?;
+        let task = write.advance(
+            task_id,
+            |write, task| self.decided(write, task, seen),
+            writer,
+        )?;
         if task.open() != was_open {
             self.print_decisions(write, task_id)?;
         }
@@ -221,7 +274,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// `plan.md` open, moves execution through knowledge, whose updates the merged PRs carry, to learning; at learning,
     /// with no open blocker and no open question, the task records who has not said yet what they learned
     /// and closes. A standing task stays at execution.
-    fn decided(&self, write: &Write<'_>, task: &Task, seen: &Seen) -> Result<Option<Body>, CompanyError> {
+    fn decided(
+        &self,
+        write: &Write<'_>,
+        task: &Task,
+        seen: &Seen,
+    ) -> Result<Option<Body>, CompanyError> {
         let prs: Vec<&PullRequestRef> = task.prs.keys().collect();
         let named = |prs: &[&PullRequestRef]| {
             let links: Vec<String> = prs.iter().map(ToString::to_string).collect();
@@ -268,7 +326,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             Step::Triage
                 if !prs.is_empty()
-                    && task.route.as_ref().is_some_and(|route| route.name == RouteName::Direct)
+                    && task
+                        .route
+                        .as_ref()
+                        .is_some_and(|route| route.name == RouteName::Direct)
                     && task.route_pending().is_empty() =>
             {
                 taken(Step::Execution, &linked)

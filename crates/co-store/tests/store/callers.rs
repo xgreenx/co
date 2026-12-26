@@ -1,12 +1,27 @@
 //! The harness member a process runs for, named by the launcher launchd runs above it, when no Claude Code process
 //! runs above it.
 
-use std::fs;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::company::LAUNCHD_PREFIX;
-use co_core::{Command, CommandRunner, Done, LauncherRecord, LauncherRoots, Pid, Proc, RunError, SessionRecords};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    LauncherRecord,
+    LauncherRoots,
+    Pid,
+    Proc,
+    RunError,
+    SessionRecords,
+    company::LAUNCHD_PREFIX,
+};
 use co_store::roster::Callers;
 use tempfile::TempDir;
 
@@ -26,7 +41,10 @@ impl CommandRunner for Launchd {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let target = command.argv()[2].clone();
         let known = target.ends_with(&format!("/{}", self.label));
-        self.asked.lock().expect("no test thread panicked").push(target);
+        self.asked
+            .lock()
+            .expect("no test thread panicked")
+            .push(target);
         Ok(Done {
             program: command.argv()[0].clone(),
             code: Some(if known { 0 } else { 113 }),
@@ -83,7 +101,10 @@ fn running(running: i32) -> Arc<Launchd> {
 }
 
 /// `ruby-1`'s launcher folder holding `record`, a Claude Code records folder with no record, and `launchd`.
-fn callers(record: &LauncherRecord, launchd: Arc<dyn CommandRunner + Send + Sync>) -> (TempDir, Callers) {
+fn callers(
+    record: &LauncherRecord,
+    launchd: Arc<dyn CommandRunner + Send + Sync>,
+) -> (TempDir, Callers) {
     let dir = TempDir::new().expect("a temp dir");
     let member = dir.path().join("co-harness").join("ruby-1");
     fs::create_dir_all(&member).expect("the launcher folder is made");
@@ -114,10 +135,14 @@ fn recorded(since: i64) -> LauncherRecord {
 fn a_process_under_a_recorded_launcher_is_its_members() {
     let launchd = running(LAUNCHER);
     let (_dir, callers) = callers(&recorded(STARTED), launchd.clone());
-    assert_eq!(callers.session(&chain()), Some(("local_ruby-1".to_owned(), None)));
+    assert_eq!(
+        callers.session(&chain()),
+        Some(("local_ruby-1".to_owned(), None))
+    );
     let asked = launchd.asked.lock().expect("no test thread panicked");
     assert!(
-        asked.len() == 1 && asked[0].ends_with(&format!("/{LAUNCHD_PREFIX}.harness.ruby-1")),
+        asked.len() == 1
+            && asked[0].ends_with(&format!("/{LAUNCHD_PREFIX}.harness.ruby-1")),
         "launchd is asked for ruby-1's job: {asked:?}"
     );
 }
@@ -130,7 +155,11 @@ fn a_launcher_pid_with_another_start_time_names_no_member() {
     let (_dir, callers) = callers(&recorded(STARTED - 90_000), launchd.clone());
     assert_eq!(callers.session(&chain()), None);
     assert!(
-        launchd.asked.lock().expect("no test thread panicked").is_empty(),
+        launchd
+            .asked
+            .lock()
+            .expect("no test thread panicked")
+            .is_empty(),
         "an ancestor no record names asks launchd nothing"
     );
 }
@@ -156,11 +185,17 @@ fn a_launchd_that_does_not_answer_names_no_member() {
 fn a_process_under_no_recorded_launcher_names_no_member() {
     let (dir, callers) = callers(&LauncherRecord::default(), running(LAUNCHER));
     assert_eq!(callers.session(&chain()), None);
-    fs::remove_file(dir.path().join("co-harness").join("ruby-1").join(LauncherRecord::FILE))
-        .expect("the record is removed");
+    fs::remove_file(
+        dir.path()
+            .join("co-harness")
+            .join("ruby-1")
+            .join(LauncherRecord::FILE),
+    )
+    .expect("the record is removed");
     assert_eq!(callers.session(&chain()), None);
     assert_eq!(
-        LauncherRecord::read(&dir.path().join("co-harness").join("ruby-1")).expect("no record"),
+        LauncherRecord::read(&dir.path().join("co-harness").join("ruby-1"))
+            .expect("no record"),
         LauncherRecord::default()
     );
 }

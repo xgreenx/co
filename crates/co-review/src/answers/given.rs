@@ -26,18 +26,32 @@
 //!
 //! An author names in `stricter` the functions that refuse more than before or answer otherwise, beside its answers.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::{PullRequestRef, Refusal, Sha};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Sha,
+};
 use co_github::GitHub;
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+};
 use thiserror::Error;
 
-use super::{Judgement, SetName};
-use crate::company::CompanyError;
-use crate::findings::Line;
-use crate::outside::QuestionName;
+use super::{
+    Judgement,
+    SetName,
+};
+use crate::{
+    company::CompanyError,
+    findings::Line,
+    outside::QuestionName,
+};
 
 /// Why a file of answers does not read.
 #[derive(Debug, Error)]
@@ -71,7 +85,9 @@ pub(crate) struct Entry(Vec<Given>);
 
 impl Entry {
     /// What the entries of a list say, place by place.
-    pub(crate) fn list<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Given>, D::Error> {
+    pub(crate) fn list<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Vec<Given>, D::Error> {
         let entries = Vec::<Entry>::deserialize(from)?;
         Ok(entries.into_iter().flat_map(|Entry(given)| given).collect())
     }
@@ -99,19 +115,29 @@ impl Named {
 
     /// The commit. A short name is looked up among those of `pr` alone: an outsider can make a commit elsewhere whose
     /// name begins as it likes.
-    pub(crate) fn of(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Sha, CompanyError> {
+    pub(crate) fn of(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Sha, CompanyError> {
         let Named(name) = self;
         if let Ok(commit) = name.parse() {
             return Ok(commit);
         }
         let commits = github.pr_commits(pr)?;
-        let mut begin = commits.into_iter().filter(|commit| commit.as_str().starts_with(name));
+        let mut begin = commits
+            .into_iter()
+            .filter(|commit| commit.as_str().starts_with(name));
         match (begin.next(), begin.next()) {
             (Some(commit), None) => Ok(commit),
-            (None, _) => Err(Refusal::new(format!("mended: no commit of {pr} begins with {name}")).into()),
-            (Some(_), Some(_)) => {
-                Err(Refusal::new(format!("mended: several commits of {pr} begin with {name}")).into())
-            }
+            (None, _) => Err(Refusal::new(format!(
+                "mended: no commit of {pr} begins with {name}"
+            ))
+            .into()),
+            (Some(_), Some(_)) => Err(Refusal::new(format!(
+                "mended: several commits of {pr} begin with {name}"
+            ))
+            .into()),
         }
     }
 }
@@ -122,7 +148,10 @@ impl TryFrom<String> for Named {
     fn try_from(name: String) -> Result<Named, String> {
         let digits = name.bytes().all(|byte| byte.is_ascii_hexdigit());
         if !digits || !(Named::FEWEST..=40).contains(&name.len()) {
-            return Err(format!("mended names no commit: {} to 40 hex digits", Named::FEWEST));
+            return Err(format!(
+                "mended names no commit: {} to 40 hex digits",
+                Named::FEWEST
+            ));
         }
         Ok(Named(name.to_ascii_lowercase()))
     }
@@ -209,7 +238,8 @@ impl TryFrom<TraceFields> for GivenTrace {
         let grounds = GivenGrounds::either(fields.shown, fields.cannot);
         Ok(GivenTrace {
             traces: fields.trace.all()?,
-            grounds: grounds.ok_or("an answer about a trace holds one of shown and cannot")??,
+            grounds: grounds
+                .ok_or("an answer about a trace holds one of shown and cannot")??,
             finding: fields.finding,
         })
     }
@@ -217,7 +247,10 @@ impl TryFrom<TraceFields> for GivenTrace {
 
 impl GivenGrounds {
     /// Those of an entry with one of the two fields; none for both or neither.
-    fn either(shown: Option<Line>, cannot: Option<Line>) -> Option<Result<GivenGrounds, String>> {
+    fn either(
+        shown: Option<Line>,
+        cannot: Option<Line>,
+    ) -> Option<Result<GivenGrounds, String>> {
         match (shown, cannot) {
             (Some(shown), None) => Some(shown.to_string().parse()),
             (None, Some(why)) => Some(Ok(GivenGrounds::Cannot(why))),
@@ -253,7 +286,9 @@ impl Places {
     fn all(self) -> Result<Vec<usize>, String> {
         match self {
             Places::One(place) => Ok(vec![place]),
-            Places::Several(places) if places.is_empty() => Err("an entry names a place".to_owned()),
+            Places::Several(places) if places.is_empty() => {
+                Err("an entry names a place".to_owned())
+            }
             Places::Several(places) => Ok(places),
         }
     }
@@ -267,7 +302,9 @@ impl TryFrom<Fields> for Entry {
             (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
             (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
             (None, None, Some(true), None) => Says::Judgement(Judgement::Held),
-            (None, None, None | Some(false), Some(finding)) => Says::Judgement(Judgement::Finding(finding)),
+            (None, None, None | Some(false), Some(finding)) => {
+                Says::Judgement(Judgement::Finding(finding))
+            }
             _ => {
                 return Err(
                     "an entry holds one of shown, cannot, held (true) and finding (the number of your finding)"

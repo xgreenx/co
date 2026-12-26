@@ -1,9 +1,18 @@
 //! The answers the safeguards refused, and how each turn went on, read pass by pass.
 
-use co_session::refusal::{After, Refusals, Stop};
-use co_session::transcript::Transcript;
+use co_session::{
+    refusal::{
+        After,
+        Refusals,
+        Stop,
+    },
+    transcript::Transcript,
+};
 
-use crate::fixture::{Line, Transcripts};
+use crate::fixture::{
+    Line,
+    Transcripts,
+};
 
 const OPUS_6: &str = "claude-opus-5-6";
 const OPUS_5: &str = "claude-opus-5-5";
@@ -16,7 +25,10 @@ trait Told {
 impl Told for Transcript {
     /// The stops a whole read of the transcript tells.
     fn told(&self) -> Vec<(String, After)> {
-        self.refused(Refusals::default()).expect("a read").stops.told()
+        self.refused(Refusals::default())
+            .expect("a read")
+            .stops
+            .told()
     }
 }
 
@@ -63,7 +75,10 @@ fn a_stop_no_model_line_showed_is_told_by_claude_codes_own_line() {
         .into_iter()
         .map(|stop| (stop.refusal.id, stop.refusal.model, stop.after))
         .collect();
-    assert_eq!(told, [("a1".to_owned(), OPUS_6.to_owned(), After::Unanswered)]);
+    assert_eq!(
+        told,
+        [("a1".to_owned(), OPUS_6.to_owned(), After::Unanswered)]
+    );
 }
 
 #[test]
@@ -80,10 +95,14 @@ fn an_ordinary_end_and_a_retry_the_same_model_answers_tell_no_stop() {
 #[test]
 fn a_refusal_waits_across_passes_for_the_line_that_tells_its_outcome() {
     let transcripts = Transcripts::new();
-    let transcript = transcripts.transcript(&[Line::answered("a1", "msg_1", OPUS_6, "refusal")]);
+    let transcript =
+        transcripts.transcript(&[Line::answered("a1", "msg_1", OPUS_6, "refusal")]);
     let first = transcript.refused(Refusals::default()).expect("a pass");
     let open = first.kept.open.as_ref().map(|open| open.id.clone());
-    assert_eq!((first.stops.told(), open), (vec![], Some("msg_1".to_owned())));
+    assert_eq!(
+        (first.stops.told(), open),
+        (vec![], Some("msg_1".to_owned()))
+    );
     transcripts.append(&[Line::refused_again("a2", OPUS_6)]);
     let next = transcript.refused(first.kept).expect("a pass");
     assert_eq!(

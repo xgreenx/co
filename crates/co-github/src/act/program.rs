@@ -1,17 +1,45 @@
 //! The company's own programs that do an act: each gets the act on its standard input and may answer where to look.
 
-use std::io;
-use std::os::fd::BorrowedFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-use std::{env, fs};
+use std::{
+    env,
+    fs,
+    io,
+    os::{
+        fd::BorrowedFd,
+        unix::fs::{
+            MetadataExt,
+            PermissionsExt,
+        },
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Approvals, Command, CommandRunner, Env, OneLine as _, ProgramFile, Repo, RunError, System};
+use co_core::{
+    Approvals,
+    Command,
+    CommandRunner,
+    Env,
+    OneLine as _,
+    ProgramFile,
+    Repo,
+    RunError,
+    System,
+};
 use rustix::process::geteuid;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::act::{Act, ActError, Ended};
+use crate::act::{
+    Act,
+    ActError,
+    Ended,
+};
 
 /// How long a program has before it is ended with all it started.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -57,7 +85,10 @@ impl Answer {
         let within = |link: &String| {
             link.strip_prefix(&format!("https://github.com/{repo}/"))
                 .is_some_and(|rest| {
-                    !rest.contains("..") && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"/-_.#".contains(&b))
+                    !rest.contains("..")
+                        && rest
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"/-_.#".contains(&b))
                 })
         };
         self.link.filter(within)
@@ -81,8 +112,12 @@ impl Runnable for ProgramFile {
         let ours = |path: &Path| -> io::Result<Result<fs::Metadata, &'static str>> {
             let found = fs::symlink_metadata(path)?;
             Ok(match found {
-                _ if found.uid() != geteuid().as_raw() => Err("belongs to another account"),
-                _ if found.permissions().mode() & OTHERS_WRITE != 0 => Err("can be written by other accounts"),
+                _ if found.uid() != geteuid().as_raw() => {
+                    Err("belongs to another account")
+                }
+                _ if found.permissions().mode() & OTHERS_WRITE != 0 => {
+                    Err("can be written by other accounts")
+                }
                 found => Ok(found),
             })
         };
@@ -94,7 +129,9 @@ impl Runnable for ProgramFile {
         let found = read(&program)?.map_err(|why| refused(format!("it {why}")))?;
         match found {
             _ if !found.is_file() => Err(refused("it is no plain file".into())),
-            _ if found.permissions().mode() & RUN == 0 => Err(refused("it is not marked as a program".into())),
+            _ if found.permissions().mode() & RUN == 0 => {
+                Err(refused("it is not marked as a program".into()))
+            }
             _ => Ok(program),
         }
     }
@@ -113,8 +150,16 @@ pub struct Programs {
 
 impl Programs {
     /// Runs `file` on `act` with `lock` held until it has ended.
-    pub(crate) fn run(&self, file: &ProgramFile, act: &Act, lock: BorrowedFd<'_>) -> Ended {
-        let (program, input) = match (file.ready(&self.folder), serde_json::to_vec(&Asked { v: VERSION, act })) {
+    pub(crate) fn run(
+        &self,
+        file: &ProgramFile,
+        act: &Act,
+        lock: BorrowedFd<'_>,
+    ) -> Ended {
+        let (program, input) = match (
+            file.ready(&self.folder),
+            serde_json::to_vec(&Asked { v: VERSION, act }),
+        ) {
             (Ok(program), Ok(input)) => (program, input),
             (Err(e), _) => return Ended::Refused(e.to_string()),
             (_, Err(e)) => return Ended::Refused(e.to_string()),
@@ -125,18 +170,27 @@ impl Programs {
             .input(input)
             .guest(LONGEST)
             .hold(lock);
-        let done = match System::default().run(&command).and_then(co_core::Done::checked) {
+        let done = match System::default()
+            .run(&command)
+            .and_then(co_core::Done::checked)
+        {
             Ok(done) => done,
             Err(e @ RunError::Spawn { .. }) => return Ended::Refused(e.to_string()),
             Err(RunError::Failed { stderr, .. }) => {
-                return Ended::Open(format!("{} failed: {}", program.display(), self.told(&stderr)));
+                return Ended::Open(format!(
+                    "{} failed: {}",
+                    program.display(),
+                    self.told(&stderr)
+                ));
             }
             Err(e) => return Ended::Open(e.to_string()),
         };
         match serde_json::from_slice::<Answer>(&done.stdout) {
             // Its answer alone makes nothing done, and GitHub may show the act later than the program ends.
             Ok(answer) if answer.v == VERSION => {
-                let link = answer.link(act.repo()).map(|link| format!(" and names {link}"));
+                let link = answer
+                    .link(act.repo())
+                    .map(|link| format!(" and names {link}"));
                 Ended::Open(format!(
                     "{} ended well{}, and GitHub doesn't show it yet",
                     program.display(),
@@ -164,6 +218,9 @@ impl Programs {
             return "what it says holds a credential".into();
         }
         let line = text.one_line();
-        line.chars().filter(|c| !c.is_control()).take(TOLD).collect()
+        line.chars()
+            .filter(|c| !c.is_control())
+            .take(TOLD)
+            .collect()
     }
 }

@@ -1,25 +1,42 @@
 //! What a verdict judges: a PR, a release, a push, or the task's route.
 
-use std::fmt;
-use std::iter;
-use std::str::FromStr;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    fmt,
+    iter,
+    str::FromStr,
+    sync::LazyLock,
+    time::Duration,
+};
 
 use regex::Regex;
 
-use crate::company::{BOARD_ACCOUNTS, OWNER_LOGIN};
-use crate::pattern;
-use crate::process::{Command, CommandRunner, Env};
-use crate::refusal::{Refusal, Refuses};
-use crate::text::Fold;
+use crate::{
+    company::{
+        BOARD_ACCOUNTS,
+        OWNER_LOGIN,
+    },
+    pattern,
+    process::{
+        Command,
+        CommandRunner,
+        Env,
+    },
+    refusal::{
+        Refusal,
+        Refuses,
+    },
+    text::Fold,
+};
 
-static PR_URL: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
+static PR_URL: LazyLock<Regex> =
+    pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
 /// A PR's link anywhere in a text.
-static PR_LINK: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
+static PR_LINK: LazyLock<Regex> =
+    pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
 /// A workflow run's link, that of one of its attempts or jobs too.
-static RUN_URL: LazyLock<Regex> =
-    pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/(?:attempts|job)/\d+)*$");
+static RUN_URL: LazyLock<Regex> = pattern!(
+    r"^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/(?:attempts|job)/\d+)*$"
+);
 static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
 static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
 static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
@@ -36,7 +53,17 @@ const REF_PREFIXES: [&str; 4] = ["refs/", "heads/", "tags/", "remotes/"];
 const GIT_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A GitHub repository, `owner/name`. GitHub matches it without case, so the company keeps it lowercase.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct Repo {
     text: String,
@@ -86,7 +113,10 @@ impl Repo {
         text.match_indices(self.as_str()).any(|(at, name)| {
             let mut after = text[at + name.len()..].chars();
             let longer = match after.next() {
-                Some('.') => after.next().is_some_and(part) && !text[at + name.len()..].starts_with(".git"),
+                Some('.') => {
+                    after.next().is_some_and(part)
+                        && !text[at + name.len()..].starts_with(".git")
+                }
                 next => next.is_some_and(part),
             };
             !longer && !text[..at].ends_with(|c| part(c) || c == '.')
@@ -104,8 +134,9 @@ impl FromStr for Repo {
     /// as a part, which leaves a folder.
     fn from_str(text: &str) -> Result<Repo, RepoError> {
         let name = text.to_lowercase();
-        let named =
-            REPO.is_match(text) && !name.ends_with(".git") && !name.split('/').any(|part| part == "." || part == "..");
+        let named = REPO.is_match(text)
+            && !name.ends_with(".git")
+            && !name.split('/').any(|part| part == "." || part == "..");
         match name.find('/') {
             Some(slash) if named => Ok(Repo { text: name, slash }),
             _ => Err(RepoError(text.to_owned())),
@@ -126,7 +157,9 @@ pub enum SubjectError {
     #[error("not a PR link: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>")]
     PullRequest(String),
     /// It is no workflow run's link, where only a run is taken.
-    #[error("not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>")]
+    #[error(
+        "not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>"
+    )]
     Run(String),
     /// It is no release, where only a release is taken.
     #[error("not a release: {0:?}; use release:<owner>/<repo>@<tag>")]
@@ -142,7 +175,17 @@ pub enum SubjectError {
 impl Refuses for SubjectError {}
 
 /// A pull request. On the wire it is its link, `https://github.com/<owner>/<repo>/pull/<n>`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct PullRequestRef {
     /// Its repository.
@@ -154,7 +197,9 @@ pub struct PullRequestRef {
 impl PullRequestRef {
     /// Each pull request `text` links, in its order.
     pub fn linked(text: &str) -> impl Iterator<Item = PullRequestRef> {
-        PR_LINK.find_iter(text).filter_map(|link| link.as_str().parse().ok())
+        PR_LINK
+            .find_iter(text)
+            .filter_map(|link| link.as_str().parse().ok())
     }
 
     /// The one pull request `text` links; none when it links none, or more than one.
@@ -187,7 +232,17 @@ impl fmt::Display for PullRequestRef {
 }
 
 /// A run of a GitHub workflow. On the wire it is its link, `https://github.com/<owner>/<repo>/actions/runs/<id>`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct RunRef {
     /// Its repository.
@@ -213,12 +268,26 @@ crate::as_text!(RunRef);
 
 impl fmt::Display for RunRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "https://github.com/{}/actions/runs/{}", self.repo, self.id)
+        write!(
+            f,
+            "https://github.com/{}/actions/runs/{}",
+            self.repo, self.id
+        )
     }
 }
 
 /// A release, by its tag.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct ReleaseRef {
     /// Its repository.
@@ -250,7 +319,17 @@ impl fmt::Display for ReleaseRef {
 }
 
 /// A branch of a repository: where a reviewed push lands, or where a row's pushed work stands.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct PushRef {
     /// Its repository.
     pub repo: Repo,
@@ -262,16 +341,21 @@ impl PushRef {
     /// Why no push may be judged for this branch: a name git refuses as a branch, or one no reviewed push lands on.
     pub fn refusal(&self, runner: &impl CommandRunner) -> Result<(), Refusal> {
         let folded = self.branch.fold();
-        if UNPUSHED_BRANCHES.contains(&folded.as_str()) || REF_PREFIXES.iter().any(|p| folded.starts_with(p)) {
+        if UNPUSHED_BRANCHES.contains(&folded.as_str())
+            || REF_PREFIXES.iter().any(|p| folded.starts_with(p))
+        {
             return Err(Refusal::new(format!(
                 "a reviewed push never lands on {}; name the PR's own branch.",
                 self.branch
             )));
         }
         let argv = ["check-ref-format", "--branch", self.branch.as_str()];
-        let checked = runner.run(&Command::git(argv, GIT_DEADLINE).env(Env::current().real()));
-        let accepted = checked
-            .is_ok_and(|done| done.succeeded() && String::from_utf8_lossy(&done.stdout).trim() == self.branch.as_str());
+        let checked =
+            runner.run(&Command::git(argv, GIT_DEADLINE).env(Env::current().real()));
+        let accepted = checked.is_ok_and(|done| {
+            done.succeeded()
+                && String::from_utf8_lossy(&done.stdout).trim() == self.branch.as_str()
+        });
         if accepted {
             return Ok(());
         }
@@ -289,7 +373,17 @@ impl fmt::Display for PushRef {
 }
 
 /// A verdict's subject. On the wire it is its text.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub enum Subject {
     /// A PR, by its link.

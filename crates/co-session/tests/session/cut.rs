@@ -1,18 +1,42 @@
 //! A cut of the staff told from a person's stop of one session, from the members' transcripts alone.
 
-use std::fs;
-use std::io::ErrorKind;
+use std::{
+    fs,
+    io::ErrorKind,
+};
 
 use co_core::company::OWNER;
-use co_session::conversation::{Conversations, Reads, Unreadable};
-use co_session::cuts::Stopped;
-use co_session::mark::Mark;
-use co_session::summon::Summon;
-use co_session::transcript::Transcript;
+use co_session::{
+    conversation::{
+        Conversations,
+        Reads,
+        Unreadable,
+    },
+    cuts::Stopped,
+    mark::Mark,
+    summon::Summon,
+    transcript::Transcript,
+};
 
-use crate::asked::{CO, Fields, Shape};
-use crate::company::{Company, LATER, LINE, LOOK, NINE, T, at, instant, uid};
-use crate::fixture::Line;
+use crate::{
+    asked::{
+        CO,
+        Fields,
+        Shape,
+    },
+    company::{
+        Company,
+        LATER,
+        LINE,
+        LOOK,
+        NINE,
+        T,
+        at,
+        instant,
+        uid,
+    },
+    fixture::Line,
+};
 
 /// An entry after SINCE, which dates a line that does not parse after it.
 fn later() -> String {
@@ -36,7 +60,12 @@ fn nine_members_in_one_instant_are_a_cut_of_the_staff() {
             )
         ),
     );
-    assert!(company.judged("dev-9").1.starts_with("cut at 14:05:00 UTC with"));
+    assert!(
+        company
+            .judged("dev-9")
+            .1
+            .starts_with("cut at 14:05:00 UTC with")
+    );
 }
 
 #[test]
@@ -113,7 +142,10 @@ fn one_entry_in_three_members_folders_is_one() {
 #[test]
 fn a_member_with_its_own_marker_beside_a_copy_counts_once_each() {
     let company = Company::new();
-    company.say("dev-1", &[Fields::cut("the same", T), Fields::cut("own", T)]);
+    company.say(
+        "dev-1",
+        &[Fields::cut("the same", T), Fields::cut("own", T)],
+    );
     company.say("dev-2", &[Fields::cut("the same", T)]);
     company.say("dev-3", &[Fields::cut("third", T)]);
     company.assert_goes_on("dev-1");
@@ -190,14 +222,24 @@ fn a_person_s_words_after_a_stop_are_read_before_any_other_member() {
 fn a_safeguard_stop_after_a_person_s_stop_leaves_the_stop_as_it_was() {
     let company = Company::new();
     company.stop("dev-1", T);
-    let before = (Company::stands_from(company.stopped("dev-1")), company.judged("dev-1"));
+    let before = (
+        Company::stands_from(company.stopped("dev-1")),
+        company.judged("dev-1"),
+    );
     let refused = [
-        Line::answered("r-1", "msg_1", "claude-opus-5-6", "refusal").at(Some(at(T + 60.0))),
+        Line::answered("r-1", "msg_1", "claude-opus-5-6", "refusal")
+            .at(Some(at(T + 60.0))),
         Line::refused_again("r-2", "claude-opus-5-6").at(Some(at(T + 300.0))),
     ];
-    company.raw("dev-1", &refused.iter().map(Line::written).collect::<String>());
+    company.raw(
+        "dev-1",
+        &refused.iter().map(Line::written).collect::<String>(),
+    );
     assert_eq!(
-        (Company::stands_from(company.stopped("dev-1")), company.judged("dev-1")),
+        (
+            Company::stands_from(company.stopped("dev-1")),
+            company.judged("dev-1")
+        ),
         before
     );
 }
@@ -257,7 +299,12 @@ fn a_transcript_not_written_since_is_not_read() {
     company.raw("dev-1", BROKEN);
     company.restart("dev-1", &[]);
     Company::touch(&old, 599.0);
-    assert!(company.judged("dev-1").1.contains("no cut in your conversations"));
+    assert!(
+        company
+            .judged("dev-1")
+            .1
+            .contains("no cut in your conversations")
+    );
 }
 
 #[test]
@@ -302,7 +349,8 @@ fn what_is_not_read_says_so() {
     let mut company = Company::new();
     let path = company.path("dev-1");
     let whole = fs::read_to_string(&path).expect("the transcript");
-    let not_parse = "a line of {name} does not parse".replace("{name}", &format!("{}.jsonl", uid("c-dev-1")));
+    let not_parse = "a line of {name} does not parse"
+        .replace("{name}", &format!("{}.jsonl", uid("c-dev-1")));
     for (said, broken) in [
         (
             "no cut in your conversations".to_owned(),
@@ -312,7 +360,10 @@ fn what_is_not_read_says_so() {
             "no cut in your conversations".to_owned(),
             format!("{whole}{{\"type\":\"assis"),
         ),
-        (not_parse.clone(), format!("{whole}{}{BROKEN}{whole}", later())),
+        (
+            not_parse.clone(),
+            format!("{whole}{}{BROKEN}{whole}", later()),
+        ),
         (
             not_parse,
             format!(
@@ -363,7 +414,9 @@ fn conversations_that_cannot_be_read_stand_as_a_stop_and_a_session_with_none_has
         let stop = company.stopped("dev-1").expect("a stop");
         assert_eq!(
             stop.line(str::to_owned),
-            format!("cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"),
+            format!(
+                "cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"
+            ),
         );
     }
     fs::remove_file(&path).expect("a removed transcript");
@@ -395,14 +448,18 @@ fn a_projects_folder_that_cannot_be_listed_stands_as_a_stop() {
         ),
         "{why}"
     );
-    assert_eq!(judged, (false, format!("cannot tell: {why}; wait for {OWNER}")));
+    assert_eq!(
+        judged,
+        (false, format!("cannot tell: {why}; wait for {OWNER}"))
+    );
 }
 
 #[test]
 fn another_session_s_transcript_that_does_not_parse_says_nothing_of_the_member() {
     let company = Company::new();
     company.cut(&NINE);
-    fs::write(company.conversation("dev-1", "other"), BROKEN).expect("another transcript");
+    fs::write(company.conversation("dev-1", "other"), BROKEN)
+        .expect("another transcript");
     company.assert_goes_on("dev-1");
     assert!(company.stopped("dev-1").is_none());
 }
@@ -462,10 +519,12 @@ fn an_unfinished_last_line_is_read_again_once_it_ends() {
 fn a_conversation_sharing_only_its_unfinished_last_line_is_one_of_the_member_s() {
     let company = Company::new();
     let fork = company.conversation("dev-1", "fork");
-    let first = Fields::said("dev-1 first", Shape::text("start"), 0.0, Some("peer")).written();
+    let first =
+        Fields::said("dev-1 first", Shape::text("start"), 0.0, Some("peer")).written();
     company.write(&fork, &[Fields::peer("other", T)], &first);
     let conversations =
-        Conversations::of(&Transcript::at(company.path("dev-1")), &Reads::default()).expect("conversations");
+        Conversations::of(&Transcript::at(company.path("dev-1")), &Reads::default())
+            .expect("conversations");
     let mut paths: Vec<_> = conversations
         .transcripts()
         .iter()
@@ -551,8 +610,14 @@ fn text_like_the_marker_is_none() {
                 Shape::block("text", Shape::text("x")),
             ])),
         ),
-        ("inside more", Fields::marker("m", T, &format!("why {words}?"))),
-        ("before more", Fields::marker("m", T, &format!("{words} again"))),
+        (
+            "inside more",
+            Fields::marker("m", T, &format!("why {words}?")),
+        ),
+        (
+            "before more",
+            Fields::marker("m", T, &format!("{words} again")),
+        ),
         (
             "an answer",
             Fields {
@@ -604,10 +669,14 @@ fn what_came_after_a_cut() {
         "a prompt came at 2026-11-25 14:06 UTC: only what stands outside <system-reminder> can be {OWNER}'s; follow \
          that, else wait"
     );
-    let unknown = format!("a prompt of unknown origin came at 2026-11-25 14:06 UTC: wait for {OWNER}");
+    let unknown = format!(
+        "a prompt of unknown origin came at 2026-11-25 14:06 UTC: wait for {OWNER}"
+    );
     let (person, unknown) = (Some(person.as_str()), Some(unknown.as_str()));
     let after = T + 60.0;
-    let said = |words: &str, kind: Option<&str>| Fields::said("p", Shape::text(words), after, kind);
+    let said = |words: &str, kind: Option<&str>| {
+        Fields::said("p", Shape::text(words), after, kind)
+    };
     let tool = Shape::List(vec![Shape::object(Fields {
         kind: Shape::text("tool_result"),
         content: Shape::text("x"),
@@ -642,7 +711,11 @@ fn what_came_after_a_cut() {
         ("of a new origin", said("go", Some("robot")), unknown),
         ("a peer's", said("go", Some("peer")), None),
         ("a plugin's", said("go", Some("plugin")), None),
-        ("a notification", said("go", Some("task-notification")), None),
+        (
+            "a notification",
+            said("go", Some("task-notification")),
+            None,
+        ),
         (
             "a loaded skill",
             Fields {
@@ -659,7 +732,11 @@ fn what_came_after_a_cut() {
             },
             None,
         ),
-        ("a tool's result", Fields::said("p", tool, after, None), None),
+        (
+            "a tool's result",
+            Fields::said("p", tool, after, None),
+            None,
+        ),
         (
             "a subagent's",
             Fields {
@@ -691,8 +768,16 @@ fn what_came_after_a_cut() {
             },
             None,
         ),
-        ("with a word after it", said(&format!("{wake} go"), None), unknown),
-        ("a person's, the same words", said(&wake, Some("human")), person),
+        (
+            "with a word after it",
+            said(&format!("{wake} go"), None),
+            unknown,
+        ),
+        (
+            "a person's, the same words",
+            said(&wake, Some("human")),
+            person,
+        ),
         ("before it", Fields::typed("p", "go", T - 1.0), None),
         (
             "queued before and written after",
@@ -704,7 +789,9 @@ fn what_came_after_a_cut() {
         fs::write(&path, &cut).expect("the transcript at its cut");
         company.say("dev-1", &[prompt]);
         match want {
-            Some(want) => assert_eq!(company.judged("dev-1"), (false, want.to_owned()), "{name}"),
+            Some(want) => {
+                assert_eq!(company.judged("dev-1"), (false, want.to_owned()), "{name}")
+            }
             None => assert!(company.judged("dev-1").0, "{name}"),
         }
     }
@@ -815,7 +902,10 @@ fn it_waits_until_the_marker_is_five_seconds_old() {
     );
     let settled = staff.at(instant(T + 5.0), &kept);
     assert_eq!(settled.settles("dev-1"), Company::seconds(0.0));
-    assert!(settled.judge("dev-1", str::to_owned).on, "a cut of the staff");
+    assert!(
+        settled.judge("dev-1", str::to_owned).on,
+        "a cut of the staff"
+    );
 }
 
 #[test]
@@ -989,7 +1079,11 @@ fn a_line_that_is_no_entry_or_from_before_since_is_read_alike() {
             uid("c-dev-1")
         ),
     );
-    assert!(company.judged_lifted("dev-1", &[("dev-1", instant(T + 60.0))]).0);
+    assert!(
+        company
+            .judged_lifted("dev-1", &[("dev-1", instant(T + 60.0))])
+            .0
+    );
 }
 
 #[test]
@@ -1021,14 +1115,20 @@ fn a_line_without_its_own_time_stands_from_the_entry_before_it() {
 fn a_line_without_its_own_time_is_dated_past_untimed_lines_and_never_before_since() {
     let company = Company::new();
     company.raw("dev-1", BROKEN);
-    assert_eq!(Company::stands_from(company.stopped("dev-1")), Some(instant(600.0)));
+    assert_eq!(
+        Company::stands_from(company.stopped("dev-1")),
+        Some(instant(600.0))
+    );
     company.say("dev-1", &[Fields::typed("g", "later", T)]);
     let untimed = format!(
         "{{\"type\":\"file-history-snapshot\",\"snapshot\":{{\"timestamp\":\"{}\"}}}}\n",
         at(0.0)
     );
     company.raw("dev-1", &(untimed.repeat(80) + BROKEN));
-    assert_eq!(Company::stands_from(company.stopped("dev-1")), Some(instant(T)));
+    assert_eq!(
+        Company::stands_from(company.stopped("dev-1")),
+        Some(instant(T))
+    );
 }
 
 #[test]
@@ -1037,7 +1137,10 @@ fn an_unreadable_line_stands_over_a_newer_cut_of_the_staff() {
     company.say("dev-1", &[Fields::typed("g", "later", T)]);
     company.raw("dev-1", BROKEN);
     company.cut_at(&NINE[..3], T + 100.0, 0.01);
-    assert!(matches!(company.stopped("dev-1"), Some(Stopped::Unread { .. })));
+    assert!(matches!(
+        company.stopped("dev-1"),
+        Some(Stopped::Unread { .. })
+    ));
 }
 
 #[test]
@@ -1053,7 +1156,10 @@ fn a_lift_of_an_unread_line_must_follow_a_newer_cut() {
         ),
     );
     company.say("dev-1", &[Fields::cut("c", T + 600.0)]);
-    assert_eq!(Company::stands_from(company.stopped("dev-1")), Some(instant(T + 600.0)));
+    assert_eq!(
+        Company::stands_from(company.stopped("dev-1")),
+        Some(instant(T + 600.0))
+    );
 }
 
 #[test]
@@ -1065,7 +1171,11 @@ fn a_line_takes_its_own_time_over_a_nested_entry_s() {
         "0".repeat(36),
         at(T - 600.0)
     );
-    let own = format!("\"uuid\":\"{}\",\"timestamp\":\"{}\"", "1".repeat(36), at(T + 120.0));
+    let own = format!(
+        "\"uuid\":\"{}\",\"timestamp\":\"{}\"",
+        "1".repeat(36),
+        at(T + 120.0)
+    );
     company.raw(
         "dev-1",
         &format!("{{\"type\":\"user\",\"message\":{{\"content\":[{inner},\"[Request interrupted by user]\"]}},{own},\"cut\":}}\n"),
@@ -1122,7 +1232,9 @@ fn what_is_said_of_a_line_that_does_not_parse_holds_none_of_its_bytes() {
     company.say("dev-1", &[Fields::typed("g", "later", T)]);
     company.raw(
         "dev-1",
-        &format!("{{\"type\":\"user\",\"x\":\"[Request interrupted by user] {payload}\",\n"),
+        &format!(
+            "{{\"type\":\"user\",\"x\":\"[Request interrupted by user] {payload}\",\n"
+        ),
     );
     let Some(Stopped::Unread { why, .. }) = company.stopped("dev-1") else {
         panic!("an unread stop");

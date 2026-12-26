@@ -2,21 +2,39 @@
 //! person stopped it alone (exit 1: wait for the owner), over a test store and a home of Claude Code's records and
 //! transcripts.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, ExitCode};
-use std::sync::LazyLock;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    path::PathBuf,
+    process::{
+        Command,
+        ExitCode,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_cli::cmd::limits::LimitsArgs;
-use co_cli::{Company, Context};
-use co_core::SessionRecord;
-use co_core::company::OWNER;
-use co_core::{Build, Clock, Env};
-use co_fixtures::staff::{held, hired};
+use co_cli::{
+    Company,
+    Context,
+    cmd::limits::LimitsArgs,
+};
+use co_core::{
+    Build,
+    Clock,
+    Env,
+    SessionRecord,
+    company::OWNER,
+};
+use co_fixtures::staff::{
+    held,
+    hired,
+};
 use co_store::roster::FOLDER;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -26,7 +44,8 @@ const DAY: &str = "2026-12-17";
 /// What a member that goes on reads last.
 const LOOK: &str = "Look first at what the cut calls left behind, then go on.";
 /// The owner's hold of all work, as `co hold` appends it.
-static HELD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:00+00:00", "u-1", "stop all"));
+static HELD: LazyLock<String> =
+    LazyLock::new(|| held("2026-12-17T10:40:00+00:00", "u-1", "stop all"));
 
 /// A clock on which time passes only while somebody waits by it, and what happens in the first wait.
 struct Waits {
@@ -100,7 +119,8 @@ impl Staff {
     fn log(&self, lines: &[String]) {
         let folder = self.tasks.path().join(FOLDER);
         fs::create_dir_all(&folder).expect("the staff folder");
-        fs::write(folder.join("events.jsonl"), lines.join("\n") + "\n").expect("the staff log");
+        fs::write(folder.join("events.jsonl"), lines.join("\n") + "\n")
+            .expect("the staff log");
     }
 
     /// Appends the owner's hold to the staff log.
@@ -167,13 +187,22 @@ impl Staff {
 
     /// All members cut at 12:00:00, when the first one's `co cut` starts, and `lands` done in its first wait: what that
     /// one is told, and how long it waited each time.
-    fn cut_and(self, lands: impl FnOnce(&Staff) + Send + 'static) -> (ExitCode, String, Vec<Duration>) {
+    fn cut_and(
+        self,
+        lands: impl FnOnce(&Staff) + Send + 'static,
+    ) -> (ExitCode, String, Vec<Duration>) {
         for member in &self.members {
             self.cut(member, "12:00:00.000");
         }
         let env = Env(BTreeMap::from([
-            (OsString::from("CO_STORE"), self.tasks.path().as_os_str().to_owned()),
-            (OsString::from("HOME"), self.home.path().as_os_str().to_owned()),
+            (
+                OsString::from("CO_STORE"),
+                self.tasks.path().as_os_str().to_owned(),
+            ),
+            (
+                OsString::from("HOME"),
+                self.home.path().as_os_str().to_owned(),
+            ),
             (
                 OsString::from("CLAUDE_CODE_HOST_SESSION_ID"),
                 OsString::from("local_dev-1"),
@@ -209,7 +238,10 @@ impl Staff {
             .output()
             .expect("co cut runs");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.is_empty(), "co cut wrote to standard error: {stderr}");
+        assert!(
+            stderr.is_empty(),
+            "co cut wrote to standard error: {stderr}"
+        );
         let line = String::from_utf8(output.stdout).expect("a line");
         (output.status.code().expect("an exit code"), line)
     }
@@ -244,7 +276,9 @@ fn a_persons_stop_of_this_member_alone_waits_for_the_owner() {
         staff.judged("dev-1"),
         (
             3,
-            format!("a stop of yours at 2026-12-17 10:00 UTC stands (alone): wait for {OWNER}\n")
+            format!(
+                "a stop of yours at 2026-12-17 10:00 UTC stands (alone): wait for {OWNER}\n"
+            )
         )
     );
 }
@@ -259,7 +293,10 @@ fn the_owners_hold_waits_before_any_cut() {
     staff.hold();
     assert_eq!(
         staff.judged("dev-1"),
-        (3, format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n"))
+        (
+            3,
+            format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n")
+        )
     );
 }
 
@@ -273,7 +310,8 @@ fn an_unreadable_staff_log_waits_for_the_owner() {
     let (code, line) = staff.judged("dev-1");
     assert_eq!(code, 3, "{line}");
     assert!(
-        line.starts_with("cannot tell: ") && line.ends_with(&format!("; wait for {OWNER}\n")),
+        line.starts_with("cannot tell: ")
+            && line.ends_with(&format!("; wait for {OWNER}\n")),
         "{line}"
     );
 }
@@ -284,7 +322,10 @@ fn a_session_that_is_no_member_waits_for_the_owner() {
     let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
     assert_eq!(
         staff.judged("stranger"),
-        (3, format!("cannot tell: this session is no member; wait for {OWNER}\n"))
+        (
+            3,
+            format!("cannot tell: this session is no member; wait for {OWNER}\n")
+        )
     );
 }
 
@@ -315,7 +356,8 @@ fn a_hold_that_lands_in_the_wait_waits() {
 #[test]
 fn a_persons_stop_that_lands_in_the_wait_waits() {
     let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
-    let (code, line, waits) = staff.cut_and(|staff| staff.cut_again("dev-1", 2, "12:00:03.000"));
+    let (code, line, waits) =
+        staff.cut_and(|staff| staff.cut_again("dev-1", 2, "12:00:03.000"));
     assert_eq!(code, ExitCode::from(3), "{line}");
     assert!(line.contains("stands (alone)"), "{line}");
     assert_eq!(waits, [Duration::from_secs(5), Duration::from_secs(3)]);

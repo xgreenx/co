@@ -1,8 +1,13 @@
 //! Types that a document holds as one text: `#[serde(try_from = "String")]`, and `into = "String"` where they are
 //! written too; and enums that it holds as the name serde gives each variant.
 
-use serde::Deserialize;
-use serde::de::value::{BorrowedStrDeserializer, Error};
+use serde::{
+    Deserialize,
+    de::value::{
+        BorrowedStrDeserializer,
+        Error,
+    },
+};
 
 /// The variant whose name for serde is `text`.
 pub fn named<'t, T: Deserialize<'t>>(text: &'t str) -> Option<T> {

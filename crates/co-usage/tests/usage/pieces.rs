@@ -1,14 +1,34 @@
 //! The first pass reads every log a piece at a time, and a piece ends at a whole line.
 
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::Path,
+};
 
-use co_usage::log::{Cursor, Kind, Log as Read};
-use co_usage::{Document, Tally};
+use co_usage::{
+    Document,
+    Tally,
+    log::{
+        Cursor,
+        Kind,
+        Log as Read,
+    },
+};
 use jiff::Timestamp;
 
-use crate::fixture::{Company, Counts, Line, Log, Meta, Reading, Spent, SpentTokens, Tool, co};
+use crate::fixture::{
+    Company,
+    Counts,
+    Line,
+    Log,
+    Meta,
+    Reading,
+    Spent,
+    SpentTokens,
+    Tool,
+    co,
+};
 
 /// The piece the tests read in.
 const PIECE: u64 = 2048;
@@ -38,7 +58,12 @@ impl Company {
                 &format!("agent-{i}"),
                 &[
                     Line::user("Follow up", "12:00"),
-                    Line::assistant(&format!("s{i}"), 1000 + i, vec![], &format!("12:{i:02}")),
+                    Line::assistant(
+                        &format!("s{i}"),
+                        1000 + i,
+                        vec![],
+                        &format!("12:{i:02}"),
+                    ),
                 ],
                 &Meta {
                     tool_use_id: format!("tu{i}"),
@@ -165,7 +190,10 @@ fn a_line_longer_than_a_piece_is_read_whole_and_nothing_past_the_next_piece() {
     assert!(offset > long_end - lengths[1], "the long line was skipped");
     assert!(offset <= long_end + PIECE);
     assert!(offset < fs::metadata(&transcript.0).map_or(0, |meta| meta.len()));
-    assert_eq!(log.every_turn().next().map(|turn| turn.tokens().input), Some(7));
+    assert_eq!(
+        log.every_turn().next().map(|turn| turn.tokens().input),
+        Some(7)
+    );
 }
 
 #[test]
@@ -202,7 +230,8 @@ fn a_full_piece_of_lines_that_count_nothing_reads_no_further() {
 fn a_long_line_still_being_written_waits() {
     let company = Company::new();
     let transcript = company.transcript("writing");
-    let line = serde_json::to_string(&Line::user(&"x".repeat(5000), "12:00")).unwrap_or_else(|e| panic!("{e}"));
+    let line = serde_json::to_string(&Line::user(&"x".repeat(5000), "12:00"))
+        .unwrap_or_else(|e| panic!("{e}"));
     fs::create_dir_all(company.project()).unwrap_or_else(|e| panic!("{e}"));
     fs::write(&transcript.0, line).unwrap_or_else(|e| panic!("{e}"));
 
@@ -232,7 +261,10 @@ fn a_transcripts_message_ties_are_read_a_piece_at_a_time() {
             lines.push(Line::assistant(
                 &format!("r{i}"),
                 0,
-                vec![Tool::bash(&format!("rd{i}"), &format!("co msg read M-{}", 200 + i))],
+                vec![Tool::bash(
+                    &format!("rd{i}"),
+                    &format!("co msg read M-{}", 200 + i),
+                )],
                 "",
             ));
         }
@@ -288,7 +320,10 @@ fn a_subagent_is_read_a_piece_at_a_time_to_the_same_totals() {
     let Cursor::Agent { read, .. } = &whole.cursor else {
         panic!("a subagent's cursor reads {:?}", whole.cursor.kind());
     };
-    assert_eq!(read.turn.total().input, (0..80).map(|i| 10 + i).sum::<u64>());
+    assert_eq!(
+        read.turn.total().input,
+        (0..80).map(|i| 10 + i).sum::<u64>()
+    );
 
     let (pieces, reads) = Piecewise {
         path: &agent.0,

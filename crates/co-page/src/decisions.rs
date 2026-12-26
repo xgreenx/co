@@ -1,19 +1,53 @@
 //! `page.decisions`: every decision of the owner, and what replaced it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::iter;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    iter,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{Build, DecisionId, Refusal, Repo, TaskId};
-use co_ledger::decisions::{Decision, Ends, KeptLedger, Level, Reach, Wanted};
-use co_ledger::{Day, Projects};
+use co_core::{
+    Build,
+    DecisionId,
+    Refusal,
+    Repo,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_ledger::{
+    Day,
+    Projects,
+    decisions::{
+        Decision,
+        Ends,
+        KeptLedger,
+        Level,
+        Reach,
+        Wanted,
+    },
+};
 use co_messages::members::KeptStaff;
-use co_shown::{Line, Screens};
+use co_shown::{
+    Line,
+    Screens,
+};
 use co_store::index::Index;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::reader::{Links as _, Reader};
+use crate::reader::{
+    Links as _,
+    Reader,
+};
 
 /// `page.decisions`: the owner's decisions, the last recorded first.
 pub struct DecisionsRoute;
@@ -96,7 +130,9 @@ impl Serves for EveryDecision {
             let asked: Vec<(&Decision, Option<&Decision>)> = ledger
                 .history()
                 .into_iter()
-                .filter(|(decision, _)| ask.task.as_ref().is_none_or(|task| decision.concerns(task)))
+                .filter(|(decision, _)| {
+                    ask.task.as_ref().is_none_or(|task| decision.concerns(task))
+                })
                 .collect();
             let reads = |decision: &Decision| places.of_decision(decision).is_some();
             let held = |decision: &Decision| {
@@ -105,14 +141,23 @@ impl Serves for EveryDecision {
             };
             let mut shown = asked
                 .iter()
-                .filter(|(decision, _)| ask.before.is_none_or(|before| decision.id < before))
-                .filter(|(decision, by)| !held(decision) && by.is_none_or(|by| reads(by) && !held(by)))
-                .filter_map(|(decision, by)| Some(reader.said(decision, *by, &places.of_decision(decision)?)));
-            let decisions: Vec<OwnerSaid> = shown.by_ref().take(DecisionsRoute::MOST).collect();
+                .filter(|(decision, _)| {
+                    ask.before.is_none_or(|before| decision.id < before)
+                })
+                .filter(|(decision, by)| {
+                    !held(decision) && by.is_none_or(|by| reads(by) && !held(by))
+                })
+                .filter_map(|(decision, by)| {
+                    Some(reader.said(decision, *by, &places.of_decision(decision)?))
+                });
+            let decisions: Vec<OwnerSaid> =
+                shown.by_ref().take(DecisionsRoute::MOST).collect();
             let next = shown.next().and(decisions.last()).map(|last| last.id);
             let unread = asked
                 .iter()
-                .filter(|(decision, by)| !reads(decision) || by.is_some_and(|by| !reads(by)))
+                .filter(|(decision, by)| {
+                    !reads(decision) || by.is_some_and(|by| !reads(by))
+                })
                 .filter(|(decision, by)| !held(decision) && !by.is_some_and(held));
             Decisions {
                 decisions,
@@ -135,11 +180,18 @@ pub(crate) struct Places {
 impl Places {
     /// Those of the tasks of `index`, and of the projects `projects`.
     pub(crate) fn of(index: &Index, projects: Projects) -> Places {
-        let tasks: HashMap<String, Vec<Repo>> = index.tasks().map(|task| (task.id.clone(), task.repos())).collect();
+        let tasks: HashMap<String, Vec<Repo>> = index
+            .tasks()
+            .map(|task| (task.id.clone(), task.repos()))
+            .collect();
         let linked = index.tasks().flat_map(|task| &task.pr_repos);
         let known: HashSet<&Repo> = tasks.values().flatten().chain(linked).collect();
         let known = known.into_iter().cloned().collect();
-        Places { tasks, known, projects }
+        Places {
+            tasks,
+            known,
+            projects,
+        }
     }
 
     /// The repositories of `task`; none where its log does not read.
@@ -151,7 +203,11 @@ impl Places {
     /// repository or project it holds for: a bare `#7` in its texts is a pull request of one of them. None where one of
     /// the tasks does not read.
     pub(crate) fn of_decision(&self, decision: &Decision) -> Option<Vec<Repo>> {
-        let tasks = decision.task.as_deref().into_iter().chain(decision.reaches_only());
+        let tasks = decision
+            .task
+            .as_deref()
+            .into_iter()
+            .chain(decision.reaches_only());
         let tasks = tasks.chain(decision.source.task());
         let mut places: Vec<Repo> = Vec::new();
         for task in tasks {
@@ -160,7 +216,9 @@ impl Places {
         match decision.reach.as_ref().map(Reach::level) {
             Some(Level::Repository(repo)) => places.push(repo.clone()),
             Some(Level::Project(project)) => {
-                let part = |repo: &&Repo| self.projects.of_repo(repo).any(|name| name == project);
+                let part = |repo: &&Repo| {
+                    self.projects.of_repo(repo).any(|name| name == project)
+                };
                 places.extend(self.known.iter().filter(part).cloned());
             }
             Some(Level::Task { .. } | Level::Company) | None => {}
@@ -171,7 +229,12 @@ impl Places {
 
 impl Reader {
     /// `decision` as the page shows it, replaced by `by`.
-    fn said(&self, decision: &Decision, by: Option<&Decision>, repos: &[Repo]) -> OwnerSaid {
+    fn said(
+        &self,
+        decision: &Decision,
+        by: Option<&Decision>,
+        repos: &[Repo],
+    ) -> OwnerSaid {
         OwnerSaid {
             id: decision.id,
             day: decision.said.day(),
@@ -183,14 +246,23 @@ impl Reader {
     }
 
     /// The repositories of `decision`; none where the page may not show it, or the log of a task it names does not read.
-    pub(crate) fn repos_of(&self, decision: &Decision, places: &Places) -> Option<Vec<Repo>> {
+    pub(crate) fn repos_of(
+        &self,
+        decision: &Decision,
+        places: &Places,
+    ) -> Option<Vec<Repo>> {
         let repos = places.of_decision(decision)?;
         let hides = self.hides(decision, decision.reach.as_ref(), &repos);
         (!hides).then_some(repos)
     }
 
     /// Whether any text of `decision`, which holds as `reach` says, names what the page never shows.
-    pub(crate) fn hides(&self, decision: &Decision, reach: Option<&Reach>, repos: &[Repo]) -> bool {
+    pub(crate) fn hides(
+        &self,
+        decision: &Decision,
+        reach: Option<&Reach>,
+        repos: &[Repo],
+    ) -> bool {
         let Decision {
             id,
             words,
@@ -211,16 +283,21 @@ impl Reader {
             Some(Level::Task { task, rows }) => iter::once(task.to_string())
                 .chain(rows.iter().map(ToString::to_string))
                 .collect(),
-            Some(level @ (Level::Repository(_) | Level::Project(_))) => vec![level.to_string()],
+            Some(level @ (Level::Repository(_) | Level::Project(_))) => {
+                vec![level.to_string()]
+            }
             Some(Level::Company) | None => Vec::new(),
         };
         let ended_by = match reach.map(Reach::ends) {
             Some(Ends::When(event)) => Some(event.as_str()),
-            Some(Ends::Used | Ends::Rows | Ends::Task | Ends::On(_) | Ends::Replaced) | None => None,
+            Some(Ends::Used | Ends::Rows | Ends::Task | Ends::On(_) | Ends::Replaced)
+            | None => None,
         };
         let ids = [id.to_string(), source.to_string()].into_iter();
         let features = match wanted {
-            Some(Wanted::Features(features)) => features.iter().map(ToString::to_string).collect(),
+            Some(Wanted::Features(features)) => {
+                features.iter().map(ToString::to_string).collect()
+            }
             Some(Wanted::Nothing | Wanted::Unsaid) | None => Vec::new(),
         };
         let made: Vec<String> = ids
@@ -235,6 +312,7 @@ impl Reader {
             .chain(keeps.as_deref())
             .chain(word.as_ref().map(|word| word.sentence.as_str()))
             .chain(ended_by);
-        self.screen.names(texts.chain(made.iter().map(String::as_str)), repos)
+        self.screen
+            .names(texts.chain(made.iter().map(String::as_str)), repos)
     }
 }

@@ -3,13 +3,21 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::Refusal;
-use co_core::daemon::ask;
-use co_messages::envelope::MessageId;
-use co_messages::msg::moved::MoveRoute;
-use co_messages::queue::QueueCheck;
+use co_core::{
+    Refusal,
+    daemon::ask,
+};
+use co_messages::{
+    envelope::MessageId,
+    msg::moved::MoveRoute,
+    queue::QueueCheck,
+};
 
-use super::{ANSWER, Mail, Print as _};
+use super::{
+    ANSWER,
+    Mail,
+    Print as _,
+};
 
 /// `co msg move`.
 #[derive(Debug, Args)]
@@ -27,8 +35,10 @@ impl MoveOn {
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let to = ask::<MoveRoute>(mail.daemon, &self.item, ANSWER)?;
-        mail.out
-            .print(format!("{} moved to {to}, whose answer comes to you\n", self.item))?;
+        mail.out.print(format!(
+            "{} moved to {to}, whose answer comes to you\n",
+            self.item
+        ))?;
         Ok(ExitCode::SUCCESS)
     }
 }

@@ -1,15 +1,46 @@
 //! The live `Gh` reads GitHub's answers whole, within its deadline, through a `gh` that prints recorded answers.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::company::OWNER_LOGIN;
-use co_core::{At, Changed, Conclusion, PrState, RunError};
-use co_fixtures::github::{Answer, ScriptedGh, opened};
-use co_fixtures::tasks::commit_id;
-use co_github::{Answers, Commit, Compare, FileDiff, GitHub, GitHubError, Opened, PullRequest, PushKind, SearchKind};
+use co_core::{
+    At,
+    Changed,
+    Conclusion,
+    PrState,
+    RunError,
+    company::OWNER_LOGIN,
+};
+use co_fixtures::{
+    github::{
+        Answer,
+        ScriptedGh,
+        opened,
+    },
+    tasks::commit_id,
+};
+use co_github::{
+    Answers,
+    Commit,
+    Compare,
+    FileDiff,
+    GitHub,
+    GitHubError,
+    Opened,
+    PullRequest,
+    PushKind,
+    SearchKind,
+};
 
-use crate::{repo, sha};
+use crate::{
+    repo,
+    sha,
+};
 
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const MERGE: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -51,12 +82,19 @@ mod reads {
         let o_r = repo("o/r");
         let ruled = ScriptedGh::new(&[Answer::ok(r#"[{"type": "update"}]"#)]);
         assert!(ruled.gh().guarded(&o_r, "new").expect("the rules"));
-        let protected = ScriptedGh::new(&[Answer::ok("[]"), Answer::ok(r#"{"protected": true}"#)]);
+        let protected =
+            ScriptedGh::new(&[Answer::ok("[]"), Answer::ok(r#"{"protected": true}"#)]);
         assert!(protected.gh().guarded(&o_r, "release").expect("the branch"));
-        let free = ScriptedGh::new(&[Answer::ok("[]"), Answer::failed("gh: Not Found (HTTP 404)")]);
+        let free = ScriptedGh::new(&[
+            Answer::ok("[]"),
+            Answer::failed("gh: Not Found (HTTP 404)"),
+        ]);
         assert!(!free.gh().guarded(&o_r, "fix").expect("no branch"));
         let unruled = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
-        let private = ScriptedGh::new(&[Answer::failed(unruled), Answer::ok(r#"{"protected": false}"#)]);
+        let private = ScriptedGh::new(&[
+            Answer::failed(unruled),
+            Answer::ok(r#"{"protected": false}"#),
+        ]);
         assert!(!private.gh().guarded(&o_r, "fix").expect("no rulesets"));
         let refused = ScriptedGh::new(&[
             Answer::failed("gh: Resource not accessible (HTTP 403)"),
@@ -68,7 +106,10 @@ mod reads {
     /// GraphQL and REST have a limit each, so the other one goes on. Break: ask GitHub at each call, or pause both.
     #[test]
     fn a_refusal_for_the_rate_limit_pauses_its_quota_alone() {
-        let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"default_branch": "main"}"#)]);
+        let script = ScriptedGh::new(&[
+            Answer::failed(LIMITED),
+            Answer::ok(r#"{"default_branch": "main"}"#),
+        ]);
         let gh = script.gh();
         let pr = [URL.parse().expect("a PR link")];
 
@@ -79,7 +120,8 @@ mod reads {
         assert!(matches!(paused, GitHubError::Paused { .. }), "{paused}");
         assert!(!paused.answered(), "a pause is no answer of GitHub's");
         assert_eq!(
-            gh.repo_default_branch(&repo("o/r")).expect("the REST API's answer"),
+            gh.repo_default_branch(&repo("o/r"))
+                .expect("the REST API's answer"),
             "main"
         );
         assert_eq!(script.calls().len(), 2);
@@ -88,13 +130,20 @@ mod reads {
     /// Break: keep the pause for good.
     #[test]
     fn github_is_asked_again_once_the_pause_is_over() {
-        let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"data": {}}"#)]);
+        let script =
+            ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"data": {}}"#)]);
         let gh = script.gh().with_pause(Duration::ZERO);
         let pr = [URL.parse().expect("a PR link")];
 
         gh.heads(&pr).expect_err("a refusal");
 
-        assert_eq!(gh.heads(&pr).and_then(Answers::whole).expect("an answer").len(), 0);
+        assert_eq!(
+            gh.heads(&pr)
+                .and_then(Answers::whole)
+                .expect("an answer")
+                .len(),
+            0
+        );
     }
 
     /// Break: pause on each failure, and one repository GitHub does not show stops every read.
@@ -105,8 +154,12 @@ mod reads {
             Answer::ok(r#"{"default_branch": "main"}"#),
         ]);
         let gh = script.gh();
-        gh.repo_default_branch(&repo("o/gone")).expect_err("a failure");
-        assert_eq!(gh.repo_default_branch(&repo("o/r")).expect("an answer"), "main");
+        gh.repo_default_branch(&repo("o/gone"))
+            .expect_err("a failure");
+        assert_eq!(
+            gh.repo_default_branch(&repo("o/r")).expect("an answer"),
+            "main"
+        );
     }
 
     #[test]
@@ -115,11 +168,17 @@ mod reads {
             "createdAt": "2026-11-02T16:00:00Z", "updatedAt": "2026-11-03T08:30:00Z", "labels": [], "assignees": [],
             "isDraft": false}]"#;
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let hits = script.gh().search(SearchKind::Prs, &["o"], &[]).expect("the hits");
+        let hits = script
+            .gh()
+            .search(SearchKind::Prs, &["o"], &[])
+            .expect("the hits");
         let at = |text: &str| text.parse::<At>().expect("an At");
         assert_eq!(
             (hits[0].created_at, hits[0].updated_at),
-            (at("2026-11-02T16:00:00+00:00"), at("2026-11-03T08:30:00+00:00"))
+            (
+                at("2026-11-02T16:00:00+00:00"),
+                at("2026-11-03T08:30:00+00:00")
+            )
         );
     }
 
@@ -131,7 +190,10 @@ mod reads {
             "b".repeat(40)
         ))]);
         assert_eq!(
-            script.gh().parents(&repo("o/r"), &sha(HEAD)).expect("the parents"),
+            script
+                .gh()
+                .parents(&repo("o/r"), &sha(HEAD))
+                .expect("the parents"),
             [sha(&"a".repeat(40)), sha(&"b".repeat(40))]
         );
         assert!(script.calls()[0].contains(&format!("repos/o/r/git/commits/{HEAD}")));
@@ -146,7 +208,8 @@ mod reads {
             ("behind", false),
             ("diverged", false),
         ] {
-            let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"status": "{status}"}}"#))]);
+            let script =
+                ScriptedGh::new(&[Answer::ok(format!(r#"{{"status": "{status}"}}"#))]);
             let contains = script
                 .gh()
                 .contains(&repo("o/r"), &sha(MERGE), "main")
@@ -177,7 +240,10 @@ mod reads {
         );
         let script = ScriptedGh::new(&[Answer::ok(answer.replace('\n', " "))]);
 
-        let opened = script.gh().opened_by(&repo("o/r"), "app/dependabot").expect("a list");
+        let opened = script
+            .gh()
+            .opened_by(&repo("o/r"), "app/dependabot")
+            .expect("a list");
 
         let time = |day: u8| format!("2026-12-0{day}T08:00:00Z").parse().expect("a time");
         let wanted = Opened {
@@ -207,7 +273,10 @@ mod reads {
         )
         .replace('\n', "\\n");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let found = script.gh().compare(&repo("o/r"), "main", HEAD).expect("a compare");
+        let found = script
+            .gh()
+            .compare(&repo("o/r"), "main", HEAD)
+            .expect("a compare");
         let files = vec![
             FileDiff {
                 filename: "b.py".into(),
@@ -246,7 +315,9 @@ mod reads {
 
     #[test]
     fn a_compare_at_githubs_cap_is_an_error() {
-        let files: Vec<(String, &str)> = (0..300).map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x")).collect();
+        let files: Vec<(String, &str)> = (0..300)
+            .map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x"))
+            .collect();
         let script = ScriptedGh::new(&[Answer::ok(compare_answer(&files))]);
         let found = script.gh().compare(&repo("o/r"), "main", HEAD);
         assert!(
@@ -269,13 +340,17 @@ mod changed_files {
     use super::*;
 
     fn capped() -> String {
-        let files: Vec<(String, &str)> = (0..300).map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x")).collect();
+        let files: Vec<(String, &str)> = (0..300)
+            .map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x"))
+            .collect();
         compare_answer(&files)
     }
 
     fn listed(count: usize) -> String {
         let mut rows: Vec<String> = (0..count - 1)
-            .map(|n| format!(r#"{{"filename": "{n}.py", "status": "added", "changes": 1}}"#))
+            .map(|n| {
+                format!(r#"{{"filename": "{n}.py", "status": "added", "changes": 1}}"#)
+            })
             .collect();
         rows.push(r#"{"filename": "new.py", "status": "renamed", "previous_filename": "old.py", "changes": 0}"#.into());
         format!("[{}]", rows.join(", "))
@@ -283,7 +358,9 @@ mod changed_files {
 
     /// GitHub's PR 7 with `head`.
     fn headed(head: &str) -> String {
-        format!(r#"{{"title": "t", "body": null, "head": {{"sha": "{head}"}}, "base": {{"ref": "main"}}}}"#)
+        format!(
+            r#"{{"title": "t", "body": null, "head": {{"sha": "{head}"}}, "base": {{"ref": "main"}}}}"#
+        )
     }
 
     /// A tag at the fork named like the base would add the base's own files to the PR's. Break: the compare naming
@@ -294,18 +371,33 @@ mod changed_files {
             "build/co/gate.py".into(),
             "@@ -0,0 +1 @@\\n+x",
         )]))]);
-        let files = script.gh().changed_files(&open_pr("trunk")).expect("the files");
+        let files = script
+            .gh()
+            .changed_files(&open_pr("trunk"))
+            .expect("the files");
         assert_eq!(files, vec!["build/co/gate.py".to_owned()]);
-        assert!(script.calls()[0].contains(&format!("repos/o/r/compare/refs/heads/trunk...{HEAD}")));
+        assert!(
+            script.calls()[0]
+                .contains(&format!("repos/o/r/compare/refs/heads/trunk...{HEAD}"))
+        );
     }
 
     /// Break: the capped compare's 300 files taken as the PR's, or its cap read as an error.
     #[test]
     fn a_pr_past_githubs_compare_cap_lists_every_file() {
-        let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(450)), Answer::ok(headed(HEAD))]);
-        let files = script.gh().changed_files(&open_pr("main")).expect("the files");
+        let script = ScriptedGh::new(&[
+            Answer::ok(capped()),
+            Answer::ok(listed(450)),
+            Answer::ok(headed(HEAD)),
+        ]);
+        let files = script
+            .gh()
+            .changed_files(&open_pr("main"))
+            .expect("the files");
         assert_eq!(files.len(), 451, "450 paths and the old path of a rename");
-        assert!(files.contains(&"448.py".to_owned()) && files.contains(&"old.py".to_owned()));
+        assert!(
+            files.contains(&"448.py".to_owned()) && files.contains(&"old.py".to_owned())
+        );
         let calls = script.calls();
         assert!(calls[1].contains(&"repos/o/r/pulls/7/files?per_page=100".to_owned()));
         assert!(calls[1].contains(&"--paginate".to_owned()));
@@ -317,7 +409,11 @@ mod changed_files {
     #[test]
     fn a_head_that_moves_during_the_read_is_an_error() {
         let now = "d".repeat(40);
-        let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(450)), Answer::ok(headed(&now))]);
+        let script = ScriptedGh::new(&[
+            Answer::ok(capped()),
+            Answer::ok(listed(450)),
+            Answer::ok(headed(&now)),
+        ]);
         let found = script.gh().changed_files(&open_pr("main"));
         assert!(
             matches!(&found, Err(GitHubError::Moved { head, now: moved, .. }) if head.as_str() == HEAD && *moved == commit_id(&now)),
@@ -330,7 +426,10 @@ mod changed_files {
     fn a_pr_list_at_its_own_cap_is_an_error() {
         let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(3000))]);
         let found = script.gh().changed_files(&open_pr("main"));
-        assert!(matches!(found, Err(GitHubError::Capped { cap: 3000, .. })), "{found:?}");
+        assert!(
+            matches!(found, Err(GitHubError::Capped { cap: 3000, .. })),
+            "{found:?}"
+        );
     }
 
     /// Break: the merged list's count check dropped.
@@ -383,7 +482,8 @@ fn a_draft_is_unready_while_it_is_open() {
         let read = script.gh().pull_request(Some(URL), None, Path::new("."));
         read.expect("a request").unready()
     };
-    let answers = [(true, "OPEN"), (true, "CLOSED"), (false, "OPEN")].map(|(draft, state)| unready(draft, state));
+    let answers = [(true, "OPEN"), (true, "CLOSED"), (false, "OPEN")]
+        .map(|(draft, state)| unready(draft, state));
     assert_eq!(answers, [true, false, false]);
 }
 
@@ -406,7 +506,11 @@ fn a_hung_call_ends_at_its_deadline() {
         ),
         "{found:?}"
     );
-    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// Break: a failing call read as an empty answer.
@@ -429,7 +533,9 @@ fn a_head_s_record_is_read_from_its_branch_its_rules_and_its_checks() {
         r#"{{"head":{{"sha":"{HEAD}","ref":"feat/deal","repo":{{"full_name":"acme/site"}}}},"base":{{"ref":"main"}},"auto_merge":null}}"#
     );
     let moved = |kind: &str, by: &str, before: &str, after: &str| {
-        format!(r#"{{"activity_type":"{kind}","actor":{by},"before":"{before}","after":"{after}"}}"#)
+        format!(
+            r#"{{"activity_type":"{kind}","actor":{by},"before":"{before}","after":"{after}"}}"#
+        )
     };
     let app = r#"{"login":"acme-agent[bot]","type":"Bot","id":7}"#;
     let pushes = format!(
@@ -440,11 +546,15 @@ fn a_head_s_record_is_read_from_its_branch_its_rules_and_its_checks() {
     let rules = r#"[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":
         [{"context":"tests","integration_id":15}]}}]"#;
     let run = |name: &str, end: &str| {
-        format!(r#"{{"check_runs":[{{"name":"{name}","app":{{"id":15}},"conclusion":{end}}}]}}"#)
+        format!(
+            r#"{{"check_runs":[{{"name":"{name}","app":{{"id":15}},"conclusion":{end}}}]}}"#
+        )
     };
     let runs = format!("{}{}", run("tests", r#""success""#), run("lints", "null"));
     let script = ScriptedGh::new(&[pull, pushes, rules.to_owned(), runs].map(Answer::ok));
-    let pr = "https://github.com/acme/site/pull/12".parse().expect("a PR link");
+    let pr = "https://github.com/acme/site/pull/12"
+        .parse()
+        .expect("a PR link");
     let record = script.gh().head_record(&pr).expect("the record");
     assert!(record.own && !record.by_itself);
     assert_eq!(record.head, commit_id(HEAD));
@@ -452,22 +562,36 @@ fn a_head_s_record_is_read_from_its_branch_its_rules_and_its_checks() {
     assert_eq!(kinds, [PushKind::Moved, PushKind::BranchCreation]);
     assert!(record.pushes[0].by.is_none());
     assert_eq!(record.pushes[1].before, commit_id(&zeros));
-    assert_eq!((record.required.len(), record.required[0].app), (1, Some(15)));
+    assert_eq!(
+        (record.required.len(), record.required[0].app),
+        (1, Some(15))
+    );
     let ends: Vec<_> = record
         .runs
         .iter()
         .map(|run| (&*run.name, run.conclusion.clone()))
         .collect();
-    assert_eq!(ends, [("tests", Some(Conclusion::Success)), ("lints", None)]);
+    assert_eq!(
+        ends,
+        [("tests", Some(Conclusion::Success)), ("lints", None)]
+    );
     let asked = script.calls()[1].join(" ");
-    assert!(asked.contains("activity?ref=refs%2Fheads%2Ffeat%2Fdeal"), "{asked}");
+    assert!(
+        asked.contains("activity?ref=refs%2Fheads%2Ffeat%2Fdeal"),
+        "{asked}"
+    );
 }
 
 /// GitHub writes its times with a `Z` and co keeps them as `At`, which writes `+00:00`.
 mod times {
     use super::*;
     use co_core::PullRequestRef;
-    use co_github::{Login, Note, Settlement, Title};
+    use co_github::{
+        Login,
+        Note,
+        Settlement,
+        Title,
+    };
 
     fn at(text: &str) -> At {
         text.parse().expect("co's form of a time")
@@ -540,10 +664,17 @@ mod built {
         let refused = Answer::failed("Error: verifying with issuer \"sigstore.dev\"");
         let script = ScriptedGh::new(&[Answer::ok(""), refused]);
         let gh = script.gh();
-        let built = || gh.built(Path::new("/a/program"), &commit, ".github/workflows/release.yml");
+        let built = || {
+            gh.built(
+                Path::new("/a/program"),
+                &commit,
+                ".github/workflows/release.yml",
+            )
+        };
         built().expect("a record");
         assert!(built().is_err());
-        let signer = "https://github.com/o/r/.github/workflows/release.yml@refs/heads/main";
+        let signer =
+            "https://github.com/o/r/.github/workflows/release.yml@refs/heads/main";
         let asked = [
             "attestation",
             "verify",
@@ -582,7 +713,9 @@ mod published {
             ("null", false),
         ];
         for (release, out) in answers {
-            let (script, found) = read(&format!(r#"{{"data": {{"repository": {{"release": {release}}}}}}}"#));
+            let (script, found) = read(&format!(
+                r#"{{"data": {{"repository": {{"release": {release}}}}}}}"#
+            ));
             assert_eq!(found.expect("an answer"), out, "{release}");
             let call = &script.calls()[0];
             for field in ["owner=o", "name=r", "tag=v1.2"] {
@@ -595,7 +728,10 @@ mod published {
     #[test]
     fn a_repository_github_does_not_show_raises() {
         let (_script, found) = read(r#"{"data": {"repository": null}}"#);
-        assert!(matches!(found, Err(GitHubError::Unreadable { .. })), "{found:?}");
+        assert!(
+            matches!(found, Err(GitHubError::Unreadable { .. })),
+            "{found:?}"
+        );
     }
 }
 
@@ -632,10 +768,14 @@ mod file_text {
     /// Break: the commit not looked at, and a ref GitHub cannot resolve reads as a file that is gone.
     #[test]
     fn a_commit_or_repository_github_does_not_show_raises() {
-        let (_script, found) = read(r#"{"data": {"repository": {"commit": null, "file": null}}}"#);
+        let (_script, found) =
+            read(r#"{"data": {"repository": {"commit": null, "file": null}}}"#);
         assert!(matches!(found, Err(GitHubError::NoRef { .. })), "{found:?}");
         let (_script, found) = read(r#"{"data": {"repository": null}}"#);
-        assert!(matches!(found, Err(GitHubError::Unreadable { .. })), "{found:?}");
+        assert!(
+            matches!(found, Err(GitHubError::Unreadable { .. })),
+            "{found:?}"
+        );
     }
 
     /// Break: a text GitHub withholds read as no file.
@@ -645,7 +785,10 @@ mod file_text {
             let (_script, found) = read(&format!(
                 r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {file}}}}}}}"#
             ));
-            assert!(matches!(found, Err(GitHubError::NoText { .. })), "{found:?}");
+            assert!(
+                matches!(found, Err(GitHubError::NoText { .. })),
+                "{found:?}"
+            );
         }
     }
 
@@ -656,7 +799,11 @@ mod file_text {
     fn many_files_are_asked_in_one_call() {
         let told = r#"{"data":{"repository":{"commit":{"oid":"7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"},"file":{"text":"Hello World!\n"},"file1":null}}}"#;
         let script = ScriptedGh::new(&[Answer::ok(told), Answer::ok(told)]);
-        let texts = |paths: &[&str]| script.gh().file_texts(&repo("octocat/Hello-World"), paths, "HEAD");
+        let texts = |paths: &[&str]| {
+            script
+                .gh()
+                .file_texts(&repo("octocat/Hello-World"), paths, "HEAD")
+        };
         let two = texts(&["README", "no/such.file"]).expect("the texts");
         assert_eq!(script.calls().len(), 1);
         assert_eq!(two["README"].as_deref(), Some("Hello World!\n"));

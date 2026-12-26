@@ -1,14 +1,28 @@
 //! Who reads a request again after a push, by the files that each approve names.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
-use co_core::{DEVELOPER, Decision, PullRequestRef, Sha, Subject, TEAM_LEAD, Verdict};
+use co_core::{
+    DEVELOPER,
+    Decision,
+    PullRequestRef,
+    Sha,
+    Subject,
+    TEAM_LEAD,
+    Verdict,
+};
 use co_github::Step;
 use indexmap::IndexMap;
 
-use super::turn::Tally;
-use super::{BackFiles, Carries, Turns};
+use super::{
+    BackFiles,
+    Carries,
+    Turns,
+    turn::Tally,
+};
 
 /// Why a reviewer whose approve was given at an earlier commit reads the request again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,10 +89,13 @@ impl<'t> Recalls<'_, 't> {
     fn one(&self) -> Option<Seat<'t>> {
         let approves = |seat: &Seat<'t>| {
             let whole = self.tally.whole.get(seat);
-            self.tally.stepped.contains_key(seat) || whole.is_some_and(|verdict| verdict.decision == Decision::Approve)
+            self.tally.stepped.contains_key(seat)
+                || whole.is_some_and(|verdict| verdict.decision == Decision::Approve)
         };
         let mut asked = self.thread.iter().rev();
-        let asked = asked.find(|(seat, verdict)| verdict.decision == Decision::Changes && approves(seat));
+        let asked = asked.find(|(seat, verdict)| {
+            verdict.decision == Decision::Changes && approves(seat)
+        });
         let seats = || {
             self.thread
                 .iter()
@@ -98,17 +115,21 @@ impl<'t> Recalls<'_, 't> {
     pub(crate) fn looks(self) -> Vec<Look<'t>> {
         let one = self.one();
         let last: IndexMap<Seat<'t>, &'t Verdict> = self.thread.iter().copied().collect();
-        let asking = last.iter().filter(|(_, verdict)| verdict.decision == Decision::Changes);
+        let asking = last
+            .iter()
+            .filter(|(_, verdict)| verdict.decision == Decision::Changes);
         let refusing: BTreeSet<&str> = asking.map(|((_, role), _)| *role).collect();
         // Those that need no list: what they read stands, or they asked for a change.
-        let plain = last
-            .iter()
-            .filter(|(seat, verdict)| verdict.sha.as_ref() != self.sha && !self.tally.stepped.contains_key(*seat));
+        let plain = last.iter().filter(|(seat, verdict)| {
+            verdict.sha.as_ref() != self.sha && !self.tally.stepped.contains_key(*seat)
+        });
         let plain = plain.filter_map(|(&(member, role), &verdict)| {
             let recall = match verdict.decision {
                 Decision::Changes => Some(Recall::Asked),
                 // GitHub does not show what changed since, or the task counts it no more.
-                Decision::Approve if !self.tally.whole.contains_key(&(member, role)) => return None,
+                Decision::Approve if !self.tally.whole.contains_key(&(member, role)) => {
+                    return None
+                }
                 Decision::Approve => None,
             };
             Some(Look {
@@ -119,16 +140,17 @@ impl<'t> Recalls<'_, 't> {
             })
         });
         // The author's list would name a file that no reviewer reads.
-        let approves = self
-            .tally
-            .whole
-            .iter()
-            .filter(|(seat, verdict)| verdict.decision == Decision::Approve && last.contains_key(*seat));
+        let approves = self.tally.whole.iter().filter(|(seat, verdict)| {
+            verdict.decision == Decision::Approve && last.contains_key(*seat)
+        });
         let given: Vec<&Verdict> = approves
             .map(|(_, verdict)| *verdict)
             .chain(self.tally.stepped.values().map(|(verdict, _)| *verdict))
             .collect();
-        let given: Vec<BackFiles<'_>> = given.iter().map(|verdict| BackFiles::of(&verdict.back)).collect();
+        let given: Vec<BackFiles<'_>> = given
+            .iter()
+            .map(|verdict| BackFiles::of(&verdict.back))
+            .collect();
         let named = |file: &str| given.iter().any(|back| back.hold(file));
         let stepped = self.tally.stepped.iter();
         stepped
@@ -151,7 +173,8 @@ impl<'t> Recalls<'_, 't> {
                         return Some(Recall::Named(file.clone()));
                     }
                     let unnamed = step.changed.iter().find(|file| !named(file))?;
-                    (one == Some((member, role))).then(|| Recall::Unnamed(unnamed.clone()))
+                    (one == Some((member, role)))
+                        .then(|| Recall::Unnamed(unnamed.clone()))
                 };
                 Look {
                     member,
@@ -168,7 +191,12 @@ impl<'t> Recalls<'_, 't> {
 impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// Each reviewer of `pr` whose last verdict was given before `sha`, with why it reads the request again; without one
     /// of whom GitHub does not show what changed since. `until` as in [`Turns::ballots`].
-    pub fn looks(&mut self, pr: &PullRequestRef, sha: &Sha, until: Option<usize>) -> Result<Vec<Look<'t>>, C::Error> {
+    pub fn looks(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        until: Option<usize>,
+    ) -> Result<Vec<Look<'t>>, C::Error> {
         let subject = Subject::from(pr);
         let tally = self.tally(&subject, Some(sha), until)?;
         Ok(self.recalls(&tally, (&subject, Some(sha)), until).looks())
@@ -186,9 +214,13 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let entries = thread.iter().take(until.unwrap_or(usize::MAX));
         let mut given: Vec<(Seat<'t>, &'t Verdict)> = Vec::new();
         for entry in entries {
-            let Some(verdict) = entry.counted() else { continue };
+            let Some(verdict) = entry.counted() else {
+                continue
+            };
             let role = verdict.role.as_str();
-            given.retain(|((member, position), _)| *position != role || !verdict.lifts.contains_key(*member));
+            given.retain(|((member, position), _)| {
+                *position != role || !verdict.lifts.contains_key(*member)
+            });
             let member = task.member_id(&entry.event.session);
             if Some(member) != author {
                 given.push(((member, role), verdict));

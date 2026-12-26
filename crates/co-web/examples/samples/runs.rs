@@ -3,14 +3,38 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Serves as _;
-use co_core::{At, Refusal};
+use co_core::{
+    At,
+    Refusal,
+    daemon::Serves as _,
+};
 use co_fixtures::github::ci_at;
-use co_github::{CheckStands, HeadCheck, Outcome as Ends};
-use co_page::runs::{KnownChecks, RecentRuns, RunQueue, TestRuns, ToldChecks};
-use co_run::{End, Entry, Lane, State, What};
+use co_github::{
+    CheckStands,
+    HeadCheck,
+    Outcome as Ends,
+};
+use co_page::runs::{
+    KnownChecks,
+    RecentRuns,
+    RunQueue,
+    TestRuns,
+    ToldChecks,
+};
+use co_run::{
+    End,
+    Entry,
+    Lane,
+    State,
+    What,
+};
 
-use crate::{Company, Hand, NOW, Outcome};
+use crate::{
+    Company,
+    Hand,
+    NOW,
+    Outcome,
+};
 
 /// The moment `time`, as `10:05`, of the day.
 fn at(time: &str) -> Outcome<At> {
@@ -70,7 +94,11 @@ impl KnownChecks for Told {
 struct Queue(Vec<(Entry, State)>);
 
 impl RunQueue for Queue {
-    fn runs(&self, from: u64, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+    fn runs(
+        &self,
+        from: u64,
+        asked: &dyn Fn(u64) -> bool,
+    ) -> Result<Vec<(Entry, State)>, Refusal> {
         let named = |run: &&(Entry, State)| run.0.id >= from && asked(run.0.id);
         Ok(self.0.iter().filter(named).cloned().collect())
     }
@@ -171,7 +199,12 @@ pub(crate) fn sample() -> Outcome<TestRuns> {
     let mut queue = Queue(Vec::new());
     let dev = |command| ["dev-1", "T-0001", command];
     let rev = |command| ["rev-1", "T-0002", command];
-    queue.add(dev("npm test"), "08:50", Some("08:51"), Some((End::Passed, "08:58")))?;
+    queue.add(
+        dev("npm test"),
+        "08:50",
+        Some("08:51"),
+        Some((End::Passed, "08:58")),
+    )?;
     let answered = End::Answered("GitHub tested this commit: passed".into());
     queue.add(rev("npm test"), "08:55", None, Some((answered, "08:58")))?;
     queue.add(
@@ -180,7 +213,12 @@ pub(crate) fn sample() -> Outcome<TestRuns> {
         Some("09:10"),
         Some((End::Passed, "09:12")),
     )?;
-    queue.add(rev("npm run pages"), "09:15", None, Some((End::Moved, "09:20")))?;
+    queue.add(
+        rev("npm run pages"),
+        "09:15",
+        None,
+        Some((End::Moved, "09:20")),
+    )?;
     queue.add(
         dev("npm test basket"),
         "09:30",
@@ -195,7 +233,9 @@ pub(crate) fn sample() -> Outcome<TestRuns> {
     )?;
     queue.add(dev("npm test"), "10:02", Some("10:05"), None)?;
     queue.add(rev("npm run pages"), "10:08", None, None)?;
-    queue.add(dev("npm test basket"), "10:12", None, None)?.front = Some("The shop is down without it.".into());
+    queue
+        .add(dev("npm test basket"), "10:12", None, None)?
+        .front = Some("The shop is down without it.".into());
     let route = RecentRuns::of(
         Arc::new(told),
         Some(Arc::new(queue)),

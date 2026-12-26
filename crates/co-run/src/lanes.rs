@@ -1,20 +1,41 @@
 //! `lanes.toml`: what the machine's one queue of builds and tests may start, and how.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    num::NonZeroUsize,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Build, ConfigError, Refusal, Repo};
+use co_core::{
+    Build,
+    ConfigError,
+    Refusal,
+    Repo,
+};
 use jiff::SignedDuration;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::away::Leaves;
-use crate::copies::{Building, Copies};
-use crate::entry::What;
-use crate::quiet::{Quiet, Quietly};
-use crate::runs::Runs;
-use crate::silent::Silent;
+use crate::{
+    away::Leaves,
+    copies::{
+        Building,
+        Copies,
+    },
+    entry::What,
+    quiet::{
+        Quiet,
+        Quietly,
+    },
+    runs::Runs,
+    silent::Silent,
+};
 
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
@@ -275,7 +296,8 @@ impl CommandLine for [String] {
             if !word.starts_with('-') {
                 return Some(at);
             }
-            let takes = VALUED.contains(&word.as_str()) || valued.contains(&word.as_str());
+            let takes =
+                VALUED.contains(&word.as_str()) || valued.contains(&word.as_str());
             at += if takes { 2 } else { 1 };
         }
         None
@@ -312,7 +334,9 @@ impl<'c> Cargo<'c> {
                 "--workspace" | "--all" => cargo.whole = true,
                 "-p" | "--package" => cargo.crates.extend(value),
                 "--" => {}
-                _ if let Some(named) = option.strip_prefix("-p") => cargo.crates.push(named),
+                _ if let Some(named) = option.strip_prefix("-p") => {
+                    cargo.crates.push(named)
+                }
                 _ => cargo.options.push((option, value)),
             }
         }
@@ -321,16 +345,24 @@ impl<'c> Cargo<'c> {
 
     /// Whether it builds the test programs of one name alone. Cargo reads `*`, `?` and `[` in that name as a pattern.
     fn one_suite(&self) -> bool {
-        let mut suites = self.options.iter().filter(|(option, _)| *option == "--test");
+        let mut suites = self
+            .options
+            .iter()
+            .filter(|(option, _)| *option == "--test");
         let one = matches!((suites.next(), suites.next()), (Some((_, Some(suite))), None) if !suite.contains(['*', '?', '[']));
-        one && !self.options.iter().any(|(option, _)| WIDER.contains(option))
+        one && !self
+            .options
+            .iter()
+            .any(|(option, _)| WIDER.contains(option))
     }
 
     /// Whether no option but those of `known` changes which tests run or how.
     fn plain_beside(&self, known: &[(&str, Option<&str>)]) -> bool {
         self.options.iter().all(|option| {
             let (name, value) = option;
-            QUIET.contains(name) || *name == "--test" && value.is_some() || known.contains(option)
+            QUIET.contains(name)
+                || *name == "--test" && value.is_some()
+                || known.contains(option)
         })
     }
 }
@@ -351,7 +383,9 @@ impl ProgramRun {
         let mut build = vec!["cargo".to_owned(), "build".to_owned()];
         let mut words = words.iter().peekable();
         // The first word that is none of cargo's own begins the program's.
-        while let Some(word) = words.next_if(|word| word.starts_with('-') && *word != "--") {
+        while let Some(word) =
+            words.next_if(|word| word.starts_with('-') && *word != "--")
+        {
             build.push(word.clone());
             if VALUED.contains(&word.as_str()) {
                 build.extend(words.next().cloned());
@@ -364,7 +398,8 @@ impl ProgramRun {
 
     /// How the program is started once it is built.
     pub fn start(&self) -> String {
-        let args = shlex::try_join(self.args.iter().map(String::as_str)).unwrap_or_default();
+        let args =
+            shlex::try_join(self.args.iter().map(String::as_str)).unwrap_or_default();
         format!(
             "The message of its end names the program's path. Start that in the background, as often as you like: `{}`. \
              Cargo's own variables, such as `CARGO_MANIFEST_DIR`, are not set there.",
@@ -395,12 +430,27 @@ impl NamedTests {
             "nextest" => cargo.names.get(1..)?,
             _ => return None,
         };
-        let owned = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect::<Vec<_>>();
-        let suites = cargo.options.iter().filter(|(option, _)| *option == "--test");
+        let owned = |words: &[&str]| {
+            words
+                .iter()
+                .map(|&word| word.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let suites = cargo
+            .options
+            .iter()
+            .filter(|(option, _)| *option == "--test");
         let named = NamedTests {
             // Beside `--workspace` a crate's name picks nothing.
-            packages: if cargo.whole { Vec::new() } else { owned(&cargo.crates) },
-            suites: suites.filter_map(|(_, suite)| *suite).map(str::to_owned).collect(),
+            packages: if cargo.whole {
+                Vec::new()
+            } else {
+                owned(&cargo.crates)
+            },
+            suites: suites
+                .filter_map(|(_, suite)| *suite)
+                .map(str::to_owned)
+                .collect(),
             names: owned(names),
         };
         (!named.packages.is_empty() || !named.whole_crates()).then_some(named)
@@ -469,7 +519,8 @@ impl Lanes {
     /// program is built where it is started: on this one, unless the code may run on another alone. Files that may not go
     /// there are found at the turn.
     pub fn leaves(&self, what: &What) -> bool {
-        let goes = |repo| self.sends(repo).is_some() || self.script(repo, Lane::Away).is_some();
+        let goes =
+            |repo| self.sends(repo).is_some() || self.script(repo, Lane::Away).is_some();
         what.repo.as_ref().is_some_and(goes)
             && !what.alone
             && what.mac.is_none()
@@ -489,7 +540,12 @@ impl Lanes {
             )));
         }
         let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();
-        let asked = command.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ");
+        let asked = command
+            .iter()
+            .take(2)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
         Err(Refusal::new(format!(
             "the queue does not start `{asked}`; it starts: {}. A program of the company's own starts once `programs` of \
              `build/{FILE}` names it",
@@ -511,7 +567,9 @@ impl Lanes {
     /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
     /// be started by hand. One that asks for its help, its version or a list of its tests is free.
     pub fn queues(&self, command: &[String]) -> bool {
-        let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
+        let asks = |word: &String| {
+            ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str())
+        };
         let own = command.iter().take_while(|word| *word != "--");
         let builds = |run: ProgramRun| self.starts(&run.build);
         let queued = self.starts(command) || ProgramRun::of(command).is_some_and(builds);
@@ -550,7 +608,8 @@ impl Lanes {
     /// Refuses `what`, which GitHub's jobs would answer and have not yet: `why` says what they lack. A run in front, a
     /// run on another machine and one of tests that it names, the step between two changes, start all the same.
     pub fn leaves_to_ci(&self, what: &What, why: &str) -> Result<(), Refusal> {
-        let named = NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
+        let named =
+            NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
         if named || what.front.is_some() || what.lane == Lane::Away {
             return Ok(());
         }
@@ -593,8 +652,12 @@ impl Lanes {
         let ci = self.repo.get(repo)?.ci.as_ref()?;
         let cargo = Cargo::of(command);
         let covers = |program: &Program| {
-            let known = Cargo::of(&program.0).map_or_else(Vec::new, |known| known.options);
-            program.starts(command) && cargo.as_ref().is_none_or(|cargo| cargo.plain_beside(&known))
+            let known =
+                Cargo::of(&program.0).map_or_else(Vec::new, |known| known.options);
+            program.starts(command)
+                && cargo
+                    .as_ref()
+                    .is_none_or(|cargo| cargo.plain_beside(&known))
         };
         ci.covers.iter().any(covers).then_some(ci)
     }

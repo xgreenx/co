@@ -1,39 +1,116 @@
 //! A press as the daemon takes it: whose pass starts something, and what a browser leaves behind whose sign-in ended.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::daemon::Serves as _;
-use co_core::{At, Refusal, TaskId, Way};
-use co_docker::{OwnersMachine, Stands, Wish};
+use co_core::{
+    At,
+    Refusal,
+    TaskId,
+    Way,
+    company::OWNER_WORD,
+    daemon::Serves as _,
+};
+use co_docker::{
+    OwnersMachine,
+    Stands,
+    Wish,
+};
 use co_fixtures::tasks::AT;
 use co_github::Seen;
 use co_ledger::decisions::RowName;
-use co_messages::button::list::ListStand;
-use co_messages::button::{Mark, Press, Sent, Stand};
-use co_messages::door::{Encoded, Let, Pass, Signed, Through};
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{ByItself, MergeLine, PrHold, Record, Sent as Message, Wake};
-use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, KeepsSeen, Presses, Unanswered};
-use co_messages::msg::press::words_alone::WordsAlone;
-use co_messages::queue::SelfMergeSwitch;
-use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
-use co_store::roster::{FOLDER as STAFF, Roster};
-use co_store::store::CURRENT;
+use co_messages::{
+    button::{
+        Mark,
+        Press,
+        Sent,
+        Stand,
+        list::ListStand,
+    },
+    door::{
+        Encoded,
+        Let,
+        Pass,
+        Signed,
+        Through,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            ByItself,
+            MergeLine,
+            PrHold,
+            Record,
+            Sent as Message,
+            Wake,
+        },
+    },
+    msg::{
+        buttons::KeptButtons,
+        press::{
+            routes::{
+                Became,
+                Challenges,
+                FreesDisk,
+                FromBrowser,
+                KeepsSeen,
+                Presses,
+                Unanswered,
+            },
+            words_alone::WordsAlone,
+        },
+    },
+    queue::SelfMergeSwitch,
+    word::{
+        Asked,
+        FileRoom,
+        FileRooms,
+        Form,
+        Word,
+        Worded,
+    },
+};
+use co_store::{
+    roster::{
+        FOLDER as STAFF,
+        Roster,
+    },
+    store::CURRENT,
+};
 use jiff::SignedDuration;
 
-use crate::messages::sent as message;
-use crate::passkey::Phone;
-use crate::press::{BOSS, done, hold};
-use crate::press_list::{Page, pages, runs};
-use crate::signed_in::Desk;
-use crate::traffic::{HIDDEN, Screened};
-use crate::word::Press as _;
-use crate::word_mail::{Post, line, pause};
+use crate::{
+    messages::sent as message,
+    passkey::Phone,
+    press::{
+        BOSS,
+        done,
+        hold,
+    },
+    press_list::{
+        Page,
+        pages,
+        runs,
+    },
+    signed_in::Desk,
+    traffic::{
+        HIDDEN,
+        Screened,
+    },
+    word::Press as _,
+    word_mail::{
+        Post,
+        line,
+        pause,
+    },
+};
 
 /// How long a list has to end.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -68,8 +145,17 @@ impl FreesDisk for Disk {
 pub(crate) struct Marked;
 
 impl KeepsSeen for Marked {
-    fn seen(&self, task: &TaskId, row: Option<&RowName>, place: &str) -> Result<(), Refusal> {
-        match (task.as_str(), row.map(ToString::to_string).as_deref(), place) {
+    fn seen(
+        &self,
+        task: &TaskId,
+        row: Option<&RowName>,
+        place: &str,
+    ) -> Result<(), Refusal> {
+        match (
+            task.as_str(),
+            row.map(ToString::to_string).as_deref(),
+            place,
+        ) {
             ("T-0001", None, "first") | ("T-0001", Some("Oven"), "second") => Ok(()),
             _ => Err(Refusal::new("no such place")),
         }
@@ -121,10 +207,18 @@ impl Office {
     }
 
     /// The same for one that comes by `way`, with what the owner's passkey signed.
-    fn takes_from(&self, way: Way, pass: &Pass, sent: Sent, signed: Option<Signed>) -> Option<Became> {
+    fn takes_from(
+        &self,
+        way: Way,
+        pass: &Pass,
+        sent: Sent,
+        signed: Option<Signed>,
+    ) -> Option<Became> {
         let pass = pass.clone();
         let ask = FromBrowser { pass, sent, signed };
-        self.presses().serve(Through { way, ask }).expect("an answer")
+        self.presses()
+            .serve(Through { way, ask })
+            .expect("an answer")
     }
 
     /// What the daemon asks the passkey of a browser to sign for `sent`.
@@ -141,7 +235,8 @@ impl Office {
 
     /// What the owner's passkey signs for `sent`, for a browser on the internet.
     fn signs(&self, pass: &Pass, sent: &Sent) -> Signed {
-        Phone::at(Way::Internet).signs(&self.asks(Way::Internet, pass, sent).expect("a challenge"))
+        Phone::at(Way::Internet)
+            .signs(&self.asks(Way::Internet, pass, sent).expect("a challenge"))
     }
 
     /// What `sent` is refused for, from a browser on the internet.
@@ -178,7 +273,10 @@ fn only_the_pass_for_presses_starts_an_act() {
     assert_eq!(office.page.started(), pages(&[]));
 
     let became = office.takes(&press, Sent::Press(office.page.alone(1)));
-    assert!(matches!(became, Some(Became::One(Stand::Pressed { .. }))), "{became:?}");
+    assert!(
+        matches!(became, Some(Became::One(Stand::Pressed { .. }))),
+        "{became:?}"
+    );
     assert_eq!(office.page.world.await_started(1), pages(&[1]));
 }
 
@@ -190,17 +288,28 @@ fn over_the_internet_an_act_that_needs_the_passkey_takes_its_word_for_exactly_it
     let press = office.desk.lets(Way::Internet, "Safari").press;
     let one = |item| Sent::Press(office.page.alone(item));
     let unsigned = "your passkey didn't confirm this press. Press again";
-    assert_eq!(office.refuses(&press, one(1), None), "item 1 needs your passkey");
+    assert_eq!(
+        office.refuses(&press, one(1), None),
+        "item 1 needs your passkey"
+    );
     let other = office.signs(&press, &one(2));
     assert_eq!(office.refuses(&press, one(1), Some(other)), unsigned);
-    let elsewhere = Phone::at(Way::Inside).signs(&office.asks(Way::Internet, &press, &one(1)).expect("a challenge"));
+    let elsewhere = Phone::at(Way::Inside).signs(
+        &office
+            .asks(Way::Internet, &press, &one(1))
+            .expect("a challenge"),
+    );
     assert_eq!(office.refuses(&press, one(1), Some(elsewhere)), unsigned);
     assert_eq!(office.page.started(), pages(&[]));
 
     let sent = one(1);
     let signed = office.signs(&press, &sent);
-    let became = office.takes_from(Way::Internet, &press, sent.clone(), Some(signed.clone()));
-    assert!(matches!(became, Some(Became::One(Stand::Pressed { .. }))), "{became:?}");
+    let became =
+        office.takes_from(Way::Internet, &press, sent.clone(), Some(signed.clone()));
+    assert!(
+        matches!(became, Some(Became::One(Stand::Pressed { .. }))),
+        "{became:?}"
+    );
     assert_eq!(office.page.world.await_started(1), pages(&[1]));
     assert_eq!(office.refuses(&press, sent, Some(signed)), unsigned);
 }
@@ -214,12 +323,21 @@ fn at_home_and_for_a_plain_act_a_click_is_enough() {
     let away = office.desk.lets(Way::Internet, "Safari").press;
     for (way, pass, item) in [(Way::Inside, home, 1), (Way::Internet, away, 2)] {
         let sent = Sent::Press(office.page.alone(item));
-        assert_eq!(office.asks(way, &pass, &sent).is_some(), way == Way::Internet);
+        assert_eq!(
+            office.asks(way, &pass, &sent).is_some(),
+            way == Way::Internet
+        );
         let became = office.takes_from(way, &pass, sent, None);
-        assert!(matches!(became, Some(Became::One(Stand::Pressed { .. }))), "{became:?}");
+        assert!(
+            matches!(became, Some(Became::One(Stand::Pressed { .. }))),
+            "{became:?}"
+        );
     }
     let started = office.page.world.await_started(2);
-    assert_eq!(BTreeSet::from_iter(started), BTreeSet::from_iter(pages(&[1, 2])));
+    assert_eq!(
+        BTreeSet::from_iter(started),
+        BTreeSet::from_iter(pages(&[1, 2]))
+    );
 }
 
 /// Breaks, each in turn: ask for the passkey once more at each item of a list; or let the click on a list carry an item
@@ -227,7 +345,12 @@ fn at_home_and_for_a_plain_act_a_click_is_enough() {
 #[test]
 fn a_list_takes_the_passkey_once_and_a_click_on_one_stops_where_it_is_needed() {
     let runs_to = |office: &Office, end: fn(&ListStand) -> bool| {
-        let there = |mailroom: &Mailroom| mailroom.lists().all(|kept| end(&kept.list.stand)).then_some(());
+        let there = |mailroom: &Mailroom| {
+            mailroom
+                .lists()
+                .all(|kept| end(&kept.list.stand))
+                .then_some(())
+        };
         let deadline = Instant::now() + PATIENCE;
         office
             .page
@@ -250,13 +373,18 @@ fn a_list_takes_the_passkey_once_and_a_click_on_one_stops_where_it_is_needed() {
     let press = office.desk.lets(Way::Internet, "Safari").press;
     let list = Sent::PressList(office.page.press(&[1, 2]));
     office.takes_from(Way::Internet, &press, list, None);
-    runs_to(&office, |stand| matches!(stand, ListStand::Stopped { item: 2, .. }));
+    runs_to(&office, |stand| {
+        matches!(stand, ListStand::Stopped { item: 2, .. })
+    });
     assert_eq!(office.page.started(), pages(&[1]));
     let go_on = Sent::GoOn {
         list: office.page.list().list,
         press: office.page.alone(2),
     };
-    assert_eq!(office.refuses(&press, go_on.clone(), None), "item 2 needs your passkey");
+    assert_eq!(
+        office.refuses(&press, go_on.clone(), None),
+        "item 2 needs your passkey"
+    );
     let signed = office.signs(&press, &go_on);
     office.takes_from(Way::Internet, &press, go_on, Some(signed));
     assert_eq!(office.page.world.await_started(2), pages(&[1, 2]));
@@ -274,7 +402,10 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
         office.presses_two(&press);
         if out {
             let door = &office.desk.page;
-            let browser = door.press(Way::Inside, &press).expect("an answer").expect("it is in");
+            let browser = door
+                .press(Way::Inside, &press)
+                .expect("an answer")
+                .expect("it is in");
             door.end(&browser).expect("ended").kept.expect("written");
             office.desk.wind(SignedDuration::from_mins(1));
             office.desk.inside("Safari");
@@ -282,8 +413,18 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
         office.page.reads(1, done());
         office.presses().tend();
         let deadline = Instant::now() + PATIENCE;
-        let ends = |mailroom: &Mailroom| mailroom.lists().all(|kept| kept.list.is_ended()).then_some(());
-        office.page.pressing.room.wait(deadline, ends).expect("the list ends");
+        let ends = |mailroom: &Mailroom| {
+            mailroom
+                .lists()
+                .all(|kept| kept.list.is_ended())
+                .then_some(())
+        };
+        office
+            .page
+            .pressing
+            .room
+            .wait(deadline, ends)
+            .expect("the list ends");
         let started: &[u32] = if out { &[1] } else { &[1, 2] };
         assert_eq!(office.page.started(), pages(started), "out: {out}");
     }
@@ -294,7 +435,9 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
 #[test]
 fn the_daemons_round_writes_a_closing_that_found_no_file() {
     let mut office = Office::new();
-    let closed = office.desk.unwritable(|page| page.close().expect("closed").kept);
+    let closed = office
+        .desk
+        .unwritable(|page| page.close().expect("closed").kept);
     closed.expect_err("its folder is away");
     office.presses().tend();
     office.desk.restart();
@@ -312,9 +455,19 @@ fn a_list_goes_no_further_once_the_page_is_closed() {
         door.close().expect("closed").kept.expect("written");
     });
     office.takes(&press, Sent::PressList(office.page.press(&[1, 2, 3])));
-    let ends = |mailroom: &Mailroom| mailroom.lists().all(|kept| kept.list.is_ended()).then_some(());
+    let ends = |mailroom: &Mailroom| {
+        mailroom
+            .lists()
+            .all(|kept| kept.list.is_ended())
+            .then_some(())
+    };
     let deadline = Instant::now() + PATIENCE;
-    office.page.pressing.room.wait(deadline, ends).expect("the list ends");
+    office
+        .page
+        .pressing
+        .room
+        .wait(deadline, ends)
+        .expect("the list ends");
     assert_eq!(office.page.started(), pages(&[1]));
 }
 
@@ -325,13 +478,18 @@ fn a_press_that_is_not_taken_says_why() {
     let press = office.desk.inside("Safari").press;
     let mut old = office.page.alone(1);
     old.mark = office.page.alone(2).mark;
-    let became = office.takes(&press, Sent::Press(old)).expect("the pass is good");
+    let became = office
+        .takes(&press, Sent::Press(old))
+        .expect("the pass is good");
     let wire = serde_json::to_string(&became).expect("its JSON");
     assert_eq!(
         wire,
         r#"{"refused":"item 1 has changed since you opened it. Close it and open it again"}"#
     );
-    assert_eq!(serde_json::from_str::<Became>(&wire).expect("it reads"), became);
+    assert_eq!(
+        serde_json::from_str::<Became>(&wire).expect("it reads"),
+        became
+    );
     assert_eq!(office.page.started(), pages(&[]));
 }
 
@@ -352,7 +510,10 @@ fn a_press_is_answered_without_what_the_page_never_shows() {
     let Some(Became::Word(Worded::Refused(why))) = became else {
         panic!("a member holds it: {became:?}")
     };
-    assert_eq!(why, "The reason is hidden on this page. The manager can see it.");
+    assert_eq!(
+        why,
+        "The reason is hidden on this page. The manager can see it."
+    );
 
     let why = format!("{HIDDEN} is in the way.");
     office.page.starts(1, Seen::NotDone { why });
@@ -363,7 +524,8 @@ fn a_press_is_answered_without_what_the_page_never_shows() {
             .find(|kept| matches!(kept.list.stand, ListStand::Stopped { .. }))
             .map(|_| ())
     };
-    room.wait(Instant::now() + PATIENCE, stops).expect("the list stops");
+    room.wait(Instant::now() + PATIENCE, stops)
+        .expect("the list stops");
     let sent = Sent::Skip {
         list: office.page.list().list,
         item: 1,
@@ -388,7 +550,9 @@ fn a_word_is_taken_and_its_sentence_shown_only_where_the_page_may() {
     let pass = office.desk.inside("Safari").press;
     let words = &office.post.mail.words;
     let task = HIDDEN.parse().expect("a task");
-    let said = words.press("Safari", 1, Word::Free { task, on: true }).expect("a word");
+    let said = words
+        .press("Safari", 1, Word::Free { task, on: true })
+        .expect("a word");
     let undo = Word::Undo { word: said.id };
     let Some(Became::Word(Worded::Ask(asked))) = office.takes(
         &pass,
@@ -412,7 +576,10 @@ fn a_word_is_taken_and_its_sentence_shown_only_where_the_page_may() {
         let Some(Became::Word(Worded::Said { id, sentence, .. })) = became else {
             panic!("not said: {became:?}")
         };
-        assert_eq!(sentence, "The sentence is hidden on this page. The manager can see it.");
+        assert_eq!(
+            sentence,
+            "The sentence is hidden on this page. The manager can see it."
+        );
         assert_eq!(words.get(id).expect("the word").sentence, asked.sentence);
     }
 }
@@ -453,7 +620,9 @@ fn a_word_goes_out_from_the_pass_for_presses_alone() {
     assert_eq!(office.post.messages(*id).len(), 2);
     let kept = office.post.mail.words.all().expect("the words");
     assert_eq!(
-        kept.iter().map(|said| said.browser.as_str()).collect::<Vec<_>>(),
+        kept.iter()
+            .map(|said| said.browser.as_str())
+            .collect::<Vec<_>>(),
         ["Safari"]
     );
     // The network dropped the answer, and the page sends the same form again.
@@ -479,7 +648,11 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
             sent,
             signed: None,
         };
-        copy.serve(Through { way: Way::Inside, ask }).expect("an answer")
+        copy.serve(Through {
+            way: Way::Inside,
+            ask,
+        })
+        .expect("an answer")
     };
 
     let word = line("me", "is the oven off?");
@@ -552,7 +725,11 @@ fn what_the_owner_read_is_marked_by_a_browser_that_signed_in() {
             sent,
             signed: None,
         };
-        copy.serve(Through { way: Way::Inside, ask }).expect("an answer")
+        copy.serve(Through {
+            way: Way::Inside,
+            ask,
+        })
+        .expect("an answer")
     };
     for (pass, row, place, marked) in [
         (&look, None, "first", None),
@@ -560,7 +737,10 @@ fn what_the_owner_read_is_marked_by_a_browser_that_signed_in() {
         (&press, None, "second", Some(false)),
         (&press, Some("Oven"), "second", Some(true)),
     ] {
-        for became in [office.takes(pass, read(row, place)), on_copy(pass, read(row, place))] {
+        for became in [
+            office.takes(pass, read(row, place)),
+            on_copy(pass, read(row, place)),
+        ] {
             let told = became.map(|became| match became {
                 Became::Seen { seen } => seen.as_str() == "T-0001",
                 Became::Word(Worded::Refused(why)) => why != "no such place",
@@ -596,7 +776,8 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
         office.takes(&press, form(&asked, number, word))
     };
     let log = office.post.tasks.root().join(STAFF).join(CURRENT);
-    let held = || Roster::of(office.post.tasks.store()).map(|roster| roster.hold.is_some());
+    let held =
+        || Roster::of(office.post.tasks.store()).map(|roster| roster.hold.is_some());
 
     fs::create_dir_all(log.parent().expect("a folder")).expect("the staff's folder");
     fs::write(&log, "{}\n{}\n").expect("a log that does not read");
@@ -611,11 +792,17 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
     assert!(held().expect("the staff log"));
 
     let became = pressed(2, Word::GoOn);
-    assert!(matches!(became, Some(Became::Word(Worded::Said { .. }))), "{became:?}");
+    assert!(
+        matches!(became, Some(Became::Word(Worded::Said { .. }))),
+        "{became:?}"
+    );
     assert!(!held().expect("the staff log"));
 
     let became = pressed(3, Word::Stop);
-    assert!(matches!(became, Some(Became::Word(Worded::Said { .. }))), "{became:?}");
+    assert!(
+        matches!(became, Some(Became::Word(Worded::Said { .. }))),
+        "{became:?}"
+    );
     assert!(held().expect("the staff log"));
 }
 
@@ -624,21 +811,37 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
 fn a_pause_stands_in_the_task_before_the_page_says_so() {
     let office = Office::new();
     let press = office.desk.inside("Safari").press;
-    let asked = office.post.mail.words.ask(pause(), &[]).expect("a sentence");
+    let asked = office
+        .post
+        .mail
+        .words
+        .ask(pause(), &[])
+        .expect("a sentence");
     let said = office.takes(&press, form(&asked, 1, pause()));
-    let Some(Became::Word(Worded::Said { id, undoable: true, .. })) = said else {
+    let Some(Became::Word(Worded::Said {
+        id, undoable: true, ..
+    })) = said
+    else {
         panic!("not said: {said:?}")
     };
     assert!(office.post.task().paused.is_some());
     let notices = office.post.messages(id);
-    assert_eq!(notices.iter().map(|sent| sent.notice).collect::<Vec<_>>(), [true]);
+    assert_eq!(
+        notices.iter().map(|sent| sent.notice).collect::<Vec<_>>(),
+        [true]
+    );
 }
 
 /// Break: only send the word that the last daemon left, and its sentence goes out while nothing has changed.
 #[test]
 fn a_word_the_last_daemon_did_not_carry_out_is_done_with_the_next_look() {
     let office = Office::new();
-    let said = office.post.mail.words.press("Safari", 1, pause()).expect("a word");
+    let said = office
+        .post
+        .mail
+        .words
+        .press("Safari", 1, pause())
+        .expect("a word");
     assert!(office.post.task().paused.is_none());
     for _ in 0..2 {
         office.presses().tend();
@@ -673,7 +876,9 @@ fn a_word_that_changes_nothing_is_refused_and_the_managers_hear_why() {
     let heard = office.post.messages(last.id);
     assert_eq!(heard.len(), 1);
     assert!(
-        heard[0].text.ends_with(&format!("That changed nothing: {why}.")),
+        heard[0]
+            .text
+            .ends_with(&format!("That changed nothing: {why}.")),
         "{}",
         heard[0].text
     );
@@ -689,7 +894,9 @@ fn a_word_that_cannot_be_done_yet_holds_up_no_other() {
         on: true,
     };
     let waits = words.press("Safari", 1, unread).expect("a word");
-    let after = words.press("Safari", 2, line("me", "hello")).expect("a word");
+    let after = words
+        .press("Safari", 2, line("me", "hello"))
+        .expect("a word");
     assert!(office.post.mail.deliver().is_err());
     assert_eq!(office.post.messages(waits.id), []);
     assert_eq!(office.post.messages(after.id).len(), 2);
@@ -772,7 +979,10 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
         became(SelfMergeSwitch::On)
     );
     let begun = last().expect("a switch");
-    assert_eq!((begun.to, begun.switch.by.as_str()), (SelfMergeSwitch::On, OWNER_WORD));
+    assert_eq!(
+        (begun.to, begun.switch.by.as_str()),
+        (SelfMergeSwitch::On, OWNER_WORD)
+    );
     assert_eq!(office.takes(&home.press, on), became(SelfMergeSwitch::On));
     assert_eq!(last(), Some(begun), "it stands since the first");
 
@@ -783,7 +993,9 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
     let line = MergeLine {
         id: quiet.id,
         by: quiet.sender.clone(),
-        pr: "https://github.com/ada/company/pull/9".parse().expect("a pull request"),
+        pr: "https://github.com/ada/company/pull/9"
+            .parse()
+            .expect("a pull request"),
         sha: "abc".to_owned(),
         tested_on: None,
         joint: false,
@@ -804,7 +1016,10 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
     let list = "- https://github.com/ada/company/pull/9 at abc, by M-900001";
     assert!(told.prompts() && told.text.ends_with(list), "{}", told.text);
     let ended = last().expect("a switch");
-    assert_eq!((ended.to, ended.switch.by.as_str()), (SelfMergeSwitch::Off, OWNER_WORD));
+    assert_eq!(
+        (ended.to, ended.switch.by.as_str()),
+        (SelfMergeSwitch::Off, OWNER_WORD)
+    );
     let line = serde_json::to_string(&became(SelfMergeSwitch::Off)).expect("its line");
     assert_eq!(line, r#"{"self_merge":"off"}"#, "the page reads this field");
 }
@@ -827,7 +1042,8 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
     }
     for became in [
         format!(r#"{{"ask":{{"sentence":"To me: hello","mark":"{mark}"}}}}"#),
-        r#"{"said":{"id":"W-0001","sentence":"To me: hello","undoable":false}}"#.to_owned(),
+        r#"{"said":{"id":"W-0001","sentence":"To me: hello","undoable":false}}"#
+            .to_owned(),
         r#"{"refused":"the text is empty"}"#.to_owned(),
     ] {
         let read: Became = serde_json::from_str(&became).expect("an answer");
@@ -851,13 +1067,20 @@ fn only_the_pass_for_presses_sends_files() {
         rooms.serve(Through { way, ask }).expect("an answer")
     };
     let made_up = "a".repeat(64).try_into().expect("a pass");
-    for (way, pass) in [(Way::Inside, &look), (Way::Inside, &made_up), (Way::Internet, &press)] {
+    for (way, pass) in [
+        (Way::Inside, &look),
+        (Way::Inside, &made_up),
+        (Way::Internet, &press),
+    ] {
         assert_eq!(asks(&rooms, way, pass), FileRoom::Stranger);
     }
     assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Free);
     office.desk.wind(SignedDuration::from_hours(25));
     assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Stranger);
-    let nowhere = FileRooms { door: None, ..rooms };
+    let nowhere = FileRooms {
+        door: None,
+        ..rooms
+    };
     let pass = office.desk.inside("Safari").press;
     assert_eq!(asks(&nowhere, Way::Inside, &pass), FileRoom::Stranger);
 }

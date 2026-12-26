@@ -1,11 +1,23 @@
 //! The sandbox of the application in Slack: what it can reach on the machine.
 
-use std::error::Error;
-use std::fs;
-use std::net::{TcpListener, UdpSocket};
-use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
-use std::process::{self, Command, Output};
+use std::{
+    error::Error,
+    fs,
+    net::{
+        TcpListener,
+        UdpSocket,
+    },
+    os::unix::net::UnixListener,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        self,
+        Command,
+        Output,
+    },
+};
 
 use co_command::laid::Laid;
 use co_core::company::CHECKOUT;
@@ -28,7 +40,12 @@ impl Home {
         // A socket's path has room for 103 bytes: the folder for temporary files takes most of them.
         let kept = TempDir::new_in("/private/tmp")?;
         let folder = kept.path().canonicalize()?;
-        for own in [".config/co/slack", ".config/co/page", ".local/share/co/slack", "work"] {
+        for own in [
+            ".config/co/slack",
+            ".config/co/page",
+            ".local/share/co/slack",
+            "work",
+        ] {
             fs::create_dir_all(folder.join(own))?;
             fs::write(folder.join(own).join("a"), "made up")?;
         }
@@ -52,7 +69,12 @@ impl Home {
     }
 
     /// [`Home::does`] where `co` stands at another path than `program`.
-    fn does_beside(&self, co: &Path, program: &str, args: &[&str]) -> Result<bool, Box<dyn Error>> {
+    fn does_beside(
+        &self,
+        co: &Path,
+        program: &str,
+        args: &[&str],
+    ) -> Result<bool, Box<dyn Error>> {
         Ok(self.runs(co, program, args)?.status.success())
     }
 
@@ -60,11 +82,20 @@ impl Home {
     fn refuses(&self, host: &str) -> Result<bool, Box<dyn Error>> {
         let curl = "/usr/bin/curl";
         let url = format!("https://{host}/");
-        let done = self.runs(Path::new(curl), curl, &["-gsv", "--connect-timeout", "1", &url])?;
+        let done = self.runs(
+            Path::new(curl),
+            curl,
+            &["-gsv", "--connect-timeout", "1", &url],
+        )?;
         Ok(String::from_utf8(done.stderr)?.contains("Operation not permitted"))
     }
 
-    fn runs(&self, co: &Path, program: &str, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+    fn runs(
+        &self,
+        co: &Path,
+        program: &str,
+        args: &[&str],
+    ) -> Result<Output, Box<dyn Error>> {
         let names = [
             ("HOME", self.folder.as_path()),
             ("CO", co),
@@ -73,11 +104,9 @@ impl Home {
             ("DOOR", &self.folder.join("door")),
         ];
         let done = Command::new("sandbox-exec")
-            .args(
-                names
-                    .iter()
-                    .flat_map(|(name, path)| ["-D".to_owned(), format!("{name}={}", path.display())]),
-            )
+            .args(names.iter().flat_map(|(name, path)| {
+                ["-D".to_owned(), format!("{name}={}", path.display())]
+            }))
             .arg("-f")
             .arg(&self.sandbox)
             .arg(program)
@@ -99,7 +128,11 @@ fn the_application_in_slack_reads_what_co_reads_at_its_start() -> Outcome {
     fs::create_dir_all(home.folder.join(&build))?;
     let read = |file: &str| {
         fs::write(home.folder.join(file), "made up")?;
-        home.does_beside(&co, "/usr/bin/curl", &["-sf", &format!("file://{}", home.at(file))])
+        home.does_beside(
+            &co,
+            "/usr/bin/curl",
+            &["-sf", &format!("file://{}", home.at(file))],
+        )
     };
     for file in [
         "work/co-1.toml".to_owned(),
@@ -133,7 +166,11 @@ fn the_application_in_slack_reaches_its_own_folder_the_clones_and_the_door() -> 
     assert!(!home.does("/usr/bin/touch", &[&home.at(".local/share/co/slack/b")])?);
     assert!(!home.does("/usr/bin/touch", &[&home.at("work/b")])?);
 
-    for (started, starts) in [("/bin/date", true), ("/bin/echo", true), ("/usr/bin/true", false)] {
+    for (started, starts) in [
+        ("/bin/date", true),
+        ("/bin/echo", true),
+        ("/usr/bin/true", false),
+    ] {
         assert_eq!(home.does("/usr/bin/env", &[started])?, starts, "{started}");
     }
     // macOS starts an application outside the sandbox.
@@ -143,7 +180,10 @@ fn the_application_in_slack_reaches_its_own_folder_the_clones_and_the_door() -> 
     assert!(!home.does("/usr/bin/open", &["-g", &home.at(".config/co/slack/A.app")])?);
 
     // A service of the system, the settings of other programs, and a process outside.
-    assert!(!home.does("/usr/bin/dscl", &[".", "-read", "/Groups/wheel", "PrimaryGroupID"])?);
+    assert!(!home.does(
+        "/usr/bin/dscl",
+        &[".", "-read", "/Groups/wheel", "PrimaryGroupID"]
+    )?);
     assert!(!home.does("/usr/bin/defaults", &["write", "co.made-up", "a", "1"])?);
     assert!(!home.does("/bin/kill", &["-0", &process::id().to_string()])?);
 
@@ -166,7 +206,14 @@ fn the_application_in_slack_reaches_no_server_of_this_mac() -> Outcome {
     outside.connect("192.0.2.1:9")?;
     let own = outside.local_addr()?.ip().to_string();
     let mapped = format!("[::ffff:{own}]");
-    for host in ["localhost", "127.0.0.1", "[::1]", "[::ffff:127.0.0.1]", &own, &mapped] {
+    for host in [
+        "localhost",
+        "127.0.0.1",
+        "[::1]",
+        "[::ffff:127.0.0.1]",
+        &own,
+        &mapped,
+    ] {
         assert!(home.refuses(host)?, "{host} is open");
     }
     // An address set aside for documents, where nothing answers.

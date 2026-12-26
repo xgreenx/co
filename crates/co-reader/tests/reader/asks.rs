@@ -1,11 +1,29 @@
 //! What a message wants, against a `claude` that answers what a test wrote.
 
-use std::io;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Command, CommandRunner, Done, Env, RunError, System};
-use co_reader::{Answerer, ApiKey, Ask, AskError, NoApiKey};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    RunError,
+    System,
+};
+use co_reader::{
+    Answerer,
+    ApiKey,
+    Ask,
+    AskError,
+    NoApiKey,
+};
 
 use crate::caught::Caught;
 
@@ -60,7 +78,10 @@ fn sort(message: &str, answer: &'static str) -> (Result<Ask, AskError>, Vec<Seen
     let sorted = answerer.sort(message);
     drop(answerer);
     let claude = Arc::into_inner(claude).expect("the only claude");
-    (sorted, claude.seen.into_inner().expect("an unpoisoned list"))
+    (
+        sorted,
+        claude.seen.into_inner().expect("an unpoisoned list"),
+    )
 }
 
 #[test]
@@ -80,10 +101,18 @@ fn a_message_is_what_the_session_says() {
 fn a_message_that_begins_with_task_needs_no_session() {
     for message in ["Task: fix the login", " TASK:fix it"] {
         let (sorted, seen) = sort(message, r#"{"kind":"question"}"#);
-        assert_eq!((sorted.expect("a kind"), seen.len()), (Ask::Task, 0), "{message}");
+        assert_eq!(
+            (sorted.expect("a kind"), seen.len()),
+            (Ask::Task, 0),
+            "{message}"
+        );
     }
     for message in ["My task: fix it", "Tasks", "", "за"] {
-        assert_eq!(sort(message, r#"{"kind":"question"}"#).1.len(), 1, "{message}");
+        assert_eq!(
+            sort(message, r#"{"kind":"question"}"#).1.len(),
+            1,
+            "{message}"
+        );
     }
 }
 
@@ -92,7 +121,10 @@ fn a_message_that_begins_with_task_needs_no_session() {
 fn an_answer_of_no_kind_is_an_error_that_quotes_nothing() {
     for answer in ["null", r#"{"kind":"run this"}"#, "{}"] {
         let error = sort("The login fails", answer).0.expect_err("no kind");
-        assert!(matches!(error, AskError::Unanswered(Some(0))), "{answer}: {error}");
+        assert!(
+            matches!(error, AskError::Unanswered(Some(0))),
+            "{answer}: {error}"
+        );
         assert!(!error.to_string().contains("run this"), "{error}");
     }
 }
@@ -105,7 +137,10 @@ fn the_session_has_no_tool_and_its_command_shows_no_key() {
     let [Seen { argv, command }] = &seen[..] else {
         panic!("one session, not {}", seen.len());
     };
-    assert!(argv.windows(2).any(|pair| pair == ["--tools", ""]), "{argv:?}");
+    assert!(
+        argv.windows(2).any(|pair| pair == ["--tools", ""]),
+        "{argv:?}"
+    );
     assert!(argv.iter().any(|word| word == "--bare"), "{argv:?}");
     assert!(command.contains("ANTHROPIC_API_KEY"), "{command}");
     for kept_out in [KEY, "The login fails"] {
@@ -115,12 +150,16 @@ fn the_session_has_no_tool_and_its_command_shows_no_key() {
 
 /// Break: keep the caller's HOME, and the session finds the user's sign-in there.
 #[test]
-fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::Result<()> {
-    let claude = Caught::printing(r#"{"total_cost_usd":0,"structured_output":{"kind":"question"}}"#)?;
+fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::Result<()>
+{
+    let claude = Caught::printing(
+        r#"{"total_cost_usd":0,"structured_output":{"kind":"question"}}"#,
+    )?;
     let home = tempfile::tempdir()?;
     let mut env = claude.env();
     env.0.insert("HOME".into(), "/home/the-user".into());
-    env.0.insert("CLAUDE_CODE_OAUTH_TOKEN".into(), "a-sign-in".into());
+    env.0
+        .insert("CLAUDE_CODE_OAUTH_TOKEN".into(), "a-sign-in".into());
     let answerer = Answerer {
         runner: Arc::new(System::default()),
         program: claude.program(),
@@ -130,7 +169,10 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
         env,
     };
 
-    assert_eq!(answerer.sort("The login fails").expect("a kind"), Ask::Question);
+    assert_eq!(
+        answerer.sort("The login fails").expect("a kind"),
+        Ask::Question
+    );
 
     let given = claude.environment()?;
     let folder = home.path().display();
@@ -143,8 +185,17 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
     ] {
         assert!(given.contains(&line), "{line} is not in {given:?}");
     }
-    for foreign in ["the-user", "a-sign-in", "secret", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS"] {
-        assert!(!given.iter().any(|line| line.contains(foreign)), "{foreign}: {given:?}");
+    for foreign in [
+        "the-user",
+        "a-sign-in",
+        "secret",
+        "HTTPS_PROXY",
+        "NODE_EXTRA_CA_CERTS",
+    ] {
+        assert!(
+            !given.iter().any(|line| line.contains(foreign)),
+            "{foreign}: {given:?}"
+        );
     }
     Ok(())
 }

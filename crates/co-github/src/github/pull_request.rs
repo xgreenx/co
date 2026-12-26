@@ -1,19 +1,48 @@
 //! A pull request as GitHub gives it: its head, files, reviews, checks, notes and merge state.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    sync::LazyLock,
+    time::Duration,
+};
 
-use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, Sha, company};
+use co_core::{
+    AskedMethod,
+    At,
+    Changed,
+    PrState,
+    PullRequestRef,
+    Sha,
+    company,
+};
 use indexmap::IndexSet;
 use jiff::Timestamp;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 
-use crate::github::graphql::Author;
-use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
-use crate::github::stamp::Stamp;
-use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
+use crate::github::{
+    graphql::Author,
+    login::{
+        BOT_LOGIN,
+        FirstLine,
+        Login,
+        OWNER_LOGIN,
+    },
+    stamp::Stamp,
+    state::{
+        MergeStatus,
+        ReviewDecision,
+        ReviewState,
+        RollupState,
+    },
+};
 
 /// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
 /// that login is the owner's own.
@@ -21,7 +50,8 @@ use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState
     clippy::expect_used,
     reason = "the build refuses settings with a time in another form"
 )]
-pub static APP_SINCE: LazyLock<At> = LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
+pub static APP_SINCE: LazyLock<At> =
+    LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
 /// An author's tie to the repository.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -65,7 +95,8 @@ impl WrittenBy {
     /// Whether it is one of the repository's own people or our App; not for an author GitHub doesn't name. GitHub calls
     /// our App, through which the members write, no member of the repository.
     pub fn inside(&self) -> bool {
-        self.association().inside() || self.user.as_ref().is_some_and(|user| user.login.is_app())
+        self.association().inside()
+            || self.user.as_ref().is_some_and(|user| user.login.is_app())
     }
 
     /// Whether GitHub marks it a bot.
@@ -76,7 +107,8 @@ impl WrittenBy {
     /// GitHub's number of a contributor's account, who may be a member that shows the membership to nobody.
     pub fn contributor(&self) -> Option<u64> {
         let user = self.user.as_ref()?;
-        user.id.filter(|_| self.association() == Association::Contributor)
+        user.id
+            .filter(|_| self.association() == Association::Contributor)
     }
 }
 
@@ -304,7 +336,9 @@ impl FileDiff {
             return None;
         }
         let patch = self.patch.as_deref()?;
-        let mut signed = patch.split('\n').filter(|line| line.starts_with(['+', '-']));
+        let mut signed = patch
+            .split('\n')
+            .filter(|line| line.starts_with(['+', '-']));
         let out = signed.next()?.strip_prefix('-')?;
         let put = signed.next()?.strip_prefix('+')?;
         signed.next().is_none().then_some([out, put])
@@ -377,12 +411,16 @@ pub struct GitHubReview {
 impl GitHubReview {
     /// Whether the owner approved with it: his own word, neither an agent's under his login nor one he dismissed.
     pub fn owner_approves(&self) -> bool {
-        self.author == OWNER_LOGIN && self.state == ReviewState::Approved && !self.from_agent()
+        self.author == OWNER_LOGIN
+            && self.state == ReviewState::Approved
+            && !self.from_agent()
     }
 
     /// Whether it is an approval from the owner's account at `head` that nobody dismissed, whoever gave it there.
     pub fn owners_at(&self, head: &Sha) -> bool {
-        self.author == OWNER_LOGIN && self.state == ReviewState::Approved && self.commit.as_ref() == Some(head)
+        self.author == OWNER_LOGIN
+            && self.state == ReviewState::Approved
+            && self.commit.as_ref() == Some(head)
     }
 
     /// The text of an approval that the company gives at `head` from the owner's account.
@@ -396,13 +434,17 @@ impl GitHubReview {
         if self.author != OWNER_LOGIN || self.state != ReviewState::Approved {
             return None;
         }
-        let named = self.body.strip_prefix(BY_COMPANY)?.strip_suffix(COMPANY_SIGNS)?;
+        let named = self
+            .body
+            .strip_prefix(BY_COMPANY)?
+            .strip_suffix(COMPANY_SIGNS)?;
         named.parse().ok()
     }
 
     /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
     pub fn from_agent(&self) -> bool {
-        self.author == BOT_LOGIN || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())
+        self.author == BOT_LOGIN
+            || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())
     }
 
     /// Whether one of the repo's own people wrote it, and no bot.
@@ -414,21 +456,23 @@ impl GitHubReview {
     /// the review is dismissed.
     pub(crate) fn vetoes(&self) -> bool {
         self.state != ReviewState::Dismissed
-            && (self.state == ReviewState::ChangesRequested || FirstLine::of(&self.body).requests_changes())
+            && (self.state == ReviewState::ChangesRequested
+                || FirstLine::of(&self.body).requests_changes())
     }
 
     /// Whether it states or withdraws its author's opinion: an approval, a veto or a dismissal. A thread reply is an
     /// empty COMMENTED review and changes nothing.
     pub(crate) fn opinionated(&self) -> bool {
-        matches!(self.state, ReviewState::Approved | ReviewState::Dismissed) || self.vetoes()
+        matches!(self.state, ReviewState::Approved | ReviewState::Dismissed)
+            || self.vetoes()
     }
 
     /// The repo's people whose last opinion among `reviews` asks for changes, by login.
     pub fn vetoers(reviews: &[GitHubReview]) -> Vec<&str> {
         let mut last: BTreeMap<&str, &GitHubReview> = BTreeMap::new();
-        let people = reviews
-            .iter()
-            .filter(|review| review.by_member() && !review.from_agent() && review.opinionated());
+        let people = reviews.iter().filter(|review| {
+            review.by_member() && !review.from_agent() && review.opinionated()
+        });
         for review in people {
             let newest = last.entry(&review.author).or_insert(review);
             if review.id > newest.id {
@@ -474,7 +518,9 @@ impl Note {
     /// The App's, an agent's signed under the owner's login, or the owner's from before the App, when agents posted
     /// under it.
     pub fn ours(&self) -> bool {
-        self.author.is_app() || self.agent || (self.author.is_owner() && self.at < *APP_SINCE)
+        self.author.is_app()
+            || self.agent
+            || (self.author.is_owner() && self.at < *APP_SINCE)
     }
 
     /// A person of the repo, the owner included, said something the company is to answer.
@@ -518,7 +564,9 @@ impl Activity {
     /// The newest commit a person of the repo made on a PR the company opened. A commit's date is when it was made, not
     /// pushed, so one older than our last push counts too.
     pub fn newest_commit(&self) -> Option<&Note> {
-        self.notes.iter().rfind(|n| self.ours() && n.commit && n.asks())
+        self.notes
+            .iter()
+            .rfind(|n| self.ours() && n.commit && n.asks())
     }
 
     /// The oldest note waiting on us; None when nothing does.
@@ -677,7 +725,11 @@ impl Ci {
 
     /// Whether no check at the head goes on or is waited for.
     pub fn ended(&self) -> bool {
-        self.running.is_empty() && !matches!(self.state, Some(RollupState::Pending | RollupState::Expected))
+        self.running.is_empty()
+            && !matches!(
+                self.state,
+                Some(RollupState::Pending | RollupState::Expected)
+            )
     }
 
     /// When this answer changes with no event at GitHub: the head's wait for its first workflow ends.
@@ -723,7 +775,8 @@ impl Ci {
         };
         must.extend(&self.tests);
         let failed = |name: &String| self.failing.contains(name);
-        let open = |name: &String| self.running.contains(name) || !self.passed.contains(name);
+        let open =
+            |name: &String| self.running.contains(name) || !self.passed.contains(name);
         let named = |stands: &dyn Fn(&String) -> bool| -> Vec<String> {
             must.iter()
                 .filter(|name| stands(name))
@@ -761,7 +814,8 @@ impl Ci {
     /// Whether a check that ran failed: red, unless every failing check is a run GitHub never started, for the
     /// account's billing.
     pub fn red(&self) -> bool {
-        let refused = !self.failing.is_empty() && self.failing.iter().all(|name| self.refused.contains(name));
+        let refused = !self.failing.is_empty()
+            && self.failing.iter().all(|name| self.refused.contains(name));
         self.outcome() == Some(Outcome::Failed) && !refused
     }
 }
@@ -813,14 +867,18 @@ impl Head {
     /// The request of the owner's review a colleague's PR waits on: one on a PR that is open and no draft, opened by
     /// one of the repo's own people, neither the App nor the owner.
     pub fn asks_owner(&self) -> Option<&Asked> {
-        let waits = self.state == PrState::Open && !self.draft && self.member && !self.author.opened_by_us();
+        let waits = self.state == PrState::Open
+            && !self.draft
+            && self.member
+            && !self.author.opened_by_us();
         self.asked.iter().find(|asked| waits && asked.of.is_owner())
     }
 
     /// Whether it is stacked on the PR whose head is its repo's `branch`: open onto that branch, or onto it until
     /// GitHub deleted it at that PR's merge.
     pub fn stacked_on(&self, branch: &str) -> bool {
-        self.state == PrState::Open && (self.base == branch || self.deleted_base.as_deref() == Some(branch))
+        self.state == PrState::Open
+            && (self.base == branch || self.deleted_base.as_deref() == Some(branch))
     }
 }
 

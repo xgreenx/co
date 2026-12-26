@@ -1,18 +1,55 @@
 //! What a merge line gives the owner to press, once nothing but the owner's own word is missing to the merge.
 
-use co_core::details::{Choice, Details, His, Say};
-use co_core::{At, PrState, PullRequestRef, Refusal, Ruling, Sha, TaskId};
-use co_github::{GitHub, MergeStatus, RequiredChecks};
-use co_messages::button::fixed::Look;
-use co_messages::button::{Buttons, Shown};
-use co_messages::messages::record::MergeLine;
-use co_messages::msg::merge::{Offer, Whose};
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Ruling,
+    Sha,
+    TaskId,
+    details::{
+        Choice,
+        Details,
+        His,
+        Say,
+    },
+};
+use co_github::{
+    GitHub,
+    MergeStatus,
+    RequiredChecks,
+};
+use co_messages::{
+    button::{
+        Buttons,
+        Shown,
+        fixed::Look,
+    },
+    messages::record::MergeLine,
+    msg::merge::{
+        Offer,
+        Whose,
+    },
+};
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::merge::{Files, HeadFiles, MergeRequest, StopKind};
-use crate::plain::Plain as _;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    merge::{
+        Files,
+        HeadFiles,
+        MergeRequest,
+        StopKind,
+    },
+    plain::Plain as _,
+};
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whose merge `line` asks for, as `github` and the store tell it now. A line counts where the request's own author
@@ -34,7 +71,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(Whose::NotYet);
         };
         let held = self.staff()?.hold_of_merge(task, pr).is_some();
-        let task: TaskId = task.id.parse().map_err(|e| Refusal::new(format!("{pr}: {e}")))?;
+        let task: TaskId = task
+            .id
+            .parse()
+            .map_err(|e| Refusal::new(format!("{pr}: {e}")))?;
         let Ok(sha) = line.sha.parse::<Sha>() else {
             return Ok(Whose::NotYet);
         };
@@ -70,9 +110,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out. Where
         // none is asked for either, the settings check stands for them, once the settings take it and it is made below.
         let merge = &self.config.approvals.merge;
-        let only_settings = matches!(checks, RequiredChecks::Absent(_)) && !merge.asks_runs(&pr.repo);
+        let only_settings =
+            matches!(checks, RequiredChecks::Absent(_)) && !merge.asks_runs(&pr.repo);
         let unchecked = match &checks {
-            RequiredChecks::Absent(required) => !required.is_empty() || only_settings && !merge.takes_settings_check(),
+            RequiredChecks::Absent(required) => {
+                !required.is_empty() || only_settings && !merge.takes_settings_check()
+            }
             _ => false,
         };
         if unchecked || stops.iter().any(|stop| stop.kind != StopKind::Approval) {
@@ -80,7 +123,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let approves = !stops.is_empty();
         // GitHub merges it by itself then, and a merge's button would come second. The owner can't approve their own.
-        let approval_merges = approves && standing.merge.by_itself && !standing.ci.opener.is_owner();
+        let approval_merges =
+            approves && standing.merge.by_itself && !standing.ci.opener.is_owner();
         let act = match approval_merges {
             true => self.approval_of(github, pr)?,
             false => self.merge_of(github, pr, approves)?,
@@ -134,7 +178,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(true);
         }
         let states = github.pr_states(&first)?.whole()?;
-        Ok(first.iter().all(|other| states.get(other) == Some(&PrState::Merged)))
+        Ok(first
+            .iter()
+            .all(|other| states.get(other) == Some(&PrState::Merged)))
     }
 
     fn say(text: &str) -> Result<Say, Refusal> {
@@ -166,7 +212,9 @@ impl Read<'_> {
             checks,
             told,
         } = self;
-        let told = told.as_deref().map_or(String::new(), |told| format!("\n\n{told}"));
+        let told = told
+            .as_deref()
+            .map_or(String::new(), |told| format!("\n\n{told}"));
         let at = at.civil().strftime("%-d %B at %H:%M");
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {

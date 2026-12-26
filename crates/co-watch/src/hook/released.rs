@@ -1,12 +1,24 @@
 //! A reviewed release whose runs on GitHub ended: the release operator who approved its commit, and how the runs of its
 //! tag ended.
 
-use crate::hook::linked::{Linked, Present};
-use co_core::{CompanyRoles, Decision, RELEASE_OPERATOR, ReleaseRef, Sha, Subject};
+use crate::hook::linked::{
+    Linked,
+    Present,
+};
+use co_core::{
+    CompanyRoles,
+    Decision,
+    RELEASE_OPERATOR,
+    ReleaseRef,
+    Sha,
+    Subject,
+};
 use co_github::ActionsRun;
 use co_store::index::Index;
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
 /// The releases a release operator approved at one commit, each with who hears of its runs.
 pub(crate) struct Approved(pub(crate) BTreeMap<ReleaseRef, Linked>);
@@ -14,7 +26,12 @@ pub(crate) struct Approved(pub(crate) BTreeMap<ReleaseRef, Linked>);
 impl Approved {
     /// Those at `sha` in the open tasks of `index`, by whoever is the release operator of a company with `roles`: that
     /// member hears, or its task's team lead when it left or is not `present`.
-    pub(crate) fn at(index: &Index, sha: &Sha, roles: &CompanyRoles, present: &Present<'_>) -> Approved {
+    pub(crate) fn at(
+        index: &Index,
+        sha: &Sha,
+        roles: &CompanyRoles,
+        present: &Present<'_>,
+    ) -> Approved {
         let operator = roles.holder(RELEASE_OPERATOR);
         let mut approved = BTreeMap::new();
         for task in index.open() {
@@ -24,7 +41,8 @@ impl Approved {
                     && verdict.decision == Decision::Approve
                     && verdict.sha.as_ref() == Some(sha)
                     && let Subject::Release(release) = &verdict.subject
-                    && let Some(linked) = Linked::of(task, task.member_id(given.session), present)
+                    && let Some(linked) =
+                        Linked::of(task, task.member_id(given.session), present)
                 {
                     approved.insert(release.clone(), linked);
                 }
@@ -43,8 +61,13 @@ pub(crate) struct Ended<'r> {
 impl<'r> Ended<'r> {
     /// Those of `runs`, a commit's, that `release`'s tag started; none before the first of them, or while one goes on.
     /// A fork's branch may carry the tag's name.
-    pub(crate) fn of(release: &'r ReleaseRef, runs: &'r [ActionsRun]) -> Option<Ended<'r>> {
-        let own = |run: &&ActionsRun| run.head_branch == release.tag && run.head_repo == release.repo.as_str();
+    pub(crate) fn of(
+        release: &'r ReleaseRef,
+        runs: &'r [ActionsRun],
+    ) -> Option<Ended<'r>> {
+        let own = |run: &&ActionsRun| {
+            run.head_branch == release.tag && run.head_repo == release.repo.as_str()
+        };
         let runs: Vec<&ActionsRun> = runs.iter().filter(own).collect();
         let ended = !runs.is_empty() && runs.iter().all(|run| run.completed());
         ended.then_some(Ended { release, runs })
@@ -56,7 +79,12 @@ impl fmt::Display for Ended<'_> {
     /// so a run started again is told again.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ReleaseRef { repo, tag } = self.release;
-        let failed: Vec<&ActionsRun> = self.runs.iter().copied().filter(|run| !run.passed()).collect();
+        let failed: Vec<&ActionsRun> = self
+            .runs
+            .iter()
+            .copied()
+            .filter(|run| !run.passed())
+            .collect();
         let (word, named) = if failed.is_empty() {
             ("built", &self.runs)
         } else {
@@ -67,6 +95,10 @@ impl fmt::Display for Ended<'_> {
             let (state, id, attempt) = (run.state(), run.id, run.attempt);
             format!("{file} {state} https://github.com/{repo}/actions/runs/{id}/attempts/{attempt}")
         });
-        write!(f, "{repo} {tag} {word}: {}", named.collect::<Vec<_>>().join("; "))
+        write!(
+            f,
+            "{repo} {tag} {word}: {}",
+            named.collect::<Vec<_>>().join("; ")
+        )
     }
 }

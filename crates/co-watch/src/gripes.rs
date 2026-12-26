@@ -1,19 +1,41 @@
 //! The gripes `co gripe` keeps: once a day the manager hears those that cost the most time and that nobody answered.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Build, MANAGER, Refusal};
-use co_ledger::Gripes;
-use co_ledger::gripes::{Shown, Standing};
+use co_core::{
+    Build,
+    MANAGER,
+    Refusal,
+};
+use co_ledger::{
+    Gripes,
+    gripes::{
+        Shown,
+        Standing,
+    },
+};
 use co_messages::messages::record::Wake;
 use co_store::store::ReadStore;
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::day::{DAY, NextDay as _};
-use crate::duty::{Duty, Tell};
+use crate::{
+    day::{
+        DAY,
+        NextDay as _,
+    },
+    duty::{
+        Duty,
+        Tell,
+    },
+};
 
 /// How many of them the notice shows.
 const TOP: usize = 5;
@@ -45,7 +67,11 @@ impl Duty for TopGripes {
         now.next_day()
     }
 
-    fn pass(&mut self, told: &mut GripesTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut GripesTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         if told.at.is_some_and(|last| last.utc_day() >= now.utc_day()) {
             return Ok(Vec::new());
         }

@@ -2,26 +2,46 @@
 //! could do by itself. A turn that the settings leave out never reaches it, nor does one beside a word for a secret; a
 //! key's shape in the text stops the day before any session starts.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    path::PathBuf,
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    RunError,
+};
 use co_store::settings::Settings;
-use co_usage::{Headless, HeadlessEnd, SignedIn as _};
+use co_usage::{
+    Headless,
+    HeadlessEnd,
+    SignedIn as _,
+};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::de::IgnoredAny;
 
-use crate::keys::Key;
-use crate::session::bare;
+use crate::{
+    keys::Key,
+    session::bare,
+};
 
 /// What the session is asked, after the day's text.
 const TASK: &str = include_str!("day.md");
 /// The session's whole system prompt.
-const PROMPT: &str = "You read the text you are given and answer the task that stands after it.";
+const PROMPT: &str =
+    "You read the text you are given and answer the task that stands after it.";
 /// How long the session may take.
 const DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// What a character of the text costs with the answer to it, in dollars at list price.
@@ -79,7 +99,9 @@ impl Voice {
         match self {
             Voice::Owner | Voice::Manager => Talk::Chat,
             Voice::Page => Talk::Page,
-            Voice::Member { from, to } => Talk::Members(to.iter().chain([from]).map(String::as_str).collect()),
+            Voice::Member { from, to } => {
+                Talk::Members(to.iter().chain([from]).map(String::as_str).collect())
+            }
         }
     }
 }
@@ -130,7 +152,11 @@ impl Day {
                 }
                 let announces = Key::announced(text);
                 let left_out = left_out.iter().any(|pattern| pattern.is_match(text));
-                let text = if left_out { String::new() } else { text.to_owned() };
+                let text = if left_out {
+                    String::new()
+                } else {
+                    text.to_owned()
+                };
                 (announces || !left_out).then_some(Kept {
                     row: Row { text, ..row },
                     left_out,
@@ -156,7 +182,11 @@ impl Day {
         let day = (0..self.0.len()).collect();
         let mut beside = BTreeSet::new();
         for order in talks.into_values().chain([day]) {
-            for (place, _) in order.iter().enumerate().filter(|(_, at)| self.0[**at].announces) {
+            for (place, _) in order
+                .iter()
+                .enumerate()
+                .filter(|(_, at)| self.0[**at].announces)
+            {
                 let near = place.saturating_sub(1)..(place + 2).min(order.len());
                 beside.extend(&order[near]);
             }
@@ -188,13 +218,16 @@ impl Day {
             text: blocks[first..].concat(),
             rows: self.0.len(),
             beside_secrets: beside.iter().filter(|at| !self.0[**at].left_out).count(),
-            since: (first > 0).then(|| told.get(first).map(|row| row.at)).flatten(),
+            since: (first > 0)
+                .then(|| told.get(first).map(|row| row.at))
+                .flatten(),
         }
     }
 
     /// Whole characters, as a price for each is a guess anyway.
     fn price(text: &str) -> f64 {
-        f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX)) * DOLLARS_A_CHARACTER
+        f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX))
+            * DOLLARS_A_CHARACTER
     }
 }
 
@@ -232,7 +265,12 @@ pub enum Read {
 
 impl DayReader {
     /// What `model` says of `day`, for `dollars` at the most and half as much again for its answer.
-    pub fn read(&self, day: &DayText, model: &str, dollars: f64) -> Result<Read, RunError> {
+    pub fn read(
+        &self,
+        day: &DayText,
+        model: &str,
+        dollars: f64,
+    ) -> Result<Read, RunError> {
         if let Some(key) = Key::find(&day.text, &self.settings.now().config.approvals) {
             return Ok(Read::Key(key));
         }
@@ -243,7 +281,14 @@ impl DayReader {
             tools: "",
         };
         let most = (dollars * ABOVE).to_string();
-        let argv = session.argv(&["--effort", "high", "--max-budget-usd", &most, "--output-format", "json"]);
+        let argv = session.argv(&[
+            "--effort",
+            "high",
+            "--max-budget-usd",
+            &most,
+            "--output-format",
+            "json",
+        ]);
         let command = Command::new(argv, DEADLINE)
             .env(bare(&self.env).signed_in())
             .cwd(&self.folder)
@@ -251,7 +296,8 @@ impl DayReader {
         let began = Instant::now();
         let done = self.runner.run(&command)?;
         let took = began.elapsed();
-        let ending: Option<HeadlessEnd<IgnoredAny>> = serde_json::from_slice(&done.stdout).ok();
+        let ending: Option<HeadlessEnd<IgnoredAny>> =
+            serde_json::from_slice(&done.stdout).ok();
         Ok(match ending.filter(|ending| !ending.is_error) {
             Some(ending) => Read::Listed {
                 dollars: ending.spent().usd,

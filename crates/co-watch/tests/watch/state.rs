@@ -1,7 +1,10 @@
 use std::fs;
 
 use co_watch::state::StateFile;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Seen {
@@ -62,9 +65,8 @@ fn a_state_that_does_not_read_is_refused_by_its_path() {
     let path = folder.path().join("state.json");
     fs::write(&path, "{\"told\": 1}").unwrap();
     let refused = StateFile::<Seen>::open(path.clone()).unwrap_err();
-    assert!(
-        refused
-            .to_string()
-            .starts_with(&format!("the watcher's state {} does not read", path.display()))
-    );
+    assert!(refused.to_string().starts_with(&format!(
+        "the watcher's state {} does not read",
+        path.display()
+    )));
 }

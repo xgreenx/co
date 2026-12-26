@@ -2,13 +2,29 @@
 
 use std::fmt;
 
-use co_core::{At, Group, PullRequestRef};
+use co_core::{
+    At,
+    Group,
+    PullRequestRef,
+};
 use co_github::Checks;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::{OwnerCell, RowState, Wait};
-use crate::called::called;
-use crate::steps::{OpenStep, Steps};
+use super::{
+    OwnerCell,
+    RowState,
+    Wait,
+};
+use crate::{
+    called::called,
+    steps::{
+        OpenStep,
+        Steps,
+    },
+};
 
 /// How far a row is, from what stands still to what is almost done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -95,7 +111,8 @@ impl Requested {
                 ..
             }
             | Requested::Open {
-                lacks: Lacks::Changes, ..
+                lacks: Lacks::Changes,
+                ..
             } => Requested::TakenIn { draft: false },
             stands => stands,
         }
@@ -186,19 +203,26 @@ pub struct Stood {
 impl Next {
     /// What comes next for an open row in `state` with these requests and `steps`. One that waits goes by a request of its
     /// own while one is open.
-    pub fn of(state: &RowState<'_>, requests: &[RowRequest], steps: Option<&Steps>) -> Next {
-        let going = requests.iter().any(|one| !matches!(one.stands, Requested::Merged(_)));
+    pub fn of(
+        state: &RowState<'_>,
+        requests: &[RowRequest],
+        steps: Option<&Steps>,
+    ) -> Next {
+        let going = requests
+            .iter()
+            .any(|one| !matches!(one.stands, Requested::Merged(_)));
         match state {
             RowState::Held(words) => Next::Come(Wait::State(words.clone())),
             RowState::Waits { wait, .. } if !going => Next::Come(wait.clone()),
-            RowState::Ready(who) => {
-                Next::by_requests(requests, steps).unwrap_or_else(|| Next::Begin(Next::begun_by(who.as_ref())))
-            }
+            RowState::Ready(who) => Next::by_requests(requests, steps)
+                .unwrap_or_else(|| Next::Begin(Next::begun_by(who.as_ref()))),
             RowState::Waits { .. }
             | RowState::Taken(_)
             | RowState::InReview { .. }
             | RowState::Done
-            | RowState::Dropped => Next::by_requests(requests, steps).unwrap_or(Next::Write),
+            | RowState::Dropped => {
+                Next::by_requests(requests, steps).unwrap_or(Next::Write)
+            }
         }
     }
 
@@ -206,8 +230,12 @@ impl Next {
     fn begun_by(who: Option<&OwnerCell<'_>>) -> String {
         match who {
             Some(OwnerCell::Free(role)) => format!("any free {role} may begin it"),
-            Some(OwnerCell::Wish(name) | OwnerCell::Took { by: name, .. }) => format!("{name} may begin it"),
-            Some(OwnerCell::Only(names)) => format!("only {} may begin it", names.join(" or ")),
+            Some(OwnerCell::Wish(name) | OwnerCell::Took { by: name, .. }) => {
+                format!("{name} may begin it")
+            }
+            Some(OwnerCell::Only(names)) => {
+                format!("only {} may begin it", names.join(" or "))
+            }
             None => "its plan names nobody who may begin it".to_owned(),
         }
     }
@@ -226,7 +254,10 @@ impl Next {
                 lists: true,
             },
             Next::Come(wait @ Wait::State(_)) => whole(wait.to_string()),
-            Next::Build(step) => whole(format!("is being written, step {} of {}", step.number, step.all)),
+            Next::Build(step) => whole(format!(
+                "is being written, step {} of {}",
+                step.number, step.all
+            )),
             next => whole(next.to_string()),
         }
     }
@@ -236,16 +267,28 @@ impl Next {
         let words = match self {
             Next::Lift(next) => return next.stood(),
             Next::Come(Wait::State(state)) => return format!("it was {state}"),
-            Next::Build(step) => return format!("it was being written, step {} of {}", step.number, step.all),
+            Next::Build(step) => {
+                return format!(
+                    "it was being written, step {} of {}",
+                    step.number, step.all
+                )
+            }
             Next::Approve(groups) if !groups.is_empty() => {
-                return format!("it waited for the approval of {}", Next::approvers(groups));
+                return format!(
+                    "it waited for the approval of {}",
+                    Next::approvers(groups)
+                );
             }
             Next::Come(Wait::For(_)) => "it waited for",
             Next::Begin(_) => "nobody had begun it",
             Next::Write => "it was being written",
             Next::Finish => "it was a draft, not finished yet",
-            Next::Place => "it was finished and waited for a place among the requests in review",
-            Next::Theirs => "it was finished and went on with the request that took it in",
+            Next::Place => {
+                "it was finished and waited for a place among the requests in review"
+            }
+            Next::Theirs => {
+                "it was finished and went on with the request that took it in"
+            }
             Next::Mend => "a check had failed, and it was being mended",
             Next::Answer => "a reviewer had asked for changes, and they were being made",
             Next::Approve(_) => "it waited for a reviewer to approve its newest version",
@@ -269,7 +312,8 @@ impl Next {
             };
             format!("{article} {name}")
         };
-        let group = |group: &Group| group.iter().map(one).collect::<Vec<_>>().join(" or ");
+        let group =
+            |group: &Group| group.iter().map(one).collect::<Vec<_>>().join(" or ");
         groups.iter().map(group).collect::<Vec<_>>().join(" and ")
     }
 
@@ -309,7 +353,11 @@ impl Next {
             Next::Serve => 8,
             Next::Confirm => 9,
             Next::Look => 10,
-            Next::Lift(_) | Next::Come(_) | Next::Begin(_) | Next::Write | Next::Build(_) => 11,
+            Next::Lift(_)
+            | Next::Come(_)
+            | Next::Begin(_)
+            | Next::Write
+            | Next::Build(_) => 11,
         }
     }
 
@@ -318,7 +366,9 @@ impl Next {
     /// it is ready.
     pub fn writes(&self, requests: &[RowRequest], steps: Option<&Steps>) -> bool {
         match self {
-            Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => true,
+            Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => {
+                true
+            }
             Next::Lift(_) | Next::Come(_) => false,
             Next::Place
             | Next::Theirs
@@ -342,7 +392,9 @@ impl Next {
             Next::Come(_) | Next::Place => Stage::Waiting,
             Next::Begin(_) => Stage::NotStarted,
             Next::Write | Next::Build(_) | Next::Finish | Next::Mend => Stage::Working,
-            Next::Answer | Next::Approve(_) | Next::Check | Next::Theirs => Stage::InReview,
+            Next::Answer | Next::Approve(_) | Next::Check | Next::Theirs => {
+                Stage::InReview
+            }
             Next::Merge => Stage::ReadyToMerge,
             Next::Serve => Stage::Unreleased,
             Next::Confirm => Stage::Merged,
@@ -362,7 +414,8 @@ impl From<&Requested> for Next {
                 ..
             } => Next::Mend,
             Requested::Open {
-                lacks: Lacks::Changes, ..
+                lacks: Lacks::Changes,
+                ..
             } => Next::Answer,
             Requested::Open {
                 lacks: Lacks::Approves(groups),
@@ -393,16 +446,26 @@ impl fmt::Display for Next {
             Next::Come(wait) => write!(f, "{wait}; {}", wait.ended_by()),
             Next::Begin(ready) => f.write_str(ready),
             Next::Write => f.write_str("is being written"),
-            Next::Build(step) => write!(f, "its next step is being written: {}", step.text),
+            Next::Build(step) => {
+                write!(f, "its next step is being written: {}", step.text)
+            }
             Next::Finish => f.write_str("is a draft that its member finishes"),
-            Next::Place => f.write_str("is finished, waits for a place among the requests in review"),
-            Next::Theirs => f.write_str("is finished, goes on with the request that took it in"),
+            Next::Place => {
+                f.write_str("is finished, waits for a place among the requests in review")
+            }
+            Next::Theirs => {
+                f.write_str("is finished, goes on with the request that took it in")
+            }
             Next::Mend => f.write_str("a check failed, which its member mends"),
-            Next::Answer => f.write_str("its member makes the changes that a reviewer asked for"),
+            Next::Answer => {
+                f.write_str("its member makes the changes that a reviewer asked for")
+            }
             Next::Approve(groups) if groups.is_empty() => {
                 f.write_str("waits for a reviewer to approve its newest version")
             }
-            Next::Approve(groups) => write!(f, "waits for the approval of {}", Next::approvers(groups)),
+            Next::Approve(groups) => {
+                write!(f, "waits for the approval of {}", Next::approvers(groups))
+            }
             Next::Check => f.write_str("is approved, its checks still run"),
             Next::Merge => f.write_str("is approved, is merged next"),
             Next::Serve => f.write_str("is merged, waits for the next version of co"),
@@ -414,8 +477,15 @@ impl fmt::Display for Next {
 
 impl Stood {
     /// Where an open row in `state` stands with these requests and `steps`, which last changed at `moved`.
-    pub fn of(state: &RowState<'_>, requests: &[RowRequest], steps: Option<&Steps>, moved: Option<At>) -> Stood {
-        let merged = requests.iter().filter(|one| matches!(one.stands, Requested::Merged(_)));
+    pub fn of(
+        state: &RowState<'_>,
+        requests: &[RowRequest],
+        steps: Option<&Steps>,
+        moved: Option<At>,
+    ) -> Stood {
+        let merged = requests
+            .iter()
+            .filter(|one| matches!(one.stands, Requested::Merged(_)));
         Stood {
             next: Next::of(state, requests, steps),
             merged: merged.count(),

@@ -1,10 +1,19 @@
 //! `recall.toml`: the company's own texts that `co recall` searches.
 
-use std::fs;
-use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::{
+    fs,
+    io,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Build, ConfigError};
+use co_core::{
+    Build,
+    ConfigError,
+};
 use serde::Deserialize;
 
 /// The file's name in the build folder.
@@ -58,7 +67,9 @@ impl RecallFile {
             for file in files {
                 match fs::read_to_string(checkout.join(&file)) {
                     Ok(text) => guides.push(Guide { file, text }),
-                    Err(error) => tracing::warn!(%file, %error, "co recall: a file of recall.toml was not read"),
+                    Err(error) => {
+                        tracing::warn!(%file, %error, "co recall: a file of recall.toml was not read")
+                    }
                 }
             }
         }
@@ -69,7 +80,9 @@ impl RecallFile {
 /// The files `listed` names: the Markdown files right in it when it is a folder, sorted, else itself. `./docs/` names
 /// them as `docs` does.
 fn markdown(checkout: &Path, listed: &str) -> io::Result<Vec<String>> {
-    let named = Path::new(listed).components().filter(|part| *part != Component::CurDir);
+    let named = Path::new(listed)
+        .components()
+        .filter(|part| *part != Component::CurDir);
     let listed: PathBuf = named.collect();
     let path = checkout.join(&listed);
     if !path.is_dir() {

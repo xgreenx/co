@@ -1,15 +1,33 @@
 //! One row of a task's plan, changed or added by its lead: written under the store's lock over the plan as it stands
 //! there, by the checks of a write of the whole file.
 
-use co_core::{Refusal, TaskId};
-use co_store::Plan;
-use co_store::steps::{GivenSteps, RowList};
-use co_store::task::Tasks as _;
-use co_store::{NewCell, RowError};
+use co_core::{
+    Refusal,
+    TaskId,
+};
+use co_store::{
+    NewCell,
+    Plan,
+    RowError,
+    steps::{
+        GivenSteps,
+        RowList,
+    },
+    task::Tasks as _,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::plan::{HandFile, Planned, Rewrite};
-use crate::split::SplitAnswer;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    plan::{
+        HandFile,
+        Planned,
+        Rewrite,
+    },
+    split::SplitAnswer,
+};
 
 /// What is written of one row.
 #[derive(Clone, Copy, Debug)]
@@ -31,9 +49,14 @@ impl RowWrite<'_> {
     fn over(&self, held: &str) -> Result<String, Refusal> {
         let plan = Plan::from(held);
         let Some(below) = self.below else {
-            return plan.with_cells_of(self.row, self.cells, self.more).map_err(Refusal::of);
+            return plan
+                .with_cells_of(self.row, self.cells, self.more)
+                .map_err(Refusal::of);
         };
-        if !matches!(plan.one_row(self.row), Err(RowError::Named { found: 0, .. })) {
+        if !matches!(
+            plan.one_row(self.row),
+            Err(RowError::Named { found: 0, .. })
+        ) {
             return Err(Refusal::new(format!(
                 "the plan has a row `{}`: without --below its cells change, and a new row takes another name",
                 self.row
@@ -46,7 +69,9 @@ impl RowWrite<'_> {
             ))
         })?;
         let label = format!("{}: {more}", self.row);
-        let text = plan.with_row_below(below, &label, self.cells).map_err(Refusal::of)?;
+        let text = plan
+            .with_row_below(below, &label, self.cells)
+            .map_err(Refusal::of)?;
         Ok(text)
     }
 }
@@ -64,7 +89,12 @@ impl Company<'_> {
             row: row.row.to_owned(),
             steps: steps.clone(),
         });
-        fn over<'t>(task: &'t TaskId, text: &'t str, split: SplitAnswer<'t>, steps: &'t [RowList]) -> Rewrite<'t> {
+        fn over<'t>(
+            task: &'t TaskId,
+            text: &'t str,
+            split: SplitAnswer<'t>,
+            steps: &'t [RowList],
+        ) -> Rewrite<'t> {
             Rewrite {
                 task_id: task,
                 file: HandFile::Plan,

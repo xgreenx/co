@@ -1,29 +1,87 @@
 //! `co wait`: the owner's list, asked of the store's daemon. A manager puts an item on it, writes it anew and takes it
 //! off, every member reads it, and a manager's session follows it.
 
-use std::fmt;
-use std::io::Write;
-use std::process::ExitCode;
-use std::str::FromStr;
-
-use clap::{Args, Subcommand};
-use co_command::ghapp::AppConfig;
-use co_core::daemon::{Daemon, ask};
-use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
-use co_ledger::decisions::RowName;
-use co_messages::awaited::{
-    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Item, Join, JoinRoute, Line, Link, ListRoute, NotListed,
-    OwnersBlocker,
+use std::{
+    fmt,
+    io::Write,
+    process::ExitCode,
+    str::FromStr,
 };
-use co_messages::question::{About, AboutError};
-use co_messages::queue::QueueCheck;
 
-use self::button::{Acts, ButtonArgs, Now};
-use self::hint::Hint;
-use super::msg::{ANSWER, Print as _};
-use super::question::{AlikeArgs, Joined};
-use crate::{Checked, Command, Context};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_command::ghapp::AppConfig;
+use co_core::{
+    Build,
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    RunRef,
+    daemon::{
+        Daemon,
+        ask,
+    },
+    details::{
+        Belongs,
+        Choice,
+        Details,
+        Draft,
+        His,
+        Hold,
+        Say,
+    },
+};
+use co_ledger::decisions::RowName;
+use co_messages::{
+    awaited::{
+        Add,
+        AddRoute,
+        BlockersRoute,
+        DoneRoute,
+        Edit,
+        EditRoute,
+        Item,
+        Join,
+        JoinRoute,
+        Line,
+        Link,
+        ListRoute,
+        NotListed,
+        OwnersBlocker,
+    },
+    question::{
+        About,
+        AboutError,
+    },
+    queue::QueueCheck,
+};
+
+use self::{
+    button::{
+        Acts,
+        ButtonArgs,
+        Now,
+    },
+    hint::Hint,
+};
+use super::{
+    msg::{
+        ANSWER,
+        Print as _,
+    },
+    question::{
+        AlikeArgs,
+        Joined,
+    },
+};
+use crate::{
+    Checked,
+    Command,
+    Context,
+};
 use co_store::called::called;
 
 pub mod button;
@@ -211,13 +269,24 @@ impl DetailsArgs {
 impl Command for WaitCommand {
     fn queue(&self) -> QueueCheck {
         match self {
-            WaitCommand::Add(_) | WaitCommand::Edit(_) | WaitCommand::Done(_) => QueueCheck::Resolve,
+            WaitCommand::Add(_) | WaitCommand::Edit(_) | WaitCommand::Done(_) => {
+                QueueCheck::Resolve
+            }
             WaitCommand::List(_) | WaitCommand::Show(_) => QueueCheck::Read,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        self.answer(ctx.company.daemon()?, ctx.company.build(), &ctx.company, ctx.out)
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        self.answer(
+            ctx.company.daemon()?,
+            ctx.company.build(),
+            &ctx.company,
+            ctx.out,
+        )
     }
 }
 
@@ -262,7 +331,9 @@ impl WaitCommand {
                 let blockers = ask::<BlockersRoute>(daemon, &(), ANSWER)?;
                 match as_json {
                     true => out.print(Line::of(items, blockers).to_json()?)?,
-                    false if items.is_empty() && blockers.is_empty() => out.print("the owner's list is empty\n")?,
+                    false if items.is_empty() && blockers.is_empty() => {
+                        out.print("the owner's list is empty\n")?
+                    }
                     false => {
                         out.print(Listed(Some(&items)))?;
                         for blocker in &blockers {
@@ -279,7 +350,12 @@ impl WaitCommand {
 impl WaitAdd {
     /// The item `daemon` added, and what ends it. No event of a repository whose account `build` names no installation of
     /// the GitHub App for reaches the daemon.
-    fn run(self, daemon: &dyn Daemon, build: &Build, acts: &impl Acts) -> Result<String, Refusal> {
+    fn run(
+        self,
+        daemon: &dyn Daemon,
+        build: &Build,
+        acts: &impl Acts,
+    ) -> Result<String, Refusal> {
         if let Some(n) = self.alike.same_as {
             if !self.details.holds.is_empty() {
                 return Err(Refusal::new(format!(
@@ -299,7 +375,11 @@ impl WaitAdd {
                 details.choices = Some(vec![Choice::done()]);
                 Say::done()
             }
-            None => return Err(Refusal::new("say which of the choices you recommend: add --recommend")),
+            None => {
+                return Err(Refusal::new(
+                    "say which of the choices you recommend: add --recommend",
+                ))
+            }
         };
         let add = Add {
             what: self.what,
@@ -350,7 +430,10 @@ impl WaitEdit {
         let button = match self.button.button {
             Some(_) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
-                let item = items.iter().find(|item| item.n == self.n).ok_or(NotListed(self.n))?;
+                let item = items
+                    .iter()
+                    .find(|item| item.n == self.n)
+                    .ok_or(NotListed(self.n))?;
                 let wanted = self.button.wanted(item.link.as_ref())?;
                 wanted.map(|wanted| acts.act(&wanted)).transpose()?
             }
@@ -423,7 +506,10 @@ impl fmt::Display for Blocking<'_> {
         if !recommend.is_empty() {
             write!(f, " Recommended: {recommend}.")?;
         }
-        write!(f, " Since {since}. `co resolve {blocker} \"<answer>\"` ends it.")
+        write!(
+            f,
+            " Since {since}. `co resolve {blocker} \"<answer>\"` ends it."
+        )
     }
 }
 
@@ -451,7 +537,9 @@ pub(crate) struct Hinted<'a>(pub(crate) Option<&'a Details>);
 impl fmt::Display for Hinted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let hints = self.0.map(Hint::of).unwrap_or_default();
-        hints.iter().try_for_each(|hint| writeln!(f, "hint: {hint}"))
+        hints
+            .iter()
+            .try_for_each(|hint| writeln!(f, "hint: {hint}"))
     }
 }
 
@@ -527,6 +615,8 @@ impl fmt::Display for Listed<'_> {
             return Ok(());
         }
         writeln!(f, "Waits now")?;
-        items.iter().try_for_each(|item| writeln!(f, "{}", Shown(item)))
+        items
+            .iter()
+            .try_for_each(|item| writeln!(f, "{}", Shown(item)))
     }
 }

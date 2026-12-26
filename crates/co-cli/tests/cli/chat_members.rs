@@ -1,20 +1,57 @@
 //! What a member does in the chat: who may, what the thread then hears, and what is let go.
 
-use std::fs;
-use std::sync::Arc;
-use std::time::Instant;
+use std::{
+    fs,
+    sync::Arc,
+    time::Instant,
+};
 
-use co_cli::cmd::slack::members::{ChatTaskName, DropRoute, ForgetRoute, Members, Said, SayRoute};
-use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{ChatTaskId, KeptBack, PrLinked, Released};
-use co_fixtures::tasks::{URL, step};
-use co_messages::answer::Answer;
-use co_messages::envelope::Asking;
-use co_messages::messages::room::Part;
-use co_slack::{Handover, News, NewsId, NewsKind, SlackLink, TaskNews, TaskNewsKind};
+use co_cli::cmd::slack::{
+    members::{
+        ChatTaskName,
+        DropRoute,
+        ForgetRoute,
+        Members,
+        Said,
+        SayRoute,
+    },
+    tasks::ChatTasks,
+};
+use co_core::{
+    ChatTaskId,
+    KeptBack,
+    PrLinked,
+    Released,
+};
+use co_fixtures::tasks::{
+    URL,
+    step,
+};
+use co_messages::{
+    answer::Answer,
+    envelope::Asking,
+    messages::room::Part,
+};
+use co_slack::{
+    Handover,
+    News,
+    NewsId,
+    NewsKind,
+    SlackLink,
+    TaskNews,
+    TaskNewsKind,
+};
 use co_store::task::Step;
 
-use crate::chat_tasks::{ADA, LEAD, MANAGER, Office, Outcome, message, words};
+use crate::chat_tasks::{
+    ADA,
+    LEAD,
+    MANAGER,
+    Office,
+    Outcome,
+    message,
+    words,
+};
 
 /// Somebody of the company who leads nothing.
 const DEVELOPER: &str = "local_developer";
@@ -58,13 +95,18 @@ impl Desk {
     }
 
     fn drops(&self, session: &str, task: &str) -> Outcome<Option<String>> {
-        let answer = Answer::<DropRoute>::answer(&self.members, &member(session)?, task.parse()?);
+        let answer =
+            Answer::<DropRoute>::answer(&self.members, &member(session)?, task.parse()?);
         Ok(answer.err().map(|refused| refused.to_string()))
     }
 
     /// What the application hears that is there already.
     fn hears(&self) -> Outcome<Vec<NewsKind>> {
-        Ok(self.fetches(None)?.into_iter().map(|news| news.what).collect())
+        Ok(self
+            .fetches(None)?
+            .into_iter()
+            .map(|news| news.what)
+            .collect())
     }
 
     /// The news after `after` that is there already.
@@ -111,8 +153,13 @@ fn only_a_tasks_lead_and_the_manager_speak_in_its_thread() -> Outcome {
 fn words_that_may_not_leave_are_refused_to_whoever_says_them() -> Outcome {
     let desk = Desk::open()?;
     let secret = format!("The key is ghp_{}.", "a1".repeat(18));
-    let refused = desk.says(MANAGER, "S-0001", &secret)?.ok_or("it was said")?;
-    assert!(refused.starts_with("these words do not leave: "), "{refused}");
+    let refused = desk
+        .says(MANAGER, "S-0001", &secret)?
+        .ok_or("it was said")?;
+    assert!(
+        refused.starts_with("these words do not leave: "),
+        "{refused}"
+    );
     assert!(!refused.contains("ghp_"), "{refused}");
     let id = desk.office.opens(&message(1))?.to_string();
     desk.office.writes(&id, KeptBack::default())?;
@@ -226,8 +273,10 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
 #[test]
 fn a_forgotten_message_leaves_no_words_and_the_application_hears_of_it() -> Outcome {
     let desk = Desk::open()?;
-    let link: SlackLink = "https://acme.slack.com/archives/C0TEAM/p1766000001000100".parse()?;
-    let refused = Answer::<ForgetRoute>::answer(&desk.members, &member(LEAD)?, link.clone());
+    let link: SlackLink =
+        "https://acme.slack.com/archives/C0TEAM/p1766000001000100".parse()?;
+    let refused =
+        Answer::<ForgetRoute>::answer(&desk.members, &member(LEAD)?, link.clone());
     assert_eq!(
         refused.err().map(|refused| refused.to_string()).as_deref(),
         Some("only the manager has a message forgotten.")
@@ -238,9 +287,17 @@ fn a_forgotten_message_leaves_no_words_and_the_application_hears_of_it() -> Outc
         ["S-0001".parse::<ChatTaskId>()?],
         "the message to the manager quotes it"
     );
-    assert_eq!(desk.hears()?, [NewsKind::Forget { message: message(1) }]);
+    assert_eq!(
+        desk.hears()?,
+        [NewsKind::Forget {
+            message: message(1)
+        }]
+    );
     let handed = desk.tasks().file.read()?;
-    assert_eq!(handed.given().first().map(|given| given.words.clone()), Some(None));
+    assert_eq!(
+        handed.given().first().map(|given| given.words.clone()),
+        Some(None)
+    );
     // The task itself still waits to be opened.
     desk.office.opens(&message(1))?;
     Ok(())

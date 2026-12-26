@@ -1,7 +1,11 @@
 //! The catalog: the roles it names when one is unknown, and the positions a table gives.
 
 use co_core::Build;
-use co_roles::roles::{Catalog, CatalogError, Position};
+use co_roles::roles::{
+    Catalog,
+    CatalogError,
+    Position,
+};
 
 use super::fixture::Outcome;
 
@@ -19,8 +23,14 @@ fn an_unknown_role_names_the_roles_in_file_order() -> Outcome {
     let catalog = Catalog::load(&Build::compiled())?;
     let keys: Vec<&str> = catalog.roles.keys().map(String::as_str).collect();
     let refused = catalog.role("intern").err().map(|e| e.to_string());
-    assert_eq!(refused, Some(format!("no role \"intern\"; roles: {}", keys.join(", "))));
-    assert!(matches!(catalog.role("intern"), Err(CatalogError::Invalid(_))));
+    assert_eq!(
+        refused,
+        Some(format!("no role \"intern\"; roles: {}", keys.join(", ")))
+    );
+    assert!(matches!(
+        catalog.role("intern"),
+        Err(CatalogError::Invalid(_))
+    ));
     Ok(())
 }
 

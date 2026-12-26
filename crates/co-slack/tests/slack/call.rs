@@ -1,12 +1,25 @@
 //! Slack's calls: which token each carries, and what each refusal becomes.
 
-use std::fs;
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    fs,
+    path::Path,
+    time::Duration,
+};
 
-use co_slack::{APP_TOKEN, BOT_TOKEN, Slack, SlackCallError, SlackHost};
+use co_slack::{
+    APP_TOKEN,
+    BOT_TOKEN,
+    Slack,
+    SlackCallError,
+    SlackHost,
+};
 
-use crate::made_up::{MadeUp, Reply, Request, own};
+use crate::made_up::{
+    MadeUp,
+    Reply,
+    Request,
+    own,
+};
 
 const OWN: &str = r#"{"ok":true,"team":"Shop","user":"bot","team_id":"T0EXAMPLE","user_id":"U0BOT","bot_id":"B0BOT"}"#;
 
@@ -48,16 +61,30 @@ fn a_refusal_says_whether_and_when_to_ask_again() {
     let down = why(Reply(503, "", "<html>down</html>"));
     assert!(matches!(down, SlackCallError::Unreached { .. }), "{down}");
     let strange = why(Reply(200, "", "<html>sign in</html>"));
-    assert!(matches!(strange, SlackCallError::Answer { .. }), "{strange}");
+    assert!(
+        matches!(strange, SlackCallError::Answer { .. }),
+        "{strange}"
+    );
 }
 
 #[test]
 fn a_file_without_a_token_of_its_kind_is_refused_and_not_shown() {
     let folder = tempfile::tempdir().expect("a folder");
     fs::write(folder.path().join(APP_TOKEN), "xapp-made-up").expect("a token");
-    let open = || Slack::open(SlackHost::Slack, folder.path(), Path::new("/usr/bin/curl"));
-    assert!(matches!(open(), Err(SlackCallError::Token { name: BOT_TOKEN, .. })));
-    for text in ["", "xapp-the-other", "xoxb-made-up\nurl = \"http://else.example\""] {
+    let open =
+        || Slack::open(SlackHost::Slack, folder.path(), Path::new("/usr/bin/curl"));
+    assert!(matches!(
+        open(),
+        Err(SlackCallError::Token {
+            name: BOT_TOKEN,
+            ..
+        })
+    ));
+    for text in [
+        "",
+        "xapp-the-other",
+        "xoxb-made-up\nurl = \"http://else.example\"",
+    ] {
         fs::write(folder.path().join(BOT_TOKEN), text).expect("a text");
         let error = open().expect_err("refused");
         assert_eq!(

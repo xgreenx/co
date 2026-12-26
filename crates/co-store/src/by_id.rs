@@ -14,7 +14,9 @@ impl<I, T> Default for ById<I, T> {
 impl<I: Copy + Ord, T> ById<I, T> {
     fn place(&self, id: I) -> Result<usize, usize> {
         match self.0.last() {
-            Some((last, _)) if *last >= id => self.0.binary_search_by_key(&id, |(id, _)| *id),
+            Some((last, _)) if *last >= id => {
+                self.0.binary_search_by_key(&id, |(id, _)| *id)
+            }
             _ => Err(self.0.len()),
         }
     }

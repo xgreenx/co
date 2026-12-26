@@ -1,18 +1,42 @@
 //! The folders that a walk went into, kept for the next one: it opens again only those that changed.
 
-use std::collections::HashMap;
-use std::ffi::OsString;
-use std::fs::{self, Metadata};
-use std::ops::Range;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    fs::{
+        self,
+        Metadata,
+    },
+    ops::Range,
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Refusal, Replace as _};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
+use co_core::{
+    Refusal,
+    Replace as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
-use super::places::{Deep, Names, Places};
+use super::places::{
+    Deep,
+    Names,
+    Places,
+};
 
 /// The tree, in the daemon's own folder.
 const FILE: &str = "walked-folders.json";
@@ -40,7 +64,9 @@ struct Stand(u64, u64, u64, Timestamp);
 impl Stand {
     /// How `stands` says; none for a time that is none.
     fn of(stands: &Metadata) -> Option<Stand> {
-        let changed = Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?).ok()?;
+        let changed =
+            Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?)
+                .ok()?;
         Some(Stand(stands.dev(), stands.ino(), stands.nlink(), changed))
     }
 }
@@ -75,7 +101,13 @@ impl Folders {
             course,
             folders: vec![Folder::named("")],
         };
-        tree.put(0, None, starts.iter().map(|start| start.to_string_lossy().into_owned()));
+        tree.put(
+            0,
+            None,
+            starts
+                .iter()
+                .map(|start| start.to_string_lossy().into_owned()),
+        );
         tree
     }
 
@@ -87,7 +119,8 @@ impl Folders {
         names: impl IntoIterator<Item = String>,
     ) -> Range<u32> {
         let from = self.len();
-        self.folders.extend(names.into_iter().map(|name| Folder::named(&name)));
+        self.folders
+            .extend(names.into_iter().map(|name| Folder::named(&name)));
         let to = self.len();
         let calm = |stand: &Stand| self.began.duration_since(stand.3) > CALM;
         let stand = stands.and_then(Stand::of).filter(calm);
@@ -152,7 +185,10 @@ impl Last {
         let mut places: HashMap<PathBuf, Vec<OsString>> = HashMap::new();
         for path in list.paths() {
             if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
-                places.entry(folder.to_owned()).or_default().push(name.to_owned());
+                places
+                    .entry(folder.to_owned())
+                    .or_default()
+                    .push(name.to_owned());
             }
         }
         Some(Last { folders, places })
@@ -170,9 +206,13 @@ impl Last {
         let same = then.is_some() && then == Stand::of(stands);
         let names = same.then(|| {
             let closed = self.places.get(path).into_iter().flatten();
-            let closed = closed.filter(|name| name.to_str().is_none_or(|name| !below.contains_key(name)));
+            let closed = closed.filter(|name| {
+                name.to_str().is_none_or(|name| !below.contains_key(name))
+            });
             let folders = below.keys().map(|name| (OsString::from(name), true));
-            folders.chain(closed.map(|name| (name.clone(), false))).collect()
+            folders
+                .chain(closed.map(|name| (name.clone(), false)))
+                .collect()
         });
         Known { names, below }
     }
@@ -191,8 +231,10 @@ impl Walk {
     pub fn save(&mut self, state: &Path) -> Result<(), Refusal> {
         let file = state.join(FILE);
         let unsaved = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let bytes = serde_json::to_vec(&self.folders).map_err(|e| unsaved(e.to_string()))?;
-        file.replace_with(&bytes).map_err(|e| unsaved(e.to_string()))?;
+        let bytes =
+            serde_json::to_vec(&self.folders).map_err(|e| unsaved(e.to_string()))?;
+        file.replace_with(&bytes)
+            .map_err(|e| unsaved(e.to_string()))?;
         self.places.tree = Folders::hash(&bytes);
         self.places.save(state)
     }

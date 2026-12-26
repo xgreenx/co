@@ -1,9 +1,17 @@
 //! `bin/co`: the launcher that runs the main checkout's binary, `bin/co-current`.
 
-use std::env;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::{
+    env,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Output,
+    },
+};
 
 use co_command::laid::Laid;
 use co_fixtures::Program as _;
@@ -35,9 +43,25 @@ impl Checkouts {
             .script(&text(Laid::Launcher))
             .expect("the launcher");
         checkouts.git(&["add", "bin/co"]);
-        checkouts.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "co"]);
+        checkouts.git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "co",
+        ]);
         let tree = checkouts.worktree_root();
-        checkouts.git(&["worktree", "add", "-q", &tree.to_string_lossy(), "-b", "work"]);
+        checkouts.git(&[
+            "worktree",
+            "add",
+            "-q",
+            &tree.to_string_lossy(),
+            "-b",
+            "work",
+        ]);
         checkouts
     }
 
@@ -92,7 +116,10 @@ impl Checkouts {
     /// Another repository beside the checkouts, as a member's clone of a product repository is.
     fn clone(&self) -> PathBuf {
         let clone = self.worktree.path().join("clone");
-        let made = Command::new("git").args(["init", "-q"]).arg(&clone).status();
+        let made = Command::new("git")
+            .args(["init", "-q"])
+            .arg(&clone)
+            .status();
         assert!(made.expect("git runs").success());
         clone
     }
@@ -102,9 +129,16 @@ impl Checkouts {
 fn the_main_checkout_runs_its_binary_with_the_arguments() {
     let checkouts = Checkouts::open();
     checkouts.binary(checkouts.main.path(), "main");
-    let ran = checkouts.co(checkouts.main.path(), &["msg", "send", "dev-3", "a b"], None);
+    let ran = checkouts.co(
+        checkouts.main.path(),
+        &["msg", "send", "dev-3", "a b"],
+        None,
+    );
     assert!(ran.status.success());
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "main msg send dev-3 a b\n");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "main msg send dev-3 a b\n"
+    );
 }
 
 #[test]
@@ -121,10 +155,19 @@ fn a_test_store_runs_the_checkouts_own_binary_where_it_has_one() {
     let checkouts = Checkouts::open();
     checkouts.binary(checkouts.main.path(), "main");
     let tasks = checkouts.worktree.path().join("tasks");
-    let inbox = || checkouts.co(&checkouts.worktree_root(), &["msg", "inbox"], Some((STORE[0], &tasks)));
+    let inbox = || {
+        checkouts.co(
+            &checkouts.worktree_root(),
+            &["msg", "inbox"],
+            Some((STORE[0], &tasks)),
+        )
+    };
     assert_eq!(String::from_utf8_lossy(&inbox().stdout), "main msg inbox\n");
     checkouts.binary(&checkouts.worktree_root(), "worktree");
-    assert_eq!(String::from_utf8_lossy(&inbox().stdout), "worktree msg inbox\n");
+    assert_eq!(
+        String::from_utf8_lossy(&inbox().stdout),
+        "worktree msg inbox\n"
+    );
 }
 
 /// Break: run the binary all the same, and a script that means its test store writes to the shared one.
@@ -133,8 +176,15 @@ fn a_test_store_under_the_older_name_alone_runs_nothing() {
     let checkouts = Checkouts::open();
     let tasks = checkouts.worktree.path().join("tasks");
     checkouts.binary(checkouts.main.path(), "main");
-    let ran = checkouts.co(&checkouts.worktree_root(), &["msg", "inbox"], Some((STORE[1], &tasks)));
-    assert_eq!((ran.status.code(), ran.stdout.as_slice()), (Some(2), &b""[..]));
+    let ran = checkouts.co(
+        &checkouts.worktree_root(),
+        &["msg", "inbox"],
+        Some((STORE[1], &tasks)),
+    );
+    assert_eq!(
+        (ran.status.code(), ran.stdout.as_slice()),
+        (Some(2), &b""[..])
+    );
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr),
         "co: COMPANY_TASKS names no store: put the test store's folder in CO_STORE\n"
@@ -167,8 +217,12 @@ fn a_helper_git_runs_from_another_clone_runs_the_main_checkouts_binary() {
     let checkouts = Checkouts::open();
     checkouts.binary(checkouts.main.path(), "main");
     let clone = checkouts.clone();
-    for checkout in [checkouts.main.path().to_path_buf(), checkouts.worktree_root()] {
-        let ran = checkouts.co_from(&checkout, &["gh-app", "git-credential", "get"], &clone);
+    for checkout in [
+        checkouts.main.path().to_path_buf(),
+        checkouts.worktree_root(),
+    ] {
+        let ran =
+            checkouts.co_from(&checkout, &["gh-app", "git-credential", "get"], &clone);
         assert_eq!(
             String::from_utf8_lossy(&ran.stdout),
             "main gh-app git-credential get\n",
@@ -189,8 +243,13 @@ fn neither_a_main_checkout_nor_its_worktree_starts_git() {
     let git = tools.path().join("git");
     git.script("#!/bin/sh\necho \"$*\" >> \"$0.log\"\nexit 1\n")
         .expect("a git");
-    let path = env::join_paths([tools.path().to_path_buf(), "/usr/bin".into(), "/bin".into()]).expect("a PATH");
-    for checkout in [checkouts.main.path().to_path_buf(), checkouts.worktree_root()] {
+    let path =
+        env::join_paths([tools.path().to_path_buf(), "/usr/bin".into(), "/bin".into()])
+            .expect("a PATH");
+    for checkout in [
+        checkouts.main.path().to_path_buf(),
+        checkouts.worktree_root(),
+    ] {
         let ran = Command::new(checkout.join("bin/co"))
             .arg("shims")
             .env_remove(STORE[0])
@@ -199,7 +258,11 @@ fn neither_a_main_checkout_nor_its_worktree_starts_git() {
             .output()
             .expect("bin/co runs");
         assert_eq!(String::from_utf8_lossy(&ran.stdout), "main shims\n");
-        assert!(!tools.path().join("git.log").exists(), "{}", checkout.display());
+        assert!(
+            !tools.path().join("git.log").exists(),
+            "{}",
+            checkout.display()
+        );
     }
 }
 
@@ -237,7 +300,11 @@ fn a_git_of_the_launcher_is_no_shim() {
         fs::remove_file(tools.path().join("git.log")).expect("the real git was asked");
     };
     asks(checkouts.main.path(), "update");
-    fs::write(checkouts.worktree_root().join(".git"), "gitdir: elsewhere\n").expect("a layout of its own");
+    fs::write(
+        checkouts.worktree_root().join(".git"),
+        "gitdir: elsewhere\n",
+    )
+    .expect("a layout of its own");
     asks(&checkouts.worktree_root(), "shims");
 }
 
@@ -249,11 +316,21 @@ fn the_first_build_runs_the_real_cargo() {
     let main = checkouts.main.path();
     fs::create_dir_all(main.join("build/co")).expect("build/co");
     let rev = "0".repeat(40);
-    let pin = format!("co-cli = {{ git = \"https://github.com/ada/co\", rev = \"{rev}\" }}\n");
+    let pin =
+        format!("co-cli = {{ git = \"https://github.com/ada/co\", rev = \"{rev}\" }}\n");
     fs::write(main.join("build/co/Cargo.toml"), pin).expect("the pin");
     fs::write(main.join("build/company.toml"), "").expect("the settings");
     checkouts.git(&["add", "build"]);
-    checkouts.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "pin"]);
+    checkouts.git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "-m",
+        "pin",
+    ]);
     let tools = tempfile::tempdir().expect("a folder of tools");
     fs::create_dir(tools.path().join("builds")).expect("a folder of stand-ins");
     for name in ["builds/cargo", "cargo"] {
@@ -281,9 +358,16 @@ fn the_first_build_runs_the_real_cargo() {
         .output()
         .expect("bin/co runs");
     assert!(!ran.status.success());
-    assert!(!tools.path().join("builds/cargo.log").exists(), "the stand-in ran");
-    let asked = fs::read_to_string(tools.path().join("cargo.log")).expect("the real cargo was asked");
-    assert!(asked.starts_with("install --git https://github.com/ada/co"), "{asked}");
+    assert!(
+        !tools.path().join("builds/cargo.log").exists(),
+        "the stand-in ran"
+    );
+    let asked = fs::read_to_string(tools.path().join("cargo.log"))
+        .expect("the real cargo was asked");
+    assert!(
+        asked.starts_with("install --git https://github.com/ada/co"),
+        "{asked}"
+    );
 }
 
 /// Break: leave the real git out of the refusal, and nobody in a session knows a way back.
@@ -313,7 +397,10 @@ fn without_a_binary_a_git_call_is_refused_with_the_way_back() {
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(!ran.status.success());
     let real = tools.path().join("git");
-    assert!(said.contains(&format!("the real git: {}\n", real.display())), "{said}");
+    assert!(
+        said.contains(&format!("the real git: {}\n", real.display())),
+        "{said}"
+    );
     assert!(!real.with_extension("ran").exists());
     assert!(!tools.path().join("shims/git.ran").exists());
 }

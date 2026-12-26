@@ -1,17 +1,34 @@
 //! `page.roles`: how two roles of the company are set up.
 
-use std::fs;
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, Config, PathRule, StaffLimits};
-use co_fixtures::github::Repo as _;
-use co_fixtures::settings::configured;
-use co_fixtures::store;
-use co_page::roles::{Commits, RoleSetups, Setups};
+use co_core::{
+    Build,
+    Config,
+    PathRule,
+    StaffLimits,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    github::Repo as _,
+    settings::configured,
+    store,
+};
+use co_page::roles::{
+    Commits,
+    RoleSetups,
+    Setups,
+};
 use co_store::settings::Settings;
 
-use crate::{Company, Member, Outcome};
+use crate::{
+    Company,
+    Member,
+    Outcome,
+};
 
 const ROLES: &str = include_str!("roles/roles.toml");
 const ORG: &str = include_str!("roles/org.md");
@@ -46,7 +63,8 @@ impl Checkout<'_> {
         if !committed.success() {
             return Err(format!("git commit: {committed}").into());
         }
-        self.0.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+        self.0
+            .git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
         Ok(self.0.git(&["rev-parse", "HEAD"])?.trim().to_owned())
     }
 }
@@ -78,12 +96,21 @@ pub(crate) fn sample() -> Outcome<Setups> {
     checkout.write("docs/org.md", ORG)?;
     checkout.write("skills/plain-words/SKILL.md", "")?;
     checkout.write(".claude/agents/reviewer.md", REVIEWER)?;
-    checkout.write(".claude/agents/developer.md", "# Developer\n\nYou build the shop.\n")?;
+    checkout.write(
+        ".claude/agents/developer.md",
+        "# Developer\n\nYou build the shop.\n",
+    )?;
     home.init("main");
-    home.git(&["remote", "add", "origin", "https://github.com/acme/site.git"])?;
+    home.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/acme/site.git",
+    ])?;
     let earlier = checkout.commit("2026-05-01T06:00:00+00:00", "Write the roles (#3)")?;
     checkout.write(".claude/agents/developer.md", DEVELOPER)?;
-    let today = checkout.commit("2026-05-03T15:00:00+00:00", "Ask for the test first (#8)")?;
+    let today =
+        checkout.commit("2026-05-03T15:00:00+00:00", "Ask for the test first (#8)")?;
     checkout.write(
         "personality/.keep",
         &format!("{today} dev-1\n{earlier} dev-2\n{today} rev-1\n"),

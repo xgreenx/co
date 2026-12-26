@@ -2,8 +2,15 @@
 
 use std::str::FromStr;
 
-use co_core::{At, ChatMessage, ChatPerson};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    ChatMessage,
+    ChatPerson,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The version of [`ChatRecord`]'s line that this co writes and reads.
 const VERSION: u32 = 1;

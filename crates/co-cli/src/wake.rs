@@ -1,14 +1,24 @@
 //! The ringer's waker: a down member's session resumed headless through co-staff's [`Resume`], answered as co-watch's
 //! ring port types it.
 
-use std::io;
-use std::sync::Arc;
+use std::{
+    io,
+    sync::Arc,
+};
 
 use co_core::CompanySession;
 use co_session::session::SessionId;
-use co_staff::wake::{Resume, WakeError, Woken};
+use co_staff::wake::{
+    Resume,
+    WakeError,
+    Woken,
+};
 use co_store::store::ReadStore;
-use co_watch::ring::{Wake, WakeEnd, Waker};
+use co_watch::ring::{
+    Wake,
+    WakeEnd,
+    Waker,
+};
 
 /// A down member's session resumed headless for the ringer, `co msg ring`: co-staff's [`Resume`], each wake's session
 /// flags read from the staff of `store`.
@@ -34,7 +44,10 @@ impl Resumer {
 
     /// The conversation `member`'s wake printed it continued in. One that is no Claude session id is logged and
     /// read as none, so the ringer keeps the conversation it had.
-    fn conversation(member: &CompanySession, printed: Option<String>) -> Option<SessionId> {
+    fn conversation(
+        member: &CompanySession,
+        printed: Option<String>,
+    ) -> Option<SessionId> {
         let printed = printed?;
         printed
             .parse()

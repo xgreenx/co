@@ -1,18 +1,42 @@
 //! `co callers uses`: where else the names are used that a change takes away or alters.
 
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use clap::Args;
-use co_callers::{Beside, Found, Uses};
-use co_core::{Build, Globs, Refusal, Repo, Sha, System};
-use co_github::{Mirror, Mirrors};
+use co_callers::{
+    Beside,
+    Found,
+    Uses,
+};
+use co_core::{
+    Build,
+    Globs,
+    Refusal,
+    Repo,
+    Sha,
+    System,
+};
+use co_github::{
+    Mirror,
+    Mirrors,
+};
 use co_ledger::Projects;
 use co_review::sets::Questions;
 
 use super::Here;
-use crate::Context;
-use crate::cmd::daemon::copies::{CopyUse, StateCopies};
+use crate::{
+    Context,
+    cmd::daemon::copies::{
+        CopyUse,
+        StateCopies,
+    },
+};
 
 /// `co callers uses [<head>] [--since <base>] [--name <name>]`
 #[derive(Debug, Args)]
@@ -38,7 +62,11 @@ pub(crate) struct Neighbours {
 
 impl Neighbours {
     /// Those of `repo` by the projects in `build`, where the daemon's folder is `state`.
-    pub(crate) fn of(state: PathBuf, build: &Build, repo: &Repo) -> Result<Neighbours, Refusal> {
+    pub(crate) fn of(
+        state: PathBuf,
+        build: &Build,
+        repo: &Repo,
+    ) -> Result<Neighbours, Refusal> {
         let copies = StateCopies::of(state).at(CopyUse::Names);
         let beside = Projects::of(build)?.beside(repo).into_iter();
         let beside = beside.map(|repo| Beside {
@@ -46,7 +74,8 @@ impl Neighbours {
             commit: Mirror::NEWEST.to_owned(),
             repo,
         });
-        let (kept, missing): (Vec<_>, Vec<_>) = beside.partition(|one| Mirror::has_newest(&one.git_dir));
+        let (kept, missing): (Vec<_>, Vec<_>) =
+            beside.partition(|one| Mirror::has_newest(&one.git_dir));
         for Beside { repo, .. } in &missing {
             tracing::warn!(%repo, "co callers: the daemon has no copy of it yet, so nobody looks there");
         }
@@ -57,7 +86,12 @@ impl Neighbours {
     }
 
     /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`.
-    pub(crate) fn uses(&self, clone: &Path, (base, head): (&Sha, &Sha), past: &Globs) -> Result<Found, Refusal> {
+    pub(crate) fn uses(
+        &self,
+        clone: &Path,
+        (base, head): (&Sha, &Sha),
+        past: &Globs,
+    ) -> Result<Found, Refusal> {
         let uses = Uses {
             clone,
             base,
@@ -74,7 +108,8 @@ impl UsesArgs {
         let here = Here::now()?;
         let (base, head) = here.ends(&self.head, self.since.as_deref())?;
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
-        let neighbours = Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
+        let neighbours =
+            Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
         let Found {
             mut used,
             too_many,
@@ -84,7 +119,9 @@ impl UsesArgs {
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
         let mut text = String::new();
         match read.is_empty() {
-            true => text.push_str("Read: nothing, since the change touches no Rust code but tests.\n"),
+            true => text.push_str(
+                "Read: nothing, since the change touches no Rust code but tests.\n",
+            ),
             false => {
                 let _ = writeln!(
                     text,
@@ -101,7 +138,10 @@ impl UsesArgs {
             );
         }
         if let Some(names) = too_many {
-            let _ = writeln!(text, "Not looked for: {names} of the change, which are too many.");
+            let _ = writeln!(
+                text,
+                "Not looked for: {names} of the change, which are too many."
+            );
         } else if used.is_empty() && !read.is_empty() {
             text.push_str(
                 "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",
@@ -122,7 +162,10 @@ impl UsesArgs {
             }
         }
         for repo in &neighbours.missing {
-            let _ = writeln!(text, "Not looked in {repo}: the daemon has no copy of it yet.");
+            let _ = writeln!(
+                text,
+                "Not looked in {repo}: the daemon has no copy of it yet."
+            );
         }
         Ok(text)
     }

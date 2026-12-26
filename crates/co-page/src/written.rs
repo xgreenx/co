@@ -1,14 +1,31 @@
 //! When each line of the plans was last written: read from the store's history once for each plan, and kept from then
 //! on.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    thread,
+};
 
-use co_core::{FileStamp, TaskId, Whole as _};
+use co_core::{
+    FileStamp,
+    TaskId,
+    Whole as _,
+};
 use co_github::Beside as _;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::TaskFile;
+use co_store::{
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::TaskFile,
+};
 use jiff::Timestamp;
 
 /// When each line of a plan was last written, by the line, trimmed.
@@ -33,7 +50,9 @@ impl Written {
         drop(known);
         thread::scope(|scope| {
             for some in new.chunks(new.len().div_ceil(BESIDE).max(1)) {
-                scope.beside(move || some.iter().for_each(|task| drop(self.lines(store, task))));
+                scope.beside(move || {
+                    some.iter().for_each(|task| drop(self.lines(store, task)))
+                });
             }
         });
     }
@@ -46,20 +65,29 @@ impl Written {
     }
 
     fn read(&self, store: &ReadStore, task: &TaskId) -> Result<Lines, StoreError> {
-        let path = store.root().join(task.as_str()).join(TaskFile::Plan.to_string());
+        let path = store
+            .root()
+            .join(task.as_str())
+            .join(TaskFile::Plan.to_string());
         // Before the lines, so that a write between the two is read at the next ask.
-        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        let stamp =
+            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
         let Some(stamp) = stamp else {
             return Ok(Lines::default());
         };
         let known = self.0.lock().whole().get(task).cloned();
         let lines = match known {
             Some((at, lines)) if at == stamp => return Ok(lines),
-            Some((_, lines)) => store.lines_since(task.as_str(), TaskFile::Plan, &lines)?,
+            Some((_, lines)) => {
+                store.lines_since(task.as_str(), TaskFile::Plan, &lines)?
+            }
             None => store.lines_written(task.as_str(), TaskFile::Plan)?,
         };
         let lines = Arc::new(lines);
-        self.0.lock().whole().insert(task.clone(), (stamp, lines.clone()));
+        self.0
+            .lock()
+            .whole()
+            .insert(task.clone(), (stamp, lines.clone()));
         Ok(lines)
     }
 }

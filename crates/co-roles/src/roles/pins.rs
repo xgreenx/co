@@ -6,22 +6,48 @@
 //! member of a task reads the same bytes whatever commit its own checkout is at. A pin is a commit, so its folder is
 //! written once, stamped with the personality commit it names, and served from the stamp after.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::slice;
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    slice,
+    sync::LazyLock,
+};
 
-use co_core::{At, Refusal, Sha, ShortSha as _, pattern};
-use co_github::{GitHubError, GitObject, PinState};
+use co_core::{
+    At,
+    Refusal,
+    Sha,
+    ShortSha as _,
+    pattern,
+};
+use co_github::{
+    GitHubError,
+    GitObject,
+    PinState,
+};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::catalog::Catalog;
-use super::compose::AGENTS;
-use super::personality::{Checkout, EXPORT, Git, PROMPTS, PersonalityError, STAMP, Tree, blob_id};
+use super::{
+    catalog::Catalog,
+    compose::AGENTS,
+    personality::{
+        Checkout,
+        EXPORT,
+        Git,
+        PROMPTS,
+        PersonalityError,
+        STAMP,
+        Tree,
+        blob_id,
+    },
+};
 
 /// `roles.toml` and `docs/org.md` as a commit names them.
 const ROLES: &str = "build/roles.toml";
@@ -36,7 +62,8 @@ const LOG: &str = "--format=%x01%ct%x02%s%x02%b%x02";
 /// `browser: close the tabs of an ended session (#1232)`
 static SQUASH: LazyLock<Regex> = pattern!(r"^(?P<title>.+) \(#(?P<number>[0-9]+)\)$");
 /// `Merge pull request #546 from ada/shop`
-static MERGE: LazyLock<Regex> = pattern!(r"^Merge pull request #(?P<number>[0-9]+) from ");
+static MERGE: LazyLock<Regex> =
+    pattern!(r"^Merge pull request #(?P<number>[0-9]+) from ");
 
 /// Whether a company commit is on origin's main, asked of GitHub's checkout only for a pin not served yet.
 pub type PinStates<'p> = &'p dyn Fn(&Path, &Sha) -> Result<PinState, PinStateError>;
@@ -113,7 +140,10 @@ impl From<&Logged<'_>> for Change {
     fn from(commit: &Logged<'_>) -> Change {
         let Logged { subject, body, .. } = *commit;
         let (found, title) = match (SQUASH.captures(subject), MERGE.captures(subject)) {
-            (Some(squash), _) => (squash.name("number"), squash.name("title").map(|title| title.as_str())),
+            (Some(squash), _) => (
+                squash.name("number"),
+                squash.name("title").map(|title| title.as_str()),
+            ),
             (None, Some(merge)) => (merge.name("number"), body.lines().next()),
             (None, None) => (None, None),
         };
@@ -147,7 +177,11 @@ impl TaskPin {
 
     /// The pin of a company commit on origin's main, fetched when this clone does not have it yet. Only main's
     /// commits passed review, so a branch head, even one in this clone, is refused.
-    pub fn resolve(root: &Path, commit: &Sha, pin_state: PinStates<'_>) -> Result<TaskPin, PersonalityError> {
+    pub fn resolve(
+        root: &Path,
+        commit: &Sha,
+        pin_state: PinStates<'_>,
+    ) -> Result<TaskPin, PersonalityError> {
         match pin_state(root, commit) {
             Ok(PinState::Merged) => Ok(TaskPin::new(root, commit)),
             Ok(PinState::Unknown) => Err(PersonalityError::NotACommit(commit.clone())),
@@ -171,7 +205,9 @@ impl TaskPin {
 
     /// The text of `path` at the pin.
     fn show(&self, path: &str) -> Result<String, PersonalityError> {
-        let out = self.git().run(&["show", &format!("{}:{path}", self.commit)], None)?;
+        let out = self
+            .git()
+            .run(&["show", &format!("{}:{path}", self.commit)], None)?;
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
@@ -195,14 +231,20 @@ impl TaskPin {
 
     /// The personality commit a `build/roles.toml` of this pin names.
     fn personality_in(&self, text: &str) -> Result<Sha, PersonalityError> {
-        let roles: Roles =
-            toml::from_str(text).map_err(|e| PersonalityError::Pin(format!("{ROLES} at {}: {e}", self.short())))?;
+        let roles: Roles = toml::from_str(text).map_err(|e| {
+            PersonalityError::Pin(format!("{ROLES} at {}: {e}", self.short()))
+        })?;
         Ok(roles.personality.commit)
     }
 
     /// The blob id of each role prompt in the pin's `.claude/agents` tree, by file name.
-    fn prompt_ids(&self, tree: Option<GitObject>) -> Result<BTreeMap<String, String>, PersonalityError> {
-        let entries = tree.and_then(|tree| tree.entries()).ok_or_else(|| self.no_agents())?;
+    fn prompt_ids(
+        &self,
+        tree: Option<GitObject>,
+    ) -> Result<BTreeMap<String, String>, PersonalityError> {
+        let entries = tree
+            .and_then(|tree| tree.entries())
+            .ok_or_else(|| self.no_agents())?;
         Ok(entries
             .into_iter()
             .filter(|entry| entry.name.ends_with(".md"))
@@ -218,7 +260,12 @@ impl TaskPin {
     ) -> Result<Vec<Result<Committed, PersonalityError>>, PersonalityError> {
         let names: Vec<String> = pins
             .iter()
-            .flat_map(|pin| [format!("{}:{AGENTS}", pin.commit), format!("{}:{ROLES}", pin.commit)])
+            .flat_map(|pin| {
+                [
+                    format!("{}:{AGENTS}", pin.commit),
+                    format!("{}:{ROLES}", pin.commit),
+                ]
+            })
             .collect();
         let git = Git {
             cwd: Some(root),
@@ -233,8 +280,12 @@ impl TaskPin {
                 let toml = toml
                     .filter(|toml| toml.kind == "blob")
                     .ok_or_else(|| pin.missing(ROLES))?;
-                let personality = pin.personality_in(&String::from_utf8_lossy(&toml.data))?;
-                Ok(Committed { prompts, personality })
+                let personality =
+                    pin.personality_in(&String::from_utf8_lossy(&toml.data))?;
+                Ok(Committed {
+                    prompts,
+                    personality,
+                })
             })
             .collect())
     }
@@ -251,7 +302,9 @@ impl TaskPin {
     pub fn roles(&self) -> Result<BTreeMap<String, String>, PersonalityError> {
         let tree = self.git().objects(&[format!("{}:{AGENTS}", self.commit)])?;
         let ids = self.prompt_ids(tree.into_iter().next().flatten())?;
-        let blobs = self.git().objects(&ids.values().cloned().collect::<Vec<_>>())?;
+        let blobs = self
+            .git()
+            .objects(&ids.values().cloned().collect::<Vec<_>>())?;
         ids.into_iter()
             .zip(blobs)
             .map(|((name, _), blob)| {
@@ -266,7 +319,9 @@ impl TaskPin {
     /// The catalog of roles committed at the pin.
     pub fn catalog(&self) -> Result<Catalog, PersonalityError> {
         let (roles, org) = (self.show(ROLES)?, self.show(ORG)?);
-        Catalog::of(&roles, &org).map_err(|e| PersonalityError::Pin(format!("the roles at {}: {e}", self.short())))
+        Catalog::of(&roles, &org).map_err(|e| {
+            PersonalityError::Pin(format!("the roles at {}: {e}", self.short()))
+        })
     }
 
     /// The last change of each role prompt on the pin's first-parent history, by file name, read in one git process.
@@ -286,7 +341,10 @@ impl TaskPin {
         )?;
         let unread = |entry: &str| PersonalityError::Git {
             command: "log".to_owned(),
-            why: format!("{:?} is no commit", entry.lines().next().unwrap_or_default()),
+            why: format!(
+                "{:?} is no commit",
+                entry.lines().next().unwrap_or_default()
+            ),
         };
         let mut changes = BTreeMap::new();
         for entry in String::from_utf8_lossy(&out).split(ENTRY).skip(1) {
@@ -297,7 +355,9 @@ impl TaskPin {
                 .lines()
                 .filter_map(|file| file.strip_prefix(AGENTS)?.strip_prefix('/'));
             for file in folder {
-                changes.entry(file.to_owned()).or_insert_with(|| change.clone());
+                changes
+                    .entry(file.to_owned())
+                    .or_insert_with(|| change.clone());
             }
         }
         Ok(changes)
@@ -357,7 +417,8 @@ impl TaskPin {
     pub fn stamp(&self, personality: &Sha) -> Result<(), PersonalityError> {
         let stamp = self.prompts.join(STAMP);
         stamp.delete()?;
-        fs::write(&stamp, format!("{personality}\n")).map_err(PersonalityError::io(&stamp))?;
+        fs::write(&stamp, format!("{personality}\n"))
+            .map_err(PersonalityError::io(&stamp))?;
         self.prompts.read_only()
     }
 
@@ -383,14 +444,19 @@ impl TaskPin {
     }
 
     /// Prompts that are missing, extra or different from `committed`, what [`TaskPin::committed`] read for this pin.
-    pub fn drift_from(&self, committed: &Committed) -> Result<Vec<String>, PersonalityError> {
+    pub fn drift_from(
+        &self,
+        committed: &Committed,
+    ) -> Result<Vec<String>, PersonalityError> {
         let at = format!("{EXPORT}/{}{PROMPTS}", self.commit);
         if !fs::symlink_metadata(&self.prompts).is_ok_and(|meta| meta.is_dir()) {
             return Ok(vec![format!("{at}/ is missing or not a folder")]);
         }
         let want = &committed.prompts;
         let mut entries: Vec<(String, bool)> = Vec::new();
-        for entry in fs::read_dir(&self.prompts).map_err(PersonalityError::io(&self.prompts))? {
+        for entry in
+            fs::read_dir(&self.prompts).map_err(PersonalityError::io(&self.prompts))?
+        {
             let entry = entry.map_err(PersonalityError::io(&self.prompts))?;
             let plain = entry.file_type().is_ok_and(|kind| kind.is_file());
             entries.push((entry.file_name().to_string_lossy().into_owned(), plain));
@@ -399,12 +465,16 @@ impl TaskPin {
         let stray = entries
             .iter()
             .filter(|(name, plain)| !plain || (name != STAMP && !want.contains_key(name)))
-            .map(|(name, _)| format!("{at}/{name} is not a role prompt at {}", self.short()));
+            .map(|(name, _)| {
+                format!("{at}/{name} is not a role prompt at {}", self.short())
+            });
         let differing = want.iter().filter_map(|(name, id)| {
             let target = self.prompts.join(name);
             let plain = fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file());
             let same = plain && fs::read(&target).is_ok_and(|data| blob_id(&data) == *id);
-            (!same).then(|| format!("{at}/{name} is missing or differs from {}", self.short()))
+            (!same).then(|| {
+                format!("{at}/{name} is missing or differs from {}", self.short())
+            })
         });
         let personality = &committed.personality;
         let stamped = (self.served().as_ref() != Some(personality)).then(|| {

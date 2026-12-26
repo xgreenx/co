@@ -1,16 +1,36 @@
 //! A push to a repository strangers read: git gets a login for it only in a clone whose hook searches what it sends.
 
-use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Build, Command, CommandRunner as _, Env, Refuses, Repo, RepoError, RunError, System};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner as _,
+    Env,
+    Refuses,
+    Repo,
+    RepoError,
+    RunError,
+    System,
+};
 use thiserror::Error;
 
-use crate::ghapp::{AppError, Fields};
-use crate::shim::Public;
+use crate::{
+    ghapp::{
+        AppError,
+        Fields,
+    },
+    shim::Public,
+};
 
 /// How long git has to tell a setting.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -31,7 +51,9 @@ pub enum Unsearched {
     #[error(transparent)]
     Request(#[from] AppError),
     /// git doesn't say which hooks it runs.
-    #[error("a push to {repo} needs its search, and git does not say which hooks it runs: {source}")]
+    #[error(
+        "a push to {repo} needs its search, and git does not say which hooks it runs: {source}"
+    )]
     Unasked {
         /// The repository.
         repo: Repo,

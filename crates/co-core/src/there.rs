@@ -1,6 +1,9 @@
 //! What is not there told from what cannot be read.
 
-use std::io::{self, ErrorKind};
+use std::io::{
+    self,
+    ErrorKind,
+};
 
 /// The answer of a call on a file or a folder that may not be there.
 pub trait IfThere<T> {

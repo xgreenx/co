@@ -2,8 +2,7 @@
 
 use crate::company::Desk;
 
-const HEAD: &str =
-    "# The plan\n\n| task | owner | files it owns | after | points | state |\n|---|---|---|---|---|---|\n";
+const HEAD: &str = "# The plan\n\n| task | owner | files it owns | after | points | state |\n|---|---|---|---|---|---|\n";
 const FEE: &str = "| **Fee:** what a sale costs \\| in cents | free (developer) | `fee.rs` |  | 3 | open |\n";
 const PAGE: &str = "| Page: its part | dry-developer | `page.rs` | Fee | 2 | open |\n";
 const TAIL: &str = "\nA word on the whole plan.\n";
@@ -50,7 +49,8 @@ fn the_cells_of_one_row_change_and_every_other_line_stays() {
         ),
         None
     );
-    let page = "| Page: its part | dry-developer | `page.rs` |  | 2 | held (until run 128) |\n";
+    let page =
+        "| Page: its part | dry-developer | `page.rs` |  | 2 | held (until run 128) |\n";
     assert_eq!(desk.0.plan(), [HEAD, fee, page, TAIL].concat());
 }
 
@@ -83,10 +83,20 @@ fn what_the_whole_file_may_not_say_no_row_says() {
     let desk = TwoRows::new();
     let before = desk.0.plan();
     for (key, name, args, told) in [
-        ("team-lead", "Fee", &["--set", "state=done"][..], "co finish"),
+        (
+            "team-lead",
+            "Fee",
+            &["--set", "state=done"][..],
+            "co finish",
+        ),
         ("team-lead", "Fee", &["--set", "after=Nobody"], "Nobody"),
         ("team-lead", "Fee", &["--set", "points=4"], "points"),
-        ("team-lead", "Fee", &["--set", "colour=blue"], "files it owns"),
+        (
+            "team-lead",
+            "Fee",
+            &["--set", "colour=blue"],
+            "files it owns",
+        ),
         ("team-lead", "Till", &["--set", "points=2"], "0 rows `Till`"),
         (
             "team-lead",
@@ -94,7 +104,12 @@ fn what_the_whole_file_may_not_say_no_row_says() {
             &["--below", "Till", "--add", "a menu"],
             "0 rows `Till`",
         ),
-        ("developer", "Fee", &["--set", "points=2"], "manager or team-lead"),
+        (
+            "developer",
+            "Fee",
+            &["--set", "points=2"],
+            "manager or team-lead",
+        ),
     ] {
         let why = desk.row(key, name, args).expect("a refusal");
         assert!(why.contains(told), "{args:?}: {why}");
@@ -108,7 +123,9 @@ fn a_row_split_anew_answers_for_it() {
     let desk = TwoRows::new();
     desk.0.routes("asks_split = false", "asks_split = true");
     let before = desk.0.plan();
-    let why = desk.row("team-lead", "Fee", &["--set", "points=5"]).expect("a refusal");
+    let why = desk
+        .row("team-lead", "Fee", &["--set", "points=5"])
+        .expect("a refusal");
     assert!(why.contains("--split-file"), "{why}");
     assert_eq!(desk.0.plan(), before);
     assert_eq!(desk.row("team-lead", "Fee", &["--add", "In cents."]), None);
@@ -117,7 +134,11 @@ fn a_row_split_anew_answers_for_it() {
         "first = \"Fee\"\nbeside = \"nothing\"\ntests = \"dry-peer\"\n",
     );
     assert_eq!(
-        desk.row("team-lead", "Fee", &["--set", "points=5", "--split-file", &split]),
+        desk.row(
+            "team-lead",
+            "Fee",
+            &["--set", "points=5", "--split-file", &split]
+        ),
         None
     );
 }

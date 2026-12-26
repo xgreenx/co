@@ -5,12 +5,20 @@
 use std::fmt;
 
 use co_core::Refusal;
-use co_ledger::Projects;
-use co_ledger::decisions::{Ledger, Moment};
+use co_ledger::{
+    Projects,
+    decisions::{
+        Ledger,
+        Moment,
+    },
+};
 use co_store::task::Tasks as _;
 use shlex::try_quote;
 
-use super::{DecisionAdd, Whom};
+use super::{
+    DecisionAdd,
+    Whom,
+};
 use crate::cmd::ledger::Office;
 
 /// The questions, each with its flag.
@@ -44,7 +52,12 @@ impl fmt::Display for Asked {
 
 impl DecisionAdd {
     /// Its questions, with `words` for its words, on `ledger` as `office` reads it now.
-    pub(crate) fn asks(&self, words: &str, ledger: &Ledger, office: &Office<'_>) -> Result<Asked, Refusal> {
+    pub(crate) fn asks(
+        &self,
+        words: &str,
+        ledger: &Ledger,
+        office: &Office<'_>,
+    ) -> Result<Asked, Refusal> {
         let moment = Moment::at(office.store, office.today());
         let holding = match (&self.reach.whom, &self.task) {
             (Some(Whom::Wider(level)), _) => Some(ledger.holding_for(level, &moment)),
@@ -56,7 +69,13 @@ impl DecisionAdd {
             (_, None) => None,
         };
         let text = format!("{} {words}", self.settles);
-        let near = holding.map(|holding| holding.near(&text, NEAREST).iter().map(|held| held.line()).collect());
+        let near = holding.map(|holding| {
+            holding
+                .near(&text, NEAREST)
+                .iter()
+                .map(|held| held.line())
+                .collect()
+        });
         Ok(Asked {
             near: near.unwrap_or_default(),
             line: self.again(words)?,
@@ -76,12 +95,18 @@ impl DecisionAdd {
             ("keeps", self.keeps.clone()),
             ("words", self.word.is_none().then(|| words.to_owned())),
             ("word", self.word.map(|word| word.to_string())),
-            ("for", Some(answer(reach.whom.as_ref().map(ToString::to_string)))),
+            (
+                "for",
+                Some(answer(reach.whom.as_ref().map(ToString::to_string))),
+            ),
             (
                 "rows",
                 of_task.then(|| answer(reach.rows.as_ref().map(ToString::to_string))),
             ),
-            ("ends", Some(answer(reach.ends.as_ref().map(ToString::to_string)))),
+            (
+                "ends",
+                Some(answer(reach.ends.as_ref().map(ToString::to_string))),
+            ),
             (
                 "replaces",
                 Some(answer(self.replaces.map(|replaces| replaces.to_string()))),
@@ -90,18 +115,23 @@ impl DecisionAdd {
                 "feature",
                 match (&self.feature, &self.features) {
                     (None, Some(_)) => None,
-                    (feature, _) => Some(answer(feature.as_ref().map(ToString::to_string))),
+                    (feature, _) => {
+                        Some(answer(feature.as_ref().map(ToString::to_string)))
+                    }
                 },
             ),
             (
                 "features",
-                self.features.as_ref().map(|file| file.display().to_string()),
+                self.features
+                    .as_ref()
+                    .map(|file| file.display().to_string()),
             ),
         ];
         let mut call = "bin/co decision add".to_owned();
         for (name, value) in flags {
             if let Some(value) = value {
-                let quoted = try_quote(&value).map_err(|error| Refusal::new(format!("--{name}: {error}")))?;
+                let quoted = try_quote(&value)
+                    .map_err(|error| Refusal::new(format!("--{name}: {error}")))?;
                 call.push_str(&format!(" --{name} {quoted}"));
             }
         }

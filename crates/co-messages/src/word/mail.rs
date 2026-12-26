@@ -1,24 +1,65 @@
 //! What becomes of the owner's words: each changes what it says, then reaches its reader once, from its own number.
 
-use std::iter;
-use std::sync::Arc;
-use std::sync::mpsc::SyncSender;
+use std::{
+    iter,
+    sync::{
+        Arc,
+        mpsc::SyncSender,
+    },
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::{At, Clock, MANAGER, MemberName, Refusal};
-use co_store::settings::Settings;
-use co_store::store::Store;
+use co_core::{
+    At,
+    Clock,
+    MANAGER,
+    MemberName,
+    Refusal,
+    company::OWNER_WORD,
+};
+use co_store::{
+    settings::Settings,
+    store::Store,
+};
 use jiff::SignedDuration;
 
-use super::{Applied, Came, Changes, Form, NotChanged, Said, Word, Worded, Words, WorkNotices};
-use crate::awaited::NotListed;
-use crate::files::Picked;
-use crate::members::Staff;
-use crate::messages::WatcherNotice;
-use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{MessageId, Record, Sent, Wake};
-use crate::messages::room::{Part, Room};
-use crate::msg::question::{Heard, Questioning};
+use super::{
+    Applied,
+    Came,
+    Changes,
+    Form,
+    NotChanged,
+    Said,
+    Word,
+    Worded,
+    Words,
+    WorkNotices,
+};
+use crate::{
+    awaited::NotListed,
+    files::Picked,
+    members::Staff,
+    messages::{
+        WatcherNotice,
+        mailroom::{
+            Mailroom,
+            MailroomError,
+        },
+        record::{
+            MessageId,
+            Record,
+            Sent,
+            Wake,
+        },
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::question::{
+        Heard,
+        Questioning,
+    },
+};
 
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
@@ -134,14 +175,19 @@ impl WordMail {
         let said = self.words.all()?;
         let due = said.iter().filter(|said| {
             let waits = now.duration_since(said.at.into());
-            said.word.as_ref().is_some_and(|word| word.at_row().is_some()) && (ANSWERED_IN..TOLD_IN).contains(&waits)
+            said.word
+                .as_ref()
+                .is_some_and(|word| word.at_row().is_some())
+                && (ANSWERED_IN..TOLD_IN).contains(&waits)
         });
         for said in due {
             let (sent, answers) = self.room.read(|mailroom| mailroom.word_lines(said.id));
             let (Some(ask), true) = (sent.first(), answers.is_empty()) else {
                 continue;
             };
-            let read = |error: MailroomError| Refusal::new(format!("the log does not read: {error}"));
+            let read = |error: MailroomError| {
+                Refusal::new(format!("the log does not read: {error}"))
+            };
             let ask = ask.message().map_err(read)?.id;
             let text = format!(
                 "{} waits {} minutes for its answer: {}\nAnswer it with `co msg send owner --re {ask}`.",
@@ -170,7 +216,8 @@ impl WordMail {
     /// One that fails holds up no other, and is tried again with the next call.
     pub fn deliver(&self) -> Result<(), Refusal> {
         let mut ids = self.words.ids()?;
-        self.room.read(|mailroom| ids.retain(|id| !mailroom.sent_word(*id)));
+        self.room
+            .read(|mailroom| ids.retain(|id| !mailroom.sent_word(*id)));
         let unsent = ids.into_iter().map(|id| self.words.get(id));
         let unsent = unsent.collect::<Result<Vec<Said>, _>>()?;
         let finished = unsent
@@ -183,14 +230,21 @@ impl WordMail {
 
     /// Tells of `said` what became of it, `done`; not yet where a later try may still do it. The item it answers, where
     /// that had left the owner's list.
-    fn finish(&self, said: &Said, done: Result<Applied, NotChanged>) -> Result<Option<NotListed>, Refusal> {
+    fn finish(
+        &self,
+        said: &Said,
+        done: Result<Applied, NotChanged>,
+    ) -> Result<Option<NotListed>, Refusal> {
         match done {
             Ok(applied) => {
                 self.notices.tell(said, &applied)?;
                 self.send(said, &said.sentence)
             }
             Err(why) if why.passes() => Err(why.into()),
-            Err(why) => self.send(said, &format!("{} That changed nothing: {why}.", said.sentence)),
+            Err(why) => self.send(
+                said,
+                &format!("{} That changed nothing: {why}.", said.sentence),
+            ),
         }
     }
 
@@ -210,8 +264,12 @@ impl WordMail {
         let reach = self.staff.reach()?;
         let mut managers = reach.directory.resolve(MANAGER)?;
         let reader = match &said.word {
-            Some(Word::About { task, row: None, .. }) => self.words.lead(task)?,
-            Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => self.questions.asker(*item)?,
+            Some(Word::About {
+                task, row: None, ..
+            }) => self.words.lead(task)?,
+            Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => {
+                self.questions.asker(*item)?
+            }
             _ => said.reader().map(MemberName::to_string),
         };
         let limits = &self.settings.now().limits;
@@ -221,7 +279,9 @@ impl WordMail {
         });
         let left = self.questions.left_open(said);
         let heard = match &said.word {
-            Some(Word::Answer { item, .. }) if left.is_none() => self.questions.heard(*item, &managers)?,
+            Some(Word::Answer { item, .. }) if left.is_none() => {
+                self.questions.heard(*item, &managers)?
+            }
             _ => Heard::default(),
         };
         let gone = heard.gone;
@@ -230,7 +290,9 @@ impl WordMail {
             Some(Word::Answer { item, .. }) if left.is_none() && gone.is_none() => {
                 format!("\nFrom co: this answers item {item}.")
             }
-            Some(Word::AskBack { item, .. }) => format!("\nFrom co: this asks back about item {item}."),
+            Some(Word::AskBack { item, .. }) => {
+                format!("\nFrom co: this asks back about item {item}.")
+            }
             _ => String::new(),
         };
         let open = left.map(|left| left.to_string()).unwrap_or(about);
@@ -241,7 +303,9 @@ impl WordMail {
                     address: MANAGER,
                     to: managers,
                     asks: false,
-                    head: format!("From co: {address} answers this, and you read along.\n"),
+                    head: format!(
+                        "From co: {address} answers this, and you read along.\n"
+                    ),
                     note: open.clone(),
                 };
                 vec![
@@ -268,7 +332,8 @@ impl WordMail {
                     to: vec![named.member.clone()],
                     asks: false,
                     head: String::new(),
-                    note: "\nFrom co: the item names you as waiting for this answer.".to_owned(),
+                    note: "\nFrom co: the item names you as waiting for this answer."
+                        .to_owned(),
                 });
                 iter::once(own).chain(waiting).collect()
             }
@@ -280,14 +345,18 @@ impl WordMail {
             if !mailroom.sent_word(said.id) {
                 let letters = letters.into_iter().filter(|letter| !letter.to.is_empty());
                 let numbered = letters.zip(mailroom.next_ids());
-                records.extend(numbered.map(|(letter, id)| Record::Sent(letter.sent(said, &text, id, at))));
+                records.extend(
+                    numbered.map(|(letter, id)| {
+                        Record::Sent(letter.sent(said, &text, id, at))
+                    }),
+                );
             }
             let sent = !records.is_empty();
             Ok::<_, Refusal>((records, gone.filter(|_| sent)))
         };
-        self.room
-            .append(staged, |_, gone| gone)
-            .map_err(|e| e.or(|e| Refusal::new(format!("{} did not go as a message: {e}", said.id))))
+        self.room.append(staged, |_, gone| gone).map_err(|e| {
+            e.or(|e| Refusal::new(format!("{} did not go as a message: {e}", said.id)))
+        })
     }
 }
 

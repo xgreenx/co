@@ -1,20 +1,54 @@
 //! The store as its branch's last commit has it, read from the main checkout: test_scan's `Snapshot` readers, and the
 //! plan `co plan` last committed, which `co take`, `co unassign` and the gate rest on.
 
-use std::error::Error;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    os::unix::fs::symlink,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Build, Command, CommandRunner, Config, Done, Routing, RunError, System, Whole as _};
-use co_fixtures::Suite;
-use co_fixtures::github::Repo as _;
-use co_fixtures::store::{Clones, git};
-use co_store::roster::Session;
-use co_store::store::{Store, StoreError, Writer, Writers};
-use co_store::task::{NoCarry, TaskFile, Tasks};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Config,
+    Done,
+    Routing,
+    RunError,
+    System,
+    Whole as _,
+};
+use co_fixtures::{
+    Suite,
+    github::Repo as _,
+    store::{
+        Clones,
+        git,
+    },
+};
+use co_store::{
+    roster::Session,
+    store::{
+        Store,
+        StoreError,
+        Writer,
+        Writers,
+    },
+    task::{
+        NoCarry,
+        TaskFile,
+        Tasks,
+    },
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -68,14 +102,21 @@ impl Branch {
         };
         Ok(self
             .store
-            .write(|write| write.create(title, &["ada/company".into()], writer, &self.build))?
+            .write(|write| {
+                write.create(title, &["ada/company".into()], writer, &self.build)
+            })?
             .id)
     }
 
     /// `text` written as the task's `plan.md` by a write of `kind`: `plan.md` is `co plan`'s.
     fn plan(&self, task_id: &str, text: &str, kind: &str) -> Result<(), StoreError> {
         self.store.write(|write| {
-            write.replace(task_id, TaskFile::Plan, |_| Ok::<_, StoreError>(text.to_owned()), kind)?;
+            write.replace(
+                task_id,
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>(text.to_owned()),
+                kind,
+            )?;
             Ok(())
         })
     }
@@ -108,7 +149,11 @@ fn a_snapshot_reads_the_tasks_its_branch_last_committed() -> Outcome {
     assert_eq!(on_disk.broken.keys().collect::<Vec<_>>(), [&second]);
     let snapshot = branch.store.snapshot()?;
     let committed = snapshot.tasks()?;
-    let ids: Vec<&str> = committed.tasks.iter().map(|task| task.id.as_str()).collect();
+    let ids: Vec<&str> = committed
+        .tasks
+        .iter()
+        .map(|task| task.id.as_str())
+        .collect();
     assert_eq!(
         (ids, committed.broken.len()),
         (vec![first.as_str(), second.as_str()], 0)
@@ -124,10 +169,16 @@ fn a_log_in_parts_reads_whole_from_the_branch() -> Outcome {
     let task = branch.create("first")?;
     let whole = branch.store.load(&task)?;
     let folder = branch.root.join(&task);
-    fs::rename(folder.join("events.jsonl"), folder.join("events-0001.jsonl"))?;
+    fs::rename(
+        folder.join("events.jsonl"),
+        folder.join("events-0001.jsonl"),
+    )?;
     fs::write(folder.join("events.jsonl"), "")?;
-    let paths = ["events.jsonl", "events-0001.jsonl"].map(|name| format!("{task}/{name}"));
-    branch.root.commit_paths(&paths.each_ref().map(String::as_str), "a cut");
+    let paths =
+        ["events.jsonl", "events-0001.jsonl"].map(|name| format!("{task}/{name}"));
+    branch
+        .root
+        .commit_paths(&paths.each_ref().map(String::as_str), "a cut");
     assert_eq!(branch.store.snapshot()?.load(&task)?, whole);
     Ok(())
 }
@@ -168,7 +219,10 @@ fn files_of_the_commit_read_at_once_come_as_committed() -> Outcome {
     let log = format!("{first}/events.jsonl");
     let paths = [note, format!("{first}/none.md"), log.clone()];
     let read = snapshot.read_many(&paths)?;
-    assert_eq!(read, [Some(b"committed\n".to_vec()), None, snapshot.read(&log)?]);
+    assert_eq!(
+        read,
+        [Some(b"committed\n".to_vec()), None, snapshot.read(&log)?]
+    );
     assert!(read[2].is_some());
     Ok(())
 }
@@ -205,7 +259,10 @@ fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
         "| row | free |\n",
         "a snapshot is the commit it resolved"
     );
-    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | dev-10 |\n");
+    assert_eq!(
+        branch.store.snapshot()?.planned(&task)?,
+        "| row | dev-10 |\n"
+    );
     Ok(())
 }
 
@@ -223,7 +280,8 @@ fn the_plans_of_all_tasks_take_one_search() -> Outcome {
         branch.plan(task, "| row | free |\n", "plan.md")?;
     }
     let searched = Arc::new(Mutex::new(Vec::new()));
-    let store = Store::branch(&branch.root, Writers::Any, Searches(Arc::clone(&searched)));
+    let store =
+        Store::branch(&branch.root, Writers::Any, Searches(Arc::clone(&searched)));
     let old = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
     for snapshot in [store.snapshot()?, store.snapshot()?] {
         for task in &tasks {
@@ -238,8 +296,14 @@ fn the_plans_of_all_tasks_take_one_search() -> Outcome {
         .iter()
         .map(|task| snapshot.planned(task))
         .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(plans, ["| row | free |\n", "| row | dev-10 |\n", "| row | free |\n"]);
-    assert_eq!(*searched.lock().whole(), [old.clone(), format!("{old}..{new}")]);
+    assert_eq!(
+        plans,
+        ["| row | free |\n", "| row | dev-10 |\n", "| row | free |\n"]
+    );
+    assert_eq!(
+        *searched.lock().whole(),
+        [old.clone(), format!("{old}..{new}")]
+    );
     Ok(())
 }
 
@@ -252,7 +316,10 @@ fn a_branch_set_back_has_the_plans_of_its_own_history() -> Outcome {
     branch.plan(&task, "| row | free |\n", "plan.md")?;
     let old = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
     branch.plan(&task, "| row | dev-10 |\n", "plan.md")?;
-    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | dev-10 |\n");
+    assert_eq!(
+        branch.store.snapshot()?.planned(&task)?,
+        "| row | dev-10 |\n"
+    );
     git(&branch.root, &["reset", "-q", "--hard", &old]);
     assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | free |\n");
     Ok(())
@@ -264,7 +331,9 @@ fn a_snapshot_taken_inside_a_write_reads_the_last_write() -> Outcome {
     let branch = Branch::open()?;
     let task = branch.create("planned")?;
     branch.plan(&task, "| row | free |\n", "plan.md")?;
-    let read = branch.store.write(|_| branch.store.snapshot()?.planned(&task))?;
+    let read = branch
+        .store
+        .write(|_| branch.store.snapshot()?.planned(&task))?;
     assert_eq!(read, "| row | free |\n");
     Ok(())
 }

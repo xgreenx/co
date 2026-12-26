@@ -1,11 +1,23 @@
 //! What a log complains of in a stretch of time, so that a new program's faults show beside those of the one before.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Display, Formatter};
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
+    sync::LazyLock,
+};
 
 use co_core::pattern;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use regex::Regex;
 
 /// What differs between two lines of one fault: ids, numbers, commits.
@@ -61,7 +73,11 @@ impl Met {
 /// The cause that `line` names, up to its next field.
 fn cause(line: &str) -> Option<&str> {
     let (_, cause) = line.split_once(CAUSE)?;
-    Some(FIELD.find(cause).map_or(cause, |field| &cause[..field.start()]))
+    Some(
+        FIELD
+            .find(cause)
+            .map_or(cause, |field| &cause[..field.start()]),
+    )
 }
 
 /// A fault known from before that came in another way than then.
@@ -88,7 +104,9 @@ pub enum Grown<'a> {
 impl Display for Grown<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Grown::Caused { line, count } => write!(f, "known, but {count} times for a new cause: {line}"),
+            Grown::Caused { line, count } => {
+                write!(f, "known, but {count} times for a new cause: {line}")
+            }
             Grown::Oftener { line, count, most } => {
                 write!(
                     f,
@@ -106,9 +124,9 @@ impl Faults {
         let mut faults = Faults::default();
         let mut at = None;
         for line in log.lines() {
-            let dated = line
-                .split_once(' ')
-                .and_then(|(time, said)| Some((time.parse::<Timestamp>().ok()?, said.trim_start())));
+            let dated = line.split_once(' ').and_then(|(time, said)| {
+                Some((time.parse::<Timestamp>().ok()?, said.trim_start()))
+            });
             let said = match dated {
                 Some((time, said)) => {
                     at = Some(time);
@@ -123,7 +141,8 @@ impl Faults {
             if let Some(at) = at.filter(|at| fault && from <= *at && *at < to) {
                 let line = VARIES.replace_all(said, "#").into_owned();
                 let words = FIELD.find(&line).filter(|_| line.starts_with("WARN "));
-                let known = line[..words.map_or(line.len(), |field| field.start())].to_owned();
+                let known =
+                    line[..words.map_or(line.len(), |field| field.start())].to_owned();
                 faults.0.entry(known).or_default().0.push((at, line));
             }
         }
@@ -132,7 +151,10 @@ impl Faults {
 
     /// Those that `before` has not, each by its first line and with its count.
     pub fn new_since(&self, before: &Faults) -> Vec<(&str, usize)> {
-        let new = self.0.iter().filter(|(fault, _)| !before.0.contains_key(*fault));
+        let new = self
+            .0
+            .iter()
+            .filter(|(fault, _)| !before.0.contains_key(*fault));
         new.map(|(_, met)| (met.line(), met.0.len())).collect()
     }
 
@@ -146,7 +168,9 @@ impl Faults {
                 let causes = before.causes();
                 let new = met.0.iter().map(|(_, line)| line.as_str());
                 let new: Vec<&str> = new
-                    .filter(|line| cause(line).is_some_and(|cause| !causes.contains(cause)))
+                    .filter(|line| {
+                        cause(line).is_some_and(|cause| !causes.contains(cause))
+                    })
                     .collect();
                 let count = new.len();
                 if let Some(line) = new.first().filter(|_| count >= GROWN) {

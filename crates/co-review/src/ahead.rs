@@ -1,11 +1,25 @@
 //! What the judgements of several requests have in common, read once for all of them.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::time::Instant;
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    time::Instant,
+};
 
-use co_core::{At, PullRequestRef, Repo};
-use co_github::{ByPr, Ci, GitHub, GitHubError, JobAttempt, Look, WorkflowRun};
+use co_core::{
+    At,
+    PullRequestRef,
+    Repo,
+};
+use co_github::{
+    ByPr,
+    Ci,
+    GitHub,
+    GitHubError,
+    JobAttempt,
+    Look,
+    WorkflowRun,
+};
 use co_store::store::ReadStore;
 
 use crate::company::Company;
@@ -35,7 +49,11 @@ impl<K, V> Default for Kept<K, V> {
 
 impl<K: Ord, V: Clone> Kept<K, V> {
     /// The answer for `key`, which `read` reads the first time. One that failed is not kept.
-    fn get(&self, key: K, read: impl FnOnce() -> Result<V, GitHubError>) -> Result<V, GitHubError> {
+    fn get(
+        &self,
+        key: K,
+        read: impl FnOnce() -> Result<V, GitHubError>,
+    ) -> Result<V, GitHubError> {
         if let Some(kept) = self.0.borrow().get(&key) {
             return Ok(kept.clone());
         }
@@ -65,8 +83,13 @@ impl Ahead {
     }
 
     /// The default branch of `repo`.
-    pub(crate) fn branch(&self, github: &impl GitHub, repo: &Repo) -> Result<String, GitHubError> {
-        self.branches.get(repo.clone(), || github.repo_default_branch(repo))
+    pub(crate) fn branch(
+        &self,
+        github: &impl GitHub,
+        repo: &Repo,
+    ) -> Result<String, GitHubError> {
+        self.branches
+            .get(repo.clone(), || github.repo_default_branch(repo))
     }
 
     /// The runs of `workflow` that a push to `branch`, the default one of `repo`, started.
@@ -82,8 +105,14 @@ impl Ahead {
     }
 
     /// The jobs of the run `run`.
-    pub(crate) fn jobs(&self, github: &impl GitHub, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>, GitHubError> {
-        self.jobs.get((repo.clone(), run), || github.job_attempts(repo, run))
+    pub(crate) fn jobs(
+        &self,
+        github: &impl GitHub,
+        repo: &Repo,
+        run: u64,
+    ) -> Result<Vec<JobAttempt>, GitHubError> {
+        self.jobs
+            .get((repo.clone(), run), || github.job_attempts(repo, run))
     }
 }
 
@@ -91,7 +120,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// How `prs` stand, asked of `github` in one go. Where that fails each of them is asked for alone.
     pub fn ahead(&self, github: &impl GitHub, prs: &[PullRequestRef]) -> Ahead {
         let asked = (At::from(self.store.as_ref().now()), Instant::now());
-        let read = github.checks(prs).and_then(|checks| Ok((checks, github.looks(prs)?)));
+        let read = github
+            .checks(prs)
+            .and_then(|checks| Ok((checks, github.looks(prs)?)));
         match read {
             // One that was not read is asked for alone, as one that is not here.
             Ok((checks, looks)) => Ahead {

@@ -1,19 +1,48 @@
 //! The walk from a daemon's caller to its member over real processes: a copy of this test binary named `claude`,
 //! recorded as Claude Code records its session's process, is the caller.
 
-use std::env;
-use std::ffi::OsString;
-use std::fs;
-use std::io::{self, BufRead, BufReader, Read as _, Write as _};
-use std::process::{self, Command, Stdio};
-use std::sync::Arc;
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Read as _,
+        Write as _,
+    },
+    process::{
+        self,
+        Command,
+        Stdio,
+    },
+    sync::Arc,
+};
 
-use co_core::daemon::Caller;
-use co_core::{Home, LauncherRoots, Pid, Refusal, SessionRecord, SessionRecords, System};
+use co_core::{
+    Home,
+    LauncherRoots,
+    Pid,
+    Refusal,
+    SessionRecord,
+    SessionRecords,
+    System,
+    daemon::Caller,
+};
 use co_fixtures::member_name;
-use co_messages::answer::Identify;
-use co_messages::members::{Reach, Staff, Walk};
-use co_store::roster::{Callers, Directory};
+use co_messages::{
+    answer::Identify,
+    members::{
+        Reach,
+        Staff,
+        Walk,
+    },
+};
+use co_store::roster::{
+    Callers,
+    Directory,
+};
 use co_sys::Process;
 
 const ME: &str = "local_me";
@@ -22,7 +51,8 @@ const CHILD_HOME: &str = "CO_WALK_TEST_CHILD_HOME";
 /// The line the claude child prints once its record is written.
 const RECORDED: &str = "co-walk-test: recorded";
 /// The test the claude child runs, in its child part.
-const TEST: &str = "walk::a_caller_whose_pid_version_changed_since_its_connect_is_refused";
+const TEST: &str =
+    "walk::a_caller_whose_pid_version_changed_since_its_connect_is_refused";
 
 /// The staff: one member, `me`, in its own session.
 struct Me;
@@ -58,7 +88,9 @@ fn recorded(home: OsString) {
     fs::write(records.join(format!("{}.json", pid.0)), line).expect("the record");
     println!("{RECORDED}");
     io::stdout().flush().expect("the line out");
-    io::stdin().read_to_end(&mut Vec::new()).expect("the parent's end");
+    io::stdin()
+        .read_to_end(&mut Vec::new())
+        .expect("the parent's end");
 }
 
 /// A caller is named while its pid holds the version it had at its connect, and refused once the version differs, as
@@ -80,7 +112,10 @@ fn a_caller_whose_pid_version_changed_since_its_connect_is_refused() {
         .spawn()
         .expect("the claude child");
     let mut out = BufReader::new(child.stdout.take().expect("its output")).lines();
-    let said = out.by_ref().map_while(Result::ok).any(|line| line == RECORDED);
+    let said = out
+        .by_ref()
+        .map_while(Result::ok)
+        .any(|line| line == RECORDED);
     assert!(said, "the claude child recorded no session");
 
     let pid = i32::try_from(child.id()).expect("a pid");
@@ -92,9 +127,17 @@ fn a_caller_whose_pid_version_changed_since_its_connect_is_refused() {
     };
     let walk = Walk::of(Callers { records, launchers }, Arc::new(Me));
     let ask = |pid_version| walk.asking(&Caller { pid, pid_version });
-    assert_eq!(ask(version).expect("the child's member").name, member_name("me"));
-    let refused = ask(version.wrapping_add(1)).expect_err("a caller whose pid another process took");
-    assert!(refused.reason().contains("ended before"), "{}", refused.reason());
+    assert_eq!(
+        ask(version).expect("the child's member").name,
+        member_name("me")
+    );
+    let refused = ask(version.wrapping_add(1))
+        .expect_err("a caller whose pid another process took");
+    assert!(
+        refused.reason().contains("ended before"),
+        "{}",
+        refused.reason()
+    );
 
     drop(child.stdin.take());
     let rest: Vec<String> = out.map_while(Result::ok).collect();

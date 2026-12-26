@@ -1,5 +1,9 @@
 use co_core::Refusal;
-use co_watch::diskspace::{DiskOf, DiskSpace, Room};
+use co_watch::diskspace::{
+    DiskOf,
+    DiskSpace,
+    Room,
+};
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;

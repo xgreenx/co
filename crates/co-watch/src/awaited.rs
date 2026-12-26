@@ -2,12 +2,24 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Body, Routing};
+use co_core::{
+    Body,
+    Routing,
+};
 use co_github::NoCarry;
-use co_store::What;
-use co_store::roster::Session;
-use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, Task, Tasks as _};
+use co_store::{
+    What,
+    roster::Session,
+    store::{
+        Store,
+        Writer,
+    },
+    task::{
+        LoadError,
+        Task,
+        Tasks as _,
+    },
+};
 
 /// A store whose plans name what their rows wait for.
 pub(crate) trait Awaited {

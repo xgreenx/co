@@ -1,24 +1,60 @@
 //! The settings check at a merge into the company's own repository: the tree that merging the request into a freshly
 //! fetched main makes, laid in a folder of its own, is checked as `co settings check` checks a checkout.
 
-use std::fs;
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    fs,
+    path::Path,
+    time::Duration,
+};
 
 use co_core::{
-    Build, Command, CommandRunner as _, Env, Home, LIMITS, ORIGIN_MAIN, PullRequestRef, Refusal, Sha, System,
+    Build,
+    Command,
+    CommandRunner as _,
+    Env,
+    Home,
+    LIMITS,
+    ORIGIN_MAIN,
+    PullRequestRef,
+    Refusal,
+    Sha,
+    System,
 };
-use co_github::{FetchesMain as _, Merging};
-use co_review::merge::{Files, HeadFiles, MergeRequest};
+use co_github::{
+    FetchesMain as _,
+    Merging,
+};
+use co_review::merge::{
+    Files,
+    HeadFiles,
+    MergeRequest,
+};
 
-use super::check::Found;
-use super::expected::FILE;
-use super::staff::{RollCall, StaffRoll};
-use crate::cmd::hook::repaired::FILE as SHELL;
-use crate::cmd::update::BUILDS;
-use crate::cmd::update::pin::{PIN, Pin};
-use crate::cmd::update::proofs::{Proofs, Tried};
-use crate::provenance::Provenance;
+use super::{
+    check::Found,
+    expected::FILE,
+    staff::{
+        RollCall,
+        StaffRoll,
+    },
+};
+use crate::{
+    cmd::{
+        hook::repaired::FILE as SHELL,
+        update::{
+            BUILDS,
+            pin::{
+                PIN,
+                Pin,
+            },
+            proofs::{
+                Proofs,
+                Tried,
+            },
+        },
+    },
+    provenance::Provenance,
+};
 
 /// How long fetching and laying a tree may take, each step.
 const LAY: Duration = Duration::from_secs(120);
@@ -46,13 +82,23 @@ impl HeadFiles for HeadCheck<'_> {
 impl HeadCheck<'_> {
     /// What it finds at the merge of `pr` at `sha`. Refuses a request whose merge with main conflicts; finds it faulty
     /// where its merge has a fault that main itself doesn't have, and tells main's own faults.
-    pub(crate) fn merging(&self, pr: &PullRequestRef, sha: &Sha) -> Result<Files, Refusal> {
+    pub(crate) fn merging(
+        &self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Files, Refusal> {
         if !pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
             return Ok(Files::Elsewhere);
         }
-        let unchecked = |why: String| Refusal::new(format!("{pr} is not merged: its merge is not checked: {why}"));
+        let unchecked = |why: String| {
+            Refusal::new(format!(
+                "{pr} is not merged: its merge is not checked: {why}"
+            ))
+        };
         let main = self.fetched(sha.as_str()).map_err(unchecked)?;
-        let tree = match Merging::of(self.checkout, &main, sha.as_str()).map_err(|e| unchecked(e.to_string()))? {
+        let tree = match Merging::of(self.checkout, &main, sha.as_str())
+            .map_err(|e| unchecked(e.to_string()))?
+        {
             Merging::Clean(tree) => tree,
             Merging::Conflicts { files, .. } => {
                 let files = files.join(", ");
@@ -94,9 +140,13 @@ impl HeadCheck<'_> {
                 "`co settings check` passes at the merge with main {main}.{strangers}"
             )));
         }
-        let before = self.found(&format!("{main}^{{tree}}"), &staff).map_err(unchecked)?;
+        let before = self
+            .found(&format!("{main}^{{tree}}"), &staff)
+            .map_err(unchecked)?;
         let had = before.listed(before.wrong());
-        let laid = self.laid_by_version(sha.as_str(), &tree).map_err(unchecked)?;
+        let laid = self
+            .laid_by_version(sha.as_str(), &tree)
+            .map_err(unchecked)?;
         let own: Vec<String> = laid.iter().map(|file| Found::differs(file)).collect();
         let mut new = merged.beyond(&before);
         new.retain(|fault| !own.iter().any(|own| own == fault));
@@ -151,18 +201,27 @@ impl HeadCheck<'_> {
 
     /// What `co settings check` finds in the tree of `to` that it does not find in that of `from`, a line each; none where
     /// it finds nothing new.
-    pub(crate) fn new_between(&self, from: &str, to: &str) -> Result<Option<String>, String> {
+    pub(crate) fn new_between(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<Option<String>, String> {
         // The merge asked the staff for each name that a request brought.
         let after = self.found(&format!("{to}^{{tree}}"), &StaffRoll::Unread)?;
         if after.wrong().is_empty() {
             return Ok(None);
         }
-        let new = after.beyond(&self.found(&format!("{from}^{{tree}}"), &StaffRoll::Unread)?);
+        let new =
+            after.beyond(&self.found(&format!("{from}^{{tree}}"), &StaffRoll::Unread)?);
         Ok((!new.is_empty()).then(|| after.listed(new)))
     }
 
     /// Runs git with `words` in the main checkout, `index` its index where given: what it printed.
-    pub(crate) fn git(&self, words: &[&str], index: Option<&Path>) -> Result<String, String> {
+    pub(crate) fn git(
+        &self,
+        words: &[&str],
+        index: Option<&Path>,
+    ) -> Result<String, String> {
         let checkout = self.checkout.display().to_string();
         let argv = ["-C", &checkout].into_iter().chain(words.iter().copied());
         let mut env = self.env.clone();
@@ -180,7 +239,8 @@ impl HeadCheck<'_> {
     fn fetched(&self, sha: &str) -> Result<String, String> {
         let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
         let fetch = ["fetch", "--quiet", "--no-tags", "origin", &main, sha];
-        self.checkout.fetches_main(|| self.git(&fetch, None).map(drop))?;
+        self.checkout
+            .fetches_main(|| self.git(&fetch, None).map(drop))?;
         self.git(
             &[
                 "rev-parse",
@@ -201,7 +261,13 @@ impl HeadCheck<'_> {
         self.git(&["read-tree", "--end-of-options", tree], Some(&index))?;
         let prefix = format!("--prefix={}/", laid.display());
         self.git(
-            &["-c", "core.symlinks=false", "checkout-index", "--all", &prefix],
+            &[
+                "-c",
+                "core.symlinks=false",
+                "checkout-index",
+                "--all",
+                &prefix,
+            ],
             Some(&index),
         )?;
         Found::at(&laid, self.home, self.env, staff).map_err(|e| e.to_string())

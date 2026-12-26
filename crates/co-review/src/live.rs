@@ -1,14 +1,34 @@
 //! A PR as GitHub has it while a record on it is written: its head with the review groups, base and files there, or
 //! its commits for a record at another one.
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::{
+    collections::BTreeSet,
+    path::Path,
+};
 
 use co_core::{
-    Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, Refuses, Sha, ShortSha as _,
+    Config,
+    Decision,
+    GateName,
+    Group,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Refuses,
+    Sha,
+    ShortSha as _,
 };
-use co_github::{GitHub, GitHubError, PullRequest};
-use co_store::task::{Approvals, Judge, Task};
+use co_github::{
+    GitHub,
+    GitHubError,
+    PullRequest,
+};
+use co_store::task::{
+    Approvals,
+    Judge,
+    Task,
+};
 
 use crate::company::CompanyError;
 
@@ -72,7 +92,11 @@ pub struct Reads<'a, G> {
 impl Live {
     /// The PR as `reads` has it for a record at `sha`, else at its head: its commits when `sha` names another one;
     /// none when GitHub does not answer.
-    pub fn read(reads: &Reads<'_, impl GitHub>, pr: &PullRequestRef, sha: Option<&Sha>) -> Option<Live> {
+    pub fn read(
+        reads: &Reads<'_, impl GitHub>,
+        pr: &PullRequestRef,
+        sha: Option<&Sha>,
+    ) -> Option<Live> {
         let Reads { github, config, .. } = *reads;
         let url = pr.to_string();
         let read = || {
@@ -84,7 +108,9 @@ impl Live {
                 let files = github.changed_files(&got)?;
                 let pinned = reads.pinned(&got, &files)?;
                 Read::Head(AtHead {
-                    required: pinned.unwrap_or_else(|| config.required(&pr.repo, &files, GateName::Merge, &[])),
+                    required: pinned.unwrap_or_else(|| {
+                        config.required(&pr.repo, &files, GateName::Merge, &[])
+                    }),
                     base_sha: got.base_sha,
                     files,
                 })
@@ -106,7 +132,11 @@ impl Live {
 
 impl<G: GitHub> Reads<'_, G> {
     /// The groups that `pr` needs in place of all others where `files` is one file whose pinned line alone moves.
-    fn pinned(&self, pr: &PullRequest, files: &[String]) -> Result<Option<Vec<Group>>, GitHubError> {
+    fn pinned(
+        &self,
+        pr: &PullRequest,
+        files: &[String],
+    ) -> Result<Option<Vec<Group>>, GitHubError> {
         let Reads {
             github,
             config,
@@ -117,12 +147,18 @@ impl<G: GitHub> Reads<'_, G> {
         let ([path], Some(base)) = (files, &pr.base_sha) else {
             return Ok(None);
         };
-        if !table.pins.iter().any(|pin| pin.repo == *repo && pin.path == *path) {
+        if !table
+            .pins
+            .iter()
+            .any(|pin| pin.repo == *repo && pin.path == *path)
+        {
             return Ok(None);
         }
         // By its two commits: the PR's own list may be of a later head.
         let change = github.compare(repo, base.as_str(), pr.head_sha.as_str())?;
-        Ok(Judge { table, github }.pin(repo, &change.files, approvals)?.groups())
+        Ok(Judge { table, github }
+            .pin(repo, &change.files, approvals)?
+            .groups())
     }
 }
 
@@ -146,7 +182,11 @@ impl Live {
 
     /// The settle `task` lacks for `pr`: GitHub reports it merged or closed, and the task records it open
     /// or settled otherwise.
-    pub(crate) fn unrecorded_settle(&self, task: &Task, pr: &PullRequestRef) -> Option<PrSettled> {
+    pub(crate) fn unrecorded_settle(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Option<PrSettled> {
         let recorded = task.settled.get(pr).map(|settled| settled.body.state);
         (self.state != PrState::Open && recorded != Some(self.state)).then(|| PrSettled {
             url: pr.clone(),
@@ -167,7 +207,11 @@ pub(crate) struct OnPr<'a> {
 impl<'a> OnPr<'a> {
     /// The PR as GitHub has it, when the record names its live head; refused for an approve or a typed review of any
     /// other commit, or when GitHub did not answer.
-    pub(crate) fn at_head(&self, sha: &Sha, decision: Decision) -> Result<&'a AtHead, CompanyError> {
+    pub(crate) fn at_head(
+        &self,
+        sha: &Sha,
+        decision: Decision,
+    ) -> Result<&'a AtHead, CompanyError> {
         let Some(live) = self.live else {
             return Err(Refusal::new(format!(
                 "GitHub did not answer, so the live head of {} is unknown: the {decision} is not recorded. Run it \
@@ -196,7 +240,11 @@ impl<'a> OnPr<'a> {
 
     /// The review groups a record at `sha` carries: those of the live head, none at another commit, which must be
     /// one of the PR's or one its thread holds an entry at (`in_thread`).
-    pub(crate) fn groups(&self, sha: &Sha, in_thread: bool) -> Result<Vec<Group>, Refusal> {
+    pub(crate) fn groups(
+        &self,
+        sha: &Sha,
+        in_thread: bool,
+    ) -> Result<Vec<Group>, Refusal> {
         if let Some(head) = self.live.and_then(|live| live.at(sha)) {
             return Ok(head.required.clone());
         }
@@ -206,7 +254,10 @@ impl<'a> OnPr<'a> {
         }
         let why = match self.live {
             None => "GitHub did not answer, and".to_owned(),
-            Some(live) => format!("it is no commit of {}, which is at {}, and", self.url, live.head),
+            Some(live) => format!(
+                "it is no commit of {}, which is at {}, and",
+                self.url, live.head
+            ),
         };
         Err(Refusal::new(format!(
             "nothing is recorded at {sha}: {why} the PR's thread holds no entry there."

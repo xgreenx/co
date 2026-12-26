@@ -1,26 +1,70 @@
 //! `msg.decisions` over a store: a member is shown each of the owner's decisions for its open rows once, a restart of
 //! the daemon included, and the line of the message log that keeps it.
 
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::slice;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    slice,
+    sync::Arc,
+};
 
-use co_core::company::OWNER;
-use co_core::{At, Build, CompanySession, Config, HookRoom, ReposAdded};
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::tasks::{AT, TaskFolder, session};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, WORDS_DECIDE};
-use co_messages::members::KeptStaff;
-use co_messages::messages::WATCHER;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Record, Sent, Wake};
-use co_messages::messages::room::Room;
-use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
-use co_store::roster::Change;
-use co_store::store::{CURRENT, StoreError};
-use co_store::task::{TaskFile, Tasks as _};
+use co_core::{
+    At,
+    Build,
+    CompanySession,
+    Config,
+    HookRoom,
+    ReposAdded,
+    company::OWNER,
+};
+use co_fixtures::{
+    clock::StoppedAt,
+    tasks::{
+        AT,
+        TaskFolder,
+        session,
+    },
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
+    WORDS_DECIDE,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        WATCHER,
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Record,
+            Sent,
+            Wake,
+        },
+        room::Room,
+    },
+    msg::decisions::{
+        Decisions as _,
+        StoreDecisions,
+    },
+};
+use co_store::{
+    roster::Change,
+    store::{
+        CURRENT,
+        StoreError,
+    },
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -65,7 +109,10 @@ impl Company {
 
     /// Writes the task's plan as an editor does, past the store.
     fn edit(&self, text: &str) -> Outcome {
-        Ok(fs::write(self.folder.root().join(&self.task).join("plan.md"), text)?)
+        Ok(fs::write(
+            self.folder.root().join(&self.task).join("plan.md"),
+            text,
+        )?)
     }
 
     /// Records that the owner stopped all work but `except`.
@@ -86,7 +133,10 @@ impl Company {
     fn decide(&self, settles: &str, rows: &[&str]) -> Outcome {
         let level = Level::Task {
             task: self.task.parse()?,
-            rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
+            rows: rows
+                .iter()
+                .map(|row| row.parse())
+                .collect::<Result<_, _>>()?,
         };
         self.decide_for(settles, Reach::of(level, Ends::Task)?, None)
     }
@@ -156,7 +206,13 @@ impl Daemon {
     /// The notice that a post of `local_<key>` finds sent to it; none when nothing is new.
     fn told(&self, key: &str) -> Result<Option<Sent>, Box<dyn Error>> {
         let member: CompanySession = format!("local_{key}").parse()?;
-        let unread = |mailroom: &Mailroom| mailroom.inbox(member.as_str()).unread().cloned().collect::<Vec<_>>();
+        let unread = |mailroom: &Mailroom| {
+            mailroom
+                .inbox(member.as_str())
+                .unread()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         let before = self.room.read(unread).len();
         self.decisions.tell(&member)?;
         Ok(self.room.read(unread).into_iter().nth(before))
@@ -164,7 +220,10 @@ impl Daemon {
 
     /// What each decision settles that `local_<key>` is told as new.
     fn new_for(&self, key: &str) -> Result<Vec<String>, Box<dyn Error>> {
-        Ok(self.told(key)?.map(|sent| settled(&sent.text)).unwrap_or_default())
+        Ok(self
+            .told(key)?
+            .map(|sent| settled(&sent.text))
+            .unwrap_or_default())
     }
 
     /// The decisions in force for the developer.
@@ -176,7 +235,12 @@ impl Daemon {
 /// What each decision in `text` settles, by its line `- P-… <day>: <settles> (…)`.
 fn settled(text: &str) -> Vec<String> {
     text.lines()
-        .filter_map(|line| line.strip_prefix("- ")?.split_once(": ")?.1.split_once(" ("))
+        .filter_map(|line| {
+            line.strip_prefix("- ")?
+                .split_once(": ")?
+                .1
+                .split_once(" (")
+        })
         .map(|(settles, _)| settles.to_owned())
         .collect()
 }
@@ -212,9 +276,12 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     let added = ReposAdded {
         repos: vec!["acme/site".to_owned()],
     };
-    company
-        .folder
-        .append(&company.task, &session("local_manager"), added.into(), None)?;
+    company.folder.append(
+        &company.task,
+        &session("local_manager"),
+        added.into(),
+        None,
+    )?;
     let standing = |level| Reach::of(level, Ends::Replaced);
     company.decide_for("it is old", standing(Level::Company)?, None)?;
     company.decide("the page is blue", &["A"])?;
@@ -222,9 +289,21 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
     assert_eq!(daemon.new_for("architect")?, [""; 0]);
     let repo = company.folder.shared().load(&company.task)?.repos[0].parse()?;
-    company.decide_for("all is plain", standing(Level::Company)?, Some("dry-developer"))?;
-    company.decide_for("the page is small", standing(Level::Repository(repo))?, None)?;
-    company.decide_for("the site is quick", standing(Level::Project("site".parse()?))?, None)?;
+    company.decide_for(
+        "all is plain",
+        standing(Level::Company)?,
+        Some("dry-developer"),
+    )?;
+    company.decide_for(
+        "the page is small",
+        standing(Level::Repository(repo))?,
+        None,
+    )?;
+    company.decide_for(
+        "the site is quick",
+        standing(Level::Project("site".parse()?))?,
+        None,
+    )?;
     company.decide_for(
         "no more of it",
         standing(Level::Repository("acme/other".parse()?))?,
@@ -235,8 +314,15 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     let started = daemon.in_force(HookRoom::hook())?.ok_or("nothing holds")?;
     assert_eq!(settled(&started), ["the page is blue"]);
     let wide = ["the page is small", "the site is quick"];
-    assert_eq!(daemon.new_for("developer")?, wide, "it wrote the first itself");
-    assert_eq!(daemon.new_for("architect")?, ["all is plain", wide[0], wide[1]]);
+    assert_eq!(
+        daemon.new_for("developer")?,
+        wide,
+        "it wrote the first itself"
+    );
+    assert_eq!(
+        daemon.new_for("architect")?,
+        ["all is plain", wide[0], wide[1]]
+    );
     let daemon = company.daemon()?;
     for key in ["developer", "architect"] {
         assert_eq!(daemon.new_for(key)?, [""; 0], "once, after a restart too");
@@ -344,7 +430,10 @@ fn a_whole_task_s_decisions_are_counted_before_the_rows_own() -> Outcome {
     company.decide("the page is blue", &["A"])?;
     let text = daemon.told("developer")?.ok_or("nothing is told")?.text;
     assert_eq!(settled(&text), ["the page is blue"]);
-    let counted = format!("\n20 more for whole tasks: `co decision list {}`.", company.task);
+    let counted = format!(
+        "\n20 more for whole tasks: `co decision list {}`.",
+        company.task
+    );
     assert!(text.ends_with(&counted), "{text}");
     Ok(())
 }
@@ -380,7 +469,10 @@ fn a_look_reads_nothing_until_the_store_is_written() -> Outcome {
     company.edit(&PLAN.replace("dry-architect", "dry-developer"))?;
     assert_eq!(daemon.new_for("developer")?, [""; 0]);
     company.decide("the log is plain", &["B"])?;
-    assert_eq!(daemon.new_for("developer")?, ["the log is short", "the log is plain"]);
+    assert_eq!(
+        daemon.new_for("developer")?,
+        ["the log is short", "the log is plain"]
+    );
     Ok(())
 }
 
@@ -412,7 +504,9 @@ fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
     );
     assert!(line.starts_with(&kept), "{line}");
     let read: Record = serde_json::from_str(line)?;
-    assert!(matches!(read, Record::DecisionsShown(shown) if shown.member == "local_developer"));
+    assert!(
+        matches!(read, Record::DecisionsShown(shown) if shown.member == "local_developer")
+    );
     Ok(())
 }
 
@@ -425,7 +519,10 @@ fn decisions_without_room_beside_the_stopped_rows_come_as_a_message() -> Outcome
     company.decide("the page is blue", &["A"])?;
     company.hold(&[format!("{}/A", company.task)])?;
     let daemon = company.daemon()?;
-    let stopped = format!("{}\nStopped, so do no work on them: {}/B.", *WORDS_DECIDE, company.task);
+    let stopped = format!(
+        "{}\nStopped, so do no work on them: {}/B.",
+        *WORDS_DECIDE, company.task
+    );
     let mut room = HookRoom::hook();
     assert!(room.take(&"x".repeat(HookRoom::KEPT - stopped.encode_utf16().count())));
     assert_eq!(daemon.in_force(room)?, Some(stopped));

@@ -1,15 +1,33 @@
 //! `scopes.toml`: what a change touches, such as SQL, a lock or a public item, told by its changed lines.
 
-use std::collections::HashSet;
-use std::fmt;
-use std::ops::Range;
+use std::{
+    collections::HashSet,
+    fmt,
+    ops::Range,
+};
 
-use co_core::{Build, ConfigError, checked_text};
+use co_core::{
+    Build,
+    ConfigError,
+    checked_text,
+};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::lines::{AnyOf, Line, Regexp};
-use crate::outside::{CallId, ChangedFile};
+use crate::{
+    lines::{
+        AnyOf,
+        Line,
+        Regexp,
+    },
+    outside::{
+        CallId,
+        ChangedFile,
+    },
+};
 
 /// The settings' name in the build folder.
 const SCOPES: &str = "scopes.toml";
@@ -44,7 +62,9 @@ impl Sides<Items> {
     /// Whether `line` stands in one of them, on its own side.
     fn hold(&self, line: &Line<'_>) -> bool {
         let items = if line.added { &self.head } else { &self.base };
-        items.iter().any(|item| item.contains(&line.at.saturating_sub(1)))
+        items
+            .iter()
+            .any(|item| item.contains(&line.at.saturating_sub(1)))
     }
 }
 
@@ -132,8 +152,15 @@ impl Telling {
     }
 
     /// The lines of `mine` that one matches, but for those whose name a line of `others` has too.
-    fn told_by<'a, 'l>(&'a self, mine: &'a [Line<'l>], others: &[Line<'l>]) -> impl Iterator<Item = &'a Line<'l>> {
-        let kept: HashSet<&str> = others.iter().filter_map(|line| self.name_in(line.text)?).collect();
+    fn told_by<'a, 'l>(
+        &'a self,
+        mine: &'a [Line<'l>],
+        others: &[Line<'l>],
+    ) -> impl Iterator<Item = &'a Line<'l>> {
+        let kept: HashSet<&str> = others
+            .iter()
+            .filter_map(|line| self.name_in(line.text)?)
+            .collect();
         mine.iter().filter(move |line| {
             let named = self.name_in(line.text);
             named.is_some_and(|name| !name.is_some_and(|name| kept.contains(name)))
@@ -220,32 +247,42 @@ impl Scopes {
         let lines = Line::all(files.iter().map(|file| file.patch));
         let texts: Vec<Sides<Vec<&str>>> = (0..)
             .zip(files)
-            .map(|(at, file)| Sides::of(file.text, lines.iter().filter(|line| line.file == at)))
+            .map(|(at, file)| {
+                Sides::of(file.text, lines.iter().filter(|line| line.file == at))
+            })
             .collect();
-        let tests: Vec<Sides<Items>> = texts.iter().map(|text| text.items(&self.tests)).collect();
+        let tests: Vec<Sides<Items>> =
+            texts.iter().map(|text| text.items(&self.tests)).collect();
         let mut found = Vec::new();
         for scope in &self.scope {
-            let read: Vec<bool> = files.iter().map(|file| scope.reads(file.path, &self.skip)).collect();
+            let read: Vec<bool> = files
+                .iter()
+                .map(|file| scope.reads(file.path, &self.skip))
+                .collect();
             let within: Option<Vec<Sides<Items>>> = scope
                 .within
                 .as_ref()
                 .map(|marks| texts.iter().map(|text| text.items(marks)).collect());
-            let stands =
-                |items: &[Sides<Items>], line: &Line<'_>| items.get(line.file).is_some_and(|items| items.hold(line));
+            let stands = |items: &[Sides<Items>], line: &Line<'_>| {
+                items.get(line.file).is_some_and(|items| items.hold(line))
+            };
             let reads = |line: &Line<'_>| {
                 read.get(line.file).is_some_and(|read| *read)
                     && !self.comment.0.is_match(line.text)
                     && !stands(&tests, line)
                     && within.as_deref().is_none_or(|within| stands(within, line))
             };
-            let (added, removed): (Vec<_>, Vec<_>) = Line::unmoved(lines.iter().copied().filter(reads).collect())
-                .into_iter()
-                .partition(|line| line.added);
+            let (added, removed): (Vec<_>, Vec<_>) =
+                Line::unmoved(lines.iter().copied().filter(reads).collect())
+                    .into_iter()
+                    .partition(|line| line.added);
             let told = scope
                 .added
                 .told_by(&added, &removed)
                 .chain(scope.removed.told_by(&removed, &added));
-            let told: Vec<&Line<'_>> = told.filter(|line| !scope.unless.0.is_match(line.text)).collect();
+            let told: Vec<&Line<'_>> = told
+                .filter(|line| !scope.unless.0.is_match(line.text))
+                .collect();
             if told.len() >= scope.lines {
                 found.extend(told.into_iter().filter_map(|line| {
                     let ChangedFile { path, text, .. } = files.get(line.file)?;
@@ -267,6 +304,7 @@ impl Scopes {
 impl Scope {
     /// Whether it reads the file at `path`, when the settings leave out `skip`.
     fn reads(&self, path: &str, skip: &AnyOf) -> bool {
-        self.files.0.is_match(path) && !self.skip.as_ref().unwrap_or(skip).0.is_match(path)
+        self.files.0.is_match(path)
+            && !self.skip.as_ref().unwrap_or(skip).0.is_match(path)
     }
 }

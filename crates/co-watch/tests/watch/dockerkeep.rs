@@ -1,22 +1,64 @@
 //! The keeper of Docker's machine, against a stand-in for `colima` and `docker` that writes down each call. Its clock
 //! stands far ahead of the wall clock, so that nothing but the test moves it; an ask makes the keeper look at it.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{At, Command, CommandRunner, Done, Home, MANAGER, Refusal, RunError};
-use co_docker::{AskExtend, AskHold, DockerRules, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
-use co_messages::answer::Answer;
-use co_messages::doubles::Planted;
-use co_messages::envelope::Asking;
-use co_messages::messages::room::Part;
+use co_core::{
+    At,
+    Command,
+    CommandRunner,
+    Done,
+    Home,
+    MANAGER,
+    Refusal,
+    RunError,
+};
+use co_docker::{
+    AskExtend,
+    AskHold,
+    DockerRules,
+    DoneRoute,
+    ExtendRoute,
+    Holder,
+    OwnersMachine as _,
+    Power,
+    Wish,
+};
+use co_messages::{
+    answer::Answer,
+    doubles::Planted,
+    envelope::Asking,
+    messages::room::Part,
+};
 use co_store::roster::Change;
-use co_watch::dockerkeep::{Coming, DockerDesk, DockerKeep, Keeping};
-use jiff::{SignedDuration, Timestamp};
+use co_watch::dockerkeep::{
+    Coming,
+    DockerDesk,
+    DockerKeep,
+    Keeping,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::duties::Desk;
 
@@ -146,7 +188,11 @@ impl CommandRunner for Mac {
         }
         if let Some(verb) = verb {
             // Nobody listens in a test that reads the calls alone.
-            self.heard.lock().expect("the ear").send(verb.to_owned()).ok();
+            self.heard
+                .lock()
+                .expect("the ear")
+                .send(verb.to_owned())
+                .ok();
         }
         Ok(Done {
             program: argv[0].clone(),
@@ -179,7 +225,8 @@ impl Bench {
         let desk = Desk::new();
         desk.at(FIRST);
         let home = tempfile::tempdir().expect("a home");
-        fs::create_dir_all(home.path().join(".colima/default")).expect("the machine's folder");
+        fs::create_dir_all(home.path().join(".colima/default"))
+            .expect("the machine's folder");
         let (ear, heard) = mpsc::channel();
         let mac = Arc::new(Mac {
             on: Mutex::new(on),
@@ -288,7 +335,8 @@ impl Bench {
             .hold(name.parse().expect("a name"), ask("the test"))
             .and_then(Coming::wait);
         self.settle();
-        held.map(|held| held.until).map_err(|refused| refused.to_string())
+        held.map(|held| held.until)
+            .map_err(|refused| refused.to_string())
     }
 
     fn power(&self) -> Power {
@@ -314,7 +362,13 @@ impl Bench {
     /// The texts `member` has not read.
     fn told(&self, member: &str) -> Vec<String> {
         let room = &self.desk.duties.sends.room;
-        room.read(|mailroom| mailroom.inbox(member).unread().map(|sent| sent.text.clone()).collect())
+        room.read(|mailroom| {
+            mailroom
+                .inbox(member)
+                .unread()
+                .map(|sent| sent.text.clone())
+                .collect()
+        })
     }
 }
 
@@ -355,7 +409,11 @@ fn a_machine_whose_holder_never_comes_back_goes_off() {
     assert_eq!(bench.extend("dry-developer"), Ok(moment("10:50")));
     for still in ["10:36", "10:54"] {
         bench.at(still);
-        assert_eq!((bench.power(), bench.mac.calls()), (Power::On, vec![]), "{still}");
+        assert_eq!(
+            (bench.power(), bench.mac.calls()),
+            (Power::On, vec![]),
+            "{still}"
+        );
     }
     bench.at("10:55");
     assert_eq!(
@@ -382,7 +440,9 @@ fn docker_is_told_of_from_its_answer_to_a_hold_until_the_machine_goes_off() {
     let bench = Bench::new();
     let heard = bench.keep().heard();
     bench.mac.break_at(&[Fault::Silent]);
-    bench.hold("dry-developer").expect_err("a Docker that says nothing");
+    bench
+        .hold("dry-developer")
+        .expect_err("a Docker that says nothing");
     assert!(!heard.answers(), "on, and silent");
 
     bench.mac.break_at(&[]);
@@ -392,8 +452,9 @@ fn docker_is_told_of_from_its_answer_to_a_hold_until_the_machine_goes_off() {
 
     let (tell, told) = mpsc::channel();
     let amid = heard.clone();
-    *bench.mac.amid.lock().expect("what comes meanwhile") =
-        Some(Box::new(move || tell.send(amid.answers()).expect("the test listens")));
+    *bench.mac.amid.lock().expect("what comes meanwhile") = Some(Box::new(move || {
+        tell.send(amid.answers()).expect("the test listens")
+    }));
     bench.at("10:35");
     assert_eq!(told.recv_timeout(SOON), Ok(false), "its containers end");
     assert_eq!((bench.power(), heard.answers()), (Power::Off, false));
@@ -405,7 +466,11 @@ fn docker_is_told_of_from_its_answer_to_a_hold_until_the_machine_goes_off() {
     fs::write(bench.mac.folder().join("stopped"), "").expect("the folder changes");
     bench.hears("list");
     bench.settle();
-    assert_eq!((bench.power(), heard.answers()), (Power::Off, false), "stopped by hand");
+    assert_eq!(
+        (bench.power(), heard.answers()),
+        (Power::Off, false),
+        "stopped by hand"
+    );
 }
 
 /// Breaks: tell of Docker at a hold alone; or, as the daemon starts, of one that says nothing or that nobody holds.
@@ -581,7 +646,11 @@ fn the_owner_holds_it_and_reads_what_became_of_it() {
     let held = wish(Wish::Hold);
     assert!(room.moves(Part::Disk) > moves);
     assert_eq!((held.power, held.refused), (Power::On, None));
-    let holds: Vec<(Holder, Timestamp)> = held.holds.into_iter().map(|hold| (hold.holder, hold.until)).collect();
+    let holds: Vec<(Holder, Timestamp)> = held
+        .holds
+        .into_iter()
+        .map(|hold| (hold.holder, hold.until))
+        .collect();
     assert_eq!(holds, [(Holder::Owner, moment("10:30"))]);
     let moves = room.moves(Part::Disk);
     bench.settle();
@@ -619,7 +688,10 @@ fn a_stop_that_ends_nothing_is_forced_and_then_told_once() {
     bench.mac.break_at(&[Fault::Stop]);
     bench.at("10:35");
     let forced = ["end containers", "trim", "stop", "force"].map(str::to_owned);
-    assert_eq!((bench.power(), bench.mac.calls()), (Power::Off, forced.to_vec()));
+    assert_eq!(
+        (bench.power(), bench.mac.calls()),
+        (Power::Off, forced.to_vec())
+    );
 
     bench.hold("dry-developer").expect("a hold");
     bench.mac.break_at(&[Fault::Stop, Fault::Force]);
@@ -627,10 +699,18 @@ fn a_stop_that_ends_nothing_is_forced_and_then_told_once() {
         bench.at(now);
         assert_eq!(bench.power(), Power::On);
     }
-    let forced = bench.mac.calls().iter().filter(|call| *call == "force").count();
+    let forced = bench
+        .mac
+        .calls()
+        .iter()
+        .filter(|call| *call == "force")
+        .count();
     assert_eq!(forced, 2, "at 11:10 and five minutes later");
     let failed = bench.told("local_manager");
-    let failed = failed.iter().filter(|text| text.contains("did not go off")).count();
+    let failed = failed
+        .iter()
+        .filter(|text| text.contains("did not go off"))
+        .count();
     assert_eq!(failed, 1, "{MANAGER} hears of it once");
 }
 
@@ -700,7 +780,10 @@ fn a_hold_taken_while_it_goes_off_keeps_it_on() {
     assert_eq!((looked, held.stopped), (Power::Stopping, true));
     assert_eq!(
         (bench.power(), bench.mac.calls()),
-        (Power::On, vec!["end containers".to_owned(), "trim".to_owned()])
+        (
+            Power::On,
+            vec!["end containers".to_owned(), "trim".to_owned()]
+        )
     );
 }
 
@@ -732,10 +815,16 @@ fn the_holder_is_reminded_once_with_what_it_can_do() {
 fn a_hold_names_a_task_and_no_credential() {
     let bench = Bench::new();
     let refused = |ask: AskHold| -> Refusal {
-        let held = bench.asks().hold("dry-developer".parse().expect("a name"), ask);
+        let held = bench
+            .asks()
+            .hold("dry-developer".parse().expect("a name"), ask);
         held.err().expect("a refusal")
     };
-    assert!(refused(ask("with ghp_planted")).to_string().contains("credential"));
+    assert!(
+        refused(ask("with ghp_planted"))
+            .to_string()
+            .contains("credential")
+    );
     refused(AskHold {
         task: "T-0999".parse().expect("a task"),
         ..ask("the test")
@@ -769,7 +858,10 @@ fn a_kernel_that_stays_the_same_for_45_days_is_told_of_once() {
         bench.hold("dry-developer").expect("the machine");
         let kernel = bench.asks().stands().kernel.expect("a kernel");
         let now = format!("{day}T10:00:00Z").parse().expect("a moment");
-        (kernel.old(now).is_some(), bench.told("local_team-lead").len())
+        (
+            kernel.old(now).is_some(),
+            bench.told("local_team-lead").len(),
+        )
     };
     assert_eq!(hold_on(&bench, "2100-01-01"), (false, 0));
     assert_eq!(hold_on(&bench, "2100-02-15"), (false, 0));
@@ -778,7 +870,9 @@ fn a_kernel_that_stays_the_same_for_45_days_is_told_of_once() {
     let told = bench.told("local_team-lead");
     assert_eq!(
         told,
-        ["The kernel of Docker's machine is old: 6.8.0-1 for 46 days, since 2100-01-01. Nothing renews it by itself."]
+        [
+            "The kernel of Docker's machine is old: 6.8.0-1 for 46 days, since 2100-01-01. Nothing renews it by itself."
+        ]
     );
     bench.restart();
     assert_eq!(hold_on(&bench, "2100-02-17"), (true, 1));

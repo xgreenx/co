@@ -2,15 +2,36 @@
 //! summarising, or researching a question on the web. It starts with a short system prompt and only the tools the job
 //! needs. It loads no settings, hooks, CLAUDE.md, auto-memory, skills or MCP servers, and signs in as a wake does.
 
-use std::fmt;
-use std::io;
-use std::path::{Component, PathBuf};
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    fmt,
+    io,
+    path::{
+        Component,
+        PathBuf,
+    },
+    str::FromStr,
+    time::Duration,
+};
 
-use co_core::company::{JUDGE_MODEL, READ_MODEL, SEARCH_MODEL};
-use co_core::{Command, CommandRunner, Env, Home, RunError};
-use co_usage::{Headless, HeadlessEnd, JobSpend, SignedIn as _, Tokens};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    Home,
+    RunError,
+    company::{
+        JUDGE_MODEL,
+        READ_MODEL,
+        SEARCH_MODEL,
+    },
+};
+use co_usage::{
+    Headless,
+    HeadlessEnd,
+    JobSpend,
+    SignedIn as _,
+    Tokens,
+};
 use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use thiserror::Error;
@@ -45,9 +66,14 @@ impl Model {
     }
 
     /// The answer claude prints when `runner` runs `command`, which starts it on this model.
-    pub(crate) fn answer(self, runner: &dyn CommandRunner, command: &Command<'_>) -> Result<Answer, AgentError> {
+    pub(crate) fn answer(
+        self,
+        runner: &dyn CommandRunner,
+        command: &Command<'_>,
+    ) -> Result<Answer, AgentError> {
         let done = runner.run(command)?;
-        let Ok(ending) = serde_json::from_slice::<HeadlessEnd<IgnoredAny>>(&done.stdout) else {
+        let Ok(ending) = serde_json::from_slice::<HeadlessEnd<IgnoredAny>>(&done.stdout)
+        else {
             return Err(AgentError::Unanswered {
                 code: done.code,
                 said: done.said(),
@@ -102,7 +128,10 @@ impl Folders {
     /// `dirs`, each resolved. A folder that does not exist is refused, and so is the home folder, a folder that holds
     /// it, or one inside a hidden folder of it, where sign-ins and keys live.
     pub fn of(dirs: &[PathBuf], home: &Home) -> Result<Folders, AgentError> {
-        let home = home.path().canonicalize().unwrap_or_else(|_| home.path().to_owned());
+        let home = home
+            .path()
+            .canonicalize()
+            .unwrap_or_else(|_| home.path().to_owned());
         dirs.iter()
             .map(|dir| {
                 let resolved = dir.canonicalize().map_err(|source| AgentError::Folder {
@@ -248,7 +277,12 @@ Answer in short plain sentences, with no preamble and no account of your steps. 
 answer the job, say what is missing.";
 
     /// The job `text` on `model`, given the web or `folders` to read; an empty text is refused.
-    pub fn of(text: String, model: Model, web: bool, folders: Folders) -> Result<Job, AgentError> {
+    pub fn of(
+        text: String,
+        model: Model,
+        web: bool,
+        folders: Folders,
+    ) -> Result<Job, AgentError> {
         if text.trim().is_empty() {
             return Err(AgentError::Empty);
         }
@@ -262,7 +296,12 @@ answer the job, say what is missing.";
 
     /// The answer the agent printed, run by `runner` for the caller whose home is `home` and whose environment is
     /// `parent`.
-    pub fn answer(&self, runner: &dyn CommandRunner, home: &Home, parent: &Env) -> Result<Answer, AgentError> {
+    pub fn answer(
+        &self,
+        runner: &dyn CommandRunner,
+        home: &Home,
+        parent: &Env,
+    ) -> Result<Answer, AgentError> {
         self.model.answer(runner, &self.command(home, parent))
     }
 

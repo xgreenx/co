@@ -1,9 +1,14 @@
 use std::sync::Arc;
 
 use co_core::Refusal;
-use co_watch::calls::{self, Calls};
-use co_watch::duty::Records;
-use co_watch::recalls::Pushes;
+use co_watch::{
+    calls::{
+        self,
+        Calls,
+    },
+    duty::Records,
+    recalls::Pushes,
+};
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
@@ -28,7 +33,11 @@ impl Starting<'_> {
             attendance: self.present()?,
             news: calls.clone(),
             board: board.clone(),
-            pushes: Pushes(Records::of(&daemon.home, &daemon.id).folder.join(Pushes::FILE)),
+            pushes: Pushes(
+                Records::of(&daemon.home, &daemon.id)
+                    .folder
+                    .join(Pushes::FILE),
+            ),
             looked: calls::Looked::default(),
         };
         self.start(calls)?;

@@ -1,22 +1,57 @@
 //! The co daemon's client: one request line out and one reply line back, within the caller's deadline; and the
 //! store id and home that name its socket.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::mpsc;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
-
-use co_core::company::LAUNCHD_PREFIX;
-use co_core::daemon::{
-    Caller, Handler, NoSocket, Reply, Request, Route, SOCKET_PATH_MAX, Serves, Socket, Stamp, Stamped, StoreId,
-    StoreKind, Unanswered, ask,
+use std::{
+    io::{
+        BufRead,
+        BufReader,
+        Read,
+        Write,
+    },
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
+    },
+    path::PathBuf,
+    process::Command,
+    sync::mpsc,
+    thread::{
+        self,
+        JoinHandle,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
 };
-use co_core::{Home, Refusal};
+
+use co_core::{
+    Home,
+    Refusal,
+    company::LAUNCHD_PREFIX,
+    daemon::{
+        Caller,
+        Handler,
+        NoSocket,
+        Reply,
+        Request,
+        Route,
+        SOCKET_PATH_MAX,
+        Serves,
+        Socket,
+        Stamp,
+        Stamped,
+        StoreId,
+        StoreKind,
+        Unanswered,
+        ask,
+    },
+};
 use co_fixtures::daemon::Played;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
@@ -75,7 +110,10 @@ impl Fake {
             .tempdir_in("/tmp")
             .expect("a short folder");
         let path = folder.path().join("d.sock");
-        Fake { _folder: folder, path }
+        Fake {
+            _folder: folder,
+            path,
+        }
     }
 
     /// The socket, whose restart a call waits [`SHORT`] for, so a test of no daemon ends soon.
@@ -91,7 +129,10 @@ impl Fake {
     }
 
     /// Serves one connection with `serve`, which reads the request line itself; the handle gives what it returns.
-    fn serve<T: Send + 'static>(&self, serve: impl FnOnce(UnixStream) -> T + Send + 'static) -> JoinHandle<T> {
+    fn serve<T: Send + 'static>(
+        &self,
+        serve: impl FnOnce(UnixStream) -> T + Send + 'static,
+    ) -> JoinHandle<T> {
         let listener = UnixListener::bind(&self.path).expect("the socket binds");
         thread::spawn(move || {
             let (stream, _) = listener.accept().expect("a connection");
@@ -104,21 +145,31 @@ impl Fake {
         let (sent, heard) = mpsc::channel();
         let server = self.serve(move |stream| {
             let mut request = String::new();
-            BufReader::new(&stream).read_line(&mut request).expect("a request line");
+            BufReader::new(&stream)
+                .read_line(&mut request)
+                .expect("a request line");
             sent.send(request).expect("the test listens");
-            (&stream).write_all(reply.as_bytes()).expect("the reply is written");
+            (&stream)
+                .write_all(reply.as_bytes())
+                .expect("the reply is written");
         });
         (server, heard)
     }
 
     /// Serves one connection with `reply` as the daemon writes it.
-    fn reply<T: Serialize>(&self, reply: &Reply<T>) -> (JoinHandle<()>, mpsc::Receiver<String>) {
+    fn reply<T: Serialize>(
+        &self,
+        reply: &Reply<T>,
+    ) -> (JoinHandle<()>, mpsc::Receiver<String>) {
         self.answer(Fake::line(reply))
     }
 
     /// `reply` as one line.
     fn line<T: Serialize>(reply: &Reply<T>) -> String {
-        format!("{}\n", serde_json::to_string(reply).expect("a reply serializes"))
+        format!(
+            "{}\n",
+            serde_json::to_string(reply).expect("a reply serializes")
+        )
     }
 }
 
@@ -140,10 +191,15 @@ impl Serves for Repeats {
 impl Repeats {
     /// The daemon's reply to `ask` from a peer.
     fn reply<Q: Serialize>(ask: Q) -> Reply<Said> {
-        let caller = Caller { pid: 1, pid_version: 1 };
+        let caller = Caller {
+            pid: 1,
+            pid_version: 1,
+        };
         let ask = to_raw_value(&ask).expect("the ask as JSON");
         match Repeats.handle(&caller, Echo::NAME, &ask) {
-            Reply::Answer(answer) => Reply::Answer(serde_json::from_str(answer.get()).expect("the route's answer")),
+            Reply::Answer(answer) => Reply::Answer(
+                serde_json::from_str(answer.get()).expect("the route's answer"),
+            ),
             Reply::Refused(reason) => Reply::Refused(reason),
         }
     }
@@ -153,7 +209,10 @@ impl Repeats {
 fn an_answer_in_its_route_s_types_is_served_as_that_route() {
     assert_eq!(Repeats.routes(), [Echo::NAME]);
     assert_eq!(Repeats::reply(said("hello")), Reply::Answer(said("hello")));
-    assert_eq!(Repeats::reply(said("")), Reply::Refused("nothing to repeat".to_owned()));
+    assert_eq!(
+        Repeats::reply(said("")),
+        Reply::Refused("nothing to repeat".to_owned())
+    );
 }
 
 #[test]
@@ -172,7 +231,11 @@ fn a_route_is_asked_in_one_line_and_its_answer_read_back() {
     let answer = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect("an answer");
     assert_eq!(answer, said("hi back"));
     let request = heard.recv().expect("the request");
-    assert_eq!(request.find('\n'), Some(request.len() - 1), "one line: {request:?}");
+    assert_eq!(
+        request.find('\n'),
+        Some(request.len() - 1),
+        "one line: {request:?}"
+    );
     let parsed: Request<Said> = serde_json::from_str(&request).expect("a request");
     assert_eq!(
         parsed,
@@ -187,7 +250,8 @@ fn a_route_is_asked_in_one_line_and_its_answer_read_back() {
 #[test]
 fn the_daemon_s_refusal_reaches_the_member_as_its_reason() {
     let fake = Fake::new();
-    let (server, _heard) = fake.reply(&Reply::<Said>::Refused("no route test.echo".to_owned()));
+    let (server, _heard) =
+        fake.reply(&Reply::<Said>::Refused("no route test.echo".to_owned()));
     let refused = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("refused");
     assert!(
         matches!(&refused, Unanswered::Refused(reason) if reason == "no route test.echo"),
@@ -200,8 +264,10 @@ fn the_daemon_s_refusal_reaches_the_member_as_its_reason() {
 #[test]
 fn a_reply_is_one_line_and_what_follows_it_is_not_read() {
     let fake = Fake::new();
-    let (server, _heard) =
-        fake.answer(Fake::line(&Reply::Answer(said("first"))) + &Fake::line(&Reply::Answer(said("second"))));
+    let (server, _heard) = fake.answer(
+        Fake::line(&Reply::Answer(said("first")))
+            + &Fake::line(&Reply::Answer(said("second"))),
+    );
     assert_eq!(
         ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect("an answer"),
         said("first")
@@ -212,9 +278,16 @@ fn a_reply_is_one_line_and_what_follows_it_is_not_read() {
 #[test]
 fn no_socket_is_a_daemon_not_running() {
     let fake = Fake::new();
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
-    assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
-    assert_eq!(Refusal::from(unanswered).to_string(), "co daemon not answering");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
+    assert!(
+        matches!(unanswered, Unanswered::NotRunning),
+        "{unanswered:?}"
+    );
+    assert_eq!(
+        Refusal::from(unanswered).to_string(),
+        "co daemon not answering"
+    );
 }
 
 #[test]
@@ -222,8 +295,12 @@ fn a_socket_nobody_listens_on_is_a_daemon_not_running() {
     let fake = Fake::new();
     fake.stopped();
     assert!(fake.path.exists(), "the socket file stays");
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
-    assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
+    assert!(
+        matches!(unanswered, Unanswered::NotRunning),
+        "{unanswered:?}"
+    );
 }
 
 /// Break: poll with no timeout, and the ask waits until the server lets go by itself; or take a deadline after the
@@ -238,10 +315,14 @@ fn a_daemon_that_never_answers_the_whole_ask_is_late() {
         told
     });
     let started = Instant::now();
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer");
     let took = started.elapsed();
     release.send(()).ok();
-    assert!(server.join().expect("the server ran"), "the ask ended first");
+    assert!(
+        server.join().expect("the server ran"),
+        "the ask ended first"
+    );
     assert!(
         matches!(unanswered, Unanswered::Late(deadline) if deadline == LATE),
         "{unanswered:?}"
@@ -256,7 +337,9 @@ fn a_reply_dripped_past_the_deadline_runs_it_out() {
     let fake = Fake::new();
     let server = fake.serve(|stream| {
         let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).expect("a request line");
+        BufReader::new(&stream)
+            .read_line(&mut line)
+            .expect("a request line");
         for byte in Fake::line(&Reply::Answer(said(&"x".repeat(75)))).bytes() {
             if (&stream).write_all(&[byte]).is_err() {
                 return;
@@ -265,7 +348,8 @@ fn a_reply_dripped_past_the_deadline_runs_it_out() {
             thread::sleep(Duration::from_millis(100));
         }
     });
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer in time");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer in time");
     assert!(matches!(unanswered, Unanswered::Late(_)), "{unanswered:?}");
     server.join().expect("the server ran");
 }
@@ -280,14 +364,21 @@ fn a_daemon_that_takes_the_ask_slowly_runs_out_the_deadline() {
         let (mut piece, mut taken) = ([0; 4096], 0);
         while let Ok(read @ 1..) = (&stream).read(&mut piece) {
             taken += read;
-            #[expect(clippy::disallowed_methods, reason = "the daemon takes the ask slowly")]
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the daemon takes the ask slowly"
+            )]
             thread::sleep(Duration::from_millis(50));
         }
         taken
     });
     let long = "x".repeat(1 << 20);
-    let unanswered = ask::<Echo>(&fake.socket(), &said(&long), SHORT).expect_err("no answer in time");
-    assert!(matches!(unanswered, Unanswered::Deadline(_)), "{unanswered:?}");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said(&long), SHORT).expect_err("no answer in time");
+    assert!(
+        matches!(unanswered, Unanswered::Deadline(_)),
+        "{unanswered:?}"
+    );
     let taken = server.join().expect("the server ran");
     assert!(taken < long.len(), "{taken} bytes");
 }
@@ -299,9 +390,12 @@ fn a_daemon_that_closes_after_the_whole_ask_without_a_word_lost_it() {
     let fake = Fake::new();
     let server = fake.serve(|stream| {
         let mut request = String::new();
-        BufReader::new(&stream).read_line(&mut request).expect("a request line");
+        BufReader::new(&stream)
+            .read_line(&mut request)
+            .expect("a request line");
     });
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no answer");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no answer");
     assert!(matches!(unanswered, Unanswered::Lost), "{unanswered:?}");
     server.join().expect("the server ran");
 }
@@ -315,8 +409,12 @@ fn a_daemon_that_closes_before_taking_the_whole_ask_is_not_running() {
         let mut taken = [0; 4096];
         (&stream).read_exact(&mut taken).expect("the ask's start");
     });
-    let unanswered = ask::<Echo>(&fake.socket(), &said(&"x".repeat(1 << 20)), LONG).expect_err("no answer");
-    assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
+    let unanswered = ask::<Echo>(&fake.socket(), &said(&"x".repeat(1 << 20)), LONG)
+        .expect_err("no answer");
+    assert!(
+        matches!(unanswered, Unanswered::NotRunning),
+        "{unanswered:?}"
+    );
     server.join().expect("the server ran");
 }
 
@@ -329,10 +427,14 @@ fn a_daemon_that_refuses_before_reading_the_whole_ask_is_heard() {
         let mut taken = [0; 4096];
         (&stream).read_exact(&mut taken).expect("the ask's start");
         (&stream)
-            .write_all(Fake::line(&Reply::<Said>::Refused("the ask is too long".to_owned())).as_bytes())
+            .write_all(
+                Fake::line(&Reply::<Said>::Refused("the ask is too long".to_owned()))
+                    .as_bytes(),
+            )
             .expect("the refusal is written");
     });
-    let refused = ask::<Echo>(&fake.socket(), &said(&"x".repeat(1 << 20)), LONG).expect_err("refused");
+    let refused = ask::<Echo>(&fake.socket(), &said(&"x".repeat(1 << 20)), LONG)
+        .expect_err("refused");
     assert!(
         matches!(&refused, Unanswered::Refused(reason) if reason == "the ask is too long"),
         "{refused:?}"
@@ -347,7 +449,12 @@ fn a_deadline_longer_than_one_poll_holds_waits_for_the_answer() {
     let fake = Fake::new();
     let (server, _heard) = fake.reply(&Reply::Answer(said("in time")));
     assert_eq!(
-        ask::<Echo>(&fake.socket(), &said("hi"), Duration::from_secs(30 * 24 * 60 * 60)).expect("an answer"),
+        ask::<Echo>(
+            &fake.socket(),
+            &said("hi"),
+            Duration::from_secs(30 * 24 * 60 * 60)
+        )
+        .expect("an answer"),
         said("in time")
     );
     server.join().expect("the server ran");
@@ -370,7 +477,10 @@ fn a_reply_that_is_no_json_is_garbled() {
     let fake = Fake::new();
     let (server, _heard) = fake.answer("not json\n".to_owned());
     let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("garbled");
-    assert!(matches!(unanswered, Unanswered::Garbled(_)), "{unanswered:?}");
+    assert!(
+        matches!(unanswered, Unanswered::Garbled(_)),
+        "{unanswered:?}"
+    );
     server.join().expect("the server ran");
 }
 
@@ -379,7 +489,10 @@ fn a_reply_of_another_route_s_answer_is_garbled() {
     let fake = Fake::new();
     let (server, _heard) = fake.reply(&Reply::Answer(Count { count: 3 }));
     let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("garbled");
-    assert!(matches!(unanswered, Unanswered::Garbled(_)), "{unanswered:?}");
+    assert!(
+        matches!(unanswered, Unanswered::Garbled(_)),
+        "{unanswered:?}"
+    );
     server.join().expect("the server ran");
 }
 
@@ -390,7 +503,8 @@ fn a_daemon_that_closes_partway_through_its_reply_lost_it() {
     let fake = Fake::new();
     let whole = Fake::line(&Reply::Answer(said("cut short")));
     let (server, _heard) = fake.answer(whole[..whole.len() - 4].to_owned());
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("cut short");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("cut short");
     assert!(matches!(unanswered, Unanswered::Lost), "{unanswered:?}");
     server.join().expect("the server ran");
 }
@@ -446,11 +560,18 @@ fn a_command_s_home_moves_no_company_daemon_socket() {
             "{}",
             socket.path().display()
         );
-        assert_eq!(socket.path(), Home::of_user().expect("a home").daemon_socket(&id));
+        assert_eq!(
+            socket.path(),
+            Home::of_user().expect("a home").daemon_socket(&id)
+        );
         return;
     }
     let status = Command::new(std::env::current_exe().expect("this test"))
-        .args(["--exact", "a_command_s_home_moves_no_company_daemon_socket", "--quiet"])
+        .args([
+            "--exact",
+            "a_command_s_home_moves_no_company_daemon_socket",
+            "--quiet",
+        ])
         .env("HOME", "/tmp/elsewhere")
         .env("CO_DAEMON_TEST_HOME", "1")
         .status()
@@ -463,7 +584,8 @@ fn a_command_s_home_moves_no_company_daemon_socket() {
 #[test]
 fn a_copy_s_daemon_socket_is_under_the_home_its_command_names() {
     let id: StoreId = ID.parse().expect("an id");
-    let socket = Socket::of(&id, StoreKind::Copy(&Home::at("/tmp/elsewhere"))).expect("a socket");
+    let socket =
+        Socket::of(&id, StoreKind::Copy(&Home::at("/tmp/elsewhere"))).expect("a socket");
     assert_eq!(
         socket.path(),
         PathBuf::from(format!("/tmp/elsewhere/.cache/co/{ID}/co.sock"))
@@ -495,11 +617,18 @@ fn a_store_id_is_32_lowercase_hex_digits() {
 fn a_store_s_id_is_its_real_path_s() {
     let tasks = TempDir::new().expect("a folder");
     let id = StoreId::of(tasks.path()).expect("an id");
-    assert_eq!(id.as_str().parse::<StoreId>().expect("its digits parse"), id);
+    assert_eq!(
+        id.as_str().parse::<StoreId>().expect("its digits parse"),
+        id
+    );
     let links = TempDir::new().expect("a folder");
     let link = links.path().join("tasks");
     std::os::unix::fs::symlink(tasks.path(), &link).expect("a link");
-    assert_eq!(StoreId::of(&link).expect("an id"), id, "a link names the same store");
+    assert_eq!(
+        StoreId::of(&link).expect("an id"),
+        id,
+        "a link names the same store"
+    );
     assert_eq!(
         StoreId::of(&tasks.path().join(".")).expect("an id"),
         id,
@@ -572,10 +701,18 @@ fn a_line_of_another_build_is_refused_even_when_its_request_does_not_parse() {
     let line = r#"{"route":7,"ask":{"shape":"of a later build"},"build":"a1"}"#;
     assert!(serde_json::from_str::<Request<Said>>(line).is_err());
     let stamp: Stamp = serde_json::from_str(line).expect("the stamp reads apart");
-    let refused = stamp.check(Some("b2")).expect_err("another build").to_string();
-    assert!(refused.contains("is build a1 and co daemon is build b2"), "{refused}");
+    let refused = stamp
+        .check(Some("b2"))
+        .expect_err("another build")
+        .to_string();
     assert!(
-        refused.contains("if this command started before the last `co update`, run it again"),
+        refused.contains("is build a1 and co daemon is build b2"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(
+            "if this command started before the last `co update`, run it again"
+        ),
         "{refused}"
     );
     assert!(
@@ -617,15 +754,18 @@ fn a_daemon_that_binds_after_the_ask_found_none_answers_it() {
             .expect("the reply is written");
         request
     });
-    let answer = ask::<Echo>(&fake.socket().restarting_within(LONG), &said("hi"), LONG).expect("an answer");
+    let answer = ask::<Echo>(&fake.socket().restarting_within(LONG), &said("hi"), LONG)
+        .expect("an answer");
     assert_eq!(answer, said("back"));
-    let request: Request<Said> = serde_json::from_str(&server.join().expect("the server ran")).expect("a request");
+    let request: Request<Said> =
+        serde_json::from_str(&server.join().expect("the server ran")).expect("a request");
     assert_eq!(request.ask, said("hi"));
 }
 
 /// Break: `Look::WRITES` true; the cut ask refuses as lost.
 #[test]
-fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_is_back() {
+fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_is_back()
+{
     let fake = Fake::new();
     let first = Played::bind(&fake.path);
     let path = fake.path.clone();
@@ -641,12 +781,17 @@ fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_
             .expect("the reply is written");
         [one, two]
     });
-    let answer = ask::<Look>(&fake.socket().restarting_within(LONG), &said("hi"), LONG).expect("an answer");
+    let answer = ask::<Look>(&fake.socket().restarting_within(LONG), &said("hi"), LONG)
+        .expect("an answer");
     assert_eq!(answer, said("back"));
     let asked = server.join().expect("the server ran");
     let routes: Vec<String> = asked
         .iter()
-        .map(|line| serde_json::from_str::<Request<Said>>(line).expect("a request").route)
+        .map(|line| {
+            serde_json::from_str::<Request<Said>>(line)
+                .expect("a request")
+                .route
+        })
         .collect();
     assert_eq!(routes, [Look::NAME, Look::NAME]);
 }
@@ -657,9 +802,13 @@ fn a_daemon_not_back_within_its_restart_is_not_running() {
     let fake = Fake::new();
     fake.stopped();
     let started = Instant::now();
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
+    let unanswered =
+        ask::<Echo>(&fake.socket(), &said("hi"), LONG).expect_err("no daemon");
     let took = started.elapsed();
-    assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
+    assert!(
+        matches!(unanswered, Unanswered::NotRunning),
+        "{unanswered:?}"
+    );
     assert!((SHORT..LONG).contains(&took), "{took:?}");
 }
 
@@ -672,13 +821,18 @@ fn a_copy_whose_daemon_ended_is_not_running_at_once() {
         .tempdir_in("/tmp")
         .expect("a short home");
     let id: StoreId = ID.parse().expect("an id");
-    let socket = Socket::of(&id, StoreKind::Copy(&Home::at(home.path()))).expect("a socket");
-    std::fs::create_dir_all(socket.path().parent().expect("the socket's folder")).expect("the folder is made");
+    let socket =
+        Socket::of(&id, StoreKind::Copy(&Home::at(home.path()))).expect("a socket");
+    std::fs::create_dir_all(socket.path().parent().expect("the socket's folder"))
+        .expect("the folder is made");
     Played::ended(socket.path());
     let started = Instant::now();
     let unanswered = ask::<Echo>(&socket, &said("hi"), LONG).expect_err("no daemon");
     let took = started.elapsed();
-    assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
+    assert!(
+        matches!(unanswered, Unanswered::NotRunning),
+        "{unanswered:?}"
+    );
     assert!(took < LONG, "{took:?}");
 }
 
@@ -687,10 +841,14 @@ fn a_copy_whose_daemon_ended_is_not_running_at_once() {
 #[test]
 fn a_socket_whose_folder_no_daemon_made_is_not_running_at_once() {
     let fake = Fake::new();
-    let never = Socket::at(fake.path.with_file_name("never").join("d.sock")).expect("a short path");
+    let never = Socket::at(fake.path.with_file_name("never").join("d.sock"))
+        .expect("a short path");
     let started = Instant::now();
     let unanswered = ask::<Echo>(&never, &said("hi"), LONG).expect_err("no daemon");
-    assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
+    assert!(
+        matches!(unanswered, Unanswered::NotRunning),
+        "{unanswered:?}"
+    );
     let took = started.elapsed();
     assert!(took < LONG, "{took:?}");
 }
@@ -706,18 +864,40 @@ fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
             .expect("a short path")
             .restarting_within(Duration::from_secs(5));
         let unanswered = ask::<Echo>(&socket, &said("hi"), LONG).expect_err("no daemon");
-        assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
+        assert!(
+            matches!(unanswered, Unanswered::NotRunning),
+            "{unanswered:?}"
+        );
         return;
     }
     let started = Instant::now();
     let ran = Command::new(std::env::current_exe().expect("this test"))
-        .args(["--exact", "a_call_that_waits_for_a_daemon_says_so_within_seconds", "--quiet"])
+        .args([
+            "--exact",
+            "a_call_that_waits_for_a_daemon_says_so_within_seconds",
+            "--quiet",
+        ])
         .env("CO_DAEMON_TEST_WAIT", "1")
         .output()
         .expect("the child runs");
-    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
-    assert!(started.elapsed() >= Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+    assert!(
+        started.elapsed() >= Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
     let said = String::from_utf8(ran.stderr).expect("words");
-    assert_eq!(said.matches("co: no co daemon answers in ").count(), 1, "{said}");
-    assert!(said.contains(" s more for one to start. launchd starts the company"), "{said}");
+    assert_eq!(
+        said.matches("co: no co daemon answers in ").count(),
+        1,
+        "{said}"
+    );
+    assert!(
+        said.contains(" s more for one to start. launchd starts the company"),
+        "{said}"
+    );
 }

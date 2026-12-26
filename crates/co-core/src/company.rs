@@ -2,21 +2,40 @@
 //! file it serves the company it was built with; the sample only where cargo built it. No flag, variable or current folder
 //! names other settings.
 
-use std::collections::BTreeMap;
-use std::fmt::{self, Debug, Display, Formatter};
-use std::ops::Deref;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::{env, fs, io};
+use std::{
+    collections::BTreeMap,
+    env,
+    fmt::{
+        self,
+        Debug,
+        Display,
+        Formatter,
+    },
+    fs,
+    io,
+    ops::Deref,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+};
 use thiserror::Error;
-use toml::de::Error as TomlError;
-use toml::value::Datetime;
+use toml::{
+    de::Error as TomlError,
+    value::Datetime,
+};
 
 pub use self::session::NoVariable;
-use crate::IfThere as _;
-use crate::text::Hex as _;
+use crate::{
+    IfThere as _,
+    text::Hex as _,
+};
 
 mod session;
 
@@ -41,7 +60,8 @@ pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
 /// The repositories strangers read, as `owner/name`: that of co's own code, but for the company's own, and those the
 /// settings add.
-pub static PUBLIC_REPOSITORIES: SettingList = SettingList(|settings| &settings.public_repositories);
+pub static PUBLIC_REPOSITORIES: SettingList =
+    SettingList(|settings| &settings.public_repositories);
 /// The owner, as co prints it.
 pub static OWNER: Setting = Setting(|settings| &settings.owner);
 /// The owner's name in lower case, which older rows hold for [`OWNER_WORD`].
@@ -154,7 +174,8 @@ impl Here {
                 // A developer's or a test's program lies where cargo put it, or its copy has a note of that place, which
                 // may be cleared by now.
                 let output = Path::new(env!("CO_OUTPUT"));
-                let as_built = fs::canonicalize(output).is_ok_and(|output| program.starts_with(output))
+                let as_built = fs::canonicalize(output)
+                    .is_ok_and(|output| program.starts_with(output))
                     || fs::read_to_string(Settings::made_note(program))
                         .is_ok_and(|made| Path::new(&made).starts_with(output));
                 if settings.sample && !as_built {
@@ -180,7 +201,9 @@ impl Here {
     fn get() -> &'static Here {
         match &*HERE {
             Ok(here) => here,
-            Err(e) => unreachable!("`Settings::check` refuses such a program at its start: {e}"),
+            Err(e) => {
+                unreachable!("`Settings::check` refuses such a program at its start: {e}")
+            }
         }
     }
 }
@@ -270,10 +293,11 @@ impl Settings {
 
     /// The settings in `text`, which `file` holds.
     pub fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
-        let document: Document = toml::from_str(text).map_err(|source| SettingsError::Unparsed {
-            file: file.to_owned(),
-            source: Box::new(source),
-        })?;
+        let document: Document =
+            toml::from_str(text).map_err(|source| SettingsError::Unparsed {
+                file: file.to_owned(),
+                source: Box::new(source),
+            })?;
         for (name, value) in &document.claude.env {
             session::admits(name, value).map_err(|source| SettingsError::Variable {
                 file: file.to_owned(),
@@ -295,7 +319,8 @@ impl From<Document> for Settings {
             public.push(Text(program.0.clone()));
         }
         // Read once, these texts live as long as the program.
-        let texts = |list: Vec<Text>| list.into_iter().map(|text| &*text.0.leak()).collect();
+        let texts =
+            |list: Vec<Text>| list.into_iter().map(|text| &*text.0.leak()).collect();
         Settings {
             sample: file.sample,
             repository: file.company.repository.0,
@@ -407,7 +432,9 @@ struct Since(String);
 
 /// A date or a time that is no moment of a setting.
 #[derive(Debug, Error)]
-#[error("a moment is a date, a time to the second and an offset, such as 2026-01-31T00:00:00Z")]
+#[error(
+    "a moment is a date, a time to the second and an offset, such as 2026-01-31T00:00:00Z"
+)]
 struct NoMoment;
 
 impl TryFrom<Datetime> for Since {
@@ -543,7 +570,9 @@ struct Usage {
 }
 
 /// A stored role or owner, with [`OWNER_NAME_WORD`] read as [`OWNER_WORD`].
-pub(crate) fn read_role_or_owner<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+pub(crate) fn read_role_or_owner<'de, D: Deserializer<'de>>(
+    from: D,
+) -> Result<String, D::Error> {
     let word = String::deserialize(from)?;
     Ok(match word == OWNER_NAME_WORD {
         true => OWNER_WORD.to_owned(),

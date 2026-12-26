@@ -3,7 +3,11 @@
 
 use std::fmt;
 
-use co_callers::{Found, NameKind, Used};
+use co_callers::{
+    Found,
+    NameKind,
+    Used,
+};
 
 /// How many of the lines that use a name are told.
 const TOLD: usize = 3;
@@ -31,7 +35,10 @@ impl fmt::Display for ToldUses {
             )?;
         }
         if let Some(names) = too_many {
-            writeln!(f, "nobody looked who uses {names} of the change: they are too many.")?;
+            writeln!(
+                f,
+                "nobody looked who uses {names} of the change: they are too many."
+            )?;
         }
         if used.is_empty() {
             return Ok(());

@@ -1,30 +1,85 @@
 //! `page.table`: all unfinished work as one table, each epic with its subtasks in the owner's order.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    cmp::Reverse,
+    collections::BTreeMap,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, QuestionId, Refusal, Repo, TaskId, WordId};
-use co_ledger::Projects;
-use co_ledger::decisions::RowName;
-use co_ledger::stages::{self, Stages, StagesRoute, Standing, StepsDone};
+use co_core::{
+    At,
+    MemberName,
+    QuestionId,
+    Refusal,
+    Repo,
+    TaskId,
+    WordId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_ledger::{
+    Projects,
+    decisions::RowName,
+    stages::{
+        self,
+        Stages,
+        StagesRoute,
+        Standing,
+        StepsDone,
+    },
+};
 use co_messages::word::Said;
 use co_shown::Line;
-use co_store::order::{Base, Orders, Subtask};
-use co_store::raised::{self, RaisedId, TaskQuestions, TellsQuestions as _};
-use co_store::task::{Step, Task};
-use co_store::{Need, Points, Row, Stage, What};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    Need,
+    Points,
+    Row,
+    Stage,
+    What,
+    order::{
+        Base,
+        Orders,
+        Subtask,
+    },
+    raised::{
+        self,
+        RaisedId,
+        TaskQuestions,
+        TellsQuestions as _,
+    },
+    task::{
+        Step,
+        Task,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::decisions::Places;
-use crate::link::PrLink;
-use crate::reader::{Links as _, Reader};
-use crate::seen::{Seen, Upto};
-use crate::talk::pieces::Piece;
-use crate::talk::{Judge, TaskTalk};
-use crate::tasks::Bases;
-use crate::tasks::lineup::Lineup;
+use crate::{
+    decisions::Places,
+    link::PrLink,
+    reader::{
+        Links as _,
+        Reader,
+    },
+    seen::{
+        Seen,
+        Upto,
+    },
+    talk::{
+        Judge,
+        TaskTalk,
+        pieces::Piece,
+    },
+    tasks::{
+        Bases,
+        lineup::Lineup,
+    },
+};
 
 /// `page.table`: the open tasks with their open rows.
 pub struct TableRoute;
@@ -299,7 +354,9 @@ where
 
     /// The table. A task or a row that names what the page never shows is missing. Without the stages the rest stands.
     fn serve(&self, (): ()) -> Result<Table, Refusal> {
-        let TaskTalk { store, staff, room, .. } = &*self.talk;
+        let TaskTalk {
+            store, staff, room, ..
+        } = &*self.talk;
         let reader = Reader::of(staff, &*self.talk.screens)?;
         // The questions and the stages take locks of their own, so neither is asked while the staff is held.
         let ids = staff.read(|index, _| index.ids())?;
@@ -307,7 +364,10 @@ where
         let orders = Orders::of(&**store).map_err(Refusal::of)?;
         let projects = Projects::of(&self.talk.build)?;
         let (mut tasks, missing, places) = staff.read(|index, _| {
-            let missing = reader.unread(index).filter_map(|id| id.parse().ok()).collect();
+            let missing = reader
+                .unread(index)
+                .filter_map(|id| id.parse().ok())
+                .collect();
             (index.shared(), missing, Places::of(index, projects))
         })?;
         tasks.sort_by(|one, other| orders.by_task(one, other));
@@ -353,7 +413,12 @@ where
 
 impl<S, A> WorkTable<S, A> {
     /// What `words`, those of all tasks, and their answers say at each row of `open`, read up to `upto`.
-    fn said(&self, open: &Open<'_>, words: &[Said], upto: &Upto) -> Result<BTreeMap<RowName, SaidAt>, Refusal> {
+    fn said(
+        &self,
+        open: &Open<'_>,
+        words: &[Said],
+        upto: &Upto,
+    ) -> Result<BTreeMap<RowName, SaidAt>, Refusal> {
         let judge = Judge {
             reader: open.told.reader,
             staff: &[],
@@ -363,7 +428,9 @@ impl<S, A> WorkTable<S, A> {
         };
         let at_rows = words.iter().filter(|said| {
             let word = said.word.as_ref();
-            word.is_some_and(|word| word.at_row().is_some() && word.task() == Some(&open.id))
+            word.is_some_and(|word| {
+                word.at_row().is_some() && word.task() == Some(&open.id)
+            })
         });
         let mut pieces: BTreeMap<_, _> = at_rows.map(Piece::said).collect();
         self.talk.add_answers(&mut pieces)?;
@@ -371,8 +438,11 @@ impl<S, A> WorkTable<S, A> {
         for (place, piece) in &pieces {
             let Some(row) = piece.row() else { continue };
             let said = rows.entry(row.clone()).or_default();
-            said.comments += usize::from(piece.word().is_some_and(|word| judge.word(word).is_some()));
-            said.unseen += usize::from(upto.leaves(&open.id, place, piece) && judge.mail(piece).is_some());
+            said.comments +=
+                usize::from(piece.word().is_some_and(|word| judge.word(word).is_some()));
+            said.unseen += usize::from(
+                upto.leaves(&open.id, place, piece) && judge.mail(piece).is_some(),
+            );
         }
         Ok(rows)
     }
@@ -402,7 +472,10 @@ impl<'t> Open<'t> {
     /// That of `task`; none where the page never shows it.
     fn of(task: &'t Task, told: Told<'t>) -> Option<Open<'t>> {
         let repos = task.repos();
-        let names = told.reader.screen.names([task.id.as_str(), &task.title], &repos);
+        let names = told
+            .reader
+            .screen
+            .names([task.id.as_str(), &task.title], &repos);
         Some(Open {
             id: task.id.parse().ok().filter(|_| !names)?,
             task,
@@ -428,7 +501,8 @@ impl<'t> Open<'t> {
         }
         rows.sort_by_key(|row| row.place);
         let dropped = plan.iter().filter(|row| row.closed() && !row.done());
-        let mut cancelled: Vec<CancelledRow> = dropped.filter_map(|row| self.cancelled(row)).collect();
+        let mut cancelled: Vec<CancelledRow> =
+            dropped.filter_map(|row| self.cancelled(row)).collect();
         cancelled.sort_by_key(|row| Reverse(row.word));
         let spot = self.told.lineup.task(&self.id);
         Epic {
@@ -504,10 +578,16 @@ impl<'t> Open<'t> {
             points: row.points,
             owners: self.told.reader.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role)),
-            after: row.needs.iter().filter_map(|need| self.line(&need.text)).collect(),
+            after: row
+                .needs
+                .iter()
+                .filter_map(|need| self.line(&need.text))
+                .collect(),
             stage: standing.map(|standing| standing.stage),
             last_known: shown.is_some_and(|shown| shown.last_known),
-            next: standing.and_then(|standing| self.line(words.map_or(&standing.next, |words| &words.says))),
+            next: standing.and_then(|standing| {
+                self.line(words.map_or(&standing.next, |words| &words.says))
+            }),
             waits: words.filter(|words| words.lists).map(|_| self.awaited(row)),
             steps: standing.and_then(|standing| standing.steps),
             moved: standing.and_then(|standing| standing.moved),
@@ -521,7 +601,11 @@ impl<'t> Open<'t> {
                 .unwrap_or_default(),
             key,
         };
-        Some(TableRow { facts, place, global })
+        Some(TableRow {
+            facts,
+            place,
+            global,
+        })
     }
 
     /// What `row` waits for, less what the page never shows.
@@ -550,13 +634,18 @@ impl<'t> Open<'t> {
             What::Row { task, id } => {
                 let task = task.as_ref().unwrap_or(&self.id);
                 let repos = places.of_task(task.as_str()).unwrap_or_default();
-                let row = lineup.now.rows(task.as_str()).iter().find(|row| row.id() == id);
+                let row = lineup
+                    .now
+                    .rows(task.as_str())
+                    .iter()
+                    .find(|row| row.id() == id);
                 let line = row.map_or(id.as_str(), |row| &row.line);
                 if reader.screen.names([task.as_str(), line], repos) {
                     return None;
                 }
                 let plain = |row: &Row| reader.line(&row.plain.as_ref()?.what, repos);
-                let label = |row: &Row| reader.line(&reader.label(row, repos)?.name, repos);
+                let label =
+                    |row: &Row| reader.line(&reader.label(row, repos)?.name, repos);
                 Awaits::Piece {
                     key: Subtask {
                         task: task.clone(),
@@ -567,12 +656,14 @@ impl<'t> Open<'t> {
             }
             What::Request(pr) => Awaits::Request(pr.clone().into()),
             What::Question { id, .. } => {
-                let raised = questions
-                    .all()
-                    .find(|raised| matches!(&raised.id, RaisedId::Question(one) if one == id));
+                let raised = questions.all().find(
+                    |raised| matches!(&raised.id, RaisedId::Question(one) if one == id),
+                );
                 let what = raised.and_then(|raised| match &raised.stands {
                     raised::Stands::Open { what, beside, .. } => {
-                        let hidden = reader.screen.names(beside.iter().map(String::as_str), &self.repos);
+                        let hidden = reader
+                            .screen
+                            .names(beside.iter().map(String::as_str), &self.repos);
                         self.line(what).filter(|_| !hidden)
                     }
                     raised::Stands::Ended(_) => None,
@@ -600,7 +691,13 @@ impl<'t> Open<'t> {
     /// The requests of the row that stands as `standing`, less those the page never names.
     fn requests(&self, standing: &Standing) -> Vec<Requested> {
         let requests = standing.requests.iter();
-        let shown = requests.filter(|pr| !self.told.reader.screen.names([pr.to_string().as_str()], &[]));
+        let shown = requests.filter(|pr| {
+            !self
+                .told
+                .reader
+                .screen
+                .names([pr.to_string().as_str()], &[])
+        });
         let requested = shown.map(|pr| Requested {
             link: pr.clone().into(),
             state: match standing.drafts.contains(pr) {

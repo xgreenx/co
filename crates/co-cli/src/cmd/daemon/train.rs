@@ -1,31 +1,62 @@
 //! What brings the versions of `co` by itself does in the company: it starts `co version next`, and offers the request
 //! of a version in the daemon's own name.
 
-use std::fs::File;
-use std::os::unix::process::CommandExt as _;
-use std::path::PathBuf;
-use std::process::{Command as Process, Stdio};
-use std::sync::Arc;
-use std::{env, fs, io};
+use std::{
+    env,
+    fs,
+    fs::File,
+    io,
+    os::unix::process::CommandExt as _,
+    path::PathBuf,
+    process::{
+        Command as Process,
+        Stdio,
+    },
+    sync::Arc,
+};
 
-use co_core::{Env, Refusal};
-use co_github::{Gh, GitHub as _};
-use co_messages::envelope::MergeAsk;
-use co_messages::messages::record::ByItself;
-use co_messages::msg::notices::WatcherSends;
+use co_core::{
+    Env,
+    Refusal,
+};
+use co_github::{
+    Gh,
+    GitHub as _,
+};
+use co_messages::{
+    envelope::MergeAsk,
+    messages::record::ByItself,
+    msg::notices::WatcherSends,
+};
 use co_store::order::Subtask;
-use co_watch::followmain::MainNews;
-use co_watch::train::{Drives, Opened, Train};
+use co_watch::{
+    followmain::MainNews,
+    train::{
+        Drives,
+        Opened,
+        Train,
+    },
+};
 
-use super::Daemon;
-use super::common::Common;
-use super::pressing::LiveLooks;
-use super::serves::Serves;
-use crate::cmd::update::BUILDS;
-use crate::cmd::update::live::CompanyRequests;
-use crate::cmd::update::pin::{LOCKED, PIN};
-use crate::cmd::update::proofs::Proofs;
-use crate::cmd::update::version::{Trials, Way};
+use super::{
+    Daemon,
+    common::Common,
+    pressing::LiveLooks,
+    serves::Serves,
+};
+use crate::cmd::update::{
+    BUILDS,
+    live::CompanyRequests,
+    pin::{
+        LOCKED,
+        PIN,
+    },
+    proofs::Proofs,
+    version::{
+        Trials,
+        Way,
+    },
+};
 
 /// What the last call said, in the folder of the trials.
 const LOG: &str = "next.log";
@@ -68,12 +99,25 @@ impl Drives for LiveDrives {
         Arc::clone(&self.follow).after(call)
     }
 
-    fn offer(&self, Opened { pr, head, passed, laid }: &Opened) -> Result<(), Refusal> {
+    fn offer(
+        &self,
+        Opened {
+            pr,
+            head,
+            passed,
+            laid,
+        }: &Opened,
+    ) -> Result<(), Refusal> {
         let set = self.looks.settings();
         self.looks.company(&set).link_own(&self.row, pr)?;
-        let trial: String = passed.iter().map(|command| format!("\n- `{command}`")).collect();
+        let trial: String = passed
+            .iter()
+            .map(|command| format!("\n- `{command}`"))
+            .collect();
         let merges = match laid.is_empty() {
-            true => format!("It merges by itself once every review is in; `co pr hold {pr}` keeps it from that."),
+            true => format!(
+                "It merges by itself once every review is in; `co pr hold {pr}` keeps it from that."
+            ),
             false => format!(
                 "A manager merges it once every review is in, for it changes more than the pin, the texts that this \
                  version lays: {}.",
@@ -89,7 +133,11 @@ impl Drives for LiveDrives {
             .chain(laid.iter().map(String::as_str))
             .collect();
         let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
-        let unnamed = set.config.approvals.merge.unnamed_runs(&pr.repo, &files, &text);
+        let unnamed = set
+            .config
+            .approvals
+            .merge
+            .unnamed_runs(&pr.repo, &files, &text);
         let line = MergeAsk {
             pr: pr.clone(),
             sha: head.to_string(),
@@ -112,7 +160,11 @@ impl Drives for LiveDrives {
 impl Daemon {
     /// The duty that brings the versions, which what the routes heard rings; none over a copy of the store, nor where `version.toml`
     /// leaves them to the members.
-    pub(crate) fn train(&self, common: &Common<'_>, sends: WatcherSends) -> Result<Option<Train<LiveDrives>>, Refusal> {
+    pub(crate) fn train(
+        &self,
+        common: &Common<'_>,
+        sends: WatcherSends,
+    ) -> Result<Option<Train<LiveDrives>>, Refusal> {
         if self.serves != Serves::Company {
             return Ok(None);
         }

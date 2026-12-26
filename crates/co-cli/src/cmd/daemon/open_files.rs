@@ -2,7 +2,12 @@
 
 use std::io;
 
-use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+use rustix::process::{
+    Resource,
+    Rlimit,
+    getrlimit,
+    setrlimit,
+};
 
 /// The files the daemon may hold open: launchd gives a program 256, which its first reads after a start use up.
 const ENOUGH: u64 = 4_096;

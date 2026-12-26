@@ -1,11 +1,17 @@
 //! The entry points that a program shows without a file that tells them: each kind in a small program of its own.
 
-use crate::code::{Name, Post};
-use crate::told;
+use crate::{
+    code::{
+        Name,
+        Post,
+    },
+    told,
+};
 
 /// The ways from the one function that the change of `old` changes in `code`, up to its entry points.
 fn ways(code: &str, names: &[Name], test: &str, old: &str) -> Vec<String> {
-    let changed = Post::plain(code, names, test).changed(&[(old, &format!("{old} // Changed."))]);
+    let changed =
+        Post::plain(code, names, test).changed(&[(old, &format!("{old} // Changed."))]);
     let ways = changed.iter().flat_map(|one| &one.ways);
     ways.map(told).collect()
 }
@@ -51,19 +57,39 @@ fn limit() {
 
 const SERVER_NAMES: &[Name] = &[
     ("fn app()", "app().", Some("fn app()")),
-    (".route(\"/status\"", "axum routing/method_routing/get().", None),
+    (
+        ".route(\"/status\"",
+        "axum routing/method_routing/get().",
+        None,
+    ),
     ("get(status)", "status().", None),
-    ("post(Talk::say)", "axum routing/method_routing/post().", None),
+    (
+        "post(Talk::say)",
+        "axum routing/method_routing/post().",
+        None,
+    ),
     ("post(Talk::say)", "impl#[Talk]say().", None),
     ("post(Talk::say)", "limit().", None),
-    (".route(\"/raw\"", "axum routing/method_routing/get().", None),
+    (
+        ".route(\"/raw\"",
+        "axum routing/method_routing/get().",
+        None,
+    ),
     ("async { raw() }", "raw().", None),
     ("any(rest)", "axum routing/method_routing/any().", None),
     ("any(rest)", "rest().", None),
-    (".layer(from_fn", "axum middleware/from_fn/from_fn_with_state().", None),
+    (
+        ".layer(from_fn",
+        "axum middleware/from_fn/from_fn_with_state().",
+        None,
+    ),
     (".layer(from_fn", "admit().", None),
     ("async fn status()", "status().", Some("async fn status()")),
-    ("async fn say()", "impl#[Talk]say().", Some("async fn say()")),
+    (
+        "async fn say()",
+        "impl#[Talk]say().",
+        Some("async fn say()"),
+    ),
     ("fn raw()", "raw().", Some("fn raw()")),
     ("async fn rest()", "rest().", Some("async fn rest()")),
     ("async fn admit()", "admit().", Some("async fn admit()")),
@@ -78,7 +104,10 @@ fn what_a_server_is_given_is_a_route() {
     let ways = |old| ways(SERVER, SERVER_NAMES, test, old);
     assert_eq!(
         ways("    1;"),
-        ["Route GET /status, untested: ", "Route GET /raw, untested: app"]
+        [
+            "Route GET /status, untested: ",
+            "Route GET /raw, untested: app"
+        ]
     );
     assert_eq!(ways("        2;")[0], "Route POST /say/{word}: ");
     assert_eq!(ways("    3;")[0], "Route GET /raw, untested: app");
@@ -101,8 +130,10 @@ fn a_route_is_found_by_the_line_of_its_call() {
         ("    4;", "Route PATH, untested: "),
         ("    5;", "Route admit, untested: "),
     ] {
-        let changed = Post::by_lines(SERVER, SERVER_NAMES).changed(&[(old, &format!("{old} // Changed."))]);
-        let ways: Vec<String> = changed.iter().flat_map(|one| &one.ways).map(told).collect();
+        let changed = Post::by_lines(SERVER, SERVER_NAMES)
+            .changed(&[(old, &format!("{old} // Changed."))]);
+        let ways: Vec<String> =
+            changed.iter().flat_map(|one| &one.ways).map(told).collect();
         assert_eq!(ways[0], way, "{old}");
     }
 }
@@ -146,7 +177,10 @@ const TASK_NAMES: &[Name] = &[
 #[test]
 fn what_goes_on_beside_the_rest_is_a_task() {
     let ways = |old| ways(TASKS, TASK_NAMES, "", old);
-    assert_eq!(ways("    1;"), ["Task watch, untested: ", "Command post: main"]);
+    assert_eq!(
+        ways("    1;"),
+        ["Task watch, untested: ", "Command post: main"]
+    );
     assert_eq!(ways("    2;"), ["Command post: main"]);
     assert_eq!(
         ways("    3;"),
@@ -225,13 +259,21 @@ const OPEN_NAMES: &[Name] = &[
         "impl#[Node]balance().",
         Some("    async fn balance(&self) {"),
     ),
-    ("async fn hello", "impl#[Node]hello().", Some("async fn hello")),
+    (
+        "async fn hello",
+        "impl#[Node]hello().",
+        Some("async fn hello"),
+    ),
     ("async fn greets()", "greets().", Some("#[get(\"/hello")),
     ("fn defines()", "defines().", Some("#[utoipa::path(")),
     ("fn door()", "door().", Some("#[unsafe(no_mangle)]")),
     ("fn opens", "impl#[Held]opens().", Some("pub fn opens")),
     ("fn inner", "impl#[Held]inner().", Some("fn inner")),
-    ("fn handle", "impl#[Node][`Handler<Ping>`]handle().", Some("fn handle")),
+    (
+        "fn handle",
+        "impl#[Node][`Handler<Ping>`]handle().",
+        Some("fn handle"),
+    ),
     ("fn offered()", "offered().", Some("pub fn offered()")),
     ("fn kept()", "kept().", Some("pub(crate) fn kept()")),
 ];
@@ -320,7 +362,9 @@ const LIST_NAMES: &[Name] = &[
     (
         "pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            1;",
         "verify/Opts#",
-        Some("    #[derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            1;"),
+        Some(
+            "    #[derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            1;",
+        ),
     ),
     (
         "derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            1;",
@@ -335,7 +379,9 @@ const LIST_NAMES: &[Name] = &[
     (
         "pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            2;",
         "yank/Opts#",
-        Some("    #[derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            2;"),
+        Some(
+            "    #[derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            2;",
+        ),
     ),
     (
         "derive(Parser)]\n    pub struct Opts {}\n\n    impl Opts {\n        fn run() {\n            2;",
@@ -375,7 +421,8 @@ fn a_program_is_named_by_its_file() {
     ] {
         let post = Post::placed(file, "fn main() {\n    1;\n}\n", names, "");
         let changed = post.changed(&[("    1;", "    2;")]);
-        let ways: Vec<String> = changed.iter().flat_map(|one| &one.ways).map(told).collect();
+        let ways: Vec<String> =
+            changed.iter().flat_map(|one| &one.ways).map(told).collect();
         assert_eq!(ways, [format!("Command {program}: ")], "{file}");
     }
 }
@@ -390,7 +437,9 @@ fn what_a_change_adds_for_a_librarys_trait_is_an_entry_point() {
         ("pub trait Own", "Own#", Some("pub trait Own")),
     ];
     let added = |of: &str| {
-        let new = format!("    1;\n}}\n\nimpl {of} for Capped {{\n    fn fill() {{\n        4;\n    }}");
+        let new = format!(
+            "    1;\n}}\n\nimpl {of} for Capped {{\n    fn fill() {{\n        4;\n    }}"
+        );
         let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
         let fill = changed
             .iter()
@@ -414,7 +463,10 @@ fn what_a_change_adds_to_a_library_for_others_is_an_entry_point() {
     let added = |code: &str, names: &[Name], new: &str| {
         let new = format!("    1;\n}}\n\n{new} {{\n    2;");
         let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
-        let sewn = changed.iter().find(|one| one.name == "sewn").expect("the new function");
+        let sewn = changed
+            .iter()
+            .find(|one| one.name == "sewn")
+            .expect("the new function");
         sewn.ways.iter().map(told).collect::<Vec<_>>()
     };
     let none = Vec::<String>::new();

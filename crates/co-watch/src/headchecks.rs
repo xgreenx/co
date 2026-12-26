@@ -3,16 +3,41 @@
 //! moves it, and after that the end of a suite; once all have ended, any event of a check does, as a rerun starts. A
 //! workflow's run moves nothing: its suite tells of its end, and its checks of its start.
 
-use crate::event::{GitHubEvent, PrChange};
-use crate::hook::Kind;
-use crate::prs::Hears;
-use co_core::{At, PullRequestRef, Sha, Whole as _};
-use co_github::{Answers, ByPr, Ci, GitHub, GitHubError, Unread};
-use co_messages::messages::room::{Part, Room};
+use crate::{
+    event::{
+        GitHubEvent,
+        PrChange,
+    },
+    hook::Kind,
+    prs::Hears,
+};
+use co_core::{
+    At,
+    PullRequestRef,
+    Sha,
+    Whole as _,
+};
+use co_github::{
+    Answers,
+    ByPr,
+    Ci,
+    GitHub,
+    GitHubError,
+    Unread,
+};
+use co_messages::messages::room::{
+    Part,
+    Room,
+};
 use jiff::Timestamp;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
 /// How long an answer stands with no event: a commit status, and a repository no webhook covers, announce nothing.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -110,7 +135,10 @@ impl<G> HeadChecks<G> {
     /// The PRs whose checks `event` may have moved: each is read again once somebody asks. Hearing it twice moves no
     /// more than once, unless a read began between.
     pub fn hear(&self, event: &GitHubEvent) -> Vec<PullRequestRef> {
-        if !matches!(event.kind, Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun) {
+        if !matches!(
+            event.kind,
+            Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun
+        ) {
             return Vec::new();
         }
         let head = event.head.as_ref();
@@ -144,12 +172,17 @@ impl<G: Send + Sync> Hears for HeadChecks<G> {
 impl<G: GitHub> HeadChecks<G> {
     /// How the checks of each of `prs` stand at `now`: GitHub is read, once for all of them, for those no answer stands
     /// for. A PR GitHub names no commit of is left out.
-    pub fn read(&self, prs: &[PullRequestRef], now: Timestamp) -> Result<Answers<Ci>, GitHubError> {
+    pub fn read(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> Result<Answers<Ci>, GitHubError> {
         let reading = self.reading.lock().whole();
         let (mut found, due) = self.standing(prs, now);
         let mut unread = Unread::default();
         if !due.is_empty() {
-            let read = Answers::past_limit(self.github.checks(&due), &due).map(Answers::apart);
+            let read =
+                Answers::past_limit(self.github.checks(&due), &due).map(Answers::apart);
             self.keep(&due, read.as_ref().ok().map(|(read, _)| read), now);
             drop(reading);
             let (read, not_read) = read?;
@@ -164,7 +197,11 @@ impl<G: GitHub> HeadChecks<G> {
     }
 
     /// The answers that stand for `prs` at `now`, and the PRs without one, each marked as being read.
-    fn standing(&self, prs: &[PullRequestRef], now: Timestamp) -> (ByPr<Ci>, Vec<PullRequestRef>) {
+    fn standing(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> (ByPr<Ci>, Vec<PullRequestRef>) {
         let mut kept = self.kept.lock().whole();
         let mut found = ByPr::new();
         let mut due = Vec::new();

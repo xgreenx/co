@@ -2,27 +2,60 @@
 //! message counts as read once the model answered after its text, and one the model answered without, or whose request
 //! the API refused, is delivered again. Held in the daemon's memory and whole in its state file, so a restart keeps it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Mutex,
+        MutexGuard,
+    },
+    time::Duration,
+};
 
-use co_core::{At, CompanySession, IfThere as _, Replace, Whole as _};
-use co_session::session::SessionId;
-use co_session::stood::{Fate, Since, Stood};
-use co_session::transcript::Transcript;
+use co_core::{
+    At,
+    CompanySession,
+    IfThere as _,
+    Replace,
+    Whole as _,
+};
+use co_session::{
+    session::SessionId,
+    stood::{
+        Fate,
+        Since,
+        Stood,
+    },
+    transcript::Transcript,
+};
 use co_store::roster::Directory;
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::envelope::Asking;
-use crate::messages::record::{MessageId, Sent};
-use crate::messages::room::Room;
-use crate::msg::shown::Shown;
+use crate::{
+    envelope::Asking,
+    messages::{
+        record::{
+            MessageId,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::shown::Shown,
+};
 
 /// What one session was delivered and is not known to have read: the member it runs as, and its deliveries.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -46,10 +79,19 @@ struct Taken {
 impl Taken {
     /// Whether the record keeps this session after `member`'s delivery: its ids are cut to `unread` when it runs as
     /// `member`, it goes when `roster` holds its member in no role, and it goes once it names no id.
-    fn kept(&mut self, member: &CompanySession, unread: &BTreeSet<MessageId>, roster: &Directory) -> bool {
+    fn kept(
+        &mut self,
+        member: &CompanySession,
+        unread: &BTreeSet<MessageId>,
+        roster: &Directory,
+    ) -> bool {
         if self.member == *member {
             self.forget(|id| !unread.contains(id));
-        } else if !roster.roles.values().any(|held| held.contains(self.member.as_str())) {
+        } else if !roster
+            .roles
+            .values()
+            .any(|held| held.contains(self.member.as_str()))
+        {
             return false;
         }
         self.holds()
@@ -142,10 +184,9 @@ impl Taken {
             let over = match (fate, &since) {
                 (Some(fate), _) => fate == Fate::Refused,
                 (None, Some(since)) => since.over,
-                (None, None) => self
-                    .marks
-                    .get(&sent.id)
-                    .is_none_or(|at| Timestamp::from(*at + Deliveries::UNSEEN) <= Timestamp::from(now)),
+                (None, None) => self.marks.get(&sent.id).is_none_or(|at| {
+                    Timestamp::from(*at + Deliveries::UNSEEN) <= Timestamp::from(now)
+                }),
             };
             if over || elsewhere {
                 settled.lost.push(sent.id);
@@ -244,7 +285,9 @@ impl Deliveries {
     /// session's whose conversation it does not name could never be seen to land, so they are left out and go once
     /// more. The transcripts are read under `projects`.
     pub fn open(file: PathBuf, projects: PathBuf) -> Deliveries {
-        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file).if_there() {
+        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file)
+            .if_there()
+        {
             Ok(Some(text)) => serde_json::from_slice(&text).unwrap_or_else(|error| {
                 tracing::warn!(
                     file = %file.display(),
@@ -263,7 +306,8 @@ impl Deliveries {
                 BTreeMap::new()
             }
         };
-        sessions.retain(|_, taken| taken.marks.is_empty() || taken.conversation.is_some());
+        sessions
+            .retain(|_, taken| taken.marks.is_empty() || taken.conversation.is_some());
         Deliveries {
             file,
             projects,
@@ -311,16 +355,23 @@ impl Deliveries {
             taken.stood = stands;
         }
         taken.marks.extend(shown.ids().map(|id| (id, at)));
-        taken
-            .named
-            .extend(shown.named.iter().map(|received| received.message.envelope.id));
+        taken.named.extend(
+            shown
+                .named
+                .iter()
+                .map(|received| received.message.envelope.id),
+        );
         sessions.retain(|_, taken| taken.kept(&to.member, unread, roster));
         self.save(&sessions)
     }
 
     /// How the transcript of `conversation` stood, by `at`; none while it has none, and none, with a warning, when it
     /// does not read.
-    fn stood(&self, conversation: &SessionId, at: impl FnOnce(&Transcript) -> io::Result<Stood>) -> Option<Stood> {
+    fn stood(
+        &self,
+        conversation: &SessionId,
+        at: impl FnOnce(&Transcript) -> io::Result<Stood>,
+    ) -> Option<Stood> {
         let stood = Transcript::of_session(&self.projects, conversation)
             .and_then(|transcript| transcript.as_ref().map(at).transpose());
         match stood {
@@ -340,7 +391,13 @@ impl Deliveries {
     /// `room` each message the model answered after, and forgets each that never reached the model, which is then
     /// delivered again; so is one on its way to another conversation than the caller's. A transcript written only
     /// after a delivery is read from its first line. With nothing on its way it reads no file.
-    pub fn settle(&self, asking: &Asking, seen: Seen<'_>, room: &Room, now: At) -> Looked {
+    pub fn settle(
+        &self,
+        asking: &Asking,
+        seen: Seen<'_>,
+        room: &Room,
+        now: At,
+    ) -> Looked {
         let Some(mut taken) = self
             .sessions()
             .get(&asking.session)
@@ -384,7 +441,8 @@ impl Deliveries {
             return Looked::default();
         }
         if !settled.lost.is_empty() {
-            let ids: Vec<String> = settled.lost.iter().map(MessageId::to_string).collect();
+            let ids: Vec<String> =
+                settled.lost.iter().map(MessageId::to_string).collect();
             tracing::warn!(
                 session = %asking.session,
                 ids = ids.join(" "),
@@ -397,8 +455,9 @@ impl Deliveries {
         if let Some(held) = sessions.get_mut(&asking.session) {
             let before = held.clone();
             // An id another call recorded meanwhile is none this one looked at.
-            held.marks
-                .retain(|id, _| !taken.marks.contains_key(id) || settled.under_way.contains(id));
+            held.marks.retain(|id, _| {
+                !taken.marks.contains_key(id) || settled.under_way.contains(id)
+            });
             held.named.retain(|id| !settled.lost.contains(id));
             if held.stood.is_none() && held.conversation == taken.conversation {
                 held.stood = taken.stood;
@@ -426,13 +485,19 @@ impl Deliveries {
 
     /// Writes `sessions` whole, in the record's `0700` folder. Nothing waits for the disk: a record that a power cut
     /// takes delivers a message once more.
-    fn save(&self, sessions: &BTreeMap<CompanySession, Taken>) -> Result<(), DeliveredError> {
+    fn save(
+        &self,
+        sessions: &BTreeMap<CompanySession, Taken>,
+    ) -> Result<(), DeliveredError> {
         let folder = self.file.parent().unwrap_or(Path::new("."));
-        folder.make_own().map_err(|error| DeliveredError::io(folder, error))?;
-        let text = serde_json::to_vec(sessions).map_err(|error| DeliveredError::Json {
-            path: self.file.clone(),
-            error,
-        })?;
+        folder
+            .make_own()
+            .map_err(|error| DeliveredError::io(folder, error))?;
+        let text =
+            serde_json::to_vec(sessions).map_err(|error| DeliveredError::Json {
+                path: self.file.clone(),
+                error,
+            })?;
         self.file
             .replace_with(&text)
             .map_err(|error| DeliveredError::io(&self.file, error))

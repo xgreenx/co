@@ -1,19 +1,49 @@
 //! What the settings check finds at the merge of a request under review, kept while the commits stand.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Build, Env, Home, ORIGIN_MAIN, PullRequestRef, Refusal, Sha, Whole as _};
-use co_review::merge::{Files, FilesRoute};
+use co_core::{
+    Build,
+    Env,
+    Home,
+    ORIGIN_MAIN,
+    PullRequestRef,
+    Refusal,
+    Sha,
+    Whole as _,
+    daemon::{
+        Daemon,
+        Unanswered,
+        ask,
+    },
+};
+use co_review::merge::{
+    Files,
+    FilesRoute,
+};
 
-use super::check::Found;
-use super::head::HeadCheck;
-use super::staff::{RollCall, StaffRoll};
-use crate::Company;
-use crate::cmd::msg::ANSWER;
-use crate::cmd::update::pin::PIN;
+use super::{
+    check::Found,
+    head::HeadCheck,
+    staff::{
+        RollCall,
+        StaffRoll,
+    },
+};
+use crate::{
+    Company,
+    cmd::{
+        msg::ANSWER,
+        update::pin::PIN,
+    },
+};
 
 /// The check of the requests into the company's repository, each made once for its head and main.
 pub struct KeptChecks {
@@ -64,7 +94,11 @@ impl KeptChecks {
     /// What the check finds at the merge of `pr`, or why it can't be checked; none where the check reads none of the
     /// files it changes. `head` is its head with their paths, none while they are not read: that is told, since silence
     /// would read as nothing found.
-    pub fn at_merge(&self, pr: &PullRequestRef, head: Option<(&Sha, &[String])>) -> Result<Option<String>, Refusal> {
+    pub fn at_merge(
+        &self,
+        pr: &PullRequestRef,
+        head: Option<(&Sha, &[String])>,
+    ) -> Result<Option<String>, Refusal> {
         if !pr.repo.as_str().eq_ignore_ascii_case(&self.repository) {
             return Ok(None);
         }
@@ -85,7 +119,9 @@ impl KeptChecks {
             env: &env,
             staff: &staff,
         };
-        let main = check.git(&["rev-parse", ORIGIN_MAIN], None).map_err(Refusal::new)?;
+        let main = check
+            .git(&["rev-parse", ORIGIN_MAIN], None)
+            .map_err(Refusal::new)?;
         let slot = self.slot(main, &staff, (pr.clone(), sha.clone()));
         let mut kept = slot.lock().whole();
         if let Some(found) = &*kept {
@@ -93,7 +129,9 @@ impl KeptChecks {
         }
         let found = match check.merging(pr, sha)? {
             Files::Elsewhere => return Ok(None),
-            Files::Clean(found) | Files::Pass(found) | Files::Faulty(found) => format!("at {sha}: {found}"),
+            Files::Clean(found) | Files::Pass(found) | Files::Faulty(found) => {
+                format!("at {sha}: {found}")
+            }
         };
         // The trial of a version, which may still pass, says which texts its request may bring.
         if !paths.iter().any(|path| path == PIN) {

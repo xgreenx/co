@@ -3,14 +3,40 @@
 use crate::OneTask;
 use std::sync::Arc;
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Conclusion, Deployed, Refusal, Repo, RunRef};
-use co_messages::members::KeptStaff;
-use co_messages::underway::{self, Running, Underway};
-use co_shown::{Line, Screens};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Body,
+    Conclusion,
+    Deployed,
+    Refusal,
+    Repo,
+    RunRef,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_messages::{
+    members::KeptStaff,
+    underway::{
+        self,
+        Running,
+        Underway,
+    },
+};
+use co_shown::{
+    Line,
+    Screens,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::reader::{Links as _, Reader};
+use crate::reader::{
+    Links as _,
+    Reader,
+};
 
 /// `page.deploys`: a task's deployments.
 pub struct DeploysRoute;
@@ -132,14 +158,20 @@ impl Serves for TaskDeploys {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let found = self.staff.read(|index, _| {
             let known = index.task(&task)?;
-            let ended = known.events.iter().rev().find_map(|event| match &event.body {
-                Body::Deployed(deployed) => Some(deployed.clone()),
-                _ => None,
-            });
+            let ended = known
+                .events
+                .iter()
+                .rev()
+                .find_map(|event| match &event.body {
+                    Body::Deployed(deployed) => Some(deployed.clone()),
+                    _ => None,
+                });
             Some((known.title.clone(), known.repos(), ended))
         })?;
-        let (title, repos, ended) =
-            found.map_or_else(Default::default, |(title, repos, ended)| (Some(title), repos, ended));
+        let (title, repos, ended) = found
+            .map_or_else(Default::default, |(title, repos, ended)| {
+                (Some(title), repos, ended)
+            });
         reader.may_show(DeploysRoute::NAME, &task, title.as_deref(), &repos)?;
         let judge = Judge {
             reader: &reader,
@@ -148,7 +180,9 @@ impl Serves for TaskDeploys {
         let running = self.underway.of_task(&task);
         let going = running.iter().filter_map(|running| judge.running(running));
         Ok(Deploys {
-            deploys: going.chain(ended.and_then(|ended| judge.ended(*ended))).collect(),
+            deploys: going
+                .chain(ended.and_then(|ended| judge.ended(*ended)))
+                .collect(),
         })
     }
 }
@@ -199,7 +233,10 @@ impl Judge<'_> {
 
     /// The name of a deployment, where the page may show it and the link of its run.
     fn name(&self, run: &RunRef, name: &str) -> Option<Line> {
-        let hidden = self.reader.screen.names([run.to_string().as_str()], self.repos);
+        let hidden = self
+            .reader
+            .screen
+            .names([run.to_string().as_str()], self.repos);
         self.reader.line(name, self.repos).filter(|_| !hidden)
     }
 }

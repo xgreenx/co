@@ -19,10 +19,14 @@ impl Goal {
     pub fn of(intake: &str) -> Option<Goal> {
         let mut lines = intake.lines().skip_while(|line| !line.starts_with(GOAL));
         let first = lines.next()?.strip_prefix(GOAL)?;
-        let rest = lines.take_while(|line| !line.starts_with("- ") && !line.starts_with('#'));
+        let rest =
+            lines.take_while(|line| !line.starts_with("- ") && !line.starts_with('#'));
         let lines: Vec<&str> = [first].into_iter().chain(rest).map(str::trim).collect();
         let written = lines.iter().skip_while(|line| line.is_empty());
-        let paragraph: Vec<&str> = written.take_while(|line| !line.is_empty()).copied().collect();
+        let paragraph: Vec<&str> = written
+            .take_while(|line| !line.is_empty())
+            .copied()
+            .collect();
         let paragraph = paragraph.join(" ");
         if paragraph.is_empty() {
             return None;

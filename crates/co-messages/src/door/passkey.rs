@@ -1,24 +1,51 @@
 //! The owner's passkey: the challenge a browser signs with it, and what a signature has to say.
 
-use std::fmt;
-use std::io;
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt,
+    io,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use co_core::{Clock, Whole as _};
+use base64::{
+    Engine as _,
+    engine::general_purpose::URL_SAFE_NO_PAD,
+};
+use co_core::{
+    Clock,
+    Whole as _,
+};
 use co_shown::SiteName;
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use hmac::{
+    Hmac,
+    KeyInit as _,
+    Mac as _,
+};
 use jiff::SignedDuration;
-use p256::ecdsa::signature::Verifier as _;
-use p256::ecdsa::{DerSignature, VerifyingKey};
-use p256::pkcs8::DecodePublicKey as _;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use p256::{
+    ecdsa::{
+        DerSignature,
+        VerifyingKey,
+        signature::Verifier as _,
+    },
+    pkcs8::DecodePublicKey as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 use thiserror::Error;
 
-use crate::button::Mark;
-use crate::door::pass::Random as _;
+use crate::{
+    button::Mark,
+    door::pass::Random as _,
+};
 
 /// How long a challenge can be answered.
 const CHALLENGE_LASTS: SignedDuration = SignedDuration::from_mins(2);
@@ -184,7 +211,10 @@ impl Drawn {
 
 impl Passkeys {
     /// The passkeys of the page at `host`.
-    pub fn new(host: &SiteName, clock: Arc<dyn Clock + Send + Sync>) -> io::Result<Passkeys> {
+    pub fn new(
+        host: &SiteName,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> io::Result<Passkeys> {
         Ok(Passkeys {
             origin: host.origin(),
             host: Sha256::digest(host.name()).into(),
@@ -215,12 +245,19 @@ impl Passkeys {
     }
 
     /// Whether `signed` shows `passkey` for `purpose`. A challenge counts once.
-    pub fn show(&self, signed: &Signed, passkey: &Passkey, purpose: &Purpose) -> Result<(), PasskeyError> {
+    pub fn show(
+        &self,
+        signed: &Signed,
+        passkey: &Passkey,
+        purpose: &Purpose,
+    ) -> Result<(), PasskeyError> {
         let drawn = self.judge(&signed.told, Did::Use, purpose)?;
-        let signature = DerSignature::try_from(&*signed.signature.0).map_err(|_| PasskeyError::Signature)?;
+        let signature = DerSignature::try_from(&*signed.signature.0)
+            .map_err(|_| PasskeyError::Signature)?;
         let Told { client, device } = &signed.told;
         let over = [&*device.0, &Sha256::digest(&client.0)].concat();
-        let own = signed.number == passkey.number && passkey.key.key.verify(&over, &signature).is_ok();
+        let own = signed.number == passkey.number
+            && passkey.key.key.verify(&over, &signature).is_ok();
         match own {
             true => self.answer(drawn),
             false => Err(PasskeyError::Signature),
@@ -229,7 +266,12 @@ impl Passkeys {
 
     /// The challenge that `told` answers, when a page of this address had a passkey of this host do `did` for `purpose`,
     /// and the device checked the person.
-    fn judge(&self, told: &Told, did: Did, purpose: &Purpose) -> Result<Drawn, PasskeyError> {
+    fn judge(
+        &self,
+        told: &Told,
+        did: Did,
+        purpose: &Purpose,
+    ) -> Result<Drawn, PasskeyError> {
         /// Where the digest of the host ends, and the device's flags stand.
         const FLAGS: usize = 32;
         /// The flags and the count of uses. A passkey that several devices share counts none.
@@ -237,7 +279,8 @@ impl Passkeys {
         /// Somebody was there, and the device checked who.
         const PERSON: u8 = 0b101;
 
-        let client: Client = serde_json::from_slice(&told.client.0).map_err(|_| PasskeyError::Unread)?;
+        let client: Client =
+            serde_json::from_slice(&told.client.0).map_err(|_| PasskeyError::Unread)?;
         if client.kind != did.name() {
             return Err(PasskeyError::Kind(client.kind));
         }
@@ -259,7 +302,8 @@ impl Passkeys {
 
     /// The challenge `text`, when this program gave it out for `purpose`.
     fn drawn(&self, text: &str, purpose: &Purpose) -> Result<Drawn, PasskeyError> {
-        let Encoded(bytes) = Encoded::try_from(text.to_owned()).map_err(|_| PasskeyError::Challenge)?;
+        let Encoded(bytes) =
+            Encoded::try_from(text.to_owned()).map_err(|_| PasskeyError::Challenge)?;
         let parts = bytes.split_first_chunk::<{ Drawn::RANDOM }>();
         let (random, rest) = parts.ok_or(PasskeyError::Challenge)?;
         let (until, seal) = rest
@@ -269,14 +313,20 @@ impl Passkeys {
             random: *random,
             until: i64::from_be_bytes(*until),
         };
-        let sealed = self.sealed(&drawn, purpose).map_err(|_| PasskeyError::Challenge)?;
+        let sealed = self
+            .sealed(&drawn, purpose)
+            .map_err(|_| PasskeyError::Challenge)?;
         match sealed.verify_slice(seal) {
             Ok(()) => Ok(drawn),
             Err(_) => Err(PasskeyError::Challenge),
         }
     }
 
-    fn sealed(&self, drawn: &Drawn, purpose: &Purpose) -> serde_json::Result<Hmac<Sha256>> {
+    fn sealed(
+        &self,
+        drawn: &Drawn,
+        purpose: &Purpose,
+    ) -> serde_json::Result<Hmac<Sha256>> {
         let seal = Hmac::<Sha256>::new(&self.seal.into());
         Ok(seal.chain_update(serde_json::to_vec(&(drawn, purpose))?))
     }
@@ -325,7 +375,8 @@ impl TryFrom<Encoded> for PasskeyKey {
     type Error = PasskeyError;
 
     fn try_from(written: Encoded) -> Result<PasskeyKey, PasskeyError> {
-        let key = VerifyingKey::from_public_key_der(&written.0).map_err(|_| PasskeyError::Key)?;
+        let key = VerifyingKey::from_public_key_der(&written.0)
+            .map_err(|_| PasskeyError::Key)?;
         Ok(PasskeyKey { written, key })
     }
 }

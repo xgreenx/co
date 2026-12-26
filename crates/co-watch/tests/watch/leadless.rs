@@ -1,16 +1,28 @@
 //! Tasks nobody leads on: who hears of one, with what command, and how often.
 
-use std::sync::Arc;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use co_core::Paused;
-use co_fixtures::tasks::{session, step};
+use co_fixtures::tasks::{
+    session,
+    step,
+};
 use co_messages::messages::room::Part;
 use co_store::task::Step;
-use co_watch::duty::{Duty as _, Passed};
-use co_watch::leadless::Leadless;
+use co_watch::{
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    leadless::Leadless,
+};
 
 use crate::duties::Desk;
 
@@ -29,7 +41,9 @@ impl Desk {
 
     /// The manager moves the task to `to`.
     fn stepped(&self, to: Step) {
-        self.tasks.append(TASK, &session(MANAGER), step(to, ""), None).unwrap();
+        self.tasks
+            .append(TASK, &session(MANAGER), step(to, ""), None)
+            .unwrap();
     }
 
     /// The lead and the manager leave the staff; another manager stays, to hear of the task.

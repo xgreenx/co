@@ -1,14 +1,29 @@
 //! `co page secret`: the page's secret at a provider goes from the owner's hand into its file.
 
-use std::fmt::Display;
-use std::io::{self, IsTerminal as _, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::{
+    fmt::Display,
+    io::{
+        self,
+        IsTerminal as _,
+        Write,
+    },
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{Home, ProviderId, Refusal};
+use co_core::{
+    Home,
+    ProviderId,
+    Refusal,
+};
 use co_messages::door::PageSecret;
-use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+use rustix::termios::{
+    LocalModes,
+    OptionalActions,
+    tcgetattr,
+    tcsetattr,
+};
 
 use crate::cmd::msg::Print as _;
 
@@ -26,17 +41,25 @@ impl PageSecretAt {
     }
 
     /// Asks for the secret at the terminal and keeps it, in place of an earlier one.
-    pub(crate) fn keep(&self, home: &Home, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let refused = |error: &dyn Display| Refusal::new(format!("co page secret: {error}"));
+    pub(crate) fn keep(
+        &self,
+        home: &Home,
+        out: &mut dyn Write,
+    ) -> Result<ExitCode, Refusal> {
+        let refused =
+            |error: &dyn Display| Refusal::new(format!("co page secret: {error}"));
         let provider = self.provider.as_str();
-        let secret: PageSecret = typed(&format_args!("The page's secret at {provider}"), out)
-            .map_err(|error| refused(&error))?
-            .parse()
-            .map_err(|error| refused(&error))?;
+        let secret: PageSecret =
+            typed(&format_args!("The page's secret at {provider}"), out)
+                .map_err(|error| refused(&error))?
+                .parse()
+                .map_err(|error| refused(&error))?;
         secret
             .keep(&PageSecretAt::folder(home), &self.provider)
             .map_err(|error| refused(&error))?;
-        out.print(format_args!("kept: the page shows it to {provider} alone\n"))?;
+        out.print(format_args!(
+            "kept: the page shows it to {provider} alone\n"
+        ))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -48,8 +71,11 @@ pub(crate) fn typed(what: &dyn Display, out: &mut dyn Write) -> Result<String, R
             "type it in a terminal: what a program hands on stands in more places",
         ));
     }
-    out.print(format_args!("{what}, which does not show as you paste it: "))?;
-    let line = unshown().map_err(|error| Refusal::new(format!("the terminal: {error}")))?;
+    out.print(format_args!(
+        "{what}, which does not show as you paste it: "
+    ))?;
+    let line =
+        unshown().map_err(|error| Refusal::new(format!("the terminal: {error}")))?;
     out.print("\n")?;
     Ok(line)
 }

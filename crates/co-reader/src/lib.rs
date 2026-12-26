@@ -30,17 +30,84 @@ mod session;
 mod source;
 mod sources;
 
-pub use asks::{Answerer, Ask, AskError};
-pub use config::{DayToml, FILE, ReaderToml};
-pub use day::{Day, DayReader, DayText, Read, Row, Voice};
+pub use asks::{
+    Answerer,
+    Ask,
+    AskError,
+};
+pub use config::{
+    DayToml,
+    FILE,
+    ReaderToml,
+};
+pub use day::{
+    Day,
+    DayReader,
+    DayText,
+    Read,
+    Row,
+    Voice,
+};
 pub use keys::Key;
-pub use leaving::{Leaving, Proof, Stays};
-pub use look::{Call, LookError, World};
-pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Unproved, Verdict};
-pub use reply::{Asking, Earlier, Replied, Reply, ReplyError};
-pub use report::{FieldList, NOT_SAID, ReportError, ReportReader, Summary, Told};
+pub use leaving::{
+    Leaving,
+    Proof,
+    Stays,
+};
+pub use look::{
+    Call,
+    LookError,
+    World,
+};
+pub use reading::{
+    Answer,
+    Change,
+    Check,
+    Hit,
+    Judged,
+    Mended,
+    Session,
+    Unproved,
+    Verdict,
+};
+pub use reply::{
+    Asking,
+    Earlier,
+    Replied,
+    Reply,
+    ReplyError,
+};
+pub use report::{
+    FieldList,
+    NOT_SAID,
+    ReportError,
+    ReportReader,
+    Summary,
+    Told,
+};
 pub use screen::Screen;
-pub use server::{Looks, Server};
-pub use session::{API_KEY, ApiKey, Asked, NoApiKey, Opened, ReadError, Reader};
-pub use source::{SlackLevel, SlackRevision, SlackSource};
-pub use sources::{Files, Page, Request, Shelf, ShelfLooks};
+pub use server::{
+    Looks,
+    Server,
+};
+pub use session::{
+    API_KEY,
+    ApiKey,
+    Asked,
+    NoApiKey,
+    Opened,
+    ReadError,
+    Reader,
+};
+pub use source::{
+    SlackLevel,
+    SlackRevision,
+    SlackSource,
+};
+pub use sources::{
+    Files,
+    Page,
+    Request,
+    Shelf,
+    ShelfLooks,
+};

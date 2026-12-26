@@ -1,18 +1,46 @@
 //! The disk space duty: at which marks it tells, what it names, and the disk it reads.
 
-use std::env;
-use std::fs::{self, File};
-use std::io;
-use std::os::unix::fs::symlink;
-use std::process::Command;
-use std::time::{Duration, SystemTime};
+use std::{
+    env,
+    fs::{
+        self,
+        File,
+    },
+    io,
+    os::unix::fs::symlink,
+    process::Command,
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
-use co_core::{MANAGER, TEAM_LEAD};
+use co_core::{
+    MANAGER,
+    TEAM_LEAD,
+};
 use co_messages::messages::record::Wake;
-use co_watch::diskspace::{Disk, DiskOf, DiskSpace, DiskSpaceTold, Mark, Room};
-use co_watch::duty::{Duty, Tell};
+use co_watch::{
+    diskspace::{
+        Disk,
+        DiskOf,
+        DiskSpace,
+        DiskSpaceTold,
+        Mark,
+        Room,
+    },
+    duty::{
+        Duty,
+        Tell,
+    },
+};
 use jiff::Timestamp;
-use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+use rustix::process::{
+    Resource,
+    Rlimit,
+    getrlimit,
+    setrlimit,
+};
 use tempfile::TempDir;
 
 const GB: u64 = 1_000_000_000;
@@ -56,8 +84,12 @@ impl Work {
         let path = self.0.path().join(path);
         fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
         fs::write(&path, vec![7; kib << 10]).expect("the file");
-        let file = File::options().append(true).open(&path).expect("the file opens");
-        file.set_modified(SystemTime::now() - age).expect("its time");
+        let file = File::options()
+            .append(true)
+            .open(&path)
+            .expect("the file opens");
+        file.set_modified(SystemTime::now() - age)
+            .expect("its time");
     }
 }
 
@@ -67,8 +99,13 @@ fn named(tells: &[Tell]) -> Vec<&str> {
         panic!("two messages: {tells:?}")
     };
     assert_eq!(first.text, second.text);
-    let folders = first.text.lines().filter_map(|line| line.strip_prefix("- `"));
-    folders.filter_map(|line| Some(line.split_once('`')?.0)).collect()
+    let folders = first
+        .text
+        .lines()
+        .filter_map(|line| line.strip_prefix("- `"));
+    folders
+        .filter_map(|line| Some(line.split_once('`')?.0))
+        .collect()
 }
 
 /// Break: tell at `free <=` a mark, and 54 GB free is told; keep `told.mark` at 59 GB, and it is not kept; or forget
@@ -102,7 +139,11 @@ fn a_fall_past_both_marks_is_told_once_to_the_manager_and_a_lead() {
     let tells = work.pass(&mut told, 43 * GB + GB / 2);
     let addresses: Vec<_> = tells.iter().map(|tell| tell.address.as_str()).collect();
     assert_eq!(addresses, [MANAGER, TEAM_LEAD]);
-    assert!(tells.iter().all(|tell| tell.notice && tell.wake == Wake::Now));
+    assert!(
+        tells
+            .iter()
+            .all(|tell| tell.notice && tell.wake == Wake::Now)
+    );
     assert_eq!(
         tells[0].text,
         "**The disk has 43.5 GB free, under 48.0 GB.** Nothing is deleted."
@@ -125,7 +166,10 @@ fn a_message_names_the_five_folders_written_most_in_the_last_day() {
     outside.file("x", 4000, Duration::ZERO);
     symlink(outside.0.path(), work.0.path().join("dev-1/link")).expect("a link");
     let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
-    assert_eq!(named(&tells), ["dev-1/run", "dev-2", "dev-3/c", "dev-3/d", "dev-3/e"]);
+    assert_eq!(
+        named(&tells),
+        ["dev-1/run", "dev-2", "dev-3/c", "dev-3/d", "dev-3/e"]
+    );
 }
 
 /// Break: look at each file of a folder that nothing entered or left for a day, and `dev-1/still` comes first; or leave
@@ -137,7 +181,9 @@ fn files_are_looked_at_only_in_folders_that_changed_in_the_last_day() {
     work.file("dev-2/deep/still/new/x", 300, Duration::ZERO);
     for still in ["dev-1/still", "dev-2/deep/still", "dev-2/deep", "dev-2"] {
         let folder = File::open(work.0.path().join(still)).expect("the folder opens");
-        folder.set_modified(SystemTime::now() - DAY * 2).expect("its time");
+        folder
+            .set_modified(SystemTime::now() - DAY * 2)
+            .expect("its time");
     }
     let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
     assert_eq!(named(&tells), ["dev-2/deep"]);
@@ -150,7 +196,8 @@ fn a_file_with_several_names_counts_once() {
     let at = work.0.path();
     work.file("dev-1/links/a", 300, Duration::ZERO);
     for name in ["b", "c"] {
-        fs::hard_link(at.join("dev-1/links/a"), at.join("dev-1/links").join(name)).expect("a name");
+        fs::hard_link(at.join("dev-1/links/a"), at.join("dev-1/links").join(name))
+            .expect("a name");
     }
     work.file("dev-2/one/a", 500, Duration::ZERO);
     let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
@@ -164,7 +211,11 @@ fn a_clone_counts_only_what_it_shares_with_no_other_file() {
     let (work, outside) = (Work::new(), Work::new());
     outside.file("x", 4000, Duration::ZERO);
     work.file("dev-1/clone/note", 100, Duration::ZERO);
-    fs::copy(outside.0.path().join("x"), work.0.path().join("dev-1/clone/x")).expect("a clone");
+    fs::copy(
+        outside.0.path().join("x"),
+        work.0.path().join("dev-1/clone/x"),
+    )
+    .expect("a clone");
     work.file("dev-2/plain/x", 500, Duration::ZERO);
     let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
     let first = if cfg!(target_os = "macos") {
@@ -177,7 +228,8 @@ fn a_clone_counts_only_what_it_shares_with_no_other_file() {
 
 /// Set for the process [`MANY_FOLDERS`] starts of itself, which lowers its own limit.
 const FEW_FILES: &str = "CO_TEST_FEW_FILES";
-const MANY_FOLDERS: &str = "diskspace::more_folders_than_a_process_may_open_files_all_count";
+const MANY_FOLDERS: &str =
+    "diskspace::more_folders_than_a_process_may_open_files_all_count";
 
 /// Break: open each folder where it is found; the folders past the limit count nothing, and `dev-2/run` comes first.
 #[test]
@@ -216,7 +268,10 @@ fn a_lost_folder_is_an_error() {
         work: gone.clone(),
         room: room(),
     };
-    assert!(lost.pass(&mut DiskSpaceTold::default(), Timestamp::now()).is_err());
+    assert!(
+        lost.pass(&mut DiskSpaceTold::default(), Timestamp::now())
+            .is_err()
+    );
     assert!(DiskOf(gone).free().is_err());
 }
 
@@ -226,7 +281,8 @@ fn the_room_is_set_in_gb_and_has_small_defaults() {
     let defaults = Room::default();
     assert_eq!(defaults.update(), 2 * GB);
     assert_eq!(
-        [Mark::Low, Mark::Lower, Mark::Scarce, Mark::Critical].map(|mark| defaults.of(mark)),
+        [Mark::Low, Mark::Lower, Mark::Scarce, Mark::Critical]
+            .map(|mark| defaults.of(mark)),
         [10 * GB, 5 * GB, 2 * GB, GB]
     );
     let set = room();
@@ -244,8 +300,12 @@ fn the_room_is_set_in_gb_and_has_small_defaults() {
 #[test]
 fn marks_that_do_not_fall_are_refused() {
     for marks in ["[10, 5, 5, 1]", "[1, 2, 5, 10]", "[10, 5, 2, 0]"] {
-        let refused = toml::from_str::<Room>(&format!("marks_gb = {marks}")).expect_err("refused");
-        assert!(refused.to_string().contains("falls from mark to mark"), "{refused}");
+        let refused =
+            toml::from_str::<Room>(&format!("marks_gb = {marks}")).expect_err("refused");
+        assert!(
+            refused.to_string().contains("falls from mark to mark"),
+            "{refused}"
+        );
     }
     assert!(toml::from_str::<Room>("marks = [10, 5, 2, 1]").is_err());
 }

@@ -1,24 +1,81 @@
 //! What a command reads of GitHub on the owner's login goes to the daemon, and comes back as the daemon read it.
 
-use std::collections::BTreeMap;
-use std::fmt::Debug;
-use std::path::Path;
-use std::slice;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
-
-use co_core::daemon::{Daemon, Route as _, Unanswered};
-use co_core::{At, PrState, PullRequestRef};
-use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, ci_at, opened};
-use co_github::{
-    Activity, Association, Cause, CheckStands, Committed, Compare, DaemonReads, FileDiff, Gh, GitHub, GitHubError,
-    GitHubReadRoute, GitHubReview, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged,
-    Note, OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
-    Settlement, Title, Told, Touched,
+use std::{
+    collections::BTreeMap,
+    fmt::Debug,
+    path::Path,
+    slice,
+    sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    },
+    time::Duration,
 };
-use serde_json::value::{RawValue, to_raw_value};
 
-use crate::{repo, sha};
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    daemon::{
+        Daemon,
+        Route as _,
+        Unanswered,
+    },
+};
+use co_fixtures::github::{
+    Answer,
+    FakeGitHub,
+    ScriptedGh,
+    ci_at,
+    opened,
+};
+use co_github::{
+    Activity,
+    Association,
+    Cause,
+    CheckStands,
+    Committed,
+    Compare,
+    DaemonReads,
+    FileDiff,
+    Gh,
+    GitHub,
+    GitHubError,
+    GitHubReadRoute,
+    GitHubReview,
+    Head,
+    HeadCheck,
+    IssueText,
+    Login,
+    MergeMethods,
+    MergeState,
+    MergeStatus,
+    Merged,
+    Note,
+    OpenPull,
+    Outcome,
+    PostId,
+    PullRequest,
+    Read,
+    ReadTokens,
+    RefName,
+    ReviewDecision,
+    ReviewState,
+    RollupState,
+    Settlement,
+    Title,
+    Told,
+    Touched,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
+
+use crate::{
+    repo,
+    sha,
+};
 
 const URL: &str = "https://github.com/acme/r/pull/7";
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -28,7 +85,12 @@ const OLDER: &str = "dddddddddddddddddddddddddddddddddddddddd";
 struct Reads(FakeGitHub);
 
 impl Daemon for Reads {
-    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         assert_eq!(route, GitHubReadRoute::NAME);
         Ok(to_raw_value(&GitHubReadRoute::reply(ask, |read| {
             Ok::<_, String>(read.of(&self.0))
@@ -40,7 +102,12 @@ impl Daemon for Reads {
 struct Says(fn() -> Result<Told, String>);
 
 impl Daemon for Says {
-    fn ask_line(&self, _: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        _: &str,
+        ask: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         Ok(to_raw_value(&GitHubReadRoute::reply(ask, |_| (self.0)()))?)
     }
 }
@@ -49,7 +116,12 @@ impl Daemon for Says {
 struct Ends(fn() -> Unanswered);
 
 impl Daemon for Ends {
-    fn ask_line(&self, _: &str, _: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        _: &str,
+        _: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         Err((self.0)())
     }
 }
@@ -310,7 +382,10 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     both.same(|github| github.pr_states(prs));
     both.same(|github| github.looks(prs));
     both.same(|github| github.settlements(prs));
-    let pull = both.held.pull_request(Some(URL), None, anywhere).expect("the request");
+    let pull = both
+        .held
+        .pull_request(Some(URL), None, anywhere)
+        .expect("the request");
     both.same(|github| github.changed_files(&pull));
     both.same(|github| github.pr_files(&pr));
     both.same(|github| github.compare(&r, "main", HEAD));
@@ -361,10 +436,15 @@ fn a_closed_login_and_no_daemon_refuse_in_one_line() {
         why.contains("co daemon not answering") && why.lines().count() == 1,
         "{why}"
     );
-    let search = Ends(|| Unanswered::NotRunning)
-        .closed(&gh)
-        .search(co_github::SearchKind::Prs, &["acme"], &[]);
-    assert!(matches!(search, Err(GitHubError::OwnersLogin)), "{search:?}");
+    let search = Ends(|| Unanswered::NotRunning).closed(&gh).search(
+        co_github::SearchKind::Prs,
+        &["acme"],
+        &[],
+    );
+    assert!(
+        matches!(search, Err(GitHubError::OwnersLogin)),
+        "{search:?}"
+    );
     assert_eq!(gh.tokens(), Vec::<String>::new());
 }
 
@@ -398,8 +478,14 @@ fn the_app_reads_what_it_sees_and_the_daemon_the_rest() {
         open: None,
     };
     let r = repo("acme/r");
-    assert_eq!(reads.repo_default_branch(&r).expect("the App's"), "of-the-app");
-    assert_ne!(reads.repo_default_branch(&r).expect("the daemon's"), "of-the-app");
+    assert_eq!(
+        reads.repo_default_branch(&r).expect("the App's"),
+        "of-the-app"
+    );
+    assert_ne!(
+        reads.repo_default_branch(&r).expect("the daemon's"),
+        "of-the-app"
+    );
     assert_eq!(gh.tokens(), ["reads-acme", "reads-acme"]);
 }
 
@@ -433,7 +519,10 @@ fn of_many_requests_the_daemon_is_asked_for_those_the_app_may_not_read() {
     let states: Vec<_> = states.into_iter().collect();
     assert_eq!(states, [(pr(), PrState::Merged), (told, PrState::Open)]);
     assert!(missing.why(&unread).is_none(), "GitHub does not show it");
-    assert!(missing.why(&late).is_some_and(|why| why.limited()), "{missing:?}");
+    assert!(
+        missing.why(&late).is_some_and(|why| why.limited()),
+        "{missing:?}"
+    );
     assert_eq!(gh.tokens(), ["reads-acme"]);
 }
 
@@ -458,7 +547,12 @@ struct Crowded {
 }
 
 impl Daemon for Crowded {
-    fn ask_line(&self, route: &str, ask: &RawValue, wait: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        wait: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         match self.asked.fetch_add(1, Ordering::Relaxed) {
             0 => Says(|| Ok(Told::Full)).ask_line(route, ask, wait),
             _ => self.then.ask_line(route, ask, wait),
@@ -475,7 +569,9 @@ fn a_read_asks_again_until_it_has_a_place() {
         then: Reads(full()),
     }
     .closed(&gh);
-    reads.repo_default_branch(&repo("acme/r")).expect("an answer");
+    reads
+        .repo_default_branch(&repo("acme/r"))
+        .expect("an answer");
 }
 
 /// Break: send a list that GitHub cut short as any other failure.
@@ -489,18 +585,32 @@ fn a_failure_keeps_what_its_caller_goes_by() {
             cap: 3000,
         })
     });
-    assert_eq!(cut.closed(&gh).whole_files(&pr()).expect("no failure"), None);
+    assert_eq!(
+        cut.closed(&gh).whole_files(&pr()).expect("no failure"),
+        None
+    );
     let reads = Reads(FakeGitHub::new()).closed(&gh);
     let gone = reads
         .by_insider(&pr(), PostId::Comment(1))
         .expect_err("no such comment");
-    assert!(gone.answered() && gone.to_string().contains("HTTP 404"), "{gone}");
+    assert!(
+        gone.answered() && gone.to_string().contains("HTTP 404"),
+        "{gone}"
+    );
 }
 
 /// A name that goes into a route or a query leads nowhere else. Break: take one git would not.
 #[test]
 fn a_ref_is_a_name_that_git_takes() {
-    for name in ["main", "refs/heads/main", "b/c-d_e.f", "añb", HEAD, "1.2.3", "a+b"] {
+    for name in [
+        "main",
+        "refs/heads/main",
+        "b/c-d_e.f",
+        "añb",
+        HEAD,
+        "1.2.3",
+        "a+b",
+    ] {
         assert!(RefName::try_from(name).is_ok(), "{name}");
     }
     let strange = [
@@ -564,7 +674,11 @@ fn a_caller_names_neither_the_base_of_a_request_nor_a_head_it_left() {
 /// Break: leave a repository out.
 #[test]
 fn a_read_names_all_it_shows() {
-    let link = |n: usize| format!("https://github.com/acme/r{n}/pull/1").parse().expect("a link");
+    let link = |n: usize| {
+        format!("https://github.com/acme/r{n}/pull/1")
+            .parse()
+            .expect("a link")
+    };
     let prs: Vec<PullRequestRef> = (0..21).map(link).collect();
     assert_eq!(Read::Checks { prs }.repos().len(), 21);
 }

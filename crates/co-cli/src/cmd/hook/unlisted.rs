@@ -1,26 +1,77 @@
 //! `hook stop`'s look at what a reply asks of the owner: while a sentence of it needs the owner and stands on no item
 //! of their list, the turn goes on.
 
-use std::fmt;
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    hash::{
+        DefaultHasher,
+        Hash as _,
+        Hasher as _,
+    },
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Build, ConfigError, Env, Home, MANAGER, OneLine as _, Refusal, System};
-use co_messages::awaited::{Item, ListRoute};
-use co_messages::question::{Mine, MineRoute};
-use co_staff::agent::{AgentError, Spent};
-use co_staff::judge::{Judged, Verdict};
-use co_sys::{OwnFolder as _, PlainFile as _};
+use co_core::{
+    Build,
+    ConfigError,
+    Env,
+    Home,
+    MANAGER,
+    OneLine as _,
+    Refusal,
+    System,
+    daemon::{
+        Daemon,
+        Unanswered,
+        ask,
+    },
+};
+use co_messages::{
+    awaited::{
+        Item,
+        ListRoute,
+    },
+    question::{
+        Mine,
+        MineRoute,
+    },
+};
+use co_staff::{
+    agent::{
+        AgentError,
+        Spent,
+    },
+    judge::{
+        Judged,
+        Verdict,
+    },
+};
+use co_sys::{
+    OwnFolder as _,
+    PlainFile as _,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::Context;
-use crate::cmd::hook::DEADLINE;
-use crate::cmd::hook::lines::{Lines, LinesError};
-use crate::cmd::hook::post::Conversation;
+use crate::{
+    Context,
+    cmd::hook::{
+        DEADLINE,
+        lines::{
+            Lines,
+            LinesError,
+        },
+        post::Conversation,
+    },
+};
 
 /// The table in the build folder.
 pub const FILE: &str = "asks.toml";
@@ -190,11 +241,13 @@ impl Unlisted {
 
     /// What the turn goes on with; none when it ends. A failure ends it, with its line in the log.
     pub(crate) fn asked(&self, ctx: &Context<'_>, daemon: &dyn Daemon) -> Option<String> {
-        let outcome = ctx
-            .company
-            .members_dir()
-            .map_err(Unjudged::from)
-            .and_then(|members| self.judged(daemon, ctx.company.env(), &members.join(ROOM)));
+        let outcome =
+            ctx.company
+                .members_dir()
+                .map_err(Unjudged::from)
+                .and_then(|members| {
+                    self.judged(daemon, ctx.company.env(), &members.join(ROOM))
+                });
         let (went, sentences, listed, spent) = match &outcome {
             Ok(outcome) => (
                 outcome.went,
@@ -207,7 +260,9 @@ impl Unlisted {
                 (Went::Failed, [].as_slice(), [].as_slice(), error.spent())
             }
         };
-        if let Some(Err(error)) = spent.map(|spent| ctx.company.add_job(&spent.job(ctx.company.now()))) {
+        if let Some(Err(error)) =
+            spent.map(|spent| ctx.company.add_job(&spent.job(ctx.company.now())))
+        {
             tracing::warn!(%error, "co hook stop: `co usage` does not count this judge");
         }
         let line = JudgedReply {
@@ -225,7 +280,12 @@ impl Unlisted {
 
     /// What a turn that went so goes on with, for `sentences` that stand on no item, beside those `listed` on one; none
     /// where it ended.
-    pub fn goes_on(&self, went: Went, sentences: &[String], listed: &[(String, String)]) -> Option<String> {
+    pub fn goes_on(
+        &self,
+        went: Went,
+        sentences: &[String],
+        listed: &[(String, String)],
+    ) -> Option<String> {
         let open = Open {
             sentences,
             listed,
@@ -237,13 +297,19 @@ impl Unlisted {
     /// The judge's word on the reply and on what the turn was held on before, against the list `daemon` holds. The
     /// judge runs in the folder `room` for the caller whose environment is `parent`. The same reply again ends the turn
     /// unjudged, so no reply holds it twice, and no turn is held more than [`HOLDS`] times in a row.
-    pub fn judged(&self, daemon: &dyn Daemon, parent: &Env, room: &Path) -> Result<Outcome, Unjudged> {
+    pub fn judged(
+        &self,
+        daemon: &dyn Daemon,
+        parent: &Env,
+        room: &Path,
+    ) -> Result<Outcome, Unjudged> {
         let before = self.lines.held_on(&self.conversation)?;
         let mut mark = DefaultHasher::new();
         self.reply.hash(&mut mark);
         let reply = mark.finish();
         if before.reply == reply {
-            self.lines.hold_on(&self.conversation, &HeldOn::ended(reply))?;
+            self.lines
+                .hold_on(&self.conversation, &HeldOn::ended(reply))?;
             return Ok(Outcome {
                 went: match before.sentences.is_empty() {
                     true => Went::Ended,
@@ -254,11 +320,14 @@ impl Unlisted {
                 spent: None,
             });
         }
-        let items: Vec<Item> = ask::<ListRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
-        let mut open: Vec<String> = items.iter().map(|item| Stood(item).to_string()).collect();
+        let items: Vec<Item> =
+            ask::<ListRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
+        let mut open: Vec<String> =
+            items.iter().map(|item| Stood(item).to_string()).collect();
         // Another role's question goes to the next role first, and stands on the owner's list only once it gets there.
         if !self.lists {
-            let mine: Vec<Mine> = ask::<MineRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
+            let mine: Vec<Mine> =
+                ask::<MineRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
             open.extend(
                 mine.iter()
                     .map(|question| format!("{}: {}", question.id, question.what)),
@@ -268,12 +337,20 @@ impl Unlisted {
             path: room.to_owned(),
             source,
         })?;
-        let whole = before.sentences.iter().map(String::as_str).chain([self.reply.as_str()]);
+        let whole = before
+            .sentences
+            .iter()
+            .map(String::as_str)
+            .chain([self.reply.as_str()]);
         let judged = Judged {
             reply: &whole.collect::<Vec<_>>().join("\n"),
             open: &open,
         };
-        let Verdict { asked, listed, spent } = judged.verdict(&System::default(), &self.home, parent, room)?;
+        let Verdict {
+            asked,
+            listed,
+            spent,
+        } = judged.verdict(&System::default(), &self.home, parent, room)?;
         let went = match before.times {
             _ if asked.is_empty() => Went::Ended,
             HOLDS.. => Went::Repeated,
@@ -298,7 +375,8 @@ impl Unlisted {
 
     fn log(&self, ctx: &Context<'_>, line: &JudgedReply) -> Result<(), Refusal> {
         let path = ctx.company.members_dir()?.join(LOG);
-        let refused = |e: &dyn fmt::Display| Refusal::new(format!("{}: {e}", path.display()));
+        let refused =
+            |e: &dyn fmt::Display| Refusal::new(format!("{}: {e}", path.display()));
         let line = serde_json::to_vec(line).map_err(|e| refused(&e))?;
         path.append_line(line).map_err(|e| refused(&e))
     }
@@ -310,7 +388,11 @@ struct Stood<'i>(&'i Item);
 impl fmt::Display for Stood<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Item {
-            n, what, details, link, ..
+            n,
+            what,
+            details,
+            link,
+            ..
         } = self.0;
         write!(f, "{n}: {}", what.one_line())?;
         if let Some(details) = details {
@@ -318,8 +400,16 @@ impl fmt::Display for Stood<'_> {
                 write!(f, " | task: {task}")?;
             }
             write!(f, " | stands: {}", details.step.one_line())?;
-            write!(f, " | the owner does: {}", details.act.join("; ").one_line())?;
-            let answers: Vec<String> = details.choices.iter().map(|choice| choice.say.to_string()).collect();
+            write!(
+                f,
+                " | the owner does: {}",
+                details.act.join("; ").one_line()
+            )?;
+            let answers: Vec<String> = details
+                .choices
+                .iter()
+                .map(|choice| choice.say.to_string())
+                .collect();
             if !answers.is_empty() {
                 write!(f, " | answers: {}", answers.join("; ").one_line())?;
             }

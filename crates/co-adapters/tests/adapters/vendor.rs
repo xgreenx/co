@@ -1,6 +1,9 @@
 //! A member's harness name, as its hire and `build/harness.toml` spell it.
 
-use co_adapters::{UnknownVendor, Vendor};
+use co_adapters::{
+    UnknownVendor,
+    Vendor,
+};
 
 /// Each vendor reads back from the name it prints.
 #[test]

@@ -2,10 +2,19 @@
 
 use std::time::Duration;
 
-use co_core::{MANAGER, TEAM_LEAD};
+use co_core::{
+    MANAGER,
+    TEAM_LEAD,
+};
 use co_messages::messages::record::Wake;
-use co_watch::duty::Duty as _;
-use co_watch::ownlogin::{OwnLogin, OwnLoginTold, Refused};
+use co_watch::{
+    duty::Duty as _,
+    ownlogin::{
+        OwnLogin,
+        OwnLoginTold,
+        Refused,
+    },
+};
 use jiff::Timestamp;
 
 /// Breaks: tell at each refusal; keep what was told by the reason, which changes; or never tell again.
@@ -20,7 +29,9 @@ fn an_account_without_a_token_is_told_to_the_leads_once_a_day() {
         let now = Timestamp::UNIX_EPOCH + Duration::from_secs(hours * 3600);
         let tells = duty.pass(&mut told, now).expect("a pass");
         assert!(
-            tells.iter().all(|tell| tell.notice && tell.wake == Wake::Now),
+            tells
+                .iter()
+                .all(|tell| tell.notice && tell.wake == Wake::Now),
             "{tells:?}"
         );
         let tells = tells.into_iter().map(|tell| (tell.address, tell.text));
@@ -41,7 +52,10 @@ fn an_account_without_a_token_is_told_to_the_leads_once_a_day() {
     refused.note("acme", &"GitHub answered 502");
     refused.note("orbit", &"GitHub answered 502");
     let second = pass(2);
-    assert!(second.len() == 2 && second[0].1.contains("`orbit`"), "{second:?}");
+    assert!(
+        second.len() == 2 && second[0].1.contains("`orbit`"),
+        "{second:?}"
+    );
     assert_eq!(pass(26), [], "nothing was refused since");
     refused.note("acme", &"GitHub answered 502");
     assert_eq!(pass(27).len(), 2);

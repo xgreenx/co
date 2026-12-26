@@ -2,12 +2,20 @@
 
 use std::sync::LazyLock;
 
-use co_core::{PullRequestRef, Repo, pattern};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    pattern,
+};
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::{Checkouts, PrVerdicts, Verdict};
+use super::{
+    Checkouts,
+    PrVerdicts,
+    Verdict,
+};
 
 /// A path's longest length in characters.
 const PATH_CHARS: usize = 200;
@@ -46,7 +54,9 @@ pub(crate) enum CitationError {
     #[error("path or quote of {0:?} holds a control character")]
     Control(String),
     /// A path outside the repository, or too long, by its first characters.
-    #[error("path {0:?} is not a relative path inside the repo of at most {PATH_CHARS} chars")]
+    #[error(
+        "path {0:?} is not a relative path inside the repo of at most {PATH_CHARS} chars"
+    )]
     Path(String),
     /// A line below 1.
     #[error("line {0} is not a positive integer")]
@@ -101,9 +111,16 @@ pub(crate) struct RawCitation {
 
 impl Citation {
     /// What re-reading it found: a PR from GitHub when online, a file line or commit in its repository's checkout.
-    pub(crate) fn verdict(&self, checkouts: &Checkouts, online: Option<&PrVerdicts>) -> Verdict {
+    pub(crate) fn verdict(
+        &self,
+        checkouts: &Checkouts,
+        online: Option<&PrVerdicts>,
+    ) -> Verdict {
         match self {
-            Citation::Pr(link) => online.map_or_else(|| Verdict::Unverified("offline".to_owned()), |prs| prs.of(link)),
+            Citation::Pr(link) => online.map_or_else(
+                || Verdict::Unverified("offline".to_owned()),
+                |prs| prs.of(link),
+            ),
             Citation::Commit { repo, commit } => checkouts.get(repo).map_or_else(
                 || Verdict::Unverified(format!("no checkout of {repo}")),
                 |c| c.has(commit),
@@ -112,7 +129,9 @@ impl Citation {
                 || Verdict::Unverified(format!("no checkout of {}", quote.repo)),
                 |c| c.find(quote),
             ),
-            Citation::Other(kind) => Verdict::Unverified(format!("this checker does not check {kind} citations")),
+            Citation::Other(kind) => Verdict::Unverified(format!(
+                "this checker does not check {kind} citations"
+            )),
         }
     }
 
@@ -130,7 +149,10 @@ impl Citation {
                 }
             }
             Some("commit") => {
-                let missing = |field| CitationError::Missing { kind: "commit", field };
+                let missing = |field| CitationError::Missing {
+                    kind: "commit",
+                    field,
+                };
                 let commit = raw.commit.ok_or(missing("sha"))?;
                 if !SHA.is_match(&commit) {
                     return Err(CitationError::Sha(commit));
@@ -156,7 +178,12 @@ impl Citation {
 impl Quote {
     /// A quote of `path`'s line `line` in `repo`, or why it cannot be one: each part given, no control character, a
     /// relative path inside the repository, a positive line.
-    pub(crate) fn new(repo_name: Option<&str>, path: String, line: i64, quote: String) -> Result<Quote, CitationError> {
+    pub(crate) fn new(
+        repo_name: Option<&str>,
+        path: String,
+        line: i64,
+        quote: String,
+    ) -> Result<Quote, CitationError> {
         let missing: Vec<&str> = [
             ("repo", repo_name.is_none_or(str::is_empty)),
             ("path", path.is_empty()),
@@ -173,7 +200,10 @@ impl Quote {
         if CONTROL.is_match(&path) || CONTROL.is_match(&quote) {
             return Err(CitationError::Control(head));
         }
-        if path.chars().count() > PATH_CHARS || path.starts_with('/') || path.split('/').any(|part| part == "..") {
+        if path.chars().count() > PATH_CHARS
+            || path.starts_with('/')
+            || path.split('/').any(|part| part == "..")
+        {
             return Err(CitationError::Path(head));
         }
         let Ok(line) = usize::try_from(line) else {

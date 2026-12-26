@@ -3,22 +3,55 @@
 
 use std::fmt;
 
-use co_core::{GateName, PrState, Refusal, RoleKey};
-use co_github::{FileDiff, GitHub, PullRequest};
-use co_store::called::called;
-use co_store::store::Store;
-use co_store::task::Task;
+use co_core::{
+    GateName,
+    PrState,
+    Refusal,
+    RoleKey,
+};
+use co_github::{
+    FileDiff,
+    GitHub,
+    PullRequest,
+};
+use co_store::{
+    called::called,
+    store::Store,
+    task::Task,
+};
 use indexmap::IndexMap;
 
-use super::by_trace::Put;
-use super::pick::{Past, Picked};
-use super::{AskedAt, HeadTexts, ToRead, judge_of};
-use crate::answers::{AddAnswers, AnswerLog, AnswerRow, Callers, NoCallers, Own, OwnAnswered, RowBody};
-use crate::company::{Company, CompanyError};
-use crate::outside::QuestionName;
-use crate::scope::InScope;
-use crate::sets::Questions;
-use crate::verdict::Judgment;
+use super::{
+    AskedAt,
+    HeadTexts,
+    ToRead,
+    by_trace::Put,
+    judge_of,
+    pick::{
+        Past,
+        Picked,
+    },
+};
+use crate::{
+    answers::{
+        AddAnswers,
+        AnswerLog,
+        AnswerRow,
+        Callers,
+        NoCallers,
+        Own,
+        OwnAnswered,
+        RowBody,
+    },
+    company::{
+        Company,
+        CompanyError,
+    },
+    outside::QuestionName,
+    scope::InScope,
+    sets::Questions,
+    verdict::Judgment,
+};
 
 /// How the answers are written.
 const HOW: &str = r#"Answer in the findings file of your verdict, with the number of the finding an answer led to:
@@ -79,7 +112,9 @@ impl Company<'_, Store> {
         let Some(questions) = questions else {
             return Ok(None);
         };
-        if !questions.asks_reviewers() && !(questions.calls.is_some() && self.by_outsider(at)?) {
+        if !questions.asks_reviewers()
+            && !(questions.calls.is_some() && self.by_outsider(at)?)
+        {
             return Ok(None);
         }
         let mut texts = HeadTexts::new(github, at);
@@ -149,7 +184,8 @@ impl Company<'_, Store> {
             Err(CompanyError::Refused(_)) => return Ok(None),
             Err(other) => return Err(other),
         };
-        let reads_calls = questions.calls.is_some() && task.outside.contains_key(&pr.reference);
+        let reads_calls =
+            questions.calls.is_some() && task.outside.contains_key(&pr.reference);
         if !questions.asks_reviewers() && questions.uses().is_none() && !reads_calls {
             return Ok(None);
         }
@@ -165,15 +201,19 @@ impl Company<'_, Store> {
         };
         let mut asked = self.put(at, &questions, &asker)?;
         self.keep_open(at, &mut asked)?;
-        let traces = self
-            .traces_open(&mut texts, &questions, &asker)
-            .map(|put| match put.is_empty() {
-                true => put.untold(),
-                false => put.to_string(),
+        let traces =
+            self.traces_open(&mut texts, &questions, &asker).map(|put| {
+                match put.is_empty() {
+                    true => put.untold(),
+                    false => put.to_string(),
+                }
             });
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
-        let put = uses.unwrap_or_default() + &calls + &questions.listed(&asked) + &traces.unwrap_or_default();
+        let put = uses.unwrap_or_default()
+            + &calls
+            + &questions.listed(&asked)
+            + &traces.unwrap_or_default();
         Ok((!put.is_empty()).then_some(put))
     }
 
@@ -192,14 +232,22 @@ impl Company<'_, Store> {
         }
         // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
         if let Some(files) = texts.files()? {
-            let files: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+            let files: Vec<String> = files
+                .iter()
+                .flat_map(FileDiff::paths)
+                .map(str::to_owned)
+                .collect();
             let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
             if asker.role.as_str() != judge_of(&required) {
                 return Ok(String::new());
             }
         }
         let head = self.head(texts.at, &[])?;
-        Ok(ToRead { head: &head, questions }.to_string())
+        Ok(ToRead {
+            head: &head,
+            questions,
+        }
+        .to_string())
     }
 
     /// The traces put to this session; none where it is asked about none. A change that can't be followed is reviewed all
@@ -220,7 +268,11 @@ impl Company<'_, Store> {
     }
 
     /// Leaves of `asked` what this session has not answered at `at`.
-    fn keep_open(&self, at: AskedAt<'_>, asked: &mut Vec<Picked<'_>>) -> Result<(), CompanyError> {
+    fn keep_open(
+        &self,
+        at: AskedAt<'_>,
+        asked: &mut Vec<Picked<'_>>,
+    ) -> Result<(), CompanyError> {
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
         let answered = log.own(&self.session.id);
         asked.retain(|asked| !answered.contains_key(asked.question.name));
@@ -230,7 +282,12 @@ impl Company<'_, Store> {
     /// The answers of the verdict `asked` to the questions of its reviewer's role and about the traces put to it: what the
     /// reviewer reads of them, the lines that go into the record with the verdict, and why it is refused while one stays
     /// open. Where they can't be put, the verdict goes through with that said and logged.
-    pub(crate) fn weigh_reviewer(&self, github: &impl GitHub, asked: &Judgment<'_>, questions: &Questions) -> Owned {
+    pub(crate) fn weigh_reviewer(
+        &self,
+        github: &impl GitHub,
+        asked: &Judgment<'_>,
+        questions: &Questions,
+    ) -> Owned {
         let given = asked
             .typed
             .is_some_and(|typed| !typed.own().is_empty() || !typed.traces().is_empty());
@@ -279,7 +336,11 @@ impl Company<'_, Store> {
             open.extend(part.open);
         }
         // Without a decision nothing is recorded, and the verdict says to name one.
-        let decided = asked.typed.map(|typed| typed.decision()).or(asked.decision).is_some();
+        let decided = asked
+            .typed
+            .map(|typed| typed.decision())
+            .or(asked.decision)
+            .is_some();
         if open.is_empty() || !decided {
             return Ok(Owned {
                 said,
@@ -292,7 +353,8 @@ impl Company<'_, Store> {
             self.store
                 .write(|write| write.add_answers(at.task_id, &rows, "review-answered"))?;
         }
-        let (what, lists): (Vec<String>, Vec<String>) = open.into_iter().map(|open| (open.what, open.list)).unzip();
+        let (what, lists): (Vec<String>, Vec<String>) =
+            open.into_iter().map(|open| (open.what, open.list)).unzip();
         let refused = format!(
             "{said}no verdict is recorded: {} have no answer. \"cannot\" with its reason is an answer.\n{}Then give the same \
              verdict again with that findings file: `co verdict {} {pr} --sha {sha} --findings <file>`.",
@@ -325,13 +387,16 @@ impl Company<'_, Store> {
         for given in own {
             match self.answered(texts, given, &asked_here, findings) {
                 Ok(answer) => drop(answers.insert(&given.question, answer)),
-                Err(why) => said.push_str(&format!("your answer is not recorded: {why}\n")),
+                Err(why) => {
+                    said.push_str(&format!("your answer is not recorded: {why}\n"))
+                }
             }
         }
         let open: Vec<Picked<'_>> = asked_here
             .into_iter()
             .filter(|Picked { question, .. }| {
-                !answers.contains_key(question.name) && !before.contains_key(question.name)
+                !answers.contains_key(question.name)
+                    && !before.contains_key(question.name)
             })
             .collect();
         // A verdict given anew with the same file repeats its answers.
@@ -365,10 +430,16 @@ impl Company<'_, Store> {
         questions: &Questions,
         on_behalf: Option<&str>,
     ) -> Result<Option<Asker>, CompanyError> {
-        let AskedAt { task_id, pr, sha, .. } = texts.at;
+        let AskedAt {
+            task_id, pr, sha, ..
+        } = texts.at;
         let reviewer = self.reviewer(pr, on_behalf)?;
         if reviewer.task.id != task_id {
-            return Err(Refusal::new(format!("{pr} is of {}, not of {task_id}.", reviewer.task.id)).into());
+            return Err(Refusal::new(format!(
+                "{pr} is of {}, not of {task_id}.",
+                reviewer.task.id
+            ))
+            .into());
         }
         if reviewer.task.prs.get(pr) == Some(&reviewer.member) {
             return Ok(None);
@@ -377,7 +448,10 @@ impl Company<'_, Store> {
         let log = AnswerLog::of(self.store, task_id, pr)?;
         let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,
-            None => texts.asked(questions, &log, None)?.scopes.unwrap_or_default(),
+            None => texts
+                .asked(questions, &log, None)?
+                .scopes
+                .unwrap_or_default(),
         };
         Ok(Some(Asker {
             task: reviewer.task,
@@ -398,7 +472,11 @@ impl Company<'_, Store> {
             return Ok(Vec::new());
         };
         self.store.write(|write| {
-            let rows = AnswerLog::rows(&*write, at.task_id, asker.task.prs.keys().chain([at.pr]))?;
+            let rows = AnswerLog::rows(
+                &*write,
+                at.task_id,
+                asker.task.prs.keys().chain([at.pr]),
+            )?;
             let past = Past {
                 rows: &rows,
                 task: &asker.task,
@@ -408,7 +486,10 @@ impl Company<'_, Store> {
             };
             let pick = past.pick(of_role);
             if pick.new {
-                let names = pick.questions.iter().map(|picked| picked.question.name.clone());
+                let names = pick
+                    .questions
+                    .iter()
+                    .map(|picked| picked.question.name.clone());
                 let asked = RowBody::ReviewAsked {
                     role: asker.role.clone(),
                     questions: names.collect(),
@@ -429,10 +510,19 @@ impl Company<'_, Store> {
     ) -> Result<OwnAnswered, CompanyError> {
         let question = &given.question;
         if !asked.iter().any(|asked| asked.question.name == question) {
-            return Err(Refusal::new(format!("{question} is no question of your role here")).into());
+            return Err(Refusal::new(format!(
+                "{question} is no question of your role here"
+            ))
+            .into());
         }
-        if let Some(number) = given.finding.filter(|number| !(1..=findings).contains(number)) {
-            return Err(Refusal::new(format!("{question}: this review has no finding {number}")).into());
+        if let Some(number) = given
+            .finding
+            .filter(|number| !(1..=findings).contains(number))
+        {
+            return Err(Refusal::new(format!(
+                "{question}: this review has no finding {number}"
+            ))
+            .into());
         }
         let grounds = texts.grounds(question, &given.grounds)?;
         self.clean(&grounds.to_string())?;
@@ -461,8 +551,12 @@ impl fmt::Display for Listed<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for Picked { question, led } in self.0 {
             let scopes = question.scopes.iter().map(ToString::to_string);
-            let unfit = (!question.fits).then(|| "it does not fit the change: one word answers it".to_owned());
-            let why: Vec<String> = scopes.chain(led.iter().map(ToString::to_string)).chain(unfit).collect();
+            let unfit = (!question.fits)
+                .then(|| "it does not fit the change: one word answers it".to_owned());
+            let why: Vec<String> = scopes
+                .chain(led.iter().map(ToString::to_string))
+                .chain(unfit)
+                .collect();
             write!(f, "- {}", question.name)?;
             if !why.is_empty() {
                 write!(f, " ({})", why.join("; "))?;

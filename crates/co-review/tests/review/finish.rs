@@ -1,26 +1,89 @@
 //! `co finish`: what ends a row and what keeps it open, who ends it, and which rows that opens.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
-use std::slice;
-use std::sync::{LazyLock, Mutex};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    slice,
+    sync::{
+        LazyLock,
+        Mutex,
+    },
+};
 
-use co_core::{Body, Decision, Finished, MetSaid, PartEnd, PrLinked, PrRow, PrSettled, PrState, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub};
-use co_fixtures::pr;
-use co_fixtures::tasks::pull;
-use co_ledger::Signature;
-use co_ledger::gripes::{End, Gripe, Gripes, Mend, Minutes, Named, Naming, Standing, Which};
-use co_review::company::CompanyError;
-use co_review::finish::{Closed, Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
-use co_review::hindsight::{RedRun, RowRuns, RunsOf, TellsRuns};
-use co_store::order::Subtask;
-use co_store::page::Page;
-use co_store::task::{Task, Tasks as _};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Body,
+    Decision,
+    Finished,
+    MetSaid,
+    PartEnd,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    Verdict,
+};
+use co_fixtures::{
+    github::{
+        Batch,
+        FakeGitHub,
+    },
+    pr,
+    tasks::pull,
+};
+use co_ledger::{
+    Signature,
+    gripes::{
+        End,
+        Gripe,
+        Gripes,
+        Mend,
+        Minutes,
+        Named,
+        Naming,
+        Standing,
+        Which,
+    },
+};
+use co_review::{
+    company::CompanyError,
+    finish::{
+        Closed,
+        Done,
+        Finish,
+        How,
+        LiveLook,
+        MetAnswer,
+        Part,
+        Proof,
+    },
+    hindsight::{
+        RedRun,
+        RowRuns,
+        RunsOf,
+        TellsRuns,
+    },
+};
+use co_store::{
+    order::Subtask,
+    page::Page,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::fixture::{Desk, Outcome, Refused, also, approve};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+    also,
+    approve,
+};
 
 /// The pull request that a row of these tests leaves.
 const ONE: &str = pr!(21);
@@ -31,7 +94,8 @@ const LOOK: &str = "`co next` on the installed program: it names the row";
 /// A row of one sentence done, with `results` and a look at it live.
 fn done(results: &[Proof]) -> How<'_> {
     static SEEN: LazyLock<LiveLook> = LazyLock::new(|| LOOK.parse().expect("a look"));
-    static WHOLE: LazyLock<[Part; 1]> = LazyLock::new(|| ["1=done".parse().expect("a part")]);
+    static WHOLE: LazyLock<[Part; 1]> =
+        LazyLock::new(|| ["1=done".parse().expect("a part")]);
     How::Done(Done {
         results,
         seen: Some(&SEEN),
@@ -48,7 +112,10 @@ fn desk(lines: &[&str]) -> Outcome<Desk> {
         desk.hire(name, "developer", "claude")?;
     }
     let table = "| task | owner | after | state |\n|---|---|---|---|\n";
-    fs::write(desk.path("plan.md"), format!("{table}{}\n", lines.join("\n")))?;
+    fs::write(
+        desk.path("plan.md"),
+        format!("{table}{}\n", lines.join("\n")),
+    )?;
     Ok(desk)
 }
 
@@ -70,7 +137,8 @@ impl Desk {
     }
 
     fn ends(&self, key: &str, row: &str, how: How<'_>) -> Result<Finish, CompanyError> {
-        self.co(key).finish(self.id(), row, how, None::<&FakeGitHub>)
+        self.co(key)
+            .finish(self.id(), row, how, None::<&FakeGitHub>)
     }
 
     /// The end of `row`, which `key` calls and which goes through.
@@ -108,7 +176,10 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         plan.contains("| A. one | dev-row (took; was free (developer)) | | done |"),
         "{plan}"
     );
-    assert!(plan.contains("| B. two | dev-two | A | waiting |"), "{plan}");
+    assert!(
+        plan.contains("| B. two | dev-two | A | waiting |"),
+        "{plan}"
+    );
     let finished = Finished {
         row: "A".into(),
         results: vec![ONE.into()],
@@ -137,7 +208,11 @@ fn a_second_call_writes_nothing() -> Outcome {
     desk.settled("dev-row", ONE, PrState::Merged)?;
     desk.ended("dev-row", "A", done(&result))?;
     let events = desk.task()?.events.len();
-    let Finish::Over { row, at: Some((_, by)) } = desk.ends("dev-row", "A", done(&result))? else {
+    let Finish::Over {
+        row,
+        at: Some((_, by)),
+    } = desk.ends("dev-row", "A", done(&result))?
+    else {
         return Err("the row ended twice".into());
     };
     assert_eq!((row.id(), by.as_str()), ("A", "dev-row"));
@@ -158,7 +233,9 @@ fn a_row_with_nothing_to_show_or_an_open_request_stays() -> Outcome {
     let missing = Proof::File(desk.path("report.md"));
     fs::write(desk.path("found.md"), "found\n")?;
     let found = Proof::File(desk.path("found.md"));
-    let refused = desk.ends("dev-row", "A", done(slice::from_ref(&found))).refused();
+    let refused = desk
+        .ends("dev-row", "A", done(slice::from_ref(&found)))
+        .refused();
     assert_eq!(
         refused,
         format!(
@@ -167,7 +244,9 @@ fn a_row_with_nothing_to_show_or_an_open_request_stays() -> Outcome {
         )
     );
     desk.settled("dev-row", ONE, PrState::Closed)?;
-    let refused = desk.ends("dev-row", "A", done(&[Proof::Request(pull(ONE))])).refused();
+    let refused = desk
+        .ends("dev-row", "A", done(&[Proof::Request(pull(ONE))]))
+        .refused();
     assert_eq!(
         refused,
         format!("{ONE} was closed without a merge: name what came in its place.")
@@ -175,7 +254,8 @@ fn a_row_with_nothing_to_show_or_an_open_request_stays() -> Outcome {
     let refused = desk.ends("dev-row", "A", done(&[missing])).refused();
     assert!(refused.starts_with("no file stands at "), "{refused}");
     assert_eq!(
-        desk.ended("dev-row", "A", done(slice::from_ref(&found)))?.results,
+        desk.ended("dev-row", "A", done(slice::from_ref(&found)))?
+            .results,
         [found.to_string()]
     );
     Ok(())
@@ -215,7 +295,10 @@ fn an_outside_author_s_open_request_holds_the_row_it_is_linked_for_alone() -> Ou
 /// Break: hold a row by a request of another row its owner has there, or give one merge to two rows.
 #[test]
 fn a_request_of_the_owner_s_other_row_holds_no_named_result() -> Outcome {
-    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
+    let desk = desk(&[
+        "| A. one | dev-row | | open |",
+        "| B. two | dev-row | | open |",
+    ])?;
     desk.settled("dev-row", ONE, PrState::Merged)?;
     desk.linked_by("dev-row", TWO)?;
     let refused = desk.ends("dev-row", "A", done(&[])).refused();
@@ -234,7 +317,10 @@ fn a_request_of_the_owner_s_other_row_holds_no_named_result() -> Outcome {
 /// Break: count each request of the owner, whatever row its link names.
 #[test]
 fn a_request_linked_for_a_row_holds_and_ends_that_row_alone() -> Outcome {
-    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
+    let desk = desk(&[
+        "| A. one | dev-row | | open |",
+        "| B. two | dev-row | | open |",
+    ])?;
     let linked_for = |url: &str, row: &str| -> Outcome {
         desk.linked_by("dev-row", url)?;
         let (url, row, beside) = (pull(url), row.to_owned(), Vec::new());
@@ -276,10 +362,16 @@ fn a_merged_request_names_each_row_of_its_owner_that_owes_nothing_else() -> Outc
     let (url, state) = (pull(ONE), PrState::Merged);
     desk.write_as("manager", PrSettled { url, state })?;
     let closed = desk.ended("dev-row", "A", done(&[]))?;
-    assert_eq!(closed.beside.iter().map(|row| row.id()).collect::<Vec<_>>(), ["B"]);
+    assert_eq!(
+        closed.beside.iter().map(|row| row.id()).collect::<Vec<_>>(),
+        ["B"]
+    );
     let named = format!("your row B too. Is that done? co finish {} B\n", desk.task);
     assert!(closed.to_string().contains(&named), "{closed}");
-    assert!(desk.file("plan.md").contains("| B. two | dev-row | | open |"));
+    assert!(
+        desk.file("plan.md")
+            .contains("| B. two | dev-row | | open |")
+    );
     assert_eq!(desk.ended("dev-row", "B", done(&[]))?.results, [ONE]);
     Ok(())
 }
@@ -287,10 +379,16 @@ fn a_merged_request_names_each_row_of_its_owner_that_owes_nothing_else() -> Outc
 /// Break: let any member of the task end a row, or its owner give it up.
 #[test]
 fn an_owner_or_a_lead_ends_a_row_and_a_lead_alone_gives_one_up() -> Outcome {
-    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-two | A | open |"])?;
+    let desk = desk(&[
+        "| A. one | dev-row | | open |",
+        "| B. two | dev-two | A | open |",
+    ])?;
     desk.settled("dev-row", ONE, PrState::Merged)?;
     let refused = desk.ends("dev-two", "A", done(&[])).refused();
-    assert!(refused.contains("is ended by its owner or the team lead"), "{refused}");
+    assert!(
+        refused.contains("is ended by its owner or the team lead"),
+        "{refused}"
+    );
     let refused = desk.ends("dev-row", "A", How::Dropped("no use")).refused();
     assert!(refused.contains("gives a row up"), "{refused}");
     let closed = desk.ended("team-lead", "A", How::Dropped("no use"))?;
@@ -298,7 +396,10 @@ fn an_owner_or_a_lead_ends_a_row_and_a_lead_alone_gives_one_up() -> Outcome {
         (closed.results.len(), others(&closed)),
         (0, vec![format!("{} B", desk.task)])
     );
-    assert!(desk.file("plan.md").contains("| A. one | dev-row | | dropped |"));
+    assert!(
+        desk.file("plan.md")
+            .contains("| A. one | dev-row | | dropped |")
+    );
     Ok(())
 }
 
@@ -346,7 +447,10 @@ fn a_row_that_nobody_took_ends_by_the_merged_request_it_names() -> Outcome {
     desk.settled("dev-row", ONE, PrState::Merged)?;
     desk.settled("dev-row", TWO, PrState::Merged)?;
     let refused = desk.ends("dev-row", "A", done(&[])).refused();
-    assert!(refused.starts_with("nothing shows what row A of"), "{refused}");
+    assert!(
+        refused.starts_with("nothing shows what row A of"),
+        "{refused}"
+    );
     assert_eq!(desk.ended("dev-row", "B", done(&[]))?.results, [TWO]);
     Ok(())
 }
@@ -361,7 +465,10 @@ fn a_row_is_given_up_while_github_is_silent() -> Outcome {
         ..FakeGitHub::default()
     };
     let mut lead = desk.co("team-lead");
-    assert!(lead.finish(desk.id(), "A", done(&[]), Some(&silent)).is_err());
+    assert!(
+        lead.finish(desk.id(), "A", done(&[]), Some(&silent))
+            .is_err()
+    );
     let given_up = lead.finish(desk.id(), "A", How::Dropped("no use"), Some(&silent))?;
     assert!(matches!(given_up, Finish::Closed(_)));
     Ok(())
@@ -370,8 +477,12 @@ fn a_row_is_given_up_while_github_is_silent() -> Outcome {
 /// Break: keep a file as typed, and the log names one that nobody finds from another folder.
 #[test]
 fn a_file_is_kept_by_its_whole_path() -> Outcome {
-    let from =
-        |text: &str| -> Outcome<String> { Ok(text.parse::<Proof>()?.from_folder(Path::new("/work/one")).to_string()) };
+    let from = |text: &str| -> Outcome<String> {
+        Ok(text
+            .parse::<Proof>()?
+            .from_folder(Path::new("/work/one"))
+            .to_string())
+    };
     assert_eq!(from("docs/design.md")?, "/work/one/docs/design.md");
     assert_eq!(from("/else/design.md")?, "/else/design.md");
     assert_eq!(from(ONE)?, ONE);
@@ -404,7 +515,10 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
     let task = &desk.task;
     for left in [&page, &found] {
         let refused = desk.ends("dev-row", "A", unseen(left)).refused();
-        let again = format!("\nco finish {task} A --result {} --part 1=done --seen \"<", left[0]);
+        let again = format!(
+            "\nco finish {task} A --result {} --part 1=done --seen \"<",
+            left[0]
+        );
         assert!(refused.contains(&again), "{refused}");
     }
     for row in ["C", "E"] {
@@ -413,7 +527,10 @@ fn a_row_that_changes_a_program_ends_with_what_was_seen_of_it_live() -> Outcome 
     }
     desk.ended("dev-row", "B", unseen(&page))?;
     desk.ended("dev-row", "D", unseen(&found))?;
-    assert_eq!(desk.ended("dev-row", "A", done(&page))?.results, [page[0].to_string()]);
+    assert_eq!(
+        desk.ended("dev-row", "A", done(&page))?.results,
+        [page[0].to_string()]
+    );
     let index = desk.store().index()?;
     let shown = Page::of(desk.store(), &index, &desk.task()?, None, None)?.to_string();
     assert!(
@@ -485,13 +602,17 @@ fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
         return Err("it was over".into());
     };
     assert!(
-        closed.to_string().contains("\nRow B has now: A test holds each\n"),
+        closed
+            .to_string()
+            .contains("\nRow B has now: A test holds each\n"),
         "{closed}"
     );
     let index = desk.store().index()?;
     let shown = Page::of(desk.store(), &index, &desk.task()?, None, None)?.to_string();
     assert!(
-        shown.contains("    done: It shows a. B and a link.\n    in B: A test holds each\n"),
+        shown.contains(
+            "    done: It shows a. B and a link.\n    in B: A test holds each\n"
+        ),
         "{shown}"
     );
     Ok(())
@@ -500,7 +621,10 @@ fn a_row_ends_once_each_of_its_sentences_is_done_or_has_a_row() -> Outcome {
 /// Break: count the sentences of a row's own text alone, and one that was given to it is lost as it ends.
 #[test]
 fn a_row_answers_for_the_sentence_that_another_gave_it() -> Outcome {
-    let desk = desk(&["| A. One. Two | dev-row | | open |", "| B. three | dev-two | | open |"])?;
+    let desk = desk(&[
+        "| A. One. Two | dev-row | | open |",
+        "| B. three | dev-two | | open |",
+    ])?;
     let page = [Proof::Link("https://example.org/run/7".into())];
     let seen = LOOK.parse()?;
     let end = |key: &str, row: &str, parts: &[Part]| {
@@ -635,23 +759,35 @@ fn a_row_that_went_wrong_ends_once_its_owner_said_what_of_each() -> Outcome {
         "{refused}"
     );
     assert!(desk.file("plan.md").contains("| open |"));
-    let Finish::Closed(closed) = end(&[one, "2=once ada read an old commit".parse()?])? else {
+    let Finish::Closed(closed) = end(&[one, "2=once ada read an old commit".parse()?])?
+    else {
         return Err("the row was over".into());
     };
-    let said = closed.task.events.iter().rev().find_map(|event| match &event.body {
-        Body::Finished(finished) => Some(&finished.met),
-        _ => None,
-    });
+    let said = closed
+        .task
+        .events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.body {
+            Body::Finished(finished) => Some(&finished.met),
+            _ => None,
+        });
     let said = said.ok_or("no end")?;
     assert_eq!(said[0].what, "`cargo test` ended red 5 times: 10 min");
-    assert_eq!(said[0].said, MetSaid::Once("the runner had no disk left".into()));
+    assert_eq!(
+        said[0].said,
+        MetSaid::Once("the runner had no disk left".into())
+    );
     assert_eq!(said.len(), 2);
     Ok(())
 }
 
 /// Row A of [`hard`], ended by its owner with `met` said of what went wrong.
 fn ended(desk: &Desk, met: &[&str]) -> Result<Finish, CompanyError> {
-    let met: Vec<MetAnswer> = met.iter().map(|text| text.parse().expect("an answer")).collect();
+    let met: Vec<MetAnswer> = met
+        .iter()
+        .map(|text| text.parse().expect("an answer"))
+        .collect();
     let done = Done {
         results: &[],
         seen: Some(&LOOK.parse().expect("a look")),
@@ -686,7 +822,8 @@ fn griped(desk: &Desk, by: &str, text: &str) -> Outcome {
     let Named::Recorded { line, .. } = named else {
         return Err("a new gripe is recorded".into());
     };
-    desk.store().write(|write| write.add_rows(&[line], "gripe"))?;
+    desk.store()
+        .write(|write| write.add_rows(&[line], "gripe"))?;
     Ok(())
 }
 
@@ -697,7 +834,10 @@ fn a_fault_goes_on_the_list_of_gripes_and_its_id_into_the_end() -> Outcome {
     let desk = hard()?;
     let Finish::Closed(closed) = ended(
         &desk,
-        &["1=fault the tests need a disk", "2=fault verdicts read stale commits"],
+        &[
+            "1=fault the tests need a disk",
+            "2=fault verdicts read stale commits",
+        ],
     )?
     else {
         return Err("the row was over".into());
@@ -706,11 +846,21 @@ fn a_fault_goes_on_the_list_of_gripes_and_its_id_into_the_end() -> Outcome {
     let [disk, stale, _] = &gripes[..] else {
         return Err(format!("{gripes:?}").into());
     };
-    let said = closed.task.events.iter().rev().find_map(|event| match &event.body {
-        Body::Finished(finished) => Some(finished.met.iter().map(|end| end.said.clone()).collect()),
-        _ => None,
-    });
-    assert_eq!(said, Some(vec![MetSaid::Fault(disk.id), MetSaid::Fault(stale.id)]));
+    let said = closed
+        .task
+        .events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.body {
+            Body::Finished(finished) => {
+                Some(finished.met.iter().map(|end| end.said.clone()).collect())
+            }
+            _ => None,
+        });
+    assert_eq!(
+        said,
+        Some(vec![MetSaid::Fault(disk.id), MetSaid::Fault(stale.id)])
+    );
     assert_eq!(disk.text(), "the tests need a disk");
     assert_eq!((disk.minutes(), stale.minutes()), (Minutes(10), Minutes(0)));
     let first = &disk.named[0];
@@ -734,7 +884,10 @@ fn a_fault_near_a_gripe_ends_nothing_until_its_member_says_which_it_is() -> Outc
         refused.contains("\n1. `cargo test` ended red 5 times: 10 min\n   G-0001: tests need too much disk\n"),
         "{refused}"
     );
-    let new = ["1=new fault the oven has no door", "2=fault the tests need a disk"];
+    let new = [
+        "1=new fault the oven has no door",
+        "2=fault the tests need a disk",
+    ];
     assert!(ended(&desk, &new).refused().contains("   G-0001: "));
     assert!(
         ended(&desk, &["1=G-0007", once])
@@ -755,7 +908,8 @@ fn a_fault_near_a_gripe_ends_nothing_until_its_member_says_which_it_is() -> Outc
 /// the manager ended with a no opens at the next row.
 #[test]
 fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
-    let rows = ["A. one", "B. two", "C. three"].map(|row| format!("| {row} | dev-row | | open |"));
+    let rows = ["A. one", "B. two", "C. three"]
+        .map(|row| format!("| {row} | dev-row | | open |"));
     let desk = desk(&rows.each_ref().map(String::as_str))?;
     for row in ["A", "B", "C"] {
         desk.co("dev-row").take(desk.id(), also(row))?;
@@ -777,8 +931,15 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
             at: desk.store().now().into(),
         };
         let waits = gripes(&desk)?.remove(0).id;
-        let (_, line) = Gripes::of(desk.store())?.end(waits, end, signature, &desk.config().approvals)?;
-        Ok(desk.store().write(|write| write.add_rows(&[line], "gripe ended"))?)
+        let (_, line) = Gripes::of(desk.store())?.end(
+            waits,
+            end,
+            signature,
+            &desk.config().approvals,
+        )?;
+        Ok(desk
+            .store()
+            .write(|write| write.add_rows(&[line], "gripe ended"))?)
     };
     end("A")?;
     let mend: Subtask = format!("{}/A", desk.id()).parse()?;
@@ -823,7 +984,10 @@ impl TellsRuns for Asked {
 /// again; store a command with a credential in it.
 #[test]
 fn a_row_counts_no_run_of_the_row_before_and_stores_no_credential() -> Outcome {
-    let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
+    let desk = desk(&[
+        "| A. one | dev-row | | open |",
+        "| B. two | dev-row | | open |",
+    ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     desk.co("dev-row").take(desk.id(), also("B"))?;
     let desk = desk.later();

@@ -2,18 +2,42 @@
 
 use std::sync::Arc;
 
-use co_core::company::OWNER_WORD;
-use co_core::daemon::Serves as _;
-use co_core::{Blocker, Body, Refusal, Resolved, RouteName, Routed};
+use co_core::{
+    Blocker,
+    Body,
+    Refusal,
+    Resolved,
+    RouteName,
+    Routed,
+    company::OWNER_WORD,
+    daemon::Serves as _,
+};
 use co_fixtures::tasks::step;
 use co_messages::members::KeptStaff;
-use co_page::OneTask;
-use co_page::steps::{Span, TaskSteps, Walk, Walked};
-use co_store::raised::{Raised, RaisedId, Stands};
-use co_store::store::Store;
-use co_store::task::Step;
+use co_page::{
+    OneTask,
+    steps::{
+        Span,
+        TaskSteps,
+        Walk,
+        Walked,
+    },
+};
+use co_store::{
+    raised::{
+        Raised,
+        RaisedId,
+        Stands,
+    },
+    store::Store,
+    task::Step,
+};
 
-use crate::day::{Page, at, blocker};
+use crate::day::{
+    Page,
+    at,
+    blocker,
+};
 
 const TASK: &str = "T-0001";
 const LEAD: &str = "local_lead";
@@ -103,7 +127,10 @@ fn each_step_stands_with_its_time() {
     let wire = serde_json::to_string(&walks[4]).expect("its JSON");
     let shape = r#"{"step":"execution","started":"2026-12-18T00:01:00+00:00","ended":null,"logged_waits":[]}"#;
     assert_eq!(wire, shape);
-    assert_eq!(serde_json::from_str::<Walk>(&wire).expect("it reads"), walks[4]);
+    assert_eq!(
+        serde_json::from_str::<Walk>(&wire).expect("it reads"),
+        walks[4]
+    );
 }
 
 /// Breaks, each in turn: count a blocker for a member; count a question that blocks nothing; count an overlap twice; or
@@ -117,7 +144,8 @@ fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
     page.blocks("B3", "manager", 26, Some(40));
     page.log(TASK, 20, LEAD, step(Step::Execution, ""));
     page.blocks("B4", OWNER_WORD, 50, None);
-    for (id, blocks, from, until) in [("Q-0001", true, 28, 30), ("Q-0002", false, 32, 34)] {
+    for (id, blocks, from, until) in [("Q-0001", true, 28, 30), ("Q-0002", false, 32, 34)]
+    {
         let asked = Raised {
             id: RaisedId::Question(id.parse().expect("an id")),
             to: OWNER_WORD.to_owned(),
@@ -153,8 +181,15 @@ fn the_steps_ahead_are_those_of_its_route() {
         .into()
     };
     let last = [Step::Execution, Step::Knowledge, Step::Learning];
-    let long = [&[Step::Discovery, Step::Clarification, Step::Planning][..], &last].concat();
-    for (route, all) in [(RouteName::Direct, last.to_vec()), (RouteName::Discovery, long)] {
+    let long = [
+        &[Step::Discovery, Step::Clarification, Step::Planning][..],
+        &last,
+    ]
+    .concat();
+    for (route, all) in [
+        (RouteName::Direct, last.to_vec()),
+        (RouteName::Discovery, long),
+    ] {
         let page = Page::open();
         let ahead = || page.walked(TASK).expect("the steps").ahead;
         assert_eq!(ahead(), [Step::Triage]);

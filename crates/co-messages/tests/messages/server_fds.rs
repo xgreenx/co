@@ -1,17 +1,36 @@
 //! The daemon's socket when its process runs out of descriptors: macOS drops the connection it could not accept, but
 //! the server waits and answers the next once some close, and never stops serving.
 
-use std::io::{Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    io::{
+        Read,
+        Write,
+    },
+    net::Shutdown,
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
+    },
+    path::Path,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Request};
-use co_fixtures::crowded::{At, Crowded};
-use co_messages::server::{Limits, Server};
+use co_core::daemon::{
+    Caller,
+    Handler,
+    Reply,
+    Request,
+};
+use co_fixtures::crowded::{
+    At,
+    Crowded,
+};
+use co_messages::server::{
+    Limits,
+    Server,
+};
 use serde_json::value::RawValue;
 
 const ECHO: &str = "test.echo";
@@ -40,7 +59,8 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     let path = folder.path().join("co.sock");
     let listener = UnixListener::bind(&path).unwrap_or_else(|e| panic!("{e}"));
     let echo: Arc<dyn Handler> = Arc::new(Echo);
-    let server = Arc::new(Server::of([echo], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")));
+    let server =
+        Arc::new(Server::of([echo], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")));
     thread::spawn(move || server.serve(&listener));
 
     // Once it answered, the listener waits in its next accept, by which Linux takes one connection more.
@@ -66,9 +86,17 @@ fn answers(path: &Path, ask: &str) {
     let mut line = serde_json::to_vec(&request).unwrap_or_else(|e| panic!("{e}"));
     line.push(b'\n');
     client.write_all(&line).unwrap_or_else(|e| panic!("{e}"));
-    client.shutdown(Shutdown::Write).unwrap_or_else(|e| panic!("{e}"));
+    client
+        .shutdown(Shutdown::Write)
+        .unwrap_or_else(|e| panic!("{e}"));
     let mut reply = String::new();
-    client.read_to_string(&mut reply).unwrap_or_else(|e| panic!("{e}"));
-    let reply: Reply<String> = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply:?}"));
-    assert!(matches!(&reply, Reply::Answer(answer) if answer == ask), "{reply:?}");
+    client
+        .read_to_string(&mut reply)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let reply: Reply<String> =
+        serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply:?}"));
+    assert!(
+        matches!(&reply, Reply::Answer(answer) if answer == ask),
+        "{reply:?}"
+    );
 }

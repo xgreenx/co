@@ -1,17 +1,49 @@
 //! What the application answers from, gathered from the sources that its settings list.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use std::{panic, thread};
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    panic,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::daemon::Serves;
-use co_core::{Clock, Env, Refusal, Repo, Sha, Whole as _};
-use co_github::{Beside as _, GitHub, GitHubError, Mirrors};
-use co_reader::{Files, Page, Request, Shelf, SlackLevel, SlackRevision, SlackSource};
-use co_slack::{ShelfRoute, SlackSettings};
+use co_core::{
+    Clock,
+    Env,
+    Refusal,
+    Repo,
+    Sha,
+    Whole as _,
+    daemon::Serves,
+};
+use co_github::{
+    Beside as _,
+    GitHub,
+    GitHubError,
+    Mirrors,
+};
+use co_reader::{
+    Files,
+    Page,
+    Request,
+    Shelf,
+    SlackLevel,
+    SlackRevision,
+    SlackSource,
+};
+use co_slack::{
+    ShelfRoute,
+    SlackSettings,
+};
 use co_watch::versions::Versions;
 use jiff::Timestamp;
 
@@ -96,7 +128,9 @@ struct Gathered {
 impl<G: GitHub + Send + Sync> ShelfSources<G> {
     /// What `listed` opens. What can't be read stays out.
     fn gather(&self, listed: &[SlackSource]) -> Gathered {
-        let (open, live): (Vec<_>, Vec<_>) = listed.iter().partition(|source| source.at == SlackRevision::Main);
+        let (open, live): (Vec<_>, Vec<_>) = listed
+            .iter()
+            .partition(|source| source.at == SlackRevision::Main);
         for source in live {
             tracing::warn!(repository = %source.repository, "slack: a live version is not read yet; it stays out");
         }
@@ -105,11 +139,20 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
             *wanted.entry(&source.repository).or_default() |= source.requests;
         }
         let stocks: BTreeMap<&Repo, Stock> = thread::scope(|scope| {
-            let read = |(repo, requests)| (repo, scope.beside(move || self.stock(repo, requests)));
-            let reading: Vec<_> = wanted.iter().map(|(repo, requests)| read((*repo, *requests))).collect();
+            let read = |(repo, requests)| {
+                (repo, scope.beside(move || self.stock(repo, requests)))
+            };
+            let reading: Vec<_> = wanted
+                .iter()
+                .map(|(repo, requests)| read((*repo, *requests)))
+                .collect();
             let read = reading.into_iter().filter_map(|(repo, reading)| {
-                let stock = reading.join().unwrap_or_else(|panicked| panic::resume_unwind(panicked));
-                let stock = stock.inspect_err(|error| tracing::warn!(%repo, %error, "slack: a source stays out"));
+                let stock = reading
+                    .join()
+                    .unwrap_or_else(|panicked| panic::resume_unwind(panicked));
+                let stock = stock.inspect_err(
+                    |error| tracing::warn!(%repo, %error, "slack: a source stays out"),
+                );
                 Some((repo, stock.ok()?))
             });
             read.collect()
@@ -134,7 +177,10 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
             })
         });
         let files = files.collect();
-        let mut requests: Vec<Request> = stocks.into_values().flat_map(|stock| stock.requests).collect();
+        let mut requests: Vec<Request> = stocks
+            .into_values()
+            .flat_map(|stock| stock.requests)
+            .collect();
         requests.sort_by_key(|request| Reverse(request.since));
         Gathered {
             shelf: Shelf {
@@ -218,7 +264,8 @@ impl<G: GitHub + Send + Sync> TellsShelf<G> {
         let mut kept = self.kept.lock().whole();
         let now = self.clock.now();
         let stands = |kept: &&Kept| {
-            kept.commit == settings.commit && now.duration_since(kept.gathered).unsigned_abs() < kept.stands
+            kept.commit == settings.commit
+                && now.duration_since(kept.gathered).unsigned_abs() < kept.stands
         };
         if let Some(kept) = kept.as_ref().filter(stands) {
             return Ok(kept.shelf.clone());

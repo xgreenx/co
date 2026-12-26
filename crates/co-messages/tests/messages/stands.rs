@@ -1,17 +1,40 @@
 //! `msg.stands` through its served route: the owner's hold first, else a person's stop of the asking member, else none.
 
-use std::fs;
-use std::sync::Arc;
-use std::sync::LazyLock;
+use std::{
+    fs,
+    sync::{
+        Arc,
+        LazyLock,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{CompanySession, Refusal};
-use co_fixtures::member_name;
-use co_fixtures::staff::held;
-use co_messages::answer::{Asking, Identify, Served};
-use co_messages::envelope::StandsRoute;
-use co_messages::msg::stands::{Standing, Stops};
+use co_core::{
+    CompanySession,
+    Refusal,
+    company::OWNER,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
+use co_fixtures::{
+    member_name,
+    staff::held,
+};
+use co_messages::{
+    answer::{
+        Asking,
+        Identify,
+        Served,
+    },
+    envelope::StandsRoute,
+    msg::stands::{
+        Standing,
+        Stops,
+    },
+};
 use co_store::store::ReadStore;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -22,7 +45,8 @@ const CALLER: Caller = Caller {
     pid: 4242,
     pid_version: 7,
 };
-static HELD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
+static HELD: LazyLock<String> =
+    LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
 
 /// A Claude session that joined as `me` asks.
 struct Joined;
@@ -60,14 +84,17 @@ fn stands(lines: &[&str], stops: impl Stops + 'static) -> Result<Option<String>,
     let folder: TempDir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     fs::create_dir_all(folder.path().join("staff")).unwrap_or_else(|e| panic!("{e}"));
     let log: String = lines.iter().map(|line| format!("{line}\n")).collect();
-    fs::write(folder.path().join("staff/events.jsonl"), log).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(folder.path().join("staff/events.jsonl"), log)
+        .unwrap_or_else(|e| panic!("{e}"));
     let standing = Standing {
         store: Arc::new(ReadStore::folder(folder.path())),
         stops: Arc::new(stops),
     };
     let served = Served::<StandsRoute, _>::of(standing, Arc::new(Joined));
     match served.handle(&CALLER, StandsRoute::NAME, RawValue::NULL) {
-        Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))),
+        Reply::Answer(answer) => {
+            Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")))
+        }
         Reply::Refused(reason) => Err(reason),
     }
 }
@@ -76,7 +103,9 @@ fn stands(lines: &[&str], stops: impl Stops + 'static) -> Result<Option<String>,
 fn the_owners_hold_stands_first_even_over_a_stop() {
     assert_eq!(
         stands(&[&HELD], StoppedMe),
-        Ok(Some(format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait")))
+        Ok(Some(format!(
+            "held by {OWNER} since 2026-12-17 10:40 UTC: wait"
+        )))
     );
 }
 

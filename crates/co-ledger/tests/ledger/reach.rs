@@ -1,23 +1,67 @@
 //! For whom a decision holds and what ends it: the pairs that fit, whether one holds against the plan, the task's
 //! state and the day, what a later row says of an old one, and the lists and the page made of them.
 
-use std::error::Error;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-
-use co_core::company::OWNER;
-use co_core::{Approvals, Body, Build, Config, Refusal};
-use co_fixtures::logs::Warnings;
-use co_fixtures::tasks::{AT, REPO, TaskFolder, session, step};
-use co_ledger::decisions::{
-    CheckError, Decision, Draft, Ends, Held, Hold, Ledger, Level, Moment, Over, OwnRows, Reach, ReachError, Since,
-    Sorting,
+use std::{
+    error::Error,
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
 };
-use co_ledger::{Day, Projects, Signature};
-use co_store::Plan;
-use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, ReadStore};
-use co_store::task::{Step, Task};
+
+use co_core::{
+    Approvals,
+    Body,
+    Build,
+    Config,
+    Refusal,
+    company::OWNER,
+};
+use co_fixtures::{
+    logs::Warnings,
+    tasks::{
+        AT,
+        REPO,
+        TaskFolder,
+        session,
+        step,
+    },
+};
+use co_ledger::{
+    Day,
+    Projects,
+    Signature,
+    decisions::{
+        CheckError,
+        Decision,
+        Draft,
+        Ends,
+        Held,
+        Hold,
+        Ledger,
+        Level,
+        Moment,
+        Over,
+        OwnRows,
+        Reach,
+        ReachError,
+        Since,
+        Sorting,
+    },
+};
+use co_store::{
+    Plan,
+    log::LogRow as _,
+    store::{
+        CURRENT,
+        ReadStore,
+    },
+    task::{
+        Step,
+        Task,
+    },
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -53,7 +97,10 @@ impl Office {
     }
 
     fn plan(&self, text: &str) -> Outcome {
-        Ok(fs::write(self.folder.root().join(&self.task.id).join("plan.md"), text)?)
+        Ok(fs::write(
+            self.folder.root().join(&self.task.id).join("plan.md"),
+            text,
+        )?)
     }
 
     fn close(&self) -> Result<Task, Box<dyn Error>> {
@@ -73,7 +120,12 @@ impl Office {
     }
 
     /// The decision recorded in the task that settles `settles` in the words `words`.
-    fn add(&mut self, settles: &str, words: &str, reach: Option<Reach>) -> Result<Decision, Box<dyn Error>> {
+    fn add(
+        &mut self,
+        settles: &str,
+        words: &str,
+        reach: Option<Reach>,
+    ) -> Result<Decision, Box<dyn Error>> {
         self.replace(settles, words, reach, None)
     }
 
@@ -102,7 +154,12 @@ impl Office {
         Ok(decision)
     }
 
-    fn sort(&mut self, decision: &Decision, reach: Reach, settles: Option<&str>) -> Outcome {
+    fn sort(
+        &mut self,
+        decision: &Decision,
+        reach: Reach,
+        settles: Option<&str>,
+    ) -> Outcome {
         let settles = settles.map(str::to_owned);
         let line = self.ledger()?.sort(
             decision.id,
@@ -147,17 +204,31 @@ impl Office {
     }
 
     /// What each decision settles that the owner of `rows` was not shown by `since`, the log's lines and the rows then.
-    fn unseen(&self, rows: &OwnRows, since: Option<(u64, &OwnRows)>) -> Result<Vec<String>, Box<dyn Error>> {
+    fn unseen(
+        &self,
+        rows: &OwnRows,
+        since: Option<(u64, &OwnRows)>,
+    ) -> Result<Vec<String>, Box<dyn Error>> {
         let ledger = self.ledger()?;
         let since = since.map(|(up_to, rows)| Since { up_to, rows });
-        let held = ledger.unseen(rows, since, &Moment::at(self.folder.store(), TODAY.parse()?));
-        Ok(held.into_iter().map(|held| held.decision.settles.clone()).collect())
+        let held = ledger.unseen(
+            rows,
+            since,
+            &Moment::at(self.folder.store(), TODAY.parse()?),
+        );
+        Ok(held
+            .into_iter()
+            .map(|held| held.decision.settles.clone())
+            .collect())
     }
 
     fn rows(&self, rows: &[&str]) -> Result<Level, Box<dyn Error>> {
         Ok(Level::Task {
             task: self.task.id.parse()?,
-            rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
+            rows: rows
+                .iter()
+                .map(|row| row.parse())
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -187,14 +258,20 @@ fn a_level_takes_only_the_ends_that_fit_it() -> Outcome {
     let broken = Reach::of(row.clone(), Ends::When("the audit\n  is back ".to_owned()))?;
     assert_eq!(broken.ends(), &when(), "a list prints it on one line");
     assert!(Reach::of(row.clone(), Ends::Rows).is_ok());
-    assert_eq!(Reach::of(whole.clone(), Ends::Rows), Err(ReachError::NoRows));
+    assert_eq!(
+        Reach::of(whole.clone(), Ends::Rows),
+        Err(ReachError::NoRows)
+    );
     for level in [row, whole] {
         assert!(Reach::of(level.clone(), Ends::Task).is_ok());
         assert_eq!(Reach::of(level, Ends::Replaced), Err(ReachError::Endless));
     }
     for level in wider {
         assert!(Reach::of(level.clone(), Ends::Replaced).is_ok());
-        assert_eq!(Reach::of(level.clone(), Ends::Rows), Err(ReachError::NoTask));
+        assert_eq!(
+            Reach::of(level.clone(), Ends::Rows),
+            Err(ReachError::NoTask)
+        );
         assert_eq!(Reach::of(level, Ends::Task), Err(ReachError::NoTask));
     }
     Ok(())
@@ -207,7 +284,9 @@ fn the_log_refuses_a_pair_that_does_not_fit() -> Outcome {
     let company = Reach::of(Level::Company, Ends::Replaced)?;
     office.add("tests run in the lane", "in the lane", Some(company))?;
     assert!(office.ledger().is_ok());
-    let wrong = office.log.replace(r#""ends": "replaced""#, r#""ends": "rows""#);
+    let wrong = office
+        .log
+        .replace(r#""ends": "replaced""#, r#""ends": "rows""#);
     assert_ne!(wrong, office.log);
     assert!(wrong.parse::<Ledger>().is_err());
     Ok(())
@@ -223,7 +302,10 @@ fn a_decision_without_a_reach_is_unsorted_and_never_holds() -> Outcome {
     let ledger = office.ledger()?;
     let moment = Moment::at(office.folder.store(), TODAY.parse()?);
     let holding = ledger.holding(&office.task, &office.projects, &moment);
-    assert_eq!((holding.own.len(), holding.over.len(), holding.unsorted), (0, 0, 1));
+    assert_eq!(
+        (holding.own.len(), holding.over.len(), holding.unsorted),
+        (0, 0, 1)
+    );
     Ok(())
 }
 
@@ -255,7 +337,10 @@ fn a_task_s_decision_is_over_with_its_task_whatever_else_ends_it() -> Outcome {
     let mut office = Office::open()?;
     let day = office.reach(&[], Ends::On("2026-12-31".parse()?))?;
     let event = office.reach(&["A"], Ends::When("the audit is back".to_owned()))?;
-    let decisions = [office.add("s", "w", Some(day))?, office.add("s", "w", Some(event))?];
+    let decisions = [
+        office.add("s", "w", Some(day))?,
+        office.add("s", "w", Some(event))?,
+    ];
     for decision in &decisions {
         assert_eq!(office.hold(decision, TODAY)?, Hold::Holds);
     }
@@ -271,10 +356,16 @@ fn a_task_s_decision_is_over_with_its_task_whatever_else_ends_it() -> Outcome {
 fn a_task_that_cannot_be_read_ends_nothing() -> Outcome {
     let mut office = Office::open()?;
     let row = office.add("s", "w", Some(office.reach(&["B"], Ends::Rows)?))?;
-    fs::write(office.folder.root().join(&office.task.id).join(CURRENT), "no event\n")?;
+    fs::write(
+        office.folder.root().join(&office.task.id).join(CURRENT),
+        "no event\n",
+    )?;
     let (hold, log) = Warnings::during(|| office.hold(&row, TODAY));
     assert_eq!(hold?, Hold::Holds);
-    assert!(log.contains(&office.task.id) && log.contains("hold on"), "{log}");
+    assert!(
+        log.contains(&office.task.id) && log.contains("hold on"),
+        "{log}"
+    );
     Ok(())
 }
 
@@ -286,11 +377,15 @@ fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
     let rows = office.add("s", "w", Some(office.reach(&["B", "C"], Ends::Rows)?))?;
     let ledger = office.ledger()?;
     let own = office.folder.root().join(&office.task.id);
-    let hold_in = |store: &ReadStore, decision: &Decision, open| -> Result<Hold, Box<dyn Error>> {
-        let known = [(office.task.id.clone(), open)];
-        let moment = Moment::at(store, TODAY.parse()?).knowing(known);
-        Ok(ledger.hold(ledger.recorded(decision.id).ok_or("no such decision")?, &moment))
-    };
+    let hold_in =
+        |store: &ReadStore, decision: &Decision, open| -> Result<Hold, Box<dyn Error>> {
+            let known = [(office.task.id.clone(), open)];
+            let moment = Moment::at(store, TODAY.parse()?).knowing(known);
+            Ok(ledger.hold(
+                ledger.recorded(decision.id).ok_or("no such decision")?,
+                &moment,
+            ))
+        };
     let hold = |decision: &Decision, open| hold_in(office.folder.store(), decision, open);
     let (held, log) = Warnings::during(|| -> Outcome {
         fs::write(own.join(CURRENT), "no event\n")?;
@@ -306,7 +401,11 @@ fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
     // The store above keeps the plan that it read, whose file did not change; this one never read it.
     let anew = ReadStore::folder(office.folder.root());
     let (held, log) = Warnings::during(|| hold_in(&anew, &rows, true));
-    assert_eq!(held?, Hold::Holds, "a plan that cannot be read ends nothing");
+    assert_eq!(
+        held?,
+        Hold::Holds,
+        "a plan that cannot be read ends nothing"
+    );
     assert!(log.contains("the plan cannot be read"), "{log}");
     Ok(())
 }
@@ -323,7 +422,10 @@ fn the_task_the_day_and_the_one_act_end_a_decision() -> Outcome {
     office.close()?;
     assert_eq!(office.hold(&task, TODAY)?, Hold::Over(Over::Task));
     assert_eq!(office.hold(&day, "2026-12-31")?, Hold::Holds);
-    assert_eq!(office.hold(&day, "2027-01-01")?, Hold::Over(Over::Past(last)));
+    assert_eq!(
+        office.hold(&day, "2027-01-01")?,
+        Hold::Over(Over::Past(last))
+    );
     assert_eq!(office.hold(&used, TODAY)?, Hold::Over(Over::Used));
     Ok(())
 }
@@ -347,7 +449,10 @@ fn an_event_ends_by_hand_and_a_replacement_ends_anything() -> Outcome {
     let forever = Reach::of(Level::Company, Ends::Replaced)?;
     let old = office.add("squash", "squash", Some(forever.clone()))?;
     let new = office.replace("rebase", "rebase", Some(forever), Some(&old))?;
-    assert_eq!(office.hold(&old, TODAY)?, Hold::Over(Over::Replaced(new.id)));
+    assert_eq!(
+        office.hold(&old, TODAY)?,
+        Hold::Over(Over::Replaced(new.id))
+    );
     assert_eq!(office.hold(&new, TODAY)?, Hold::Holds);
     assert!(office.end(&old, "why").is_err(), "the replacement ended it");
     assert!(office.end(&new, "  ").is_err(), "an end needs its reason");
@@ -374,10 +479,19 @@ fn the_last_sorting_counts_and_takes_back_an_end() -> Outcome {
         Some("is the front door's lock changed, or kept")
     );
     assert_eq!(sorted.words, "keep");
-    assert!(office.sort(&old, company.clone(), None).is_err(), "it reads so already");
-    assert!(office.sort(&old, company.clone(), Some(" ")).is_err(), "an empty line");
+    assert!(
+        office.sort(&old, company.clone(), None).is_err(),
+        "it reads so already"
+    );
+    assert!(
+        office.sort(&old, company.clone(), Some(" ")).is_err(),
+        "an empty line"
+    );
     let key = format!("the key is AKIA{}", "A".repeat(16));
-    assert!(office.sort(&old, company, Some(&key)).is_err(), "a credential");
+    assert!(
+        office.sort(&old, company, Some(&key)).is_err(),
+        "a credential"
+    );
     assert!(office.end(&old, &key).is_err(), "a credential");
     Ok(())
 }
@@ -416,7 +530,9 @@ fn a_reach_names_a_task_a_row_and_a_project_that_exist() -> Outcome {
 #[test]
 fn a_task_lists_its_own_and_the_wider_ones_that_touch_it() -> Outcome {
     let mut office = Office::open()?;
-    let forever = |level: &str| -> Result<Reach, Box<dyn Error>> { Ok(Reach::of(level.parse()?, Ends::Replaced)?) };
+    let forever = |level: &str| -> Result<Reach, Box<dyn Error>> {
+        Ok(Reach::of(level.parse()?, Ends::Replaced)?)
+    };
     let row = office.add("row", "w", Some(office.reach(&["A"], Ends::Rows)?))?;
     let whole = office.add("whole", "w", Some(office.reach(&[], Ends::Task)?))?;
     let over = office.add("over", "w", Some(office.reach(&["B"], Ends::Rows)?))?;
@@ -435,20 +551,35 @@ fn a_task_lists_its_own_and_the_wider_ones_that_touch_it() -> Outcome {
     let ledger = office.ledger()?;
     let moment = Moment::at(office.folder.store(), TODAY.parse()?);
     let holding = ledger.holding(&office.task, &office.projects, &moment);
-    let ids = |held: &[Held]| held.iter().map(|held| held.decision.id).collect::<Vec<_>>();
+    let ids =
+        |held: &[Held]| held.iter().map(|held| held.decision.id).collect::<Vec<_>>();
     assert_eq!(ids(&holding.own), [row.id, whole.id]);
     assert_eq!(ids(&holding.wider), [repo.id, project.id, company.id]);
-    assert_eq!(holding.over.iter().map(|(d, _)| d.id).collect::<Vec<_>>(), [over.id]);
+    assert_eq!(
+        holding.over.iter().map(|(d, _)| d.id).collect::<Vec<_>>(),
+        [over.id]
+    );
     let counts: Vec<String> = holding
         .wider_counts()
         .iter()
         .map(|(level, count)| format!("{level}: {count}"))
         .collect();
-    assert_eq!(counts, ["acme/site: 1", "project site: 1", "the company: 1"]);
+    assert_eq!(
+        counts,
+        ["acme/site: 1", "project site: 1", "the company: 1"]
+    );
 
     let (a, b) = (["A".parse()?], ["B".parse()?]);
-    let for_rows = |rows| holding.for_rows(rows).map(|held| held.decision.id).collect::<Vec<_>>();
-    assert_eq!((for_rows(&a), holding.beside(&a)), (vec![row.id, whole.id], 0));
+    let for_rows = |rows| {
+        holding
+            .for_rows(rows)
+            .map(|held| held.decision.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (for_rows(&a), holding.beside(&a)),
+        (vec![row.id, whole.id], 0)
+    );
     assert_eq!((for_rows(&b), holding.beside(&b)), (vec![whole.id], 1));
 
     let other = ledger.holding(&elsewhere, &office.projects, &moment);
@@ -472,7 +603,11 @@ fn the_page_shows_what_holds_with_the_words_then_the_wider_then_the_over() -> Ou
         "one file",
         Some(office.reach(&["B"], Ends::Rows)?),
     )?;
-    office.add("squash here", "squash", Some(Reach::of(REPO.parse()?, Ends::Replaced)?))?;
+    office.add(
+        "squash here",
+        "squash",
+        Some(Reach::of(REPO.parse()?, Ends::Replaced)?),
+    )?;
     office.add(
         "tests run in the lane",
         "lane",
@@ -516,26 +651,55 @@ const SHARED: &str = "| row | owner | state |\n|---|---|---|\n\
 fn a_decision_is_unseen_until_its_line_was_shown() -> Outcome {
     let mut office = Office::open()?;
     office.plan(SHARED)?;
-    office.add("the page is blue", "blue", Some(office.reach(&["A"], Ends::Task)?))?;
-    office.add("the log is short", "short", Some(office.reach(&["B"], Ends::Task)?))?;
-    office.add("the board is round", "round", Some(office.reach(&["C"], Ends::Task)?))?;
-    office.add("all is tested", "tested", Some(office.reach(&[], Ends::Task)?))?;
+    office.add(
+        "the page is blue",
+        "blue",
+        Some(office.reach(&["A"], Ends::Task)?),
+    )?;
+    office.add(
+        "the log is short",
+        "short",
+        Some(office.reach(&["B"], Ends::Task)?),
+    )?;
+    office.add(
+        "the board is round",
+        "round",
+        Some(office.reach(&["C"], Ends::Task)?),
+    )?;
+    office.add(
+        "all is tested",
+        "tested",
+        Some(office.reach(&[], Ends::Task)?),
+    )?;
     let old = office.add("the page is wide", "wide", None)?;
     let own = office.own("dev-1")?;
-    assert_eq!(office.unseen(&own, None)?, ["the page is blue", "all is tested"]);
+    assert_eq!(
+        office.unseen(&own, None)?,
+        ["the page is blue", "all is tested"]
+    );
     let shown = office.ledger()?.lines();
     assert_eq!(office.unseen(&own, Some((shown, &own)))?, [""; 0]);
 
     office.sort(&old, office.reach(&["A"], Ends::Task)?, None)?;
     let blue = office.ledger()?.lines();
-    office.add("the page is fast", "fast", Some(office.reach(&["A"], Ends::Task)?))?;
+    office.add(
+        "the page is fast",
+        "fast",
+        Some(office.reach(&["A"], Ends::Task)?),
+    )?;
     assert_eq!(
         office.unseen(&own, Some((shown, &own)))?,
         ["the page is wide", "the page is fast"]
     );
-    assert_eq!(office.unseen(&own, Some((blue, &own)))?, ["the page is fast"]);
+    assert_eq!(
+        office.unseen(&own, Some((blue, &own)))?,
+        ["the page is fast"]
+    );
     office.end(&old, "the page is gone")?;
-    assert_eq!(office.unseen(&own, Some((shown, &own)))?, ["the page is fast"]);
+    assert_eq!(
+        office.unseen(&own, Some((shown, &own)))?,
+        ["the page is fast"]
+    );
     Ok(())
 }
 
@@ -546,13 +710,24 @@ fn a_decision_is_unseen_until_its_line_was_shown() -> Outcome {
 fn a_row_brings_its_new_owner_what_holds_for_it() -> Outcome {
     let mut office = Office::open()?;
     office.plan(SHARED)?;
-    office.add("all is tested", "tested", Some(office.reach(&[], Ends::Task)?))?;
-    office.add("the board is round", "round", Some(office.reach(&["C"], Ends::Task)?))?;
+    office.add(
+        "all is tested",
+        "tested",
+        Some(office.reach(&[], Ends::Task)?),
+    )?;
+    office.add(
+        "the board is round",
+        "round",
+        Some(office.reach(&["C"], Ends::Task)?),
+    )?;
     let shown = office.ledger()?.lines();
     let before = office.own("dev-1")?;
     office.plan(&SHARED.replace("dev-3", "dev-1"))?;
     let now = office.own("dev-1")?;
-    assert_eq!(office.unseen(&now, Some((shown, &before)))?, ["the board is round"]);
+    assert_eq!(
+        office.unseen(&now, Some((shown, &before)))?,
+        ["the board is round"]
+    );
     let none = OwnRows::default();
     assert_eq!(
         office.unseen(&now, Some((shown, &none)))?,

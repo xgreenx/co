@@ -2,8 +2,14 @@
 
 use std::cmp;
 
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The company stands still where no member takes a step in any task for longer than this.
 const STILL: SignedDuration = SignedDuration::from_hours(1);
@@ -22,12 +28,19 @@ pub(crate) struct Still(Vec<Stretch>);
 
 impl Still {
     /// The stretches up to `now` without any of `steps`.
-    pub(crate) fn between(steps: impl IntoIterator<Item = Timestamp>, now: Timestamp) -> Still {
-        let mut steps: Vec<Timestamp> = steps.into_iter().filter(|step| *step < now).collect();
+    pub(crate) fn between(
+        steps: impl IntoIterator<Item = Timestamp>,
+        now: Timestamp,
+    ) -> Still {
+        let mut steps: Vec<Timestamp> =
+            steps.into_iter().filter(|step| *step < now).collect();
         steps.sort_unstable();
         // The last step alone has none after it.
         let ends = steps.iter().copied().skip(1).chain([now]);
-        let stretches = steps.iter().zip(ends).map(|(from, to)| Stretch { from: *from, to });
+        let stretches = steps
+            .iter()
+            .zip(ends)
+            .map(|(from, to)| Stretch { from: *from, to });
         Still(
             stretches
                 .filter(|one| one.to.duration_since(one.from) > STILL)
@@ -68,8 +81,14 @@ impl Still {
 
     /// How much of the time from `from` to `to` lies outside.
     pub(crate) fn outside(&self, from: Timestamp, to: Timestamp) -> SignedDuration {
-        let inside = |one: &Stretch| cmp::min(one.to, to).duration_since(cmp::max(one.from, from));
-        let lost: SignedDuration = self.0.iter().map(inside).filter(SignedDuration::is_positive).sum();
+        let inside =
+            |one: &Stretch| cmp::min(one.to, to).duration_since(cmp::max(one.from, from));
+        let lost: SignedDuration = self
+            .0
+            .iter()
+            .map(inside)
+            .filter(SignedDuration::is_positive)
+            .sum();
         to.duration_since(from) - lost
     }
 }

@@ -1,11 +1,18 @@
 //! What a change does to the lines of each file, as `git diff -U0` writes it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ops::Range,
+    sync::LazyLock,
+};
 
-use co_core::pattern;
-use co_core::regex::Regex;
+use co_core::{
+    pattern,
+    regex::Regex,
+};
 
 use crate::added::defines;
 
@@ -80,7 +87,8 @@ impl<'d> Change<'d> {
                     files.entry(file).or_default().gone = after.is_none();
                 }
             } else if let Some(hunk) = Hunk::headed(line) {
-                (removed, added) = (hunk.old.end - hunk.old.start, hunk.new.end - hunk.new.start);
+                (removed, added) =
+                    (hunk.old.end - hunk.old.start, hunk.new.end - hunk.new.start);
                 if let Some(hunks) = file.and_then(|file| files.get_mut(file)) {
                     hunks.parts.push(hunk);
                 }
@@ -96,7 +104,11 @@ impl<'d> Change<'d> {
 /// Whether `line` is a comment, whose further lines begin with a star in a script, or brings a name into a script.
 pub(crate) fn runs_nothing(line: &str, is_script: bool) -> bool {
     let line = line.trim_start();
-    line.starts_with("//") || is_script && ["*", "/*", "import "].iter().any(|begin| line.starts_with(begin))
+    line.starts_with("//")
+        || is_script
+            && ["*", "/*", "import "]
+                .iter()
+                .any(|begin| line.starts_with(begin))
 }
 
 impl Hunk<'_> {
@@ -150,7 +162,11 @@ impl Hunk<'_> {
 impl Hunks<'_> {
     /// Where the line `line` stands after them; for a line that is taken out, the one in its place, or where that was.
     pub(crate) fn moved(&self, line: u32) -> u32 {
-        let before = self.parts.iter().take_while(|hunk| hunk.old.start <= line).last();
+        let before = self
+            .parts
+            .iter()
+            .take_while(|hunk| hunk.old.start <= line)
+            .last();
         match before {
             None => line,
             Some(hunk) if hunk.old.contains(&line) => {

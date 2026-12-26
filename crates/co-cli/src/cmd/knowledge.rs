@@ -1,19 +1,55 @@
 //! `knowledge`: cited decision records per project and repository, and each product repository's playbook.
 
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-
-use clap::{Args, Subcommand};
-use co_core::company::OWNER;
-use co_core::{ORIGIN_MAIN, PrState, PullRequestRef, Refusal};
-use co_github::{Answers, GitHub};
-use co_messages::queue::QueueCheck;
-use co_roles::knowledge::{
-    Check, Checkout, Checkouts, Finding, Gate, Knowledge, Named, Outside, Playbooks, PrVerdicts, State, Verdict,
+use std::{
+    io::{
+        self,
+        Write,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
 };
 
-use crate::{Checked, Command, Company, Context, NO};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    ORIGIN_MAIN,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    company::OWNER,
+};
+use co_github::{
+    Answers,
+    GitHub,
+};
+use co_messages::queue::QueueCheck;
+use co_roles::knowledge::{
+    Check,
+    Checkout,
+    Checkouts,
+    Finding,
+    Gate,
+    Knowledge,
+    Named,
+    Outside,
+    Playbooks,
+    PrVerdicts,
+    State,
+    Verdict,
+};
+
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    NO,
+};
 
 /// `knowledge`: cited decision records and each product repository's playbook.
 #[derive(Debug, Subcommand)]
@@ -88,12 +124,18 @@ impl Command for KnowledgeArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let KnowledgeArgs::Knowledge(args) = self;
         let root = args
             .knowledge
             .unwrap_or_else(|| ctx.company.checkout().join("knowledge"));
-        args.command.answer(&root, &ctx.company)?.print(&mut *ctx.out)
+        args.command
+            .answer(&root, &ctx.company)?
+            .print(&mut *ctx.out)
     }
 }
 
@@ -102,18 +144,25 @@ impl Action {
     /// config and an online read's GitHub.
     fn answer(self, root: &Path, company: &Company<'_>) -> Result<Answer, Refusal> {
         match self {
-            Action::Load { cwd, repo, at, files } => {
+            Action::Load {
+                cwd,
+                repo,
+                at,
+                files,
+            } => {
                 let source = if files {
                     Checkout::on_disk(root)
                 } else {
                     Checkout::at(root, at)
                 };
-                let printed =
-                    Playbooks::read(&source).and_then(|books| books.printout(repo.as_deref(), cwd.as_deref()));
+                let printed = Playbooks::read(&source)
+                    .and_then(|books| books.printout(repo.as_deref(), cwd.as_deref()));
                 Ok(match printed {
                     Ok(text) => Answer::out(text),
                     // A session must still start when it has no playbook.
-                    Err(why) => Answer::err(format!("knowledge: {why}\n"), ExitCode::SUCCESS),
+                    Err(why) => {
+                        Answer::err(format!("knowledge: {why}\n"), ExitCode::SUCCESS)
+                    }
                 })
             }
             Action::Pairs { base } => {
@@ -125,7 +174,10 @@ impl Action {
                 let pairs = knowledge.candidates(new.as_ref());
                 let listed = pairs.iter().map(|pair| {
                     let (first, second) = (pair.first, pair.second);
-                    let named = format!("{:.2} {}: {} | {}", pair.score, pair.why, first.id, second.id);
+                    let named = format!(
+                        "{:.2} {}: {} | {}",
+                        pair.score, pair.why, first.id, second.id
+                    );
                     format!("{named}\n  {}\n  {}\n", first.statement, second.statement)
                 });
                 Ok(Answer::out(listed.collect()))
@@ -144,7 +196,10 @@ impl Action {
                 let prs = online
                     .then(|| company.github().map(|gh| knowledge.merged(&gh)))
                     .transpose()?;
-                let checkouts: Checkouts = repos.into_iter().map(|named| (named.repo, named.checkout)).collect();
+                let checkouts: Checkouts = repos
+                    .into_iter()
+                    .map(|named| (named.repo, named.checkout))
+                    .collect();
                 let outside = Outside::load(&rules, &texts)?;
                 let sentences = outside.sentences(&checkouts)?;
                 let gate = Gate {
@@ -167,7 +222,11 @@ impl Action {
                 if let Some(base) = base {
                     match knowledge.edits(&base) {
                         Ok(edits) => findings.extend(edits),
-                        Err(why) => findings.push(Finding::error(Check::Base, "--base", why.to_string())),
+                        Err(why) => findings.push(Finding::error(
+                            Check::Base,
+                            "--base",
+                            why.to_string(),
+                        )),
                     }
                 }
                 let errors = findings.iter().filter(|f| f.fails()).count();
@@ -177,7 +236,8 @@ impl Action {
                     .filter(|s| s.state == State::Live)
                     .count();
                 let listed: String = findings.iter().map(|f| format!("{f}\n")).collect();
-                let (records, playbooks) = (knowledge.records().len(), knowledge.playbooks().len());
+                let (records, playbooks) =
+                    (knowledge.records().len(), knowledge.playbooks().len());
                 let warnings = findings.len() - errors;
                 Ok(Answer {
                     out: format!(
@@ -205,7 +265,8 @@ trait Merged {
 impl Merged for Knowledge {
     fn merged(&self, github: &dyn GitHub) -> PrVerdicts {
         let links = self.cited_prs();
-        let prs: Vec<PullRequestRef> = links.iter().filter_map(|link| link.parse().ok()).collect();
+        let prs: Vec<PullRequestRef> =
+            links.iter().filter_map(|link| link.parse().ok()).collect();
         let (states, unread) = Answers::of(github.pr_states(&prs), &prs).apart();
         PrVerdicts::new(links.into_iter().map(|link| {
             let pr = link.parse::<PullRequestRef>().ok();

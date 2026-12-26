@@ -1,19 +1,29 @@
 //! Docker's own disk. What is deleted in it stays taken from the machine until Docker gives the space back.
 
-use std::fmt;
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    fmt,
+    str::FromStr,
+    time::Duration,
+};
 
 use co_core::RunError;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::containers::{Docker, DockerError, LOOK};
+use crate::containers::{
+    Docker,
+    DockerError,
+    LOOK,
+};
 
 /// How long the giving back may take where nothing waits on it.
 pub const UNHURRIED: Duration = Duration::from_secs(600);
 
 /// The image `fstrim` runs from.
-pub const TRIMMER: &str = "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578";
+pub const TRIMMER: &str =
+    "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578";
 
 /// `fstrim` over Docker's folder: it tells the disk below which blocks are free, and changes no file. Only an image that
 /// is here already runs, without a network, over a folder it cannot write to, with the one right the call needs.
@@ -85,7 +95,9 @@ impl FromStr for Size {
     /// The size Docker writes, such as `9.253MB`.
     fn from_str(text: &str) -> Result<Size, NoSize> {
         let no_size = || NoSize(text.to_owned());
-        let unit = text.find(|sign: char| sign.is_ascii_alphabetic()).ok_or_else(no_size)?;
+        let unit = text
+            .find(|sign: char| sign.is_ascii_alphabetic())
+            .ok_or_else(no_size)?;
         let (number, unit) = text.split_at(unit);
         let gb = match unit {
             "B" => 1e-9,
@@ -136,7 +148,9 @@ impl Docker<'_> {
         let printed = self.call(TRIM.map(str::to_owned), within)?.stdout;
         let printed = String::from_utf8_lossy(&printed);
         // `/disk: 46.9 GiB (50320146432 bytes) trimmed`
-        let bytes = printed.split_once('(').and_then(|(_, rest)| rest.split_once(" bytes)"));
+        let bytes = printed
+            .split_once('(')
+            .and_then(|(_, rest)| rest.split_once(" bytes)"));
         bytes
             .and_then(|(bytes, _)| bytes.parse().ok())
             .ok_or_else(|| TrimError::Unread(printed.trim().to_owned()))
@@ -145,6 +159,9 @@ impl Docker<'_> {
 
 impl From<Result<u64, TrimError>> for GaveBack {
     fn from(given: Result<u64, TrimError>) -> GaveBack {
-        given.map_or_else(|error| GaveBack::Nothing(error.to_string()), GaveBack::Bytes)
+        given.map_or_else(
+            |error| GaveBack::Nothing(error.to_string()),
+            GaveBack::Bytes,
+        )
     }
 }

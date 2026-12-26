@@ -1,18 +1,44 @@
 //! What a gh call writes in a repository strangers read: its words and files are searched before gh sends them, and any
 //! name, id or credential found stops the call. A search that cannot run stops it too.
 
-use std::fs::File;
-use std::io::{Read, Seek};
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{
+        Read,
+        Seek,
+    },
+    path::Path,
+};
 
-use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::{Build, Home, Repo, RepoError};
+use co_core::{
+    Build,
+    Home,
+    Repo,
+    RepoError,
+    company::PUBLIC_REPOSITORIES,
+};
 
-use super::body::Said;
-use super::upload::{Content, Upload};
-use super::{GhCall, Shim, ShimError, Source};
-use crate::args::{API_VALUED, Flag};
-use crate::names::{Going, Names};
+use super::{
+    GhCall,
+    Shim,
+    ShimError,
+    Source,
+    body::Said,
+    upload::{
+        Content,
+        Upload,
+    },
+};
+use crate::{
+    args::{
+        API_VALUED,
+        Flag,
+    },
+    names::{
+        Going,
+        Names,
+    },
+};
 
 /// The repositories strangers read, and the search each text written there passes.
 #[derive(Clone, Debug)]
@@ -58,10 +84,13 @@ impl Sent {
             } else if fields {
                 sent.field(Flag::of(arg), &mut rest);
             } else if let Some(attached) = Sent::file_flag(arg) {
-                let file = attached.or_else(|| rest.next().cloned()).unwrap_or_default();
+                let file = attached
+                    .or_else(|| rest.next().cloned())
+                    .unwrap_or_default();
                 sent.files.push(Source::named(file));
             } else {
-                sent.words.push(arg.strip_prefix("-R").unwrap_or(arg).to_owned());
+                sent.words
+                    .push(arg.strip_prefix("-R").unwrap_or(arg).to_owned());
             }
         }
         sent
@@ -74,7 +103,10 @@ impl Sent {
             self.words.push(flag.name);
             return;
         }
-        let value = flag.value.or_else(|| rest.next().cloned()).unwrap_or_default();
+        let value = flag
+            .value
+            .or_else(|| rest.next().cloned())
+            .unwrap_or_default();
         match (flag.name.as_str(), value.split_once("=@")) {
             ("--input", _) => self.bodies.push(Source::named(value)),
             ("-F" | "--field", Some((key, file))) if !key.contains('=') => {
@@ -121,7 +153,10 @@ impl Public {
 
     /// The repositories that the company's settings list.
     pub(crate) fn repos() -> Result<Vec<Repo>, RepoError> {
-        PUBLIC_REPOSITORIES.iter().map(|repo| repo.parse()).collect()
+        PUBLIC_REPOSITORIES
+            .iter()
+            .map(|repo| repo.parse())
+            .collect()
     }
 
     /// Whether a call that writes to `repo` writes in one of them: by its name or its link there, by a repository its
@@ -206,7 +241,11 @@ impl Shim<'_> {
         for body in bodies {
             let body = self.read(body, &mut input, stdin)?;
             match Said::of(&body) {
-                Ok(Said(texts)) => sent.extend(texts.into_iter().flat_map(|text| [text.as_bytes(), b"\n"].concat())),
+                Ok(Said(texts)) => sent.extend(
+                    texts
+                        .into_iter()
+                        .flat_map(|text| [text.as_bytes(), b"\n"].concat()),
+                ),
                 // Some routes take a plain text or a file's bytes.
                 Err(_) if !call.graphql() && !Said::opens(&body) => {}
                 Err(error) => return Err(ShimError::Body(error)),
@@ -218,10 +257,17 @@ impl Shim<'_> {
     }
 
     /// The bytes of `source`; the standard input stays in `input` for gh.
-    fn read(&self, source: Source, input: &mut Option<File>, stdin: &mut impl Read) -> Result<Vec<u8>, ShimError> {
+    fn read(
+        &self,
+        source: Source,
+        input: &mut Option<File>,
+        stdin: &mut impl Read,
+    ) -> Result<Vec<u8>, ShimError> {
         match source {
             Source::Argument(said) => Ok(said.into_bytes()),
-            Source::File(name) => self.body_file(&name).ok_or(ShimError::Unsearched(name)),
+            Source::File(name) => {
+                self.body_file(&name).ok_or(ShimError::Unsearched(name))
+            }
             Source::Input => match input {
                 Some(kept) => {
                     let mut bytes = Vec::new();

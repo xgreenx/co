@@ -2,38 +2,98 @@
 //! finished, and where there are more, the authors of the youngest hear which other one theirs lies nearest to, and the
 //! command that joins them. Each hears of a request once.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::io;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    io,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::Route;
-use co_core::{Build, Clock, Decision, PullRequestRef, Refusal, Repo, ShortSha as _, Subject, TEAM_LEAD, Whole as _};
-use co_github::crowd::{ALONE, Change, Few, MENDS};
-use co_github::github::GitHub;
-use co_github::{GitHubError, MainRow, OpenPull};
-use co_messages::answer::{Answer, Asking};
-use co_messages::members::{KeptStaff, Staff as _};
-use co_messages::messages::record::Wake;
-use co_messages::send::Secrets;
-use co_store::Row;
-use co_store::called::called;
-use co_store::index::Index;
-use co_store::order::Subtask;
-use co_store::roster::Roster;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Build,
+    Clock,
+    Decision,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    ShortSha as _,
+    Subject,
+    TEAM_LEAD,
+    Whole as _,
+    daemon::Route,
+};
+use co_github::{
+    GitHubError,
+    MainRow,
+    OpenPull,
+    crowd::{
+        ALONE,
+        Change,
+        Few,
+        MENDS,
+    },
+    github::GitHub,
+};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    members::{
+        KeptStaff,
+        Staff as _,
+    },
+    messages::record::Wake,
+    send::Secrets,
+};
+use co_store::{
+    Row,
+    called::called,
+    index::Index,
+    order::Subtask,
+    roster::Roster,
+    store::ReadStore,
+    task::Tasks as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::calls::{CallBoard, Followed};
-use crate::duty::{Duty, News, PassError, Tell};
-use crate::event::GitHubEvent;
-use crate::placeline::{Finished, First, PlaceLine, Places, Tip};
-use crate::prs::Hears;
-use crate::stages::Author;
+use crate::{
+    calls::{
+        CallBoard,
+        Followed,
+    },
+    duty::{
+        Duty,
+        News,
+        PassError,
+        Tell,
+    },
+    event::GitHubEvent,
+    placeline::{
+        Finished,
+        First,
+        PlaceLine,
+        Places,
+        Tip,
+    },
+    prs::Hears,
+    stages::Author,
+};
 
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(10 * 60);
@@ -75,7 +135,9 @@ impl<G: GitHub> OpenPulls<G> {
     fn at(&self, repo: &Repo, now: Timestamp) -> Result<Arc<Vec<OpenPull>>, GitHubError> {
         let moved = self.moved.lock().whole().remove(repo);
         let told = self.told.lock().whole().get(repo).cloned();
-        if let Some(told) = told.filter(|told| !moved && now.duration_since(told.at) < STANDS) {
+        if let Some(told) =
+            told.filter(|told| !moved && now.duration_since(told.at) < STANDS)
+        {
             return Ok(told.pulls);
         }
         let pulls = OpenPull::of(&*self.github, repo).inspect_err(|_| {
@@ -184,7 +246,10 @@ impl<'l> Look<'l> {
         now: Timestamp,
     ) -> Look<'l> {
         let goes_on = |one: &&OpenPull| roster.goes_on(index.open(), &one.pr).is_some();
-        let done = open.iter().filter(|one| !one.fork && one.done(now)).filter(goes_on);
+        let done = open
+            .iter()
+            .filter(|one| !one.fork && one.done(now))
+            .filter(goes_on);
         Look {
             index,
             roster,
@@ -195,16 +260,25 @@ impl<'l> Look<'l> {
 
     /// The open row of `member`, who works in `repo`, that has no request yet; none where there are several. `plan` reads
     /// the rows of a task.
-    fn row(&self, member: &str, repo: &Repo, plan: impl Fn(&str) -> Vec<Row>) -> Option<Subtask> {
+    fn row(
+        &self,
+        member: &str,
+        repo: &Repo,
+        plan: impl Fn(&str) -> Vec<Row>,
+    ) -> Option<Subtask> {
         let author = Author { name: member, repo };
         let mut rows = Vec::new();
         for task in self.index.open() {
             if task.row_takes.values().any(|take| take.name == member) {
-                let open = plan(&task.id).into_iter().filter(|row| author.may_send(task, row));
+                let open = plan(&task.id)
+                    .into_iter()
+                    .filter(|row| author.may_send(task, row));
                 rows.extend(open.map(|row| (task, row)));
             }
         }
-        let [(task, row)] = rows.as_slice() else { return None };
+        let [(task, row)] = rows.as_slice() else {
+            return None
+        };
         Some(Subtask {
             task: task.id.parse().ok()?,
             row: row.id().to_owned(),
@@ -225,7 +299,8 @@ impl<'l> Look<'l> {
             });
             let last = own.next_back();
             last.is_some_and(|given| {
-                given.body.sha.as_ref() == Some(&tip.head) && given.body.decision == Decision::Approve
+                given.body.sha.as_ref() == Some(&tip.head)
+                    && given.body.decision == Decision::Approve
             })
         })
     }
@@ -235,12 +310,13 @@ impl<'l> Look<'l> {
         let reads = |seats: Followed| seats.seats.iter().any(|seat| seat.to.is_some());
         let author = self.author(&one.pr).map(|(member, _)| member);
         let judges = self.index.open().flat_map(|task| {
-            let verdicts = task
-                .verdicts()
-                .filter(|given| given.body.subject == Subject::PullRequest(one.pr.clone()));
+            let verdicts = task.verdicts().filter(|given| {
+                given.body.subject == Subject::PullRequest(one.pr.clone())
+            });
             verdicts.map(|given| task.member_id(given.session))
         });
-        let judges: BTreeSet<&str> = judges.filter(|judge| Some(*judge) != author).collect();
+        let judges: BTreeSet<&str> =
+            judges.filter(|judge| Some(*judge) != author).collect();
         if !judges.is_empty() || self.board.seats(&one.pr).is_some_and(reads) {
             HoldsUp::Readers(judges.len())
         } else if one.is_large() {
@@ -252,9 +328,14 @@ impl<'l> Look<'l> {
 
     /// The one of `others` that `change` is best joined with, of those where that holds up least; none where none takes
     /// another in.
-    fn nearest(&self, change: &Change<'_>, others: impl Iterator<Item = &'l OpenPull>) -> Option<Nearest<'l>> {
+    fn nearest(
+        &self,
+        change: &Change<'_>,
+        others: impl Iterator<Item = &'l OpenPull>,
+    ) -> Option<Nearest<'l>> {
         let takes = others.filter(|one| one.takes_in());
-        let takes: Vec<(HoldsUp, &OpenPull)> = takes.map(|one| (self.holds_up(one), one)).collect();
+        let takes: Vec<(HoldsUp, &OpenPull)> =
+            takes.map(|one| (self.holds_up(one), one)).collect();
         let least = takes.iter().map(|(holds_up, _)| *holds_up).min()?;
         let takes = takes.into_iter().filter(|(holds_up, _)| *holds_up == least);
         let takes: Vec<&OpenPull> = takes.map(|(_, one)| one).collect();
@@ -296,7 +377,11 @@ impl fmt::Display for Nearest<'_> {
         match self.shared.as_slice() {
             [] => f.write_str(", which changes no file of yours"),
             [one] => write!(f, ", which changes {one} too"),
-            [one, rest @ ..] => write!(f, ", which changes {one} and {} more of your files", rest.len()),
+            [one, rest @ ..] => write!(
+                f,
+                ", which changes {one} and {} more of your files",
+                rest.len()
+            ),
         }
     }
 }
@@ -305,7 +390,11 @@ impl<G: GitHub> Crowd<G> {
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready or
     /// finished. One that says why it stands alone is sent into no other, and waits for a place like the rest. One that
     /// is finished waits in line from then on.
-    fn refusal(&self, asking: &Asking, ask: &CrowdAsk) -> Result<Option<String>, PassError> {
+    fn refusal(
+        &self,
+        asking: &Asking,
+        ask: &CrowdAsk,
+    ) -> Result<Option<String>, PassError> {
         let now = self.clock.now();
         let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
         if ask.own.is_some() {
@@ -403,7 +492,9 @@ impl<G: GitHub> Crowd<G> {
                 tip.head.short_sha()
             )),
             Some((text, true, row)) => {
-                let mends = change.mends().and_then(|named| self.stopped_by(&ask.repo, named));
+                let mends = change
+                    .mends()
+                    .and_then(|named| self.stopped_by(&ask.repo, named));
                 let mend = mends.as_ref().map_or_else(String::new, |run| {
                     format!(
                         ". The main branch is red, {run}, and yours mends that, so it goes before all that does not, and a \
@@ -434,8 +525,9 @@ impl<G: GitHub> Crowd<G> {
     fn stopped_by(&self, repo: &Repo, named: &str) -> Option<String> {
         let rows = MainRow::all(&self.build).ok()?;
         let part = |run: &String| named.strip_prefix(run.as_str());
-        self.red_run(&rows, repo)?
-            .filter(|run| part(run).is_some_and(|part| part.is_empty() || part.starts_with('/')))
+        self.red_run(&rows, repo)?.filter(|run| {
+            part(run).is_some_and(|part| part.is_empty() || part.starts_with('/'))
+        })
     }
 
     /// The red run that stops the merges in `repo` now, if one does; none where that does not read.
@@ -547,7 +639,8 @@ impl Look<'_> {
         let tell = |(at, one): (usize, &&OpenPull)| {
             let nearest = self.nearest(&one.change(), done.iter().take(at).copied())?;
             let (member, _) = self.author(&one.pr)?;
-            let (pr, repo, link, all) = (&one.pr, &one.pr.repo, &nearest.into.pr, done.len());
+            let (pr, repo, link, all) =
+                (&one.pr, &one.pr.repo, &nearest.into.pr, done.len());
             let text = format!(
                 "**{pr} goes into another request:** {repo} has {all} that are ready or finished, and at most {most} may \
                  be.\n- **Nearest:** {nearest}.\n- **Join it:** `co pr join {link}`, from the folder of your branch, puts \
@@ -559,7 +652,9 @@ impl Look<'_> {
         let young = done.iter().enumerate().skip(most);
         young
             .filter(|(_, one)| {
-                !one.change().alone() && !told.0.contains(&one.pr) && !matches!(self.holds_up(one), HoldsUp::Readers(_))
+                !one.change().alone()
+                    && !told.0.contains(&one.pr)
+                    && !matches!(self.holds_up(one), HoldsUp::Readers(_))
             })
             .filter_map(tell)
             .collect()
@@ -576,7 +671,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
         Ok(self.0.line.news())
     }
 
-    fn pass(&mut self, told: &mut CrowdedTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut CrowdedTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let Crowded(crowd) = self;
         let mut tells = Vec::new();
         let mut unread = None;

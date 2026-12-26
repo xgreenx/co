@@ -1,20 +1,47 @@
 //! Which tasks a turn serves, and the tokens and time each task took by member and by kind.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+};
 
-use co_core::{MANAGER, PullRequestRef};
-use co_store::board::ListedStep;
-use co_store::task::Step;
+use co_core::{
+    MANAGER,
+    PullRequestRef,
+};
+use co_store::{
+    board::ListedStep,
+    task::Step,
+};
 use indexmap::IndexMap;
-use jiff::civil::Date;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    civil::Date,
+};
 
-use crate::document::{Active, Ask, Document, MemberSpend, StepTime, TaskSpend, VERSION};
-use crate::job::JobSpend;
-use crate::stamp::UtcDay;
-use crate::tokens::{Tokens, round4};
-use crate::turn::ClosedTurn;
+use crate::{
+    document::{
+        Active,
+        Ask,
+        Document,
+        MemberSpend,
+        StepTime,
+        TaskSpend,
+        VERSION,
+    },
+    job::JobSpend,
+    stamp::UtcDay,
+    tokens::{
+        Tokens,
+        round4,
+    },
+    turn::ClosedTurn,
+};
 
 /// One session as the tasks know it: the key it shows under, every key `co` filed it under, its role per task, its
 /// Claude ids, and its role and name on the standing staff, if it is on it.
@@ -55,7 +82,10 @@ impl Member {
                 let member = rows
                     .entry(row.session.clone())
                     .or_insert_with(|| Member::of(&row.session));
-                member.roles.entry(task.id.clone()).or_insert_with(|| row.role.clone());
+                member
+                    .roles
+                    .entry(task.id.clone())
+                    .or_insert_with(|| row.role.clone());
                 member.claude.extend(row.claude.iter().cloned());
             }
         }
@@ -67,7 +97,11 @@ impl Member {
             member.name = Some(row.name.clone());
         }
         for member in rows.values_mut() {
-            let own = member.key.strip_prefix("local_").unwrap_or(&member.key).to_owned();
+            let own = member
+                .key
+                .strip_prefix("local_")
+                .unwrap_or(&member.key)
+                .to_owned();
             member.claude.insert(own);
         }
         for (host, ids) in tied {
@@ -167,7 +201,12 @@ impl Tasks {
     /// manager's turns cover every task, so one naming none is tied to none. A standing member serves the task a
     /// request names, by its prompt, the messages its inbox read printed or a hook carried to it, or its verdict, until
     /// the next request; an id its tools only read about names nothing.
-    pub fn focus(&self, turn: &ClosedTurn, member: &Member, current: &[String]) -> Vec<String> {
+    pub fn focus(
+        &self,
+        turn: &ClosedTurn,
+        member: &Member,
+        current: &[String],
+    ) -> Vec<String> {
         let named = self.resolve(turn.named(), member);
         if member.standing.is_some() {
             return match (&turn.asked, named.is_empty()) {
@@ -265,7 +304,12 @@ impl Ledger {
     }
 
     /// Notes that `tasks` were worked on from `start` to `end`.
-    pub fn span(&mut self, tasks: &[String], start: Option<Timestamp>, end: Option<Timestamp>) {
+    pub fn span(
+        &mut self,
+        tasks: &[String],
+        start: Option<Timestamp>,
+        end: Option<Timestamp>,
+    ) {
         let (Some(begun), Some(ended)) = (start, end) else {
             return;
         };
@@ -297,13 +341,19 @@ impl Ledger {
             *self.days.entry(day).or_default() += tokens.usd;
         }
         if tasks.is_empty() {
-            self.untied.entry(member.key.clone()).or_default().add(tokens, 1.0);
+            self.untied
+                .entry(member.key.clone())
+                .or_default()
+                .add(tokens, 1.0);
             return;
         }
         let share = 1.0 / tasks.len() as f64;
         for task in tasks {
             let held = member.roles.get(task);
-            let role = held.or(member.standing.as_ref()).cloned().unwrap_or_default();
+            let role = held
+                .or(member.standing.as_ref())
+                .cloned()
+                .unwrap_or_default();
             // A standing member on a task that does not list it is there to review, unless its role is on a brief.
             let here = if held.is_none() && self.briefed.contains(&role) {
                 role.clone()
@@ -331,7 +381,10 @@ impl Ledger {
     /// Adds a `co agent` job `member` ran, apart from its own turns, and its USD to the UTC day it ended.
     pub fn job(&mut self, member: &Member, job: &JobSpend) {
         *self.days.entry(job.at.utc_day()).or_default() += job.tokens.usd;
-        self.jobs.entry(member.key.clone()).or_default().add(&job.tokens, 1.0);
+        self.jobs
+            .entry(member.key.clone())
+            .or_default()
+            .add(&job.tokens, 1.0);
     }
 
     /// The answer's totals: each task's tokens and time in progress up to `now`, each member's untied tokens and jobs',
@@ -402,7 +455,11 @@ impl Ledger {
 impl Active {
     /// How long someone worked on a task, members and agents at once counted once, in total and per step: the time from
     /// entering a step to entering the next, the last open until `now` or `done`.
-    pub fn of(spans: &[(Timestamp, Timestamp)], steps: &[ListedStep], now: Timestamp) -> Active {
+    pub fn of(
+        spans: &[(Timestamp, Timestamp)],
+        steps: &[ListedStep],
+        now: Timestamp,
+    ) -> Active {
         let mut sorted = spans.to_vec();
         sorted.sort();
         let mut merged: Vec<(Timestamp, Timestamp)> = Vec::new();
@@ -412,7 +469,10 @@ impl Active {
                 _ => merged.push((start, end)),
             }
         }
-        let entered: Vec<(Step, Timestamp)> = steps.iter().map(|listed| (listed.step, listed.at.into())).collect();
+        let entered: Vec<(Step, Timestamp)> = steps
+            .iter()
+            .map(|listed| (listed.step, listed.at.into()))
+            .collect();
         let mut per_step: IndexMap<Step, SignedDuration> = IndexMap::new();
         for (i, (name, start)) in entered.iter().enumerate() {
             if *name == Step::Done {
@@ -430,7 +490,8 @@ impl Active {
             let step = per_step.entry(*name).or_insert(SignedDuration::ZERO);
             *step += worked;
         }
-        let seconds = |worked: SignedDuration| worked.as_secs_f64().round_ties_even() as i64;
+        let seconds =
+            |worked: SignedDuration| worked.as_secs_f64().round_ties_even() as i64;
         let total = per_step
             .values()
             .fold(SignedDuration::ZERO, |total, worked| total + *worked);

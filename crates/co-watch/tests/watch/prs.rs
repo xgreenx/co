@@ -1,26 +1,76 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{At, PrSettled, PrState, PullRequestRef};
-use co_fixtures::clock::Hands;
-use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
-use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, commit_id, pull, session};
-use co_github::{Checks, Ci, RollupState, Settlement, Title};
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::{Part, Room};
+use co_core::{
+    At,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    clock::Hands,
+    github::{
+        Answer,
+        Batch,
+        FakeGitHub,
+        ScriptedGh,
+        ci_at,
+    },
+    tasks::{
+        AT,
+        REPO,
+        TaskFolder,
+        URL,
+        commit_id,
+        pull,
+        session,
+    },
+};
+use co_github::{
+    Checks,
+    Ci,
+    RollupState,
+    Settlement,
+    Title,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::room::{
+        Part,
+        Room,
+    },
+};
 use co_shown::Line;
-use co_watch::event::GitHubEvent;
-use co_watch::headchecks::{HeadChecks, PERIOD};
-use co_watch::hook::Kind;
-use co_watch::prs::{Ask, Document, Hears as _, Prs, Standing, TITLES, Titled, VERSION};
+use co_watch::{
+    event::GitHubEvent,
+    headchecks::{
+        HeadChecks,
+        PERIOD,
+    },
+    hook::Kind,
+    prs::{
+        Ask,
+        Document,
+        Hears as _,
+        Prs,
+        Standing,
+        TITLES,
+        Titled,
+        VERSION,
+    },
+};
 use tempfile::TempDir;
 
-use crate::judge::Judge;
-use crate::moves::room;
+use crate::{
+    judge::Judge,
+    moves::room,
+};
 
 /// An open PR beside [`URL`], and a merged and a closed one no task records.
 const OPEN: &str = "https://github.com/acme-labs/engine/pull/33";
@@ -122,7 +172,9 @@ impl Board {
     /// The answer to a board that draws `urls`, with their `titles` or without.
     fn ask(&self, urls: &[&str], titles: bool) -> Document {
         let prs = urls.iter().map(|url| pr(url)).collect();
-        self.prs.serve(Ask { prs, titles }).expect("the store reads")
+        self.prs
+            .serve(Ask { prs, titles })
+            .expect("the store reads")
     }
 
     /// [`URL`]'s task records it as merged, which GitHub still calls open.
@@ -131,9 +183,9 @@ impl Board {
             url: pull(URL),
             state: PrState::Merged,
         };
-        let settled = self
-            .folder
-            .append(&self.task, &session("co-watch"), merged.into(), None);
+        let settled =
+            self.folder
+                .append(&self.task, &session("co-watch"), merged.into(), None);
         settled.expect("a settle");
     }
 
@@ -161,7 +213,11 @@ impl Board {
     /// The event of `kind` on the task's repo, naming a PR by `number` or by `head`.
     fn event(kind: Kind, number: Option<u64>, head: Option<&str>) -> GitHubEvent {
         GitHubEvent {
-            delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
+            delivery: Some(
+                "72d3162e-cc78-11e3-81ab-4c9367dc0958"
+                    .parse()
+                    .expect("a delivery id"),
+            ),
             kind,
             repo: REPO.parse().expect("a repo"),
             number,
@@ -221,7 +277,12 @@ fn title(url: &str) -> Titled {
     }
 }
 
-fn standing(state: PrState, title: Option<Titled>, ci: Checks, failing: &[&str]) -> Standing {
+fn standing(
+    state: PrState,
+    title: Option<Titled>,
+    ci: Checks,
+    failing: &[&str],
+) -> Standing {
     Standing {
         state,
         title,
@@ -241,12 +302,20 @@ fn set(urls: &[&str]) -> Option<BTreeSet<String>> {
 fn a_board_s_prs_are_read_together() {
     let board = Board::open();
     let document = board.draw(&[URL, OPEN, MERGED, CLOSED]);
-    assert_eq!(board.asked(Batch::Settlements), set(&[URL, OPEN, MERGED, CLOSED]));
+    assert_eq!(
+        board.asked(Batch::Settlements),
+        set(&[URL, OPEN, MERGED, CLOSED])
+    );
     assert_eq!(board.asked(Batch::Checks), set(&[URL, OPEN]));
     let prs = [
         (
             pr(URL),
-            standing(PrState::Open, Some(title(URL)), Checks::Failing, &["Tests", "Lints"]),
+            standing(
+                PrState::Open,
+                Some(title(URL)),
+                Checks::Failing,
+                &["Tests", "Lints"],
+            ),
         ),
         (
             pr(OPEN),
@@ -281,7 +350,9 @@ fn the_document_prints_a_state_in_capitals() {
         let printed = serde_json::to_string(&stands).expect("a standing prints");
         assert_eq!(
             printed,
-            format!(r#"{{"state":"{word}","title":null,"ci":"none","failing":[],"since":null}}"#)
+            format!(
+                r#"{{"state":"{word}","title":null,"ci":"none","failing":[],"since":null}}"#
+            )
         );
         assert_eq!(
             serde_json::from_str::<Standing>(&printed).expect("a standing reads"),
@@ -443,7 +514,12 @@ fn an_event_has_the_next_ask_read_the_pr_it_names() {
 #[test]
 fn a_read_of_the_checks_alone_keeps_the_title() {
     let board = Board::open();
-    let before = standing(PrState::Open, Some(title(URL)), Checks::Failing, &["Tests", "Lints"]);
+    let before = standing(
+        PrState::Open,
+        Some(title(URL)),
+        Checks::Failing,
+        &["Tests", "Lints"],
+    );
     assert_eq!(board.draw(&[URL]).prs[&pr(URL)], before);
     board.hears(Kind::CheckSuite, None, Some(HEAD));
     assert_eq!(board.draw(&[URL]).prs[&pr(URL)], before);
@@ -508,7 +584,11 @@ fn a_failed_read_keeps_the_last_answer_with_its_time() {
         assert!(failed.contains("HTTP 502"), "{failed}");
 
         board.asked(Batch::Settlements);
-        assert_eq!(board.draw(&[URL, OPEN]).prs, kept.prs, "asked again only when due");
+        assert_eq!(
+            board.draw(&[URL, OPEN]).prs,
+            kept.prs,
+            "asked again only when due"
+        );
         assert_eq!(board.asked(Batch::Settlements), None);
         board.clock.pass(PERIOD);
         assert_eq!(board.draw(&[URL, OPEN]), told, "{batch:?}");
@@ -594,15 +674,23 @@ fn ci_heard_while_the_merge_is_read_opens_nothing_again() {
         state: PrState::Open,
         ..board.github.settled[MERGED].clone()
     };
-    *board.github.settled_first.lock().expect("a lock") = Some([(MERGED.to_owned(), opened)].into());
+    *board.github.settled_first.lock().expect("a lock") =
+        Some([(MERGED.to_owned(), opened)].into());
     assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Open);
     let number = Some(pr(MERGED).number);
     board.hears(Kind::PullRequest, number, None);
     let prs = Arc::clone(&board.prs);
     let ends = Board::event(Kind::CheckSuite, number, None);
-    *board.github.while_settling.lock().expect("a lock") = Some(Box::new(move || prs.hear(&ends)));
-    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
-    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
+    *board.github.while_settling.lock().expect("a lock") =
+        Some(Box::new(move || prs.hear(&ends)));
+    assert_eq!(
+        board.draw(&[MERGED]).prs[&pr(MERGED)].state,
+        PrState::Merged
+    );
+    assert_eq!(
+        board.draw(&[MERGED]).prs[&pr(MERGED)].state,
+        PrState::Merged
+    );
 }
 
 /// Break: fail the read of the whole board for one account whose limit is used up.
@@ -614,5 +702,8 @@ fn a_paused_account_leaves_the_rest_of_the_board_told() {
     let document = board.draw(&[URL, OPEN]);
     assert_eq!(document.prs.keys().collect::<Vec<_>>(), [&pr(URL)]);
     assert_eq!(document.prs[&pr(URL)].ci, Checks::Failing);
-    assert!(document.failed.is_some(), "the page says that one was not read");
+    assert!(
+        document.failed.is_some(),
+        "the page says that one was not read"
+    );
 }

@@ -1,17 +1,51 @@
 //! What the threads of the tasks from the chat hear, over a real store.
 
-use std::time::{Duration, Instant};
-use std::{fs, slice, thread};
+use std::{
+    fs,
+    slice,
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_cli::cmd::slack::news::Happened;
-use co_core::{Body, Clock as _, KeptBack, PrLinked, PrSettled, PrState, Released, TaskId};
-use co_fixtures::tasks::{URL, step};
+use co_core::{
+    Body,
+    Clock as _,
+    KeptBack,
+    PrLinked,
+    PrSettled,
+    PrState,
+    Released,
+    TaskId,
+};
+use co_fixtures::tasks::{
+    URL,
+    step,
+};
 use co_messages::messages::room::Part;
-use co_slack::{News, NewsId, NewsKind, TaskNews, TaskNewsKind};
-use co_store::task::{Step, Tasks as _};
+use co_slack::{
+    News,
+    NewsId,
+    NewsKind,
+    TaskNews,
+    TaskNewsKind,
+};
+use co_store::task::{
+    Step,
+    Tasks as _,
+};
 use jiff::SignedDuration;
 
-use crate::chat_tasks::{ADA, Office, Outcome, message, words};
+use crate::chat_tasks::{
+    ADA,
+    Office,
+    Outcome,
+    message,
+    words,
+};
 
 /// An office with an open task that Ada gave by the first message.
 struct Given {
@@ -35,7 +69,9 @@ impl Given {
     /// The numbers and kinds of the news after `after` that is there already.
     fn hears(&self, after: Option<NewsId>) -> Outcome<Vec<(NewsId, TaskNewsKind)>> {
         let news = self.office.tasks.news(after, Instant::now())?;
-        news.into_iter().map(|news| Ok((news.id, Given::kind(news)?))).collect()
+        news.into_iter()
+            .map(|news| Ok((news.id, Given::kind(news)?)))
+            .collect()
     }
 
     /// What `news` tells, once it is seen to go to the thread of the first message.
@@ -49,7 +85,11 @@ impl Given {
 
     /// The kinds alone.
     fn kinds(&self, after: Option<NewsId>) -> Outcome<Vec<TaskNewsKind>> {
-        Ok(self.hears(after)?.into_iter().map(|(_, kind)| kind).collect())
+        Ok(self
+            .hears(after)?
+            .into_iter()
+            .map(|(_, kind)| kind)
+            .collect())
     }
 }
 
@@ -65,7 +105,9 @@ fn linked() -> PrLinked {
 fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     let given = Given::open()?;
     let request = URL.parse()?;
-    let opened = TaskNewsKind::Opened { id: given.id.clone() };
+    let opened = TaskNewsKind::Opened {
+        id: given.id.clone(),
+    };
     assert_eq!(given.kinds(None)?, slice::from_ref(&opened));
     given.writes(linked())?;
     given.writes(PrSettled {
@@ -77,11 +119,19 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     let expected = [
         opened,
         TaskNewsKind::RequestOpened { request },
-        TaskNewsKind::RequestMerged { request: URL.parse()? },
+        TaskNewsKind::RequestMerged {
+            request: URL.parse()?,
+        },
         TaskNewsKind::Done,
     ];
-    assert_eq!(all.iter().map(|(_, kind)| kind.clone()).collect::<Vec<_>>(), expected);
-    assert!(all.is_sorted_by(|(one, _), (next, _)| one < next), "{all:?}");
+    assert_eq!(
+        all.iter().map(|(_, kind)| kind.clone()).collect::<Vec<_>>(),
+        expected
+    );
+    assert!(
+        all.is_sorted_by(|(one, _), (next, _)| one < next),
+        "{all:?}"
+    );
     assert_eq!(given.hears(None)?, all, "each keeps its number");
     assert_eq!(given.hears(Some(all[1].0))?, all[2..]);
     assert_eq!(given.hears(Some(all[3].0))?, []);
@@ -111,9 +161,14 @@ fn of_a_task_kept_back_the_thread_hears_no_request() -> Outcome {
     given.writes(linked())?;
     given.writes(step(Step::Done, "stopped: not wanted"))?;
     let heard = given.hears(None)?;
-    let opened = TaskNewsKind::Opened { id: given.id.clone() };
+    let opened = TaskNewsKind::Opened {
+        id: given.id.clone(),
+    };
     assert_eq!(
-        heard.iter().map(|(_, kind)| kind.clone()).collect::<Vec<_>>(),
+        heard
+            .iter()
+            .map(|(_, kind)| kind.clone())
+            .collect::<Vec<_>>(),
         [opened, TaskNewsKind::Dropped]
     );
     given.writes(Released {})?;
@@ -167,7 +222,8 @@ fn nothing_is_told_twice_once_an_older_event_is_read() -> Outcome {
     let first = task.events.first().ok_or("no event")?.clone();
     task.events.insert(0, first);
     let (file, now) = (&given.office.tasks.file, given.office.clock.now().into());
-    let told = file.change(|handed| handed.tell(&Happened::all(&task), &[], last, now))?;
+    let told =
+        file.change(|handed| handed.tell(&Happened::all(&task), &[], last, now))?;
     assert_eq!(told, []);
     Ok(())
 }
@@ -190,13 +246,17 @@ fn whoever_waits_hears_as_the_store_moves() -> Outcome {
     let last = given.hears(None)?.last().map(|(id, _)| *id);
     let tasks = &given.office.tasks;
     let heard = thread::scope(|scope| {
-        let waits = scope.spawn(|| tasks.news(last, Instant::now() + Duration::from_secs(60)));
+        let waits =
+            scope.spawn(|| tasks.news(last, Instant::now() + Duration::from_secs(60)));
         let written = given.writes(step(Step::Done, "painted"));
         tasks.now.room.moved(Part::Store);
         written.map(|()| waits.join())
     })?;
     let news = heard.map_err(|_| "the wait panicked")??;
-    let kinds = news.into_iter().map(Given::kind).collect::<Outcome<Vec<_>>>()?;
+    let kinds = news
+        .into_iter()
+        .map(Given::kind)
+        .collect::<Outcome<Vec<_>>>()?;
     assert_eq!(kinds, [TaskNewsKind::Done]);
     Ok(())
 }

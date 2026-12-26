@@ -1,16 +1,25 @@
 //! `co pr tag`: review groups that a pull request is given by hand.
 
-use std::fmt;
-use std::process::ExitCode;
+use std::{
+    fmt,
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{PullRequestRef, Refusal};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+};
 use co_messages::queue::QueueCheck;
 use co_store::task::Task;
 
-use crate::about::About;
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::msg::Print,
+};
 
 /// Add an importance's review groups to a PR, by what it touches (team lead): security for auth, proofs, keys or
 /// outside input; design for several modules or a public interface; performance for a hot path or a limit table.
@@ -34,15 +43,26 @@ impl Command for TagArgs {
         Some(About::requests([&self.url]))
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let TagArgs { url, importance, off } = self;
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let TagArgs {
+            url,
+            importance,
+            off,
+        } = self;
         let place = &ctx.company;
         let mut co = place.judging(place.store(&checked)?)?;
         let task = match off {
             true => co.untag(&url, &importance)?,
             false => co.tag(&url, &importance)?,
         };
-        ctx.out.print(Tagged { url: &url, task: &task })?;
+        ctx.out.print(Tagged {
+            url: &url,
+            task: &task,
+        })?;
         Ok(ExitCode::SUCCESS)
     }
 }

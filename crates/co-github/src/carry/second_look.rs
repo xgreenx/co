@@ -1,6 +1,10 @@
 //! `second-look.toml`: who reads a request again after a push.
 
-use co_core::{Build, ConfigError, Globs};
+use co_core::{
+    Build,
+    ConfigError,
+    Globs,
+};
 use serde::Deserialize;
 
 /// Who reads a request again after a push that changes it.

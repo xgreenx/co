@@ -2,14 +2,30 @@
 
 use std::slice;
 
-use co_core::{Body, Decision, Fix, MetSaid, PrLinked, Tags, Trigger, Verdict};
-use co_fixtures::pr;
-use co_fixtures::tasks::pull;
+use co_core::{
+    Body,
+    Decision,
+    Fix,
+    MetSaid,
+    PrLinked,
+    Tags,
+    Trigger,
+    Verdict,
+};
+use co_fixtures::{
+    pr,
+    tasks::pull,
+};
 use co_ledger::gripes::Gripes;
 use co_review::finish::MetAnswer;
 use co_store::task::Tasks as _;
 
-use crate::fixture::{Desk, Outcome, Refused, approve};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+    approve,
+};
 
 const ONE: &str = pr!(21);
 
@@ -51,10 +67,14 @@ fn overlooked() -> Outcome<Desk> {
 fn a_member_says_what_keeps_its_next_review_from_what_the_last_one_missed() -> Outcome {
     let desk = overlooked()?;
     desk.write_as("ada", no("ada", "developer", Trigger::Realistic))?;
-    let what = format!("you said yes to {ONE}, and ada found there: The door stays open.");
+    let what =
+        format!("you said yes to {ONE}, and ada found there: The door stays open.");
     let told = desk.co("peer").overlooked()?.to_string();
     assert!(told.contains(&format!("\n1. {what}\n")), "{told}");
-    assert!(!told.contains("\n2. "), "the same finding twice is one: {told}");
+    assert!(
+        !told.contains("\n2. "),
+        "the same finding twice is one: {told}"
+    );
     assert!(
         told.ends_with("co verdict … --met \"1=<N-…, fault what, or once why>\"\n"),
         "{told}"
@@ -63,8 +83,10 @@ fn a_member_says_what_keeps_its_next_review_from_what_the_last_one_missed() -> O
     assert!(refused.contains(&what), "{refused}");
 
     let fault: MetAnswer = "1=fault no list names the doors to look at".parse()?;
-    desk.co("peer").judge_reviews(desk.id(), slice::from_ref(&fault))?;
-    desk.co("peer").judge_reviews(desk.id(), slice::from_ref(&fault))?;
+    desk.co("peer")
+        .judge_reviews(desk.id(), slice::from_ref(&fault))?;
+    desk.co("peer")
+        .judge_reviews(desk.id(), slice::from_ref(&fault))?;
     assert_eq!(desk.co("peer").overlooked()?.to_string(), "");
     let task = desk.store().load(desk.id().as_str())?;
     let mut judged = task.events.iter().filter_map(|event| match &event.body {
@@ -141,6 +163,9 @@ fn only_a_real_miss_of_the_same_seat_at_the_same_commit_is_asked_about() -> Outc
     desk.write_as("peer", approve(ONE, "developer", &[]))?;
     desk.write_as("peer", no("peer", "developer", Trigger::Crafted))?;
     let told = desk.co("peer").overlooked()?.to_string();
-    assert!(told.contains(&format!("1. you took your yes on {ONE} back")), "{told}");
+    assert!(
+        told.contains(&format!("1. you took your yes on {ONE} back")),
+        "{told}"
+    );
     Ok(())
 }

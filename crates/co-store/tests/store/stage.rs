@@ -2,13 +2,27 @@
 
 use co_core::PullRequestRef;
 use co_github::Checks;
-use co_store::steps::OpenStep;
 use co_store::{
-    Lacks, Need, Needed, Next, OwnerCell, OwnerWords, Requested, RowRequest, RowState, Served, Stage, Stands, Wait,
+    Lacks,
+    Need,
+    Needed,
+    Next,
+    OwnerCell,
+    OwnerWords,
+    Requested,
+    RowRequest,
+    RowState,
+    Served,
+    Stage,
+    Stands,
+    Wait,
+    steps::OpenStep,
 };
 
 pub(crate) fn requests(stands: &[Requested]) -> Vec<RowRequest> {
-    let pr: PullRequestRef = "https://github.com/ada/company/pull/9".parse().expect("a link");
+    let pr: PullRequestRef = "https://github.com/ada/company/pull/9"
+        .parse()
+        .expect("a link");
     let of = |stands: &Requested| RowRequest {
         pr: pr.clone(),
         stands: stands.clone(),
@@ -47,7 +61,11 @@ fn a_taken_row_is_as_far_as_its_requests() {
             Stage::InReview,
             "the request that took it in",
         ),
-        (vec![open(Checks::Failing, lead())], Stage::Working, "a check failed"),
+        (
+            vec![open(Checks::Failing, lead())],
+            Stage::Working,
+            "a check failed",
+        ),
         (
             vec![open(Checks::Passing, Lacks::Changes)],
             Stage::InReview,
@@ -88,7 +106,11 @@ fn a_taken_row_is_as_far_as_its_requests() {
             Stage::Merged,
             "is merged, its member looks whether it serves",
         ),
-        (vec![Requested::Merged(Served::Held)], Stage::Live, "is live"),
+        (
+            vec![Requested::Merged(Served::Held)],
+            Stage::Live,
+            "is live",
+        ),
     ] {
         let found = Next::of(&taken, &requests(&stands), None);
         assert_eq!(found.stage(), stage, "{stands:?}");
@@ -104,18 +126,32 @@ fn the_request_furthest_behind_says_the_stage() {
     let ready = open(Checks::Passing, Lacks::Nothing);
     for (stands, stage) in [
         (
-            vec![live.clone(), untold.clone(), Requested::Merged(Served::Lacking)],
+            vec![
+                live.clone(),
+                untold.clone(),
+                Requested::Merged(Served::Lacking),
+            ],
             Stage::Unreleased,
         ),
         (vec![live.clone(), untold], Stage::Merged),
         (vec![live.clone(), Requested::Draft], Stage::Working),
         (vec![live, ready.clone()], Stage::ReadyToMerge),
         (vec![Requested::Draft, ready.clone()], Stage::ReadyToMerge),
-        (vec![ready.clone(), open(Checks::Passing, lead())], Stage::InReview),
-        (vec![ready, open(Checks::Failing, Lacks::Nothing)], Stage::Working),
+        (
+            vec![ready.clone(), open(Checks::Passing, lead())],
+            Stage::InReview,
+        ),
+        (
+            vec![ready, open(Checks::Failing, Lacks::Nothing)],
+            Stage::Working,
+        ),
     ] {
         let taken = RowState::Taken("ada");
-        assert_eq!(Next::of(&taken, &requests(&stands), None).stage(), stage, "{stands:?}");
+        assert_eq!(
+            Next::of(&taken, &requests(&stands), None).stage(),
+            stage,
+            "{stands:?}"
+        );
     }
 }
 
@@ -148,7 +184,10 @@ fn a_wait_says_whether_co_follows_its_cause() {
             by: None,
         };
         let found = Next::of(&state, &[], None);
-        assert_eq!((found.to_string().as_str(), &found), (next, &Next::Come(wait)));
+        assert_eq!(
+            (found.to_string().as_str(), &found),
+            (next, &Next::Come(wait))
+        );
     }
 }
 
@@ -176,7 +215,11 @@ fn the_owner_reads_how_a_row_stands_without_our_own_words() {
     );
     for (next, says, lists) in [
         (waits.clone(), "waits for", true),
-        (waits.stopped(), "Stopped by you. Before that it waited for", true),
+        (
+            waits.stopped(),
+            "Stopped by you. Before that it waited for",
+            true,
+        ),
         (held.clone(), "is held: the key", false),
         (
             held.stopped(),
@@ -202,14 +245,19 @@ fn the_owner_reads_how_a_row_stands_without_our_own_words() {
 /// The owner reads of a stopped row how it stood, as something past. Break: give what the row says while it goes on.
 #[test]
 fn a_stopped_row_says_how_it_stood() {
-    let approve = |groups: &[&str]| Next::Approve(groups.iter().map(|role| vec![(*role).to_owned()]).collect());
+    let approve = |groups: &[&str]| {
+        Next::Approve(groups.iter().map(|role| vec![(*role).to_owned()]).collect())
+    };
     let build = Next::Build(OpenStep {
         number: 2,
         all: 3,
         text: "Build it".parse().expect("a step"),
     });
     for (next, stood) in [
-        (Next::Begin("ada may begin it".to_owned()), "nobody had begun it"),
+        (
+            Next::Begin("ada may begin it".to_owned()),
+            "nobody had begun it",
+        ),
         (Next::Write, "it was being written"),
         (build, "it was being written, step 2 of 3"),
         (Next::Finish, "it was a draft, not finished yet"),
@@ -226,11 +274,20 @@ fn a_stopped_row_says_how_it_stood() {
             Next::Answer,
             "a reviewer had asked for changes, and they were being made",
         ),
-        (approve(&[]), "it waited for a reviewer to approve its newest version"),
-        (approve(&["developer"]), "it waited for the approval of a developer"),
+        (
+            approve(&[]),
+            "it waited for a reviewer to approve its newest version",
+        ),
+        (
+            approve(&["developer"]),
+            "it waited for the approval of a developer",
+        ),
         (Next::Check, "it was approved, and its checks still ran"),
         (Next::Merge, "it was approved, to be merged next"),
-        (Next::Serve, "it was merged and waited for the next version of co"),
+        (
+            Next::Serve,
+            "it was merged and waited for the next version of co",
+        ),
         (
             Next::Confirm,
             "it was merged, and nobody had looked yet whether it serves",
@@ -249,7 +306,10 @@ fn a_stopped_row_says_how_it_stood() {
 #[test]
 fn a_row_to_begin_says_who_may() {
     for (cell, says) in [
-        (Some(OwnerCell::Free("developer")), "any free developer may begin it"),
+        (
+            Some(OwnerCell::Free("developer")),
+            "any free developer may begin it",
+        ),
         (Some(OwnerCell::Wish("ada")), "ada may begin it"),
         (
             Some(OwnerCell::Only(vec!["ada", "bob"])),
@@ -257,7 +317,10 @@ fn a_row_to_begin_says_who_may() {
         ),
         (None, "its plan names nobody who may begin it"),
     ] {
-        assert_eq!(Next::of(&RowState::Ready(cell), &[], None).to_string(), says);
+        assert_eq!(
+            Next::of(&RowState::Ready(cell), &[], None).to_string(),
+            says
+        );
     }
 }
 
@@ -283,7 +346,10 @@ fn a_row_that_stands_still_says_why() {
     );
     let next = "goes on once the owner lifts the stop; it stood at: waiting: is held: the key; co does not see that happen, so the row's owner tells it when it has";
     let stopped = waits.stopped();
-    assert_eq!((stopped.stage(), stopped.to_string().as_str()), (Stage::Stopped, next));
+    assert_eq!(
+        (stopped.stage(), stopped.to_string().as_str()),
+        (Stage::Stopped, next)
+    );
     assert_eq!(stopped.clone().stopped(), stopped);
     assert_eq!(Next::of(&wait, &draft, None), Next::Finish);
 
@@ -315,7 +381,10 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![open(Checks::Passing, Lacks::Changes)], true),
         (vec![Requested::Draft], true),
         (vec![open(Checks::Pending, lead()), Requested::Draft], true),
-        (vec![Requested::Merged(Served::Lacking), Requested::Draft], true),
+        (
+            vec![Requested::Merged(Served::Lacking), Requested::Draft],
+            true,
+        ),
         (vec![Requested::InLine, Requested::Draft], true),
         (vec![Requested::InLine], false),
         (vec![Requested::TakenIn { draft: false }], false),

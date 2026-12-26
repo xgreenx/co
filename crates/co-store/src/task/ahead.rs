@@ -1,13 +1,28 @@
 //! What GitHub tells of the open tasks' PRs, read before a pass over them asks for it.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+use std::{
+    sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    },
+    thread,
+};
 
 use co_core::PullRequestRef;
-use co_github::{Beside as _, Carry, KeptCarry};
+use co_github::{
+    Beside as _,
+    Carry,
+    KeptCarry,
+};
 
-use super::{Task, Tasks as _};
-use crate::store::{ReadStore, StoreError};
+use super::{
+    Task,
+    Tasks as _,
+};
+use crate::store::{
+    ReadStore,
+    StoreError,
+};
 
 /// How many PRs one read ahead looks at together.
 const AT_ONCE: usize = 8;

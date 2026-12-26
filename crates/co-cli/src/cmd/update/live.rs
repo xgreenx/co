@@ -2,29 +2,66 @@
 //! stand, as GitHub, the main checkout and the page's server say: it writes the request that names the commit, merges it
 //! once its approvals are in, pulls it, and asks the server for it.
 
-use std::env;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    env,
+    io::Write,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::Args;
 use co_core::{
-    Command, CommandRunner as _, Done, Env, PrState, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
+    Command,
+    CommandRunner as _,
+    Done,
+    Env,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Sha,
+    ShortSha as _,
+    System,
 };
-use co_github::crowd::ALONE;
-use co_github::{Commit, CommitError, GitHub, Landed, PullRequest};
-use co_store::order::Subtask;
-use co_store::store::Store;
+use co_github::{
+    Commit,
+    CommitError,
+    GitHub,
+    Landed,
+    PullRequest,
+    crowd::ALONE,
+};
+use co_store::{
+    order::Subtask,
+    store::Store,
+};
 use co_web::Served;
 
-use super::beside::ACTS;
-use super::web::{Page, WEB, Web};
-use super::{CompanyDaemon, FOLDER};
-use crate::Context;
-use crate::cmd::msg::Print as _;
-use crate::cmd::settings::{Read, Setting};
-use crate::git_in::GitIn;
+use super::{
+    CompanyDaemon,
+    FOLDER,
+    beside::ACTS,
+    web::{
+        Page,
+        WEB,
+        Web,
+    },
+};
+use crate::{
+    Context,
+    cmd::{
+        msg::Print as _,
+        settings::{
+            Read,
+            Setting,
+        },
+    },
+    git_in::GitIn,
+};
 
 /// How long one call of git or gh may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -93,9 +130,20 @@ impl Offer<'_> {
     /// questions on it first.
     pub fn call(&self) -> Vec<String> {
         let Offer {
-            repo, branch, title, ..
+            repo,
+            branch,
+            title,
+            ..
         } = self;
-        let args = ["pr", "create", "--draft", "--repo", repo.as_str(), "--base", "main"];
+        let args = [
+            "pr",
+            "create",
+            "--draft",
+            "--repo",
+            repo.as_str(),
+            "--base",
+            "main",
+        ];
         let named = ["--head", branch, "--title", title, "--body-file", "-"];
         args.into_iter().chain(named).map(str::to_owned).collect()
     }
@@ -120,8 +168,11 @@ impl Offered<'_> {
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let Offered { pr, branch, head } = self;
-        let by_hand =
-            |task: &str, row: &str| format!("`co pr link {task} {pr} --row {row} --head {head} --branch {branch}`");
+        let by_hand = |task: &str, row: &str| {
+            format!(
+                "`co pr link {task} {pr} --row {row} --head {head} --branch {branch}`"
+            )
+        };
         match row {
             Some(row) => {
                 let asked = requests.link(self, row).map_err(|why| {
@@ -163,8 +214,13 @@ pub(crate) struct CompanyRequests<'a> {
 
 impl Requests for CompanyRequests<'_> {
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
-        let gh = [CompanyRequests::own()?, "gh-app".to_owned(), "gh".to_owned()];
-        let create = Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.text());
+        let gh = [
+            CompanyRequests::own()?,
+            "gh-app".to_owned(),
+            "gh".to_owned(),
+        ];
+        let create =
+            Command::new(gh.into_iter().chain(offer.call()), CALL).input(offer.text());
         let said = self.ran(create)?;
         let link = String::from_utf8_lossy(&said.stdout).trim().to_owned();
         link.parse()
@@ -185,14 +241,21 @@ impl Requests for CompanyRequests<'_> {
             "--branch",
         ];
         let args = args.into_iter().chain([offered.branch]).map(str::to_owned);
-        let done = self.ran(Command::new([CompanyRequests::own()?].into_iter().chain(args), CALL))?;
+        let done = self.ran(Command::new(
+            [CompanyRequests::own()?].into_iter().chain(args),
+            CALL,
+        ))?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
-        let args = ["pr", "merge", &pr.to_string(), "--at", head.as_str()].map(str::to_owned);
-        self.ran(Command::new([CompanyRequests::own()?].into_iter().chain(args), MERGE))
-            .map(drop)
+        let args =
+            ["pr", "merge", &pr.to_string(), "--at", head.as_str()].map(str::to_owned);
+        self.ran(Command::new(
+            [CompanyRequests::own()?].into_iter().chain(args),
+            MERGE,
+        ))
+        .map(drop)
     }
 }
 
@@ -200,13 +263,17 @@ impl CompanyRequests<'_> {
     /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
     pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
         let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);
-        self.ran(Command::new([CompanyRequests::own()?].into_iter().chain(gh), CALL))
-            .map(drop)
+        self.ran(Command::new(
+            [CompanyRequests::own()?].into_iter().chain(gh),
+            CALL,
+        ))
+        .map(drop)
     }
 
     /// This program.
     fn own() -> Result<String, Refusal> {
-        let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
+        let own = env::current_exe()
+            .map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
         Ok(own.to_string_lossy().into_owned())
     }
 
@@ -256,7 +323,8 @@ impl Live<'_> {
             let link = self.requests.open(&offer)?;
             out.print(format_args!("{link} names {newest}\n"))?;
             let tip = self.here().tip(&self.here().address()?, &branch)?;
-            let head = tip.ok_or_else(|| Refusal::new(format!("origin has no {branch}")))?;
+            let head =
+                tip.ok_or_else(|| Refusal::new(format!("origin has no {branch}")))?;
             let offered = Offered {
                 pr: &link,
                 branch: &branch,
@@ -273,7 +341,9 @@ impl Live<'_> {
         let (head, named) = self.fetched()?;
         self.pull(&head, &named, out)?;
         if named.rev != newest.rev {
-            out.print(format_args!("{newest} is newer: run `co page live` again\n"))?;
+            out.print(format_args!(
+                "{newest} is newer: run `co page live` again\n"
+            ))?;
         }
         Ok(())
     }
@@ -281,9 +351,11 @@ impl Live<'_> {
     /// The open request that a run before made for one of the commits of `next`, the newest first: it goes in before a
     /// newer commit gets its own. Refused where the newest commit's was closed.
     fn asked(&self, ours: &Repo, next: &Next) -> Result<Option<PullRequest>, Refusal> {
-        let pushed = self
-            .here()
-            .git(&["ls-remote", &self.here().address()?, &format!("refs/heads/{BRANCH}*")])?;
+        let pushed = self.here().git(&[
+            "ls-remote",
+            &self.here().address()?,
+            &format!("refs/heads/{BRANCH}*"),
+        ])?;
         let mut closed = None;
         for one in &next.brings {
             let branch = branch(&one.commit);
@@ -294,7 +366,10 @@ impl Live<'_> {
                 continue;
             }
             // Without a request, a run before ended right after it pushed the branch.
-            if let Ok(request) = self.github.pull_request(Some(&branch), Some(ours), &self.main) {
+            if let Ok(request) =
+                self.github
+                    .pull_request(Some(&branch), Some(ours), &self.main)
+            {
                 if request.state == PrState::Open {
                     return Ok(Some(request));
                 }
@@ -330,12 +405,16 @@ impl Live<'_> {
     /// The newest commit after `named` whose checks passed; none where `named` is it. Each newer one whose checks have
     /// not is said on `out`.
     fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
-        let unread = |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
+        let unread =
+            |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
         let tip = self.here().tip(&named.url(), "main")?;
-        let tip = tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
+        let tip =
+            tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
         let held = self.github.contains(&named.repo, &named.rev, tip.as_str());
         if !held.map_err(unread)? {
-            let why = format!("{named} is not on its repository's main, so no commit comes after it");
+            let why = format!(
+                "{named} is not on its repository's main, so no commit comes after it"
+            );
             return Err(Refusal::new(why));
         }
         let mut brings = self
@@ -350,7 +429,11 @@ impl Live<'_> {
             match newest.prove(self.github) {
                 Ok(_) => {
                     let named = named.clone();
-                    return Ok(Some(Next { named, newest, brings }));
+                    return Ok(Some(Next {
+                        named,
+                        newest,
+                        brings,
+                    }));
                 }
                 Err(e @ CommitError::Unread { .. }) => return Err(e.into()),
                 Err(e) => out.print(format_args!("passed over: {e}\n"))?,
@@ -366,18 +449,27 @@ impl Live<'_> {
         let Next { named, newest, .. } = next;
         let web = self.here().git(&["show", &format!("{head}:{WEB}")])?;
         if web.matches(named.rev.as_str()).count() != 1 {
-            return Err(Refusal::new(format!("{WEB} does not hold {} once", named.rev)));
+            return Err(Refusal::new(format!(
+                "{WEB} does not hold {} once",
+                named.rev
+            )));
         }
         let web = web.replace(named.rev.as_str(), newest.rev.as_str());
         let id = |told: String| told.trim().to_owned();
         let mut made = id(self.here().fed(&["hash-object", "-w", "--stdin"], &web)?);
         // From the file up: each folder is written anew with the new id in the old one's place.
-        for (folder, entry) in [(format!("{head}:build"), WEB), (head.to_string(), "build")] {
-            let old = id(self.here().git(&["rev-parse", &format!("{head}:{entry}")])?);
+        for (folder, entry) in
+            [(format!("{head}:build"), WEB), (head.to_string(), "build")]
+        {
+            let old = id(self
+                .here()
+                .git(&["rev-parse", &format!("{head}:{entry}")])?);
             let tree = self.here().git(&["ls-tree", "-z", &folder])?;
             let name = entry.rsplit('/').next().unwrap_or(entry);
             let (was, is) = (format!("{old}\t{name}\0"), format!("{made}\t{name}\0"));
-            made = id(self.here().fed(&["mktree", "-z"], &tree.replace(&was, &is))?);
+            made = id(self
+                .here()
+                .fed(&["mktree", "-z"], &tree.replace(&was, &is))?);
         }
         let who = self.here().git(&["var", "GIT_COMMITTER_IDENT"])?;
         let who = who.split_inclusive('>').next().unwrap_or_default();
@@ -397,7 +489,12 @@ impl Live<'_> {
 
     /// Brings `head`, which names `page`, into the main checkout, whose hook starts the update, and waits until the
     /// page's server serves it. Refused where the pull brings more than the page: that restarts every service.
-    fn pull(&self, head: &Sha, page: &Commit, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn pull(
+        &self,
+        head: &Sha,
+        page: &Commit,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
         let here = self.here().commit("HEAD")?;
         if self.page_at(&here)?.rev != page.rev {
             let branch = self.here().git(&["branch", "--show-current"])?;
@@ -407,9 +504,15 @@ impl Live<'_> {
                     branch.trim()
                 )));
             }
-            let changed =
-                self.here()
-                    .git(&["diff", "--name-only", "-z", here.as_str(), head.as_str(), "--", "build"])?;
+            let changed = self.here().git(&[
+                "diff",
+                "--name-only",
+                "-z",
+                here.as_str(),
+                head.as_str(),
+                "--",
+                "build",
+            ])?;
             let more: Vec<&str> = changed
                 .split_terminator('\0')
                 .filter(|file| more_than_page(file))
@@ -421,11 +524,14 @@ impl Live<'_> {
                      pulled it, run this again"
                 )));
             }
-            self.here().git(&["merge", "--ff-only", "--quiet", head.as_str()])?;
+            self.here()
+                .git(&["merge", "--ff-only", "--quiet", head.as_str()])?;
             out.print(format_args!("pulled {head}\n"))?;
         }
         match self.page.serves(&page.rev, SERVES)? {
-            Served::Commit(serves) if serves == page.rev => out.print(format_args!("live: {page}\n")),
+            Served::Commit(serves) if serves == page.rev => {
+                out.print(format_args!("live: {page}\n"))
+            }
             Served::Commit(serves) => Err(Refusal::new(format!(
                 "the page's server serves {serves}, not {page}: `co update`'s log says why"
             ))),
@@ -446,12 +552,17 @@ impl Live<'_> {
 /// only at its start. A table that is not among the settings counts as one of those.
 fn more_than_page(file: &str) -> bool {
     let settings = file.strip_prefix("build/").is_some_and(|name| {
-        let known = Setting::ALL.into_iter().find(|setting| setting.file() == name);
+        let known = Setting::ALL
+            .into_iter()
+            .find(|setting| setting.file() == name);
         known.map_or(!name.contains('/') && name.ends_with(".toml"), |setting| {
             setting.when_read() != Read::AtEachUse
         })
     });
-    let holds = |folder: &str| file.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+    let holds = |folder: &str| {
+        file.strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
     file != WEB && (settings || holds(FOLDER) || holds(ACTS))
 }
 
@@ -475,11 +586,18 @@ impl Next {
     }
 
     fn title(&self) -> String {
-        format!("chore(web): serve the page at {}", self.newest.rev.short_sha())
+        format!(
+            "chore(web): serve the page at {}",
+            self.newest.rev.short_sha()
+        )
     }
 
     fn body(&self) -> String {
-        let Next { named, newest, brings } = self;
+        let Next {
+            named,
+            newest,
+            brings,
+        } = self;
         let brings: String = brings.iter().map(|one| format!("  - {one}\n")).collect();
         let (url, rev, old) = (newest.url(), &newest.rev, &named.rev);
         format!(

@@ -1,6 +1,9 @@
 //! The rows of plans that a wish names in its own words: `T-0001 A, B; its button T-0002 C1 to C3`.
 
-use co_core::{DecisionId, TaskId};
+use co_core::{
+    DecisionId,
+    TaskId,
+};
 use co_store::Row;
 
 /// A row's name in a wish, and the row of that name where the task's plan has one.
@@ -74,10 +77,14 @@ fn clause_rows(task: &TaskId, words: &[&str], rows: &[Row]) -> Vec<Named> {
     };
     match words {
         [only] if place(only).is_some() || like_an_id(only) => vec![name(only)],
-        [first, TO, last] if like_an_id(first) && like_an_id(last) => match (place(first), place(last)) {
-            (Some(first), Some(last)) if first <= last => ids[first..=last].iter().map(|id| name(id)).collect(),
-            _ => vec![name(first), name(last)],
-        },
+        [first, TO, last] if like_an_id(first) && like_an_id(last) => {
+            match (place(first), place(last)) {
+                (Some(first), Some(last)) if first <= last => {
+                    ids[first..=last].iter().map(|id| name(id)).collect()
+                }
+                _ => vec![name(first), name(last)],
+            }
+        }
         _ => words
             .iter()
             .filter(|word| place(word).is_some())
@@ -91,5 +98,7 @@ fn like_an_id(word: &str) -> bool {
     let decision = word.parse::<DecisionId>().is_ok();
     !decision
         && word.starts_with(char::is_uppercase)
-        && word.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
 }

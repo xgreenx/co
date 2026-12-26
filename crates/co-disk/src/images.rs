@@ -1,16 +1,33 @@
 //! Docker's images that their registry holds too: a program that needs one again fetches the very same.
 
-use std::collections::BTreeMap;
-use std::io;
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    io,
+    str::FromStr,
+    time::Duration,
+};
 
-use co_core::{CommandRunner, RunError};
+use co_core::{
+    CommandRunner,
+    RunError,
+};
 use serde::Deserialize;
 
-use crate::look::{Kind, Stay, Thing};
-use crate::users::{Users, UsersError};
-use co_docker::{Docker, TRIMMER};
+use crate::{
+    look::{
+        Kind,
+        Stay,
+        Thing,
+    },
+    users::{
+        Users,
+        UsersError,
+    },
+};
+use co_docker::{
+    Docker,
+    TRIMMER,
+};
 
 /// How long one call may take: a registry far away answers slowly.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -106,21 +123,31 @@ impl Images<'_> {
     }
 
     /// Why `image` stays.
-    pub(crate) fn keeps(&self, image: &Image, users: &Result<Users, UsersError>) -> Option<String> {
+    pub(crate) fn keeps(
+        &self,
+        image: &Image,
+        users: &Result<Users, UsersError>,
+    ) -> Option<String> {
         let repository = image.name.split_once('@').map(|(repository, _)| repository);
-        if !repository.is_some_and(|repository| self.named.iter().any(|named| named == repository)) {
+        if !repository
+            .is_some_and(|repository| self.named.iter().any(|named| named == repository))
+        {
             return Some("we don't know what it is, so it stays".to_owned());
         }
         if image.name == TRIMMER {
             return Some("the clean-up itself needs it".to_owned());
         }
         match users {
-            Ok(users) if users.docker_off => Some("we can't tell who uses it while Docker is off".to_owned()),
+            Ok(users) if users.docker_off => {
+                Some("we can't tell who uses it while Docker is off".to_owned())
+            }
             Ok(users) => users
                 .containers
                 .iter()
                 .find(|container| container.image == image.id)
-                .map(|container| format!("the container {} was made from it", container.name)),
+                .map(|container| {
+                    format!("the container {} was made from it", container.name)
+                }),
             Err(error) => Some(format!("we can't tell who uses it: {error}")),
         }
     }
@@ -134,14 +161,18 @@ impl Images<'_> {
 
     /// Removes `image` and no other. Docker refuses while a container was made from it.
     pub(crate) fn remove(&self, image: &Image) -> Result<(), RunError> {
-        self.docker(&["image", "rm", "--no-prune", &image.id]).map(|_| ())
+        self.docker(&["image", "rm", "--no-prune", &image.id])
+            .map(|_| ())
     }
 
     fn all(&self) -> io::Result<Vec<Image>> {
         let printed = |args: &[&str]| self.docker(args).map_err(io::Error::other);
         // One of several names is printed once for each.
         let mut sizes = BTreeMap::new();
-        for line in printed(&["image", "ls", "--no-trunc", "--format", "{{.ID}} {{.Size}}"])?.lines() {
+        for line in
+            printed(&["image", "ls", "--no-trunc", "--format", "{{.ID}} {{.Size}}"])?
+                .lines()
+        {
             let (id, size) = line.split_once(' ').unwrap_or((line, ""));
             let Printed(size) = size.trim().parse().map_err(io::Error::other)?;
             sizes.insert(id.to_owned(), size);
@@ -150,7 +181,13 @@ impl Images<'_> {
             return Ok(Vec::new());
         }
         let ids: Vec<&str> = sizes.keys().map(String::as_str).collect();
-        let lines = printed(&[&["image", "inspect", "--format", "{{json .}}"], ids.as_slice()].concat())?;
+        let lines = printed(
+            &[
+                &["image", "inspect", "--format", "{{json .}}"],
+                ids.as_slice(),
+            ]
+            .concat(),
+        )?;
         let mut images = Vec::new();
         for line in lines.lines().filter(|line| !line.is_empty()) {
             let Inspected { id, repo_digests } = serde_json::from_str(line)?;
@@ -160,7 +197,9 @@ impl Images<'_> {
             let name = trimmer.or(repo_digests.first()).unwrap_or(&id).clone();
             images.push(Image {
                 name,
-                size: size.ok_or_else(|| io::Error::other(format!("Docker names no size of {id}")))?,
+                size: size.ok_or_else(|| {
+                    io::Error::other(format!("Docker names no size of {id}"))
+                })?,
                 id,
             });
         }
@@ -168,7 +207,8 @@ impl Images<'_> {
     }
 
     fn docker(&self, args: &[&str]) -> Result<String, RunError> {
-        let done = Docker::of_account(self.runner).call(args.iter().copied(), DEADLINE)?;
+        let done =
+            Docker::of_account(self.runner).call(args.iter().copied(), DEADLINE)?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 }

@@ -1,14 +1,46 @@
 //! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
 use co_callers::{
-    Answer, Changed, Entry, Found, Kind, NameKind, Place, Reaches, Source, Step, TooManyNames, Use, Used, Way,
+    Answer,
+    Changed,
+    Entry,
+    Found,
+    Kind,
+    NameKind,
+    Place,
+    Reaches,
+    Source,
+    Step,
+    TooManyNames,
+    Use,
+    Used,
+    Way,
 };
-use co_core::{Globs, PullRequestRef, Sha};
-use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
-use co_review::answers::{AskedAt, Callers, GivenAnswers};
+use co_core::{
+    Globs,
+    PullRequestRef,
+    Sha,
+};
+use co_fixtures::tasks::{
+    HEAD,
+    URL,
+    commit_id,
+    pull,
+};
+use co_review::answers::{
+    AskedAt,
+    Callers,
+    GivenAnswers,
+};
 
-use crate::answers::{Case, Place as Number, TraceEntry};
-use crate::fixture::Outcome;
+use crate::{
+    answers::{
+        Case,
+        Place as Number,
+        TraceEntry,
+    },
+    fixture::Outcome,
+};
 
 /// One question about each of at most two ways.
 const WAYS: &str = r#"
@@ -172,7 +204,10 @@ impl Case {
 
 /// The numbered places of `said`.
 fn places(said: &str) -> Vec<&str> {
-    let numbered = |line: &&str| line.split_once(". ").is_some_and(|(n, _)| n.parse::<usize>().is_ok());
+    let numbered = |line: &&str| {
+        line.split_once(". ")
+            .is_some_and(|(n, _)| n.parse::<usize>().is_ok())
+    };
     said.lines().filter(numbered).collect()
 }
 
@@ -203,7 +238,11 @@ fn the_shortest_ways_without_a_test_are_put_to_the_author() -> Outcome {
 
     let mut case = Case::of_ways()?;
     case.push(LATER, FILE);
-    let three = vec![unsure, way("co near", 10, &["a::b"]), way("co next", 11, &["a::b"])];
+    let three = vec![
+        unsure,
+        way("co near", 10, &["a::b"]),
+        way("co next", 11, &["a::b"]),
+    ];
     let said = case.follow(&index(three), None)?;
     assert_eq!(places(&said).len(), 2, "{said}");
     assert!(said.contains("1 more ways up have no test"), "{said}");
@@ -223,7 +262,10 @@ fn an_answered_way_stays_answered_while_the_code_on_it_moves() -> Outcome {
     let said = case.follow(&index(vec![moved.clone()]), None)?;
     assert!(said.contains("is answered"), "{said}");
     let said = case.follow(&index(vec![moved, way("co new", 50, &[])]), None)?;
-    assert!(said.contains("is answered"), "a head is followed once: {said}");
+    assert!(
+        said.contains("is answered"),
+        "a head is followed once: {said}"
+    );
     Ok(())
 }
 
@@ -268,7 +310,10 @@ fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     let rest = "- the option `--all` (src/args.rs:3) is altered: run.sh:1\n- names beside these: 1\n";
     assert_eq!(case.follow(&all, None)?, format!("{told}{foo}{rest}"));
     assert_eq!(case.follow(&all, Some(r#"{"answers": []}"#))?, "");
-    let fields = names(vec![used("--foo", 9, true, 1)], Some(TooManyNames::Commands));
+    let fields = names(
+        vec![used("--foo", 9, true, 1)],
+        Some(TooManyNames::Commands),
+    );
     let untold = "nobody looked who uses the commands and the options of the change: they are too many.\n";
     let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1\n";
     assert_eq!(case.follow(&fields, None)?, format!("{untold}{told}{foo}"));
@@ -285,7 +330,10 @@ fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     case.push(HEAD, FILE);
     let read = |found: Found| -> Outcome<Option<String>> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
-        Ok(case.desk.co("peer").ask_reader(&case.github, pr, &Names(found), None)?)
+        Ok(case
+            .desk
+            .co("peer")
+            .ask_reader(&case.github, pr, &Names(found), None)?)
     };
     let one = Found {
         used: vec![used("--foo", 9, true, 1)],
@@ -366,9 +414,14 @@ fn each_reviewer_is_asked_about_traces_of_its_own() -> Outcome {
                  ← `co far` at src/cmd.rs:70\n   `co far` now meets the rule of `rule::typed`: is what it hands down \
                  still accepted?\n2. command `co one`";
     assert!(peer.starts_with(first), "{peer}");
-    assert!(peer.contains("\n2 more traces are not put to you: "), "{peer}");
+    assert!(
+        peer.contains("\n2 more traces are not put to you: "),
+        "{peer}"
+    );
     assert_eq!(case.before_by("peer", &index)?, Some(peer));
-    let auditor = case.before_by("security-auditor", &index)?.ok_or("asked nothing")?;
+    let auditor = case
+        .before_by("security-auditor", &index)?
+        .ok_or("asked nothing")?;
     assert!(
         auditor.contains("`co two`") && auditor.contains("`used::everywhere`: is"),
         "{auditor}"
@@ -377,7 +430,11 @@ fn each_reviewer_is_asked_about_traces_of_its_own() -> Outcome {
         !auditor.contains("`co one`") && !auditor.contains("rule::typed"),
         "{auditor}"
     );
-    assert_eq!(case.recorded("traces-put")?.len(), 2, "once for each reviewer");
+    assert_eq!(
+        case.recorded("traces-put")?.len(),
+        2,
+        "once for each reviewer"
+    );
     Ok(())
 }
 
@@ -404,7 +461,11 @@ fn what_the_index_lacks_stands_beside_the_traces() -> Outcome {
         let peer = case.before_by("peer", &none)?.ok_or("asked nothing")?;
         assert!(peer.contains(&format!("{told}{off}")), "{peer}");
     }
-    assert!(case.traces_weighed("peer", &[], &[], &[])?.refused.is_none());
+    assert!(
+        case.traces_weighed("peer", &[], &[], &[])?
+            .refused
+            .is_none()
+    );
     assert_eq!(case.follow(&none, None)?, format!("{told}{off}"));
 
     let case = Case::of_traces()?;
@@ -415,7 +476,11 @@ fn what_the_index_lacks_stands_beside_the_traces() -> Outcome {
         trace: Number::One(1),
         cannot: "it hands down nothing",
     };
-    assert!(case.traces_weighed("peer", &[], &[], &[answer])?.refused.is_none());
+    assert!(
+        case.traces_weighed("peer", &[], &[], &[answer])?
+            .refused
+            .is_none()
+    );
     let after = case.before_by("peer", &one)?.unwrap_or_default();
     assert!(!after.contains(gap), "{after}");
     Ok(())
@@ -428,14 +493,23 @@ fn the_traces_start_from_the_functions_the_author_names() -> Outcome {
     let case = Case::of_traces()?;
     let index = reaches(&[
         ("a::moved", &[way("co one", 10, &[])]),
-        ("rule::typed", &[way("co one", 10, &[]), way("co two", 20, &[])]),
+        (
+            "rule::typed",
+            &[way("co one", 10, &[]), way("co two", 20, &[])],
+        ),
     ]);
     let asked = case.follow(&index, None)?;
-    assert!(asked.contains("\n`a::moved` (1), `rule::typed` (2)\n"), "{asked}");
+    assert!(
+        asked.contains("\n`a::moved` (1), `rule::typed` (2)\n"),
+        "{asked}"
+    );
     let stray = case.follow(&index, Some(r#"{"stricter": ["b::none"]}"#));
     let stray = stray.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(stray.contains("b::none is no changed function"), "{stray}");
-    assert_eq!(case.follow(&index, Some(r#"{"stricter": ["rule::typed"]}"#))?, "");
+    assert_eq!(
+        case.follow(&index, Some(r#"{"stricter": ["rule::typed"]}"#))?,
+        ""
+    );
     assert_eq!(case.follow(&index, None)?, "");
     let peer = case.before_by("peer", &index)?.ok_or("asked nothing")?;
     assert_eq!(
@@ -464,13 +538,19 @@ fn a_verdict_answers_each_trace_once() -> Outcome {
     let refused = case.traces_weighed("peer", &[], &[], &[answer(1)])?.refused;
     let refused = refused.ok_or("went through")?.to_string();
     assert!(
-        refused.starts_with("no verdict is recorded: 1 trace(s) of the change have no answer."),
+        refused.starts_with(
+            "no verdict is recorded: 1 trace(s) of the change have no answer."
+        ),
         "{refused}"
     );
     assert_eq!(places(&refused), ["2. command `co two` at src/cmd.rs:20"]);
     let stray = case.traces_weighed("peer", &[], &[], &[answer(2), answer(3)])?;
     assert!(stray.refused.is_none(), "{stray:?}");
-    assert!(stray.said.contains("trace 3: none of that number"), "{}", stray.said);
+    assert!(
+        stray.said.contains("trace 3: none of that number"),
+        "{}",
+        stray.said
+    );
     assert_eq!(case.recorded("traces-answered")?.len(), 2);
 
     case.push(LATER, FILE);
@@ -505,17 +585,30 @@ fn a_trace_comes_back_once_its_function_changes_again() -> Outcome {
     let pushes = [
         (
             "c",
-            ["fn go() {", "    // It goes.", "}", "fn test_of_go() { go() }"],
+            [
+                "fn go() {",
+                "    // It goes.",
+                "}",
+                "fn test_of_go() { go() }",
+            ],
             false,
         ),
         ("d", ["  fn go() {", "", "  }", "fn test_of_go() {}"], false),
-        ("e", ["fn go() {", "    strict()", "}", "fn test_of_go() {}"], true),
+        (
+            "e",
+            ["fn go() {", "    strict()", "}", "fn test_of_go() {}"],
+            true,
+        ),
         ("f", first, false),
     ];
     for (head, lines, asked) in pushes {
         case.push(&head.repeat(40), &lines);
         let put = case.before_by("peer", &index)?.unwrap_or_default();
-        assert_eq!(put.contains("`rule::typed`, changed"), asked, "{head}: {put}");
+        assert_eq!(
+            put.contains("`rule::typed`, changed"),
+            asked,
+            "{head}: {put}"
+        );
         if asked {
             let answer = TraceEntry {
                 trace: Number::One(1),

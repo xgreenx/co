@@ -1,8 +1,10 @@
 //! What a listener does after an accept that failed.
 
-use std::io;
-use std::thread;
-use std::time::Duration;
+use std::{
+    io,
+    thread,
+    time::Duration,
+};
 
 use nix::errno::Errno;
 
@@ -43,12 +45,16 @@ impl Unaccepted {
     /// What `error` says of the listener.
     pub(crate) fn of(error: &io::Error) -> Unaccepted {
         match error.kind() {
-            io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted => return Unaccepted::One,
+            io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted => {
+                return Unaccepted::One
+            }
             io::ErrorKind::OutOfMemory => return Unaccepted::ForNow,
             _ => {}
         }
         match error.raw_os_error().map(Errno::from_raw) {
-            Some(Errno::EMFILE | Errno::ENFILE | Errno::ENOBUFS | Errno::ENOMEM) => Unaccepted::ForNow,
+            Some(Errno::EMFILE | Errno::ENFILE | Errno::ENOBUFS | Errno::ENOMEM) => {
+                Unaccepted::ForNow
+            }
             _ => Unaccepted::Listener,
         }
     }

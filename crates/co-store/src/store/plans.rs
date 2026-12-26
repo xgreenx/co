@@ -1,15 +1,23 @@
 //! Each task's plan as `co plan` last committed it, kept from one read of the branch to the next.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
 use co_core::Whole as _;
 use co_github::GitObjects;
 
-use super::git::Git;
-use super::snapshot::OWN;
-use super::{ReadStore, StoreError};
-use crate::task::{Task, TaskFile};
+use super::{
+    ReadStore,
+    StoreError,
+    git::Git,
+    snapshot::OWN,
+};
+use crate::task::{
+    Task,
+    TaskFile,
+};
 
 /// The plans at one commit of the branch.
 #[derive(Clone, Debug, Default)]
@@ -42,7 +50,13 @@ impl Plans {
     /// These brought to the commit `sha`; read anew where `sha` does not go on from theirs.
     fn at(&self, sha: &str, git: &Git<'_>) -> Result<Plans, StoreError> {
         let from = match &self.sha {
-            Some(old) if git.ask(&[OWN, "merge-base", "--is-ancestor", old, sha])?.succeeded() => Some(old),
+            Some(old)
+                if git
+                    .ask(&[OWN, "merge-base", "--is-ancestor", old, sha])?
+                    .succeeded() =>
+            {
+                Some(old)
+            }
             _ => None,
         };
         let mut texts = from.map(|_| self.texts.clone()).unwrap_or_default();
@@ -51,7 +65,10 @@ impl Plans {
             "--grep=(^|; )T-[0-9]+: {}(;|$)",
             TaskFile::Plan.to_string().replace('.', "\\.")
         );
-        let log = git.run(&[OWN, "log", "--format=%H %s", "-E", &named, &since, "--"], None)?;
+        let log = git.run(
+            &[OWN, "log", "--format=%H %s", "-E", &named, &since, "--"],
+            None,
+        )?;
         let mut made = BTreeMap::new();
         for (commit, subject) in log.lines().filter_map(|line| line.split_once(' ')) {
             for task in subject.split("; ").filter_map(Plans::named) {
@@ -71,7 +88,8 @@ impl Plans {
                     path: format!("{task}/{}", TaskFile::Plan),
                     said: e.to_string(),
                 })?;
-                let text = blob.map(|blob| String::from_utf8_lossy(&blob.data).into_owned());
+                let text =
+                    blob.map(|blob| String::from_utf8_lossy(&blob.data).into_owned());
                 texts.insert(task.to_owned(), text.unwrap_or_default());
             }
         }

@@ -3,20 +3,56 @@
 //!
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
-use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{self, Write};
-use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::process::ExitStatusExt;
-use std::path::Path;
-use std::process::Command as Spawn;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{
+        self,
+        Write,
+    },
+    os::{
+        fd::{
+            AsFd,
+            AsRawFd,
+        },
+        unix::process::ExitStatusExt,
+    },
+    path::Path,
+    process::Command as Spawn,
+    sync::mpsc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Command, CommandRunner, Exited, HoldError, Own, Pid, Proc, ProcessStart, RunError, Say, System};
+use co_core::{
+    Command,
+    CommandRunner,
+    Exited,
+    HoldError,
+    Own,
+    Pid,
+    Proc,
+    ProcessStart,
+    RunError,
+    Say,
+    System,
+};
 use co_fixtures::Helper;
-use rustix::fs::{FlockOperation, flock};
-use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
+use rustix::{
+    fs::{
+        FlockOperation,
+        flock,
+    },
+    process::{
+        Pid as RawPid,
+        Signal,
+        WaitId,
+        WaitIdOptions,
+        waitid,
+    },
+};
 
 /// The child of the `Own` cases: records itself at the path it is given and runs until it is stopped or its parent is
 /// gone.
@@ -37,7 +73,8 @@ fn held_child() {
 fn locking_child() {
     let lock = File::open(Helper::argument()).expect("the lock file");
     flock(&lock, FlockOperation::LockExclusive).expect("the lock");
-    let [started, end] = ["started", "end"].map(|pipe| format!("{}.{pipe}", Helper::argument()));
+    let [started, end] =
+        ["started", "end"].map(|pipe| format!("{}.{pipe}", Helper::argument()));
     let script = "{ echo started > \"$1\"; read line; } < \"$2\"";
     let argv = ["sh", "-c", script, "sh", &started, &end].map(String::from);
     let command = Command::new(argv, Duration::from_secs(30)).hold(lock.as_fd());
@@ -72,7 +109,11 @@ fn output_held_open_past_the_exit_ends_at_the_deadline() {
     let argv = ["sh", "-c", "sleep 30 & echo out"].map(String::from);
     let ran = System::default().run(&Command::new(argv, Duration::from_secs(1)));
     assert!(matches!(ran, Err(RunError::Timeout { .. })), "{ran:?}");
-    assert!(began.elapsed() < Duration::from_secs(25), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < Duration::from_secs(25),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 /// What a guest left running ends with it. Break: end the program alone, and its `sleep` holds the output open until the
@@ -117,7 +158,10 @@ fn of_a_guests_output_the_first_part_is_kept() {
     let done = System::default()
         .run(&Command::new(argv.map(String::from), Duration::from_secs(60)).guest(7))
         .expect("it ends");
-    assert_eq!((done.code, done.stdout.as_slice()), (Some(0), &b"a line\n"[..]));
+    assert_eq!(
+        (done.code, done.stdout.as_slice()),
+        (Some(0), &b"a line\n"[..])
+    );
     assert_eq!(done.stderr, b"end\n");
 }
 
@@ -166,7 +210,8 @@ fn a_pid_the_kernel_gave_to_a_later_process_is_never_signalled() {
         pid: later.pid(),
         started: "Thu Jan  1 00:00:00 1970".to_owned(),
     };
-    std::fs::write(&stale, serde_json::to_vec(&record).expect("a record")).expect("the record is written");
+    std::fs::write(&stale, serde_json::to_vec(&record).expect("a record"))
+        .expect("the record is written");
     assert_eq!(Own::new(&stale).stop().expect("it reads"), None);
     assert!(later.runs(), "the later process runs on");
     assert!(!stale.exists(), "the stale record goes");
@@ -180,7 +225,10 @@ fn a_damaged_record_is_an_error_and_stays() {
     let path = dir.path().join("w.json");
     let mut first = held(&path);
     std::fs::write(&path, "{\"pid\":").expect("the record is damaged");
-    let refused = Own::new(&path).stop().expect_err("it names nobody").to_string();
+    let refused = Own::new(&path)
+        .stop()
+        .expect_err("it names nobody")
+        .to_string();
     assert!(refused.contains(&path.display().to_string()), "{refused}");
     assert!(matches!(Own::new(&path).hold(), Err(HoldError::Io(_))));
     assert!(first.runs(), "nobody ended it");
@@ -193,7 +241,9 @@ fn hold_removes_its_record_when_the_block_ends() {
     let dir = tempfile::tempdir().expect("a folder");
     let path = dir.path().join("w.json");
     let held = Own::new(&path).hold().expect("the record is written");
-    let record: ProcessStart = serde_json::from_slice(&std::fs::read(&path).expect("the record")).expect("a record");
+    let record: ProcessStart =
+        serde_json::from_slice(&std::fs::read(&path).expect("the record"))
+            .expect("a record");
     assert_eq!(record.pid, Pid::own());
     drop(held);
     assert!(!path.exists());
@@ -216,7 +266,9 @@ fn a_second_hold_is_refused_while_the_first_runs_and_stop_ends_the_first() {
         Some(Signal::TERM.as_raw()),
         "the first wait ended"
     );
-    let again = Own::new(&path).hold().expect("a wait starts once none runs");
+    let again = Own::new(&path)
+        .hold()
+        .expect("a wait starts once none runs");
     drop(again);
 }
 
@@ -227,7 +279,9 @@ fn the_recorded_process_holds_again() {
     let dir = tempfile::tempdir().expect("a folder");
     let path = dir.path().join("w.json");
     let first = Own::new(&path).hold().expect("the record is written");
-    let again = Own::new(&path).hold().expect("the same process holds again");
+    let again = Own::new(&path)
+        .hold()
+        .expect("the same process holds again");
     drop(again);
     drop(first);
 }
@@ -235,9 +289,16 @@ fn the_recorded_process_holds_again() {
 /// A process that exited is gone before its parent waits on it. Break: counting a zombie as running.
 #[test]
 fn a_process_that_exited_is_gone_before_its_parent_waits_on_it() {
-    let mut child = Spawn::new("/bin/sh").args(["-c", "exit 0"]).spawn().expect("it starts");
+    let mut child = Spawn::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .spawn()
+        .expect("it starts");
     let pid = RawPid::from_child(&child);
-    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).expect("it ended, not reaped");
+    waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    )
+    .expect("it ended, not reaped");
     assert_eq!(Pid(pid.as_raw_nonzero().get()).read(), None);
     assert!(Pid::own().read().is_some());
     child.wait().expect("reaped");
@@ -269,7 +330,11 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
     let heard = within(Duration::from_secs(10), move || {
         std::fs::read_to_string(started).expect("the pipe reads")
     });
-    assert_eq!(heard.as_deref(), Some("started\n"), "the command never started");
+    assert_eq!(
+        heard.as_deref(),
+        Some("started\n"),
+        "the command never started"
+    );
     taker.child.kill().expect("the taker is ours");
     taker.child.wait().expect("reaped");
     let other = File::open(&path).expect("the lock file");
@@ -285,7 +350,10 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
 }
 
 /// What `work` answers within `time`, run on its own thread; none past it.
-fn within<T: Send + 'static>(time: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+fn within<T: Send + 'static>(
+    time: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     let (send, answer) = mpsc::channel();
     std::thread::spawn(move || {
         // A receiver gone at its deadline wants no answer.
@@ -316,9 +384,14 @@ fn a_command_run_beside_the_held_one_does_not_inherit_the_lock() {
     ]
     .map(String::from);
     let held = std::thread::scope(|scope| {
-        let held = scope.spawn(|| probe(Command::new(check.clone(), Duration::from_secs(10)).hold(lock.as_fd())));
+        let held = scope.spawn(|| {
+            probe(Command::new(check.clone(), Duration::from_secs(10)).hold(lock.as_fd()))
+        });
         let beside = probe(Command::new(check.clone(), Duration::from_secs(10)));
-        assert_eq!(beside, "closed", "a command run beside the held one inherited the lock");
+        assert_eq!(
+            beside, "closed",
+            "a command run beside the held one inherited the lock"
+        );
         held.join().expect("the held command ran")
     });
     assert_eq!(held, "open", "the held command has the lock");
@@ -377,7 +450,8 @@ fn an_ancestor_chain_ends_below_a_parent_started_after_its_child() {
 /// Break: derive the input's debug text, and it lists the credential's bytes.
 #[test]
 fn a_command_s_debug_text_shows_nothing_of_its_input() {
-    let command = Command::new(["true".to_owned()], Duration::from_secs(1)).input("key-0");
+    let command =
+        Command::new(["true".to_owned()], Duration::from_secs(1)).input("key-0");
     let shown = format!("{command:?}");
     assert!(shown.contains("Input(5 bytes)"), "{shown}");
     for hidden in ["key-0", "107, 101"] {
@@ -389,10 +463,12 @@ fn a_command_s_debug_text_shows_nothing_of_its_input() {
 /// the first answer; or take the standard input for a command that has no input, and the talk says nothing.
 #[test]
 fn a_talk_says_each_part_by_what_the_command_answered() {
-    let echoed = Command::new(["cat".to_owned()], Duration::from_secs(20)).talk(|heard| match heard {
-        b"" => Say::Ask(b"one\ntwo\n".to_vec(), 2),
-        heard => Say::Last([b"heard ", heard].concat()),
-    });
+    let echoed = Command::new(["cat".to_owned()], Duration::from_secs(20)).talk(
+        |heard| match heard {
+            b"" => Say::Ask(b"one\ntwo\n".to_vec(), 2),
+            heard => Say::Last([b"heard ", heard].concat()),
+        },
+    );
     let done = System::default().run(&echoed).expect("cat runs");
     assert_eq!(done.stdout, b"one\ntwo\nheard one\ntwo\n");
     assert!(done.succeeded());
@@ -407,5 +483,8 @@ fn a_command_that_leaves_a_talk_early_ends_it() {
     );
     let done = System::default().run(&leaves.talk(|_| Say::Ask(b"one\n".to_vec(), 1)));
     let done = done.expect("it ends by itself");
-    assert_eq!((done.code, done.stdout.as_slice()), (Some(3), &b"one\n"[..]));
+    assert_eq!(
+        (done.code, done.stdout.as_slice()),
+        (Some(3), &b"one\n"[..])
+    );
 }
