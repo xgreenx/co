@@ -139,6 +139,11 @@ impl LiveLooks {
         }
     }
 
+    /// What it asks.
+    pub fn github(&self) -> &Gh {
+        &self.github
+    }
+
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic()).looking(self.second_look.clone())

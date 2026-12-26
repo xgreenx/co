@@ -48,6 +48,23 @@ pub enum Ended {
     Silent,
 }
 
+impl Ended {
+    /// The job that is red, or none where it passed; nothing where it says nothing of its files. A job that is `spared`
+    /// makes no run red, and one that says nothing beside it hides no older run.
+    pub fn red(self, spared: impl Fn(&str) -> bool) -> Option<Option<String>> {
+        match self {
+            Ended::Passed => Some(None),
+            Ended::Broken(name) => Some(Some(name)),
+            Ended::Red { failed, unsaid } => match failed.into_iter().find(|job| !spared(&job.name)) {
+                Some(job) => Some(Some(job.name)),
+                None if unsaid.iter().all(|job| spared(&job.name)) => Some(None),
+                None => None,
+            },
+            Ended::NoMachine | Ended::Silent => None,
+        }
+    }
+}
+
 impl Gate<'_> {
     /// How `run` ended. `jobs` reads its jobs at every attempt, and is asked only where its conclusion does not tell.
     pub fn ended<E>(self, run: &WorkflowRun, jobs: impl FnOnce() -> Result<Vec<JobAttempt>, E>) -> Result<Ended, E> {

@@ -435,6 +435,7 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
         ..open(12, "b.rs")
     };
     crowding.has(vec![open(5, "a.rs"), aside]);
+    crowding.reddens(run);
     let told = crowding.told();
     assert!(
         told.len() == 1 && told[0].1.contains("is free for your branch `oven`"),
@@ -829,6 +830,37 @@ fn only_what_is_done_counts_and_only_what_may_be_joined_is_told() {
         1,
         "nobody pushed for eleven minutes"
     );
+}
+
+/// Breaks: leave a second mend before all others once the main branch passes; or ask a team lead to make room for it then.
+#[test]
+fn a_mend_waits_like_any_other_once_the_main_branch_passes() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let asks = |crowding: &Crowding, branch: &str, text: &str| {
+        crowding.judge.refused_at(None, &["c.rs"], text, tip(branch, "a"))
+    };
+    assert!(asks(&crowding, "door", "").is_some());
+    let run = "https://github.com/ada/company/actions/runs/7";
+    let red = crowding.reddens(run);
+    let mends = format!("Mends: {run}");
+    assert!(asks(&crowding, "oven", &mends).is_some_and(|why| why.contains("0 before it")));
+    assert_eq!(in_line(&crowding), ["oven", "door"]);
+
+    let passed = WorkflowRun {
+        id: 8,
+        conclusion: Some(Conclusion::Success),
+        ..red
+    };
+    let runs = &crowding.github.workflow_runs;
+    runs.lock()
+        .expect("the runs")
+        .values_mut()
+        .for_each(|runs| runs.push(passed.clone()));
+    assert_eq!(crowding.told(), []);
+    assert_eq!(in_line(&crowding), ["door", "oven"]);
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
 }
 
 /// Break: let a mend of the red main branch take the place that another was called for.

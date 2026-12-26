@@ -395,14 +395,20 @@ impl<G: GitHub> Crowd<G> {
     /// where that does not read.
     fn stopped_by(&self, repo: &Repo, named: &str) -> Option<String> {
         let rows = MainRow::all(&self.build).ok()?;
-        let row = rows.iter().find(|row| row.repo == *repo)?;
+        let part = |run: &String| named.strip_prefix(run.as_str());
+        self.red_run(&rows, repo)?
+            .filter(|run| part(run).is_some_and(|part| part.is_empty() || part.starts_with('/')))
+    }
+
+    /// The red run that stops the merges in `repo` now, if one does; none where that does not read.
+    fn red_run(&self, rows: &[MainRow], repo: &Repo) -> Option<Option<String>> {
+        let Some(row) = rows.iter().find(|row| row.repo == *repo) else {
+            return Some(None);
+        };
         let read = row.stopped_by(&*self.pulls.github).inspect_err(|error| {
             tracing::warn!(%repo, %error, "crowded: whether the main branch is red did not read");
         });
-        let part = |run: &String| named.strip_prefix(run.as_str());
         read.ok()
-            .flatten()
-            .filter(|run| part(run).is_some_and(|part| part.is_empty() || part.starts_with('/')))
     }
 
     /// The open rows of `task`; none where its plan does not read.
@@ -425,6 +431,11 @@ impl<G: GitHub> Crowd<G> {
                     continue;
                 }
             };
+            if self.line.mends(&repo)
+                && let Some(red) = self.red_run(&rows, &repo)
+            {
+                self.line.still_mends(&repo, red.as_deref());
+            }
             let most = Few::of(&rows, repo.as_str()).most;
             tells.extend(self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open, now);

@@ -241,6 +241,28 @@ impl PlaceLine {
         before
     }
 
+    /// Whether one in the line of `repo` mends its red main branch.
+    pub(crate) fn mends(&self, repo: &Repo) -> bool {
+        let line = self.line.lock().whole();
+        line.state().iter().any(|one| one.repo == *repo && one.mends.is_some())
+    }
+
+    /// Whoever mends another run in `repo` than `red`, the one that is red now, goes back to the place that its time gives.
+    pub(crate) fn still_mends(&self, repo: &Repo, red: Option<&str>) {
+        let over = |one: &Finished| one.repo == *repo && one.mends.is_some() && one.mends.as_deref() != red;
+        if !self.line.lock().whole().state().iter().any(over) {
+            return;
+        }
+        self.change(|line| {
+            let ended: Vec<Finished> = line.extract_if(.., |one| over(one)).collect();
+            for one in ended {
+                let later = |other: &Finished| other.repo == *repo && other.mends.is_none() && other.since > one.since;
+                let at = line.iter().position(later).unwrap_or(line.len());
+                line.insert(at, Finished { mends: None, ..one });
+            }
+        });
+    }
+
     /// The change on `branch` of `repo` gets a draft at `now`. The place it goes in by stays its own for as long as one
     /// that its author hears of: a draft has none until it is ready.
     pub(crate) fn drafts_by(&self, repo: &Repo, branch: &str, now: Timestamp) {
@@ -325,7 +347,7 @@ impl PlaceLine {
 
 impl Hears for PlaceLine {
     /// A push to a branch makes it work again, but one whose author heard of a place keeps that; and a request that
-    /// merged, closed or went back to a draft frees a place.
+    /// merged, closed or went back to a draft frees a place. The end of a run on a branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
         if let (Kind::Push, Some(branch), Some(head)) = (event.kind, &event.branch, &event.head) {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
@@ -342,7 +364,8 @@ impl Hears for PlaceLine {
             }
         }
         let frees = matches!(event.change, Some(PrChange::State | PrChange::Aside));
-        if frees && self.waiting().iter().any(|one| one.repo == event.repo) {
+        let ends = event.kind == Kind::WorkflowRun && !event.going && event.number.is_none();
+        if (frees || ends && self.mends(&event.repo)) && self.waiting().iter().any(|one| one.repo == event.repo) {
             // Full or closed: a look is due already, or nobody looks.
             let _ = self.bell.try_send(());
         }

@@ -6,6 +6,7 @@ use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::early::{EarlyRoute, EarlyWords};
 use co_review::free::FreeRoute;
+use co_review::settled::SettledStates;
 use co_review::state::StateRoute;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::crowded::CrowdRoute;
@@ -55,6 +56,7 @@ impl Common<'_> {
         let states = States {
             looks: looks(),
             standings: Arc::clone(&self.standings),
+            settled: SettledStates(home.state_dir(id).join("merged")),
         };
         let news = News {
             looks: looks(),
@@ -97,6 +99,10 @@ impl Common<'_> {
         };
         let tokens = self.daemon.tokens(identify.clone());
         let sessions = self.daemon.aws_sessions(identify.clone());
+        let reads = self.daemon.owners_reads(
+            identify.clone(),
+            self.daemon.sends(&self.room, &self.staff, Arc::clone(&self.clock)),
+        );
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
@@ -110,6 +116,7 @@ impl Common<'_> {
             Arc::new(news),
             Arc::new(tokens),
             Arc::new(sessions),
+            Arc::new(reads),
         ]
     }
 }

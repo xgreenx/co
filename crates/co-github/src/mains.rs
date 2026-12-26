@@ -63,12 +63,8 @@ impl MainRow {
         for (workflow, gate) in &self.workflows {
             let runs = github.runs(&self.repo, workflow, "push", Some(&self.branch))?;
             let jobs = |run| github.job_attempts(&self.repo, run);
-            let red = |ended| match ended {
-                Ended::Passed => Some(false),
-                Ended::Broken(_) | Ended::Red { .. } => Some(true),
-                Ended::NoMachine | Ended::Silent => None,
-            };
-            if let Some((run, true)) = Gate(gate).newest(runs, jobs, red)? {
+            let red = |ended: Ended| ended.red(|_| false);
+            if let Some((run, Some(_))) = Gate(gate).newest(runs, jobs, red)? {
                 return Ok(Some(run.url));
             }
         }

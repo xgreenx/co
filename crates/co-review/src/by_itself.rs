@@ -257,17 +257,7 @@ impl Leaves {
         let mut leaves = Vec::new();
         for (workflow, gate) in workflows {
             let runs = ahead.runs(github, (repo, &branch), workflow)?;
-            // The job that is red, where one is; nothing of a run that says nothing.
-            let red = |ended| match ended {
-                Ended::Passed => Some(None),
-                Ended::Broken(name) => Some(Some(name)),
-                Ended::Red { failed, unsaid } => match failed.into_iter().find(|job| !spared(&job.name)) {
-                    Some(job) => Some(Some(job.name)),
-                    None if unsaid.iter().all(|job| spared(&job.name)) => Some(None),
-                    None => None,
-                },
-                Ended::NoMachine | Ended::Silent => None,
-            };
+            let red = |ended: Ended| ended.red(&spared);
             leaves.extend(
                 match Gate(gate).newest(runs, |run| ahead.jobs(github, repo, run), red)? {
                     None => Some(Leaves::Unsaid {
