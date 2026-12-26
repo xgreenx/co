@@ -174,7 +174,7 @@ impl Page {
 
     /// The answer once a look that begins now is ready.
     fn looked(&self) -> DiskStands {
-        assert!(self.ask(true).looking);
+        assert!(self.ask(true).facts.looking);
         self.go.send(()).expect("a machine");
         self.settled()
     }
@@ -182,7 +182,7 @@ impl Page {
     /// The answer once neither a look nor a run goes on.
     fn settled(&self) -> DiskStands {
         let deadline = Instant::now() + Duration::from_secs(30);
-        let settled = |stands: &DiskStands| !stands.looking && stands.freeing.is_none();
+        let settled = |stands: &DiskStands| !stands.facts.looking && stands.facts.freeing.is_none();
         let ready = self.room.wait(deadline, |_| Some(self.ask(false)).filter(settled));
         ready.expect("the end")
     }
@@ -208,7 +208,7 @@ impl Page {
     fn refuses(&self, marks: &[Mark], why: &str) {
         let refused = self.looks.free(marks).expect_err("a refusal");
         assert!(refused.to_string().contains(why), "{refused}");
-        assert!(self.has_package() && self.ask(false).freeing.is_none());
+        assert!(self.has_package() && self.ask(false).facts.freeing.is_none());
     }
 }
 
@@ -217,18 +217,18 @@ impl Page {
 fn the_last_look_is_answered_until_the_next_is_ready() {
     let page = Page::open(CACHE, CACHE, 0);
     let first = page.ask(false);
-    assert_eq!((first.looked_at, first.looking), (None, false));
-    assert!(first.free > 0 && first.kinds.is_empty());
+    assert_eq!((first.facts.looked_at, first.facts.looking), (None, false));
+    assert!(first.facts.free > 0 && first.kinds.is_empty());
 
     let looked = page.looked();
-    assert!(looked.looked_at.is_some() && !looked.looking && !looked.docker_off);
+    assert!(looked.facts.looked_at.is_some() && !looked.facts.looking && !looked.facts.docker_off);
     let caches = &looked.kinds[1];
     assert_eq!((caches.kind, caches.things), (KindName::Caches, 1));
     assert!(caches.bytes >= 5000);
 
     // The next look waits for its go meanwhile.
     let meanwhile = page.ask(true);
-    assert!(meanwhile.looking);
+    assert!(meanwhile.facts.looking);
     assert_eq!(meanwhile.kinds, looked.kinds);
     page.go.send(()).expect("a machine");
 }
@@ -237,7 +237,7 @@ fn the_last_look_is_answered_until_the_next_is_ready() {
 #[test]
 fn the_machine_stands_beside_the_disk_with_who_holds_it() {
     let page = Page::open(CACHE, CACHE, 0);
-    let docker = page.ask(false).docker.expect("a machine");
+    let docker = page.ask(false).facts.docker.expect("a machine");
     let size = (docker.cores, docker.memory_gib, docker.minutes);
     assert_eq!((docker.power, size), (Power::On, (4, 8, 30)));
     let because: Vec<Option<&str>> = docker.holds.iter().map(|hold| hold.because.as_deref()).collect();
@@ -268,8 +268,8 @@ fn a_look_without_settings_says_why_it_failed() {
     let page = Page::open("caches = 1", CACHE, 0);
     page.ask(true);
     let stands = page.settled();
-    assert_eq!(stands.looked_at, None);
-    assert!(stands.failed.expect("a reason").contains("disk.toml"));
+    assert_eq!(stands.facts.looked_at, None);
+    assert!(stands.facts.failed.expect("a reason").contains("disk.toml"));
 }
 
 /// Break: take a Docker that does not answer for one without containers.
@@ -277,7 +277,7 @@ fn a_look_without_settings_says_why_it_failed() {
 fn all_stays_while_docker_does_not_answer() {
     let page = Page::open(CACHE, CACHE, 1);
     let looked = page.looked();
-    assert!(looked.docker_off);
+    assert!(looked.facts.docker_off);
     assert!(looked.kinds.iter().all(|kind| kind.goes.is_empty()));
     assert!(page.has_package());
 }
@@ -291,7 +291,11 @@ fn a_look_goes_by_the_machine_s_settings_only_while_it_is_off() {
         fs::create_dir_all(&own).expect("the machine's folder");
         fs::write(own.join("colima.yaml"), "mounts:\n  - location: ~/shared\n").expect("its file");
         let looked = page.looked();
-        assert_eq!((looked.by_settings, looked.docker_off), (off, !off), "{power:?}");
+        assert_eq!(
+            (looked.facts.by_settings, looked.facts.docker_off),
+            (off, !off),
+            "{power:?}"
+        );
         assert_eq!(looked.kinds[1].things, usize::from(off), "{power:?}");
     }
 }
@@ -305,7 +309,7 @@ fn a_press_deletes_what_was_read_once_and_a_new_look_follows() {
     let moves = page.room.moves(Part::Disk);
     let began = page.looks.free(&marks).expect("a run");
     assert!(page.room.moves(Part::Disk) > moves);
-    assert_eq!(page.ask(true).freeing, Some(began));
+    assert_eq!(page.ask(true).facts.freeing, Some(began));
     assert_eq!(page.looks.free(&marks).expect("the same run"), began);
 
     // One go for the thing it deletes, one for the look.
@@ -313,10 +317,10 @@ fn a_press_deletes_what_was_read_once_and_a_new_look_follows() {
     page.go.send(()).expect("a machine");
     let after = page.settled();
     assert!(!page.has_package());
-    assert_eq!(after.run_failed, None);
+    assert_eq!(after.facts.run_failed, None);
     // The new look finds nothing left.
     assert_eq!(after.kinds[1].things, 0);
-    let run = after.run.expect("a run");
+    let run = after.facts.run.expect("a run");
     assert!(run.ended.is_some());
     assert_eq!((run.went[0].kind, run.went[0].things), (KindName::Caches, 1));
 }
@@ -350,7 +354,7 @@ fn a_press_is_the_later_word_than_a_stop_before_it_and_a_stop_after_it_ends_the_
     page.go.send(()).expect("a machine");
     page.go.send(()).expect("a machine");
     let after = page.settled();
-    assert!(after.run.expect("a run").ended.is_some());
+    assert!(after.facts.run.expect("a run").ended.is_some());
     assert!(smaller.exists());
     let refused = page.looks.free(&[after.kinds[1].mark.clone()]).expect_err("a refusal");
     assert!(refused.to_string().contains("stopped"), "{refused}");
@@ -368,7 +372,7 @@ fn a_text_with_what_the_page_never_shows_has_a_stand_in_there() {
     page.looks.free(&[looked.kinds[1].mark.clone()]).expect("a run");
     page.go.send(()).expect("a machine");
     page.go.send(()).expect("a machine");
-    let run = page.settled().run.expect("a run");
+    let run = page.settled().facts.run.expect("a run");
     let stand_in = "a name the page does not show".to_owned();
     assert_eq!(run.docker, Some(GaveBack::Nothing(stand_in)));
 }

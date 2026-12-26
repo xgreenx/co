@@ -32,7 +32,7 @@ pub struct Disk<'a> {
 }
 
 /// What a kind of things is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KindName {
     /// Build folders.

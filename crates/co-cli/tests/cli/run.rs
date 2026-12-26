@@ -1054,7 +1054,8 @@ fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
 }
 
 /// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; hold up a test
-/// called by its name; or search what git ignores, which no push sends.
+/// called by its name; search what git ignores, which no push sends; or refuse what the public `main` holds already, or
+/// pass over a change of it.
 #[test]
 fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     let (company, case) = Case::copied("true");
@@ -1082,7 +1083,22 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
         let added = case.run_in(folder, "ada", command);
         assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
     }
-    for id in 1..=3 {
+
+    let merged = case.path("merged");
+    public.copy_to(&merged);
+    merged.run(&["add", "notes.md"]);
+    merged.run(&["commit", "-q", "-m", "Notes"]);
+    merged.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let added = case.run_in(&merged, "ada", &whole);
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    fs::write(merged.join("notes.md"), "Lovelace said more.\n").expect("a change");
+    let refused = case.run_in(&merged, "ada", &whole);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains("notes.md:1: Lovelace"),
+        "{said}"
+    );
+    for id in 1..=4 {
         case.ended(id);
     }
 }

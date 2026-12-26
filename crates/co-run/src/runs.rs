@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use crate::entry::{End, Entry, Out, Shut, State, VERSION, What};
 use crate::lanes::Lane;
 use crate::parts::Parts;
+use crate::programs::KIND;
 
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
@@ -86,6 +87,15 @@ impl RunsError {
 }
 
 impl Refuses for RunsError {}
+
+/// The runs that the queue's folder holds, by number.
+#[derive(Debug, Default)]
+pub(crate) struct Listed {
+    /// Each run, in their order.
+    pub(crate) ids: Vec<u64>,
+    /// Those whose programs are kept.
+    pub(crate) programs: Vec<u64>,
+}
 
 /// The queue: a folder of runs.
 #[derive(Clone, Debug)]
@@ -269,15 +279,17 @@ impl Runs {
     /// A place at the end of the queue, or ahead of those that wait where the run has a reason for it.
     pub fn add(&self, what: What, added: At) -> Result<Place, RunsError> {
         let mut order = self.order()?;
-        self.prune(added);
-        if let Err(error) = self.drop_old_programs(added) {
+        // One look at the folder for all of it: it holds the files of every run of a week, and others wait for the order.
+        let listed = self.listed()?;
+        if let Err(error) = self.drop_old_programs(&listed, added) {
             tracing::warn!(%error, "co_run::runs::Runs::add: programs of old runs stay");
         }
+        self.prune(&listed, added);
         let settled = self.settle(added).unwrap_or_else(|error| {
             tracing::warn!(%error, "co_run::runs::Runs::add: the runs that are over are read again");
             0
         });
-        let highest = self.ids()?.last().copied().unwrap_or(0).max(settled.saturating_sub(1));
+        let highest = listed.ids.last().copied().unwrap_or(0).max(settled.saturating_sub(1));
         let id = order.next(highest).map_err(RunsError::io(&self.folder.join(ORDER)))?;
         let lock = Runs::locked(&self.file(id, "lock"))?;
         let log = Runs::own(&self.log(id))?;
@@ -334,9 +346,9 @@ impl Runs {
         .unwrap_or(0)
     }
 
-    /// Removes the files of each run that was over [`KEPT`] before `now`; one that does not go is left for the next add.
-    fn prune(&self, now: At) {
-        for id in self.ids().unwrap_or_default() {
+    /// Removes the files of each run of `listed` that was over [`KEPT`] before `now`; one that does not go is left for the next add.
+    fn prune(&self, listed: &Listed, now: At) {
+        for &id in &listed.ids {
             match self.forget(id, now) {
                 Ok(true) => {}
                 Ok(false) => return,
@@ -475,16 +487,26 @@ impl Runs {
 
     /// The numbers of the folder's runs, in their order.
     fn ids(&self) -> Result<Vec<u64>, RunsError> {
-        let mut ids = Vec::new();
+        Ok(self.listed()?.ids)
+    }
+
+    /// What one look at the folder finds.
+    pub(crate) fn listed(&self) -> Result<Listed, RunsError> {
+        let mut listed = Listed::default();
         for file in fs::read_dir(&self.folder).map_err(RunsError::io(&self.folder))? {
             let name = file.map_err(RunsError::io(&self.folder))?.file_name();
-            let id = name
-                .to_str()
-                .and_then(|name| name.strip_suffix(".json")?.parse::<u64>().ok());
-            ids.extend(id);
+            let Some((id, kind)) = name.to_str().and_then(|name| name.split_once('.')) else {
+                continue;
+            };
+            let kept = match kind {
+                "json" => &mut listed.ids,
+                KIND => &mut listed.programs,
+                _ => continue,
+            };
+            kept.extend(id.parse::<u64>());
         }
-        ids.sort_unstable();
-        Ok(ids)
+        listed.ids.sort_unstable();
+        Ok(listed)
     }
 
     /// The numbers of the folder's runs from `from` on, in their order. It looks for each number up to the last one given,

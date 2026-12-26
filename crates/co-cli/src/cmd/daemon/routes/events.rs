@@ -9,10 +9,11 @@ use co_github::Gh;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::traffic::Carried;
+use co_page::mail::Unread;
 use co_page::members::Crews;
 use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
-use co_page::stream::Streams;
+use co_page::stream::{OpenWork, Source, Streams};
 use co_page::table::WorkTable;
 use co_run::Runs;
 use co_shown::Line;
@@ -61,12 +62,14 @@ impl KnownChecks for LastChecks {
 
 impl Common<'_> {
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
-    /// of a wake's end, of the pinned versions, and of the titles of the requests the page lists.
+    /// of a wake's end, of the pinned versions, of the titles of the requests the page lists, and of the page's state, for
+    /// which `beside` tells the topics of other handlers.
     pub fn events(
         &self,
         arrived: SyncSender<()>,
         presses: Arc<PressNews>,
         buttons: Option<Arc<KeptButtons>>,
+        beside: Vec<Arc<dyn Source>>,
     ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
@@ -164,11 +167,23 @@ impl Common<'_> {
         };
         let runs = Arc::new(runs);
         let crews = Arc::new(self.crews(Arc::clone(&runs)));
-        let streams = Streams::of(
-            vec![table.clone(), crews.clone()],
-            self.room.clone(),
-            self.clock.now().into(),
-        );
+        let work = OpenWork {
+            table: table.clone(),
+            open: Arc::new(self.open_tasks()),
+        };
+        let unread = Unread {
+            talk: Arc::new(self.talk()),
+            seen: Arc::clone(&self.seen),
+        };
+        let mut sources: Vec<Arc<dyn Source>> = vec![
+            Arc::new(work),
+            crews.clone(),
+            runs.clone(),
+            Arc::new(self.request_merges()),
+            Arc::new(unread),
+        ];
+        sources.extend(beside);
+        let streams = Streams::of(sources, self.room.clone(), self.clock.clone());
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
