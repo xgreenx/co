@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use clap::{Args, ValueEnum};
 use co_core::{PullRequestRef, Refusal, RunRef};
-use co_github::WorkflowRef;
+use co_github::{Lent, WorkflowRef};
 use co_messages::awaited::Link;
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons};
@@ -218,7 +218,7 @@ impl Acts for crate::Company<'_> {
                 return Ok(Look::Stopped(HeldPr::closes(&holds)));
             }
         }
-        Ok(co.look_at(&github, self.carry(&github)?, &Buttons::of(self.build())?, act)?)
+        Ok(co.look_at(&github, self.carry()?.map(Lent::anew), &Buttons::of(self.build())?, act)?)
     }
 }
 

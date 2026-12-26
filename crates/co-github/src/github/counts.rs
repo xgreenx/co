@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::github::Result;
 use crate::github::api::Api;
+use crate::github::asks::Asks;
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::pause::Quota;
@@ -243,6 +244,17 @@ impl Gh {
     /// What GitHub says of the limits of `payer`; none where the App gives no token for it. The question takes from no
     /// limit, so it is neither counted nor held by a pause.
     pub fn limits(&self, payer: &Payer) -> Result<Option<Limits>> {
+        if let (Payer::App(account), Some(connections)) = (payer, &self.api.connections) {
+            if let Some(told) = self.api.rates.take(account) {
+                return Ok(Some(told));
+            }
+            let Some(app) = self.api.app(account) else {
+                return Ok(None);
+            };
+            let reply = connections.read(&Asks::Route("rate_limit"), &app.token)?;
+            let answer: RateLimit = Api::read("rate_limit", &reply.body)?;
+            return Ok(Some(answer.resources));
+        }
         let env = match payer {
             Payer::Holder => self.api.tool.env.clone(),
             Payer::App(account) => match self.api.app(account) {

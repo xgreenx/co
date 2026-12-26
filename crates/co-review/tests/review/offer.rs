@@ -71,7 +71,7 @@ impl Desk {
     }
 
     fn whose(&self, github: &FakeGitHub, line: &MergeLine) -> Outcome<Whose> {
-        self.whose_checked(github, &Checks::telling(Ok(Files::Pass(None))), line)
+        self.whose_checked(github, &Checks::telling(Ok(Files::Clean("passes".to_owned()))), line)
     }
 
     /// [`Desk::whose`], with the files of its merge checked by `files`.
@@ -356,7 +356,7 @@ fn the_files_of_a_merge_are_checked_before_it_is_offered() -> Outcome {
         Whose::Faulty(fault.to_owned())
     );
     let mains = "`co settings check` finds at main 0123abc, and nothing more at the merge:\n- a stale command";
-    let passes = Checks::telling(Ok(Files::Pass(Some(mains.to_owned()))));
+    let passes = Checks::telling(Ok(Files::Pass(mains.to_owned())));
     let Whose::Owner(offer) = desk.whose_checked(&github, &passes, &line()?)? else {
         return Err("a merge with main's faults alone is not offered".into());
     };
@@ -372,7 +372,7 @@ fn the_files_of_a_merge_are_checked_before_it_is_offered() -> Outcome {
 fn a_merge_kept_off_the_list_for_another_reason_lays_no_tree() -> Outcome {
     let desk = Desk::asking()?;
     let github = titled(github())?;
-    let checks = Checks::telling(Ok(Files::Pass(None)));
+    let checks = Checks::telling(Ok(Files::Clean("passes".to_owned())));
     let unnamed = MergeLine {
         unnamed: Some(vec!["cargo test".to_owned()]),
         ..line()?

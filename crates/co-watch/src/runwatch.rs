@@ -94,11 +94,13 @@ pub struct Watched {
     pub gate: Option<String>,
 }
 
-/// `build/runs.toml`: its `[[watch]]` rows.
+/// `build/runs.toml`: its `[[watch]]` rows, and the repositories whose runs a manager's `co run stop` ends.
 #[derive(Default, Deserialize)]
 struct RunsFile {
     #[serde(default)]
     watch: Vec<Watched>,
+    #[serde(default)]
+    stops: Vec<Repo>,
 }
 
 /// Why `build/runs.toml` gave no rows.
@@ -120,6 +122,13 @@ pub enum RunsFileError {
 }
 
 impl Watched {
+    /// The repositories that `stops` of `runs.toml` in `build` names, where a manager's `co run stop` ends a run; none
+    /// where it names none.
+    pub fn stops(build: &Build) -> Result<BTreeSet<Repo>, ConfigError> {
+        let file: Option<RunsFile> = build.read_if_there(FILE)?;
+        Ok(file.map(|file| file.stops.into_iter().collect()).unwrap_or_default())
+    }
+
     /// The `[[watch]]` rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Watched>, RunsFileError> {
         let file: RunsFile = build.read_if_there(FILE)?.unwrap_or_default();

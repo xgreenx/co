@@ -39,6 +39,8 @@ pub struct Complete {
     pub judged: Option<At>,
     /// How long after the line and that verdict it merges at the earliest.
     pub wait: SignedDuration,
+    /// The line that tells of the passed check of the files its merge makes; none where no such check ran.
+    pub checked: Option<String>,
 }
 
 /// What becomes of a merge line that says it may merge by itself.

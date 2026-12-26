@@ -32,7 +32,7 @@
       },
       "program": "Unlocks the printer first.",
       "learned_in": "acme/site",
-      "source": "https://github.com/acme/site/blob/HEAD/docs/printer.md",
+      "source": "https://github.com/acme/site/blob/HEAD@%7B2026-05-01T09:00:00Z%7D/docs/printer.md",
       "shown": {
         "times": 3,
         "members": 2,

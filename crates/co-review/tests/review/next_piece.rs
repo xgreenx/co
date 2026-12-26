@@ -5,10 +5,12 @@ use std::fs;
 use std::time::Duration;
 
 use co_core::{At, Every, ForWhom, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState, RowMoved};
+use co_fixtures::orders::Orders as _;
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::at_rest::Moves;
 use co_review::at_work::SENT_BACK;
+use co_review::leave::Leaving;
 use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
 use co_store::roster::{Change, Roster};
 use co_store::task::Tasks as _;
@@ -302,7 +304,8 @@ fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outco
         desk.store().root().join(&second).join("plan.md"),
         kept.map(|line| format!("{line}\n")).collect::<String>(),
     )?;
-    desk.ordered(&[&second, &desk.task], &[(&desk.task, &["C", "A", "B"])])?;
+    desk.store().order_tasks(&[&second, &desk.task]);
+    desk.store().order_rows(&desk.task, &["C", "A", "B"]);
     // A place that a task was given before counts for nothing.
     desk.write_to(
         &second,
@@ -312,7 +315,7 @@ fn the_next_piece_goes_by_the_board_and_then_by_the_order_in_the_task() -> Outco
             word: None,
         },
     )?;
-    desk.sets_first(&format!("{}/B", desk.task))?;
+    desk.store().put_first(&desk.task, "B");
     for row in ["B", "Till", "C", "A"] {
         assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some(row));
     }
@@ -330,7 +333,8 @@ fn a_row_that_waits_is_passed_over_and_keeps_its_place() -> Outcome {
             ("Bread", "free (developer)", "Oven", "open"),
         ]
     };
-    desk.ordered(&[&desk.task], &[(&desk.task, &["Bread", "Late", "Oven"])])?;
+    desk.store().order_tasks(&[&desk.task]);
+    desk.store().order_rows(&desk.task, &["Bread", "Late", "Oven"]);
     desk.plan(&rows("open"))?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("Late"));
     desk.plan(&rows("done"))?;
@@ -517,5 +521,22 @@ fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
     assert_eq!(since(&desk)?, (vec![first], 2), "a word is no offer");
     offer(&desk, &["dev-new", "dev-row", "dev-two"])?;
     assert_eq!(since(&desk)?, (vec![later], 3));
+    Ok(())
+}
+
+/// Breaks: name the row again to the member who just gave it back; or keep it from everybody else.
+#[test]
+fn a_row_is_not_named_to_the_member_who_gave_it_back() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    let mut co = desk.co("dev-row");
+    co.take(desk.id(), "F")?;
+    co.leave(
+        desk.id(),
+        "F",
+        Leaving::back("Another row comes first.".to_owned(), None)?,
+    )?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
     Ok(())
 }

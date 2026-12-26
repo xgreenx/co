@@ -6,9 +6,10 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 
 use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
+use co_github::NoCarry;
 use co_sys::Used;
 
-use super::{CURRENT, ROTATE_AT, ReadStore, Store, StoreError, Write};
+use super::{CURRENT, HEADS, ROTATE_AT, ReadStore, Store, StoreError, UNSEEN, Write};
 use crate::Template;
 use crate::index::{Closed, Index};
 use crate::plan::Plan;
@@ -185,10 +186,17 @@ impl Tasks for Write<'_> {
         }
     }
 
-    /// The tasks as the store's index keeps them, which looks whether a log changed: nobody else writes one now. Those
-    /// that this write changes are read through it.
+    /// The tasks as the store's index keeps them, looked up once for this write: nobody else writes while the lock
+    /// holds. Those that this write changes are read through it.
     fn tasks(&self) -> Result<Listing, StoreError> {
-        let mut listing = self.store.tasks()?;
+        let index = match self.index.get() {
+            Some(index) => index,
+            None => {
+                let read = self.store.index()?;
+                self.index.get_or_init(|| read)
+            }
+        };
+        let mut listing = index.listing();
         let changed = self.changed_paths().filter_map(|path| path.split('/').next());
         let own: BTreeSet<String> = changed.filter(|name| Task::is_id(name)).map(str::to_owned).collect();
         listing.tasks.retain(|task| !own.contains(&task.id));
@@ -343,6 +351,49 @@ impl Store {
         self.write(|write| write.advance(task_id, decide, writer))
     }
 
+    /// Leaves the `status.md` of each task that has an event origin's branch lacks, as the task now reads, in one commit;
+    /// none where each reads so already. The newest commit that holds no event without its `status.md`: a write that lands
+    /// right after has its own left by the next call.
+    pub(crate) fn leave_statuses(&self, routing: &Routing) -> Result<String, StoreError> {
+        let mut args = vec!["log", "--format=", "--name-only"];
+        args.extend(UNSEEN);
+        let (held, left) = self.write(|write| {
+            // Read under the store's lock, so no event is in the one and not in the other.
+            let held = self.run(&["rev-parse", HEADS], None)?.trim().to_owned();
+            let paths = self.run(&args, None)?;
+            let folders = paths
+                .lines()
+                .filter_map(|path| path.strip_suffix(CURRENT)?.strip_suffix('/'));
+            let tasks: BTreeSet<&str> = folders.filter(|folder| Task::is_id(folder)).collect();
+            let mut left = false;
+            for id in tasks {
+                match write.load(id) {
+                    Ok(task) => {
+                        let status = task.status(routing, &mut NoCarry).into_bytes();
+                        if self.disk(&format!("{id}/{}", TaskFile::Status))?.as_ref() != Some(&status) {
+                            write.status.insert(id.to_owned(), status);
+                            left = true;
+                        }
+                    }
+                    Err(error) => tracing::warn!(task = id, %error, "co-store: a task's status.md stays as it was"),
+                }
+            }
+            if left {
+                write.kinds.push("status".to_owned());
+            }
+            Ok::<_, StoreError>((held, left))
+        })?;
+        if !left {
+            return Ok(held);
+        }
+        // Nobody else writes while the lock holds, so the commit after `held` is the one with the statuses.
+        let since = self.run(
+            &["rev-list", "--reverse", "--first-parent", &format!("{held}..{HEADS}")],
+            None,
+        )?;
+        Ok(since.lines().next().map_or(held, str::to_owned))
+    }
+
     /// The closed part that takes over `held`, what the task's log at `path` holds, once that passed [`ROTATE_AT`]: the
     /// one a cut that never ended left, else the next free number. None for any other file.
     pub(crate) fn closes(&self, path: &str, held: &[u8]) -> Result<Option<String>, StoreError> {
@@ -447,7 +498,7 @@ impl Write<'_> {
     }
 
     /// Appends one event to a task's log, and to the PR's thread `text` for a message or a verdict on a PR the task
-    /// links; leaves its `status.md` as the task now reads.
+    /// links; leaves its `status.md` as the task now reads, where no publisher does.
     pub fn append(
         &mut self,
         task_id: &str,
@@ -473,10 +524,10 @@ impl Write<'_> {
         let line = event.to_json().map_err(LoadError::Unwritten)?;
         self.add(&format!("{task_id}/{CURRENT}"), &format!("{line}\n"))?;
         let task = self.load(&task_id)?;
-        let status = task
-            .status(writer.routing, &mut Judged::of(&event.body, writer.carry))
-            .into_bytes();
-        self.status.insert(task_id.clone(), status);
+        if !self.store.publishes() {
+            let status = task.status(writer.routing, &mut Judged::of(&event.body, writer.carry));
+            self.status.insert(task_id.clone(), status.into_bytes());
+        }
         self.kinds.push(format!("{task_id}: {}", event.body.kind()));
         Ok(task)
     }

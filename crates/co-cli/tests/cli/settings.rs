@@ -1546,16 +1546,16 @@ const STALE: (&str, &str) = (
 );
 
 /// A merge into the company's repository checks the tree it makes with a freshly fetched main: a head from before a
-/// mend of main merges, one that conflicts with main does not, and one into another repository is not checked. Breaks:
-/// let `HeadCheck::lets` pass every request; or check the head's own tree in place of the merge's.
+/// mend of main merges, one that conflicts with main does not, and one into another repository is not checked; each pass
+/// says so. Breaks: let `HeadCheck::lets` pass every request; check the head's own tree in place of the merge's; or tell
+/// nothing of a pass.
 #[test]
 fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let origin = Origin::open()?;
     let brief = "build/templates/brief/developer.md";
-    assert_eq!(
-        origin.lets(COMPANY, &Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?,)?,
-        Ok(Files::Pass(None))
-    );
+    let passes = |told: Result<Files, String>| matches!(told, Ok(Files::Clean(told)) if told.starts_with("`co settings check` passes at the merge with main "));
+    let main = Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?;
+    assert!(passes(origin.lets(COMPANY, &main)?));
 
     let stale = origin.commit("main~0", brief, STALE.0)?;
     let refused = origin
@@ -1575,7 +1575,7 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         origin.sample.0.path(),
         &["commit", "--quiet", "--all", "--message", "mended"],
     )?;
-    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(Files::Pass(None)));
+    assert!(passes(origin.lets(COMPANY, &behind)?));
 
     let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
     let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
@@ -1597,7 +1597,7 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
     origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
     let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
     let told = origin.lets(COMPANY, &clean)?.map_err(|why| format!("refused: {why}"))?;
-    assert!(matches!(told, Files::Pass(Some(told)) if told.contains(STALE.1)));
+    assert!(matches!(told, Files::Pass(told) if told.contains(STALE.1)));
 
     let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
     let refused = origin.lets(COMPANY, &added)?.expect_err("a new fault stops the merge");

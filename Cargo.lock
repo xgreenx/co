@@ -585,6 +585,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-github",
+ "co-growth",
  "co-store",
  "co-sys",
  "indexmap",
@@ -607,17 +608,29 @@ dependencies = [
  "co-github",
  "co-sys",
  "hex",
+ "httparse",
  "indexmap",
  "jiff",
  "lru",
  "regex",
  "rustix",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "yaml-rust2",
+]
+
+[[package]]
+name = "co-growth"
+version = "0.1.0"
+dependencies = [
+ "co-growth",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -638,6 +651,18 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "co-lints"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "proc-macro2",
+ "serde",
+ "syn 3.0.10",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -737,6 +762,7 @@ dependencies = [
 name = "co-review"
 version = "0.1.0"
 dependencies = [
+ "co-callers",
  "co-core",
  "co-fixtures",
  "co-github",
@@ -744,6 +770,7 @@ dependencies = [
  "co-messages",
  "co-store",
  "co-sys",
+ "hex",
  "indexmap",
  "jiff",
  "regex",
