@@ -2,6 +2,7 @@
 
 use std::{
     cell::OnceCell,
+    collections::BTreeMap,
     io,
     path::PathBuf,
     slice,
@@ -467,6 +468,8 @@ impl LineJudges for LiveLines {
                         false => Vec::new(),
                     },
                     base: true,
+                    bond: false,
+                    readers: BTreeMap::new(),
                 },
             })
         })

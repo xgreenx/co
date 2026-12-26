@@ -2,10 +2,7 @@
 
 use std::fmt;
 
-use co_core::{
-    Refusal,
-    RoleKey,
-};
+use co_core::RoleKey;
 use co_github::GitHub;
 use co_store::store::Store;
 use indexmap::IndexMap;
@@ -15,6 +12,7 @@ use super::{
     HeadTexts,
     reviewing::{
         Asker,
+        Numbered,
         Open,
         Part,
     },
@@ -181,40 +179,24 @@ impl Company<'_, Store> {
             }
             return Ok(part);
         };
-        let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut answers: IndexMap<usize, TraceAnswered> = IndexMap::new();
         for given in given {
             for number in &given.traces {
-                let named = format!("trace {number}");
-                let trace = number.checked_sub(1).and_then(|at| traced.traces.get(at));
-                let answer = match (trace, given.finding) {
-                    (None, _) => Err(Refusal::new(format!(
-                        "{named}: none of that number was put to you"
-                    ))
-                    .into()),
-                    (_, Some(finding)) if !(1..=findings).contains(&finding) => {
-                        Err(Refusal::new(format!(
-                            "{named}: this review has no finding {finding}"
-                        ))
-                        .into())
-                    }
-                    (Some(trace), finding) => {
-                        texts.grounds(&named, &given.grounds).and_then(|grounds| {
-                            self.clean(&grounds.to_string())?;
-                            Ok(TraceAnswered {
-                                trace: trace.id.clone(),
-                                grounds,
-                                finding,
-                            })
-                        })
-                    }
+                let named = Numbered {
+                    what: "trace",
+                    number: *number,
+                    finding: given.finding,
                 };
-                match answer {
-                    Ok(answer) => drop(answers.insert(*number, answer)),
-                    Err(why) => part
-                        .said
-                        .push_str(&format!("your answer is not recorded: {why}\n")),
-                }
+                let answer = named.among(&traced.traces, asked).and_then(|trace| {
+                    let grounds = texts.grounds(&named, &given.grounds)?;
+                    self.clean(&grounds.to_string())?;
+                    Ok(TraceAnswered {
+                        trace: trace.id.clone(),
+                        grounds,
+                        finding: given.finding,
+                    })
+                });
+                part.takes(&mut answers, *number, answer);
             }
         }
         let mut answered = self.answered_traces(&log, at, traced);

@@ -2,7 +2,8 @@
 """Tries a change as the versions that may serve would try it before they install it, in any project with releases on
 GitHub. Run in the project's folder, whose `trial.toml` says how; without one nothing is tried.
 
-    trial.py versions <folder>  fetches into <folder> the file that each version brings, before the change's code runs
+    trial.py versions <folder>  fetches into <folder> the file that each version brings, before the change's code runs,
+                                and writes the tag of the version that went live last to <folder>.live
     trial.py try <folder>       runs the project's command on those files, and exits 1 where it fails
 
 `trial.toml` has `brings`, the file's path in the project; `command`, the words that try the change, which the files
@@ -119,8 +120,14 @@ def brought(repository: str, tag: str, setting: Setting) -> str:
         raise Refused(f"{SETTING} of {tag} does not read: {error}") from error
 
 
+def live(folder: Path) -> Path:
+    """The file beside `folder` that names the version that went live last."""
+    return folder.with_name(f"{folder.name}.live")
+
+
 def versions(setting: Setting, folder: Path) -> None:
-    """Fetches what each version that may serve brings: the newest one's below `00`, by its tag, and so on."""
+    """Fetches what each version that may serve brings: the newest one's below `00`, by its tag, and so on; and names
+    the one that went live last."""
     repository = os.environ["GITHUB_REPOSITORY"]
     listed = ask(
         "release", "list", "--repo", repository, "--exclude-drafts", "--limit", str(LISTED), "--json", "tagName,isPrerelease"
@@ -135,6 +142,7 @@ def versions(setting: Setting, folder: Path) -> None:
         except NoFile:
             print(f"::warning::{tag} may serve and has no {setting.brings}: this change is not tried as it would try it.")
         if not release.isPrerelease:
+            live(folder).write_text(tag)
             return
 
 

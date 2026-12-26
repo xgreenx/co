@@ -1,7 +1,10 @@
 //! The last looks: which merged rows get one, whom it is offered to and when, and what silences it.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     sync::{
         Arc,
@@ -10,9 +13,11 @@ use std::{
 };
 
 use co_core::{
+    At,
     Body,
     Found,
     LookEnded,
+    LookGiven,
     LookLater,
     LookOpened,
     LookTaken,
@@ -23,6 +28,7 @@ use co_core::{
     PrState,
     Refusal,
     Routing,
+    SeenOnce,
     TakeSaid,
     Taken,
     TaskId,
@@ -51,9 +57,13 @@ use co_ledger::{
 };
 use co_messages::{
     members::KeptStaff,
-    messages::mailroom::Mailroom,
+    messages::{
+        mailroom::Mailroom,
+        record::Wake,
+    },
 };
 use co_store::{
+    order::Subtask,
     roster::Member,
     steps::{
         StepRow,
@@ -65,17 +75,23 @@ use co_store::{
     },
     task::{
         LoadError,
+        Looker,
         NoCarry,
         Task,
         Tasks as _,
     },
 };
 use co_watch::{
-    duty::Passed,
+    duty::{
+        Duty as _,
+        Passed,
+        Tell,
+    },
     lastmerge::{
         LastMerge,
         LastMergeTold,
         Looks,
+        RipeLooks,
     },
 };
 
@@ -102,6 +118,10 @@ struct Kept {
     asked: Arc<Mutex<usize>>,
     /// Whether the log takes no look now.
     full: Arc<Mutex<bool>>,
+    /// The looks that found nobody at rest.
+    ripe: Arc<RipeLooks>,
+    /// What the end of a row tells its builder; empty where a test leaves that out.
+    word: Arc<Mutex<String>>,
 }
 
 impl Kept {
@@ -120,18 +140,51 @@ impl Kept {
 }
 
 impl Looks for Kept {
-    fn open(&self, _: &TaskId, opened: LookOpened) -> Result<(), Refusal> {
+    fn open(&self, _: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal> {
         if *self.full.lock().unwrap() {
             return Err(Refusal::new("the disk is full"));
         }
-        self.append(opened);
-        Ok(())
+        let task = self.store.load(TASK).unwrap();
+        if let Some(opened) = task.opens_look(&opened.row, opened.requests.clone()) {
+            self.append(opened);
+        }
+        let file = self.store.root().join(TASK).join("plan.md");
+        let plan = fs::read_to_string(&file).unwrap();
+        let row = format!("| {}:", opened.row);
+        let lines = plan.lines().map(|line| match line.starts_with(&row) {
+            true => line.replace("| open |", "| done |") + "\n",
+            false => format!("{line}\n"),
+        });
+        let now = lines.collect::<String>();
+        let word = self.word.lock().unwrap().clone();
+        let tells = (now != plan && !word.is_empty())
+            .then(|| Tell::notice(PEER, word, Wake::Ride));
+        fs::write(&file, now).unwrap();
+        Ok(tells.into_iter().collect())
     }
 
     fn close(&self, _: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {
         self.append(LookEnded {
             row: row.to_owned(),
             found: Found::Works(seen),
+        });
+        Ok(())
+    }
+
+    fn give(
+        &self,
+        _: &TaskId,
+        row: &str,
+        member: &Member,
+        _: Option<&Looker>,
+    ) -> Result<(), Refusal> {
+        if *self.full.lock().unwrap() {
+            return Err(Refusal::new("the disk is full"));
+        }
+        self.append(LookGiven {
+            row: row.to_owned(),
+            member: member.session.clone(),
+            name: member.name.clone(),
         });
         Ok(())
     }
@@ -153,13 +206,18 @@ impl Case {
     fn new() -> Case {
         let desk = Desk::planned(&[]);
         desk.at(NOW);
+        desk.tasks.clock().set(NOW.parse().unwrap());
         desk.hire(PEER, "dry-peer", "developer");
         let kept = Kept {
-            store: Arc::clone(&desk.store),
+            store: Arc::new(
+                Store::folder(desk.store.root()).with_clock(desk.tasks.clock().clone()),
+            ),
             routing: desk.tasks.routing().clone(),
             at_rest: Arc::default(),
             asked: Arc::default(),
             full: Arc::default(),
+            ripe: Arc::default(),
+            word: Arc::default(),
         };
         let duty = Case::duty(&desk, &kept, FakeGitHub::new(), Arc::default());
         let case = Case { desk, kept, duty };
@@ -186,6 +244,7 @@ impl Case {
         let staff = Arc::new(KeptStaff::of(Arc::clone(store)));
         let sends = desk.duties.sends.clone();
         LastMerge::new(staff, sends, github.into(), serving, kept.clone())
+            .leaving(Arc::clone(&kept.ripe))
     }
 
     /// A program built at `program` serves, on a GitHub where request `url` merged as `merge`, a commit that the
@@ -291,6 +350,12 @@ impl Case {
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
     }
 
+    /// What the pass after one that gives looks tells, of those that the log holds then.
+    fn given(&mut self) -> Vec<(String, String)> {
+        self.told();
+        self.told()
+    }
+
     /// The peer's open asks.
     fn open(&self) -> usize {
         self.desk
@@ -325,6 +390,12 @@ impl Case {
     /// Whom one turn told, in order.
     fn hearers(&mut self) -> Vec<String> {
         self.told().into_iter().map(|(to, _)| to).collect()
+    }
+
+    /// Who has the look at `row`.
+    fn looker(&self, row: &str) -> Option<String> {
+        let task = self.task();
+        Some(task.open_look(row)?.holder.as_ref()?.name.clone())
     }
 
     /// `name` of the staff takes the look now.
@@ -535,17 +606,25 @@ fn a_look_that_was_not_written_opens_at_the_next_pass_without_a_second_question(
     assert_eq!((case.told(), case.open(), case.looked()), (vec![], 0, true));
 }
 
-/// Break: go by the row's last take alone, and who began the row hears that its look is free.
+/// Break: go by the row's last take alone, and who began the row gets its look.
 #[test]
-fn a_look_is_offered_to_nobody_that_ever_took_the_row() {
+fn a_look_is_given_to_nobody_that_ever_took_the_row() {
     let mut case = Case::new();
     case.takes_row("Menu", "local_dev-3", "dev-3");
     case.takes();
     case.links(URL);
     case.settles(URL, PrState::Merged);
+    case.rest(&[("dev-3", "developer")]);
+    case.told();
+    case.told();
+    assert_eq!(case.looker("Menu"), None);
+    let left = case.kept.ripe.free();
+    let left: Vec<&str> = left.iter().map(|one| one.row.as_str()).collect();
+    assert_eq!(left, ["Menu"], "it waits for who comes to rest");
     case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
     case.told();
-    assert_eq!(case.hearers(), ["local_dev-2"]);
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
+    assert_eq!(case.kept.ripe.free(), []);
 }
 
 /// Breaks: open the look all the same; ask at each pass; or never ask again, and a row whose builder forgot it is lost.
@@ -577,10 +656,10 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
     assert!(case.looked(), "the next merge ends the word");
 }
 
-/// Breaks: offer a look before the program holds the merge; offer it to the builder, or to a role that takes none; tell the
-/// developers with the others; or tell somebody twice within the hour.
+/// Breaks: give a look before the program holds the merge; give it to the builder, to a role that takes none, or to a
+/// developer while a helper is at rest; tell more than the one who has it, or tell them at each pass.
 #[test]
-fn a_ripe_look_goes_to_those_who_help_first_and_never_to_its_builder() {
+fn a_ripe_look_is_given_to_one_who_helps_and_never_to_its_builder() {
     let url = &program();
     let mut case = Case::new();
     case.links(url);
@@ -588,43 +667,32 @@ fn a_ripe_look_goes_to_those_who_help_first_and_never_to_its_builder() {
     case.steps(&["Write the page", "live: the page is seen"], 1);
     case.rest(&[
         ("dry-peer", "developer"),
+        ("rev-1", "reviewer"),
         ("dev-2", "developer"),
         ("rel-1", "release-operator"),
-        ("aide-1", "assistant"),
-        ("rev-1", "reviewer"),
     ]);
     case.serves("aa", url, Some("cc"), false);
     case.told();
-    assert_eq!(
-        (case.told(), case.looked()),
-        (vec![], true),
-        "it does not serve"
-    );
-    assert_eq!(
-        *case.kept.asked.lock().unwrap(),
-        0,
-        "nobody looks who is at rest"
-    );
+    assert_eq!((case.told(), case.looker("Menu")), (vec![], None));
+    let asked = *case.kept.asked.lock().unwrap();
+    assert_eq!(asked, 0, "nobody looks who is at rest");
+
     case.serves("bb", url, Some("cc"), true);
+    case.told();
+    assert_eq!(case.looker("Menu").as_deref(), Some("rel-1"));
     let told = case.told();
-    let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, ["local_rel-1", "local_aide-1"]);
-    assert_eq!(
-        told[0].1,
-        "**Last looks are free: 1.** What serves holds these merged rows. A row's command makes its look yours: see live, in \
-         some 15 minutes, whether it works. Everybody at rest hears of them, and the first take gets it.\n- `Menu` of \
-         T-0001, built by dry-peer: `bin/co look take T-0001 Menu`\n  What to see: live: the page is seen\n"
+    let [(to, text)] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, "local_rel-1");
+    let opens = "**A last look is yours: `Menu` of T-0001.** dry-peer built it, and what serves holds it.";
+    assert!(text.starts_with(opens), "{text}");
+    assert!(
+        text.contains("  What to see: live: the page is seen\n"),
+        "{text}"
     );
-    assert_eq!(case.hearers(), Vec::<String>::new());
-    case.desk.at("2026-12-17T10:08:00Z");
-    assert_eq!(case.hearers(), ["local_dev-2"]);
-    case.desk.at("2026-12-17T11:07:00Z");
-    assert_eq!(case.hearers(), Vec::<String>::new());
-    case.desk.at("2026-12-17T11:08:00Z");
-    assert_eq!(case.hearers(), ["local_rel-1"], "each hour the next one");
-    case.serves("aa", url, Some("cc"), false);
-    case.desk.at("2026-12-17T14:00:00Z");
-    assert_eq!(case.told(), [], "an older program serves again");
+    assert!(text.contains("co look works T-0001 Menu"), "{text}");
+    assert_eq!(case.told(), []);
 }
 
 /// The page changes while the daemon runs, and an update may put the page before back. Breaks: offer the look before the page
@@ -657,7 +725,8 @@ fn a_look_at_the_page_is_open_while_the_page_that_serves_holds_it() {
         "the older page"
     );
     serving.puts(&github, page, "bb");
-    assert_eq!(case.hearers(), ["local_dev-2", "local_dev-3"]);
+    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
     serving.puts(&github, page, "aa");
     case.desk.at("2026-12-17T14:00:00Z");
     assert_eq!(case.told(), [], "the older page is back");
@@ -666,9 +735,11 @@ fn a_look_at_the_page_is_open_while_the_page_that_serves_holds_it() {
     unnamed.rest(&[("dev-2", "developer")]);
     unnamed.serves("aa", &program(), Some("cc"), false);
     unnamed.told();
+    unnamed.told();
+    let looker = unnamed.looker("Menu");
     assert_eq!(
-        unnamed.hearers(),
-        ["local_dev-2"],
+        looker.as_deref(),
+        Some("dev-2"),
         "nothing tells what serves"
     );
 }
@@ -699,10 +770,10 @@ fn a_page_that_does_not_read_holds_up_no_look_at_co() {
         }
         case.duty = Case::duty(&case.desk, &case.kept, github, serving);
         case.told();
-        let told = case.told();
+        let told = case.given();
         let free = |row: &str| {
             told.iter()
-                .any(|(_, text)| text.contains(&format!("take T-0001 {row}`")))
+                .any(|(_, text)| text.contains(&format!("yours: `{row}` of")))
         };
         assert_eq!(["Fee", "Menu"].map(free), [true, false], "{told:?}");
     }
@@ -710,79 +781,136 @@ fn a_page_that_does_not_read_holds_up_no_look_at_co() {
 
 /// Break: keep the developers waiting for helpers that are not there.
 #[test]
-fn developers_hear_of_a_look_at_once_where_nobody_helps() {
+fn a_developer_gets_a_look_at_once_where_nobody_helps() {
     let mut case = Case::merged();
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.hearers(), ["local_dev-2"]);
+    let told = case.given();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, "local_dev-2");
 }
 
-/// Breaks: write a message for each look; or name a look to its own builder.
+/// Dev-3 built `Till`. Breaks: give one member two looks; take the newest first; or give them by the rows' names.
 #[test]
-fn three_free_looks_are_one_message_for_each_member_at_rest() {
+fn each_member_at_rest_gets_one_look_the_oldest_first() {
     let mut case = Case::three(("local_dev-3", "dev-3"));
+    let clock = case.desk.tasks.clock();
+    for (minute, row, url) in [
+        (1, "Till", ROWS[2].1),
+        (2, "Menu", ROWS[0].1),
+        (3, "Fee", ROWS[1].1),
+    ] {
+        clock.set(format!("2026-12-17T10:0{minute}:00Z").parse().unwrap());
+        case.log(LookOpened {
+            row: row.to_owned(),
+            requests: BTreeSet::from([pull(url)]),
+        });
+    }
     case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
     case.told();
-    let told = case.told();
-    let named = |text: &str| {
-        let looks = ROWS.iter().map(|(row, _)| *row);
-        let named =
-            looks.filter(|row| text.contains(&format!("look take T-0001 {row}`")));
-        named.collect::<Vec<_>>()
-    };
-    let told: Vec<(&str, Vec<&str>)> = told
-        .iter()
-        .map(|(to, text)| (to.as_str(), named(text)))
-        .collect();
-    assert_eq!(
-        told,
-        [
-            ("local_dev-2", vec!["Menu", "Fee", "Till"]),
-            ("local_dev-3", vec!["Menu", "Fee"]),
-        ]
-    );
+    let lookers = ["Till", "Menu", "Fee"].map(|row| case.looker(row));
+    let names = lookers.each_ref().map(Option::as_deref);
+    assert_eq!(names, [Some("dev-2"), Some("dev-3"), None]);
 }
 
-/// Breaks: offer a new look within the hour of the last offer; leave it out of the next one; or let it wait where the looks
-/// that were offered are gone.
+/// Breaks: leave a look with a member for ever; give it back to the one it left; say nothing to them, or leave their ask
+/// open; or take it from them where nobody else is at rest.
 #[test]
-fn a_look_that_becomes_free_within_the_hour_goes_with_the_next_offer() {
-    let news = |looks: &[&str]| {
-        let mut case = Case::new();
-        case.rest(&[("dev-2", "developer")]);
-        let row = |row: &str| {
-            format!(
-                "| {row}: the page | dry-peer (took; was free (developer)) | | open |"
-            )
-        };
-        case.links(URL);
-        case.settles(URL, PrState::Merged);
-        case.told();
-        assert_eq!(case.hearers(), ["local_dev-2"]);
-        let rows: Vec<String> = looks.iter().map(|one| row(one)).collect();
-        case.plan(&rows.join("\n"));
-        case.takes_row("Fee", PEER, "dry-peer");
-        case.links_row(OTHER, "Fee");
-        case.settles(OTHER, PrState::Merged);
-        case.desk.at("2026-12-17T10:20:00Z");
-        case.told();
-        case
+fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
+    let mut case = Case::merged();
+    case.desk.tasks.clock().set(NOW.parse().unwrap());
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
+    let hour = "2026-12-17T11:05:00Z".parse().unwrap();
+    assert_eq!(case.duty.next(NOW.parse().unwrap()), Some(hour));
+    let open = |case: &Case, member: &str| {
+        let queue = |mailroom: &Mailroom| mailroom.inbox(member).queue().count();
+        case.desk.room.read(queue)
     };
-    let mut case = news(&["Menu", "Fee"]);
+    assert_eq!(open(&case, "local_dev-2"), 1);
+    case.desk.at("2026-12-17T11:04:00Z");
     assert_eq!(case.told(), []);
     case.desk.at("2026-12-17T11:05:00Z");
     let told = case.told();
-    assert_eq!(told.len(), 1);
     assert!(
-        told[0].1.starts_with("**Last looks are free: 2.**"),
-        "{told:?}"
+        told[0].1.contains("is yours since"),
+        "nobody else: {told:?}"
     );
-    let told = news(&["Fee"]).told();
-    assert_eq!(told.len(), 1, "nobody heard of any that is free");
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
+
+    case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
+    let clock = case.desk.tasks.clock();
+    clock.set("2026-12-17T11:06:00Z".parse().unwrap());
+    case.desk.at("2026-12-17T11:06:00Z");
+    let told = case.told();
+    let [(to, text)] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, "local_dev-2");
     assert!(
-        told[0].1.starts_with("**Last looks are free: 1.**"),
-        "{told:?}"
+        text.contains("left you") && text.contains("dev-3 has it now"),
+        "{text}"
     );
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-3"));
+    assert_eq!(case.hearers(), ["local_dev-3"]);
+    assert_eq!(
+        (open(&case, "local_dev-2"), open(&case, "local_dev-3")),
+        (0, 1)
+    );
+}
+
+/// Dev-2 lets the look go, and dev-3 takes it before the next pass. Break: leave dev-2's ask open.
+#[test]
+fn a_look_that_changed_hands_between_two_passes_leaves_no_ask_behind() {
+    let mut case = Case::merged();
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    assert_eq!(case.given().len(), 1);
+    let open = |case: &Case| {
+        let queue = |mailroom: &Mailroom| mailroom.inbox("local_dev-2").queue().count();
+        case.desk.room.read(queue)
+    };
+    assert_eq!(open(&case), 1);
+    case.log(LookWaits {
+        row: "Menu".to_owned(),
+        on: "a guest".to_owned(),
+        seen: Some(SeenOnce::Event("a guest comes".to_owned())),
+    });
+    let clock = case.desk.tasks.clock();
+    clock.set("2026-12-17T10:10:00Z".parse().unwrap());
+    case.desk.at("2026-12-17T10:10:00Z");
+    case.taken("dev-3");
+    assert_eq!((case.told(), open(&case)), (vec![], 0));
+}
+
+/// Breaks: give a look before it can be seen; forget it then; or go on for ever where only an event was named.
+#[test]
+fn a_look_that_waits_is_given_once_it_can_be_seen() {
+    let event = SeenOnce::Event("a guest comes".to_owned());
+    let at = SeenOnce::At("2026-12-17T12:00:00+00:00".parse().unwrap());
+    for (seen, before, then) in [
+        (at, "2026-12-17T11:59:00Z", "2026-12-17T12:00:00Z"),
+        (event, "2026-12-18T10:04:00Z", "2026-12-18T10:05:00Z"),
+    ] {
+        let mut case = Case::merged();
+        case.told();
+        case.desk.tasks.clock().set(NOW.parse().unwrap());
+        case.taken("dev-2");
+        case.log(LookWaits {
+            row: "Menu".to_owned(),
+            on: "a guest".to_owned(),
+            seen: Some(seen),
+        });
+        case.rest(&[("dev-3", "developer")]);
+        for (moment, looker) in [(NOW, None), (before, None), (then, Some("dev-3"))] {
+            case.desk.at(moment);
+            case.told();
+            assert_eq!(case.looker("Menu").as_deref(), looker, "{moment}");
+        }
+        case.desk.tasks.clock().set(then.parse().unwrap());
+    }
 }
 
 /// Breaks: ask a builder once for each row; or take the question back while one of its rows waits for the answer.
@@ -812,6 +940,31 @@ fn the_rows_of_one_builder_are_one_question() {
     assert_eq!(open, [false, true, true]);
 }
 
+/// What the version before reads of the looks that were free, none of it with a default.
+#[derive(serde::Deserialize)]
+struct Offered {
+    looks: BTreeSet<Subtask>,
+    heard: BTreeMap<String, At>,
+}
+
+/// Break: leave out what the version before reads, and after a way back its duty stands still.
+#[test]
+fn the_version_before_reads_the_record_of_this_one() {
+    #[derive(serde::Deserialize)]
+    struct Before {
+        offered: Offered,
+    }
+    let mut case = Case::merged();
+    case.rest(&[("dev-2", "developer")]);
+    let mut told = LastMergeTold::default();
+    for _ in 0..3 {
+        case.duty.pass(&mut told, NOW.parse().unwrap()).unwrap();
+    }
+    let kept = serde_json::to_string(&told).unwrap();
+    let Before { offered } = serde_json::from_str(&kept).unwrap();
+    assert_eq!((offered.looks.len(), offered.heard.len()), (0, 1));
+}
+
 /// Break: forget the asks that stand open since an earlier version.
 #[test]
 fn what_an_earlier_version_said_of_a_row_is_read() {
@@ -825,7 +978,7 @@ fn what_an_earlier_version_said_of_a_row_is_read() {
 
 /// Break: show the row's last step where its builder said how to see it live.
 #[test]
-fn an_offer_says_how_to_see_it_in_the_builders_words() {
+fn whoever_has_a_look_hears_how_to_see_it_in_the_builders_words() {
     let mut case = Case::merged();
     case.steps(&["Write the page", "live: the page is seen"], 1);
     case.log(PrLook {
@@ -836,14 +989,60 @@ fn an_offer_says_how_to_see_it_in_the_builders_words() {
     });
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    let told = case.told();
+    let told = case.given();
     assert_eq!(told.len(), 1);
     let words = "  How to see it: open /menu\n  It has to show: both dishes\n";
     assert!(told[0].1.contains(words), "{told:?}");
     assert!(!told[0].1.contains("live: the page"), "{told:?}");
 }
 
-/// Breaks: remind at each pass; offer a look that somebody has; leave the reminder open after the look; or go on with one
+/// Breaks: leave a row open that stood merged before a merge ended a row; do it at each pass; or forget the look at a done
+/// row.
+#[test]
+fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
+    let mut case = Case::merged();
+    case.log(LookOpened {
+        row: "Menu".to_owned(),
+        requests: BTreeSet::from([pull(URL)]),
+    });
+    let open = |case: &Case| {
+        let plan = case.desk.store.plan(TASK).unwrap();
+        plan.unfinished_row("Menu").is_some()
+    };
+    assert!(open(&case));
+    case.told();
+    assert!(!open(&case));
+    case.rest(&[("dev-3", "developer")]);
+    case.told();
+    let ends = case.task().events.len();
+    let look = case.task().open_look("Menu").cloned().expect("the look");
+    assert_eq!(look.holder.map(|one| one.name).as_deref(), Some("dev-3"));
+    let told = case.told();
+    assert_eq!(told.len(), 1);
+    assert!(told[0].1.contains("Menu"), "{told:?}");
+    assert_eq!(case.task().events.len(), ends);
+}
+
+/// Breaks: drop what the end of a row tells its builder, where the pass opens the look or where one stands open; or tell it
+/// at the next pass again.
+#[test]
+fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
+    for looked in [false, true] {
+        let mut case = Case::merged();
+        *case.kept.word.lock().unwrap() = "row Menu done.".to_owned();
+        if looked {
+            case.log(LookOpened {
+                row: "Menu".to_owned(),
+                requests: BTreeSet::from([pull(URL)]),
+            });
+        }
+        let word = (PEER.to_owned(), "row Menu done.".to_owned());
+        assert_eq!(case.told(), [word], "{looked}");
+        assert_eq!(case.told(), [], "{looked}");
+    }
+}
+
+/// Breaks: remind at each pass; leave the reminder open after the look; or go on with one
 /// whose holder left the staff.
 #[test]
 fn whoever_has_the_look_is_reminded_each_hour_until_it_ends() {
@@ -854,20 +1053,13 @@ fn whoever_has_the_look_is_reminded_each_hour_until_it_ends() {
     clock.set(NOW.parse().unwrap());
     case.taken("dev-2");
     assert_eq!(case.told(), []);
-    case.log(LookWaits {
-        row: "Menu".to_owned(),
-        on: "a guest".to_owned(),
-    });
+    case.rest(&[]);
     case.desk.at("2026-12-17T11:04:00Z");
     assert_eq!(case.told(), []);
     case.desk.at("2026-12-17T11:05:00Z");
     let told = case.told();
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].0, "local_dev-2");
-    assert!(
-        told[0].1.contains("You said it waits for: a guest"),
-        "{told:?}"
-    );
     assert_eq!(case.told(), []);
     let open = |case: &Case| {
         let queue = |mailroom: &Mailroom| mailroom.inbox("local_dev-2").queue().count();
@@ -899,12 +1091,14 @@ fn a_look_set_for_a_later_day_is_told_of_to_nobody_before() {
     case.desk.at("2026-12-18T23:00:00Z");
     assert_eq!(case.told(), []);
     case.desk.at("2026-12-19T00:05:00Z");
-    assert_eq!(case.told().len(), 1);
+    let clock = case.desk.tasks.clock();
+    clock.set("2026-12-19T00:05:00Z".parse().unwrap());
+    assert_eq!(case.given().len(), 1);
     let mut case = Case::live(TAKEN);
     case.rest(&[("dev-2", "developer")]);
     case.told();
     case.looks_later("dry-peer", "Fee");
-    assert_eq!(case.told().len(), 1, "a look at another row");
+    assert_eq!(case.given().len(), 1, "a look at another row");
 }
 
 /// Break: offer a look at a row that changes no program.
@@ -934,7 +1128,7 @@ fn a_merge_that_was_not_read_is_ripe_once_its_accounts_limit_is_back() {
     case.told();
     assert_eq!(case.told(), []);
     case.serves("bb", url, Some("cc"), true);
-    assert_eq!(case.told().len(), 1);
+    assert_eq!(case.given().len(), 1);
 }
 
 /// Breaks: read the steps or who is at rest again while there is nothing to say.
@@ -944,7 +1138,7 @@ fn a_pass_with_nothing_to_say_reads_no_steps_and_asks_nobody() {
     case.steps(&["Write the page", "live: the page is seen"], 1);
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.told().len(), 1);
+    assert_eq!(case.given().len(), 1);
     let asked = *case.kept.asked.lock().unwrap();
     let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
     assert_eq!((told, cost.used.files), (vec![], 0));

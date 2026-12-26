@@ -120,6 +120,7 @@ use roles::{
 };
 use routing::RoutingFile;
 pub use routing::{
+    Designs,
     Every,
     ForWhom,
     PathRule,
@@ -588,7 +589,7 @@ pub struct Config {
 impl Config {
     /// Loads and checks the tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
-        let routing = Routing::try_from(build.read::<RoutingFile>(ROUTING)?)?;
+        let routing = Routing::load(build)?;
         let mut approvals = Approvals::try_from(build.read::<ApprovalsFile>(APPROVALS)?)?;
         approvals.merge.route(&routing)?;
         let roles = build.roles()?;

@@ -88,6 +88,7 @@ impl Common<'_> {
             moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
+            ripe: Arc::clone(&self.ripe),
         };
         let free = Free { looks: looks() };
         let also = AlsoChanges {
@@ -185,11 +186,11 @@ impl Common<'_> {
             Arc::new(tokens),
             Arc::new(sessions),
             Arc::new(reads),
-            Arc::new(Writes {
-                store: Arc::clone(store),
-                staff: Arc::clone(&self.staff),
-                identify: identify.clone(),
-            }),
+            Arc::new(Writes::of(
+                Arc::clone(store),
+                Arc::clone(&self.staff),
+                identify.clone(),
+            )),
         ]
     }
 }

@@ -3,15 +3,26 @@
 //! next, with nobody typing a state.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     os::unix::fs::symlink,
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_cli::cmd::{
-    daemon::Daemon,
+    daemon::{
+        Daemon,
+        moving::Moving,
+        own_runs::OwnRuns,
+        pieces::Pieces,
+    },
     offer::LiveOffers,
 };
 use co_core::{
@@ -20,6 +31,7 @@ use co_core::{
     Build,
     Home,
     Left,
+    LookOpened,
     MemberName,
     PrLinked,
     PrRow,
@@ -27,6 +39,8 @@ use co_core::{
     PrState,
     TaskId,
     daemon::{
+        Handler as _,
+        Reply as Replied,
         Request,
         Route as _,
     },
@@ -90,6 +104,7 @@ use co_review::{
 use co_store::{
     Waits,
     log::LogRow as _,
+    order::Subtask,
     raised::TellsQuestions as _,
     roster::{
         Change,
@@ -104,6 +119,7 @@ use co_store::{
 };
 use co_watch::{
     duty::Duty as _,
+    lastmerge::RipeLooks,
     resolved::{
         Resolved,
         ResolvedTold,
@@ -115,6 +131,7 @@ use serde::{
     Deserialize,
     de::IgnoredAny,
 };
+use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
 use crate::{
@@ -126,6 +143,10 @@ use crate::{
     stand_in::{
         Answer,
         StandIn,
+    },
+    writes::{
+        CALLER,
+        Seat,
     },
 };
 
@@ -825,4 +846,53 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         );
     }
     case.then(&[]);
+}
+
+/// Dev-1 built `Seen`, and nobody has its look. Breaks: name a free row to who comes to rest while a look is free; or name
+/// nothing to the next one because a look was.
+#[test]
+fn who_comes_to_rest_is_given_a_look_before_a_row_is_named() {
+    let case = Case::new();
+    let plan = "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+                | Seen: its part | dev-1 (took) | | 1 | open |\n\
+                | Fee: its part | free (developer) | | 1 | open |\n";
+    let ran = case.plans(plan);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let opened = LookOpened {
+        row: "Seen".to_owned(),
+        requests: BTreeSet::from([pull(REQUEST)]),
+    };
+    case.writes("dev-2", opened);
+    case.commits();
+    let ripe = Arc::new(RipeLooks::default());
+    ripe.leave(vec![Subtask {
+        task: case.task.parse().expect("an id"),
+        row: "Seen".to_owned(),
+    }]);
+    let mut pieces = Pieces {
+        store: Arc::clone(case.folder.shared()),
+        moving: Moving {
+            room: Arc::clone(&case.duty.room),
+            runs: Arc::new(OwnRuns::of(Home::at(case.home.path()))),
+        },
+        looks: case.duty.offers.looks,
+        identify: Arc::new(Seat(Some("local_dev-3"))),
+        on_the_way: Mutex::default(),
+        ripe,
+    };
+    let named = |pieces: &Pieces| {
+        let ask = to_raw_value(&PieceAsk::Ended).expect("an ask");
+        match pieces.handle(&CALLER, PieceRoute::NAME, &ask) {
+            Replied::Answer(piece) => piece.get().to_owned(),
+            Replied::Refused(why) => panic!("{why}"),
+        }
+    };
+    assert_eq!(named(&pieces), "null");
+    let task = case.folder.store().load(&case.task).expect("the task");
+    let holder = task.open_look("Seen").and_then(|look| look.holder.as_ref());
+    assert_eq!(holder.map(|one| one.name.as_str()), Some("dev-3"));
+
+    pieces.identify = Arc::new(Seat(Some("local_dev-2")));
+    let next = named(&pieces);
+    assert!(next.contains("Fee"), "{next}");
 }

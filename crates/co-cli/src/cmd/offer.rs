@@ -50,6 +50,7 @@ use co_store::{
     },
     roster::Member,
     store::Store,
+    task::Looker,
 };
 use co_watch::{
     duty::Tell,
@@ -147,7 +148,7 @@ impl fmt::Display for Offered<'_> {
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
 /// has open waits for somebody else. One whose session is down with a row
-/// to work on hears nothing, nor does one that has to begin an empty conversation first.
+/// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
 pub struct Idle<'m> {
     /// What those have in work who have some.
     in_work: BTreeMap<String, InWork>,
@@ -263,9 +264,13 @@ impl Offering for LiveOffers {
 }
 
 impl Looks for LiveOffers {
-    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<(), Refusal> {
+    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal> {
         let set = self.looks.settings();
-        Ok(self.looks.company(&set).open_look(task, opened)?)
+        let words = self.looks.company(&set).end_merged(task, opened)?;
+        let tells = words
+            .into_iter()
+            .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
+        Ok(tells.collect())
     }
 
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {
@@ -273,6 +278,18 @@ impl Looks for LiveOffers {
         let mut company = self.looks.company(&set);
         company.settle_look(task, row, Found::Works(seen))?;
         Ok(())
+    }
+
+    fn give(
+        &self,
+        task: &TaskId,
+        row: &str,
+        member: &Member,
+        from: Option<&Looker>,
+    ) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        Ok(company.give_look(task, row, member, from)?)
     }
 
     fn at_rest(&self) -> Result<Vec<Member>, Refusal> {

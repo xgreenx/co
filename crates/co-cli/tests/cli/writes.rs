@@ -5,10 +5,16 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        mpsc::channel,
     },
+    thread,
+    time::Duration,
 };
 
-use co_cli::cmd::daemon::writes::Writes;
+use co_cli::cmd::daemon::{
+    together::Together,
+    writes::Writes,
+};
 use co_core::{
     Refusal,
     daemon::{
@@ -47,13 +53,13 @@ use co_store::{
 use serde::Serialize;
 use serde_json::value::to_raw_value;
 
-const CALLER: Caller = Caller {
+pub(crate) const CALLER: Caller = Caller {
     pid: 1,
     pid_version: 1,
 };
 
 /// The member that each caller is; none for a caller of no session.
-struct Seat(Option<&'static str>);
+pub(crate) struct Seat(pub(crate) Option<&'static str>);
 
 impl Identify for Seat {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
@@ -108,11 +114,11 @@ impl Seat {
         let store = Arc::clone(folder.shared());
         let answered = Arc::default();
         let applier = Applier {
-            writes: Writes {
-                staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-                store,
-                identify: Arc::new(self),
-            },
+            writes: Writes::of(
+                Arc::clone(&store),
+                Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+                Arc::new(self),
+            ),
             answered: Arc::clone(&answered),
         };
         let gripe = Gripe {
@@ -149,4 +155,96 @@ fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     assert!(matches!(nobody, Applied::Nobody(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
     assert_eq!(lines.lines().count(), 1);
+}
+
+/// Three jobs, the first of which holds its round until the others are on their way. Nothing tells when a job stands in the
+/// line, so the case is tried until a round took both; what each is answered holds at every try. Breaks: do each job in a
+/// round of its own; or answer a job with another's.
+#[test]
+fn jobs_that_arrive_during_a_round_are_done_together_in_the_next() {
+    let gathered = (0..200).any(|_| {
+        let (line, rounds) = (Together::<u8, u8>::default(), Mutex::new(Vec::new()));
+        let work = |jobs: Vec<u8>| {
+            rounds.lock().expect("the rounds").push(jobs.len());
+            jobs.iter().map(|job| job + 10).collect()
+        };
+        let (began, begins) = channel();
+        let (sent, comes) = channel();
+        thread::scope(|scope| {
+            let (line, work) = (&line, &work);
+            scope.spawn(move || {
+                let answer = line.done(0, |jobs| {
+                    began.send(()).expect("a listener");
+                    comes.iter().take(2).for_each(drop);
+                    work(jobs)
+                });
+                assert_eq!(answer, Some(10));
+            });
+            begins.recv().expect("the first round");
+            for job in [1, 2] {
+                let sent = sent.clone();
+                scope.spawn(move || {
+                    sent.send(()).expect("a listener");
+                    assert_eq!(line.done(job, work), Some(job + 10));
+                });
+            }
+        });
+        let rounds = rounds.lock().expect("the rounds");
+        assert_eq!(rounds.iter().sum::<usize>(), 3);
+        *rounds == [1, 2]
+    });
+    assert!(gathered);
+}
+
+/// Three jobs, all in rounds that began, and a fourth whose round goes on until each of the three has its answer. Mostly
+/// two of them share a round, so one has its answer from the other. Break: let whoever has an answer wait for its turn at a
+/// round.
+#[test]
+fn who_has_an_answer_waits_for_no_later_round() {
+    let meet = || {
+        let line = Together::<u8, u8>::default();
+        let answers = |jobs: Vec<u8>| jobs.iter().map(|job| job + 10).collect::<Vec<_>>();
+        let (began, begins) = channel();
+        let (left, leaves) = channel();
+        let (sent, comes) = channel();
+        let one_leaves = || {
+            let left = leaves.recv_timeout(Duration::from_secs(20));
+            left.expect("whoever has an answer leaves");
+        };
+        thread::scope(|scope| {
+            let (line, answers) = (&line, &answers);
+            let (first, gone) = (began.clone(), left.clone());
+            scope.spawn(move || {
+                let answer = line.done(1, |jobs| {
+                    first.send(jobs.len()).expect("a listener");
+                    comes.iter().take(2).for_each(drop);
+                    answers(jobs)
+                });
+                assert_eq!(answer, Some(11));
+                gone.send(()).expect("a listener");
+            });
+            let mut begun = begins.recv().expect("the first round");
+            for job in [2, 3] {
+                let (began, left, sent) = (began.clone(), left.clone(), sent.clone());
+                scope.spawn(move || {
+                    sent.send(()).expect("a listener");
+                    let answer = line.done(job, |jobs| {
+                        began.send(jobs.len()).expect("a listener");
+                        answers(jobs)
+                    });
+                    assert_eq!(answer, Some(job + 10));
+                    left.send(()).expect("a listener");
+                });
+            }
+            while begun < 3 {
+                begun += begins.recv().expect("a round");
+            }
+            let last = line.done(4, |jobs| {
+                (0..3).for_each(|_| one_leaves());
+                answers(jobs)
+            });
+            assert_eq!(last, Some(14));
+        });
+    };
+    (0..20).for_each(|_| meet());
 }

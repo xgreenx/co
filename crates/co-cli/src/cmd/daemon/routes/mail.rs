@@ -19,12 +19,11 @@ use super::Handlers;
 use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
-    /// The handlers of a member's inbox and of who wrote to whom.
+    /// The handlers of a member's inbox.
     pub fn mail(&self) -> Handlers {
         let identify = &self.identify;
         let reading = self.reading();
         vec![
-            self.carried.clone(),
             Arc::new(Served::<InboxRoute, _>::of(
                 reading.clone(),
                 identify.clone(),

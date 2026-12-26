@@ -58,7 +58,6 @@ use co_core::{
     Refusal,
     System,
     SystemClock,
-    company::PUBLIC_REPOSITORIES,
     daemon::ask,
 };
 use co_github::{
@@ -140,13 +139,12 @@ impl Command for ShimsArgs {
                 let clones = ctx.company.build().path().join("git-hooks/public.config");
                 // git says nothing of an included file that is missing.
                 if app
-                    && !PUBLIC_REPOSITORIES.is_empty()
                     && fs::read_to_string(&clones).ok() != Some(PublicClones.to_string())
                 {
                     writeln!(
                         ctx.out,
-                        "co shims: {} is not what `co hook clones` prints, so a clone of a public repository may lack its \
-                         hooks and address: write it there",
+                        "co shims: {} is not what `co hook clones` prints, so the company's checkout may lack its settings, and a \
+                         clone of a public repository its hooks and address: write it there",
                         clones.display()
                     )
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
@@ -569,14 +567,15 @@ impl RealGh<'_> {
                 (None, self.tip(&cwd)?)
             }
         };
-        let files = match own {
-            Some(_) => Vec::new(),
+        let (files, lines) = match own {
+            Some(_) => (Vec::new(), None),
             None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
         };
         let change = CrowdAsk {
             repo: repo.parse()?,
             own,
             files,
+            lines,
             text: text.to_owned(),
             tip,
             draft: opening.kind == OpeningKind::Drafted,
@@ -606,10 +605,26 @@ impl RealGh<'_> {
         Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
-    /// The paths that the commits of the folder `cwd` change since they left origin's `base`.
-    fn changed(&self, cwd: &Path, base: &str) -> Result<Vec<String>, Refusal> {
+    /// The paths that the commits of the folder `cwd` change since they left origin's `base`, and how many lines.
+    fn changed(
+        &self,
+        cwd: &Path,
+        base: &str,
+    ) -> Result<(Vec<String>, Option<u64>), Refusal> {
         let since = format!("origin/{base}...HEAD");
-        self.git_lines(cwd, &["diff", "--name-only", "--no-ext-diff", &since])
+        let args = ["diff", "--raw", "--shortstat", "--no-ext-diff", &since];
+        let told = self.git_lines(cwd, &args)?;
+        // `:100644 100644 1f2e3d4 5c6b7a8 M<tab>src/a.rs`, a renamed one with its new path last.
+        let files = told.iter().filter(|line| line.starts_with(':'));
+        let files = files.filter_map(|line| Some(line.rsplit_once('\t')?.1.to_owned()));
+        // ` 2 files changed, 10 insertions(+), 3 deletions(-)` stands below them.
+        let sum = told.last().filter(|line| line.starts_with(' '));
+        let lines = sum.map(|sum| {
+            let parts = sum.split(',').skip(1);
+            let counts = parts.filter_map(|part| part.split_whitespace().next());
+            counts.filter_map(|count| count.parse::<u64>().ok()).sum()
+        });
+        Ok((files.collect(), lines))
     }
 
     /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.

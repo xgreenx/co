@@ -67,7 +67,8 @@ impl fmt::Display for GitValue {
     }
 }
 
-/// git's config for the clones of the repositories strangers read: each includes the file that holds the address its
+/// git's config for the company's checkout and the clones of the repositories strangers read. The checkout and its worktrees
+/// include the company's own file, `build/git-hooks/company/config`; each clone includes the file that holds the address its
 /// commits carry and its hooks. A clone is known by its remote, in every spelling GitHub takes: any case, and more slashes
 /// than one.
 #[derive(Clone, Copy, Debug)]
@@ -87,7 +88,16 @@ impl PublicClones {
     /// The file of a company whose checkout and public repositories these are.
     pub fn of(checkout: &str, public: &[&str]) -> String {
         let mut text =
-            "# Written by `co hook clones` from `public` in company.toml.\n".to_owned();
+            "# Written by `co hook clones` from `checkout` and `public` in company.toml.\n"
+                .to_owned();
+        text += "# The checkout and its worktrees\n";
+        // git names a worktree by its folder below the checkout's own.
+        for folder in [".git", ".git/worktrees/"] {
+            text += &format!(
+                "[includeIf \"gitdir:~/{checkout}/{folder}\"]\n\tpath = \
+                 ~/{checkout}/build/git-hooks/company/config\n"
+            );
+        }
         for repo in public {
             text += &format!("# {repo}\n");
             let slashes = repo.replace('/', "/**/");
@@ -121,8 +131,8 @@ pub struct Difference {
 }
 
 impl GitSettings {
-    /// The company's: no helper but the App's for github.com, which needs the repository's path, no ssh, and in a clone
-    /// of a repository strangers read the settings [`PublicClones`] names.
+    /// The company's: no helper but the App's for github.com, which needs the repository's path, no ssh, and in its
+    /// checkout and a clone of a repository strangers read the settings [`PublicClones`] names.
     pub const SESSION: GitSettings = GitSettings {
         config: &[
             ("credential.helper", GitValue::Text("")),

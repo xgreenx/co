@@ -1,7 +1,10 @@
 //! Whose memory still holds a row they ended, until they begin an empty conversation.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs::{
         self,
@@ -22,11 +25,16 @@ use co_core::{
     Every,
     Finished,
     ForWhom,
+    Found,
     Left,
+    LookEnded,
+    LookOpened,
     MANAGER,
     PrRow,
     PushRef,
     TEAM_LEAD,
+    TakeSaid,
+    Taken,
     TaskId,
     Verdict,
 };
@@ -199,6 +207,78 @@ fn a_member_that_ended_a_row_waits_for_its_empty_conversation() -> Outcome {
     assert_eq!(desk.awaiting()?, [("local_dev-row".to_owned(), ended)]);
     desk.begins("dev-row", "c-3", CLEARED, true)?;
     assert_eq!(desk.awaiting()?, []);
+    Ok(())
+}
+
+/// The take of `row` by dev-row.
+fn takes(row: &str) -> Taken {
+    Taken {
+        role: "developer".to_owned(),
+        member: "local_dev-row".to_owned(),
+        name: "dev-row".to_owned(),
+        row: row.to_owned(),
+        repos: Vec::new(),
+        said: TakeSaid::default(),
+    }
+}
+
+/// Dev-row lets `row` go, with its work on `branch`.
+fn leaves(row: &str, branch: Option<PushRef>) -> Left {
+    let said = || "said".to_owned();
+    Left {
+        name: "dev-row".to_owned(),
+        row: row.to_owned(),
+        waits: Vec::new(),
+        branch,
+        done: said(),
+        left: said(),
+        tried: said(),
+        known: said(),
+        changes: said(),
+        because: None,
+        back: None,
+        handed_on: BTreeMap::new(),
+    }
+}
+
+/// Dev-row begins anew after it let row A go, and the row ends at its merge. Break: end the conversation of a member for a
+/// row that it no longer had.
+#[test]
+fn a_rows_end_counts_for_nobody_who_let_it_go() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    desk.write_as("dev-row", takes("A"))?;
+    let pushed = PushRef {
+        repo: REPO.parse()?,
+        branch: "gate".to_owned(),
+    };
+    desk.write_as("dev-row", leaves("A", Some(pushed)))?;
+    desk.begins("dev-row", "c-1", HEARD, true)?;
+    let desk = desk.later();
+    desk.logs_end(MANAGER, "A", None)?;
+    assert_eq!(desk.awaiting()?, []);
+    Ok(())
+}
+
+/// Dev-row took row A, and dev-two writes its end after a look. Breaks: end the conversation of whoever writes the line; or
+/// count a word on a look.
+#[test]
+fn a_rows_end_counts_for_whoever_took_it() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    for (key, conversation) in [("dev-row", "c-1"), ("dev-two", "c-2")] {
+        desk.begins(key, conversation, HEARD, false)?;
+    }
+    desk.write_as("dev-row", takes("**A**"))?;
+    let desk = desk.later();
+    let seen = LookEnded {
+        row: "A".to_owned(),
+        found: Found::Works("the page shows both rows".to_owned()),
+    };
+    desk.write_as("dev-two", seen)?;
+    assert_eq!(desk.awaiting()?, []);
+    desk.logs_end("dev-two", "A", None)?;
+    let awaiting = desk.awaiting()?;
+    let sessions: Vec<_> = awaiting.iter().map(|(session, _)| session).collect();
+    assert_eq!(sessions, ["local_dev-row"]);
     Ok(())
 }
 
@@ -375,23 +455,7 @@ fn a_row_let_go_before_it_was_begun_ends_no_conversation() -> Outcome {
         if let Some(row) = named {
             desk.write_as("dev-row", request(row))?;
         }
-        desk.write_as(
-            "dev-row",
-            Left {
-                name: "dev-row".to_owned(),
-                row: "A".to_owned(),
-                waits: Vec::new(),
-                branch,
-                done: "said".to_owned(),
-                left: "said".to_owned(),
-                tried: "said".to_owned(),
-                known: "said".to_owned(),
-                changes: "said".to_owned(),
-                because: None,
-                back: None,
-                handed_on: BTreeMap::new(),
-            },
-        )?;
+        desk.write_as("dev-row", leaves("A", branch))?;
         Ok(desk.awaiting()?.len())
     };
     let branch = PushRef {
@@ -448,6 +512,34 @@ fn a_member_that_waits_takes_no_row_and_hears_of_none() -> Outcome {
     desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     desk.co("dev-row").take(desk.id(), "F")?;
+    Ok(())
+}
+
+/// Break: give a last look to a member whose memory of its row goes first.
+#[test]
+fn a_member_that_waits_gets_no_look_before_its_empty_conversation() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.logs_end("dev-row", "A", None)?;
+    let opened = LookOpened {
+        row: "F".to_owned(),
+        requests: BTreeSet::from([pull("https://github.com/acme/shop/pull/7")]),
+    };
+    desk.write_as(MANAGER, opened)?;
+    let free = [Subtask {
+        task: desk.id().clone(),
+        row: "F".to_owned(),
+    }];
+    let gets = || -> Outcome<bool> {
+        let staff = Roster::of(desk.store())?;
+        let member = staff.member("dev-row").ok_or("a member")?;
+        Ok(desk.co(TEAM_LEAD).look_at_rest(member, &staff, &free)?)
+    };
+    assert!(!gets()?, "its memory goes first");
+    desk.begins("dev-row", "c-2", CLEARED, true)?;
+    assert!(gets()?);
     Ok(())
 }
 

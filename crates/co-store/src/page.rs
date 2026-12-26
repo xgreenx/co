@@ -244,6 +244,7 @@ impl Page {
                 page += &format!("    {stage}\n");
             }
         }
+        let mut named = BTreeSet::new();
         let ended = task
             .events
             .iter()
@@ -253,17 +254,16 @@ impl Page {
                     Some(end)
                 }
                 _ => None,
-            });
+            })
+            .filter(|end| named.insert(end.row.as_str()));
         let mut ended = ended.take(ENDED_SHOWN).peekable();
         if ended.peek().is_some() {
             page += "the last that ended, with what was seen of them live and how each sentence stood\n";
         }
         for end in ended {
-            page += &format!(
-                "  {}: {}\n",
-                end.row,
-                end.seen.as_deref().unwrap_or("changes no program")
-            );
+            let seen = end.seen.clone().or_else(|| task.look_tells(&end.row));
+            let seen = seen.as_deref().unwrap_or("changes no program");
+            page += &format!("  {}: {seen}\n", end.row);
             for part in &end.parts {
                 let stands = part
                     .row

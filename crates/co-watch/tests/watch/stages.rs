@@ -26,6 +26,7 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    SeenOnce,
     Sha,
     StaffLimits,
     TakeSaid,
@@ -433,6 +434,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         warned: false,
         ran_out: false,
         files: Vec::new(),
+        lines: None,
         alone: false,
         took: 0,
         together: None,
@@ -1075,9 +1077,10 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
     says(Body::from(LookWaits {
         row: row(),
         on: "a guest".to_owned(),
+        seen: Some(SeenOnce::Event("the door opens".to_owned())),
     }));
-    let waits = "whether it works, and waits for: a guest";
-    oven(Stage::Merged, "merged, last look by rel-1", waits);
+    let waits = "waits for: a guest, to be seen once this happened: the door opens";
+    oven(Stage::Merged, "merged, last look", waits);
     says(Body::from(LookEnded {
         row: row(),
         found: Found::Fails("it stays cold".to_owned()),

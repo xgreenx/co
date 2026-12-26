@@ -9,6 +9,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::OsStr,
     fs::{
         self,
         File,
@@ -67,6 +68,7 @@ use rustix::{
     },
 };
 use serde::{
+    Deserialize,
     Serialize,
     de::DeserializeOwned,
 };
@@ -95,6 +97,8 @@ const SETTLED: &str = "settled";
 pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// The kind of [`Runs::github`].
+const GITHUB: &str = "github";
 /// The most of a run's output that is read, from its end, in bytes.
 const OUTPUT: u64 = 4 << 20;
 /// How many ends say how long a command usually takes, and with how few nothing says it.
@@ -142,9 +146,37 @@ impl RunsError {
         let path = path.to_owned();
         move |source| RunsError::Io { path, source }
     }
+
+    fn json(path: &Path) -> impl FnOnce(serde_json::Error) -> RunsError {
+        let path = path.to_owned();
+        move |source| RunsError::Json { path, source }
+    }
 }
 
 impl Refuses for RunsError {}
+
+/// How GitHub's machines ended the tests of a run, as the daemon tells the process that waits for it. That process may be
+/// of another version than the daemon, so no version takes a field away or gives it another meaning.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedEnd {
+    /// Whether they passed.
+    pub passed: bool,
+    /// What the run's log says of them.
+    pub says: String,
+}
+
+impl HostedEnd {
+    /// The end that stands in `file`, which [`Runs::hears_of`] laid; none before it came.
+    pub fn told(file: &Path) -> Result<Option<HostedEnd>, RunsError> {
+        let laid = fs::read_to_string(file).map_err(RunsError::io(file))?;
+        // The first line is the run's number, and a line without its end is still being written.
+        let end = laid
+            .split_inclusive('\n')
+            .find(|line| line.starts_with('{') && line.ends_with('\n'));
+        end.map(|line| serde_json::from_str(line).map_err(RunsError::json(file)))
+            .transpose()
+    }
+}
 
 /// The runs that the queue's folder holds, by number.
 #[derive(Debug, Default)]
@@ -289,12 +321,12 @@ impl Runs {
         self.folder.join(format!("{id}.{kind}"))
     }
 
-    /// The file that is written each time GitHub ended a workflow run of `commit`, once [`Runs::hears_of`] laid it.
+    /// The file by which the run that pushed `commit` hears how GitHub's machines ended it, once [`Runs::hears_of`] laid it.
     pub fn github(&self, commit: &Sha) -> PathBuf {
-        self.folder.join(format!("{commit}.github"))
+        self.folder.join(format!("{commit}.{GITHUB}"))
     }
 
-    /// Lays [`Runs::github`] for run `id`, so that the end of a workflow run of `commit` is written there.
+    /// Lays [`Runs::github`] for run `id`, so that the end of its tests is written there.
     pub fn hears_of(&self, commit: &Sha, id: u64) -> Result<PathBuf, RunsError> {
         let file = self.github(commit);
         fs::write(&file, format!("{id}\n")).map_err(RunsError::io(&file))?;
@@ -314,7 +346,7 @@ impl Runs {
         let unread = |error| RunsError::io(&self.folder)(error);
         for file in fs::read_dir(&self.folder).map_err(unread)? {
             let path = file.map_err(unread)?.path();
-            if path.extension().is_none_or(|kind| kind != "github") {
+            if path.extension().is_none_or(|kind| kind != GITHUB) {
                 continue;
             }
             let written = path.metadata().and_then(|file| file.modified());
@@ -329,14 +361,48 @@ impl Runs {
         Ok(())
     }
 
-    /// Writes that GitHub ended a workflow run of `commit`, where a run waits for that.
-    pub fn ended_on_github(&self, commit: &Sha, at: At) -> Result<(), RunsError> {
+    /// Each open run that has not heard yet how GitHub's machines ended it, by the commit that it pushed.
+    pub fn on_github(&self) -> Result<Vec<(Sha, What)>, RunsError> {
+        let unread = |error| RunsError::io(&self.folder)(error);
+        let mut waiting = Vec::new();
+        for file in fs::read_dir(&self.folder).map_err(unread)? {
+            let path = file.map_err(unread)?.path();
+            let kind = path.extension().and_then(OsStr::to_str);
+            let commit = path.file_stem().and_then(OsStr::to_str);
+            let commit = commit.and_then(|commit| commit.parse::<Sha>().ok());
+            let Some(commit) = commit.filter(|_| kind == Some(GITHUB)) else {
+                continue;
+            };
+            let Some(id) = self.pushed(&commit)? else {
+                continue;
+            };
+            if HostedEnd::told(&path)?.is_some() {
+                continue;
+            }
+            match self.one(id) {
+                Ok(seen) if seen.state.open() => waiting.push((commit, seen.entry.what)),
+                Ok(_) | Err(RunsError::Unknown(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(waiting)
+    }
+
+    /// Tells the run that pushed `commit` how GitHub's machines ended it; nothing where none waits for that.
+    pub fn ended_on_github(
+        &self,
+        commit: &Sha,
+        end: &HostedEnd,
+    ) -> Result<(), RunsError> {
         let file = self.github(commit);
         let laid = fs::OpenOptions::new().append(true).open(&file).if_there();
         let Some(mut laid) = laid.map_err(RunsError::io(&file))? else {
             return Ok(());
         };
-        writeln!(laid, "{at}").map_err(RunsError::io(&file))
+        let mut line = serde_json::to_string(end).map_err(RunsError::json(&file))?;
+        line.push('\n');
+        laid.write_all(line.as_bytes())
+            .map_err(RunsError::io(&file))
     }
 
     /// Where a run's output stands.
@@ -537,10 +603,7 @@ impl Runs {
         Used::file(bytes.len());
         serde_json::from_slice(&bytes)
             .map(Some)
-            .map_err(|source| RunsError::Json {
-                path: path.to_owned(),
-                source,
-            })
+            .map_err(RunsError::json(path))
     }
 
     /// Whether somebody holds the lock at `path`.
