@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_cli::cmd::settings::head::HeadCheck;
+use co_cli::provenance::Provenance;
 use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Env, Home};
@@ -1395,6 +1396,22 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
         .split_once("Main has these already, which stop no merge:")
         .map(|(_, had)| had);
     assert!(had.is_some_and(|had| had.contains(STALE.1)), "{refused}");
+    Ok(())
+}
+
+/// A key that this program does not know stops the merge that brings it, by the key and the program's version: once merged
+/// it would stop every command. Breaks: compare the merge's faults with nothing; or name no version, and nobody knows
+/// what the request waits for.
+#[test]
+fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() -> Outcome {
+    let origin = Origin::open()?;
+    let later = origin.commit("main~0", "build/company.toml", "\nof_a_later_version = true\n")?;
+    let refused = origin
+        .lets(COMPANY, &later)?
+        .expect_err("a key nobody reads stops the merge");
+    assert!(refused.contains("of_a_later_version"), "{refused}");
+    let runs = format!("of {}, which runs here", Provenance::here());
+    assert!(refused.contains(&runs), "{refused}");
     Ok(())
 }
 
