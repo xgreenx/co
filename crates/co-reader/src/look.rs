@@ -13,7 +13,7 @@ use co_core::{
     Approvals, Beginning as _, ClosedTasks, Command, CommandRunner, DecisionId, Env, ORIGIN_MAIN, OneLine as _,
     PullRequestRef, RunError,
 };
-use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
+use co_github::{GitHub, GitHubError, Head, LoginFile as _, SearchHit, SearchKind};
 use co_ledger::LogError;
 use co_ledger::decisions::{Decision, Ledger};
 use co_store::store::ReadStore;
@@ -343,7 +343,7 @@ impl World<'_> {
     }
 
     fn run(&self, command: Command<'_>, fine: &[i32]) -> Result<String, LookError> {
-        let mut env = self.env.clone().real().for_repo();
+        let mut env = self.env.clone().real().for_repo().past_closed_login();
         env.0.insert(OsString::from("GIT_OPTIONAL_LOCKS"), OsString::from("0"));
         let done = self.runner.run(&command.env(env))?;
         let done = match done.code {

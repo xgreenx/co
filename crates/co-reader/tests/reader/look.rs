@@ -43,6 +43,7 @@ struct Desk {
     store: Store,
     github: FakeGitHub,
     approvals: Approvals,
+    env: Env,
 }
 
 /// The server's answer to a tool call.
@@ -116,6 +117,7 @@ impl Desk {
             suite,
             github,
             approvals: config.approvals,
+            env: Env::current(),
         };
         desk.decide();
         desk
@@ -182,7 +184,7 @@ impl Desk {
             closed: Build::compiled().closed_tasks().expect("notes.toml reads"),
             runner: &runner,
             co: self.co(),
-            env: Env::current(),
+            env: self.env.clone(),
         };
         let mut out = Vec::new();
         Server::new(&world)
@@ -402,4 +404,23 @@ fn a_pull_request_from_outside_is_not_shown() {
     );
     assert!(listed.contains("left out: 1,"), "{listed}");
     desk.refusal(&format!(r#"{{"name": "pull", "arguments": {{"link": "{theirs}"}}}}"#));
+}
+
+/// Break: start gh without the empty settings: it ends at the login that it may not read.
+#[test]
+fn gh_s_help_is_read_while_its_login_is_closed() {
+    let mut desk = Desk::open();
+    let home = desk.at("home");
+    fs::create_dir(&home).expect("a home");
+    let gh = home.join("gh");
+    gh.script("#!/bin/sh\necho \"help of $*\"\n").expect("a gh");
+    gh.login_closes(&home).expect("it closes");
+    for (name, value) in [
+        ("HOME", home.display().to_string()),
+        ("PATH", format!("{}:/usr/bin:/bin", home.display())),
+    ] {
+        desk.env.0.insert(name.into(), value.into());
+    }
+    let help = desk.answer(r#"{"name": "help", "arguments": {"command": "gh pr view"}}"#);
+    assert!(help.contains("pr view"), "{help}");
 }
