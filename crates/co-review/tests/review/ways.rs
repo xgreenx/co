@@ -190,8 +190,11 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
     let changed = changed.iter().map(|(name, ways)| Changed {
         name: (*name).to_owned(),
         new: false,
-        at: at(1),
-        body: 1..9,
+        at: Place {
+            file: "src/net.rs".to_owned(),
+            line: 1,
+        },
+        body: 1..2,
         callers: Vec::new(),
         above: ways.len(),
         ways: ways.to_vec(),
@@ -310,5 +313,39 @@ fn a_verdict_answers_each_trace_once() -> Outcome {
     let more = case.before_by("peer", &more)?.ok_or("asked nothing")?;
     assert_eq!(places(&more), ["1. command `co one` at src/cmd.rs:10"]);
     assert!(more.contains("`new::rule`, changed"), "{more}");
+    Ok(())
+}
+
+/// Breaks: know a function by its name alone, and one that a push makes stricter again is asked about no more; or mark it
+/// by its whole file, or by its comments, and each push asks again.
+#[test]
+fn a_trace_comes_back_once_its_function_changes_again() -> Outcome {
+    let mut case = Case::of_traces()?;
+    let index = reaches(&[("rule::typed", &[way("co one", 10, &[])])]);
+    let answer = TraceEntry {
+        trace: Number::One(1),
+        cannot: "it hands down nothing",
+    };
+    case.before_by("peer", &index)?;
+    let given = case.traces_weighed("peer", &[], &[], &[answer])?;
+    assert!(given.refused.is_none(), "{given:?}");
+    let pushes: [(&str, &[&str], bool); 4] = [
+        ("c", &["fn go() {}", "fn test_of_go() { go() }"], false),
+        ("d", &["fn go() { strict() }", "fn test_of_go() { go() }"], true),
+        ("e", &["    fn go() { strict() }", "fn test_of_go() {}"], false),
+        ("f", &["fn go() {}", "fn test_of_go() {}"], false),
+    ];
+    for (head, lines, asked) in pushes {
+        case.push(&head.repeat(40), lines);
+        let put = case.before_by("peer", &index)?.unwrap_or_default();
+        assert_eq!(put.contains("`rule::typed`, changed"), asked, "{head}: {put}");
+        if asked {
+            let answer = TraceEntry {
+                trace: Number::One(1),
+                cannot: "it still hands down nothing",
+            };
+            case.traces_weighed("peer", &[], &[], &[answer])?;
+        }
+    }
     Ok(())
 }

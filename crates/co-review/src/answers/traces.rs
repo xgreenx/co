@@ -1,15 +1,19 @@
 //! The traces of a change: how a person or a program comes to a function that it changed. A reviewer is asked about each.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
 
 use co_callers::{Entries, Reaches};
 use co_core::Sha;
-use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use super::{AnswerRow, Grounds, RowBody};
 use crate::outside::CallKind;
+
+/// How many bytes the mark of a function's code has.
+const MARK: usize = 8;
 
 /// What a trace is known by at a later head.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -130,9 +134,25 @@ pub(crate) struct Traced {
     /// The functions whose traces are not shown, since they reach too many entry points.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) wide: Vec<Reached>,
-    /// Every changed function that a trace starts from at this head.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    from: Vec<String>,
+    /// Every changed function that a trace starts from at this head, with a mark of its code.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    from: BTreeMap<String, String>,
+}
+
+/// Where a changed function stands at the head.
+pub(crate) struct Start {
+    name: String,
+    pub(crate) file: String,
+    lines: Range<u32>,
+}
+
+impl Start {
+    /// The code of it in `text`, that of its file, without comments, empty lines and indents.
+    fn code<'t>(&self, text: &'t str) -> impl Iterator<Item = &'t str> {
+        let first = self.lines.start.saturating_sub(1) as usize;
+        let lines = text.lines().skip(first).take(self.lines.len()).map(str::trim);
+        lines.filter(|line| !line.is_empty() && !line.starts_with("//"))
+    }
 }
 
 impl Traced {
@@ -148,7 +168,7 @@ impl Traced {
         let mut traces: Vec<&co_callers::Trace<'_>> = called.collect();
         traces.sort_by_key(|one| one.order());
         let traces: Vec<Trace> = traces.into_iter().map(Trace::of).collect();
-        let from: IndexSet<&String> = traces.iter().map(|one| &one.id.changed).collect();
+        let from = traces.iter().map(|one| (one.id.changed.clone(), String::new()));
         let wide = wide.into_iter().map(|(changed, entries)| Reached {
             name: changed.name.clone(),
             entries,
@@ -156,9 +176,37 @@ impl Traced {
         Traced {
             past: 0,
             wide: wide.collect(),
-            from: from.into_iter().cloned().collect(),
+            from: from.collect(),
             traces,
         }
+    }
+
+    /// Where each function that a trace starts from stands, by what `reaches` tells of it.
+    pub(crate) fn starts(&self, reaches: &Reaches) -> Vec<Start> {
+        let changed = reaches.changed.iter().filter(|one| self.from.contains_key(&one.name));
+        let starts = changed.map(|one| Start {
+            name: one.name.clone(),
+            file: one.at.file.clone(),
+            lines: one.body.clone(),
+        });
+        starts.collect()
+    }
+
+    /// The same, each function marked by its code: `starts` tells where it stands and `text` the text of a file.
+    pub(crate) fn marked<'t>(mut self, starts: &[Start], text: impl Fn(&str) -> Option<&'t str>) -> Traced {
+        // Two functions of one name have one mark.
+        let mut code: BTreeMap<&str, Sha256> = BTreeMap::new();
+        for start in starts {
+            let own = code.entry(&start.name).or_default();
+            for line in text(&start.file).into_iter().flat_map(|text| start.code(text)) {
+                own.update(line);
+                own.update("\n");
+            }
+        }
+        for (name, code) in code {
+            self.from.insert(name.to_owned(), hex::encode(&code.finalize()[..MARK]));
+        }
+        self
     }
 
     /// The traces alone, without the word on what is not shown.
@@ -171,7 +219,7 @@ impl Traced {
 
     /// Leaves at most `most` for the reviewer `session`, by the lines `rows` of the pull request: those that no other
     /// reviewer has at this head come first. One that answered at an earlier head is asked again only what it left open,
-    /// and what starts from a function that no head before had.
+    /// and what starts from a function whose code no head before had.
     pub(crate) fn pick(mut self, rows: &[AnswerRow], session: &str, sha: &Sha, most: usize) -> Traced {
         let put = rows.iter().filter_map(|row| match &row.body {
             RowBody::TracesPut { traced, .. } => Some((row, traced)),
@@ -180,12 +228,13 @@ impl Traced {
         let (here, before): (Vec<_>, Vec<_>) = put.partition(|(row, _)| row.sha == *sha);
         let answered = TraceAnswered::of(rows, session);
         if !answered.is_empty() {
-            let known: HashSet<&String> = before.iter().flat_map(|(_, traced)| &traced.from).collect();
+            let known: HashSet<(&String, &String)> = before.iter().flat_map(|(_, traced)| &traced.from).collect();
             let mine = before.iter().filter(|(row, _)| row.session == session);
             let mine: HashSet<&TraceId> = mine.flat_map(|(_, traced)| &traced.traces).map(|one| &one.id).collect();
             self.traces.retain(|one| {
                 let open = mine.contains(&one.id) && !answered.contains_key(&one.id);
-                open || !known.contains(&one.id.changed)
+                let mark = self.from.get_key_value(&one.id.changed);
+                open || mark.is_none_or(|mark| !known.contains(&mark))
             });
         }
         let others = here.iter().filter(|(row, _)| row.session != session);

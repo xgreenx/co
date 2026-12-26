@@ -82,6 +82,9 @@ impl Company<'_, Store> {
                 return Ok(None);
             };
             let all = Traced::all(reaches, log.stricter().unwrap_or_default());
+            let starts = all.starts(reaches);
+            texts.fetch(starts.iter().map(|start| start.file.as_str()))?;
+            let all = all.marked(&starts, |file| texts.read.get(file)?.as_deref());
             // It is picked in the write that records it, so two reviewers at one moment do not get the same.
             self.store.write(|write| {
                 let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
