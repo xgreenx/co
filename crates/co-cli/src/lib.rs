@@ -82,7 +82,7 @@ use cmd::{
     agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
     disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
     limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs,
-    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, run::start::StartCommand,
+    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
     self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs,
     task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
     update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
@@ -940,9 +940,6 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
-    /// `cargo` and `forge`: each with its own words, queued where they compile.
-    #[command(flatten)]
-    Start(StartCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
@@ -987,7 +984,6 @@ impl Command for Area {
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
-            Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
         }
@@ -1043,7 +1039,6 @@ impl Command for Area {
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
-            Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
         }

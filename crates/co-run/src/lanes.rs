@@ -469,19 +469,13 @@ impl Lanes {
         self.programs.iter().any(|program| program.starts(command))
     }
 
-    /// Whether a member starts `command` through the queue alone, where the settings name what is started by hand: as
-    /// [`Lanes::queues`] says.
+    /// Whether a member starts `command` through the queue alone: the queue starts it, or the build in it, and the
+    /// settings don't leave it to be started by hand. One that asks for its help, its version or a list of its tests is free.
     pub fn queued_only(&self, command: &[String]) -> bool {
-        self.by_hand.is_some() && self.queues(command)
-    }
-
-    /// Whether `command` goes into the queue: the queue starts it, or the build in it, and the settings don't leave it to
-    /// be started by hand. One that asks for its help, its version or a list of its tests is free.
-    pub fn queues(&self, command: &[String]) -> bool {
         let asks = |word: &String| ["--help", "-h", "--version", "-V", "--list"].contains(&word.as_str());
         let own = command.iter().take_while(|word| *word != "--");
         let builds = |run: ProgramRun| self.starts(&run.build);
-        let queued = self.starts(command) || ProgramRun::of(command).is_some_and(builds);
+        let queued = self.by_hand.is_some() && (self.starts(command) || ProgramRun::of(command).is_some_and(builds));
         queued && !self.free(command) && !own.into_iter().any(asks)
     }
 

@@ -12,9 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use co_core::{Clock, Env, Exited, Pid, Refusal, Refuses};
-
-use crate::builds::PastBuilds as _;
+use co_core::{Clock, Exited, Pid, Refusal, Refuses};
 use jiff::SignedDuration;
 use rustix::process::{Signal, getpgrp, kill_process_group};
 use signal_hook::consts::SIGTERM;
@@ -438,7 +436,6 @@ impl Turn {
                     .args(&words)
                     .env(PLACE, self.entry.place.unwrap_or(1).to_string())
                     .env(WAITS, self.runs.waits(self.entry.id))
-                    .envs(Env::current().without_builds().0)
                     .current_dir(&what.clone);
                 command
             }
@@ -459,10 +456,7 @@ impl Turn {
                     Err(error) => return End::Unstarted(error.to_string()),
                 }
                 let mut command = Command::new(&words[0]);
-                command
-                    .args(&words[1..])
-                    .envs(Env::current().without_builds().0)
-                    .current_dir(what.clone.join(&what.folder));
+                command.args(&words[1..]).current_dir(what.clone.join(&what.folder));
                 command
             }
         };
