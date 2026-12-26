@@ -886,8 +886,8 @@ fn a_change_that_a_flag_hides_is_dropped_before_the_write_decides() {
     }
 }
 
-/// A git that reads can outlive a killed writer and write the index beside the next one. The three meet, so none waits
-/// for another. The first three settle a store that no write counted yet, the next three ask before the write takes the
+/// A git that reads can outlive a killed writer and write the index beside the next one. They meet, so none waits
+/// for another. The first three settle a store that no write counted yet, the next two ask before the write takes the
 /// lock. Breaks: start them on threads of their own without the lock; ask them in turn.
 #[test]
 fn the_questions_of_a_write_are_asked_at_once_and_those_under_the_lock_hold_it() {
@@ -899,11 +899,11 @@ fn the_questions_of_a_write_are_asked_at_once_and_those_under_the_lock_hold_it()
             let (opens, gate) = mpsc::channel::<()>();
             let mut open = gates.lock().expect("the gates");
             open.push(opens);
-            if open.len() == 3 {
+            if open.len() == if call.holds() { 3 } else { 2 } {
                 open.clear();
             }
             drop(open);
-            // It ends once the third is here and lets every gate go.
+            // It ends once the last is here and lets every gate go.
             let alone = gate.recv_timeout(Duration::from_secs(20))
                 == Err(mpsc::RecvTimeoutError::Timeout);
             meet.send((call.holds(), !alone)).expect("the test listens");
@@ -915,7 +915,7 @@ fn the_questions_of_a_write_are_asked_at_once_and_those_under_the_lock_hold_it()
     drop(store);
     assert_eq!(
         met.iter().collect::<Vec<_>>(),
-        [[(true, true); 3], [(false, true); 3]].concat()
+        [vec![(true, true); 3], vec![(false, true); 2]].concat()
     );
 }
 
@@ -960,7 +960,67 @@ fn a_line_that_a_cut_writer_left_after_the_look_is_dropped() {
     }
 }
 
-/// Breaks: take the look's answer though a write landed since, or though a commit that no writer counted did.
+/// A write that waits its turn asks under the lock for the files of the one before it alone, and still drops a line
+/// that no write made. Breaks: settle the store wherever another write was at work, or take its files for whole unasked.
+#[test]
+fn a_write_that_waited_for_another_settles_only_an_edit() {
+    for forged in [false, true] {
+        let fixture = GitStore::opened();
+        fixture.next_write();
+        let (begin, begun) = mpsc::channel();
+        let (look, looked) = mpsc::channel();
+        let looked = Mutex::new(looked);
+        let other = fixture.store_with(Watched::new(move |call| {
+            if call.sub == "fast-import" {
+                begin.send(()).expect("the next write waits");
+                let looked = looked.lock().expect("the look");
+                looked
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("a look while this write holds the lock");
+            }
+            call.run()
+        }));
+        let log = fixture.root().join(LOG);
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&held);
+        let store = fixture.store_with(Watched::new(move |call| {
+            if call.holds() {
+                seen.lock().expect("the gits").push(call.sub.to_owned());
+                return call.run();
+            }
+            if call.sub == "status" && forged {
+                forge(&log);
+            }
+            let done = call.run();
+            if call.sub == "status" {
+                look.send(()).expect("the other write waits");
+            }
+            done
+        }));
+        let (written, _) = Warnings::during(|| {
+            thread::scope(|scope| {
+                scope.spawn(|| other.judge("theirs"));
+                begun
+                    .recv_timeout(Duration::from_secs(20))
+                    .expect("the other write holds the lock");
+                store.write(|write| {
+                    assert!(!write.read_log(TASK)?.contains("forged"));
+                    write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")
+                })
+            })
+        });
+        written.expect("the write");
+        let held = held.lock().expect("the gits").clone();
+        match forged {
+            false => assert_eq!(held, ["ls-tree", "fast-import"]),
+            true => assert!(held.contains(&"checkout".to_owned()), "{held:?}"),
+        }
+        assert!(fixture.committed(LOG).contains("theirs"));
+        fixture.assert_only_the_write();
+    }
+}
+
+/// Breaks: go on from the commit the look saw though a write landed since, or though a commit that no writer counted did.
 #[test]
 fn a_commit_between_the_look_and_the_lock_stays_below_the_write() {
     for counted in [true, false] {
@@ -1712,8 +1772,8 @@ fn a_write_starts_one_git_under_the_lock() {
     write();
     let mut ran = ran.lock().expect("the gits").clone();
     assert_eq!((Used::so_far() - before).programs, ran.len() as u64);
-    // The first three run at the same time.
-    ran[..3].sort();
+    // The first two run at the same time.
+    ran[..2].sort();
     let ran: Vec<(&str, bool)> = ran
         .iter()
         .map(|(sub, held)| (sub.as_str(), *held))
@@ -1721,7 +1781,6 @@ fn a_write_starts_one_git_under_the_lock() {
     assert_eq!(
         ran,
         [
-            ("for-each-ref", false),
             ("ls-files", false),
             ("status", false),
             ("fast-import", true),

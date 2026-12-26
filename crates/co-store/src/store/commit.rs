@@ -24,7 +24,7 @@ use super::{
 };
 
 /// The mode of a file that no commit has yet.
-const PLAIN: &str = "100644";
+pub(crate) const PLAIN: &str = "100644";
 /// The call that makes the commit. Its objects stand each for itself, as git's own commits leave them, until the
 /// publisher packs them.
 const IMPORT: [&str; 4] = ["-c", "fastimport.unpackLimit=100", "fast-import", "--quiet"];
