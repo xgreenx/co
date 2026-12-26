@@ -1,7 +1,6 @@
 //! `co-lints`: names each free function of the repository it stands in that takes an object first and that the
-//! repository's list doesn't name; it fails where there is one, or a file that does not read. `co-lints tell` names both
-//! and passes. `co-lints list` takes the functions that are gone out of the list, or writes the first one. In a job of
-//! GitHub each is an error, and with `tell` a warning, for a pull request only in the files it changes.
+//! repository's list doesn't name, and each file that does not read; it fails where there is one, in a job of GitHub with
+//! an error at its line. `co-lints list` takes the functions that are gone out of the list, or writes the first one.
 
 use co_core::{Command, CommandRunner as _, IfThere as _, Refusal, System};
 use co_lints::Standing;
@@ -21,7 +20,6 @@ const GIT: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Refuse,
-    Tell,
     List,
 }
 
@@ -30,16 +28,6 @@ fn named(asked: &[&str]) -> Result<BTreeSet<String>, Refusal> {
     let said = System::default().run(&Command::git(asked, GIT))?.checked()?.stdout;
     let named = String::from_utf8_lossy(&said);
     Ok(named.split_terminator('\0').map(str::to_owned).collect())
-}
-
-/// The files that a pull request changes, in a job for one, whose checkout is the request's merge; else none.
-fn changed() -> Result<Option<BTreeSet<String>>, Refusal> {
-    match env::var_os("GITHUB_EVENT_NAME") {
-        Some(event) if event == "pull_request" => {
-            named(&["diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"]).map(Some)
-        }
-        _ => Ok(None),
-    }
 }
 
 impl Asked {
@@ -71,21 +59,19 @@ impl Asked {
         }
         let judged = list.judge(files);
         let printed = match env::var_os("GITHUB_ACTIONS") {
-            Some(_) if self == Asked::Tell => write!(io::stdout(), "{}", judged.on_github(changed()?.as_ref())),
-            Some(_) => write!(io::stdout(), "{}", judged.refused_on_github()),
+            Some(_) => write!(io::stdout(), "{}", judged.on_github()),
             None => write!(io::stdout(), "{judged}"),
         };
         printed.map_err(|error| said("standard output", &error))?;
-        Ok(self == Asked::Tell || judged.passes())
+        Ok(judged.passes())
     }
 }
 
 fn main() -> ExitCode {
     let asked = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Ok(Asked::Refuse),
-        [one] if one == "tell" => Ok(Asked::Tell),
         [one] if one == "list" => Ok(Asked::List),
-        _ => Err(Refusal::new("co-lints [tell | list]")),
+        _ => Err(Refusal::new("co-lints [list]")),
     };
     match asked.and_then(Asked::run) {
         Ok(true) => ExitCode::SUCCESS,
