@@ -89,7 +89,8 @@ impl Index {
         ];
         index.gaps = gaps
             .into_iter()
-            .filter_map(|(there, gap)| there.then(|| gap.to_owned()))
+            .filter(|(there, _)| *there)
+            .map(|(_, gap)| gap.to_owned())
             .collect();
         Ok(index)
     }
