@@ -60,6 +60,7 @@ use co_store::order::Subtask;
 use co_store::origin::NAMED;
 use co_store::store::Store;
 use co_watch::train::{End, LastCall};
+use co_watch::watched::WatchedRows;
 use co_web::Served;
 use jiff::{SignedDuration, Timestamp};
 use rustix::process::getuid;
@@ -2440,14 +2441,15 @@ fn only_the_files_the_services_read_once_restart_them() {
 }
 
 /// The daemon takes a new `roles.toml` with the others, yet a change of it starts the daemon anew. Break: name a file
-/// `AsItRuns` that is none of the set, and its change counts only from the next start, though the update calls it taken.
+/// `AsItRuns` that it does not take, and its change counts only from the next start, though the update calls it taken.
 #[test]
 fn the_files_the_daemon_takes_as_it_runs_are_those_of_its_set_but_the_roles() {
     let taken = Setting::ALL
         .into_iter()
         .filter(|setting| setting.when_read() == Read::AsItRuns)
         .map(Setting::file);
-    let set = SET_FILES.into_iter().filter(|file| *file != Setting::Roles.file());
+    let set = SET_FILES.into_iter().chain([WatchedRows::FILE]);
+    let set = set.filter(|file| *file != Setting::Roles.file());
     assert_eq!(taken.collect::<Vec<_>>(), set.collect::<Vec<_>>());
 }
 

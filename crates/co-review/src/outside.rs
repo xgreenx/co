@@ -39,13 +39,6 @@ checked_text!(QuestionName, is_name, String, |text| format!(
     "a question's name is lower-case words joined by `-`: {text:?}"
 ));
 
-impl QuestionName {
-    /// The one question of a lot's other half.
-    pub(crate) fn once_more() -> QuestionName {
-        QuestionName("once-more".to_owned())
-    }
-}
-
 /// Whether `text` is lower-case words joined by `-`.
 fn is_name(text: &str) -> bool {
     text.split('-')

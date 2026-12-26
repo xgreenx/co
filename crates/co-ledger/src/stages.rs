@@ -38,10 +38,40 @@ pub struct Ask {
 pub struct Stages {
     /// Each row; one whose requests nobody told of is left out.
     pub rows: BTreeMap<Subtask, Standing>,
+    /// How far each row left out was when it was last told, before the daemon started too: for a reader who looks, and
+    /// nothing is decided by it.
+    #[serde(default)]
+    pub before: BTreeMap<Subtask, Standing>,
     /// Why some are left out.
     pub failed: Option<String>,
-    /// When GitHub was last looked at for them.
-    pub at: At,
+    /// When GitHub was last looked at for them; none before the daemon's first look.
+    pub at: Option<At>,
+}
+
+/// How far a row is, for a reader who looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown<'s> {
+    /// Where it stands.
+    pub standing: &'s Standing,
+    /// Whether it stood there when it was last told, and nobody told of it since.
+    pub last_known: bool,
+}
+
+impl Shown<'_> {
+    /// Its stage alone: `in review`, or `as last known: in review`.
+    pub fn stage(&self) -> String {
+        format!("{}{}", self.mark(), self.standing.stage)
+    }
+
+    fn mark(&self) -> &'static str {
+        if self.last_known { "as last known: " } else { "" }
+    }
+}
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.mark(), self.standing)
+    }
 }
 
 /// Where a row stands.
@@ -151,15 +181,28 @@ pub struct Counted(BTreeMap<Stage, usize>);
 impl Stages {
     /// How old they are at `now`, in words; none before [`OLD`].
     pub fn old(&self, now: Timestamp) -> Option<String> {
-        let minutes = now.duration_since(self.at.into()).as_mins();
+        let minutes = now.duration_since(self.at?.into()).as_mins();
         (minutes >= OLD).then(|| format!("as GitHub stood {minutes} min ago"))
     }
 
-    /// The rows of `task` by their stage.
+    /// How far `row` is, as last known where nobody told of it since; none where nobody ever did.
+    pub fn shown(&self, row: &Subtask) -> Option<Shown<'_>> {
+        let told = self.rows.get(row).map(|standing| (standing, false));
+        let (standing, last_known) = told.or_else(|| Some((self.before.get(row)?, true)))?;
+        Some(Shown { standing, last_known })
+    }
+
+    /// Every row of which anybody ever told, as [`Stages::shown`] gives it.
+    pub fn all_shown(&self) -> impl Iterator<Item = (&Subtask, Shown<'_>)> {
+        let of = |last_known| move |(row, standing)| (row, Shown { standing, last_known });
+        self.rows.iter().map(of(false)).chain(self.before.iter().map(of(true)))
+    }
+
+    /// The rows of `task` by their stage, as last known where nobody told of one since.
     pub fn counted(&self, task: &TaskId) -> Counted {
         let mut counted = BTreeMap::new();
-        for (_, row) in self.rows.iter().filter(|(key, _)| key.task == *task) {
-            *counted.entry(row.stage).or_default() += 1;
+        for (_, row) in self.all_shown().filter(|(key, _)| key.task == *task) {
+            *counted.entry(row.standing.stage).or_default() += 1;
         }
         Counted(counted)
     }

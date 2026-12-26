@@ -16,9 +16,10 @@ use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{
-    Activity, Association, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind,
+    Activity, Answers, Association, GitHub as _, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision,
+    SearchHit, SearchKind,
 };
-use co_ledger::needs::{Blocked, Item, Needs, Project, Question, Reads, Title};
+use co_ledger::needs::{Blocked, Item, Needs, NeedsError, Project, Question, Reads, Searches, Tells, Title};
 use co_ledger::reminders::{Line, Reminders};
 use co_store::log::LogRow as _;
 use co_store::store::{Store, Writer};
@@ -52,9 +53,32 @@ enum Table {
     OwnerMerges,
 }
 
-impl Table {
-    fn owner_merges(self) -> impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError> {
-        move |pr, _| Ok(matches!(self, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company"))
+/// The fake GitHub, asked anew for each thing.
+struct Asks<'c> {
+    github: &'c FakeGitHub,
+    /// Whether the owner merges a PR.
+    owners: &'c (dyn Fn(&PullRequestRef) -> Result<bool, GitHubError> + Sync),
+}
+
+impl Tells for Asks<'_> {
+    fn searches(&self) -> Result<Searches, NeedsError> {
+        Searches::of(self.github, &ACCOUNTS)
+    }
+
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError> {
+        self.github.merge_states(prs)
+    }
+
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError> {
+        self.github.activity(prs)
+    }
+
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError> {
+        self.github.pr_states(prs)
+    }
+
+    fn owner_merges(&self, pr: &PullRequestRef, _: &Said) -> Result<bool, GitHubError> {
+        (self.owners)(pr)
     }
 }
 
@@ -87,12 +111,18 @@ impl Case {
     }
 
     fn needs_at(&self, now: At, table: Table) -> Result<Needs, Box<dyn Error>> {
+        let owners = |pr: &PullRequestRef| {
+            Ok(matches!(table, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company"))
+        };
+        let asks = Asks {
+            github: &self.github,
+            owners: &owners,
+        };
         let reads = Reads {
             store: &self.store,
-            github: &self.github,
-            accounts: &ACCOUNTS,
+            github: &asks,
         };
-        Ok(Needs::of(&reads, now, table.owner_merges())?)
+        Ok(Needs::of(&reads, now)?)
     }
 
     fn needs(&self) -> Result<Needs, Box<dyn Error>> {
@@ -655,12 +685,15 @@ mod waits_on_the_owner {
     impl Case {
         /// What shows under Merge where `owners` are the PRs the owner merges.
         fn under_merge(&self, owners: &[&str]) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+            let asks = Asks {
+                github: &self.github,
+                owners: &|pr| Ok(owners.contains(&pr.to_string().as_str())),
+            };
             let reads = Reads {
                 store: &self.store,
-                github: &self.github,
-                accounts: &ACCOUNTS,
+                github: &asks,
             };
-            let needs = Needs::of(&reads, at(NOW), |pr, _| Ok(owners.contains(&pr.to_string().as_str())))?;
+            let needs = Needs::of(&reads, at(NOW))?;
             Ok(needs.merge.iter().map(|i| (i.url.clone(), i.blocker())).collect())
         }
     }
@@ -1171,17 +1204,19 @@ fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
         hits([hit(URL, 1.0, 0.5).by(APP)]),
     );
     case.github.paused.insert("ada".to_owned());
+    let asks = Asks {
+        github: &case.github,
+        owners: &|_| {
+            Err(GitHubError::Paused {
+                left: Duration::from_secs(60),
+            })
+        },
+    };
     let reads = Reads {
         store: &case.store,
-        github: &case.github,
-        accounts: &ACCOUNTS,
+        github: &asks,
     };
-    let used_up = |_: &PullRequestRef, _: &Said| {
-        Err(GitHubError::Paused {
-            left: Duration::from_secs(60),
-        })
-    };
-    let needs = Needs::of(&reads, at(NOW), used_up)?;
+    let needs = Needs::of(&reads, at(NOW))?;
     assert_eq!((needs.merge.len(), needs.unread), (0, [pull(URL)].into()));
     Ok(())
 }
