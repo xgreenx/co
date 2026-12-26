@@ -8,10 +8,10 @@ use std::time::Duration;
 use co_core::daemon::{Daemon, Route, Unanswered, ask};
 use serde::{Deserialize, Serialize};
 
-use super::{Age, AppError, Mint, Scope};
+use super::{Age, AppError, LONGEST, Mint, Scope};
 
-/// How long a call waits for a token: longer than GitHub has to answer the daemon.
-const ANSWER: Duration = Duration::from_secs(45);
+/// How long a call waits for a token: longer than the daemon takes at most.
+const ANSWER: Duration = LONGEST.saturating_add(Duration::from_secs(5));
 
 /// A token on its way. It prints as `…`, so no log and no error holds it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +102,7 @@ impl From<Result<String, AppError>> for Handed {
             Ok(token) => Handed::Token(Secret(token)),
             Err(AppError::NotInstalled { owner, installed }) => Handed::NotInstalled { owner, installed },
             Err(AppError::NoKey(key)) => Handed::NoKey(key),
+            Err(AppError::NotHanded(why)) => Handed::None(why),
             Err(error) if error.unanswered() => Handed::Unanswered(error.to_string()),
             Err(error) => Handed::None(error.to_string()),
         }

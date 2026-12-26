@@ -49,6 +49,16 @@ pub const API: &str = "https://api.github.com";
 pub const LEFT: SignedDuration = SignedDuration::from_secs(600);
 /// How long GitHub has to answer.
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long curl then has to end by itself.
+const CURL_ENDS: Duration = Duration::from_secs(5);
+/// How long the cache has to answer.
+const CACHE: Duration = Duration::from_secs(5);
+/// The longest a token takes: a look into the cache, the signature, GitHub's answer, and the token put into the cache.
+const LONGEST: Duration = CACHE
+    .saturating_add(TIMEOUT)
+    .saturating_add(TIMEOUT)
+    .saturating_add(CURL_ENDS)
+    .saturating_add(CACHE);
 /// The system's own programs, which alone see the key, a JWT or a token: Python's `os.defpath` on macOS.
 const SYSTEM_PATH: &str = "/bin:/usr/bin";
 
@@ -524,7 +534,7 @@ impl Http for Curl {
         }
         // -q first: no ~/.curlrc, whose `verbose` or `trace` would write the JWT and token out.
         let argv = ["curl", "-q", "--config", "-"].map(str::to_owned);
-        let command = Command::new(argv, TIMEOUT + Duration::from_secs(5))
+        let command = Command::new(argv, TIMEOUT + CURL_ENDS)
             .env(self.env.clone())
             .input(lines.join("\n") + "\n");
         let (method, url) = (method.to_owned(), url.to_owned());
@@ -601,7 +611,7 @@ impl TokenCache {
     pub fn at(socket: PathBuf) -> TokenCache {
         TokenCache {
             socket,
-            deadline: Duration::from_secs(5),
+            deadline: CACHE,
         }
     }
 

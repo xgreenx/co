@@ -13,16 +13,16 @@ use co_sys::Process;
 use serde_json::value::RawValue;
 
 /// Hands out a token through the installed `co` alone.
-pub struct Tokens<M> {
-    /// What mints, beside the App's key.
-    pub mint: M,
+pub struct Tokens {
+    /// What mints them.
+    pub mint: Arc<dyn Mint + Send + Sync>,
     /// Names who pushes to a repository.
     pub build: Build,
     /// Which member asks, for the log.
     pub identify: Arc<dyn Identify>,
 }
 
-impl<M: Mint> Tokens<M> {
+impl Tokens {
     /// Who `caller` is, for the log, where it runs a program of the daemon's own folder: the one that searches a push and
     /// a text before it asks. A process that outlives its session, as a run's own does, has nobody above it.
     fn asker(&self, caller: &Caller) -> Result<String, Refusal> {
@@ -77,7 +77,7 @@ impl<M: Mint> Tokens<M> {
     }
 }
 
-impl<M: Mint + Send + Sync> Handler for Tokens<M> {
+impl Handler for Tokens {
     fn routes(&self) -> &'static [&'static str] {
         &[TokenRoute::NAME, ForgetRoute::NAME]
     }

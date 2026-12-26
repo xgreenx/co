@@ -59,7 +59,7 @@ impl Mint for App {
 
 /// The daemon's handler, in a company with an App.
 struct Desk {
-    tokens: Tokens<App>,
+    tokens: Tokens,
     app: App,
     build: TempDir,
 }
@@ -71,7 +71,7 @@ impl Desk {
         let app = App::default();
         Desk {
             tokens: Tokens {
-                mint: app.clone(),
+                mint: Arc::new(app.clone()),
                 build: Build::at(build.path()),
                 identify: Arc::new(callers),
             },

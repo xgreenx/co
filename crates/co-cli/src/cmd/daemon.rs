@@ -49,6 +49,7 @@ use co_core::{
     SettingsReader, StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -146,6 +147,7 @@ use pressing::Tended;
 use serves::{Rehearsal, Serves};
 use spent::TallySpending;
 use staffed::{StoreStaffed, WakeGiven};
+use tokens::Tokens;
 
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::hook::repaired::ShellToml;
@@ -1311,6 +1313,15 @@ impl Daemon {
             Arc::clone(self.store.reading()),
             room,
         ))
+    }
+
+    /// What hands out the App's tokens, to the callers that `identify` names in the log.
+    pub fn tokens(&self, identify: Arc<dyn Identify>) -> Tokens {
+        Tokens {
+            mint: self.serves.app(&self.build),
+            build: self.build.clone(),
+            identify,
+        }
     }
 
     /// GitHub, as what it serves may reach it.

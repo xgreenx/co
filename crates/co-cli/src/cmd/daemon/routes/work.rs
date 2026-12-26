@@ -18,7 +18,6 @@ use crate::cmd::daemon::own_runs::OwnRuns;
 use crate::cmd::daemon::pieces::Pieces;
 use crate::cmd::daemon::rests::Rests;
 use crate::cmd::daemon::states::States;
-use crate::cmd::daemon::tokens::Tokens;
 use crate::cmd::daemon::{Daemon, MIRRORS};
 
 impl Common<'_> {
@@ -83,11 +82,7 @@ impl Common<'_> {
             records: Records::of(home, id),
             mirrors: self.daemon.mirrors(MIRRORS),
         };
-        let tokens = Tokens {
-            mint: self.daemon.build.clone(),
-            build: self.daemon.build.clone(),
-            identify: identify.clone(),
-        };
+        let tokens = self.daemon.tokens(identify.clone());
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),

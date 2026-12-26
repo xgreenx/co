@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_core::{Build, Env, Home, Refusal};
 use co_github::{FetchLogin, Gh, Source};
 use co_watch::ownlogin::Refused;
@@ -55,6 +56,14 @@ impl Serves {
         })
     }
 
+    /// What mints the App's tokens for the callers of the daemon; for a rehearsal nothing does.
+    pub fn app(&self, build: &Build) -> Arc<dyn Mint + Send + Sync> {
+        match self {
+            Serves::Company | Serves::Copy(_) => Arc::new(build.clone()),
+            Serves::Rehearsal(_) => Arc::new(NoApp),
+        }
+    }
+
     /// Where git fetches from, signed in as `login`; for a rehearsal nowhere, and nobody signs in.
     pub fn source(&self, login: FetchLogin) -> Source {
         match self {
@@ -65,6 +74,29 @@ impl Serves {
                 login: FetchLogin::Nobody,
             },
         }
+    }
+}
+
+/// The App of a rehearsal, which mints nothing.
+struct NoApp;
+
+impl NoApp {
+    fn refuses<T>() -> Result<T, AppError> {
+        Err(AppError::NotHanded("a rehearsal has no App".to_owned()))
+    }
+}
+
+impl Mint for NoApp {
+    fn token(&self, _: &str, _: Scope) -> Result<String, AppError> {
+        NoApp::refuses()
+    }
+
+    fn reading(&self, _: &str, _: Age) -> Result<String, AppError> {
+        NoApp::refuses()
+    }
+
+    fn forget(&self, _: &str, _: &str) -> Result<(), AppError> {
+        NoApp::refuses()
     }
 }
 
