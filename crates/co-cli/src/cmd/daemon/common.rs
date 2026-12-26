@@ -26,6 +26,7 @@ use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
 use co_watch::hook::GitHubSettlements;
 use co_watch::offers::OfferNews;
+use co_watch::placeline::PlaceLine;
 use co_watch::program::{Built, Program};
 use co_watch::standings::OpenRequests;
 use co_watch::train::{TrainBell, TrainNews};
@@ -180,6 +181,9 @@ impl<'d> Common<'d> {
             staff: Arc::clone(&staff),
             pulls: Arc::new(OpenPulls::of(github.clone())),
             board: board.clone(),
+            line: Arc::new(PlaceLine::open(
+                daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+            )?),
             clock: clock.clone(),
         };
         let built = Provenance::here()

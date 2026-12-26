@@ -29,6 +29,7 @@ use co_store::{Lacks, Next, Requested, Row, RowRequest, Served, Stood, Waits};
 use jiff::Timestamp;
 
 use crate::hook::left::{Left, Reviewed};
+use crate::placeline::{Finished, PlaceLine};
 use crate::program::Program;
 use crate::standings::{OpenRequests, Told as Kept};
 use crate::taken::Taken;
@@ -56,6 +57,8 @@ pub struct StageReads<G> {
     pub program: Option<Arc<dyn Program>>,
     /// What was told of each merge asked about.
     pub held: Mutex<HashMap<PullRequestRef, Learned>>,
+    /// The finished changes that wait for a place among the ready requests.
+    pub line: Arc<PlaceLine>,
     /// The clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -125,6 +128,25 @@ struct OpenRow<'t> {
 }
 
 impl OpenRow<'_> {
+    /// Whether `pr` is the request of another member, who has a row of their own in it and took this one's change in.
+    fn is_taken_in(&self, pr: &PullRequestRef) -> bool {
+        let taker = |row: &str| self.task.row_takes.get(row).map(|take| take.name.as_str());
+        let author = self.task.self_reviewer(pr);
+        let author = author.map(|member| self.task.names.get(member).map_or(member, String::as_str));
+        let theirs = |row: &String| taker(row).is_some_and(|taker| Some(taker) == author);
+        taker(self.row.id()).is_some_and(|own| Some(own) != author) && self.task.rows_of(pr).iter().any(theirs)
+    }
+
+    /// Whether one of `waiting` is its finished branch, which has no request yet.
+    fn is_in_line(&self, waiting: &[Finished]) -> bool {
+        let Some(take) = self.task.row_takes.get(self.row.id()) else {
+            return false;
+        };
+        let holds = |one: &Finished| take.repos.is_empty() || take.repos.iter().any(|repo| repo == one.repo.as_str());
+        let own = |one: &Finished| one.own.is_none() && one.name == take.name;
+        waiting.iter().any(|one| own(one) && holds(one))
+    }
+
     /// Its time by `times` and what it used of it at `now`, `plan` being its task's; one whose requests all merged used it
     /// until the last merge since its take.
     fn time(&self, times: &Times, plan: &[Row], roster: &Roster, now: Timestamp) -> Option<TimeUsed> {
@@ -145,8 +167,15 @@ impl OpenRow<'_> {
 }
 
 impl<G> StageReads<G> {
-    /// How each open one of `prs` stands, by its checks and its approves as `kept` holds them.
-    fn open(&self, prs: &BTreeSet<PullRequestRef>, kept: &Kept, told: &mut Told) -> Result<(), Refusal> {
+    /// How each open one of `prs` stands, by its checks and its approves as `kept` holds them, and by who is `waiting` for
+    /// a place.
+    fn open(
+        &self,
+        prs: &BTreeSet<PullRequestRef>,
+        kept: &Kept,
+        waiting: &[Finished],
+        told: &mut Told,
+    ) -> Result<(), Refusal> {
         let known = prs.iter().filter_map(|pr| {
             let standing = kept.of(pr)?;
             Some((pr, standing, standing.ci.as_ref()?))
@@ -161,7 +190,12 @@ impl<G> StageReads<G> {
         })?;
         for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
             if ci.draft {
-                told.stands.insert(pr.clone(), Requested::Draft);
+                let in_line = |one: &Finished| one.own.as_ref() == Some(pr) && one.tip.head == ci.head;
+                let stands = match waiting.iter().any(in_line) {
+                    true => Requested::InLine,
+                    false => Requested::Draft,
+                };
+                told.stands.insert(pr.clone(), stands);
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
@@ -297,7 +331,8 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 rows.push(OpenRow { task, row, requests });
             }
         }
-        self.open(&open, &kept, &mut told)?;
+        let waiting = self.line.waiting();
+        self.open(&open, &kept, &waiting, &mut told)?;
         self.merged(&merged, &mut told);
 
         let times = Times::of(&self.build).unwrap_or_else(|error| {
@@ -316,8 +351,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 task,
                 row,
                 requests: prs,
-            } = one;
+            } = &one;
             let known = |pr: &&PullRequestRef| match told.stands.get(*pr) {
+                Some(Requested::Draft) if one.is_taken_in(pr) => Ok(RowRequest {
+                    pr: (*pr).clone(),
+                    stands: Requested::TakenIn,
+                }),
                 Some(stands) => Ok(RowRequest {
                     pr: (*pr).clone(),
                     stands: stands.clone(),
@@ -333,7 +372,10 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 }
             };
             let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
-            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, steps, moved(task, row, &prs));
+            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, steps, moved(task, row, prs));
+            if stood.next == Next::Write && one.is_in_line(&waiting) {
+                stood.next = Next::Place;
+            }
             if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
                 stood.next = Next::stopped(stood.next);
             }

@@ -5,11 +5,12 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{Build, Clock, PullRequestRef, Refusal, Repo, Subject, Whole as _};
+use co_core::{Build, Clock, Decision, PullRequestRef, Refusal, Repo, ShortSha as _, Subject, Whole as _};
 use co_github::crowd::{ALONE, Change, Few};
 use co_github::github::GitHub;
 use co_github::{GitHubError, MainRow, OpenPull};
@@ -22,8 +23,9 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::calls::{CallBoard, Followed};
-use crate::duty::{Duty, PassError, Tell};
+use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
+use crate::placeline::{Finished, PlaceLine, Tip};
 use crate::prs::Hears;
 
 /// How often the duty looks.
@@ -112,6 +114,9 @@ pub struct CrowdAsk {
     pub files: Vec<String>,
     /// The text its pull request is to have.
     pub text: String,
+    /// Its branch; none where the caller stands on none, or an older co asks.
+    #[serde(default)]
+    pub tip: Option<Tip>,
 }
 
 /// Judges whether one more request may open, and which open ones are to be joined.
@@ -124,6 +129,8 @@ pub struct Crowd<G> {
     pub pulls: Arc<OpenPulls<G>>,
     /// The review seats, and who reads.
     pub board: CallBoard,
+    /// The finished changes that wait for a place.
+    pub line: Arc<PlaceLine>,
     /// The time.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -157,6 +164,20 @@ impl<'l> Look<'l> {
     /// Who goes on with `pr`, by session and name.
     fn author(&self, pr: &PullRequestRef) -> Option<(&'l str, &'l str)> {
         self.roster.goes_on(self.index.open(), pr)
+    }
+
+    /// Whether the author of the draft `pr` approved it at the commit of `tip`.
+    fn finished(&self, pr: &PullRequestRef, tip: &Tip) -> bool {
+        self.index.open().any(|task| {
+            let mut own = task.verdicts().filter(|given| {
+                given.body.subject == Subject::PullRequest(pr.clone())
+                    && Some(task.member_id(given.session)) == task.self_reviewer(pr)
+            });
+            let last = own.next_back();
+            last.is_some_and(|given| {
+                given.body.sha.as_ref() == Some(&tip.head) && given.body.decision == Decision::Approve
+            })
+        })
     }
 
     /// What a join into `one` holds up.
@@ -232,8 +253,8 @@ impl fmt::Display for Nearest<'_> {
 
 impl<G: GitHub> Crowd<G> {
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready or
-    /// finished. None for one that says why it stands alone.
-    fn refusal(&self, ask: &CrowdAsk) -> Result<Option<String>, PassError> {
+    /// finished. None for one that says why it stands alone. One that is finished waits in line from then on.
+    fn refusal(&self, asking: &Asking, ask: &CrowdAsk) -> Result<Option<String>, PassError> {
         let now = self.clock.now();
         let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
         if ask.own.is_some() {
@@ -250,7 +271,7 @@ impl<G: GitHub> Crowd<G> {
             },
             OpenPull::change,
         );
-        Ok(self.staff.read(|index, roster| {
+        let refused = self.staff.read(|index, roster| {
             let look = Look::of((index, roster), &self.board, &open, now);
             let others = || look.done.iter().copied().filter(|one| Some(&one.pr) != ask.own.as_ref());
             let (repo, done, most) = (&ask.repo, others().count(), few.most);
@@ -267,22 +288,77 @@ impl<G: GitHub> Crowd<G> {
                          again once one of them merged"
                     .to_owned(),
             };
-            Some(format!(
+            let text = format!(
                 "{repo} has {done} open requests that are ready or finished, and at most {most} may be. {to_do}. What is not \
                  finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or a \
                  file that the manager alone pushes stands alone: say why in a line of its text, `{ALONE} <why>`"
-            ))
-        })?)
+            );
+            let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
+            Some((text, ask.tip.as_ref().is_some_and(|tip| finished(&tip))))
+        })?;
+        let Some(tip) = &ask.tip else {
+            return Ok(refused.map(|(text, _)| text));
+        };
+        Ok(match refused {
+            None => {
+                self.line.leave(&ask.repo, &tip.branch);
+                None
+            }
+            Some((text, false)) => Some(format!(
+                "{text}. Once your own review of it at {} is recorded, ask again: then it waits in line for a place, and \
+                 you take other work meanwhile",
+                tip.head.short_sha()
+            )),
+            Some((text, true)) => {
+                let before = self.line.join(Finished {
+                    member: asking.member.to_string(),
+                    name: asking.name.to_string(),
+                    repo: ask.repo.clone(),
+                    own: ask.own.clone(),
+                    tip: tip.clone(),
+                    since: now.into(),
+                    told: None,
+                });
+                Some(format!(
+                    "{text}. Until it is joined it waits in line for a place, {before} before it: it counts as no work of \
+                     yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",
+                    tip.branch
+                ))
+            }
+        })
+    }
+
+    /// Whom of those in line a place is free for at `now`.
+    fn call(&self, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+        let rows = MainRow::all(&self.build)?;
+        let mut tells = Vec::new();
+        for repo in self.line.repositories() {
+            let open = match self.pulls.at(&repo, now) {
+                Ok(open) => open,
+                Err(error) => {
+                    tracing::warn!(%repo, %error, "crowded: whether a place is free did not read");
+                    continue;
+                }
+            };
+            let in_line = self.line.drafts();
+            let done = self.staff.read(|index, roster| {
+                let look = Look::of((index, roster), &self.board, &open, now);
+                look.done.iter().filter(|one| !in_line.contains(&one.pr)).count()
+            })?;
+            let most = Few::of(&rows, repo.as_str()).most;
+            tells.extend(self.line.call(&repo, (done, most), &open, now));
+        }
+        Ok(tells)
     }
 }
 
 impl<G: GitHub + Send + Sync + 'static> Answer<CrowdRoute> for Arc<Crowd<G>> {
-    fn answer(&self, _: &Asking, ask: CrowdAsk) -> Result<Option<String>, Refusal> {
-        self.refusal(&ask).map_err(Refusal::of)
+    fn answer(&self, asking: &Asking, ask: CrowdAsk) -> Result<Option<String>, Refusal> {
+        self.refusal(asking, &ask).map_err(Refusal::of)
     }
 }
 
-/// The duty: a pass over the open requests of each repository whose main branch is watched.
+/// The duty: a pass over the open requests of each repository whose main branch is watched, and over the line for a place.
 pub struct Crowded<G>(pub Arc<Crowd<G>>);
 
 /// The requests whose authors heard, while they are open.
@@ -322,6 +398,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
     type Told = CrowdedTold;
     type Error = PassError;
 
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(self.0.line.news())
+    }
+
     fn pass(&mut self, told: &mut CrowdedTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let Crowded(crowd) = self;
         let mut tells = Vec::new();
@@ -348,6 +428,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
                 tells.push(tell);
             }
         }
+        tells.extend(crowd.call(now)?);
         match unread.filter(|_| !read) {
             Some(error) => Err(error.into()),
             None => Ok(tells),

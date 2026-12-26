@@ -30,6 +30,8 @@ fn a_taken_row_is_as_far_as_its_requests() {
     for (stands, stage, next) in [
         (vec![], Stage::Working, "opens a request"),
         (vec![Requested::Draft], Stage::Working, "makes the draft ready"),
+        (vec![Requested::InLine], Stage::Waiting, "a place among the ready"),
+        (vec![Requested::TakenIn], Stage::Waiting, "the draft that took it in"),
         (
             vec![open(Checks::Failing, lead())],
             Stage::Working,
@@ -178,7 +180,7 @@ fn a_row_that_stands_still_says_why() {
 }
 
 /// What leaves a member something to write: a piece not begun, one without a request, one that a check or a reviewer sent
-/// back, and a draft, also beside a request in review. What waits for others doesn't. Breaks: count a request in review, or
+/// back, and a draft, also beside a request in review. What waits for others or for a place doesn't. Breaks: count a request in review, or
 /// one that merged, as written; or ask the request that comes next alone.
 #[test]
 fn a_member_writes_where_nobody_else_is_awaited() {
@@ -190,6 +192,9 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![Requested::Draft], true),
         (vec![open(Checks::Pending, lead()), Requested::Draft], true),
         (vec![Requested::Merged(Served::Lacking), Requested::Draft], true),
+        (vec![Requested::InLine, Requested::Draft], true),
+        (vec![Requested::InLine], false),
+        (vec![Requested::TakenIn], false),
         (vec![open(Checks::Pending, lead())], false),
         (vec![open(Checks::Pending, Lacks::Nothing)], false),
         (vec![open(Checks::Passing, Lacks::Nothing)], false),

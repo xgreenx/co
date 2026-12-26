@@ -17,6 +17,7 @@ use co_messages::members::KeptStaff;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
+use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
 use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
@@ -146,6 +147,7 @@ impl Epic {
             room,
             program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
+            line: Arc::new(PlaceLine::open(self._kept.path().join(PlaceLine::FILE)).expect("a line")),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
     }
@@ -237,6 +239,96 @@ fn each_open_row_has_its_stage() {
         oven.contains(URL) && oven.contains("last change 2026-12-17T10:00:00"),
         "{oven}"
     );
+}
+
+/// `dry-developer`'s change on `branch` at `head`, which waits for a place, with the draft `own` where it has one.
+fn finished(own: Option<&str>, head: &str) -> Finished {
+    Finished {
+        member: AUTHOR.to_owned(),
+        name: "dry-developer".to_owned(),
+        repo: pull(URL).repo,
+        own: own.map(pull),
+        tip: Tip {
+            branch: "oven".to_owned(),
+            head: commit_id(head),
+        },
+        since: AT.parse().expect("a moment"),
+        told: None,
+    }
+}
+
+/// Breaks: go by the draft alone, whatever was pushed to it since; go on after its author heard of a place; or let another
+/// member's branch free the row.
+#[test]
+fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
+    let stood = |has_request: bool, github, waits: Finished| {
+        let epic = Epic::open();
+        epic.takes("Oven");
+        if !has_request {
+            epic.closes(URL);
+        }
+        let reads = epic.reads(github);
+        reads.line.join(waits);
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let row = stages.rows.into_iter().find(|(key, _)| key.row == "Oven");
+        let (_, row) = row.expect("the row");
+        (row.stage, row.writes)
+    };
+    let draft = || {
+        let mut github = github();
+        github.ci.get_mut(URL).expect("the request").draft = true;
+        github
+    };
+    let (rests, works) = ((Stage::Waiting, Some(false)), (Stage::Working, Some(true)));
+    assert_eq!(stood(true, draft(), finished(Some(URL), HEAD)), rests);
+    assert_eq!(
+        stood(true, draft(), finished(Some(URL), MERGE)),
+        works,
+        "a push came since"
+    );
+    let heard = Finished {
+        told: Some(AT.parse().expect("a moment")),
+        ..finished(Some(URL), HEAD)
+    };
+    assert_eq!(stood(true, draft(), heard), works);
+
+    assert_eq!(stood(false, github(), finished(None, HEAD)), rests);
+    let others = Finished {
+        name: "dry-peer".to_owned(),
+        ..finished(None, HEAD)
+    };
+    assert_eq!(stood(false, github(), others), works);
+}
+
+/// Breaks: leave the row with its member, who has nothing left to write in it; or free the author of the draft too.
+#[test]
+fn a_change_that_another_member_took_into_a_draft_leaves_nothing_to_write() {
+    let epic = Epic::open();
+    epic.takes("Oven");
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_peer".to_owned(),
+        name: "dry-peer".to_owned(),
+        row: "Door".to_owned(),
+        repos: Vec::new(),
+        said: TakeSaid::default(),
+    };
+    let row = PrRow {
+        url: pull(URL),
+        row: "Oven".to_owned(),
+        beside: vec!["Door".to_owned()],
+    };
+    for (by, body) in [("local_peer", taken.into()), (AUTHOR, row.into())] {
+        epic.folder
+            .append(&epic.task, &session(by), body, None)
+            .expect("an event");
+    }
+    let mut github = github();
+    github.ci.get_mut(URL).expect("the request").draft = true;
+    let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
+    let writes = stages.rows.iter().map(|(key, row)| (key.row.as_str(), row.writes));
+    let writes: Vec<_> = writes.filter(|(row, _)| *row != "Sign").collect();
+    assert_eq!(writes, [("Door", Some(false)), ("Oven", Some(true))]);
 }
 
 /// The time counts from the take and stops with the last merge; a row that nobody took has none. Breaks: count on after the

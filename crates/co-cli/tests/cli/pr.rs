@@ -1169,20 +1169,26 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
 }
 
 /// The stand-in for `gh` asks the daemon before it opens one. Breaks: ask about a draft not at all; leave out the text; or
-/// read the changed files from another folder than the call's.
+/// read the changed files or the branch from another folder than the call's.
 #[test]
 fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
+    let at = |name: &str| joining.checkout.path().run(&["rev-parse", name]).trim().to_owned();
+    let branch = joining.checkout.path().run(&["branch", "--show-current"]);
+    let stands = (branch.trim().to_owned(), at("HEAD"));
     let home = short_home();
     let stand_in = StandIn {
         home: home.path(),
         tasks: joining.case.folder.root(),
     };
-    stand_in.serve(|asked: Request<CrowdAsk>| {
+    stand_in.serve(move |asked: Request<CrowdAsk>| {
         assert_eq!(asked.route, CrowdRoute::NAME);
-        let CrowdAsk { own, files, text, .. } = asked.ask;
+        let CrowdAsk {
+            own, files, text, tip, ..
+        } = asked.ask;
         assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
+        assert_eq!(tip.map(|tip| (tip.branch, tip.head.to_string())), Some(stands.clone()));
         Answer::of(&(!text.contains("Alone:")).then_some("There are five."))
     });
     let case = Case { home, ..joining.case };

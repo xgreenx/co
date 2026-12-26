@@ -3,6 +3,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::iter;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,6 +22,7 @@ use co_github::crowd::Few;
 use co_github::{GitHub as _, MainRow};
 use co_messages::queue::QueueCheck;
 use co_watch::crowded::{CrowdAsk, CrowdRoute};
+use co_watch::placeline::Tip;
 
 use crate::cmd::env_file::EnvFile;
 use crate::{Checked, Command, Company, Context};
@@ -348,13 +350,18 @@ impl RealGh<'_> {
             return Ok(None);
         }
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
-        let own = match &opening.kind {
+        let (own, tip) = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let repo = named.as_ref().map(|_| repo.parse()).transpose()?;
                 let github = self.company.github()?;
-                Some(github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?.reference)
+                let own = github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?;
+                let tip = Tip {
+                    branch: own.head_branch,
+                    head: own.head_sha,
+                };
+                (Some(own.reference), Some(tip))
             }
-            OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => None,
+            OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => (None, self.tip(&cwd)?),
         };
         let files = match own {
             Some(_) => Vec::new(),
@@ -365,6 +372,7 @@ impl RealGh<'_> {
             own,
             files,
             text: text.to_owned(),
+            tip,
         };
         let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
         Ok(crowded.map(|why| format!("nothing is opened. {why}")))
@@ -372,19 +380,30 @@ impl RealGh<'_> {
 
     /// The paths that the commits of the folder `cwd` change since they left origin's `base`.
     fn changed(&self, cwd: &Path, base: &str) -> Result<Vec<String>, Refusal> {
+        let since = format!("origin/{base}...HEAD");
+        self.git_lines(cwd, &["diff", "--name-only", "--no-ext-diff", &since])
+    }
+
+    /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.
+    fn tip(&self, cwd: &Path) -> Result<Option<Tip>, Refusal> {
+        let lines = self.git_lines(cwd, &["rev-parse", "HEAD", "--abbrev-ref", "HEAD"])?;
+        let [head, branch] = lines.as_slice() else {
+            return Ok(None);
+        };
+        let head = head.parse().map_err(Refusal::of)?;
+        Ok((branch != "HEAD").then(|| Tip {
+            branch: branch.clone(),
+            head,
+        }))
+    }
+
+    /// The lines that git answers `args` with in the folder `cwd`.
+    fn git_lines(&self, cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
         let git = self
             .env
             .which_real("git", cwd)
             .ok_or_else(|| Refusal::new("no git on PATH besides its shim"))?;
-        let since = format!("origin/{base}...HEAD");
-        let argv = [
-            &git.display().to_string(),
-            "diff",
-            "--name-only",
-            "--no-ext-diff",
-            &since,
-        ]
-        .map(str::to_owned);
+        let argv = iter::once(git.display().to_string()).chain(args.iter().map(|&arg| arg.to_owned()));
         let done = System::default().run(&Run::new(argv, CHANGED).cwd(cwd))?.checked()?;
         Ok(String::from_utf8_lossy(&done.stdout)
             .lines()

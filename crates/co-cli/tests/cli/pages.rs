@@ -15,6 +15,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
 use co_store::task::TaskFile;
+use co_watch::placeline::PlaceLine;
 use co_watch::stages::StageReads;
 use co_watch::standings::OpenRequests;
 
@@ -38,6 +39,7 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         room: Arc::clone(&room),
         program: None,
         held: Mutex::default(),
+        line: Arc::new(PlaceLine::open(mail.join(PlaceLine::FILE)).expect("a line")),
         clock: Arc::new(SystemClock),
     };
     Arc::new(KeptPages {

@@ -64,6 +64,10 @@ pub struct RowRequest {
 pub enum Requested {
     /// It is open and its author still writes it.
     Draft,
+    /// It is a finished draft that waits for a place among the ready ones of its repository.
+    InLine,
+    /// It is the draft of another member, who took this row's change in and finishes it.
+    TakenIn,
     /// It is open for its reviewers.
     Open {
         /// How the checks at its head stand.
@@ -112,6 +116,10 @@ pub enum Next {
     Build(StepText),
     /// Its member makes a draft ready.
     Finish,
+    /// A place among the ready requests of its repository is free.
+    Place,
+    /// Whoever took its change into a draft of theirs makes that ready.
+    Theirs,
     /// Its member mends a check that failed.
     Mend,
     /// Its member answers the changes a reviewer asks for.
@@ -191,10 +199,12 @@ impl Next {
             Next::Check => 3,
             Next::Merge => 4,
             Next::Finish => 5,
-            Next::Serve => 6,
-            Next::Confirm => 7,
-            Next::Look => 8,
-            Next::Lift(_) | Next::Come(_) | Next::Begin(_) | Next::Write | Next::Build(_) => 9,
+            Next::Place => 6,
+            Next::Theirs => 7,
+            Next::Serve => 8,
+            Next::Confirm => 9,
+            Next::Look => 10,
+            Next::Lift(_) | Next::Come(_) | Next::Begin(_) | Next::Write | Next::Build(_) => 11,
         }
     }
 
@@ -205,7 +215,15 @@ impl Next {
         match self {
             Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => true,
             Next::Lift(_) | Next::Come(_) => false,
-            Next::Finish | Next::Approve(_) | Next::Check | Next::Merge | Next::Serve | Next::Confirm | Next::Look => {
+            Next::Place
+            | Next::Theirs
+            | Next::Finish
+            | Next::Approve(_)
+            | Next::Check
+            | Next::Merge
+            | Next::Serve
+            | Next::Confirm
+            | Next::Look => {
                 requests.iter().any(|one| one.stands == Requested::Draft)
                     && steps.is_none_or(|steps| steps.to_write().is_some())
             }
@@ -216,7 +234,7 @@ impl Next {
     pub fn stage(&self) -> Stage {
         match self {
             Next::Lift(_) => Stage::Stopped,
-            Next::Come(_) => Stage::Waiting,
+            Next::Come(_) | Next::Place | Next::Theirs => Stage::Waiting,
             Next::Begin(_) => Stage::NotStarted,
             Next::Write | Next::Build(_) | Next::Finish | Next::Mend => Stage::Working,
             Next::Answer | Next::Approve(_) | Next::Check => Stage::InReview,
@@ -232,6 +250,8 @@ impl From<&Requested> for Next {
     fn from(stands: &Requested) -> Next {
         match stands {
             Requested::Draft => Next::Finish,
+            Requested::InLine => Next::Place,
+            Requested::TakenIn => Next::Theirs,
             Requested::Open {
                 checks: Checks::Failing,
                 ..
@@ -266,6 +286,8 @@ impl fmt::Display for Next {
             Next::Write => f.write_str("its member opens a request"),
             Next::Build(step) => write!(f, "its member's next step: {step}"),
             Next::Finish => f.write_str("its member makes the draft ready"),
+            Next::Place => f.write_str("finished, a place among the ready requests of its repository"),
+            Next::Theirs => f.write_str("finished, the author of the draft that took it in makes that ready"),
             Next::Mend => f.write_str("its member mends a failed check"),
             Next::Answer => f.write_str("its member answers the changes asked for"),
             Next::Approve(groups) if groups.is_empty() => f.write_str("a reviewer approves its newest version"),
