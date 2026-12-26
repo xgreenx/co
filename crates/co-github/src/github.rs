@@ -27,7 +27,7 @@ mod stamp;
 pub mod state;
 pub mod touched;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use co_core::{PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha};
@@ -139,8 +139,12 @@ pub trait GitHub: Sync {
     fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>>;
-    /// A file's text at a ref; None when the ref's commit has no such file.
-    fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>>;
+    /// The text of each file of `paths` at a ref, by its path; None where the ref's commit has no such file.
+    fn file_texts(&self, repo: &Repo, paths: &[&str], git_ref: &str) -> Result<HashMap<String, Option<String>>>;
+    /// The same of one file.
+    fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>> {
+        Ok(self.file_texts(repo, &[path], git_ref)?.remove(path).flatten())
+    }
     /// Whether a release is out; an error where GitHub does not show its repository.
     fn published(&self, release: &ReleaseRef) -> Result<bool>;
     /// An error unless a record that GitHub signed says that `workflow`, a file of the main branch of the repository of

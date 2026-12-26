@@ -560,11 +560,11 @@ mod file_text {
     #[test]
     fn a_file_is_asked_beside_its_commit() {
         let (script, found) = read(&format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {{"text": "one\ntwo\n"}}}}}}}}"#
+            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": {{"text": "one\ntwo\n"}}}}}}}}"#
         ));
         assert_eq!(found.expect("the text"), Some("one\ntwo\n".to_owned()));
         let call = &script.calls()[0];
-        for field in ["owner=o", "name=r", "ref=HEAD", "at=HEAD:docs/a b.md"] {
+        for field in ["owner=o", "name=r", "ref=HEAD", "f0=HEAD:docs/a b.md"] {
             assert!(call.contains(&field.to_owned()), "{call:?}");
         }
     }
@@ -572,7 +572,7 @@ mod file_text {
     #[test]
     fn a_commit_without_the_file_has_none() {
         let (_script, found) = read(&format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": null}}}}}}"#
+            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": null}}}}}}"#
         ));
         assert_eq!(found.expect("an answer"), None);
     }
@@ -580,7 +580,7 @@ mod file_text {
     /// Break: the commit not looked at, and a ref GitHub cannot resolve reads as a file that is gone.
     #[test]
     fn a_commit_or_repository_github_does_not_show_raises() {
-        let (_script, found) = read(r#"{"data": {"repository": {"commit": null, "file": null}}}"#);
+        let (_script, found) = read(r#"{"data": {"repository": {"commit": null, "f0": null}}}"#);
         assert!(matches!(found, Err(GitHubError::NoRef { .. })), "{found:?}");
         let (_script, found) = read(r#"{"data": {"repository": null}}"#);
         assert!(matches!(found, Err(GitHubError::Unreadable { .. })), "{found:?}");
@@ -591,10 +591,26 @@ mod file_text {
     fn a_folder_or_a_binary_file_raises() {
         for file in ["{}", r#"{"text": null}"#] {
             let (_script, found) = read(&format!(
-                r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {file}}}}}}}"#
+                r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": {file}}}}}}}"#
             ));
             assert!(matches!(found, Err(GitHubError::NoText { .. })), "{found:?}");
         }
+    }
+
+    /// Breaks: ask for each file on its own; or hand a file's text on under another's path.
+    #[test]
+    fn many_files_are_asked_in_one_call() {
+        let script = ScriptedGh::new(&[Answer::ok(format!(
+            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": {{"text": "a"}}, "f1": null, "f2": {{"text": "c"}}}}}}}}"#
+        ))]);
+        let texts = script
+            .gh()
+            .file_texts(&repo("o/r"), &["a", "b", "c"], "HEAD")
+            .expect("the texts");
+        assert_eq!(script.calls().len(), 1);
+        assert_eq!(texts["a"].as_deref(), Some("a"));
+        assert_eq!(texts["b"], None);
+        assert_eq!(texts["c"].as_deref(), Some("c"));
     }
 }
 
