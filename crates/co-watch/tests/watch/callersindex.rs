@@ -51,9 +51,9 @@ impl Desk {
         name.repeat(40).parse().expect("a commit")
     }
 
-    /// One pass, where GitHub lists `runs` on main, each with its commit, its end and the commit its index tells of.
+    /// One pass, where GitHub lists `runs` on the main branch, each with its commit, its end and the commit its index tells of.
     fn pass(&self, runs: &[(u64, &str, Conclusion, &str)]) -> Result<(), CallersIndexError> {
-        self.pass_with("push", "main", runs, &[])
+        self.pass_with("push", "trunk", runs, &[])
     }
 
     /// One pass, where `event` started the runs, with the `heads` under review.
@@ -297,7 +297,7 @@ fn each_repository_whose_workflow_ran_has_its_index() {
         github
             .run_files
             .insert((id, format!("callers-{head}")), Desk::index(&head, ""));
-        let asked = [repo, "callers.yml", "push", "main"].map(str::to_owned);
+        let asked = [repo, "callers.yml", "push", "trunk"].map(str::to_owned);
         let runs = vec![Desk::run(id, &head, Conclusion::Success)];
         github.workflow_runs.lock().expect("the runs").insert(asked, runs);
     }
