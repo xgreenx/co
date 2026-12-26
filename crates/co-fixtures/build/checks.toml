@@ -47,3 +47,12 @@
 # docker_disk = { gb = 59.8, percent = 80 }
 # every = "10m"
 # to = "manager"
+
+# How much free disk co asks for, in GB of 10^9 bytes. Under `update_gb` `co update` keeps the binary that serves. Under
+# each of `marks_gb`, which fall from the first to the last and end above 0, the daemon tells the manager and the team
+# lead once that the disk fills up; it tells again after the disk was 5 GB above the first. The defaults suit a company
+# without builds:
+#
+# [room]
+# update_gb = 2
+# marks_gb = [10, 5, 2, 1]

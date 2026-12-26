@@ -161,60 +161,67 @@ impl<R: Read> Read for Side<R> {
     }
 }
 
-/// Makes `call` for the process at the other end of `caller`: its side goes to the call's input, the call's output and
-/// exit code go back. The call ends with the caller.
-pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<Relayed> {
-    let mut child = call
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let (Some(mut input), Some(mut output), Some(mut errors)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        return Err(io::Error::other("the call has no input or output"));
-    };
-    let beside = thread::spawn(move || {
-        let mut said = Vec::new();
-        errors.by_ref().take(SAID).read_to_end(&mut said)?;
-        // The rest is read too, or a call that says much would stand before a full pipe.
-        io::copy(&mut errors, &mut io::sink())?;
-        Ok::<_, io::Error>(String::from_utf8_lossy(&said).into_owned())
-    });
-    let child = Arc::new(Mutex::new(child));
-    let ends = Arc::clone(&child);
-    let mut hears = caller.try_clone()?;
-    thread::spawn(move || {
-        // A call that ended takes no more; what the caller still sends is read all the same, up to its end.
-        let mut side = Side::of(&mut hears);
-        if io::copy(&mut side, &mut input).is_err() {
-            let _ = io::copy(&mut side, &mut io::sink());
+/// A call whose input and output a caller has.
+pub(crate) trait Relay {
+    /// Makes the call for the process at the other end of `caller`: its side goes to the call's input, the call's output and
+    /// exit code go back. The call ends with the caller.
+    fn relay(&mut self, caller: &UnixStream) -> io::Result<Relayed>;
+}
+
+impl Relay for Command {
+    fn relay(&mut self, caller: &UnixStream) -> io::Result<Relayed> {
+        let mut child = self
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let (Some(mut input), Some(mut output), Some(mut errors)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(io::Error::other("the call has no input or output"));
+        };
+        let beside = thread::spawn(move || {
+            let mut said = Vec::new();
+            errors.by_ref().take(SAID).read_to_end(&mut said)?;
+            // The rest is read too, or a call that says much would stand before a full pipe.
+            io::copy(&mut errors, &mut io::sink())?;
+            Ok::<_, io::Error>(String::from_utf8_lossy(&said).into_owned())
+        });
+        let child = Arc::new(Mutex::new(child));
+        let ends = Arc::clone(&child);
+        let mut hears = caller.try_clone()?;
+        thread::spawn(move || {
+            // A call that ended takes no more; what the caller still sends is read all the same, up to its end.
+            let mut side = Side::of(&mut hears);
+            if io::copy(&mut side, &mut input).is_err() {
+                let _ = io::copy(&mut side, &mut io::sink());
+            }
+            drop(input);
+            // The caller says nothing after its side: whatever comes now, it is gone.
+            let _ = hears.read(&mut [0]);
+            // One that ended already is no fault.
+            let _ = ends.lock().whole().kill();
+        });
+        let mut says = Pieces(caller);
+        let told = io::copy(&mut output, &mut says);
+        if told.is_err() {
+            // Nobody reads on, so the call stands before its full pipe.
+            child.lock().whole().kill()?;
         }
-        drop(input);
-        // The caller says nothing after its side: whatever comes now, it is gone.
-        let _ = hears.read(&mut [0]);
-        // One that ended already is no fault.
-        let _ = ends.lock().whole().kill();
-    });
-    let mut says = Pieces(caller);
-    let told = io::copy(&mut output, &mut says);
-    if told.is_err() {
-        // Nobody reads on, so the call stands before its full pipe.
-        child.lock().whole().kill()?;
+        // The wait goes without the lock, which the thread above needs to end the call.
+        let exited = Exited::watch(&child.lock().whole());
+        if let Ok(ended) = exited.within(Duration::MAX) {
+            ended?;
+        }
+        let status = child.lock().whole().wait()?;
+        let answered = told? > 0;
+        let said = || beside.join().ok().and_then(Result::ok).unwrap_or_default();
+        let relayed = Relayed::of(status.code(), answered, said);
+        says.end(match relayed {
+            Relayed::Refused => REFUSED,
+            Relayed::Answered | Relayed::Closed => status.code().unwrap_or(-1),
+        })?;
+        caller.shutdown(Shutdown::Write)?;
+        Ok(relayed)
     }
-    // The wait goes without the lock, which the thread above needs to end the call.
-    let exited = Exited::watch(&child.lock().whole());
-    if let Ok(ended) = exited.within(Duration::MAX) {
-        ended?;
-    }
-    let status = child.lock().whole().wait()?;
-    let answered = told? > 0;
-    let said = || beside.join().ok().and_then(Result::ok).unwrap_or_default();
-    let relayed = Relayed::of(status.code(), answered, said);
-    says.end(match relayed {
-        Relayed::Refused => REFUSED,
-        Relayed::Answered | Relayed::Closed => status.code().unwrap_or(-1),
-    })?;
-    caller.shutdown(Shutdown::Write)?;
-    Ok(relayed)
 }

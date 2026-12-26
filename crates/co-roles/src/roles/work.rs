@@ -165,17 +165,15 @@ impl InRepo for Path {
         // command.
         let cwd = self.to_string_lossy();
         let lead = [
-            "git",
             "-C",
             &cwd,
             "-c",
             "core.fsmonitor=false",
             "-c",
             "safe.bareRepository=explicit",
-        ]
-        .map(str::to_owned);
-        let argv = lead.into_iter().chain(args.iter().map(|a| (*a).to_owned()));
-        let command = Command::new(argv, deadline).env(env).input(stdin);
+        ];
+        let all = lead.into_iter().chain(args.iter().copied());
+        let command = Command::git(all, deadline).env(env).input(stdin);
         let failed = |stderr: String| WorkError::Git {
             cwd: self.to_path_buf(),
             command: args

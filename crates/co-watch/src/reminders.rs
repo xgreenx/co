@@ -16,9 +16,9 @@ use co_ledger::{
 use co_messages::messages::record::Wake;
 use co_store::{
     roster::RosterError,
+    stamp::UtcDay as _,
     store::ReadStore,
 };
-use co_usage::stamp::UtcDay as _;
 use jiff::{
     Timestamp,
     civil::Date,

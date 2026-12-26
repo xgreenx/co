@@ -56,14 +56,21 @@ fn checkout() -> PathBuf {
         .join("fixtures")
 }
 
-/// Whether `table` leaves a change no row of it names to the company in `repo`.
-fn company_merges(table: &MergeTable, repo: &Repo) -> bool {
-    let plain = Changed {
-        path: "src/lib.rs",
-        previous: None,
-        lines: Some(Vec::new()),
-    };
-    table.ruling(repo, &[plain], |_, _| false) == Ruling::Company
+/// Whose a plain change is to merge.
+trait CompanyMerges {
+    /// Whether the table leaves a change no row of it names to the company in `repo`.
+    fn company_merges(&self, repo: &Repo) -> bool;
+}
+
+impl CompanyMerges for MergeTable {
+    fn company_merges(&self, repo: &Repo) -> bool {
+        let plain = Changed {
+            path: "src/lib.rs",
+            previous: None,
+            lines: Some(Vec::new()),
+        };
+        self.ruling(repo, &[plain], |_, _| false) == Ruling::Company
+    }
 }
 
 fn build() -> Build {
@@ -236,8 +243,8 @@ fn every_gate_loads() {
     assert!("deploy".parse::<GateName>().is_err());
     let [app, infra, site] =
         ["Acme/App", "acme/infra", "acme/site"].map(|repo| repo.parse().expect("a repo"));
-    assert!(!company_merges(&approvals.merge, &infra));
-    assert!(company_merges(&approvals.merge, &app));
+    assert!(!approvals.merge.company_merges(&infra));
+    assert!(approvals.merge.company_merges(&app));
     assert_eq!(approvals.merge.method_of(&site), AskedMethod::Squash);
     assert_eq!(approvals.merge.method_of(&app), AskedMethod::Rebase);
 }
@@ -426,7 +433,7 @@ fn tables_that_name_the_owner_read_as_owner() {
 
     let infra: Repo = "acme/infra".parse().expect("a repo");
     let merge = &config.approvals.merge;
-    assert!(!company_merges(merge, &infra));
+    assert!(!merge.company_merges(&infra));
     assert_eq!(merge.opener_of(&infra), Account::Owner);
     assert_eq!(merge.retargeter_of(&infra), Account::Owner);
     let routing = &config.routing;
@@ -1128,13 +1135,16 @@ fn version(time: &str) -> SettingsReader {
     }
 }
 
-/// How the keys of `waiting` that were left out are named.
-fn passed(waiting: &Waiting) -> Vec<&str> {
-    waiting
-        .passed
-        .iter()
-        .map(|waits| waits.key.as_str())
-        .collect()
+/// The checks that are passed over.
+trait PassedKeys {
+    /// The keys of the checks that were left out.
+    fn passed_keys(&self) -> Vec<&str>;
+}
+
+impl PassedKeys for Waiting {
+    fn passed_keys(&self) -> Vec<&str> {
+        self.passed.iter().map(|waits| waits.key.as_str()).collect()
+    }
 }
 
 const HINTS: &str = r#"
@@ -1157,7 +1167,7 @@ fn an_older_version_leaves_out_a_key_that_names_a_later_one() {
         |reader: SettingsReader, text: &str| reader.read::<Hints>("triggers.toml", text);
     let (hints, waiting) =
         read(version("2026-01-31T12:00:00Z"), HINTS).expect("the older version reads it");
-    assert_eq!(passed(&waiting), ["hint.once"]);
+    assert_eq!(waiting.passed_keys(), ["hint.once"]);
     assert_eq!(
         hints
             .hint
@@ -1198,7 +1208,7 @@ fn a_key_that_the_version_knows_is_never_left_out() {
     let (_, waiting) = old
         .read::<Table>("shell.toml", on)
         .expect("a type that knows no key");
-    assert_eq!(passed(&waiting), ["on", "next"]);
+    assert_eq!(waiting.passed_keys(), ["on", "next"]);
 }
 
 /// Break: pass such a line over, and a slip in it is never found.
@@ -1236,7 +1246,7 @@ fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
     for name in ["routing.toml", "shell.toml"] {
         let (read, waiting) = old.read::<Switches>(name, switch).expect("a switch");
         assert!(read.on);
-        assert_eq!(passed(&waiting), ["next"], "{name}");
+        assert_eq!(waiting.passed_keys(), ["next"], "{name}");
         for other in [
             switch.replace("next = true", "next = 3"),
             "on = true\n[rule]\nnext = true\n[newer]\n\"rule.next\" = 2026-02-01T12:00:00Z\n".to_owned(),

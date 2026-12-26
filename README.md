@@ -34,6 +34,8 @@ A member hears of a message from `co msg wait`. Its card, the short text that `c
 
 [Each version](https://github.com/xgreenx/co/releases) has a program for a Mac with an Apple chip. On any other machine, [build it](#build).
 
+This text is for `main`, and a command it names may be newer than your program. The text for a version stands at its tag: for 0.9.0, https://github.com/xgreenx/co/blob/0.9.0/README.md.
+
 ```sh
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin &&
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin.sha256 &&
@@ -188,17 +190,19 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`wake.toml`](crates/co-fixtures/build/wake.toml) | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | [`harness.toml`](crates/co-fixtures/build/harness.toml) | the members that run another vendor's program; a `note` in a member's table is the last line of its card |
 
-1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
+1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build .claude/settings.json` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
    - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
+   - **The home:** `co` takes the account's home from the user database, not from `$HOME`. `~/` in the settings means that folder, and two companies of one account can't be kept apart by setting `$HOME`.
    - **Without an App,** `[app]` in `company.toml` stays: its `login` is the App's name, and any name stands in for it. `since` is the moment from which a comment under your own login counts as yours, not as a member's.
    - **More of the settings:** copy the file from `crates/co-fixtures/build` and replace what is the example's: `grep -rnwiE 'ada|acme' build` finds it. An `alerts.toml` without a cluster says `cluster = []`. A member that runs another vendor's program (`harness.toml`) does not start without an App.
    - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Of these a company needs only `manager`: it has the duties of each one that `roles.toml` leaves out, and without a `reviewer` a developer reads a colleague's pull request by the developer's text. `co` refuses settings that ask a review or an agreement of a role `roles.toml` lacks. Any other role is yours to name. To call one of the nine otherwise, write `called = "captain"` in its row, `[role.team-lead]`: every message, card and page then says captain, and `co` takes either word. Settings, `--json` and what `co` stores keep the key. A new name holds after the next `co update`. Each stands in `roles.toml` and in one row of `docs/org.md`, and has a text of its own in `agents` and a part of its brief in `build/templates/brief/<role>.md`. One that takes tasks or gives verdicts also stands in the list `roles` of `approvals.toml`, beside each rule there that names it.
-2. **Program:** build it in your clone of `co`, or [download it](#download), and put it into the company's `bin` as `co-current`. For a download, leave out the first line and copy `co-aarch64-apple-darwin` in place of `target/release/co`. The link beside it gives it your settings; it finds the other files in the company's `build`. `settings lay` then writes the files that run before `co` does or without it, with the places of your `company.toml`: `bin/co`, which the members' texts name and which runs `bin/co-current`, the git shim `bin/shims/git`, git's hooks in `build/git-hooks` and the sandbox of the application in Slack. Run it again after a change of `company.toml`.
+2. **Program:** build it in your clone of `co`, or [download it](#download), and put it into the company's `bin` as `co-current`. For a download, leave out the first line and copy `co-aarch64-apple-darwin` in place of `target/release/co`. The link beside it gives it your settings; it finds the other files in the company's `build`. `settings lay` then writes the files that run before `co` does or without it, with the places of your `company.toml`: `bin/co`, which the members' texts name and which runs `bin/co-current`, the git shim `bin/shims/git`, git's hooks in `build/git-hooks` and the sandbox of the application in Slack; `settings lay --hooks` has the repository run those hooks. Run both again after a change of `company.toml`.
    ```sh
    cargo build --release --locked -p co-cli
    mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co-current
    ln -s ../build/company.toml /path/to/company/bin/co-current.toml
    /path/to/company/bin/co-current settings lay
+   /path/to/company/bin/co-current settings lay --hooks
    /path/to/company/bin/co settings
    ```
    A company whose program stands at `bin/co` moves it first, with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml` and, where it stands, `mv bin/co.acts bin/co-current.acts`. `settings lay` never writes over a program. The first `co update` puts its own link at `bin/co-current`; `bin/co-current.toml` may go then.
@@ -208,7 +212,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
    `co settings` names the first setting that is wrong. With all of them right it prints the files that the daemon reads at its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
 
    The sample's `.gitignore` keeps the program, its link, the prompts' exports and the tasks out of git.
-3. **Role prompts:** each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s branch `main`. Then write the full id of that commit for `commit` in `roles.toml`, and again whenever a text changes.
+3. **Role prompts:** the company's repository has to stand on GitHub first, and `origin` is its https address, `https://github.com/<login>/<repository>`: `co` refuses to push anywhere else. Each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s branch `main`. Then write the full id of that commit for `commit` in `roles.toml`, and again whenever a text changes.
 
    Several companies can share the texts: put them into a repository of their own and name it as `repo` in `roles.toml`. The files that `read` and `[[personality.start]]` name stand there too; `heading` is a heading in such a file, and the rows of `[common] read` go into every prompt. A role with a `text`, such as `text = "build/roles/developer.md"`, takes that file of the company in place of the two in `agents`.
 
@@ -219,7 +223,25 @@ Each file of the settings, those it leaves out too, is explained in its example,
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.
-5. **Daemon:** keep `bin/co daemon` running, for example with launchd. It takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. A settings file you left out keeps its part of the daemon off; started with `RUST_LOG=info`, the daemon names those parts in one line. On GitHub it works through the [`gh`](https://cli.github.com) command.
+5. **Daemon:** launchd starts `bin/co daemon` at each login and again whenever it ends; a Claude Code session may not start it. Its job's label is `prefix` under `[launchd]` of `company.toml`, then `.daemon`, so that `co update` restarts it onto a new version. Its `PATH` has to hold `git`, `gh` and each program that `programs` of `build/lanes.toml` names: a run whose program is not on it ends "not run" and names the program and the `PATH`. With `example.co` for the prefix, write `~/Library/LaunchAgents/example.co.daemon.plist`:
+
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0">
+   <dict>
+     <key>Label</key><string>example.co.daemon</string>
+     <key>ProgramArguments</key>
+     <array><string>/Users/you/your-company/bin/co</string><string>daemon</string></array>
+     <key>EnvironmentVariables</key>
+     <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+     <key>RunAtLoad</key><true/>
+     <key>KeepAlive</key><true/>
+   </dict>
+   </plist>
+   ```
+
+   and start it now with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/example.co.daemon.plist`. A command that waits for the daemon to start says so after three seconds, and waits a minute at most. The daemon takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. A settings file you left out keeps its part of the daemon off; started with `RUST_LOG=info`, the daemon names those parts in one line. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
    `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
 6. **GitHub App** (optional): with one, the members act on GitHub under its name instead of yours. Without one, go on with step 7. [Make it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) under your account, with read and write access to contents, issues and pull requests and read access to actions and checks, and install it on each account whose repositories the members work in. `app.toml` takes three things from it:

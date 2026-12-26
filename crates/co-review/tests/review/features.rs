@@ -42,14 +42,16 @@ fn plan(feature: &str) -> String {
     )
 }
 
-/// The features each `feature-said` of the task names, in the log's order.
-fn said(desk: &Desk) -> Outcome<Vec<BTreeSet<String>>> {
-    let task = desk.store().load(&desk.task)?;
-    let named = task.events.iter().filter_map(|event| match &event.body {
-        Body::FeatureSaid(said) => Some(said.names.clone()),
-        _ => None,
-    });
-    Ok(named.collect())
+impl Desk {
+    /// The features each `feature-said` of the task names, in the log's order.
+    fn features_said(&self) -> Outcome<Vec<BTreeSet<String>>> {
+        let task = self.store().load(&self.task)?;
+        let named = task.events.iter().filter_map(|event| match &event.body {
+            Body::FeatureSaid(said) => Some(said.names.clone()),
+            _ => None,
+        });
+        Ok(named.collect())
+    }
 }
 
 /// Break: record a new line or a sentence called the same, or none that changed.
@@ -58,7 +60,7 @@ fn a_sentence_that_asks_for_something_else_is_on_record() -> Outcome {
     let desk = Desk::open()?;
     desk.co("team-lead")
         .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
-    assert!(said(&desk)?.is_empty());
+    assert!(desk.features_said()?.is_empty());
     let anew = SPEC
         .replace("a chat", "its own chat")
         .replace("open in it", "open there");
@@ -70,21 +72,26 @@ fn a_sentence_that_asks_for_something_else_is_on_record() -> Outcome {
 
     desk.co("team-lead").plan(&rewrite)?;
 
-    assert_eq!(said(&desk)?, [BTreeSet::from(["Talk".to_owned()])]);
+    assert_eq!(desk.features_said()?, [BTreeSet::from(["Talk".to_owned()])]);
     assert_eq!(
-        desk.co("team-lead")
-            .plan(&rewrite_again(&rewrite, &anew))
-            .refused(),
+        desk.co("team-lead").plan(&rewrite.again(&anew)).refused(),
         "`--same Files`: this text does not change that feature's sentence."
     );
     Ok(())
 }
 
-/// `rewrite` built from the text it wrote.
-fn rewrite_again<'a>(rewrite: &Rewrite<'a>, held: &'a str) -> Rewrite<'a> {
-    Rewrite {
-        base: Some(held),
-        ..*rewrite
+/// A rewrite sent a second time.
+trait Again<'a> {
+    /// The same, built from `held`, the text it wrote.
+    fn again(&self, held: &'a str) -> Rewrite<'a>;
+}
+
+impl<'a> Again<'a> for Rewrite<'a> {
+    fn again(&self, held: &'a str) -> Rewrite<'a> {
+        Rewrite {
+            base: Some(held),
+            ..*self
+        }
     }
 }
 
@@ -207,7 +214,7 @@ fn a_new_feature_gets_its_line_and_the_row_that_builds_it() -> Outcome {
     let table = "\n## Rows\n\n| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
                  | **Find: words are found**. In every chat | free (developer) | page/ | any | 3 | Search, Talk | open |\n";
     assert_eq!(desk.file("plan.md"), format!("{rows}{table}"));
-    assert_eq!(said(&desk)?, [BTreeSet::from(["Talk".to_owned()])]);
+    assert_eq!(desk.features_said()?, [BTreeSet::from(["Talk".to_owned()])]);
     let steps = RowSteps::of(desk.store().reading().as_ref(), &desk.task)?;
     assert_eq!(
         steps.of_row("Find").map(ToString::to_string).as_deref(),

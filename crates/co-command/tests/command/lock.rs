@@ -312,6 +312,33 @@ fn what_is_no_variable_s_name_is_refused() {
     }
 }
 
+/// Break: take a `**` in one of these lists.
+#[test]
+fn a_list_of_single_places_takes_none_at_any_depth() -> Outcome {
+    let deep = "~/work/**/run";
+    for (list, with) in [
+        (
+            "free_programs = [\"/bin/ps\"]",
+            format!("free_programs = [\"{deep}\"]"),
+        ),
+        ("steered =", format!("harmless = [\"{deep}\"]\nsteered =")),
+        ("\"~/work/a word\"", format!("\"{deep}\"")),
+    ] {
+        let table = TABLE.replace(list, &with);
+        let refused = toml::from_str::<Lock>(&table).err().ok_or(with)?;
+        let why = LockedPathError::Deep(deep.to_owned()).to_string();
+        assert!(refused.to_string().contains(&why), "{refused}");
+    }
+    for (list, with) in [
+        ("places = [", "places = [\"~/work/**/run\", "),
+        ("kept = [", "kept = [\"~/work/**/run\", "),
+        ("outside = [", "outside = [\"~/work/**/run\", "),
+    ] {
+        toml::from_str::<Lock>(&TABLE.replace(list, with))?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_path_the_lock_would_misread_is_refused() {
     let read = |text: &str| text.parse::<LockedPath>();
@@ -322,9 +349,10 @@ fn a_path_the_lock_would_misread_is_refused() {
         "~/a/*",
         "~/*/b",
         "~/a/**",
-        "~/a/**/b",
+        "~/**/b",
         "~/a/b**/c",
-        "~/a/*/../b",
+        "~/a/**/**/c",
+        "~/a/**/*",
     ] {
         assert_eq!(read(loose), Err(LockedPathError::Loose(loose.to_owned())));
     }
@@ -339,6 +367,8 @@ fn a_path_the_lock_would_misread_is_refused() {
         "~/a*b",
         "~/a/*/b",
         "~/a/*/b*c",
+        "~/a/**/b",
+        "~/a/**/*.b",
     ] {
         assert!(read(path).is_ok(), "{path}");
     }
@@ -392,6 +422,176 @@ fn a_star_in_a_place_stands_for_part_of_one_name() -> Outcome {
     Ok(())
 }
 
+/// Breaks: hold the names below the start of the `**` alone, and a moved folder opens them; hold one with a `*` everywhere,
+/// and the word beside the home closes; let the folders of such a one move; hold more than the whole name; let such a file
+/// be removed, and a renamed one reads; let one that stands be overwritten; or refuse to make one, and no package that brings one unpacks.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
+    let home = Home::open()?;
+    let far = TempDir::new()?;
+    let far = far.path().canonicalize()?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    for place in [
+        "~/work/**/secret",
+        "~/work/**/.cloud",
+        "~/team/**/*.seal",
+        "~/keys/**/secret",
+    ] {
+        lock.places.push(place.parse()?);
+    }
+    let (lock, said) = lock.standing(&home.folder)?;
+    assert_eq!(said, []);
+    home.lock.lay(&lock)?;
+    for file in [
+        "work/secret",
+        "work/a/b/secret",
+        "work/a/.cloud/x/y",
+        "work/a/open",
+        "work/a/secrets",
+        "team/a/b/k.seal",
+        "team/a/open",
+        "other/k.seal",
+    ] {
+        let file = home.folder.join(file);
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        fs::write(file, "made up")?;
+    }
+    fs::create_dir(home.folder.join("team/empty"))?;
+    let packed = Command::new("tar")
+        .args(["-cf", "pack.tar", "a"])
+        .current_dir(home.folder.join("work"))
+        .status()?;
+    assert!(packed.success());
+    let far = far.display();
+    for line in [
+        "cat work/secret".to_owned(),
+        "cat work/a/b/secret".to_owned(),
+        "cat work/a/b/SECRET".to_owned(),
+        "cat WORK/A/b/Secret".to_owned(),
+        "cat team/a/b/K.SEAL".to_owned(),
+        "cat work/a/.CLOUD/x/y".to_owned(),
+        "mv work/a/b/secret work/a/b/SECRET && cat work/a/b/SECRET".to_owned(),
+        "echo x > work/a/b/SECRET".to_owned(),
+        "cd work/a/.cloud/x && cat y".to_owned(),
+        "grep -rh made work/a/b".to_owned(),
+        "cat team/a/b/k.seal".to_owned(),
+        "cp work/a/b/secret work/told && cat work/told".to_owned(),
+        "cp -c work/a/b/secret work/told && cat work/told".to_owned(),
+        "rm -f work/a/b/secret".to_owned(),
+        "echo x > work/a/b/secret".to_owned(),
+        "echo x >> work/a/b/secret".to_owned(),
+        "echo x > work/new && mv -f work/new work/a/b/secret".to_owned(),
+        "echo x > work/a/.cloud/x/y".to_owned(),
+        "echo made up > keys/shut/secret".to_owned(),
+        "mv work/a/b/secret work/a/b/told && cat work/a/b/told".to_owned(),
+        "ln work/a/b/secret work/told && cat work/told".to_owned(),
+        // The two change places in one step: `renameatx_np` with `RENAME_SWAP`.
+        "perl -e 'exit(syscall(488, -2, $ARGV[0], -2, $ARGV[1], 2) != 0)' work/a/b/secret work/a/open".to_owned(),
+        format!("mv work/a/b '{far}/b' && cat '{far}/b/secret'"),
+        format!("mv '{far}/b' '{far}/c' && cat '{far}/c/secret'"),
+        format!("mv team/a/b '{far}/k' && cat '{far}/k/k.seal'"),
+        "rm -r team/empty".to_owned(),
+        format!("mv team '{far}/team' && cat '{far}/team/a/b/k.seal'"),
+    ] {
+        let (went, said) = home.runs("member", &line)?;
+        assert!(!went && !said.contains("made up"), "{line}: {said}");
+    }
+    for line in [
+        "mkdir work/n && echo made up > work/n/secret && chmod 600 work/n/secret && ls -l work/n/secret",
+        "mkdir -p work/pack/.cloud && echo x > work/pack/.cloud/y && tar -xf work/pack.tar -C work/pack",
+        "cat work/a/open",
+        "cat work/a/secrets",
+        "cat team/a/open",
+        "cat other/k.seal",
+        "mkdir -p work/f/g && mv work/f work/h && rm -r work/h",
+        "echo x > team/a/open && rm team/a/open",
+    ] {
+        let (went, said) = home.runs("member", line)?;
+        assert!(went, "{line}: {said}");
+    }
+    Ok(())
+}
+
+/// What a walk found at any depth is looked at too. Breaks: leave `walked` out; or take it for a place that it lies
+/// outside of.
+#[test]
+fn a_second_name_or_a_link_at_any_depth_is_told() -> Outcome {
+    let home = Home::open()?;
+    let folder = home.folder.join("work/a");
+    fs::create_dir_all(&folder)?;
+    let (secret, plain) = (folder.join("secret"), home.folder.join("work/plain"));
+    fs::write(&secret, "made up")?;
+    fs::write(&plain, "made up")?;
+    fs::hard_link(&secret, home.folder.join("work/told"))?;
+    let link = home.folder.join("work/secret");
+    symlink("plain", &link)?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    let place: LockedPath = "~/work/**/secret".parse()?;
+    lock.places = vec!["~/keys/**/secret".parse()?, place.clone()];
+
+    let capitals = home.folder.join("work/b/SECRET");
+    fs::create_dir_all(home.folder.join("work/b"))?;
+    fs::write(&capitals, "made up")?;
+    fs::hard_link(&capitals, home.folder.join("work/shown"))?;
+
+    let walked = [secret.clone(), link.clone(), capitals.clone()];
+    let gaps = lock.gaps(&home.folder, &walked)?;
+
+    let second = [secret, capitals].map(|file| Gap::SecondName {
+        place: place.clone(),
+        file,
+    });
+    let [one, other] = second;
+    assert_eq!(gaps, [one, other, Gap::LeadsOut { place, link }]);
+    Ok(())
+}
+
+/// Each kind of file that a program outside the lock runs later. Break: leave `kept` out of the profile, and each line
+/// writes.
+#[test]
+#[cfg(target_os = "macos")]
+fn no_locked_command_writes_what_runs_outside_the_lock_later() -> Outcome {
+    let home = Home::open()?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    let files = [
+        "zshrc",
+        "Library/LaunchAgents/org.example.job.plist",
+        "main/.git/config",
+        "main/.git/hooks/pre-push",
+        "main/.claude/settings.json",
+    ];
+    for file in files {
+        lock.kept.push(format!("~/{file}").parse()?);
+        let file = home.folder.join(file);
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        fs::write(file, "as it was")?;
+    }
+    home.lock.lay(&lock)?;
+    for file in files {
+        for line in [
+            format!("echo x > '{file}'"),
+            format!("echo x >> '{file}'"),
+            format!("rm -f '{file}'"),
+            format!("echo x > work/new && mv -f work/new '{file}'"),
+            format!("mv \"$(dirname '{file}')\" work/away"),
+        ] {
+            // The home itself, which the first one lies in, can't go into a folder of its own.
+            assert!(!home.runs("member", &line)?.0, "{line}");
+        }
+        assert_eq!(
+            fs::read_to_string(home.folder.join(file))?,
+            "as it was",
+            "{file}"
+        );
+        assert_eq!(
+            home.runs("member", &format!("cat '{file}'"))?,
+            (true, "as it was".to_owned())
+        );
+    }
+    Ok(())
+}
+
 /// Break: hold a place that is not there by its written path alone, and the word made in it later is read.
 #[test]
 #[cfg(target_os = "macos")]
@@ -427,7 +627,7 @@ fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Ou
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places.push("~/gone".parse()?);
 
-    let gaps = lock.gaps(&home.folder)?;
+    let gaps = lock.gaps(&home.folder, &[])?;
     let (stands, said) = lock.standing(&home.folder)?;
 
     let places: BTreeSet<LockedPath> = stands.places.into_iter().collect();
@@ -444,7 +644,7 @@ fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Ou
 
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.harmless = vec!["~/tool-a".parse()?];
-    assert_eq!(lock.gaps(&home.folder)?, [tool("tool-b/word")?]);
+    assert_eq!(lock.gaps(&home.folder, &[])?, [tool("tool-b/word")?]);
 
     let word = home.folder.join("keys/shut/word");
     fs::hard_link(&word, home.folder.join("work/shut"))?;
@@ -454,7 +654,7 @@ fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Ou
         place: "~/keys/*/word".parse()?,
         file: word,
     };
-    assert_eq!(lock.gaps(&home.folder)?, [second]);
+    assert_eq!(lock.gaps(&home.folder, &[])?, [second]);
     Ok(())
 }
 
@@ -615,7 +815,7 @@ fn a_link_that_leads_out_of_a_place_is_told_and_one_within_or_to_nothing_is_not(
     }
 
     let lock: Lock = toml::from_str(TABLE)?;
-    let gaps = lock.gaps(&home.folder)?;
+    let gaps = lock.gaps(&home.folder, &[])?;
     let (stands, said) = lock.standing(&home.folder)?;
 
     assert_eq!(said, []);
@@ -657,7 +857,7 @@ fn a_link_to_nothing_is_a_place_that_is_not_there_and_another_fault_names_its_pa
 
     let shut = home.folder.join("keys/shut");
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
-    let failed = toml::from_str::<Lock>(TABLE)?.gaps(&home.folder);
+    let failed = toml::from_str::<Lock>(TABLE)?.gaps(&home.folder, &[]);
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))?;
     let why = failed.expect_err("a folder that does not open").to_string();
     assert!(why.starts_with(&shut.display().to_string()), "{why}");
@@ -737,6 +937,20 @@ fn each_path_of_the_table_has_its_rule() -> Outcome {
     assert_eq!(
         open(&[all[0], all[1], "Write(~/settings.json)"])?,
         [kept, idle]
+    );
+
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places = vec!["~/work/**/secret".parse()?, "~/work/**/*.seal".parse()?];
+    lock.kept.clear();
+    let rules = |rules: &[&str]| -> Result<usize, Box<dyn Error>> {
+        let rules: ToolRules =
+            toml::from_str(&format!("[permissions]\ndeny = {rules:?}"))?;
+        Ok(rules.unruled(&lock, &HomeFolder::at(&home.folder)).len())
+    };
+    assert_eq!(rules(&["Read(~/work/**/secret)"])?, 1);
+    assert_eq!(
+        rules(&["Read(~/work/**/secret)", "Read(~/work/**/*.seal)"])?,
+        0
     );
     Ok(())
 }

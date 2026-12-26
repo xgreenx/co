@@ -17,7 +17,7 @@ use co_command::laid::Laid;
 use co_fixtures::Program as _;
 use tempfile::TempDir;
 
-use super::text;
+use super::CompanyText as _;
 
 /// The variable that names a test store, and the one the launcher refuses in its place.
 const STORE: [&str; 2] = ["CO_STORE", "COMPANY_TASKS"];
@@ -40,7 +40,7 @@ impl Checkouts {
             .main
             .path()
             .join("bin/co")
-            .script(&text(Laid::Launcher))
+            .script(&Laid::Launcher.company_text())
             .expect("the launcher");
         checkouts.git(&["add", "bin/co"]);
         checkouts.git(&[
