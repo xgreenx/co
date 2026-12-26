@@ -185,6 +185,7 @@ const LINES: &[Line] = &[
 /// The duties without a line: one that gets its line leaves, and none comes in.
 const UNMEASURED: &[&str] = &[
     "alerts",
+    "callers-index",
     "calls",
     "closed places",
     "company-checks",
