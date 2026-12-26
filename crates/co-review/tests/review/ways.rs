@@ -1,6 +1,8 @@
 //! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
-use co_callers::{Answer, Changed, Entry, Found, Kind, NameKind, Place, Reaches, Source, Step, Use, Used, Way};
+use co_callers::{
+    Answer, Changed, Entry, Found, Kind, NameKind, Place, Reaches, Source, Step, TooManyNames, Use, Used, Way,
+};
 use co_core::{Globs, PullRequestRef, Sha};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
 use co_review::answers::{AskedAt, Callers, GivenAnswers};
@@ -251,19 +253,14 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
 fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcome {
     let mut case = Case::of_ways()?;
     case.set("questions.toml", USES)?;
-    let names = |used, too_many_commands| {
-        Names(Found {
-            used,
-            too_many_commands,
-        })
-    };
+    let names = |used, too_many| Names(Found { used, too_many });
     let all = names(
         vec![
             used("--all", 3, false, 1),
             used("--foo", 9, true, 5),
             used("--ink", 12, false, 1),
         ],
-        false,
+        None,
     );
     let said = case.follow(&all, None)?;
     assert_eq!(
@@ -274,7 +271,7 @@ fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcom
             "2. the option `--all` (src/args.rs:3) is altered, and used in run.sh:1: mended",
         ]
     );
-    let untold = "commands and options is not asked";
+    let untold = "who uses the commands and the options of the change is not asked";
     assert!(
         said.contains("1 more names of the change are used") && !said.contains(untold),
         "{said}"
@@ -283,7 +280,10 @@ fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcom
     let answer = r#"{"answers": [{"set": "uses", "place": 1, "question": "mended", "cannot": "The scripts go."}]}"#;
     case.follow(&all, Some(answer))?;
     case.push(LATER, FILE);
-    let said = case.follow(&names(vec![used("--foo", 14, true, 4)], true), None)?;
+    let said = case.follow(
+        &names(vec![used("--foo", 14, true, 4)], Some(TooManyNames::Commands)),
+        None,
+    )?;
     assert!(said.contains("is answered") && said.contains(untold), "{said}");
     Ok(())
 }

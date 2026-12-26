@@ -158,7 +158,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             let (points, past) = AskedUse::asked(&found.used, uses);
             asked.points.extend(points);
             asked.unasked_uses = past;
-            asked.too_many_commands = found.too_many_commands;
+            asked.too_many_names = found.too_many;
         }
         asked.scopes = Some(InScope::of(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
@@ -735,11 +735,8 @@ impl fmt::Display for AskedOfAuthor<'_> {
                 self.head.unasked_uses
             )?;
         }
-        if self.head.too_many_commands {
-            writeln!(
-                f,
-                "who uses the change's commands and options is not asked: they are too many to follow."
-            )?;
+        if let Some(names) = self.head.too_many_names {
+            writeln!(f, "who uses {names} of the change is not asked: they are too many.")?;
         }
         if self.questions.traces().is_some() {
             Unmarked(self).fmt(f)?;

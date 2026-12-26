@@ -47,4 +47,4 @@ pub use reaches::{
 pub use scip::NotScip;
 pub use shelf::{Shelf, ShelfError, TraceShelf};
 pub use traces::{COUNTED, Count, Each, Pick, Traces};
-pub use uses::{Beside, Found, Use, Used, Uses};
+pub use uses::{Beside, Found, TooManyNames, Use, Used, Uses};

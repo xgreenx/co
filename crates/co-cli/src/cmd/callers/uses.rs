@@ -75,14 +75,11 @@ impl UsesArgs {
         let (base, head) = here.ends(&self.head, self.since.as_deref())?;
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours = Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
-        let Found {
-            mut used,
-            too_many_commands,
-        } = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
+        let Found { mut used, too_many } = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
         let mut text = String::new();
-        if too_many_commands {
-            text.push_str("Not looked for: the commands and the options, which are too many to follow.\n");
+        if let Some(names) = too_many {
+            let _ = writeln!(text, "Not looked for: {names} of the change, which are too many.");
         } else if used.is_empty() {
             text.push_str(
                 "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",

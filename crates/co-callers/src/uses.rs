@@ -2,10 +2,12 @@
 //! of this repository and of those beside it, a field and a word in the settings too.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Globs, Repo, RunError, Sha};
+use serde::{Deserialize, Serialize};
 
 use crate::Place;
 use crate::names::{Name, NameKind, Names, TooMany, parts};
@@ -17,8 +19,15 @@ const GIT: Duration = Duration::from_secs(30);
 const PASSED_OVER: [&str; 5] = ["*.rs", "*.json", "*.jsonc", "*.lock", "*Cargo.toml"];
 /// The settings: they hold fields and words, and no command.
 const SETTINGS: &str = ".toml";
-/// The most bytes that the commands and options looked for take: one git gets them all in its arguments.
+/// The most bytes that the commands and options looked for take, and those that the fields and words do: one git gets them
+/// all in its arguments.
 const SOUGHT: usize = 256 * 1024;
+/// What a name takes there beside its letters.
+const ARGUMENT: usize = 32;
+/// The most bytes of lines that are compared, each line once for each word looked for.
+const COMPARED: usize = 1 << 30;
+/// The most lines that are told of all names.
+const LINES: usize = 20_000;
 /// How many looks at a type the commands and options may take, all together: each altered one looks for each of its ways
 /// at each type with a name like it.
 const LOOKS: usize = 1_000_000;
@@ -56,8 +65,35 @@ pub struct Uses<'u> {
 pub struct Found {
     /// Those that are used, in the order of the names.
     pub used: Vec<Used>,
-    /// Whether the commands are too many to follow: then no command and no option is looked for.
-    pub too_many_commands: bool,
+    /// Those that are too many to look for.
+    pub too_many: Option<TooManyNames>,
+}
+
+/// Names of a change that nobody looks for, since they are too many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TooManyNames {
+    /// The commands and the options.
+    Commands,
+    /// Every one.
+    All,
+}
+
+impl fmt::Display for TooManyNames {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TooManyNames::Commands => "the commands and the options",
+            TooManyNames::All => "the names",
+        })
+    }
+}
+
+impl Found {
+    /// Nothing, where the names are too many.
+    const NONE: Found = Found {
+        used: Vec::new(),
+        too_many: Some(TooManyNames::All),
+    };
 }
 
 /// A name that a change takes away or alters, and that is used.
@@ -141,11 +177,12 @@ impl Uses<'_> {
             Ok(names)
         };
         let (old, new) = (names(self.base)?, names(self.head)?);
+        let newcomers = new.newcomers(&old);
         // A type that moved to another file has the same names there.
         let altered = old
             .names
             .iter()
-            .filter_map(|(name, before)| match new.same(name, &old) {
+            .filter_map(|(name, before)| match new.same(name, &newcomers) {
                 None => Some((name, true, &before.at)),
                 Some(after) if after.read_as != before.read_as => Some((name, false, &after.at)),
                 Some(_) => None,
@@ -173,13 +210,15 @@ impl Uses<'_> {
             with: BTreeSet::new(),
         });
         let commands = Sought::of_commands(&commands, &before, &after);
-        let too_many_commands = commands.is_err();
+        let too_many = commands.is_err().then_some(TooManyNames::Commands);
+        let plain: Vec<_> = plain.collect();
+        if plain.iter().map(Sought::takes).sum::<usize>() > SOUGHT {
+            return Ok(Found::NONE);
+        }
         let mut sought: Vec<_> = commands.unwrap_or_default().into_iter().chain(plain).collect();
         sought.sort_by_key(|one| one.name);
-        Ok(Found {
-            used: self.search(&sought, runner)?,
-            too_many_commands,
-        })
+        let used = self.search(&sought, runner)?;
+        Ok(used.map_or(Found::NONE, |used| Found { used, too_many }))
     }
 
     /// The files of code that the change touches, tests aside.
@@ -202,8 +241,10 @@ impl Uses<'_> {
         own.git(&[&["grep", "-lzF"], &words[..], &[base, head, "--", "*.rs"]].concat())
     }
 
-    /// Looks for all of `sought` with one git a repository.
-    fn search(&self, sought: &[Sought<'_>], runner: &dyn CommandRunner) -> Result<Vec<Used>, RunError> {
+    /// Looks for all of `sought` with one git a repository; none where that is too much.
+    fn search(&self, sought: &[Sought<'_>], runner: &dyn CommandRunner) -> Result<Option<Vec<Used>>, RunError> {
+        let words: usize = sought.iter().map(|one| one.writes.len() + one.with.len()).sum();
+        let (mut compared, mut lines) = (COMPARED, LINES);
         let mut uses: Vec<Vec<Use>> = sought.iter().map(|_| Vec::new()).collect();
         let own = (None, self.clone, self.head.as_str());
         let beside = self.beside.iter();
@@ -228,8 +269,16 @@ impl Uses<'_> {
                 if self.past.holds(file) {
                     continue;
                 }
+                let Some(left) = compared.checked_sub((1 + text.len()).saturating_mul(words)) else {
+                    return Ok(None);
+                };
+                compared = left;
                 for (one, uses) in sought.iter().zip(&mut uses) {
                     if one.stands_in(file, text) {
+                        let Some(left) = lines.checked_sub(1) else {
+                            return Ok(None);
+                        };
+                        lines = left;
                         uses.push(Use {
                             repo: repo.cloned(),
                             at: Place {
@@ -251,7 +300,7 @@ impl Uses<'_> {
             at: one.at.clone(),
             uses,
         });
-        Ok(used.collect())
+        Ok(Some(used.collect()))
     }
 }
 
@@ -277,17 +326,23 @@ impl<'n> Sought<'n> {
                     .map(|with| (BTreeSet::from([name.text.clone()]), with)),
             };
             let Some((writes, with)) = found else { continue };
-            let takes = writes.iter().chain(&with).map(String::len).sum();
-            left = left.checked_sub(takes).ok_or(TooMany)?;
-            sought.push(Sought {
+            let one = Sought {
                 name,
                 gone,
                 at,
                 writes,
                 with,
-            });
+            };
+            left = left.checked_sub(one.takes()).ok_or(TooMany)?;
+            sought.push(one);
         }
         Ok(sought)
+    }
+
+    /// How many bytes it takes to look for it.
+    fn takes(&self) -> usize {
+        let words = self.writes.iter().chain(&self.with);
+        words.map(|word| ARGUMENT + word.len()).sum()
     }
 
     /// Whether the line `text` of `file` uses it.

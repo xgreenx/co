@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use co_callers::{Beside, Found, Used, Uses};
+use co_callers::{Beside, Found, TooManyNames, Used, Uses};
 use co_core::{Globs, Sha, System};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
@@ -103,7 +103,7 @@ impl Shop {
 
     fn found(&self, head: &Sha) -> Vec<Used> {
         let found = self.all(head);
-        assert!(!found.too_many_commands);
+        assert_eq!(found.too_many, None);
         found.used
     }
 
@@ -387,7 +387,11 @@ fn commands_that_are_too_many_are_told_as_not_looked_for() {
         let shop = Shop { base, ..shop };
         write(shop.own.path(), file, &code("New", "row_above"));
         let found = shop.all(&commit(shop.own.path()));
-        assert!(found.too_many_commands, "{deep} types of {wide} commands");
+        assert_eq!(
+            found.too_many,
+            Some(TooManyNames::Commands),
+            "{deep} types of {wide} commands"
+        );
         let told: Vec<_> = found.used.iter().map(Shop::line).collect();
         assert_eq!(told, [both_set("row_below gone", 6, 2)]);
     }
@@ -412,5 +416,30 @@ fn options_of_too_many_commands_are_told_as_not_looked_for() {
     let shop = Shop { base, ..shop };
     write(shop.own.path(), file, &code.replace("Options", "Choices"));
     let found = shop.all(&commit(shop.own.path()));
-    assert!(found.too_many_commands && found.used.is_empty(), "{found:?}");
+    assert_eq!(found.too_many, Some(TooManyNames::Commands));
+    assert_eq!(found.used, []);
+}
+
+/// Breaks, each in turn: hand git the fields however many they are; compare every line with every one; or keep every line
+/// that uses one.
+#[test]
+fn fields_that_are_too_many_are_told_as_not_looked_for() {
+    let named = |count: usize| (0..count).map(|one| format!("row_{one}"));
+    let every = named(150).collect::<Vec<_>>().join(" ") + "\n";
+    let long = format!("row_0 {}\n", " ".repeat(300_000));
+    let many = every.repeat(150);
+    for (count, script) in [(8_000, SCRIPT), (5_000, long.as_str()), (150, many.as_str())] {
+        let shop = Shop::new();
+        let fields: String = named(count).map(|name| format!("    {name}: u32,\n")).collect();
+        let code = |fields: &str| format!("#[derive(Deserialize)]\nstruct Rows {{\n{fields}}}\n");
+        let file = "crates/shop/src/rows.rs";
+        write(shop.own.path(), file, &code(&fields));
+        write(shop.own.path(), "run.sh", script);
+        let base = commit(shop.own.path());
+        let shop = Shop { base, ..shop };
+        write(shop.own.path(), file, &code(""));
+        let found = shop.all(&commit(shop.own.path()));
+        assert_eq!(found.too_many, Some(TooManyNames::All), "{count} fields");
+        assert_eq!(found.used, []);
+    }
 }

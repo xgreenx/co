@@ -122,6 +122,10 @@ const DEEPEST: usize = 64;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TooMany;
 
+/// The names of types that a change brings, each with one place that declares it.
+#[derive(Debug)]
+pub(crate) struct Newcomers<'n>(BTreeMap<(NameKind, &'n str), &'n Declared>);
+
 /// The traits that make a name one from outside, as a derive names them.
 const DERIVES: [&str; 5] = ["Deserialize", "Args", "Parser", "Subcommand", "ValueEnum"];
 
@@ -158,44 +162,48 @@ impl Names {
         }
     }
 
-    /// Whether `name` stands here too: by the same type, or by one of its name in another file where its own file has none
-    /// now. A field or a word stands here too where its type went and one that `before` did not have declares it.
-    pub(crate) fn same(&self, name: &Name, before: &Names) -> Option<&Declared> {
-        let moved = || {
-            let files = self
-                .types
-                .get(&name.of.name)
-                .filter(|files| !files.contains(&name.of.file))?;
-            files.iter().find_map(|file| {
-                let of = Type {
-                    file: file.clone(),
-                    ..name.of.clone()
-                };
-                self.names.get(&Name { of, ..name.clone() })
-            })
+    /// What `name` is here too: of the same type, or of one of its name in another file where its own file has none now. A
+    /// field or a word is also one of `new`, those of the types that came, where its type went.
+    pub(crate) fn same<'n>(&'n self, name: &Name, new: &Newcomers<'n>) -> Option<&'n Declared> {
+        let files = self.types.get(&name.of.name);
+        let other = match files {
+            Some(files) if !files.contains(&name.of.file) => self
+                .beginning(name, &name.of.name)
+                .next()
+                .filter(|(other, _)| other.of.name == name.of.name)
+                .map(|(_, declared)| declared),
+            Some(_) => None,
+            None => new.0.get(&(name.kind, name.text.as_str())).copied(),
         };
-        let renamed = || {
+        self.names.get(name).or(other)
+    }
+
+    /// The fields and the words of the types here that `before` does not have.
+    pub(crate) fn newcomers(&self, before: &Names) -> Newcomers<'_> {
+        let mut new = BTreeMap::new();
+        for (name, declared) in &self.names {
             let read = matches!(name.kind, NameKind::Field | NameKind::Word);
-            if !read || self.types.contains_key(&name.of.name) {
-                return None;
+            if read && !before.types.contains_key(&name.of.name) {
+                new.entry((name.kind, name.text.as_str())).or_insert(declared);
             }
-            let new = |other: &Name| !before.types.contains_key(&other.of.name);
-            self.alike(name)
-                .find_map(|(other, declared)| new(other).then_some(declared))
-        };
-        self.names.get(name).or_else(moved).or_else(renamed)
+        }
+        Newcomers(new)
     }
 
     /// The names of the kind and the text of `name`, whatever type declares them.
     fn alike(&self, name: &Name) -> impl Iterator<Item = (&Name, &Declared)> {
-        // Names stand by their kind, then by their text: the first of these would be that of a type without a name.
+        self.beginning(name, "")
+    }
+
+    /// The names of the kind and the text of `name`, from those on that the types called `of` declare.
+    fn beginning(&self, name: &Name, of: &str) -> impl Iterator<Item = (&Name, &Declared)> {
+        // Names stand by their kind, then by their text, then by their type and its file.
         let first = Name {
-            kind: name.kind,
-            text: name.text.clone(),
             of: Type {
-                name: String::new(),
+                name: of.to_owned(),
                 file: String::new(),
             },
+            ..name.clone()
         };
         let (kind, text) = (first.kind, first.text.clone());
         let those = self.names.range(first..);
