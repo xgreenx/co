@@ -1873,6 +1873,8 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
     fs::write(lab.store.root().join(&task).join("plan.md"), plan)?;
     lab.store.git(&["add", "-A"]);
     lab.store.git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
+    // A committed plan is read through the checkout that the store is a work tree of.
+    fs::write(lab.store.outside().join(".git"), "gitdir: tasks/.git\n")?;
     let serving = lab.serving_by_home();
     let developer = lab.run(&["take"]);
     let manager = lab.run_as("local_boss", &["take"]);
