@@ -69,12 +69,12 @@ impl Common<'_> {
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
             standings: Arc::clone(&self.standings),
-            holds: Arc::new(sending.clone()),
+            holds: Arc::new(sending),
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
-            raised: Arc::new(questioning.clone()),
+            raised: Arc::new(questioning),
             ledger: KeptLedger::of(Arc::clone(store.reading())),
-            taken: Arc::new(reading.clone()),
+            taken: Arc::new(reading),
             records: Records::of(home, id),
         };
         let givens = Givens {

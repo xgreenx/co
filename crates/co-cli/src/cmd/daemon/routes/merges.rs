@@ -22,9 +22,9 @@ impl Common<'_> {
             Arc::new(Served::<SelfMergesRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<HoldsRoute, _>::of(sending, identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<LastMergeLinesRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<LastMergeLinesRoute, _>::of(reading, identify.clone())),
         ]
     }
 }

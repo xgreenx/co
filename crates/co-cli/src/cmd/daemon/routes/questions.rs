@@ -6,7 +6,6 @@ use super::Handlers;
 use crate::cmd::daemon::common::Common;
 use co_messages::answer::Served;
 use co_messages::awaited;
-use co_messages::envelope::ShowRoute;
 use co_messages::question;
 use co_messages::word;
 
