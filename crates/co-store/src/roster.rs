@@ -67,6 +67,7 @@ pub use callers::Callers;
 pub use directory::{
     Directory,
     DirectoryError,
+    Former,
 };
 pub use hire::Hire;
 pub use proof::Proof;
@@ -723,11 +724,9 @@ impl Roster {
         })
     }
 
-    /// The sessions that left the staff, each by the name it was last hired under.
-    pub fn former(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.fired.iter().filter_map(|session| {
-            Some((session.as_str(), self.names.get(session)?.as_str()))
-        })
+    /// Each session that left the staff.
+    pub fn former(&self) -> impl Iterator<Item = Left<'_>> {
+        self.fired.iter().filter_map(|session| self.left(session))
     }
 
     /// The harness each member was last hired in, by name, those included who left the staff.
