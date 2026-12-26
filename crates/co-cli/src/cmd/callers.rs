@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Step, Way};
+use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Step, Trace, Way};
 use co_core::{Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, ShortSha as _, System};
 use co_messages::queue::QueueCheck;
 
@@ -20,7 +20,7 @@ const GIT: Duration = Duration::from_secs(10);
 /// `co callers`.
 #[derive(Debug, Subcommand)]
 pub enum CallersArgs {
-    /// Print the ways from what a change changes up to where a person or a program comes in, the shortest first.
+    /// Print where a person or a program comes in to what a change changes, each with its shortest way there.
     Of(OfArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it.
     Keep(KeepArgs),
@@ -35,7 +35,16 @@ pub struct OfArgs {
     /// The commit it starts from, in place of where it left origin's main.
     #[arg(long)]
     since: Option<String>,
-    /// How many ways each name gets.
+    /// Tell each changed name with all its callers, in place of each entry point with its traces.
+    #[arg(long)]
+    names: bool,
+    /// Tell this changed name alone so, once for each of several.
+    #[arg(long, value_name = "NAME")]
+    name: Vec<String>,
+    /// Trace this changed name alone, whose rule got stricter or whose answer changed; once for each of several.
+    #[arg(long, value_name = "NAME")]
+    stricter: Vec<String>,
+    /// How many entry points are told, or with `--names` or `--name` how many ways of each name.
     #[arg(long, default_value_t = 10)]
     most: usize,
 }
@@ -108,6 +117,9 @@ impl OfArgs {
         match here.shelf(ctx)?.reaches(&asked, &System::default())? {
             Answer::Reaches(reaches) => Ok(Told {
                 reaches: &reaches,
+                names: self.names || !self.name.is_empty(),
+                only: &self.name,
+                stricter: &self.stricter,
                 most: self.most,
             }
             .to_string()),
@@ -151,6 +163,9 @@ impl Command for CallersArgs {
 /// What a change reaches, as a reader sees it.
 struct Told<'r> {
     reaches: &'r Reaches,
+    names: bool,
+    only: &'r [String],
+    stricter: &'r [String],
     most: usize,
 }
 
@@ -159,10 +174,15 @@ impl fmt::Display for Told<'_> {
         if self.reaches.changed.is_empty() && self.reaches.left_out.is_empty() {
             return f.write_str("It changes no function and no constant outside tests.\n");
         }
-        for changed in &self.reaches.changed {
-            writeln!(f, "{}, {}", changed.name, changed.at)?;
-            self.callers(changed, f)?;
-            self.ways(changed, f)?;
+        if self.names {
+            let told = |changed: &&Changed| self.only.is_empty() || self.only.contains(&changed.name);
+            for changed in self.reaches.changed.iter().filter(told) {
+                writeln!(f, "{}, {}", changed.name, changed.at)?;
+                self.callers(changed, f)?;
+                self.ways(changed, f)?;
+            }
+        } else {
+            self.entries(f)?;
         }
         if !self.reaches.left_out.is_empty() {
             let left_out = &self.reaches.left_out;
@@ -184,6 +204,59 @@ impl fmt::Display for Told<'_> {
 }
 
 impl Told<'_> {
+    /// Each entry point with its traces down to what changed, their shared beginnings once.
+    fn entries(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entries = self.reaches.entries(self.stricter);
+        for one in entries.of.iter().take(self.most) {
+            writeln!(f, "{} `{}`", name(one.entry.kind), one.entry.name)?;
+            let mut before: Vec<&Step> = Vec::new();
+            for Trace { to, way } in &one.traces {
+                let steps: Vec<&Step> = way.through.iter().rev().collect();
+                let shared = before
+                    .iter()
+                    .zip(&steps)
+                    .take_while(|(one, other)| one == other)
+                    .count();
+                for (depth, step) in steps.iter().enumerate().skip(shared) {
+                    let unsure = if step.unsure { ", unsure" } else { "" };
+                    writeln!(f, "{}{}, {}{unsure}", "  ".repeat(depth + 1), step.name, step.at)?;
+                }
+                let what = if to.new { "new" } else { "changed" };
+                let indent = "  ".repeat(steps.len() + 1);
+                writeln!(f, "{indent}= {what}: {}, {}", to.name, to.at)?;
+                before = steps;
+            }
+            if one.traces.iter().any(|trace| !trace.way.tested) {
+                writeln!(f, "  no test starts there")?;
+            }
+            if one.others > 0 {
+                writeln!(f, "  it reaches {} more changed names", one.others)?;
+            }
+        }
+        for (changed, count) in &entries.wide {
+            writeln!(
+                f,
+                "{} is reached from {count} entry points: `--name {}` tells them.",
+                changed.name, changed.name
+            )?;
+        }
+        let left = entries.of.len().saturating_sub(self.most) + entries.elsewhere;
+        if left > 0 {
+            writeln!(f, "{left} more entry points.")?;
+        }
+        let unreached = self.reaches.changed.iter().filter(|changed| changed.ways.is_empty());
+        let unreached: Vec<&str> = unreached.map(|changed| changed.name.as_str()).collect();
+        if !unreached.is_empty() {
+            writeln!(
+                f,
+                "No entry point known for {}: {}.",
+                unreached.len(),
+                unreached.join(", ")
+            )?;
+        }
+        Ok(())
+    }
+
     /// Everything that names `changed`, with where that leads.
     fn callers(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (changed.callers.len(), changed.above) {

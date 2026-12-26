@@ -27,6 +27,8 @@ mod walk;
 
 pub use build::BuildError;
 pub use index::Index;
-pub use reaches::{Answer, Asked, Caller, Changed, Entry, Kind, Place, Reaches, Step, Way};
+pub use reaches::{
+    Answer, Asked, Caller, Changed, Entries, Entry, EntryTraces, Kind, Place, Reaches, Step, Trace, WIDE, Way,
+};
 pub use scip::NotScip;
 pub use shelf::{Shelf, ShelfError};

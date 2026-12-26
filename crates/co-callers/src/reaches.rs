@@ -2,6 +2,7 @@
 
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 use std::path::Path;
@@ -42,11 +43,98 @@ pub struct Reaches {
     pub left_out: Vec<String>,
 }
 
+/// A changed name that reaches more entry points than this has no trace of its own: it tells nothing of any one.
+pub const WIDE: usize = 40;
+
+/// The entry points that reach a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entries<'r> {
+    /// Each once. First come those that a changed name with few entry points leads to, then old code before new, then the
+    /// shorter trace.
+    pub of: Vec<EntryTraces<'r>>,
+    /// The changed names that more than [`WIDE`] of them reach, each with how many, those with a trace left out.
+    pub wide: Vec<(&'r Changed, usize)>,
+    /// How many further ones there are, at which no trace begins.
+    pub elsewhere: usize,
+}
+
+/// An entry point with its traces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryTraces<'r> {
+    /// The entry point.
+    pub entry: &'r Entry,
+    /// The shortest trace to each changed name that has one, in the order of [`Entries::of`].
+    pub traces: Vec<Trace<'r>>,
+    /// How many further changed names it reaches.
+    pub others: usize,
+}
+
+/// The shortest way between an entry point and a changed name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trace<'r> {
+    /// The changed name.
+    pub to: &'r Changed,
+    /// The way.
+    pub way: &'r Way,
+}
+
+impl Trace<'_> {
+    /// Its place among others: the smaller, the more it tells.
+    fn order(&self) -> (usize, bool, usize) {
+        (self.to.ways.len(), self.to.new, self.way.through.len())
+    }
+}
+
+impl Reaches {
+    /// The entry points, with a trace to each of the names `stricter`; where it is empty, to each that is not
+    /// [`WIDE`].
+    pub fn entries(&self, stricter: &[String]) -> Entries<'_> {
+        let has_trace = |changed: &Changed| match stricter {
+            [] => changed.ways.len() <= WIDE,
+            named => named.contains(&changed.name),
+        };
+        let mut reached: BTreeMap<(Kind, &str), EntryTraces<'_>> = BTreeMap::new();
+        for to in &self.changed {
+            for way in &to.ways {
+                let one = reached
+                    .entry((way.entry.kind, &way.entry.name))
+                    .or_insert_with(|| EntryTraces {
+                        entry: &way.entry,
+                        traces: Vec::new(),
+                        others: 0,
+                    });
+                if has_trace(to) {
+                    one.traces.push(Trace { to, way });
+                } else {
+                    one.others += 1;
+                }
+            }
+        }
+        let all = reached.len();
+        let mut of: Vec<EntryTraces<'_>> = reached.into_values().filter(|one| !one.traces.is_empty()).collect();
+        for one in &mut of {
+            one.traces.sort_by_key(Trace::order);
+        }
+        of.sort_by_key(|one| one.traces.first().map(Trace::order));
+        let wide = self
+            .changed
+            .iter()
+            .filter(|changed| changed.ways.len() > WIDE && !has_trace(changed));
+        Entries {
+            elsewhere: all - of.len(),
+            of,
+            wide: wide.map(|changed| (changed, changed.ways.len())).collect(),
+        }
+    }
+}
+
 /// A name whose code changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
     /// The name, below its crate: `duty::Duties::start`.
     pub name: String,
+    /// Whether the change adds it.
+    pub new: bool,
     /// Where it stands at the change's head.
     pub at: Place,
     /// Its lines there, its comment and attributes included.
