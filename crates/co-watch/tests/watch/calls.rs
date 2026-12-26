@@ -27,6 +27,7 @@ use co_core::{
     PrSettled,
     PrState,
     Presence,
+    PullRequestRef,
     Refusal,
     StaffLimits,
     StaffRow,
@@ -95,6 +96,7 @@ use co_watch::{
         CalledSends,
         Calls,
         HearRoute,
+        KnowsSides,
         Looked,
         ReadingRoute,
         SeatTakes,
@@ -255,6 +257,7 @@ impl Seats {
             news: CallNews::of(Arc::clone(&desk.room)),
             board: CallBoard::default(),
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
+            sides: Arc::new(Other(Vec::new())),
             looked: Looked::default(),
         };
         let seats = Seats { desk, rows, duty };
@@ -1136,6 +1139,34 @@ fn a_question_about_a_request_is_no_call_for_it() {
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
+}
+
+/// What every request does one thing with.
+pub(crate) struct Other(pub(crate) Vec<String>);
+
+impl KnowsSides for Other {
+    fn sides(&self, _: &str, _: &PullRequestRef) -> Vec<String> {
+        self.0.clone()
+    }
+}
+
+/// Breaks: call a reviewer without the other request; or name it in the offer, which goes to everybody.
+#[test]
+fn whoever_reads_a_request_is_told_what_it_does_one_thing_with() {
+    const SIDE: &str =
+        "T-0002/Marks shares the marks: https://github.com/acme/infra/pull/5 at ccccccc";
+    let mut seats = Seats::of(READY);
+    seats.duty.sides = Arc::new(Other(vec![SIDE.to_owned()]));
+    let line =
+        format!("\n- **Read beside it, since they do one thing together:** {SIDE}\n");
+    let offers = seats.turn();
+    assert!(!offers.is_empty());
+    assert!(
+        offers.iter().all(|(_, text)| !text.contains(SIDE)),
+        "{offers:?}"
+    );
+    let ask = seats.take(FIRST, None).expect("the seat");
+    assert!(ask.contains(&line), "{ask}");
 }
 
 /// Breaks: keep a call whose request merged, closed, turned draft or is held; or call nobody once the hold is lifted.

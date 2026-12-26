@@ -133,9 +133,16 @@ impl Company<'_, Store> {
         self.keep_open(at, &mut asked)?;
         let put = self.traces_open(&mut texts, &questions, &asker);
         let untold = put.as_ref().map(Put::untold).unwrap_or_default();
+        let sides = self.sides_open(&texts, &questions, &asker);
         if let Some(traces) = put.filter(|put| !put.is_empty()) {
             return Ok(Some(format!(
-                "{calls}{}{traces}\nNo verdict is recorded yet.\n",
+                "{calls}{}{sides}{traces}\nNo verdict is recorded yet.\n",
+                questions.listed(&asked)
+            )));
+        }
+        if !sides.is_empty() {
+            return Ok(Some(format!(
+                "{calls}{}{sides}{untold}No verdict is recorded yet.\n",
                 questions.listed(&asked)
             )));
         }
@@ -210,6 +217,7 @@ impl Company<'_, Store> {
                     false => put.to_string(),
                 }
             });
+        let sides = self.sides_open(&texts, &questions, &asker);
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
         let design = self.asks_code((&asker.task, at.pr), asker.role.as_str())?;
@@ -217,6 +225,7 @@ impl Company<'_, Store> {
             + &uses.unwrap_or_default()
             + &calls
             + &questions.listed(&asked)
+            + &sides
             + &traces.unwrap_or_default();
         Ok((!put.is_empty()).then_some(put))
     }
@@ -283,7 +292,7 @@ impl Company<'_, Store> {
         Ok(())
     }
 
-    /// The answers of the verdict `asked` to the questions of its reviewer's role and about the traces put to it: what the
+    /// The answers of the verdict `asked` to the questions of its reviewer's role and about the other sides and the traces put to it: what the
     /// reviewer reads of them, the lines that go into the record with the verdict, and why it is refused while one stays
     /// open. Where they can't be put, the verdict goes through with that said and logged.
     pub(crate) fn weigh_reviewer(
@@ -292,9 +301,11 @@ impl Company<'_, Store> {
         asked: &Judgment<'_>,
         questions: &Questions,
     ) -> Owned {
-        let given = asked
-            .typed
-            .is_some_and(|typed| !typed.own().is_empty() || !typed.traces().is_empty());
+        let given = asked.typed.is_some_and(|typed| {
+            !typed.own().is_empty()
+                || !typed.traces().is_empty()
+                || !typed.bonds().is_empty()
+        });
         if !given && !questions.asks_reviewers() {
             return Owned::default();
         }
@@ -332,6 +343,7 @@ impl Company<'_, Store> {
         };
         let parts = [
             self.weighed_own(&mut texts, asked, questions, &asker)?,
+            self.weighed_sides(&mut texts, asked, questions, &asker.role)?,
             self.weighed_traces(&mut texts, asked, questions, &asker.role)?,
         ];
         let (mut said, mut rows, mut open) = (String::new(), Vec::new(), Vec::new());

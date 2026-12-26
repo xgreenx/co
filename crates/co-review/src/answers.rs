@@ -63,13 +63,20 @@ pub use asking::{
     Ring,
     Weighed,
 };
-pub use bonded::AskedBond;
-use bonded::Moved;
+pub use bonded::{
+    AskedBond,
+    AuthorsSides,
+};
+use bonded::{
+    Moved,
+    SideAnswered,
+};
 pub(crate) use given::Entry;
 pub use given::{
     Given,
     GivenAnswers,
     GivenAnswersError,
+    GivenBond,
     GivenGrounds,
     GivenTrace,
     Own,
@@ -177,7 +184,9 @@ impl AnswerRow {
             RowBody::ReviewAsked { role, .. }
             | RowBody::ReviewAnswered { role, .. }
             | RowBody::TracesPut { role, .. }
-            | RowBody::TracesAnswered { role, .. } => Some(role),
+            | RowBody::TracesAnswered { role, .. }
+            | RowBody::SidesPut { role, .. }
+            | RowBody::SidesAnswered { role, .. } => Some(role),
             RowBody::Asked(_)
             | RowBody::Answered { .. }
             | RowBody::Refused(_)
@@ -269,6 +278,18 @@ enum RowBody {
     TracesAnswered {
         role: RoleKey,
         answers: Vec<TraceAnswered>,
+    },
+    /// The other sides of the change's bonds put to a reviewer, each at its newest commit then.
+    #[serde(rename = "sides-put")]
+    SidesPut {
+        role: RoleKey,
+        points: Vec<AskedPoint>,
+    },
+    /// What the reviewer compared of them, given with its verdict.
+    #[serde(rename = "sides-answered")]
+    SidesAnswered {
+        role: RoleKey,
+        answers: Vec<SideAnswered>,
     },
     /// A kind of a later version.
     #[serde(other)]
@@ -683,6 +704,8 @@ impl AnswerLog {
                 | RowBody::Stricter { .. }
                 | RowBody::TracesPut { .. }
                 | RowBody::TracesAnswered { .. }
+                | RowBody::SidesPut { .. }
+                | RowBody::SidesAnswered { .. }
                 | RowBody::Unknown => {}
             }
         }
