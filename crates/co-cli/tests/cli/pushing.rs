@@ -4,8 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use co_cli::cmd::company::{Landing, Pushing};
-use co_core::Sha;
+use co_cli::Company;
+use co_cli::cmd::company::{Landing, PushArgs, Pushing};
+use co_core::{Build, Env, Sha, Subject, SystemClock};
+use co_fixtures::github::{FakeGitHub, REPO, TRUNK};
 use co_fixtures::store::git;
 use co_review::push::Shown;
 use tempfile::TempDir;
@@ -202,4 +204,32 @@ fn a_workflow_that_a_merge_takes_back_to_an_older_version_is_named() {
     let sha = pair.at(&pair.clone(), "HEAD");
     let shown = pair.show(&sha).expect("shown").1.expect("a change");
     assert_eq!(shown.files(), [".github/workflows/ci.yml", "x"]);
+}
+
+/// Before anything is fetched, a push is refused on a copy of the store, on the default branch and on a guarded one.
+/// Break: leave out one of the three.
+#[test]
+fn a_push_is_refused_on_a_copy_the_default_branch_or_a_guarded_one() {
+    let folder = TempDir::new().expect("a folder");
+    let mut github = FakeGitHub::new();
+    github.guarded.insert("release".to_owned());
+    let trunk = |copy: bool, branch: &str| {
+        let vars = copy.then(|| ("CO_STORE".into(), folder.path().as_os_str().to_owned()));
+        let env = Env(vars.into_iter().collect());
+        let place = Company::new(&env, Build::at(folder.path()), SystemClock);
+        let Ok(Subject::Push(push)) = format!("push:{REPO}@{branch}").parse::<Subject>() else {
+            panic!("no push onto {branch}")
+        };
+        PushArgs::trunk(&place, &push, &github).map_err(|e| e.to_string())
+    };
+    assert_eq!(trunk(false, "fix"), Ok(TRUNK.to_owned()));
+    let copied = trunk(true, "fix").expect_err("a copy");
+    assert!(copied.contains("never a CO_STORE folder"), "{copied}");
+    for branch in [TRUNK, "release"] {
+        let refused = trunk(false, branch).expect_err("no push there");
+        assert!(
+            refused.contains("never lands on the default branch or a guarded one"),
+            "{refused}"
+        );
+    }
 }

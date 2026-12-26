@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, DecisionId, Done, Env, PushRef, Refusal, Sha, Subject, System};
-use co_github::GitHub as _;
+use co_github::GitHub;
 use co_messages::queue::QueueCheck;
-use co_review::company::Company;
+use co_review::company::Company as Reviewing;
 use co_review::push::{Next, Shown};
 use tempfile::TempDir;
 
 use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use crate::{Checked, Command, Company, Context};
 
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(120);
@@ -57,11 +57,6 @@ impl Command for PushArgs {
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        if place.copy_folder().is_some() {
-            return Err(Refusal::new(
-                "a push reads the company's own store, never a CO_STORE folder.",
-            ));
-        }
         let github = place.github()?;
         let PushArgs {
             push,
@@ -70,13 +65,7 @@ impl Command for PushArgs {
             seen,
             decision,
         } = self;
-        push.refusal(&System::default())?;
-        let trunk = github.repo_default_branch(&push.repo)?;
-        if push.branch == trunk || github.guarded(&push.repo, &push.branch)? {
-            return Err(Refusal::new(format!(
-                "{push}: a reviewed push never lands on the default branch or a guarded one."
-            )));
-        }
+        let trunk = PushArgs::trunk(place, &push, &github)?;
         let git = Pushing::new(format!("https://github.com/{}.git", push.repo))?;
         let landing = Landing {
             from: &from,
@@ -91,7 +80,7 @@ impl Command for PushArgs {
         };
         // Who pushes and whose approves it needs, as origin/main holds the gate, like a merge.
         let config = place.gated()?;
-        let reviewing = Company {
+        let reviewing = Reviewing {
             config: &config,
             ..place.reviewing()?
         };
@@ -123,6 +112,24 @@ impl Command for PushArgs {
 }
 
 impl PushArgs {
+    /// The default branch of the push's repository, before anything is fetched. Refused on a copy of the store, and
+    /// where the push would land on that branch, on one a ruleset or protection guards, or on one git keeps for itself.
+    pub fn trunk(place: &Company<'_>, push: &PushRef, github: &impl GitHub) -> Result<String, Refusal> {
+        if place.copy_folder().is_some() {
+            return Err(Refusal::new(
+                "a push reads the company's own store, never a CO_STORE folder.",
+            ));
+        }
+        push.refusal(&System::default())?;
+        let trunk = github.repo_default_branch(&push.repo)?;
+        if push.branch == trunk || github.guarded(&push.repo, &push.branch)? {
+            return Err(Refusal::new(format!(
+                "{push}: a reviewed push never lands on the default branch or a guarded one."
+            )));
+        }
+        Ok(trunk)
+    }
+
     /// A push's subject, `push:<owner>/<repo>@<branch>`.
     fn push(text: &str) -> Result<PushRef, String> {
         match text.parse::<Subject>() {
