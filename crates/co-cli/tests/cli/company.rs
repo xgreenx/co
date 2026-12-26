@@ -14,7 +14,7 @@ mod verdict;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
-use std::io::Read as _;
+use std::io::{self, ErrorKind, Read as _, Write};
 use std::iter;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
@@ -883,7 +883,7 @@ impl Desk {
     }
 
     /// The same, printed into `out`, also what stands above a refusal.
-    fn verdict_into(&self, out: &mut Vec<u8>, key: &str, args: &[&str]) -> Result<(), Refusal> {
+    fn verdict_into(&self, out: &mut dyn Write, key: &str, args: &[&str]) -> Result<(), Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
         let CompanyArgs::Verdict(verdict) = action(&line) else {
             panic!("{line:?} is no verdict");

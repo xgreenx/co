@@ -298,8 +298,11 @@ impl VerdictArgs {
                 }) else {
                     return Err(first.into());
                 };
-                out.print(unread)?;
-                return Err(Refusal::new(format!("{first}. It stands above.")));
+                // A reader that closed the output, as `head` does, still learns that nothing is recorded.
+                return Err(match out.print(unread) {
+                    Ok(()) => Refusal::new(format!("{first}. It stands above.")),
+                    Err(_) => first.into(),
+                });
             }
             recorded => recorded?,
         };
