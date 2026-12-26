@@ -525,13 +525,6 @@ pub struct StepTaken {
     pub note: String,
 }
 
-impl StepTaken {
-    /// The note of a step co takes because the task's events already decided it.
-    pub const AUTO: &str = "auto:";
-    /// The closing note of a task whose work merged before its steps caught up.
-    pub const FINISHED: &str = "finished:";
-}
-
 /// What a member that works on a task tells the owner, in the task's talk on the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
