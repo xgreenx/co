@@ -113,6 +113,10 @@ use crate::{
     Context,
     NO,
     cmd::{
+        daemon::copies::{
+            CopyUse,
+            StateCopies,
+        },
         hook::{
             shelltoml::ShellToml,
             triggers::Table,
@@ -190,12 +194,16 @@ impl Command for SettingsArgs {
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         if let Some(Alone::Check { folder }) = self.alone {
-            let found = Found::at(
+            let mut found = Found::at(
                 &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
                 ctx.company.home()?,
                 ctx.company.env(),
                 &StaffRoll::of_place(&ctx.company),
             )?;
+            // Outside a company no daemon keeps copies.
+            if let Ok(state) = ctx.company.state_dir() {
+                found.paths(&StateCopies::of(state).at(CopyUse::Names));
+            }
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
                 true => ExitCode::SUCCESS,
