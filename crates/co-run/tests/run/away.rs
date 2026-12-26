@@ -41,6 +41,7 @@ use co_run::{
     Lanes,
     Machine,
     Reach,
+    Runs,
     Search,
     Sends,
     Stays,
@@ -332,18 +333,23 @@ pub(crate) struct Github {
     pub(crate) shown: PathBuf,
     /// A pipe that hears once the branch is there, where the tests then go on without an end.
     pub(crate) line: Option<PathBuf>,
+    /// The queue's folder, where the run leaves its number for its commit.
+    pub(crate) queue: PathBuf,
 }
 
 impl Tests for Github {
     fn ended(
         &self,
         _: &Hosted,
-        job: &Job,
+        (id, job): (u64, &Job),
         log: &mut dyn Write,
         push: &dyn Fn() -> Result<(), Stays>,
     ) -> Result<i32, Stays> {
-        push()?;
         let odd = |error: Box<dyn Error>| Stays::Shut(error.to_string());
+        Runs::at(&self.queue)
+            .and_then(|runs| runs.hears_of(&job.commit, id))
+            .map_err(|error| odd(error.into()))?;
+        push()?;
         let holds = [
             "for-each-ref",
             "--format=%(refname)",

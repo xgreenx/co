@@ -294,11 +294,19 @@ impl Runs {
         self.folder.join(format!("{commit}.github"))
     }
 
-    /// Lays [`Runs::github`], so that the end of a workflow run of `commit` is written there.
-    pub fn hears_of(&self, commit: &Sha) -> Result<PathBuf, RunsError> {
+    /// Lays [`Runs::github`] for run `id`, so that the end of a workflow run of `commit` is written there.
+    pub fn hears_of(&self, commit: &Sha, id: u64) -> Result<PathBuf, RunsError> {
         let file = self.github(commit);
-        fs::write(&file, "").map_err(RunsError::io(&file))?;
+        fs::write(&file, format!("{id}\n")).map_err(RunsError::io(&file))?;
         Ok(file)
+    }
+
+    /// The run that pushed `commit`, by the first line of [`Runs::github`]; none where no such file stands.
+    pub(crate) fn pushed(&self, commit: &Sha) -> Result<Option<u64>, RunsError> {
+        let file = self.github(commit);
+        let laid = fs::read_to_string(&file).if_there();
+        let laid = laid.map_err(RunsError::io(&file))?;
+        Ok(laid.and_then(|laid| laid.lines().next()?.parse().ok()))
     }
 
     /// Removes each such file that nothing was written to for [`KEPT`] before `now`: the process of its run died.

@@ -394,8 +394,12 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
         "{}",
         queue.output(id)
     );
-    let said = format!("refs/heads/macos/run-{id} runs suite cli, name boxed");
-    assert!(queue.output(id).contains(&said), "{}", queue.output(id));
+    let said = queue.output(id);
+    assert!(said.contains(" runs suite cli, name boxed"), "{said}");
+    assert!(
+        !said.contains(&format!("run-{id} ")),
+        "everybody reads the name: {said}"
+    );
     assert_eq!(bench.branches()?, "refs/heads/main");
     Ok(())
 }
@@ -411,11 +415,7 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
     fs::File::open(&line)?.read_to_string(&mut told)?;
     // One that goes on keeps its branch.
     bench.clears(&queue)?;
-    assert!(
-        bench
-            .branches()?
-            .contains(&format!("refs/heads/macos/run-{id}"))
-    );
+    assert!(bench.branches()?.contains("refs/heads/macos/run-"));
 
     let out = Out {
         by: "Ada".to_owned(),
@@ -427,18 +427,18 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
     Ok(())
 }
 
-/// Break: delete a branch that no run names.
+/// Breaks: delete a branch that is named otherwise; keep each whose file stands.
 #[test]
 fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
     let (queue, bench) = (Queue::new(), sandboxes()?);
     let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
     queue.ended(id);
-    for branch in [
-        format!("macos/run-{id}"),
-        "macos/run-mine".to_owned(),
-        "macos/door".to_owned(),
-    ] {
-        bench.push(&branch)?;
+    let commit = bench.head()?;
+    // Its process died, so its file stands yet.
+    queue.runs.hears_of(&commit, id)?;
+    let own = format!("macos/run-{}", &commit.as_str()[..12]);
+    for branch in [own.as_str(), "macos/run-mine", "macos/door"] {
+        bench.push(branch)?;
     }
     bench.clears(&queue)?;
     assert_eq!(

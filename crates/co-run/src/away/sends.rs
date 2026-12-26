@@ -104,7 +104,7 @@ impl Sends<'_> {
         job: &Job,
         log: &mut impl Write,
     ) -> Result<i32, Stays> {
-        let name = hosted.branch(id);
+        let name = hosted.branch(&job.commit);
         let address = format!("{}/{}", self.github, job.repo);
         let branch = Branch::of(
             what,
@@ -123,7 +123,7 @@ impl Sends<'_> {
             let to = format!("{}:{name}", job.commit);
             git.read(&["push", &lease, &address, &to]).map(drop)
         };
-        let ended = self.tests.ended(hosted, job, log, &push);
+        let ended = self.tests.ended(hosted, (id, job), log, &push);
         branch.ends();
         ended
     }

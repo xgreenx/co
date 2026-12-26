@@ -173,6 +173,7 @@ fn a_run() {
     let (stop, news) = (FileStop(folder.clone()), Told(folder));
     let entry: Entry = serde_json::from_str(&var(ENTRY)).expect("a run");
     let queue = Runs::at(runs).expect("the queue");
+    let held = queue.folder().to_owned();
     let silence = std::env::var(SILENCE)
         .ok()
         .map(|time| time.parse().expect("a time"));
@@ -208,6 +209,7 @@ fn a_run() {
         let hears = away::Github {
             shown: at.join("github/acme/tool"),
             line: Some(at.join("pushed")).filter(|line| line.exists()),
+            queue: held.clone(),
         };
         let starts = match (&there, &github) {
             (Some(there), Some(github)) => {

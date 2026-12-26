@@ -438,11 +438,12 @@ fn the_end_of_a_workflow_run_wakes_the_run_that_pushed_its_commit() {
     runs.hear(&ended(false));
     assert!(!runs.github(&commit).exists());
 
-    let news = runs.hears_of(&commit).expect("the file");
+    let news = runs.hears_of(&commit, 7).expect("the file");
     let told = || {
         std::fs::read_to_string(&news)
             .expect("its text")
             .lines()
+            .skip(1)
             .count()
     };
     runs.hear(&ended(true));

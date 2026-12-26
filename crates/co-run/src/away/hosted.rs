@@ -44,6 +44,8 @@ use crate::{
 
 /// The file of a pushed commit that lists the tests to run, a line each: `suite <name>` or `name <part of a name>`.
 const LIST: &str = "macos-tests.txt";
+/// How many digits of its commit name the branch of a run.
+const DIGITS: usize = 12;
 /// The folder that says what GitHub's machines do.
 const WORKFLOWS: &str = ".github/";
 
@@ -61,12 +63,12 @@ pub struct Hosted {
 
 /// What GitHub says of a commit that was pushed for a run.
 pub trait Tests {
-    /// Has `push` push once GitHub's word on the commit of `job` would be heard, waits until `hosted` lists how the tests
-    /// ended that the job's command picks, writes that to `log` and gives the exit code.
+    /// Has `push` push once GitHub's word on the commit of `run`, a number and its job, would be heard. Then it waits until
+    /// `hosted` lists how the tests ended that the job's command picks, writes that to `log` and gives the exit code.
     fn ended(
         &self,
         hosted: &Hosted,
-        job: &Job,
+        run: (u64, &Job),
         log: &mut dyn Write,
         push: &dyn Fn() -> Result<(), Stays>,
     ) -> Result<i32, Stays>;
@@ -125,9 +127,14 @@ impl Hosted {
         git.commit(on, &tree)
     }
 
-    /// The branch of run `id`.
-    pub(crate) fn branch(&self, id: u64) -> String {
-        format!("refs/heads/{}run-{id}", self.branch)
+    /// The branch of a run that pushes `commit`. Everybody reads the name, so no number of ours stands in it.
+    pub(crate) fn branch(&self, commit: &Sha) -> String {
+        format!("{}{}", self.begins(), &commit.as_str()[..DIGITS])
+    }
+
+    /// How the name of each such branch begins.
+    fn begins(&self) -> String {
+        format!("refs/heads/{}run-", self.branch)
     }
 
     /// Why a run of `why` waits for GitHub alone.
@@ -219,21 +226,25 @@ impl Branches<'_> {
         };
         for (repo, hosted) in &self.leaves.hosted {
             let address = format!("{}/{repo}", self.github);
-            let begins = format!("refs/heads/{}run-", hosted.branch);
-            let told = git.read(&["ls-remote", &address, &format!("{begins}*")])?;
+            let told =
+                git.read(&["ls-remote", &address, &format!("{}*", hosted.begins())])?;
             for line in told.lines() {
                 let Some((commit, name)) = line.split_once('\t') else {
                     continue;
                 };
                 // Somebody's own branch may begin alike.
-                let id = name.strip_prefix(&begins).map(str::parse);
-                let Some(Ok(id)) = id else {
+                let Some(commit) =
+                    Some(Git::id(commit)?).filter(|commit| hosted.branch(commit) == name)
+                else {
                     continue;
                 };
-                match runs.one(id) {
-                    Ok(seen) if seen.state.open() => continue,
-                    Ok(_) | Err(RunsError::Unknown(_)) => {}
-                    Err(error) => return Err(Stays::Shut(error.to_string())),
+                let shut = |error: RunsError| Stays::Shut(error.to_string());
+                if let Some(id) = runs.pushed(&commit).map_err(shut)? {
+                    match runs.one(id) {
+                        Ok(seen) if seen.state.open() => continue,
+                        Ok(_) | Err(RunsError::Unknown(_)) => {}
+                        Err(error) => return Err(shut(error)),
+                    }
                 }
                 let lease = format!("--force-with-lease={name}:{commit}");
                 git.read(&["push", &lease, &address, &format!(":{name}")])?;

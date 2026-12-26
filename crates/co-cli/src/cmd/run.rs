@@ -624,7 +624,7 @@ impl Tests for Queue<'_, '_> {
     fn ended(
         &self,
         hosted: &Hosted,
-        job: &Job,
+        (id, job): (u64, &Job),
         log: &mut dyn io::Write,
         push: &dyn Fn() -> Result<(), Stays>,
     ) -> Result<i32, Stays> {
@@ -632,7 +632,7 @@ impl Tests for Queue<'_, '_> {
         let github = self.company.github().map_err(|error| shut(&error))?;
         let news = self
             .runs
-            .hears_of(&job.commit)
+            .hears_of(&job.commit, id)
             .map_err(|error| shut(&error))?;
         let pushed = Pushed {
             hosted,
