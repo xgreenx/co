@@ -140,7 +140,8 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     Ok(())
 }
 
-/// Fourteen steps, each by one of two callers: 16,384 ways. Break: print on, and one name of a large project fills the disk.
+/// Fourteen steps, each by one of two callers: 16,384 ways. Breaks: print on, and one name of a large project fills the
+/// disk; or leave the name after it without a trace.
 #[test]
 fn all_traces_end_at_a_bound_and_the_rest_is_counted() -> Outcome {
     let world = World::new()?;
@@ -157,6 +158,8 @@ fn all_traces_end_at_a_bound_and_the_rest_is_counted() -> Outcome {
         }
         below = two.to_vec();
     }
+    items.push(format!(r#"{{"name":"later",{place},"changed":true}}"#));
+    calls.push(format!(r#"{{"to":{},"by":1,"line":9}}"#, items.len() - 1));
     let main = items.len();
     items.push(format!(
         r#"{{"name":"main",{place},"entry":{{"kind":"command","name":"go","tested":true}}}}"#
@@ -171,7 +174,12 @@ fn all_traces_end_at_a_bound_and_the_rest_is_counted() -> Outcome {
     let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
     TraceShelf::of(&state, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
     let all = world.co(&["traces", pr, "--all"])?;
-    assert_eq!(all.stdout.matches("command `go`: ").count(), 10_000, "the bound");
+    let (first, later) = all.stdout.split_once("\nlater, ").ok_or("the name after it")?;
+    assert_eq!(first.matches("command `go`: ").count(), 10_000, "the bound");
+    assert!(
+        later.contains("the shortest from 1 of 1 entry points:\n  command `go`: "),
+        "{later}"
+    );
     assert!(
         all.stdout
             .contains("\n  6384 left out: one run prints 10000 or 16 MiB at the most\n"),

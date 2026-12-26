@@ -93,7 +93,8 @@ impl TracesArgs {
                 Count::All(1) => writeln!(out, "{changed}, {at}: 1 trace")?,
                 count => writeln!(out, "{changed}, {at}: {count} traces")?,
             }
-            if self.all || few {
+            // Once the bound is reached, each further name shows its shortest ones.
+            if few || self.all && left > 0 && bytes > 0 {
                 let mut printed = 0;
                 let mut each = traces.each((changed, at));
                 while (few || printed < left && bytes > 0)
