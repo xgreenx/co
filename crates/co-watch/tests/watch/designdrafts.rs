@@ -2,11 +2,7 @@
 
 use std::sync::Arc;
 
-use co_core::{
-    PrTagged,
-    Presence,
-    ScopePlaces,
-};
+use co_core::Presence;
 use co_fixtures::tasks::{
     URL,
     pull,
@@ -58,15 +54,7 @@ impl Seats {
         let seats = Seats::of(DRAFT);
         seats.desk.at(at);
         seats.desk.tasks.clock().set(at.parse().unwrap());
-        for role in ["architect", "developer"] {
-            let seat = PrTagged {
-                url: pull(URL),
-                importance: format!("design:{role}"),
-                groups: vec![vec![role.to_owned()]],
-                holds: ScopePlaces::default(),
-            };
-            seats.write(LEAD, seat);
-        }
+        seats.calls_designers();
         seats
     }
 

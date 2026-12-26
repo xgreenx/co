@@ -359,7 +359,7 @@ impl Seats {
         self.duty.news.hear(&moved());
     }
 
-    pub(crate) fn write(&self, by: &str, body: impl Into<Body>) {
+    fn write(&self, by: &str, body: impl Into<Body>) {
         self.desk
             .tasks
             .append(TASK, &session(by), body.into(), None)
@@ -383,6 +383,19 @@ impl Seats {
             ..verdict_of(role, decision)
         };
         self.write(by, verdict);
+    }
+
+    /// The request is the design of a row, which calls an architect and a developer.
+    pub(crate) fn calls_designers(&self) {
+        for role in ["architect", "developer"] {
+            let seat = PrTagged {
+                url: pull(URL),
+                importance: format!("design:{role}"),
+                groups: vec![vec![role.to_owned()]],
+                holds: ScopePlaces::default(),
+            };
+            self.write(LEAD, seat);
+        }
     }
 
     /// What gives the seats.
@@ -605,15 +618,7 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
 #[test]
 fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     let mut seats = Seats::of(DRAFT);
-    for role in ["architect", "developer"] {
-        let seat = PrTagged {
-            url: pull(URL),
-            importance: format!("design:{role}"),
-            groups: vec![vec![role.to_owned()]],
-            holds: ScopePlaces::default(),
-        };
-        seats.write(LEAD, seat);
-    }
+    seats.calls_designers();
     let calls = seats.turn();
     let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
     assert_eq!(to, [ARCHITECT, FIRST], "the lead's review waits: {calls:?}");
