@@ -527,7 +527,11 @@ impl AnswerLog {
         task_id: &str,
         pr: &PullRequestRef,
     ) -> Result<AnswerLog, LogError> {
-        let mut rows = AnswerLog::rows(tasks, task_id, [pr])?;
+        // The other file holds every pull request of its time, so it is read only where this one has none of its own.
+        let mut rows = match tasks.read(&format!("{task_id}/{}", AnswerLog::file(pr)))? {
+            Some(own) => AnswerLog::parse(&String::from_utf8_lossy(&own), OWN_FILES)?,
+            None => AnswerLog::shared(tasks, task_id)?,
+        };
         rows.retain(|row| row.url == *pr);
         Ok(AnswerLog(rows))
     }
