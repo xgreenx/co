@@ -25,12 +25,11 @@ use co_messages::envelope::Kind;
 use co_messages::word::ShowRoute;
 use co_review::company::{Company, Pin};
 use co_review::holds::Untold;
-use co_review::new_features::{Named, NewFeatures, Touches};
+use co_review::new_features::{Idle, Named, NewFeatures, Stands, Touches};
 use co_review::plan::Planned;
 use co_review::split::SplitAnswer;
 use co_store::log::LogRow as _;
 use co_store::roster::Roster;
-use co_store::spec::FeatureName;
 use co_store::store::Write;
 use co_store::task::Tasks as _;
 
@@ -185,27 +184,33 @@ pub struct Worked {
     /// The task its new features went to, with the files written there.
     pub planned: Option<(TaskId, Vec<Planned>)>,
     /// The features it names that stand and that no open row builds.
-    pub unbuilt: Vec<FeatureName>,
+    pub idle: Vec<Idle>,
 }
 
 impl fmt::Display for Worked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{}: recorded", self.id)?;
-        Unbuilt(self.id, &self.unbuilt).fmt(f)
+        Unbuilt(self.id, &self.idle).fmt(f)
     }
 }
 
-/// The features a decision names that no open row builds, a line each, with the command that gives one its row.
-struct Unbuilt<'u>(DecisionId, &'u [FeatureName]);
+/// The features a decision names that no open row builds, a line each: the row that built it, or the command that gives
+/// it one.
+struct Unbuilt<'u>(DecisionId, &'u [Idle]);
 
 impl fmt::Display for Unbuilt<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Unbuilt(id, unbuilt) = self;
-        for feature in *unbuilt {
-            writeln!(
-                f,
-                "`{feature}`: no open row builds it. `co decision work {id} --features <file>` gives it one."
-            )?;
+        let Unbuilt(id, idle) = self;
+        for Idle { feature, stands } in *idle {
+            match stands {
+                Stands::Missing => writeln!(
+                    f,
+                    "`{feature}`: no row builds it. `co decision work {id} --features <file>` gives it one."
+                ),
+                Stands::Done(None) => writeln!(f, "`{feature}`: it stands since before the task's rows."),
+                Stands::Done(Some((row, None))) => writeln!(f, "`{feature}`: {row} built it."),
+                Stands::Done(Some((row, Some(at)))) => writeln!(f, "`{feature}`: {row} built it, done since {at}."),
+            }?;
         }
         Ok(())
     }
@@ -225,7 +230,7 @@ pub struct Recorded {
     /// The task its new features went to, with the files written there.
     pub planned: Option<(TaskId, Vec<Planned>)>,
     /// The features it names that stand and that no open row builds.
-    pub unbuilt: Vec<FeatureName>,
+    pub idle: Vec<Idle>,
     /// The session of its task's lead, who hears that it asks for nothing to be built; none where it asks for some, or
     /// the lead recorded it.
     pub lead: Option<String>,
@@ -248,7 +253,7 @@ impl fmt::Display for Recorded {
         for (id, text) in &self.near {
             writeln!(f, "{id} {text}")?;
         }
-        Unbuilt(decision.id, &self.unbuilt).fmt(f)
+        Unbuilt(decision.id, &self.idle).fmt(f)
     }
 }
 
@@ -317,11 +322,7 @@ impl DecisionAdd {
             }
             let stays = self.feature.as_ref().map_or(&[][..], |Touches(stays)| stays);
             let added = new.as_ref().map(|new| (new, pin.as_ref()));
-            let Named {
-                features,
-                task,
-                unbuilt,
-            } = company.name_features(write, self.task.as_ref(), stays, added)?;
+            let Named { features, task, idle } = company.name_features(write, self.task.as_ref(), stays, added)?;
             let own = self.task.as_ref().or(task.as_ref().filter(|_| opens));
             let reach = match reach {
                 Some(reach) => Some(reach),
@@ -400,7 +401,7 @@ impl DecisionAdd {
                 rechecked,
                 near,
                 planned,
-                unbuilt,
+                idle,
                 lead,
             })))
         })
@@ -439,11 +440,7 @@ impl DecisionWork {
             office.leads(own.as_ref())?;
             let stays = self.feature.as_ref().map_or(&[][..], |Touches(stays)| stays);
             let added = new.as_ref().map(|new| (new, pin.as_ref()));
-            let Named {
-                features,
-                task,
-                unbuilt,
-            } = company.name_features(write, own.as_ref(), stays, added)?;
+            let Named { features, task, idle } = company.name_features(write, own.as_ref(), stays, added)?;
             let by = office.caller()?;
             let signature = Signature {
                 by: &by,
@@ -461,7 +458,7 @@ impl DecisionWork {
             Ok(Worked {
                 id: self.id,
                 planned,
-                unbuilt,
+                idle,
             })
         })
     }
