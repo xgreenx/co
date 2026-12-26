@@ -744,6 +744,41 @@ fn a_refused_merge_starts_once_more_where_nothing_is_missing() {
     assert_eq!(desk.started(), [URL]);
 }
 
+/// Break: tell whoever's line is the oldest.
+#[test]
+fn a_refused_merge_is_told_to_the_sender_of_the_line_it_was_started_on() {
+    let mut desk = Desk::open();
+    desk.add(Record::MergeLine(MergeLine {
+        by: "local_peer".to_owned(),
+        ..line("M-900002", URL, HEAD, true)
+    }));
+    desk.asks("M-900003", URL, HEAD);
+    desk.shows(not_done(), not_done());
+    for _ in 0..2 {
+        desk.passes(1);
+    }
+    assert_eq!(desk.started(), [URL, URL]);
+    let told = |member: &str| desk.room.read(|mailroom| mailroom.inbox(member).unread().count());
+    assert_eq!((told(AUTHOR), told("local_peer")), (1, 0));
+}
+
+/// Breaks: let an event of the request, or a new start of the daemon, bring the second start at once; or wait on after
+/// the minute.
+#[test]
+fn a_refused_merge_starts_once_more_only_after_its_minute() {
+    let mut desk = Desk::open();
+    desk.shows(not_done(), not_done());
+    desk.passes(0);
+    desk.hears_of(Some(9), None);
+    desk.passes(0);
+    assert_eq!(desk.started(), [URL], "an event");
+    desk.starts_anew();
+    desk.passes(0);
+    assert_eq!(desk.started(), [URL], "a new daemon");
+    desk.passes(1);
+    assert_eq!(desk.started(), [URL, URL]);
+}
+
 /// Breaks: turn it off at the first read that fails; or never.
 #[test]
 fn a_state_that_does_not_read_is_read_three_times_before_it_goes_off() {
@@ -786,6 +821,28 @@ fn each_cause_is_told_once_while_it_stands() {
     desk.hears_of(Some(9), None);
     assert_eq!(desk.passes(1), told(LATER, "its checks failed"));
     assert_eq!(desk.started(), Vec::<String>::new());
+}
+
+/// Break: keep what was told past a start.
+#[test]
+fn a_cause_that_is_back_after_a_start_is_told_again() {
+    let mut desk = Desk::open();
+    let told = [format!("- {URL} at {HEAD}: its checks failed")];
+    desk.says(URL, left("its checks failed"));
+    assert_eq!(desk.passes(0), told);
+
+    let line = line("M-900001", URL, HEAD, true);
+    desk.says(URL, Ok(Standing::Merges(Box::new(complete(line)))));
+    desk.shows(not_done(), not_done());
+    desk.hears_of(Some(9), None);
+    assert_eq!(desk.passes(1), Vec::<String>::new());
+    assert_eq!(desk.started(), [URL]);
+
+    desk.says(URL, left("its checks failed"));
+    desk.hears_of(Some(9), None);
+    assert_eq!(desk.passes(1), told);
+    desk.hears_of(Some(9), None);
+    assert_eq!(desk.passes(1), Vec::<String>::new());
 }
 
 /// Breaks: tell of what only takes time; or judge a line without the word.
