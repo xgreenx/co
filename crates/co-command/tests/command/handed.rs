@@ -12,6 +12,7 @@ use std::{
 use co_command::ghapp::{
     Age,
     AppError,
+    Elsewhere,
     Mint,
     Scope,
     handed::{
@@ -164,7 +165,7 @@ fn the_daemon_s_no_stands_and_keeps_its_kind() {
             own: &own,
         };
         let answered = (
-            app.reads("ada", Age::Kept),
+            app.reads("ada", Age::Kept, Elsewhere::Nothing),
             app.token("ada/company", Scope::Talk),
         );
         assert_eq!(own.asked.get(), 0);
