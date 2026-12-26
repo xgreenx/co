@@ -41,18 +41,11 @@ const LINES: &[Line] = &[
     },
     Line {
         of: "pr link",
-        first: &[
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the text of each changed file is read by a call of its own",
-            },
-            Grows {
-                what: What::Asked,
-                each: 1,
-                why: "the text of each changed file",
-            },
-        ],
+        first: &[Grows {
+            what: What::Asked,
+            each: 1,
+            why: "the text of each changed file",
+        }],
         again: &[Grows {
             what: What::Files,
             each: 0,

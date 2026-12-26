@@ -2,15 +2,11 @@
 //! they read and look at.
 
 use std::cell::Cell;
-use std::ops::Sub;
-use std::path::Path;
+use std::ops::{Add, Sub};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::process::Process;
-
-/// The program that each call of GitHub starts.
-const GITHUB: &str = "gh";
 
 thread_local! {
     static THREAD: Cell<Used> = const { Cell::new(Used::NOTHING) };
@@ -23,8 +19,6 @@ static PROCESS: Mutex<Used> = Mutex::new(Used::NOTHING);
 pub struct Used {
     /// The programs that were started and ended.
     pub programs: u64,
-    /// Those of them that asked GitHub.
-    pub github: u64,
     /// The programs' processor time, with that of the ones they started.
     pub children: Duration,
     /// The bytes the programs read from a disk.
@@ -40,7 +34,6 @@ pub struct Used {
 impl Used {
     const NOTHING: Used = Used {
         programs: 0,
-        github: 0,
         children: Duration::ZERO,
         children_read: 0,
         files: 0,
@@ -58,13 +51,11 @@ impl Used {
         PROCESS.lock().map(|used| *used).unwrap_or_default()
     }
 
-    /// Counts the `program` that ended at `pid` and that nobody waited for yet.
-    pub fn ended(program: &str, pid: u32) {
+    /// Counts the program that ended at `pid` and that nobody waited for yet.
+    pub fn ended(pid: u32) {
         let spent = Process(pid.cast_signed()).spent().unwrap_or_default();
-        let github = Path::new(program).file_name().is_some_and(|name| name == GITHUB);
         Used::add(|used| {
             used.programs += 1;
-            used.github += u64::from(github);
             used.children += spent.own + spent.children;
             used.children_read += spent.read;
         });
@@ -101,12 +92,26 @@ impl Sub for Used {
     fn sub(self, before: Used) -> Used {
         Used {
             programs: self.programs - before.programs,
-            github: self.github - before.github,
             children: self.children - before.children,
             children_read: self.children_read - before.children_read,
             files: self.files - before.files,
             bytes: self.bytes - before.bytes,
             looks: self.looks - before.looks,
+        }
+    }
+}
+
+impl Add for Used {
+    type Output = Used;
+
+    fn add(self, other: Used) -> Used {
+        Used {
+            programs: self.programs + other.programs,
+            children: self.children + other.children,
+            children_read: self.children_read + other.children_read,
+            files: self.files + other.files,
+            bytes: self.bytes + other.bytes,
+            looks: self.looks + other.looks,
         }
     }
 }

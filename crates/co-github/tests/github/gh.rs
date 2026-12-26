@@ -577,11 +577,11 @@ mod file_text {
     #[test]
     fn a_file_is_asked_beside_its_commit() {
         let (script, found) = read(&format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {{"text": "one\ntwo\n"}}}}}}}}"#
+            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": {{"text": "one\ntwo\n"}}}}}}}}"#
         ));
         assert_eq!(found.expect("the text"), Some("one\ntwo\n".to_owned()));
         let call = &script.calls()[0];
-        for field in ["owner=o", "name=r", "ref=HEAD", "at=HEAD:docs/a b.md"] {
+        for field in ["owner=o", "name=r", "ref=HEAD", "f0=HEAD:docs/a b.md"] {
             assert!(call.contains(&field.to_owned()), "{call:?}");
         }
     }
@@ -589,7 +589,7 @@ mod file_text {
     #[test]
     fn a_commit_without_the_file_has_none() {
         let (_script, found) = read(&format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": null}}}}}}"#
+            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": null}}}}}}"#
         ));
         assert_eq!(found.expect("an answer"), None);
     }
@@ -597,7 +597,7 @@ mod file_text {
     /// Break: the commit not looked at, and a ref GitHub cannot resolve reads as a file that is gone.
     #[test]
     fn a_commit_or_repository_github_does_not_show_raises() {
-        let (_script, found) = read(r#"{"data": {"repository": {"commit": null, "file": null}}}"#);
+        let (_script, found) = read(r#"{"data": {"repository": {"commit": null, "f0": null}}}"#);
         assert!(matches!(found, Err(GitHubError::NoRef { .. })), "{found:?}");
         let (_script, found) = read(r#"{"data": {"repository": null}}"#);
         assert!(matches!(found, Err(GitHubError::Unreadable { .. })), "{found:?}");
@@ -608,10 +608,26 @@ mod file_text {
     fn a_folder_or_a_binary_file_raises() {
         for file in ["{}", r#"{"text": null}"#] {
             let (_script, found) = read(&format!(
-                r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {file}}}}}}}"#
+                r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": {file}}}}}}}"#
             ));
             assert!(matches!(found, Err(GitHubError::NoText { .. })), "{found:?}");
         }
+    }
+
+    /// The answer is GitHub's own to this query about `octocat/Hello-World`, whose head has no `no/such.file`. Breaks: ask
+    /// for each file on its own; hand a file's text on under another's path; or take a file that the answer leaves out
+    /// for one that is not there.
+    #[test]
+    fn many_files_are_asked_in_one_call() {
+        let told = r#"{"data":{"repository":{"commit":{"oid":"7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"},"f0":{"text":"Hello World!\n"},"f1":null}}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(told), Answer::ok(told)]);
+        let texts = |paths: &[&str]| script.gh().file_texts(&repo("octocat/Hello-World"), paths, "HEAD");
+        let two = texts(&["README", "no/such.file"]).expect("the texts");
+        assert_eq!(script.calls().len(), 1);
+        assert_eq!(two["README"].as_deref(), Some("Hello World!\n"));
+        assert_eq!(two["no/such.file"], None);
+        let short = texts(&["README", "no/such.file", "a third"]);
+        assert!(matches!(short, Err(GitHubError::Shape { .. })), "{short:?}");
     }
 }
 

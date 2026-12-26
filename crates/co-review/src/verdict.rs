@@ -10,10 +10,9 @@ use co_core::{
     At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses, RoleKey,
     SECURITY_AUDITOR, Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict, Work,
 };
-use co_store::Plan;
 use co_store::called::{Called, called};
 use co_store::store::{ReadStore, Write};
-use co_store::task::{SinceSize, Task, TaskFile, Tasks};
+use co_store::task::{SinceSize, Task, Tasks};
 use thiserror::Error;
 
 use crate::answers::AnswerRow;
@@ -502,7 +501,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             let found = task.verdict_times(on_pr.url, &member, &role).last().copied();
             let lead = self.config.roles.holder(TEAM_LEAD);
-            let plan = Plan::from(write.text(task_id, TaskFile::Plan)?.as_str());
+            let plan = write.plan(task_id)?;
             let staff = self.store.as_ref().roster()?;
             let own_name = staff.by_session(&member).map(|own| own.name.as_str());
             let own_name = own_name.or_else(|| task.names.get(&member).map(String::as_str));
@@ -706,7 +705,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(true);
         }
         let name = task.names.get(member).map_or("", String::as_str);
-        let rows = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str()).open_rows();
+        let rows = tasks.plan(&task.id)?.open_rows();
         let (rows, paths_only) = task.author_rows(&rows, push.repo.as_str(), &push.branch);
         // Rows of several first owners leave the push's author open, which the gate refuses until a row names its
         // branch.

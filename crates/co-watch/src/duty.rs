@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use co_core::daemon::StoreId;
 use co_core::{Clock, ConfigError, Home, MANAGER, Refusal, TEAM_LEAD};
-use co_github::GitHubError;
+use co_github::{GitHubError, Part};
 use co_ledger::LogError;
 use co_messages::envelope::MessageId;
 use co_messages::messages::mailroom::MailroomError;
@@ -33,7 +33,6 @@ use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::costs::Part;
 use crate::kernel::Kernel;
 use crate::state::{StateError, StateFile};
 use crate::tried::{Failing, Tried};
@@ -536,9 +535,8 @@ impl Running {
         let thread = thread::Builder::new()
             .name(format!("co duty {}", D::NAME))
             .spawn(move || {
-                let part = format!("duty {}", D::NAME);
                 loop {
-                    let passed = Part::of(&part, || duties.turn(&mut duty));
+                    let passed = Part::here().does(|| duties.turn(&mut duty));
                     let wait = passed.wait(duty.every(duties.clock.now()));
                     if heard.stopped_within(wait, D::REST) {
                         break;

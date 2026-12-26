@@ -8,10 +8,10 @@ use std::time::Duration;
 use co_core::MANAGER;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_store::Row;
 use co_store::roster::Roster;
 use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -104,14 +104,14 @@ impl Duty for LeftRows {
             if last.is_none_or(|last| task.closed <= last) {
                 continue;
             }
-            let plan = self.store.text(&task.id, TaskFile::Plan);
+            let plan = self.store.plan(&task.id);
             tried.push(Tried {
                 what: format!("the read of {}'s {}, for its open rows", task.id, TaskFile::Plan),
                 to: task.lead.clone(),
                 failed: plan.as_ref().err().map(ToString::to_string),
             });
             let plan = match plan {
-                Ok(text) => Plan::from(text.as_str()),
+                Ok(plan) => plan,
                 Err(error) => {
                     tracing::warn!(task = %task.id, %error, "co_watch::leftrows::LeftRows::pass: a plan did not read");
                     unread.insert(task.id, last);

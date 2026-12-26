@@ -77,10 +77,11 @@ use std::time::{Duration, Instant};
 
 use about::About;
 use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
+use cmd::awaited::WaitList;
 use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
-use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
+use cmd::msg::{Desk, Msg, MsgCommand};
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
     disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
@@ -845,17 +846,18 @@ pub struct Cli {
 
 /// A command that runs, for the record of how long each takes.
 pub struct Timed {
-    /// Its name, without what it was given: `pr state`.
-    name: String,
+    /// Its name, without what it was given: `pr state`; none for one that waits.
+    name: Option<String>,
     began: Instant,
 }
 
 impl Timed {
     /// Adds how long it ran to the record. That it can't stops no command.
     pub fn note(self) {
+        let Some(name) = self.name else { return };
         let noted = Home::of_env().and_then(|home| {
             let version = Provenance::here().to_string();
-            Ran::of(&home).note(&version, &self.name, self.began.elapsed())
+            Ran::of(&home).note(&version, &name, self.began.elapsed())
         });
         if let Err(error) = noted {
             tracing::debug!(%error, "how long the command ran was not written down");
@@ -875,8 +877,28 @@ impl Cli {
             name.push(word);
             at = below;
         }
-        let name = name.join(" ");
+        let name = (!cli.waits()).then(|| name.join(" "));
         (cli, Timed { name, began })
+    }
+
+    /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
+    pub fn waits(&self) -> bool {
+        matches!(
+            self.command,
+            Area::Timeout(_)
+                | Area::Claude(_)
+                | Area::Slack(_)
+                | Area::Daemon(_)
+                | Area::Page(_)
+                | Area::Update(_)
+                | Area::Version(_)
+                | Area::Run(_)
+                | Area::Start(_)
+                | Area::Agent(_)
+                | Area::Watch(WatchArgs::Webhook)
+                | Area::Wait(WaitCommand::List(WaitList { follow: true, .. }))
+                | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))))
+        )
     }
 
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
@@ -971,7 +993,8 @@ pub enum Area {
     Word(WordCommand),
     /// The company's application in Slack, and what the team does in its threads.
     Slack(SlackArgs),
-    /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
+    /// `next`, `github` and `webhook`: what waits on the caller, what the daemon asked of GitHub, and GitHub's webhook
+    /// deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
     /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`,

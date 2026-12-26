@@ -16,12 +16,6 @@ use crate::program::Program;
 const TIMES: f64 = 1.5;
 /// How often a command has to have run in both hours for its middle time to say something.
 const RUNS: usize = 20;
-/// The commands that last as long as what they wait for or run.
-const WAITING: [&str; 13] = [
-    "agent", "cargo", "claude", "daemon", "forge", "msg wait", "page", "run", "slack", "timeout", "update", "version",
-    "webhook",
-];
-
 /// What is measured, each with how much more of it in an hour is worth a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Measure {
@@ -31,21 +25,18 @@ pub(crate) enum Measure {
     Read,
     /// Programs started.
     Programs,
-    /// Calls to GitHub.
-    GitHub,
     /// A command's middle time, in milliseconds.
     Middle,
 }
 
 impl Measure {
-    const OF_A_PART: [Measure; 4] = [Measure::Core, Measure::Read, Measure::Programs, Measure::GitHub];
+    const OF_A_PART: [Measure; 3] = [Measure::Core, Measure::Read, Measure::Programs];
 
     fn worth(self) -> f64 {
         match self {
             Measure::Core => 36e6,
             Measure::Read => 200e6,
             Measure::Programs => 200.0,
-            Measure::GitHub => 60.0,
             Measure::Middle => 100.0,
         }
     }
@@ -55,7 +46,6 @@ impl Measure {
             Measure::Core => cost.core_us(),
             Measure::Read => cost.read,
             Measure::Programs => cost.programs,
-            Measure::GitHub => cost.github,
             Measure::Middle => 0,
         }) as f64
     }
@@ -66,7 +56,6 @@ impl Measure {
             Measure::Core => format!("{:.1} s of processor time", amount / 1e6),
             Measure::Read => format!("{:.0} MB read", amount / 1e6),
             Measure::Programs => format!("{amount:.0} programs started"),
-            Measure::GitHub => format!("{amount:.0} calls to GitHub"),
             Measure::Middle => format!("{amount:.0} ms in the middle"),
         }
     }
@@ -133,24 +122,14 @@ impl fmt::Display for Costlier {
 }
 
 /// Two versions' first full hours.
-pub struct Compared<'h> {
+pub struct Compared {
     /// The version's before.
-    pub before: &'h Hour,
+    pub before: Hour,
     /// The version's.
-    pub now: &'h Hour,
+    pub now: Hour,
 }
 
-impl<'h> Compared<'h> {
-    /// `now` against the first full hour of the last version of `hours` before it that has one.
-    pub fn before(hours: &'h [Hour], now: &'h Hour) -> Option<Compared<'h>> {
-        let earlier = |hour: &&Hour| hour.is_full() && hour.began < now.began && hour.version != now.version;
-        let last = hours.iter().rfind(earlier)?;
-        let before = hours
-            .iter()
-            .find(|hour| hour.is_full() && hour.version == last.version)?;
-        Some(Compared { before, now })
-    }
-
+impl Compared {
     /// What costs clearly more, the most times as much first: an hour of it, and that hour's share for each command that
     /// ran, so neither more commands nor fewer make a part costlier.
     pub fn costlier(&self) -> Vec<Costlier> {
@@ -166,7 +145,7 @@ impl<'h> Compared<'h> {
                 let runs = |hour: &Hour| hour.runs().max(1) as f64 * hour.times();
                 let before = measure.of(before) * self.before.times();
                 let now = measure.of(now) * self.now.times();
-                let each = (before / runs(self.before), now / runs(self.now));
+                let each = (before / runs(&self.before), now / runs(&self.now));
                 let more = now - before >= measure.worth() && now >= before * TIMES && each.1 >= each.0 * TIMES;
                 more.then(|| Costlier {
                     what: what.clone(),
@@ -178,11 +157,10 @@ impl<'h> Compared<'h> {
             }));
         }
         for (command, times) in &self.now.commands {
-            let waits = |waiting: &&str| command == *waiting || command.starts_with(&format!("{waiting} "));
             let Some(earlier) = self.before.commands.get(command) else {
                 continue;
             };
-            if WAITING.iter().any(waits) || times.len().min(earlier.len()) < RUNS {
+            if times.len().min(earlier.len()) < RUNS {
                 continue;
             }
             let (before, now) = (
@@ -239,8 +217,8 @@ impl<'h> Compared<'h> {
         }
         let tell = |(address, lines): (String, Vec<String>)| {
             let text = format!(
-                "co {} costs clearly more than {}, by the pace of the first full hour that each served:\n{}\nFind out why, and mend it or \
-                 answer why it is worth that. `co costs` shows all of it.",
+                "co {} costs clearly more than {}, by the pace of the first full hour that each \
+                 served:\n{}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
                 self.now.version,
                 self.before.version,
                 lines.join("\n")

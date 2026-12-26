@@ -2,24 +2,22 @@
 //! full hour against that of the version before.
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
 use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::daemon::{Caller, Handler as _, Route, Serves};
 use co_core::{Command, CommandRunner as _, Home, Sha, System, TEAM_LEAD, Whole as _};
 use co_fixtures::tasks::{linked, session};
-use co_github::{Brought, GitHubError};
+use co_github::{Beside as _, Brought, GitHubError, Part, Work};
 use co_messages::members::KeptStaff;
 use co_sys::Used;
-use co_watch::costs::{Compared, Cost, Costs, CostsTold, Hour, Hours, Metered, Part, Ran, Serving, Table};
+use co_watch::costs::{Compared, Cost, Costs, CostsTold, Hour, Hours, Ran, Serving, Table};
 use co_watch::duty::{Duty as _, Running};
 use co_watch::program::Program;
 use jiff::Timestamp;
-use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::duties::Desk;
@@ -105,16 +103,50 @@ impl Kitchen {
     }
 
     fn hours(&self) -> Vec<Hour> {
-        Hours::of(&self.home()).all().expect("the hours")
+        let Some(files) = fs::read_dir(self.home().hours()).ok() else {
+            return Vec::new();
+        };
+        let files = files.map(|file| file.expect("a file").path());
+        let hours = files.filter(|file| file.extension().is_some_and(|extension| extension == "json"));
+        let read = |file| serde_json::from_slice(&fs::read(file).expect("a file")).expect("an hour");
+        let mut hours: Vec<Hour> = hours.map(read).collect();
+        hours.sort_by_key(|hour| hour.began);
+        hours
     }
 
-    /// Puts `hour` on disk as an earlier daemon left it.
     fn keeps(&self, hour: &Hour) {
-        let folder = self.home().state().join("costs");
-        fs::create_dir_all(&folder).expect("the folder");
-        let file = folder.join(format!("{}.json", hour.began.as_second()));
-        fs::write(file, serde_json::to_vec(hour).expect("an hour")).expect("a file");
+        self.home().keeps(hour);
     }
+}
+
+/// The hours of a home, as an earlier daemon left them.
+trait KeepsHours {
+    fn hours(&self) -> PathBuf;
+
+    fn file(&self, hour: &Hour) -> PathBuf {
+        self.hours()
+            .join(format!("{} {}.json", hour.began.as_second(), hour.version))
+    }
+
+    fn keeps(&self, hour: &Hour) {
+        fs::create_dir_all(self.hours()).expect("the folder");
+        fs::write(self.file(hour), serde_json::to_vec(hour).expect("an hour")).expect("a file");
+    }
+}
+
+impl KeepsHours for Home {
+    fn hours(&self) -> PathBuf {
+        self.state().join("costs")
+    }
+}
+
+/// The last of `hours`' version against the one before, as the files of them tell.
+fn against_before(hours: &[Hour]) -> Option<Compared> {
+    let folder = tempfile::tempdir().expect("a folder");
+    let home = Home::at(folder.path());
+    hours.iter().for_each(|hour| home.keeps(hour));
+    let version = &hours.last().expect("an hour").version;
+    Hours::of(&home).compared(version).expect("the hours")
 }
 
 fn at(hours: u32) -> Timestamp {
@@ -139,34 +171,45 @@ fn hour(version: &str, began: u32, (runs, ms): (usize, u32), core: u64) -> Hour 
     }
 }
 
-/// Breaks: leave out the programs, or the one that ran too long; read its time after it was waited for.
+/// Breaks: leave out the programs, or the one that ran too long; read its time after it was waited for; count a thread
+/// beside the part's for itself, or as a turn; count what follows an answer as a turn.
 #[test]
-fn a_part_costs_its_own_time_and_its_programs() {
+fn a_part_costs_its_threads_time_and_its_programs() {
     let meter = meter();
     System::tell_ended(Used::ended);
-    let folder = tempfile::tempdir().expect("a folder");
-    let gh = folder.path().join("gh");
-    symlink("/bin/sh", &gh).expect("a gh");
-    let run = |program: &str| {
-        let script = "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done";
-        let argv = [program, "-c", script].map(str::to_owned);
-        System::default().run(&Command::new(argv, MINUTE)).expect("it runs");
+    let run = |script: &str, within| {
+        let argv = ["/bin/sh", "-c", script].map(str::to_owned);
+        System::default().run(&Command::new(argv, within))
     };
-    Part::of("duty kneads", || {
-        run("/bin/sh");
-        run(gh.to_str().expect("a path"));
-        let late = ["/bin/sh", "-c", "while :; do :; done"].map(str::to_owned);
-        System::default()
-            .run(&Command::new(late, MINUTE / 300))
-            .expect_err("it runs too long");
-        Used::file(7);
+    let busy = "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done";
+    Part::route("kneads").does(|| {
+        run(busy, MINUTE).expect("it runs");
+        thread::scope(|scope| {
+            let beside = scope.beside(|| run(busy, MINUTE).map(drop));
+            beside.join().expect("the thread ends").expect("it runs");
+        });
+        run("while :; do :; done", MINUTE / 300).expect_err("it runs too long");
+        Part::route("inside").does(|| Used::file(7));
     });
-    let parts = Part::take();
-    let kneads = parts["duty kneads"];
-    assert_eq!((kneads.turns, kneads.programs, kneads.github), (1, 3, 1), "{kneads:?}");
-    assert!(kneads.children_us > 10_000 && kneads.own_us > 0, "{kneads:?}");
-    assert!(kneads.read >= 7, "{kneads:?}");
-    assert!(!Part::take().contains_key("duty kneads"), "it is taken once");
+    Part::route("kneads").goes_on(|| Used::file(5));
+    let parts = Work::take();
+    let work = |name: &str| {
+        parts
+            .iter()
+            .find(|(part, _)| part.to_string() == name)
+            .map(|(_, work)| *work)
+    };
+    let kneads = work("route kneads").expect("the part");
+    assert_eq!(
+        (kneads.turns, kneads.used.programs, kneads.used.bytes),
+        (1, 3, 12),
+        "{kneads:?}"
+    );
+    assert!(
+        kneads.used.children > MINUTE / 6000 && !kneads.own.is_zero(),
+        "{kneads:?}"
+    );
+    assert_eq!(work("route inside"), None);
     drop(meter);
 }
 
@@ -179,7 +222,9 @@ fn a_duty_s_turns_are_a_part() {
     let duty = kitchen.duty("1.0", at(0));
     running.start(&kitchen.desk.duties, duty).expect("a thread");
     running.stop();
-    assert_eq!(Part::take()["duty costs"].turns, 1);
+    let parts = Work::take();
+    let costs = parts.iter().find(|(part, _)| part.to_string() == "duty costs");
+    assert_eq!(costs.map(|(_, work)| work.turns), Some(1), "{parts:?}");
     drop(meter);
 }
 
@@ -222,14 +267,14 @@ fn an_hour_goes_on_after_a_restart_until_it_is_full() {
     drop(meter);
 }
 
-/// Breaks: compare by the hour alone, or by the run alone; judge a command that waits; take the last hour of the version before, not its first.
+/// Breaks: compare by the hour alone, or by the run alone; take the last hour
+/// of the version before, not its first.
 #[test]
 fn a_part_is_costlier_by_the_hour_and_by_the_run() {
     let before = hour("1.0", 0, (100, 50), 100);
     let costlier = |now: Hour| {
         let hours = [before.clone(), hour("1.0", 1, (100, 50), 900), now];
-        let compared = Compared::before(&hours, &hours[2]).expect("a version before");
-        let found = compared.costlier();
+        let found = against_before(&hours).expect("a version before").costlier();
         found.into_iter().map(|one| one.what.to_string()).collect::<Vec<_>>()
     };
     assert_eq!(costlier(hour("2.0", 2, (100, 50), 200)), ["duty offers"]);
@@ -239,35 +284,18 @@ fn a_part_is_costlier_by_the_hour_and_by_the_run() {
     assert_eq!(costlier(hour("2.0", 2, (100, 200), 100)), ["co next"]);
     assert_eq!(costlier(hour("2.0", 2, (10, 200), 10)), [""; 0], "too few runs");
 
-    let builds = |ms| {
-        let mut hour = hour("2.0", 2, (100, 50), 100);
-        for command in ["cargo", "run add", "msg wait"] {
-            hour.commands.insert(command.to_owned(), vec![ms; 100]);
-        }
-        hour
-    };
-    let hours = [
-        Hour {
-            version: "1.0".to_owned(),
-            began: at(0),
-            ..builds(100)
-        },
-        builds(9000),
-    ];
-    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
-    assert_eq!(compared.costlier(), [], "they last as long as what they wait for");
-
     let mut new = hour("2.0", 1, (100, 50), 40);
     new.parts = BTreeMap::from([("route fresh".to_owned(), new.parts["duty offers"])]);
     let hours = [hour("1.0", 0, (100, 50), 40), new];
-    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
+    let compared = against_before(&hours).expect("a version before");
     let said: Vec<String> = compared.costlier().iter().map(ToString::to_string).collect();
     assert_eq!(said, ["- **route fresh:** 40.0 s of processor time, none before"]);
 
     let small = [hour("1.0", 0, (100, 50), 1), hour("2.0", 1, (100, 50), 9)];
-    let compared = Compared::before(&small, &small[1]).expect("a version before");
+    let compared = against_before(&small).expect("a version before");
     assert_eq!(compared.costlier(), [], "eight seconds an hour are nothing");
-    assert!(Compared::before(&small, &small[0]).is_none());
+    let alone = hour("1.0", 0, (100, 50), 1);
+    assert!(against_before(&[alone]).is_none());
 }
 
 /// The one whose request changed the part hears of it, a team lead of what no request changed, each once. Breaks: tell
@@ -360,41 +388,35 @@ fn an_hour_that_lasted_longer_counts_by_its_pace() {
         ..hour(version, began, (1000, 50), core)
     };
     let hours = [long("1.0", 0, 1000), hour("2.0", 10, (100, 50), 400)];
-    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
+    let compared = against_before(&hours).expect("a version before");
     let said: Vec<String> = compared.costlier().iter().map(ToString::to_string).collect();
     let costlier = "- **duty offers:** 400.0 s of processor time, before 100.0 s of processor time; 4.0 times as much for \
                     each command that ran";
     assert_eq!(said, [costlier]);
     let hours = [hour("1.0", 0, (100, 50), 100), long("2.0", 1, 1000)];
-    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
+    let compared = against_before(&hours).expect("a version before");
     assert_eq!(compared.costlier(), []);
 }
 
-/// Break: count what follows an answer as a turn.
+/// An hour of an earlier version may lack a number that this one counts, and the others are never opened. Breaks: ask for
+/// each field; read all hours.
 #[test]
-fn what_follows_an_answer_is_no_turn_of_its_own() {
-    struct Bakes;
-    impl Route for Bakes {
-        const NAME: &'static str = "bakes";
-        type Ask = ();
-        type Answer = ();
+fn only_the_hours_that_are_compared_are_read() {
+    let kitchen = Kitchen::open();
+    let home = kitchen.home();
+    kitchen.keeps(&hour("1.0", 0, (100, 50), 100));
+    let fewer = r#"{"version": "2.0", "served_ms": 3600000, "whole": {"own_us": 5}}"#;
+    fs::write(home.file(&hour("2.0", 2, (0, 0), 0)), fewer).expect("a file");
+    kitchen.keeps(&hour("3.0", 4, (100, 50), 100));
+    for (version, began) in [("1.0", 1), ("2.0", 3), ("3.0", 5)] {
+        fs::write(home.file(&hour(version, began, (0, 0), 0)), "no hour").expect("a file");
     }
-    struct Answers;
-    impl Serves for Answers {
-        type Route = Bakes;
-        type Error = Infallible;
-        fn serve(&self, (): ()) -> Result<(), Infallible> {
-            Ok(())
-        }
-    }
-    let meter = meter();
-    let route = Metered(Arc::new(Answers));
-    let nothing = RawValue::from_string("null".to_owned()).expect("a value");
-    let caller = Caller { pid: 1, pid_version: 1 };
-    route.handle(&caller, Bakes::NAME, &nothing);
-    route.reached(Bakes::NAME, &nothing);
-    assert_eq!(Part::take()["route bakes"].turns, 1);
-    drop(meter);
+    let compared = Hours::of(&home)
+        .compared("3.0")
+        .expect("the hours")
+        .expect("a version before");
+    assert_eq!((&*compared.before.version, compared.before.whole.own_us), ("2.0", 5));
+    assert_eq!(compared.now.began, at(4));
 }
 
 /// Break: sort by name.
@@ -408,7 +430,7 @@ fn the_table_begins_with_the_dearest() {
     now.parts.insert("route zeta".to_owned(), dear);
     now.commands.insert("slow".to_owned(), vec![10, 900, 700]);
     let printed = Table {
-        hour: &now,
+        hour: now,
         compared: None,
     }
     .to_string();

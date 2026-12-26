@@ -7,11 +7,10 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{Approvals, At, DecisionId, Refuses, RowId};
-use co_store::Plan;
 use co_store::log::LogRow;
 use co_store::order::Subtask;
 use co_store::store::StoreError;
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::Tasks;
 use jiff::{SignedDuration, SignedDurationRound, Unit};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -128,7 +127,7 @@ pub enum Mend {
 impl Mend {
     /// How the plan of its task in `tasks` holds `subtask`.
     pub fn of(tasks: &(impl Tasks + ?Sized), subtask: &Subtask) -> Result<Mend, StoreError> {
-        let plan = Plan::from(tasks.text(subtask.task.as_str(), TaskFile::Plan)?.as_str());
+        let plan = tasks.plan(subtask.task.as_str())?;
         let row = plan.rows().into_iter().find(|row| row.id() == subtask.row);
         Ok(match row {
             Some(row) if row.done() => Mend::Done,

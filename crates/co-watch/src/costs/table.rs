@@ -7,11 +7,11 @@ use super::compared::Middle;
 use super::{Compared, Cost, Hour};
 
 /// The hour, what costs the most first, and what costs clearly more than in the version before.
-pub struct Table<'h> {
+pub struct Table {
     /// The hour.
-    pub hour: &'h Hour,
+    pub hour: Hour,
     /// The two versions' first full hours, once there are two.
-    pub compared: Option<Compared<'h>>,
+    pub compared: Option<Compared>,
 }
 
 /// A line of a part.
@@ -22,18 +22,17 @@ impl fmt::Display for Line<'_> {
         let Line(name, cost) = self;
         writeln!(
             f,
-            "{name:<34} {:>8} {:>9.1} {:>9.1} {:>8.1} {:>9} {:>7}",
+            "{name:<34} {:>8} {:>9.1} {:>9.1} {:>8.1} {:>9}",
             cost.turns,
             cost.own_us as f64 / 1e6,
             cost.children_us as f64 / 1e6,
             cost.read as f64 / 1e6,
-            cost.programs,
-            cost.github
+            cost.programs
         )
     }
 }
 
-impl fmt::Display for Table<'_> {
+impl fmt::Display for Table {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Hour {
             version,
@@ -43,12 +42,12 @@ impl fmt::Display for Table<'_> {
             parts,
             commands,
             ..
-        } = self.hour;
+        } = &self.hour;
         writeln!(f, "co {version}, {} min from {began:.0}\n", served_ms / 60_000)?;
         writeln!(
             f,
-            "{:<34} {:>8} {:>9} {:>9} {:>8} {:>9} {:>7}",
-            "part of the daemon", "turns", "own s", "programs s", "read MB", "programs", "GitHub"
+            "{:<34} {:>8} {:>9} {:>9} {:>8} {:>9}",
+            "part of the daemon", "turns", "own s", "programs s", "read MB", "programs"
         )?;
         write!(f, "{}", Line("the whole daemon", whole))?;
         let mut parts: Vec<_> = parts.iter().collect();
