@@ -27,6 +27,7 @@ use crate::{
     company::{
         self,
         OWNER_WORD,
+        main_ref,
     },
     git_dir::GitDir,
     heard::{
@@ -51,7 +52,6 @@ use crate::{
         MANAGER,
         RoleNames,
     },
-    sha::ORIGIN_MAIN,
     subject::Repo,
 };
 
@@ -468,7 +468,7 @@ impl Build {
         name: &str,
         runner: &dyn CommandRunner,
     ) -> Result<T, Refusal> {
-        let argv = ["show", &format!("{ORIGIN_MAIN}:./{name}")];
+        let argv = ["show", &format!("{}:./{name}", main_ref())];
         let command = Command::git(argv, GIT_DEADLINE)
             .cwd(&self.root)
             .env(Env::current().real().for_repo());
@@ -476,7 +476,7 @@ impl Build {
             .run(&command)
             .and_then(Done::checked)
             .map_err(|error| {
-                Refusal::new(format!("{name} on origin's main is not read: {error}"))
+                Refusal::new(format!("{name} on main is not read: {error}"))
             })?;
         heard(&self.root.join(name), Seen::Main(&shown.stdout));
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)

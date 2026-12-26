@@ -758,12 +758,16 @@ struct Heard(Watch<Retry>);
 impl Heard {
     /// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
     /// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write
-    /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
+    /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late. In a
+    /// company without a remote there is nothing to publish.
     fn publish(
         mut self,
         company: &Company<'_>,
         store: &Store,
     ) -> Result<ExitCode, Refusal> {
+        let Some(origin) = Origin::company(company.env()) else {
+            return Ok(ExitCode::SUCCESS);
+        };
         let daemon = company.daemon()?;
         let mut tell = |stall: Stall| {
             if let Err(e) = daemon::ask::<UnpublishedRoute>(
@@ -774,15 +778,15 @@ impl Heard {
                 tracing::warn!(?stall, "co publish: the managers were not told: {e}");
             }
         };
-        let ran = self
-            .publisher(company, store)
-            .and_then(|(mut publisher, kernel)| {
-                let ran = publisher
-                    .run(&mut self, &mut tell)
-                    .map_err(|e| Heard::refused(&e));
-                drop(kernel);
-                ran
-            });
+        let ran =
+            self.publisher(company, store, origin)
+                .and_then(|(mut publisher, kernel)| {
+                    let ran = publisher
+                        .run(&mut self, &mut tell)
+                        .map_err(|e| Heard::refused(&e));
+                    drop(kernel);
+                    ran
+                });
         ran.inspect_err(|_| tell(Stall::Failing))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -808,6 +812,7 @@ impl Heard {
         &self,
         company: &'s Company<'_>,
         store: &'s Store,
+        origin: Origin,
     ) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
@@ -815,12 +820,7 @@ impl Heard {
             Heard::left(company, store);
             Heard::refused(&e)
         })?;
-        let publisher = Publisher::new(
-            store,
-            &company.config()?.routing,
-            login,
-            Origin::company(company.env()),
-        );
+        let publisher = Publisher::new(store, &company.config()?.routing, login, origin);
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)
