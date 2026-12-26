@@ -79,7 +79,7 @@ impl<'l> Unlabelled<'l> {
 
 impl Simple {
     /// Each word it gives `named`, with where the word ends in the line; none when it runs another program.
-    pub(crate) fn given_to(&self, named: &str) -> Option<impl Iterator<Item = (&String, &usize)>> {
+    fn given_to(&self, named: &str) -> Option<impl Iterator<Item = (&String, &usize)>> {
         let assigns = |word: &str| {
             let name = word.split_once('=').map_or("", |(name, _)| name);
             !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
