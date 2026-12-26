@@ -1673,7 +1673,9 @@ fn a_run_s_files_go_a_week_after_its_end_and_its_number_stays_taken() {
     // The one that waits keeps its files, however long.
     assert_eq!(
         files,
-        ["2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order"]
+        [
+            "2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order", "settled"
+        ]
     );
     assert_eq!((waiting.id(), next.id()), (2, 3));
 }
