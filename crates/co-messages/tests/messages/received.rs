@@ -10,6 +10,7 @@ use co_messages::messages::record::{MeetingId, Sent};
 use co_messages::msg::shown::{Footer, Header, Shown};
 use co_messages::question::Whom;
 use co_store::called::called;
+use co_store::roster::Directory;
 
 use crate::messages::id;
 
@@ -152,16 +153,16 @@ fn a_message_from_a_chat_says_that_it_approves_nothing() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// Each recipient by no session is told of once for a message, however often it is read. Breaks: warn at each read; or
-/// remember the message alone, and its second such recipient is never named.
+/// An old record holds a member's name in place of its session. Breaks: warn at each read, or for each message; or take
+/// the name of a member on the staff for nobody's.
 #[test]
-fn a_recipient_by_no_session_is_told_once_for_each_message() {
+fn a_recipient_by_name_is_its_member_and_a_name_of_nobody_is_told_once() {
     let sent = |number: &str| Sent {
         id: id(number),
         at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
         sender: "local_lead".into(),
         name: "lead-2".into(),
-        to: vec!["dev-2".into(), "dev-3".into(), "local_dev".into()],
+        to: vec!["dev-2".into(), "dev-3".into(), "dev-4".into(), "local_dev".into()],
         address: "dev-2".into(),
         text: "Which base?".into(),
         meeting: None,
@@ -176,24 +177,35 @@ fn a_recipient_by_no_session_is_told_once_for_each_message() {
         offer: false,
         wake: None,
     };
+    let directory = Directory {
+        names: [("local_two".to_owned(), "dev-2".to_owned())].into(),
+        staff: [("local_two".to_owned(), "developer".to_owned())].into(),
+        ..Directory::default()
+    };
     let (_, said) = Warnings::during(|| {
         for number in ["M-0007", "M-0008", "M-0007"] {
-            let received = Received::of(&sent(number), str::to_owned).unwrap_or_else(|e| panic!("{e}"));
-            assert_eq!(received.labels, ["local_dev"]);
+            let received = Received::of(&sent(number), &directory).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(received.labels, ["dev-2", "local_dev"]);
+            let to: Vec<&str> = received
+                .message
+                .envelope
+                .to
+                .iter()
+                .map(CompanySession::as_str)
+                .collect();
+            assert_eq!(to, ["local_two", "local_dev"]);
         }
     });
-    let told: Vec<&str> = said.lines().filter(|line| line.contains("by no session")).collect();
-    let expected = [
-        ("M-0007", "dev-2"),
-        ("M-0007", "dev-3"),
-        ("M-0008", "dev-2"),
-        ("M-0008", "dev-3"),
-    ];
-    assert_eq!(told.len(), expected.len(), "{said}");
-    let named = |(line, (id, member)): (&&str, &(&str, &str))| {
-        line.contains(id) && line.contains(&format!("member=\"{member}\""))
-    };
-    assert!(told.iter().zip(&expected).all(named), "{said}");
+    let told: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("nobody on the staff"))
+        .collect();
+    let [third, fourth] = told[..] else { panic!("{said}") };
+    assert!(
+        third.contains("member=\"dev-3\"") && third.contains("co msg send"),
+        "{said}"
+    );
+    assert!(fourth.contains("member=\"dev-4\""), "{said}");
 }
 
 /// The member that opened a task has its role's key for a name. Breaks: print the sender's name or the address as it is

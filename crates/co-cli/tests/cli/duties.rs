@@ -4,10 +4,12 @@
 use std::fs;
 use std::time::{Duration, SystemTime};
 
+use co_cli::cmd::daemon::untaken::NOBODY_TOOK;
 use co_cli::cmd::offer::FREE;
 use co_cli::cmd::update::duties::{Fault, OldRehearsals, Said, Worked};
 use co_core::{At, Home, WATCHER};
 use co_messages::messages::record::{MessageId, Record, Sent};
+use co_watch::diskspace::ABOUT_THE_DISK;
 use co_watch::duty::Duty as _;
 use co_watch::lastmerge::ASKS_OF_A_ROW;
 use jiff::Timestamp;
@@ -98,6 +100,28 @@ fn a_free_row_is_offered_to_a_member_at_most_twice() {
     assert_eq!(faults(members.iter().map(|member| offer(member))), []);
     assert_eq!(faults([offer("a"), offer("a"), offer("b")]), []);
     assert_eq!(faults([offer("a"), offer("a"), offer("a")]), [Fault::OfferedAgain(1)]);
+}
+
+/// Breaks: count either kind with the others; count what several members were told together.
+#[test]
+fn the_disk_and_rows_that_nobody_took_are_told_to_a_member_at_most_twice() {
+    let told = |kind: &str, member: &str| {
+        let mut told = sent(WATCHER, format!("{kind}more."));
+        if let Record::Sent(sent) = &mut told {
+            sent.address = member.to_owned();
+        }
+        told
+    };
+    let twice = || {
+        let to = |member| [ABOUT_THE_DISK, NOBODY_TOOK].map(|kind| told(kind, member));
+        ["a", "a", "b", "b"].into_iter().flat_map(to)
+    };
+    let others = (0..10).map(|n| sent(WATCHER, format!("News {n}.")));
+
+    assert_eq!(faults(others.chain(twice())), []);
+    for kind in [ABOUT_THE_DISK, NOBODY_TOOK] {
+        assert_eq!(faults(twice().chain([told(kind, "a")])), [Fault::Repeated(1)], "{kind}");
+    }
 }
 
 /// Break: count what the daemon took before it rested.

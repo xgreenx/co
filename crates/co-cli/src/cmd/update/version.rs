@@ -43,7 +43,9 @@ use crate::{Checked, Command as CliCommand, Context};
 
 /// The settings of a version's trial and of the look at it, in the build folder.
 const FILE: &str = "version.toml";
-/// What the rehearsal of its duties said, in the folder of its trial.
+/// The link of its request, in the folder of its trial.
+pub(crate) const REQUEST: &str = "request.json";
+/// What the rehearsal of its duties said, beside it.
 const REHEARSED: &str = "duties.log";
 /// The new faults that its looks named, beside it.
 const FAULTS: &str = "faults.json";
@@ -668,7 +670,9 @@ impl Way<'_> {
             title: &next.title(),
             body: &body,
         };
-        Ok((self.requests.open(&offer).at(Stage::Request)?, tried))
+        let request = self.requests.open(&offer).at(Stage::Request)?;
+        self.proofs().keep(&next.commit, REQUEST, &request).at(Stage::Request)?;
+        Ok((request, tried))
     }
 
     /// Runs `commands` in `checkout`, each told of the `program` under trial.

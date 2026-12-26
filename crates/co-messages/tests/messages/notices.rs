@@ -707,7 +707,8 @@ fn the_watchers_own_merge_line_stands_once_for_each_head() {
     };
     let stands = || {
         desk.room.read(|mailroom| {
-            let lines = mailroom.last_merge_lines(&pull(URL));
+            let pr = pull(URL);
+            let lines = mailroom.last_merge_lines(&pr);
             lines
                 .map(|line| (line.id, line.by.clone(), line.sha.clone()))
                 .collect::<Vec<_>>()

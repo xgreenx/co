@@ -6,8 +6,8 @@ use std::fs;
 use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{IfThere as _, PullRequestRef, Refusal, Replace as _, Repo, Sha, TEAM_LEAD, Whole as _};
@@ -84,8 +84,9 @@ pub struct TrainNews {
     bell: SyncSender<()>,
 }
 
-/// The bell that [`TrainNews`] rings.
-pub struct TrainBell(Mutex<Option<Receiver<()>>>);
+/// The bell that [`TrainNews`] rings; the first who waits on it takes it.
+#[derive(Clone)]
+pub struct TrainBell(Arc<Mutex<Option<Receiver<()>>>>);
 
 impl TrainNews {
     /// What hears of `program` and `company`, and what the duty waits on.
@@ -93,7 +94,7 @@ impl TrainNews {
         // One place: news that waits already covers the next.
         let (bell, rung) = mpsc::sync_channel(1);
         let news = TrainNews { program, company, bell };
-        (news, TrainBell(Mutex::new(Some(rung))))
+        (news, TrainBell(Arc::new(Mutex::new(Some(rung)))))
     }
 }
 
