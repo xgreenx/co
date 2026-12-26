@@ -62,8 +62,8 @@ impl Command for DiffArgs {
 
 impl DiffArgs {
     /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where the
-    /// clone lacks one, from `source`, and behind it the questions its reader has to answer with a verdict, recorded in what `acting` gives. Why they were not put stands
-    /// there in their place: the change is read all the same.
+    /// clone lacks one, from `source`. Behind it stand the questions its reader answers with a verdict, recorded in what
+    /// `acting` gives, or why they were not put: the change is read all the same.
     pub fn diff<'c>(
         self,
         co: &Company<'_, ReadStore>,

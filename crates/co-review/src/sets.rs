@@ -1,6 +1,7 @@
-//! What the author and each reviewer of a change are asked: the author about each of its calls to other services (`outside.toml`), and about the
-//! whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells), a reviewer about the whole by its
-//! role.
+//! What the author and each reviewer of a change are asked: the author about each of its calls to other services
+//! (`outside.toml`), and about the whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells), a
+//! reviewer about the whole by its role. Both are asked about what the change reaches: the author about ways without a
+//! test, a reviewer about traces.
 
 use std::collections::HashSet;
 

@@ -1,6 +1,5 @@
 //! The questions of a reviewer's role: put to it by `co pr diff` and by `co verdict` without a decision, answered with
-//! its verdict. A verdict
-//! that leaves one open is refused, and the answers it gave are kept for the next.
+//! its verdict. A verdict that leaves one open is refused, and the answers it gave are kept for the next.
 
 use std::fmt;
 
@@ -122,8 +121,8 @@ impl Company<'_, Store> {
 
     /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
     /// recorded as asked, and the traces of the change that `callers` tells: its verdict then answers them at the first
-    /// try. None once each is answered, for its author, for
-    /// who has no role in its task, and once the request is merged or closed.
+    /// try. None once each is answered, for its author, for who has no role in its task, and once the request is merged or
+    /// closed.
     pub fn ask_reader(
         &self,
         github: &impl GitHub,

@@ -3,9 +3,9 @@
 //! `changes`, its judgement of each finding there. `lifts` judges the findings of other members of its role the same way, and
 //! ends their `changes` ([`crate::lifts`]). co checks the fields, renders the thread text and keeps the tags
 //! on the verdict. `read` is the reviewer's own word on what it read: the whole change, or only the change since its
-//! own last verdict. `answers` judges the author's answers to the questions its change was asked, and `own` answers those
-//! of the reviewer's role, and `traces` those about the traces of the change ([`crate::answers`]). An approve names in `back` the files whose change after it brings the
-//! request back to its reviewer.
+//! own last verdict. `answers` judges the author's answers to the questions its change was asked, `own` answers those
+//! of the reviewer's role, and `traces` those about the traces of the change ([`crate::answers`]). An approve names in
+//! `back` the files whose change after it brings the request back to its reviewer.
 //!
 //! The file is one JSON object:
 //!

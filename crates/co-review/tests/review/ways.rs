@@ -215,8 +215,8 @@ impl Case {
     }
 }
 
-/// Breaks: put the traces of the function that nearly everything uses first; give two reviewers the same ones while others are
-/// left; ask without the trace's own names; pick anew each time.
+/// Breaks: put the traces of the function that nearly everything uses first; give two reviewers the same ones while
+/// others are left; ask without the trace's own names; pick anew each time.
 #[test]
 fn each_reviewer_is_asked_about_traces_of_its_own() -> Outcome {
     let case = Case::of_traces()?;
