@@ -8,7 +8,7 @@ use co_ledger::stages::{Stages, StagesRoute, Standing, StepsDone};
 use co_page::table::{Table, WorkTable};
 use co_store::Stage;
 
-use crate::{Company, MEMBERS, Outcome, TASKS, Told};
+use crate::{Company, MEMBERS, Outcome, TASKS, Told, talk};
 
 const HEAD: &str =
     "| task | owner | after | points | what | why | gives | state |\n|---|---|---|---|---|---|---|---|\n";
@@ -116,11 +116,22 @@ pub(crate) fn sample() -> Outcome<Table> {
         }
         stages.rows.insert(key.parse()?, standing);
     }
+    let said = talk::Told::of(company)?;
+    let days = said.desk.write_at(
+        Some("Calendar"),
+        "2026-05-04T09:00:00Z",
+        "T-0001",
+        "Which days are closed in May?",
+    )?;
+    let closed = "The 14th and the 25th.";
+    said.desk
+        .answer((days.0, &days.1), "2026-05-04T09:05:00+00:00", closed)?;
+    let print = "Print the day on the bill too.";
+    said.desk
+        .write_at(Some("Calendar"), "2026-05-04T09:20:00Z", "T-0001", print)?;
     let route = WorkTable {
-        store: Arc::clone(company.store().reading()),
-        staff: company.staff(),
-        questions: company.room(Vec::new())?,
-        screens: company.screens(),
+        talk: Arc::new(said.talk()),
+        seen: Arc::clone(&said.seen),
         stages: Arc::new(Told::<StagesRoute>(stages)),
     };
     Ok(route.serve(())?)

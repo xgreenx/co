@@ -94,7 +94,7 @@ impl Decides for Unasked {
 }
 
 /// The owner's words of one browser, and the clock they are written down by.
-struct Desk {
+pub(crate) struct Desk {
     mail: WordMail,
     clock: Arc<Hand>,
 }
@@ -153,10 +153,15 @@ impl Desk {
 
     /// The owner writes `text` about `task` at `at`; the word's id and the message the task's lead got.
     fn write(&self, at: &str, task: &str, text: &str) -> Outcome<(WordId, Sent)> {
+        self.write_at(None, at, task, text)
+    }
+
+    /// The same at `row` of the task's plan.
+    pub(crate) fn write_at(&self, row: Option<&str>, at: &str, task: &str, text: &str) -> Outcome<(WordId, Sent)> {
         self.clock.set(at)?;
         let word = Word::About {
             task: task.parse()?,
-            row: None,
+            row: row.map(str::parse).transpose()?,
             text: text.into(),
         };
         let form = Form {
@@ -178,6 +183,22 @@ impl Desk {
         Ok((id, first.message()?))
     }
 
+    /// The team lead answers `word`, which reached it as `asked`, at `at`.
+    pub(crate) fn answer(&self, (word, asked): (WordId, &Sent), at: &str, text: &str) -> Outcome {
+        let mail = Mail {
+            at,
+            from: (LEAD, "lead-1"),
+            to: &word.to_string(),
+            text,
+        };
+        let answer = Sent {
+            answer: true,
+            reply: Some(asked.id),
+            ..mail.sent(self.mail.room.read(Mailroom::next_id))?
+        };
+        Ok(self.mail.room.add(vec![Record::Sent(answer)])?)
+    }
+
     /// The team lead reads `asked` a minute after it came.
     fn read(&self, asked: &Sent, at: &str) -> Outcome {
         let read = Read {
@@ -189,17 +210,28 @@ impl Desk {
     }
 }
 
-/// The company of the talk. Its first task has two sayings from elsewhere, one with a decision that was replaced, two
-/// words on the page, one answered, a question that waits on the owner, and what merged.
-struct Told {
-    company: Company,
-    desk: Desk,
+/// A company with what its owner said and got.
+pub(crate) struct Told {
+    pub(crate) company: Company,
+    pub(crate) desk: Desk,
     /// How far the owner read: nothing of the day of the words.
-    seen: Arc<Seen>,
+    pub(crate) seen: Arc<Seen>,
 }
 
 impl Told {
-    fn talk(&self) -> TaskTalk<Present> {
+    /// `company`, whose owner has said nothing yet.
+    pub(crate) fn of(company: Company) -> Outcome<Told> {
+        let desk = Desk::of(&company)?;
+        let folder = company.home.path().join("words");
+        let seen = Seen::open(&folder, Arc::clone(&desk.mail.room), desk.clock.clone());
+        Ok(Told {
+            company,
+            desk,
+            seen: Arc::new(seen),
+        })
+    }
+
+    pub(crate) fn talk(&self) -> TaskTalk<Present> {
         let Told { company, desk, .. } = self;
         TaskTalk {
             store: Arc::clone(company.store().reading()),
@@ -296,6 +328,8 @@ fn sundays(ask: MessageId) -> Outcome<Vec<Record>> {
     ])
 }
 
+/// The company of the talk. Its first task has two sayings from elsewhere, one with a decision that was replaced, two
+/// words on the page, one answered, a question that waits on the owner, and what merged.
 fn told() -> Outcome<Told> {
     let company = Company::of(&MEMBERS)?;
     for (nth, task) in TASKS[..2].iter().enumerate() {
@@ -346,32 +380,16 @@ fn told() -> Outcome<Told> {
     };
     company.log("T-0001", "2026-05-04T08:40:00+00:00", LEAD, note.into())?;
 
-    let desk = Desk::of(&company)?;
-    let folder = company.home.path().join("words");
-    let seen = Seen::open(&folder, Arc::clone(&desk.mail.room), desk.clock.clone());
+    let told = Told::of(company)?;
+    let desk = &told.desk;
     desk.write("2026-05-04T08:00:00Z", "T-0002", "Where do the buses stop?")?;
     let (word, asked) = desk.write("2026-05-04T09:00:00Z", "T-0001", "When can I see the calendar?")?;
     desk.read(&asked, "2026-05-04T09:01:00+00:00")?;
-    let id = desk.mail.room.read(Mailroom::next_id);
-    let ready = Mail {
-        at: "2026-05-04T09:05:00+00:00",
-        from: (LEAD, "lead-1"),
-        to: &word.to_string(),
-        text: "The calendar is ready: https://github.com/acme/site/pull/12 has it.",
-    };
-    let answer = Sent {
-        answer: true,
-        reply: Some(asked.id),
-        ..ready.sent(id)?
-    };
-    desk.mail.room.add(vec![Record::Sent(answer)])?;
+    let ready = "The calendar is ready: https://github.com/acme/site/pull/12 has it.";
+    desk.answer((word, &asked), "2026-05-04T09:05:00+00:00", ready)?;
     let next = desk.mail.room.read(Mailroom::next_id);
     desk.mail.room.add(sundays(next)?)?;
     desk.write("2026-05-04T09:20:00Z", "T-0001", "Print the day on the bill too.")?;
 
-    Ok(Told {
-        company,
-        desk,
-        seen: Arc::new(seen),
-    })
+    Ok(told)
 }
