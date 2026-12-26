@@ -38,6 +38,29 @@ fn a_new_function_that_nothing_calls_is_named() {
     assert_eq!(Post::new().uncalled(&called), Vec::<String>::new());
 }
 
+/// Each of five types has a new `cut`, and a new line calls it. Break: take a name that many share for one that nobody
+/// calls.
+#[test]
+fn a_new_function_whose_name_many_share_is_called_all_the_same() {
+    let types: String = ["A", "B", "C", "D", "E"]
+        .map(|of| {
+            format!(
+                "struct {of} {{}}\n\nimpl {of} {{\n    fn cut(&self) {{\n        8;\n    }}\n}}\n\n"
+            )
+        })
+        .concat();
+    let more = format!("    1;\n}}\n\n{types}");
+    let calls = "    checked();\n    a.cut();";
+    let found =
+        Post::new().uncalled(&[("    1;\n}\n", &more), ("    checked();", calls)]);
+    assert_eq!(found, Vec::<String>::new());
+    let alone = Post::new().uncalled(&[("    1;\n}\n", &more)]);
+    assert_eq!(
+        alone,
+        ["+A::cut", "+B::cut", "+C::cut", "+D::cut", "+E::cut"]
+    );
+}
+
 /// `size` is called by a test too. Breaks: take a test for a caller; or look at the changed names alone.
 #[test]
 fn a_function_that_loses_its_last_caller_is_named() {

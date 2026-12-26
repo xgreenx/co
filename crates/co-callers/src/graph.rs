@@ -643,21 +643,24 @@ impl<'i> Graph<'i> {
         new.into_iter()
     }
 
+    /// Those of them that may name an item for the program: no comment, no import and no line of a test.
+    fn new_code(&self, file: &str) -> Vec<(u32, &'i str)> {
+        let (is_script, imports) = (script::is_script(file), self.imports(file));
+        let code = self.new_lines(file).filter(|(line, text)| {
+            !runs_nothing(text, is_script)
+                && !self.tests.holds(file, *line)
+                && !imports.contains(line)
+        });
+        code.collect()
+    }
+
     /// Finds who names an item on a new line: one that stays as it is too, since what changed may lie below it.
     fn join_new_lines(&mut self, touched: &Touched<'i>) {
         let new: Vec<(&'i str, Vec<(u32, &'i str)>)> = self
             .lines
             .keys()
             .filter(|file| !self.tests.is_file(file))
-            .map(|file| {
-                let (is_script, imports) = (script::is_script(file), self.imports(file));
-                let code = self.new_lines(file).filter(|(line, text)| {
-                    !runs_nothing(text, is_script)
-                        && !self.tests.holds(file, *line)
-                        && !imports.contains(line)
-                });
-                (*file, code.collect())
-            })
+            .map(|file| (*file, self.new_code(file)))
             .collect();
         let lines = new.iter().flat_map(|(_, lines)| lines);
         let said: HashSet<&str> = lines

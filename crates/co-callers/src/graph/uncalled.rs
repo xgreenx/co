@@ -42,6 +42,9 @@ static PLAIN: LazyLock<Regex> = pattern!(
 static TEST_FEATURE: LazyLock<Regex> =
     pattern!(r#"^#\[cfg\(.*feature = "[^"]*(?:test|fixture)[^"]*""#);
 
+/// What stands before the name of an item where it is defined.
+const DEFINES: [&str; 3] = ["fn ", "const ", "static "];
+
 /// The index of a head, by where each item stands.
 struct Settled<'i> {
     index: &'i Index,
@@ -77,7 +80,7 @@ impl Graph<'_> {
     /// word, and only that one tells which. Without it such a line counts as a caller.
     pub(crate) fn uncalled(&self, settled: Option<&Index>) -> Vec<Uncalled> {
         let settled = settled.map(Settled::of);
-        let quoted = self.quoted();
+        let (quoted, said) = (self.quoted(), self.said());
         let mut served = BTreeMap::new();
         let numbers = 0..self
             .known()
@@ -88,7 +91,7 @@ impl Graph<'_> {
                 let left = !added && self.lost(number);
                 ((added || left)
                     && self.is_callable(number)
-                    && !self.is_named(number, &quoted, settled.as_ref())
+                    && !self.is_named(number, &quoted, &said, settled.as_ref())
                     && self.serves(number, &mut served))
                 .then(|| Uncalled {
                     name: self.name(number).to_owned(),
@@ -156,19 +159,43 @@ impl Graph<'_> {
     }
 
     /// Whether another item names the item outside tests, or a text among the `quoted` ones, as that of
-    /// `#[serde(default = "…")]` does.
+    /// `#[serde(default = "…")]` does. Without an index of the head each new line that `said` its name may mean it, however
+    /// many items share that name.
     fn is_named(
         &self,
         number: u32,
         quoted: &HashSet<&str>,
+        said: &HashMap<&str, Vec<(&str, u32)>>,
         settled: Option<&Settled<'_>>,
     ) -> bool {
         let called = settled.and_then(|settled| settled.is_called(&self.place(number)));
         let called = called.unwrap_or_else(|| {
+            let (at, body) = (self.place(number), self.body(number));
+            let lines = said.get(own(self.name(number)));
             let callers = self.callers(number).names;
             callers.iter().any(|names| names.by != number)
+                || lines
+                    .into_iter()
+                    .flatten()
+                    .any(|(file, line)| *file != at.file.as_str() || !body.contains(line))
         });
         called || quoted.contains(own(self.name(number)))
+    }
+
+    /// Where a new line of code says each word, but as the name of what it defines.
+    fn said(&self) -> HashMap<&str, Vec<(&str, u32)>> {
+        let mut said: HashMap<&str, Vec<(&str, u32)>> = HashMap::new();
+        for file in self.lines.keys().filter(|file| !self.tests.is_file(file)) {
+            for (line, text) in self.new_code(file) {
+                for (at, word) in text.words() {
+                    let before = text.get(..at).unwrap_or_default();
+                    if !DEFINES.iter().any(|defines| before.ends_with(defines)) {
+                        said.entry(word).or_default().push((file, line));
+                    }
+                }
+            }
+        }
+        said
     }
 
     /// The words within the texts of the changed files, tests left out.
