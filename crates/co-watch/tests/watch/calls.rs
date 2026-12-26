@@ -1002,6 +1002,21 @@ fn a_request_whose_files_do_not_read_is_read_again_soon() {
     assert_eq!(seats.called(), [FIRST, LEAD]);
 }
 
+/// Break: let one request whose files GitHub does not give keep the others beside it from their calls.
+#[test]
+fn a_request_whose_files_do_not_read_stops_no_other() {
+    let mut seats = Seats::of(READY);
+    let second = URL.replace("/pull/9", "/pull/10");
+    seats.write(AUTHOR, linked(&second));
+    let mut github = FakeGitHub::from(READY);
+    READY.add(&second, &mut github);
+    github.files.remove(&second);
+    seats.reads(Arc::new(github));
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
+    assert_eq!(seats.duty.every(NOW.parse().unwrap()), Duration::from_secs(5 * 60));
+}
+
 /// Breaks: write a push that nobody judged a commit before, write one at each pass, or leave out who asked for a change.
 #[test]
 fn each_push_to_a_judged_request_is_written_once() {

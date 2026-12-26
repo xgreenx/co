@@ -496,7 +496,7 @@ mod told {
         let given = verdict(&head, Some(&tip));
         assert!(carry.on_base(&pull(URL), &given).expect("GitHub answers"));
         assert_eq!(case.github.count(&Asked::Parents(head)), 0);
-        assert!(!case.github.batched.lock().whole().contains_key(&Batch::Bases));
+        assert!(!case.github.batched.lock().whole().contains_key(&Batch::Tips));
     }
 
     /// A tip read a moment ago stays the one of its pass, and an answer as old as [`FRESH`] is asked for again. Break: let
@@ -1302,7 +1302,7 @@ fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
 fn a_base_query_that_fails_or_leaves_a_pr_out_is_sent_once_a_minute() {
     let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
     let (sha, second) = ("d".repeat(40), format!("https://github.com/{REPO}/pull/10"));
-    for (failing, whys) in [(BTreeSet::from([Batch::Bases]), 1), (BTreeSet::new(), 2)] {
+    for (failing, whys) in [(BTreeSet::from([Batch::Tips]), 1), (BTreeSet::new(), 2)] {
         let cache = TempDir::new().expect("a folder");
         let github = FakeGitHub {
             failing,
@@ -1506,7 +1506,7 @@ mod announced {
     fn a_pass_asks_again_for_what_failed_before_it_began() {
         let cache = TempDir::new().expect("a folder");
         let kept = Kept::of(one_pr(), &cache);
-        kept.github.failing_once.lock().expect("no panic").insert(Batch::Bases);
+        kept.github.failing_once.lock().expect("no panic").insert(Batch::Tips);
         let given = verdict(&"b".repeat(40), Some(&"f".repeat(40)));
         for look in ["first", "second"] {
             let read = kept.carry.lend(|carry| carry.on_base(&pull(URL), &given));
