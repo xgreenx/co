@@ -86,6 +86,16 @@ fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_
     assert_eq!(asks(), (true, true));
 }
 
+/// Breaks: find a word inside another one, or keep the program's own words beside the company's.
+#[test]
+fn the_words_of_an_ask_for_its_reader_alone_are_the_companys_or_the_programs_own() {
+    let own = StaffLimits::default().alone;
+    assert!(own.named_in("Where do the Funds go?") && own.named_in("the private-key, please"));
+    assert!(!own.named_in("a refunded lamp") && !own.named_in("which key opens the menu"));
+    let limits: StaffLimits = toml::from_str("alone = [\"Vault room\"]\n").expect("the table reads");
+    assert!(limits.alone.named_in("who has the vault room?") && !limits.alone.named_in("the funds"));
+}
+
 /// Break: take a missing line for every member, read `all` as the name of one, or a role as nobody.
 #[test]
 fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
