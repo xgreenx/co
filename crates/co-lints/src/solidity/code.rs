@@ -179,9 +179,7 @@ impl Function {
     /// Its name; for one without, what it is.
     pub(crate) fn called(&self) -> &str {
         match self.kind {
-            Some(FunctionKind::Constructor) => "constructor",
-            Some(FunctionKind::Fallback) => "fallback",
-            Some(FunctionKind::Receive) => "receive",
+            Some(kind) if self.name.is_empty() => kind.word(),
             _ => &self.name,
         }
     }
