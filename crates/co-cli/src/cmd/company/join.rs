@@ -191,7 +191,7 @@ impl Command for JoinArgs {
                 format!("the notice to the author of {url}"),
             );
         }
-        match co.rows_go_along(&along, &url) {
+        match co.rows_go_along(&along, (&url, state)) {
             Ok(rows) if rows.is_empty() => {}
             Ok(rows) => post
                 .out
@@ -224,10 +224,8 @@ impl JoinArgs {
                 "{url} merged, so it takes in no commit. Where it brought work of yours: `co pr join {url} --row <row>`"
             )));
         }
-        let Some(joined) = co.rows_to_join(url, named)? else {
-            return Err(Refusal::new(format!("no open task of yours links {url}")));
-        };
-        Ok(co.rows_go_along(&[joined], url)?)
+        let joined = Vec::from_iter(co.rows_to_join(url, named)?);
+        Ok(co.rows_go_along(&joined, (url, PrState::Merged))?)
     }
 }
 

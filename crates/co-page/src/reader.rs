@@ -156,7 +156,10 @@ impl Links for Task {
 
     fn merges(&self) -> Vec<(PullRequestRef, At)> {
         let settled = self.settled.values();
-        let merged = settled.filter(|settled| settled.body.state == PrState::Merged);
+        let merged = settled.filter(|settled| {
+            settled.body.state == PrState::Merged
+                && self.prs.contains_key(&settled.body.url)
+        });
         merged
             .map(|settled| (settled.body.url.clone(), settled.at))
             .collect()

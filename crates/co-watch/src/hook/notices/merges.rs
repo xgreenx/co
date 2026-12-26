@@ -65,8 +65,8 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Reads GitHub's state of `pr` once when an ask is parked until it, an item on the owner's list waits on it or an
-    /// open task links it, at no GitHub call when none does: takes the items off once it merged or closed, logs that for
-    /// the parked asks, tells of it, then records its state in each linking
+    /// open task links or joined it, at no GitHub call when none does: takes the items off once it merged or closed, logs that for
+    /// the parked asks, tells of it, then records its state in each such
     /// task whose record differs, and tells the reviewers a push to an open one left behind and its member of a
     /// person's commit. Recording a task's last merge may close the task, so a merge or close left untold stays
     /// unrecorded too, for the next event or start; one recorded here was told, and a later event on the PR tells it to
@@ -78,8 +78,8 @@ impl<G: GitHub> Teller<G> {
     ) -> Result<(), Untold> {
         let parked = self.settles.waits_on(pr);
         let listed = self.settles.listed_since(pr).is_some();
-        let linking = self.linking(pr);
-        if !parked && !listed && linking.is_empty() {
+        let (linking, joining) = (self.linking(pr), self.joining(pr));
+        if !parked && !listed && linking.is_empty() && joining.is_empty() {
             return Ok(());
         }
         let read = match self.settlement(pr) {
@@ -95,10 +95,15 @@ impl<G: GitHub> Teller<G> {
         if listed && let Some(ending) = settlement.ending() {
             self.unlist(pr, &ending, settlement.at)?;
         }
-        let news = settlement.state != PrState::Open
-            && !recorded(&linking, pr, settlement.state);
+        // Who joined it hears of its end by the ask to end their row; that task's record tells only where none links it.
+        let telling = match linking.is_empty() {
+            true => &joining,
+            false => &linking,
+        };
+        let news =
+            settlement.state != PrState::Open && !recorded(telling, pr, settlement.state);
         let asked = match settlement.state {
-            PrState::Merged if news => self.asked(&linking, pr),
+            PrState::Merged if news => self.asked(linking.iter().chain(&joining), pr),
             _ => BTreeSet::new(),
         };
         let mut answered = Vec::new();
@@ -116,7 +121,7 @@ impl<G: GitHub> Teller<G> {
         if news {
             self.settled(pr, &settlement, linked, &answered)?;
         }
-        for task in &linking {
+        for task in linking.iter().chain(&joining) {
             self.record(task, pr, settlement.state);
         }
         if settlement.state == PrState::Open {
@@ -194,11 +199,15 @@ impl<G: GitHub> Teller<G> {
         Ok(())
     }
 
-    /// The members whom the merge of `pr`, once recorded in the tasks `linking` it, asks to end a row, which tells them
-    /// of it. One whose plan or name does not read is left out, and hears of the merge alone.
-    fn asked(&self, linking: &[Task], pr: &PullRequestRef) -> BTreeSet<String> {
+    /// The members whom the merge of `pr`, once recorded in `tasks`, asks to end a row, which tells them of it. One whose
+    /// plan or name does not read is left out, and hears of the merge alone.
+    fn asked<'t>(
+        &self,
+        tasks: impl Iterator<Item = &'t Task>,
+        pr: &PullRequestRef,
+    ) -> BTreeSet<String> {
         let now = self.reads.clock.now();
-        let names = linking.iter().filter_map(|task| {
+        let names = tasks.filter_map(|task| {
             let merged = Merged::with(task, Some((pr, now.into())))?;
             let plan = self.reads.plans.plan(&task.id);
             let plan = plan.inspect_err(|error| {
@@ -279,7 +288,7 @@ impl<G: GitHub> Teller<G> {
         Ok(freed)
     }
 
-    /// Records in `task` that its linked `pr` is `state` when that differs from its record: a merge or close it lacks,
+    /// Records in `task` that `pr`, which it links or joined, is `state` when that differs from its record: a merge or close it lacks,
     /// or a reopening of a PR it holds settled.
     fn record(&self, task: &Task, pr: &PullRequestRef, state: PrState) {
         if task.settled.contains_key(pr) == (state != PrState::Open) {

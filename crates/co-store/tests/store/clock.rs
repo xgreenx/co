@@ -112,6 +112,22 @@ fn rounds() -> Vec<String> {
     lines
 }
 
+/// Break: count the time in another task's request as the row's own work, or for ever after its merge.
+#[test]
+fn a_row_whose_change_joined_another_task_s_request_rests_until_the_merge() -> Outcome {
+    let joins = |url: &str| format!(r#""url":"{url}","rows":["Oven"]"#);
+    let task = task([
+        takes("10:00"),
+        line("10:10", "pr-joined", "ada", &joins(URL)),
+        merges("11:07"),
+    ])?;
+    assert_eq!(task.rows_of(&URL.parse()?), ["Oven"]);
+    assert!(task.prs.is_empty() && task.joined_open().next().is_none());
+    let clock = task.clock("Oven", &(at("10:00")?..at("11:17")?), &Beside::default());
+    assert_eq!(minutes(&clock), [20, 0, 0, 57]);
+    Ok(())
+}
+
 /// Breaks: count the author's own approve as a review; keep the first round's approves for the second; let a review that
 /// asks for changes go on as a wait, or a later approve of another bring the wait back; or count the time behind the merge.
 #[test]

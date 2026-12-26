@@ -188,12 +188,15 @@ impl Task {
             }
         }
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
-        for pr in self
-            .prs_of(row)
-            .iter()
-            .filter(|pr| self.prs.contains_key(*pr))
-        {
-            stretches.extend(self.waited(pr, until));
+        for pr in self.prs_of(row) {
+            match self.join_of(pr, row) {
+                Some(join) if !self.prs.contains_key(pr) => {
+                    // Its log tells nothing of the reviews: its own part was over once the change went in.
+                    stretches
+                        .push((join.at.into()..self.end_of(pr, until), Goes::Waiting));
+                }
+                _ => stretches.extend(self.waited(pr, until)),
+            }
         }
 
         Clock::over(whole, &stretches)
@@ -220,12 +223,16 @@ impl Task {
         rows
     }
 
+    /// When `pr` merged or closed, at the latest `until`.
+    fn end_of(&self, pr: &PullRequestRef, until: Timestamp) -> Timestamp {
+        self.settled
+            .get(pr)
+            .map_or(until, |settled| until.min(settled.at.into()))
+    }
+
     /// What `pr` waited for, stretch by stretch, until its end or `until`.
     fn waited(&self, pr: &PullRequestRef, until: Timestamp) -> Vec<Stretch> {
-        let end = self
-            .settled
-            .get(pr)
-            .map_or(until, |settled| until.min(settled.at.into()));
+        let end = self.end_of(pr, until);
         let author = self.self_reviewer(pr);
         let own = |event: &Event| author == Some(self.member_id(&event.session));
         let thread = self.thread(&pr.into());

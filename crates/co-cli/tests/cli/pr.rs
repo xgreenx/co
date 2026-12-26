@@ -1605,6 +1605,35 @@ fn a_branch_without_a_request_brings_its_row_along() {
     );
 }
 
+/// Breaks: write the row into the request's own task, or nowhere; move the request's link; or leave a merged one open in
+/// the row's task.
+#[test]
+fn a_row_of_another_task_keeps_the_request_it_went_into() {
+    for (state, open) in [("OPEN", true), ("MERGED", false)] {
+        let listed = open.then(|| Listed::of(9, Joining::THEIRS, "b.txt"));
+        let joining = Joining::of("b.txt", "c.txt", &Vec::from_iter(listed), state);
+        let case = &joining.case;
+        let other = case.unrouted();
+        fs::write(
+            case.folder.root().join(&other).join("plan.md"),
+            "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+             | Crumb. sweep | dry-team-lead (took; was free (developer)) | c.rs | | open |\n",
+        )
+        .expect("the plan");
+        let ran = joining.joins_with(&["--row", "Crumb"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        assert!(ran.out.contains("is for Crumb too now"), "{}", ran.out);
+
+        let store = case.folder.store();
+        let row_s = store.load(&other).expect("the row's task");
+        let into = pull(URL);
+        assert_eq!(row_s.prs_of("Crumb"), slice::from_ref(&into));
+        assert!(row_s.prs.is_empty(), "the request stays with its own task");
+        assert_eq!(row_s.merged(&into), !open);
+        assert_eq!(case.task().rows_of(&into), <[String; 0]>::default());
+    }
+}
+
 /// Breaks: join the change of a row that the owner's stop holds, with a request or without, and it merges with another's;
 /// or refuse one that goes on.
 #[test]
@@ -1723,8 +1752,7 @@ fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
     assert!(!calls.iter().any(writes), "{calls:?}");
 }
 
-/// Breaks: record the row of somebody else, a row of a request that did not merge, or one of a request that no task of the
-/// caller links; or refuse one without `--row` and leave out what to run.
+/// Breaks: record the row of somebody else, a row of a request that did not merge, or one of a request that no task links; or refuse one without `--row` and leave out what to run.
 #[test]
 fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
     let cases = [
@@ -1735,12 +1763,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
             "Butter is no open row of yours",
         ),
         ("CLOSED", URL, &["--row", "Bread"], "is not open"),
-        (
-            "MERGED",
-            NEW,
-            &["--row", "Bread"],
-            "no open task of yours links",
-        ),
+        ("MERGED", NEW, &["--row", "Bread"], "no task links"),
         ("MERGED", URL, &[], "--row <row>"),
     ];
     for (state, url, more, says) in cases {

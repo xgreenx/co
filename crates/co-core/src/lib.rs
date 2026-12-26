@@ -117,6 +117,7 @@ pub use event::{
     Pinned,
     PlanSplit,
     PrHeld,
+    PrJoined,
     PrLinked,
     PrMends,
     PrOutside,

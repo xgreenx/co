@@ -371,10 +371,7 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        let requests = task.unsettled_links().map(|(request, _)| request);
-        for request in requests.filter(|request| {
-            task.rows_of(request).iter().any(|row| row == self.row.id())
-        }) {
+        for request in task.open_requests_of(self.row.id()) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {
