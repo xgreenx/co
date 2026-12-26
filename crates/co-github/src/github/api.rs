@@ -15,7 +15,7 @@ use crate::github::error::GitHubError;
 use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, InRepository, Nodes};
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Done, Run, Tool};
-use crate::github::rate::Rates;
+use crate::github::rate::{Rate, Rates};
 use crate::github::reader::{AppLogin, Calls, ReadTokens, Reader};
 use crate::github::rest::{Jobs, RunJob};
 use crate::github::{ByPr, Result};
@@ -35,8 +35,10 @@ pub(crate) struct Api {
     pub(crate) reserve: bool,
     /// What carries the App's reads; without it `gh` does.
     pub(crate) connections: Option<Connections>,
-    /// What GitHub said of the App's limits on the connections.
+    /// What the heads of the answers said of the limits.
     pub(crate) rates: Rates,
+    /// Whether `gh` is asked for the head of each answer that it carries.
+    pub(crate) heads: bool,
 }
 
 impl Api {
@@ -84,18 +86,27 @@ impl Api {
 
     /// How `gh <args>` ended, run as `app` or on the login `gh` holds; `read` takes what it is asked for from it.
     fn asked<T>(&self, args: &[&str], app: Option<&AppLogin>, read: impl FnOnce(Done) -> Result<T>) -> Result<T> {
-        let mut command = self.tool.command(args);
+        // A list of pages has a head for each, in the middle of its answer.
+        let head = self.heads && matches!(args, ["api", first, ..] if *first != "--paginate");
+        let include: &[&str] = if head { &["--include"] } else { &[] };
+        let mut command = self.tool.command(&[args, include].concat());
         if let Some(app) = app {
             command = command.env(self.tool.env.clone().with_token(&app.token));
         }
         let account = app.map(|app| app.account.as_str());
-        self.unpaused(account, args, || read(command.within(&self.tool.process)?))
+        self.unpaused(account, args, || {
+            let mut done = command.within(&self.tool.process)?;
+            if head {
+                self.rates.note(account, Rate::cut(&mut done.stdout));
+            }
+            read(done)
+        })
     }
 
     /// What GitHub answers `asks`, asked as `app` over `connections`.
     fn reply(&self, connections: &Connections, app: &AppLogin, asks: &Asks<'_>) -> Result<Reply> {
         let reply = connections.read(asks, &app.token)?;
-        self.rates.note(&app.account, reply.rate);
+        self.rates.note(Some(&app.account), reply.rate);
         Ok(reply)
     }
 
