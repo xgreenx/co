@@ -480,6 +480,9 @@ impl GitHub for Gh {
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
         let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
+        let untold = read.extract_if(.., |_, raw| !raw.tells_all());
+        let untold: Vec<PullRequestRef> = untold.map(|(pr, _)| pr).collect();
+        unread.extend(Unread::all(&untold, GitHubError::Unasked));
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
         let refused = match self.api.holder().refused_runs(&failed) {
             Ok(refused) => refused,
