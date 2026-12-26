@@ -5056,8 +5056,7 @@ fn a_number_that_fails_is_told_and_waits_for_the_next_day() {
     assert_eq!(after, End::Newest);
 }
 
-/// A call may end between the opening of a request and its word to the daemon. Breaks: say that a draft waits to merge; pass
-/// over a number whose request is open.
+/// A call may end between the opening of a request and its word to the daemon. Break: say that a draft waits to merge.
 #[test]
 fn a_request_that_nobody_was_told_of_is_offered_at_the_next_call() {
     let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"exit 0\"]]\n");
@@ -5072,7 +5071,11 @@ fn a_request_that_nobody_was_told_of_is_offered_at_the_next_call() {
     assert_eq!(versions.end(), opened);
     versions.drafts = false;
     assert_eq!(versions.end(), End::Waits);
+}
 
+/// The same for the request of a day's number. Break: pass over a number whose request is open.
+#[test]
+fn a_number_that_nobody_was_told_of_is_offered_at_the_next_call() {
     let mut versions = Versions::live_with("a.changed.md", true);
     versions.later = 1;
     let cut = versions.end();
