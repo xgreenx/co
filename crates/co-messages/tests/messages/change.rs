@@ -330,8 +330,8 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
     let one: Base = "1".parse().expect("a base");
     let words = [
         Word::PlaceTask {
-            task: task.clone(),
-            at: at(2),
+            task: other.clone(),
+            at: at(1),
             base: none,
         },
         Word::PlaceRow {
