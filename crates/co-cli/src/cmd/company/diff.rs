@@ -1,0 +1,97 @@
+//! `co pr diff`: a pull request's change as its reviewer reads it.
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::Args;
+use co_core::{PullRequestRef, Refusal};
+use co_github::GitHub;
+use co_messages::queue::QueueCheck;
+use co_review::change::Checkout;
+use co_review::company::Company;
+use co_review::diff::DiffAsk;
+use co_store::store::ReadStore;
+
+use crate::cmd::msg::Print;
+use crate::{Checked, Command, Context};
+
+/// The PR's change as a seat reviews it: its base, head, merge base, files and diff from a clone, and none
+/// of its title, description or thread.
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// PR link.
+    pr: PullRequestRef,
+    /// A clone of the PR's repository holding its head; default: the current directory.
+    #[arg(long, default_value = ".")]
+    clone: PathBuf,
+    /// Only the change since the head of your own last typed verdict on the PR, while your since-reads in a row
+    /// stay at most 3 and within 30% of the PR's patch; past that, or with no such verdict, the whole change under a
+    /// line that says why.
+    #[arg(long)]
+    since: bool,
+    /// Manager only: the position of the subagent it runs, whose verdicts `--since` and the printed findings
+    /// follow.
+    #[arg(long = "for")]
+    on_behalf: Option<String>,
+}
+
+impl Command for DiffArgs {
+    fn queue(&self) -> QueueCheck {
+        // It records which questions it put, and waits on nothing.
+        QueueCheck::Resolve
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let place = &ctx.company;
+        let github = place.github()?.with_reserve();
+        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let co = place.reviewing(&github)?;
+        let acting = || place.judging(place.store(&checked)?, &github);
+        ctx.out.print(self.diff(&co, acting, &github, &cwd)?)?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl DiffArgs {
+    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd`, and behind it the
+    /// questions its reader has to answer with a verdict, recorded in what `acting` gives. Why they were not put stands
+    /// there in their place: the change is read all the same.
+    pub fn diff<'c>(
+        self,
+        co: &Company<'_, ReadStore>,
+        acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
+        github: &impl GitHub,
+        cwd: &Path,
+    ) -> Result<String, Refusal> {
+        let DiffArgs {
+            pr,
+            clone,
+            since,
+            on_behalf,
+        } = self;
+        let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
+        let asked = DiffAsk {
+            pr: &pull,
+            clone: &Checkout::at(clone),
+            since,
+            on_behalf: on_behalf.as_deref(),
+        };
+        let change = co.diff(&asked)?;
+        // The change is read all the same where what it is for does not read.
+        let change = match co.handed(&asked) {
+            Ok(Some(handed)) => handed + &change,
+            Ok(None) => change,
+            Err(why) => format!("what this change is for did not read: {why}\n{change}"),
+        };
+        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
+        Ok(match put {
+            Ok(None) => change,
+            // Whoever sees the top of a long change alone knows of them too.
+            Ok(Some(questions)) => {
+                format!("your verdict answers the questions at the end of this\n{change}\n{questions}")
+            }
+            Err(why) => format!("{change}\nthe questions of your role were not put: {why}\n"),
+        })
+    }
+}
