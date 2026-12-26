@@ -3,7 +3,6 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
-pub mod compiler;
 pub mod contentseats;
 pub mod copies;
 pub mod deciding;

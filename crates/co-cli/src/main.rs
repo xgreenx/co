@@ -8,7 +8,6 @@
     clippy::unwrap_used
 )]
 
-use co_callers::lists::Compile;
 use co_cli::Cli;
 use std::{
     io::{
@@ -23,10 +22,6 @@ use tracing_subscriber::{
 };
 
 fn main() -> ExitCode {
-    // `co callers make` has cargo call this program in the compiler's place.
-    if let Some(ended) = Compile::asked() {
-        return ended;
-    }
     // Hooks and mods read co's standard error, so it carries warnings and errors unless RUST_LOG asks for more, and
     // colours only on a terminal.
     let (filter, unread) = match EnvFilter::builder()

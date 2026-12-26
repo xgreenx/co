@@ -275,19 +275,8 @@ fn an_answered_way_stays_answered_while_the_code_on_it_moves() -> Outcome {
 fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     let case = Case::of_ways()?;
     let base = commit_id(LATER);
-    let none = |why: Option<&str>| {
-        Index(Answer::NoIndex {
-            base: base.clone(),
-            why: why.map(str::to_owned),
-        })
-    };
-    let said = case.follow(&none(None), None)?;
+    let said = case.follow(&Index(Answer::NoIndex { base: base.clone() }), None)?;
     assert!(said.contains(&format!("no index at {base} yet")), "{said}");
-    let said = case.follow(&none(Some("the code does not compile")), None)?;
-    assert!(
-        said.contains("no call paths: the code does not compile\n"),
-        "{said}"
-    );
     let said = case.follow(&index(vec![way("co near", 10, &[])]), None)?;
     assert_eq!(
         places(&said),
