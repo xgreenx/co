@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo, TEAM_LEAD, WATCHER};
-use co_github::{Acting, AskAgain, GitHub, Seen};
+use co_github::{Acting, Answers, AskAgain, GitHub, Seen};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{MergeLine, Wake};
@@ -141,7 +141,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
             Seen::Unknown { until: None, .. } => MergeEnd::Otherwise,
             Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(None),
             // GitHub's refusal and a merge by somebody else read alike there.
-            Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)) {
+            Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)).and_then(Answers::whole) {
                 Ok(states) if states.get(pr) == Some(&PrState::Open) => refused,
                 Ok(states) if states.get(pr).is_some_and(|state| *state != PrState::Merged) => MergeEnd::Refused,
                 Ok(states) if states.contains_key(pr) => MergeEnd::Otherwise,

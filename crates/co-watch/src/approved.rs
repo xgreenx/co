@@ -12,7 +12,7 @@ use std::{ptr, slice};
 use co_core::company::OWNER;
 use co_core::{Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Ruling, Sha};
 use co_github::github::GitHub;
-use co_github::{ByPr, Carry, Head, Known, Login, MergeStatus};
+use co_github::{Answers, ByPr, Carry, Head, Known, Login, MergeStatus, Unread};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
@@ -255,7 +255,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             *told = ApprovedTold::default();
             return Ok(Vec::new());
         }
-        let heads = self.github.heads(&prs)?;
+        let (heads, unread) = Answers::past_limit(self.github.heads(&prs), &prs)?.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::approved: they stay untold");
+        }
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());
         let judge = Judge {
@@ -302,14 +305,21 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             }
         }
         let prs: Vec<PullRequestRef> = due.iter().map(|(one, ..)| one.pr.clone()).collect();
-        let states = if prs.is_empty() {
-            ByPr::new()
+        let (states, unread) = if prs.is_empty() {
+            (ByPr::new(), Unread::default())
         } else {
-            self.github.merge_states(&prs)?
+            Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart()
         };
         let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
         for (one, head, Standing { at, missing, .. }, owned) in due {
+            if unread.why(&one.pr).is_some() {
+                // The next pass tells of it, with whether it conflicts.
+                if let Some(kept) = seen.get_mut(&one.pr.to_string()) {
+                    kept.told = told.0.get(&one.pr.to_string()).and_then(|before| before.told);
+                }
+                continue;
+            }
             let state = states.get(&one.pr);
             let unmerged = Unmerged {
                 head,

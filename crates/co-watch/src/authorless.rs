@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use co_core::{Decision, MANAGER, PrState, PullRequestRef, StaffLimits};
 use co_github::github::GitHub;
-use co_github::{Carry, CarryError, Ci, Known, MergeState, MergeStatus, ReviewDecision};
+use co_github::{Answers, Carry, CarryError, Ci, Known, MergeState, MergeStatus, ReviewDecision};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
@@ -147,11 +147,16 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
             return Ok(Vec::new());
         }
         let prs: Vec<PullRequestRef> = orphans.iter().map(|orphan| orphan.pr.clone()).collect();
-        let (states, checks) = (self.github.merge_states(&prs)?, self.github.checks(&prs)?);
+        let (states, unread) = Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart();
+        let (checks, unchecked) = Answers::past_limit(self.github.checks(&prs), &prs)?.apart();
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());
         let mut lines: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for orphan in orphans {
+            if let Some(error) = unread.why(&orphan.pr).or(unchecked.why(&orphan.pr)) {
+                tracing::warn!(pr = %orphan.pr, %error, "authorless: the request was not read, so it stays untold");
+                continue;
+            }
             let Some(state) = states.get(&orphan.pr) else {
                 tracing::warn!(pr = %orphan.pr, "authorless: GitHub did not tell the request");
                 continue;

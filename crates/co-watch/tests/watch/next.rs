@@ -1779,3 +1779,103 @@ fn a_look_tells_the_reviews_at_a_head_nobody_wrote_of() {
         .map(|reviews| reviews.len());
     assert_eq!(reviews, Ok(0));
 }
+
+/// The link of a request of another account than [`URL`]'s, which no task links.
+const ELSEWHERE: &str = "https://github.com/acme/shop/pull/12";
+
+/// [`github`] with [`ELSEWHERE`] as PR 9 is, both with their checks as `state`, and what was written on each read.
+fn two_accounts(state: RollupState) -> FakeGitHub {
+    let mut github = github(ci(HEAD, state, &[]));
+    let nothing = Activity {
+        pushed: None,
+        notes: Vec::new(),
+        opener: app(),
+    };
+    for pr in [URL, ELSEWHERE] {
+        github
+            .merge_state
+            .insert(pr.to_owned(), github.merge_state[URL].clone());
+        github.ci.insert(pr.to_owned(), github.ci[URL].clone());
+        github.activities.insert(pr.to_owned(), nothing.clone());
+    }
+    github
+}
+
+/// [`two_accounts`] with the limit of the account of [`URL`] used up.
+fn one_paused(state: RollupState) -> FakeGitHub {
+    FakeGitHub {
+        paused: ["ada".to_owned()].into(),
+        ..two_accounts(state)
+    }
+}
+
+/// One account's used-up limit leaves the other's requests told. Breaks: fail the whole look, and the other's red checks
+/// stay unknown; take the request not read for one that is gone; or call it as fresh as the look.
+#[test]
+fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
+    let mut desk = Desk::open();
+    desk.named = [pull(ELSEWHERE)].into();
+    let none = MovedRepos::default();
+    let passed = two_accounts(RollupState::Success);
+    let first = desk.look(&passed, &mut NoCarry, &Told::default(), &none);
+    let start = desk.now;
+    let red = |told: &Told, pr: &str| told.of(&pull(pr)).and_then(|one| one.ci.clone()).map(|ci| ci.red());
+
+    desk.now = start + Duration::from_secs(301);
+    let part = desk.look(&one_paused(RollupState::Failure), &mut NoCarry, &first, &none);
+    assert_eq!(part.at(), Some(desk.now), "the look came through");
+    assert_eq!([URL, ELSEWHERE].map(|pr| red(&part, pr)), [Some(false), Some(true)]);
+    assert!(part.fresh(&pull(ELSEWHERE), desk.now).is_some());
+    assert!(
+        part.fresh(&pull(URL), desk.now).is_none(),
+        "it was told five minutes ago"
+    );
+    assert_eq!(part.rest(), Duration::from_secs(15), "it is asked about again soon");
+
+    let back = desk.look(&two_accounts(RollupState::Failure), &mut NoCarry, &part, &none);
+    assert_eq!([URL, ELSEWHERE].map(|pr| red(&back, pr)), [Some(true); 2]);
+    assert!(back.fresh(&pull(URL), desk.now).is_some());
+}
+
+/// Break: forget the event of a request that was not read, and its new merge state shows five minutes later; or ask of
+/// the other account's requests again each time.
+#[test]
+fn an_event_of_a_paused_account_is_answered_once_its_limit_is_back() {
+    let mut desk = Desk::open();
+    desk.named = [pull(ELSEWHERE)].into();
+    let none = MovedRepos::default();
+    let first = desk.look(
+        &two_accounts(RollupState::Success),
+        &mut NoCarry,
+        &Told::default(),
+        &none,
+    );
+    desk.now += Duration::from_secs(20);
+    let part = desk.look(
+        &one_paused(RollupState::Success),
+        &mut NoCarry,
+        &first,
+        &moved(Kind::PullRequest),
+    );
+    desk.now += Duration::from_secs(20);
+    let back = two_accounts(RollupState::Success);
+    desk.look(&back, &mut NoCarry, &part, &none);
+    assert_eq!(back.batched(Batch::MergeStates), [URL]);
+}
+
+/// Break: say nothing of the age where the look itself is new, and a move that is missing reads as no move.
+#[test]
+fn moves_name_the_age_of_what_a_paused_account_does_not_tell() {
+    let mut desk = Desk::open();
+    desk.named = [pull(ELSEWHERE)].into();
+    let none = MovedRepos::default();
+    let first = desk.look(
+        &two_accounts(RollupState::Success),
+        &mut NoCarry,
+        &Told::default(),
+        &none,
+    );
+    desk.now += Duration::from_secs(420);
+    let part = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &first, &none);
+    assert_eq!(Behind::of(&part, desk.now), Some(Behind::Part(7)));
+}

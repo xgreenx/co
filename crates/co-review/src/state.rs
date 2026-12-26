@@ -13,8 +13,8 @@ use co_core::{
     PullRequestRef, Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
 };
 use co_github::{
-    Activity, Beside as _, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note,
-    RequiredChecks, RollupState, Tips,
+    Activity, Answers, Beside as _, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState,
+    MergeStatus, Note, RequiredChecks, RollupState, Tips,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -352,7 +352,7 @@ impl Standing {
     fn ask(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Ci, Look), Refusal> {
         let (look, checks) = thread::scope(|scope| {
             let look = scope.beside(|| github.look(pr));
-            let checks = github.checks(slice::from_ref(pr));
+            let checks = github.checks(slice::from_ref(pr)).and_then(Answers::whole);
             (look.joined(), checks)
         });
         let unread = || Refusal::new(format!("GitHub shows no {pr}."));

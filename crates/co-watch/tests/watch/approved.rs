@@ -393,3 +393,32 @@ fn a_block_that_links_the_pr_keeps_its_line_back_until_it_is_resolved() {
     merges.write("manager", resolved("B1"));
     assert_eq!(merges.told(DUE).len(), 1);
 }
+
+/// Breaks: tell nobody while one account's limit is used up; or count the request that was not read as told.
+#[test]
+fn a_paused_accounts_request_is_told_later_and_the_other_now() {
+    let mut merges = Merges::approved();
+    merges.write(
+        "developer",
+        PrLinked {
+            url: pull(OWNERS),
+            author: String::new(),
+        },
+    );
+    merges.write(
+        "team-lead",
+        Verdict {
+            subject: subject(OWNERS),
+            ..verdict_of("team-lead", Decision::Approve)
+        },
+    );
+    let github = merges.github();
+    github.add(OWNERS, HEAD, &[]);
+    github.head_states.insert(OWNERS.into(), open());
+    github.files.insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
+    github.paused.insert("ada".to_owned());
+    let whom = |told: Vec<(String, String)>| told.into_iter().map(|(to, _)| to).collect::<Vec<_>>();
+    assert_eq!(whom(merges.told(DUE)), [MANAGER]);
+    merges.github().paused.clear();
+    assert_eq!(whom(merges.told(DUE)), [LEAD]);
+}

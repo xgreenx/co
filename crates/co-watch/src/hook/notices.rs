@@ -543,14 +543,20 @@ impl<G: GitHub> Teller<G> {
             return;
         }
         let read = match self.github.settlements(&Vec::from_iter(prs.iter().cloned())) {
-            Ok(read) => read,
+            Ok(answers) => answers,
             Err(e) => {
                 tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
                 self.behind = true;
                 return;
             }
         };
-        for pr in prs {
+        let (read, unread) = read.apart();
+        if !unread.is_empty() {
+            // The others are heard now; hearing one again changes nothing.
+            tracing::warn!(%unread, "co watch.github: some PRs waited on or linked were not read");
+            self.behind = true;
+        }
+        for pr in prs.into_iter().filter(|pr| unread.why(pr).is_none()) {
             let settled = read.get(&pr);
             if settled.is_some_and(|settled| settled.state != PrState::Open) {
                 self.heard(Item::Pr(pr, News::Moved));
@@ -562,12 +568,17 @@ impl<G: GitHub> Teller<G> {
 
     /// How GitHub reads `pr` to stand now; none where it names no such PR.
     fn settlement(&self, pr: &PullRequestRef) -> Result<Option<Settlement>, GitHubError> {
-        Ok(self.github.settlements(slice::from_ref(pr))?.into_values().next())
+        Ok(self
+            .github
+            .settlements(slice::from_ref(pr))?
+            .whole()?
+            .into_values()
+            .next())
     }
 
     /// The commits, reviews and threads of `pr`; none where GitHub names no such PR.
     fn activity(&self, pr: &PullRequestRef) -> Result<Option<Activity>, GitHubError> {
-        Ok(self.github.activity(slice::from_ref(pr))?.into_values().next())
+        Ok(self.github.activity(slice::from_ref(pr))?.whole()?.into_values().next())
     }
 
     /// A read of the verdicts that count at a head.

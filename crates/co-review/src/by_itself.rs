@@ -640,7 +640,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         after: &[PullRequestRef],
     ) -> Result<Vec<Leaves>, CompanyError> {
-        let states = github.pr_states(after)?;
+        let states = github.pr_states(after)?.whole()?;
         let mut leaves = Vec::new();
         for other in after {
             let unread = || Refusal::new(format!("GitHub shows no {other}, which {pr} merges after."));

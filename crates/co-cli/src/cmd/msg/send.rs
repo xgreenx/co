@@ -8,7 +8,7 @@ use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, Group, LONGEST_TEXT, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
-use co_github::{FileDiff, GitHubError, RequiredChecks};
+use co_github::{Answers, FileDiff, GitHubError, RequiredChecks, Unread};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::files::{Attached, Described, FileKind, Picked};
 use co_messages::messages::record::What;
@@ -410,17 +410,19 @@ enum HeadChecks {
 impl HeadChecks {
     /// The checks of the head `merge` names, by one read of its pull request.
     fn of(github: &Opener<'_>, merge: &MergeAsk) -> Result<HeadChecks, Refusal> {
-        Ok(match github()?.checks(slice::from_ref(&merge.pr)) {
-            Ok(mut read) => match read.remove(&merge.pr) {
-                Some(ci) if ci.head.as_str().starts_with(&merge.sha) => HeadChecks::Read {
-                    checks: ci.required_checks(),
-                    head: ci.head,
+        Ok(
+            match github()?.checks(slice::from_ref(&merge.pr)).and_then(Answers::whole) {
+                Ok(mut read) => match read.remove(&merge.pr) {
+                    Some(ci) if ci.head.as_str().starts_with(&merge.sha) => HeadChecks::Read {
+                        checks: ci.required_checks(),
+                        head: ci.head,
+                    },
+                    Some(ci) => HeadChecks::Moved(ci.head),
+                    None => HeadChecks::Unshown,
                 },
-                Some(ci) => HeadChecks::Moved(ci.head),
-                None => HeadChecks::Unshown,
+                Err(e) => HeadChecks::Unread(e),
             },
-            Err(e) => HeadChecks::Unread(e),
-        })
+        )
     }
 
     /// The pull request's whole head, where it is the one the merge line names.

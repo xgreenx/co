@@ -18,6 +18,7 @@ use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
+use crate::github::answers::Answers;
 use crate::github::api::Api;
 use crate::github::commit::{Commit, MAIN};
 use crate::github::connection::Connections;
@@ -42,7 +43,7 @@ use crate::github::rest::{
     Repository, Review, Runs, Side, Standing, Written,
 };
 use crate::github::touched::{Touched, TouchedRaw};
-use crate::github::{ByPr, GitHub, Result};
+use crate::github::{GitHub, Result};
 use crate::mains::MainRow;
 
 /// The open issues one read of a watched label lists, newest first.
@@ -269,12 +270,16 @@ impl GitHub for Gh {
         self.api.holder().json(&args)
     }
 
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {
         self.api.each::<ActivityRaw, _>(prs)
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
-        let read = self.api.pull_requests::<TouchedRaw>(slice::from_ref(pr))?.remove(pr);
+        let read = self
+            .api
+            .pull_requests::<TouchedRaw>(slice::from_ref(pr))?
+            .whole()?
+            .remove(pr);
         let unshown = || GitHubError::Shape {
             what: format!("who touched {pr}"),
             answer: "no such pull request".to_owned(),
@@ -286,48 +291,48 @@ impl GitHub for Gh {
         self.api.of(&pr.repo).head_record(pr)
     }
 
-    fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        let read = self.api.pull_requests::<ChecksRaw>(prs)?;
+    fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
+        let (read, unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
         let refused = self.api.holder().refused_runs(&failed)?;
         let now = SystemClock.now().into();
-        Ok(read
-            .into_iter()
-            .filter_map(|(pr, raw)| {
-                let mut ci = Ci::of(raw, &refused, now)?;
-                ci.tests = self.tests(&pr.repo, &ci.base);
-                Some((pr, ci))
-            })
-            .collect())
+        Ok(Answers::new(read, unread).map(|pr, raw| {
+            let mut ci = Ci::of(raw, &refused, now)?;
+            ci.tests = self.tests(&pr.repo, &ci.base);
+            Some(ci)
+        }))
     }
 
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {
         self.api.each::<MergeStateRaw, _>(prs)
     }
 
-    fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
+    fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>> {
         self.api.each::<HeadRaw, _>(prs)
     }
 
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>> {
         self.api.each::<StateRaw, _>(prs)
     }
 
-    fn tips(&self, prs: &[PullRequestRef]) -> Result<ByPr<Tips>> {
-        let read = self.api.each::<TipsRaw, Option<Tips>>(prs)?.into_iter();
-        Ok(read.filter_map(|(pr, tips)| Some((pr, tips?))).collect())
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<Answers<Tips>> {
+        Ok(self.api.each::<TipsRaw, Option<Tips>>(prs)?.map(|_, tips| tips))
     }
 
-    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>> {
+    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<Answers<Option<Vec<String>>>> {
         self.api.each::<PathsRaw, _>(prs)
     }
 
     fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
-        let read = self.api.pull_requests::<LookRaw>(slice::from_ref(pr))?.remove(pr);
+        let read = self
+            .api
+            .pull_requests::<LookRaw>(slice::from_ref(pr))?
+            .whole()?
+            .remove(pr);
         Ok(read.and_then(Look::of))
     }
 
-    fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
+    fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>> {
         self.api.each::<SettledRaw, _>(prs)
     }
 
@@ -425,7 +430,7 @@ impl GitHub for Gh {
     }
 
     fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
-        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?;
+        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?.whole()?;
         Ok(read.remove(pr).map(|raw| raw.others(pr)).unwrap_or_default())
     }
 

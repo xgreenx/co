@@ -173,3 +173,20 @@ fn a_request_that_another_member_took_over_is_told_anew_once_that_one_is_off() {
     orphans.off("dry-peer");
     assert!(orphans.told()[0].1.starts_with("**dry-peer is off"));
 }
+
+/// Break: tell of no request while one account's limit is used up, or count the one that was not read as told.
+#[test]
+fn a_paused_accounts_request_is_told_later_and_the_other_now() {
+    let elsewhere = "https://github.com/elsewhere/shop/pull/3";
+    let both = [(URL, MergeStatus::Draft), (elsewhere, MergeStatus::Draft)];
+    let mut orphans = Orphans::new();
+    orphans.write("local_developer", linked(elsewhere));
+    orphans.github(&both, RollupState::Success);
+    orphans.off("dry-developer");
+    let github = Arc::get_mut(&mut orphans.duty.github).expect("no turn runs");
+    github.paused.insert("elsewhere".to_owned());
+    let named = |told: Vec<(String, String)>| [URL, elsewhere].map(|pr| told.iter().any(|(_, text)| text.contains(pr)));
+    assert_eq!(named(orphans.told()), [true, false]);
+    orphans.github(&both, RollupState::Success);
+    assert_eq!(named(orphans.told()), [false, true]);
+}

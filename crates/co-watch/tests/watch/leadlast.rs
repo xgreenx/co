@@ -73,18 +73,23 @@ impl Asks {
 
     /// PR 10, linked by `author`, lacks the lead's verdict alone too; GitHub tells it as it does PR 9.
     fn another(&mut self, author: &str) {
-        self.write(author, linked(OTHER));
+        self.another_at(author, OTHER);
+        self.reads(Arc::new(both()));
+    }
+
+    /// The request at `url`, linked by `author`, lacks the lead's verdict alone too.
+    fn another_at(&mut self, author: &str, url: &str) {
+        self.write(author, linked(url));
         for by in [author, "peer"] {
             let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
             let verdict = Verdict {
                 required: required.into(),
-                subject: OTHER.parse().unwrap(),
+                subject: url.parse().unwrap(),
                 name: format!("dry-{by}"),
                 ..verdict_of("developer", Decision::Approve)
             };
             self.write(by, verdict);
         }
-        self.reads(Arc::new(both()));
     }
 
     /// PR 9 moves to [`NEXT`], with its author's and the peer's approve there.
@@ -506,4 +511,27 @@ fn a_request_whose_reviewers_are_called_asks_its_lead_for_the_decision_alone() {
     asks.duty.settings = called(linked);
     asks.desk.at(STOOD);
     assert_eq!(asks.told().len(), 1);
+}
+
+/// Breaks: ask no lead while one account's limit is used up; or take back the ask about a request that was not read.
+#[test]
+fn a_paused_account_keeps_its_own_ask_and_holds_up_no_other() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
+    let elsewhere = "https://github.com/elsewhere/shop/pull/10";
+    asks.another_at("developer", elsewhere);
+    asks.moves_on();
+    let mut github = at(NEXT, PrState::Open);
+    github.add(elsewhere, HEAD, &[]);
+    let head = Head {
+        sha: commit_id(HEAD),
+        ..github.head_states[URL].clone()
+    };
+    github.head_states.insert(elsewhere.into(), head);
+    github.paused.insert("ada".to_owned());
+    asks.reads(Arc::new(github));
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), elsewhere.to_owned())]);
+    assert_eq!(asks.open(LEAD).0, 2, "the ask of the request not read stands");
+    asks.github(NEXT, PrState::Open);
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
 }
