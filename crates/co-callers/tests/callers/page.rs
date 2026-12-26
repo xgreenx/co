@@ -1,11 +1,11 @@
 //! The entry points of a page: its buttons, and what else the browser calls.
 
 use crate::{
+    Told as _,
     code::{
         Name,
         Post,
     },
-    told,
 };
 
 const CARD: &str = r#"import { byId, button } from './dom.js'
@@ -172,7 +172,10 @@ fn page(file: &str) -> Post {
 fn ways(file: &str, old: &str, new: &str) -> Vec<(String, Vec<String>)> {
     let changed = page(file).changed(&[(old, new)]);
     let told = |one: &co_callers::Changed| {
-        (one.name.clone(), one.ways.iter().map(told).collect())
+        (
+            one.name.clone(),
+            one.ways.iter().map(|way| way.told()).collect(),
+        )
     };
     changed.iter().map(told).collect()
 }

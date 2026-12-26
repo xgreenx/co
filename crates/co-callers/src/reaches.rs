@@ -264,6 +264,24 @@ pub enum Kind {
     Public,
 }
 
+impl Kind {
+    /// What a reader calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Command => "command",
+            Kind::Hook => "hook",
+            Kind::Duty => "duty",
+            Kind::Route => "route",
+            Kind::Button => "button",
+            Kind::FileForm => "file read by",
+            Kind::Task => "task",
+            Kind::Handler => "handler",
+            Kind::Export => "exported function",
+            Kind::Public => "public function",
+        }
+    }
+}
+
 /// A caller on a way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
