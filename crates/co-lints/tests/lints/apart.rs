@@ -119,7 +119,7 @@ fn a_file_that_ends_the_process_does_not_read_and_the_others_do() {
         3,
         "one, and one after each end"
     );
-    let told = added.to_string();
+    let told = added.linted().unread().unwrap_or_default();
     assert!(
         told.contains("- b.rs does not read, so nothing is said of it: "),
         "{told}"
