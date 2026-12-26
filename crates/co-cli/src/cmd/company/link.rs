@@ -9,7 +9,7 @@ use co_github::{GitHub as _, GitReads as _};
 use co_ledger::Consent;
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
-use co_review::answers::{AskedAt, GivenAnswers};
+use co_review::answers::{AskedAt, GivenAnswers, NoCallers};
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::pr_row::OpenRow;
 
@@ -90,6 +90,7 @@ impl Command for LinkArgs {
                     task_id: id.as_str(),
                     pr: &url,
                     sha: &sha,
+                    callers: &NoCallers,
                 };
                 let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
                 post.out.print(asked)?;
@@ -154,6 +155,7 @@ impl Command for LinkArgs {
             task_id: id.as_str(),
             pr: &url,
             sha: &sha,
+            callers: &NoCallers,
         };
         let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
         post.out.print(asked)?;

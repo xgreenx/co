@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 
 use super::pick::{Past, Picked};
 use super::{AskedAt, HeadTexts};
-use crate::answers::{AnswerLog, AnswerRow, Own, OwnAnswered, RowBody};
+use crate::answers::{AnswerLog, AnswerRow, NoCallers, Own, OwnAnswered, RowBody};
 use crate::company::{Company, CompanyError};
 use crate::outside::QuestionName;
 use crate::scope::InScope;
@@ -118,6 +118,7 @@ impl Company<'_, Store> {
             task_id: &task.id,
             pr: &pr.reference,
             sha: &pr.head_sha,
+            callers: &NoCallers,
         };
         let Some(asker) = self.asker(&mut HeadTexts::new(github, at), &questions, on_behalf)? else {
             return Ok(None);
@@ -170,6 +171,7 @@ impl Company<'_, Store> {
             task_id: asked.task_id,
             pr,
             sha,
+            callers: &NoCallers,
         };
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, questions, asked.on_behalf)? else {
@@ -243,7 +245,7 @@ impl Company<'_, Store> {
         questions: &Questions,
         on_behalf: Option<&str>,
     ) -> Result<Option<Asker>, CompanyError> {
-        let AskedAt { task_id, pr, sha } = texts.at;
+        let AskedAt { task_id, pr, sha, .. } = texts.at;
         let reviewer = self.reviewer(pr, on_behalf)?;
         if reviewer.task.id != task_id {
             return Err(Refusal::new(format!("{pr} is of {}, not of {task_id}.", reviewer.task.id)).into());
@@ -255,7 +257,7 @@ impl Company<'_, Store> {
         let log = AnswerLog::of(self.store, task_id, pr)?;
         let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,
-            None => texts.asked(questions, &log)?.scopes.unwrap_or_default(),
+            None => texts.asked(questions, &log, None)?.scopes.unwrap_or_default(),
         };
         Ok(Some(Asker {
             task: reviewer.task,

@@ -7,7 +7,7 @@ use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict
 use co_fixtures::Suite;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
-use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
+use co_review::answers::{AskedAt, AskedTask, GivenAnswers, NoCallers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
 use co_review::merge::MergeRequest;
@@ -289,6 +289,7 @@ impl Case {
             task_id: &self.desk.task,
             pr: &pull(URL),
             sha: &self.head,
+            callers: &NoCallers,
         };
         Ok(self.desk.co(key).ask_reviewer(&self.github, at, None)?)
     }
@@ -365,6 +366,7 @@ impl Case {
             task_id: &self.desk.task,
             pr: &pull(URL),
             sha: &self.head,
+            callers: &NoCallers,
         };
         Ok(self.desk.co(key).ask_author(&self.github, at, given.as_ref(), all)?)
     }
@@ -1263,6 +1265,7 @@ fn the_halves_of_a_lot_count_the_requests_a_review_asked_for_changes_in_a_day() 
             task_id: &case.desk.task,
             pr: &pr,
             sha: &case.head,
+            callers: &NoCallers,
         };
         case.desk.co("developer").ask_author(&case.github, at, None, false)?;
     }

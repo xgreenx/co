@@ -14,6 +14,7 @@ layer = 5
 test = false
 
 [dependencies]
+co-callers.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true

@@ -18,12 +18,15 @@ use crate::scope::{InScope, ScopeName};
 mod asking;
 mod given;
 mod lot;
+mod ways;
 
 pub use asking::{AskedAt, AskedTask, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, Own};
 pub(crate) use lot::Half;
 pub use lot::Halves;
+use ways::Followed;
+pub use ways::{AskedWay, Callers, NoCallers};
 
 /// How many of the lines that put a change in a scope stand beside its questions.
 const SHOWN: usize = 3;
@@ -51,6 +54,11 @@ impl SetName {
     /// The set that stands in the place of all others in one half of a lot.
     pub(crate) fn once_more() -> SetName {
         SetName("once-more".to_owned())
+    }
+
+    /// The set asked once for each way up from the change that no test goes through.
+    pub(crate) fn ways() -> SetName {
+        SetName("ways".to_owned())
     }
 
     /// The name that the settings keep for the question which ends every review.
@@ -120,6 +128,9 @@ struct AskedHere {
     /// The scopes the change is in, by which a reviewer's questions fit it; none in a line of an earlier version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scopes: Option<Vec<InScope>>,
+    /// What following the change up its callers came to; none where nobody could.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    followed: Option<Followed>,
 }
 
 /// One place of a change and the questions it is asked.
@@ -137,6 +148,8 @@ pub struct AskedPoint {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum AskedPlace {
+    /// A way from the change up to an entry point; it holds all that a line does, so it is tried first.
+    Way(AskedWay),
     /// A line.
     Line(AskedLine),
     /// The whole change.
@@ -183,6 +196,7 @@ impl AskedPlace {
     /// What it is known by at a later head.
     fn id(&self) -> PlaceId {
         match self {
+            AskedPlace::Way(way) => PlaceId::Line(way.id().clone()),
             AskedPlace::Line(line) => PlaceId::Line(line.id.clone()),
             AskedPlace::Change { .. } => PlaceId::Change,
         }
@@ -191,7 +205,7 @@ impl AskedPlace {
     /// The lines it keeps of those that put the change in its scopes.
     fn touched(&self) -> &[TouchedLine] {
         match self {
-            AskedPlace::Line(_) => &[],
+            AskedPlace::Way(_) | AskedPlace::Line(_) => &[],
             AskedPlace::Change { touched, .. } => touched,
         }
     }
@@ -207,6 +221,7 @@ impl AskedPlace {
 impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            AskedPlace::Way(way) => way.fmt(f),
             AskedPlace::Line(AskedLine { id, of, line }) => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
             AskedPlace::Change { scopes, touched, lines } => {
                 f.write_str("the change")?;
@@ -427,12 +442,15 @@ impl AnswerLog {
             };
             (point.place.clone(), point.questions.iter().map(stands).collect())
         });
-        let names: IndexSet<&QuestionName> = asked.points.iter().flat_map(|point| &point.questions).collect();
+        // The ways have a number of their own.
+        let limited = asked.points.iter().filter(|point| point.set != SetName::ways());
+        let names: IndexSet<&QuestionName> = limited.flat_map(|point| &point.questions).collect();
         let later = names.into_iter().skip(asked.limit.unwrap_or(usize::MAX));
         Some(AskedHead {
             points: points.collect(),
             later: later.cloned().collect(),
             unread: asked.unread.clone(),
+            followed: asked.followed.clone(),
         })
     }
 
@@ -479,6 +497,7 @@ struct AskedHead {
     /// The questions past the limit, whichever of those before them are answered.
     later: Vec<QuestionName>,
     unread: Vec<String>,
+    followed: Option<Followed>,
 }
 
 impl AskedHead {

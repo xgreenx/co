@@ -10,6 +10,7 @@ use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
 
 use super::{AskedAt, AskedHead, AskedOfAuthor, HeadTexts, Standing};
+use crate::answers::NoCallers;
 use crate::company::{Company, CompanyError};
 
 /// The task that a member's pull request is for, before it is linked.
@@ -89,6 +90,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task_id: &task.id,
             pr: link,
             sha: &pr.head_sha,
+            callers: &NoCallers,
         };
         let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
         let waits = |head: &AskedHead| {
@@ -97,6 +99,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         Ok(head.filter(waits).map(|head| {
             let asked = AskedOfAuthor {
+                unindexed: None,
                 task_id: at.task_id,
                 pr: at.pr,
                 questions: &questions,

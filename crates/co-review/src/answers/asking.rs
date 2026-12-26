@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
+use co_callers::{Answer, Reaches};
 use co_core::{At, DEVELOPER, Decision, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};
 use co_github::GitHub;
 use co_store::called::called;
@@ -15,8 +16,8 @@ use serde::Serialize;
 
 use super::given::Says;
 use super::{
-    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, GivenAnswers, GivenGrounds, Grounds, Half,
-    Judged, Judgement, Question, RowBody, SetName, Standing, Waiting,
+    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Callers, Followed, GivenAnswers, GivenGrounds,
+    Grounds, Half, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, Waiting,
 };
 use crate::company::{Company, CompanyError};
 use crate::outside::{CallId, ChangedFile, OutsideCalls, QuestionName};
@@ -39,6 +40,8 @@ pub struct AskedAt<'a> {
     pub pr: &'a PullRequestRef,
     /// Its head.
     pub sha: &'a Sha,
+    /// Tells what its change reaches.
+    pub callers: &'a dyn Callers,
 }
 
 /// The files of a pull request at its head, each read from GitHub once.
@@ -46,6 +49,8 @@ struct HeadTexts<'a, G> {
     github: &'a G,
     at: AskedAt<'a>,
     read: HashMap<String, Option<String>>,
+    /// The base that has no index, where the change can't be followed for want of one.
+    unindexed: Option<Sha>,
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
@@ -54,6 +59,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             github,
             at,
             read: HashMap::new(),
+            unindexed: None,
         }
     }
 
@@ -66,8 +72,25 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         Ok(self.read.get(file).and_then(Option::as_deref))
     }
 
-    /// What the change asks at the head, with the answers of `log` that end there.
-    fn asked(&mut self, questions: &Questions, log: &AnswerLog) -> Result<AskedHere, CompanyError> {
+    /// What the change reaches, where its author is asked about that.
+    fn reaches(&mut self, questions: &Questions) -> Option<Reaches> {
+        questions.ways()?;
+        match self.at.callers.reaches(self.at.pr, self.at.sha)? {
+            Answer::Reaches(reaches) => Some(reaches),
+            Answer::NoIndex { base } => {
+                self.unindexed = Some(base);
+                None
+            }
+        }
+    }
+
+    /// What the change asks at the head, with the answers of `log` that end there; `reaches` is what it reaches.
+    fn asked(
+        &mut self,
+        questions: &Questions,
+        log: &AnswerLog,
+        reaches: Option<&Reaches>,
+    ) -> Result<AskedHere, CompanyError> {
         let mut asked = AskedHere {
             half: self.half(questions, log)?,
             ..AskedHere::default()
@@ -101,6 +124,11 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             .collect();
         let touched = questions.touched(&read);
         asked.points = questions.points(&read, &touched, asked.half);
+        if let Some((ways, reaches)) = questions.ways().zip(reaches) {
+            let (points, followed) = Followed::of(reaches, ways);
+            asked.points.extend(points);
+            asked.followed = Some(followed);
+        }
         asked.scopes = Some(InScope::of(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
             place.keep_new(&log.touched(set));
@@ -165,17 +193,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Questions::of(self.build)?)
     }
 
-    /// The answers' log of the pull request, and what its head asks where no line of it says so yet.
+    /// The answers' log of the pull request, and what its head asks where no line of it says so yet, or where the change
+    /// was not followed up its callers there and now is.
     fn asked_at<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
     ) -> Result<(AnswerLog, Option<AskedHere>), CompanyError> {
-        let AskedAt { task_id, pr, sha } = texts.at;
+        let AskedAt { task_id, pr, sha, .. } = texts.at;
         let log = AnswerLog::of(self.store.as_ref(), task_id, pr)?;
-        let asked = match log.at(sha) {
-            Some(_) => None,
-            None => Some(texts.asked(questions, &log)?),
+        let here = log.here(sha);
+        let followed = here.is_some_and(|here| here.followed.is_some());
+        let reaches = if followed { None } else { texts.reaches(questions) };
+        let asked = match (here, &reaches) {
+            (Some(_), None) => None,
+            _ => Some(texts.asked(questions, &log, reaches.as_ref())?),
         };
         Ok((log, asked))
     }
@@ -236,7 +268,9 @@ impl Company<'_, Store> {
         if let (_, Some(asked)) = self.asked_at(texts, questions)? {
             self.store.write(|write| {
                 // Another command may have asked at this head since.
-                if AnswerLog::of(&*write, at.task_id, at.pr)?.at(at.sha).is_none() {
+                let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
+                let more = |here: &AskedHere| here.followed.is_none() && asked.followed.is_some();
+                if log.here(at.sha).is_none_or(more) {
                     write.add_task_rows(at.task_id, &[self.row(at, RowBody::Asked(asked))], "asked")?;
                 }
                 Ok::<_, CompanyError>(())
@@ -309,6 +343,7 @@ impl Company<'_, Store> {
             head = self.head(at, &[])?;
         }
         let asked = AskedOfAuthor {
+            unindexed: texts.unindexed.as_ref(),
             task_id: at.task_id,
             pr: at.pr,
             questions: &questions,
@@ -382,6 +417,7 @@ impl Company<'_, Store> {
             task_id: asked.task_id,
             pr,
             sha,
+            callers: &NoCallers,
         };
         let mut head = match self.ask(&mut HeadTexts::new(github, at), questions) {
             Err(why) if !questions.held() => {
@@ -633,11 +669,22 @@ struct AskedOfAuthor<'h> {
     head: &'h AskedHead,
     /// Whether the questions past the limit are printed too.
     all: bool,
+    /// The base without an index, for want of which the change is not followed.
+    unindexed: Option<&'h Sha>,
 }
 
 impl fmt::Display for AskedOfAuthor<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.head.unread().fmt(f)?;
+        if let Some(base) = self.unindexed {
+            writeln!(
+                f,
+                "who calls what you changed is not asked: the code has no index at {base} yet. Run this again later."
+            )?;
+        }
+        if let Some(followed) = &self.head.followed {
+            followed.fmt(f)?;
+        }
         let open = self.head.questions(|standing| *standing == Standing::Open);
         let (later, open): (Vec<_>, Vec<_>) = open
             .into_iter()

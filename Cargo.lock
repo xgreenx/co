@@ -726,6 +726,7 @@ dependencies = [
 name = "co-review"
 version = "0.1.0"
 dependencies = [
+ "co-callers",
  "co-core",
  "co-fixtures",
  "co-github",

@@ -12,6 +12,7 @@ use super::{
     Act, ActError, Acting, AskedAt, Blocked, Company, CompanyError, GitHub, MergeMethod, MergeRequest, MergeStatus,
     Merged, Merging, Reading, Refusal, Seen, State, Stop, StopKind, Tasks as _, Yes, called,
 };
+use crate::answers::NoCallers;
 
 /// A request that every look found ready for the approval.
 struct Approvable {
@@ -189,6 +190,7 @@ impl Company<'_, Store> {
             task_id: &task.id,
             pr,
             sha,
+            callers: &NoCallers,
         };
         if let Some(why) = self.unjudged(github, asked)? {
             return Err(no(why));

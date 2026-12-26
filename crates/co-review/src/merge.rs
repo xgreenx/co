@@ -22,7 +22,7 @@ use co_store::called::called;
 use co_store::task::{Judge, Listing, NoReviews, Pin, Proven, Task, Tasks};
 use thiserror::Error;
 
-use crate::answers::AskedAt;
+use crate::answers::{AskedAt, NoCallers};
 use crate::company::{Company, CompanyError};
 use crate::decided::Yes;
 use crate::holds::Held;
@@ -950,7 +950,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         );
         // Read last and only where nothing else stops it, since an unread head is read from GitHub.
         if let (true, Some((task_id, _))) = (stops.is_empty(), &state.reviews)
-            && let Some(why) = self.unjudged(github, AskedAt { task_id, pr, sha })?
+            && let Some(why) = self.unjudged(
+                github,
+                AskedAt {
+                    task_id,
+                    pr,
+                    sha,
+                    callers: &NoCallers,
+                },
+            )?
         {
             stops.push(Stop::new(StopKind::Review, format!("{why}.")));
         }

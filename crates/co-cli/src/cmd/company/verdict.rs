@@ -14,7 +14,7 @@ use co_core::{
 use co_github::{Carry, GitHub, Source};
 use co_messages::envelope::{Kind, MessageId, Received, Sender, ShowRoute};
 use co_messages::queue::{QueueCheck, Stop};
-use co_review::answers::{AskedAt, Ring};
+use co_review::answers::{AskedAt, NoCallers, Ring};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
@@ -178,6 +178,7 @@ impl VerdictArgs {
             task_id: self.id.as_str(),
             pr,
             sha: &head,
+            callers: &NoCallers,
         };
         let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
         // The questions stand without the words of before.
