@@ -575,7 +575,7 @@ fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
     case.links(URL);
     case.log(designs(URL));
     let held = Change::Held {
-        at: NOW.parse().unwrap(),
+        at: AT.parse().unwrap(),
         entry: "stop".to_owned(),
         words: "stop".to_owned(),
         except: Except::default(),
@@ -584,7 +584,7 @@ fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
     case.settles(URL, PrState::Merged);
     assert_eq!(case.told(), []);
     let lifted = Change::Lifted {
-        at: NOW.parse().unwrap(),
+        at: AT.parse().unwrap(),
         entry: "lift".to_owned(),
         words: "go on".to_owned(),
         stops: None,
