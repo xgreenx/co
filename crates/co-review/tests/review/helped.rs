@@ -139,8 +139,8 @@ fn a_day_counts_each_request_that_somebody_else_helped_with() -> Outcome {
     };
     for (url, row, beside) in [
         (own, "Oven", &[][..]),
-        (own, "Door", &["Oven"]),
         (URL, "Oven", &[]),
+        (own, "Door", &["Oven"]),
         (URL, "Sign", &["Oven"]),
     ] {
         desk.write_as("developer", rows(url, row, beside))?;
@@ -148,7 +148,7 @@ fn a_day_counts_each_request_that_somebody_else_helped_with() -> Outcome {
     desk.co("team-lead").helped(&help(URL, "merged main in")?)?;
     let tasks = desk.store().tasks()?.tasks;
     let now = At::from(desk.store().now());
-    let waits = [40, 12, 5].map(|minutes| (now, Minutes(minutes)));
+    let waits = [12, 40, 5].map(|minutes| (now, Minutes(minutes)));
 
     let days = HelpDays::of(&tasks, waits, "2020-01-01T00:00:00+00:00".parse()?);
 
