@@ -11,7 +11,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::str::FromStr;
 use std::time::Duration;
@@ -37,6 +37,7 @@ use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
 pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
 pub use swapped::Job;
+use trial::{Trial, Tries as _};
 pub use web::Page;
 
 pub(crate) mod beside;
@@ -105,6 +106,12 @@ pub enum Only {
         commit: Sha,
         /// Where the program goes: a path where nothing stands.
         file: PathBuf,
+    },
+    /// Try another program of co as `co version` tries one, on a store of its own under the home folder, which stays where
+    /// a step fails. The program lies in `bin` of a checkout of the company, with its settings beside it.
+    Try {
+        /// The program, such as bin/co of a checkout.
+        program: PathBuf,
     },
 }
 
@@ -189,6 +196,12 @@ impl Only {
                 let github = ctx.company.github()?;
                 let release = Release::unpinned(version, &commit, &github, ctx.company.env(), &file);
                 release.map(|release| release.to_string()).map_err(Refusal::of)
+            }
+            Only::Try { program } => {
+                let program =
+                    path::absolute(&program).map_err(|e| Refusal::new(format!("{}: {e}", program.display())))?;
+                Trial(ctx.company.home()?.clone()).run(&program)?;
+                Ok(format!("{} passed its trial\n", program.display()))
             }
         }
     }

@@ -25,6 +25,7 @@ use crate::messages::presses::PressedAct;
 use crate::messages::record::{PressSeen, Pressed, Record, Wake};
 use crate::messages::room::Room;
 use crate::messages::{TakenOff, WatcherNotice};
+use crate::msg::requests::{Asked, KeptRequests};
 use crate::queue::HeldPr;
 use crate::send::Secrets;
 
@@ -153,6 +154,10 @@ pub struct Pressing {
     pub acts: Arc<Acts>,
     /// What reads an act before a press.
     pub looks: Arc<dyn Looks>,
+    /// The pull requests that the daemon keeps, by which a button stands and an open press waits.
+    pub requests: Arc<dyn KeptRequests>,
+    /// How the pull request of each open press stood when GitHub was last asked of the press.
+    pub asked: Asked,
     /// What starts it.
     pub acting: Arc<dyn Acting + Send + Sync>,
     /// What finds a credential in GitHub's or a program's answer, which the log keeps out.
@@ -266,6 +271,15 @@ impl Pressing {
     /// pull request conflicts with its base, can't be pressed.
     pub fn stand(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
         self.stand_by(item, |act| self.look(act))
+    }
+
+    /// The same by what the daemon keeps of the pull request that the button is about; none where that tells nothing yet.
+    pub(crate) fn kept_stand(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
+        let Some(act) = &item.button else { return Ok(None) };
+        match self.requests.look(act).map_err(NotPressed::Unread)? {
+            Some(look) => self.stand_by(item, |_| Ok(look)),
+            None => Ok(None),
+        }
     }
 
     /// The same as far as the log tells it: GitHub is not asked, and a press asks it before anything starts.
@@ -451,12 +465,14 @@ impl Pressing {
     }
 
     /// Reads again what became of each press that more is to come of, and starts only what waits: a step that a stop of the
-    /// daemon cut off may have run. It is for the daemon's start and for news of a run. News that comes while a step still
+    /// daemon cut off may have run. It is for the daemon's start and for news of a run. GitHub is not asked again of a
+    /// press whose pull request stands as it did when it was. News that comes while a step still
     /// starts waits for that, so none is lost.
     pub fn read_again(&self, signed_in: impl Fn(&Browser) -> Result<bool, Refusal>) {
         let mut open = self.waiting.items();
         self.room
             .read(|mailroom| open.extend(mailroom.open_presses().map(|press| press.step.n)));
+        self.asked.keep(|n| open.contains(&n));
         for n in open {
             let held = self.busy.wait(n);
             let press = self
@@ -467,14 +483,19 @@ impl Pressing {
                 self.waiting.remove(n);
                 continue;
             };
+            let stood = act.pr().and_then(|pr| self.requests.stood(pr));
             if press.waits() {
-                self.go_on_waiting(&press, &act, held, &signed_in);
+                self.go_on_waiting(&press, &act, (held, stood), &signed_in);
                 continue;
             }
             let last = press.seen.as_ref().map(|read| &read.seen);
             let seen = match last {
                 Some(done @ Seen::Done { .. }) => done.clone(),
-                _ => self.acting.seen(&act, &press.step.before, press.run()),
+                Some(_) if self.asked.covers(n, stood) => continue,
+                _ => {
+                    self.asked.note(n, stood);
+                    self.acting.seen(&act, &press.step.before, press.run())
+                }
             };
             let seen = match seen {
                 // The step after it was never written down, so it did not start.

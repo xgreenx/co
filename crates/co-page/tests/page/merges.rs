@@ -161,7 +161,12 @@ fn alone(url: &str, moment: &str, seen: Seen) -> [Record; 2] {
     };
     [
         Record::SelfMergeStarted(start),
-        Record::SelfMergeEnded(SelfMergeEnded { pr, at, seen }),
+        Record::SelfMergeEnded(SelfMergeEnded {
+            pr,
+            at,
+            seen,
+            again: false,
+        }),
     ]
 }
 

@@ -1,3 +1,22 @@
+# The questions about a whole change, in sets: each is asked of a change in one of its scopes, such as SQL or a stored
+# shape, or of `any`.
+# The scopes tell by its lines what a change touches.
+# `asked_at_once` says how many questions, those of `outside.toml` first, stand before an author at one time, of a small
+# change and of a large one.
+# `co pr link --all` prints the rest.
+# With `by_lot`, half of the pull requests, drawn by their branches' names, are asked its one question in place of the
+# sets but those with `both_halves`, and `co pr halves` compares how many of each half a review asked for changes.
+# A set with a `role`, such as `security-auditor`, is asked of the reviewers in that role instead: `co verdict <task>
+# <link>` without a decision prints at most `asked_at_once.review` of those that fit the change, and the findings file
+# answers them under `own`.
+# They are counted by role over the pull requests of one row of the plan, or over one that is of no row: the first
+# review gets the role's first `asked_at_once.first` and then those that fit by a scope, each later one what nobody in
+# the role was asked there yet, and once all were asked, the one asked longest ago.
+# A question that led to a finding comes back at the next head.
+# The question `closing` ends every review.
+# Nothing waits for these answers.
+# Without the file, only calls are asked about.
+
 # What `co pr link` asks the author of a change, by what the change touches.
 author = "Answer each question about this change."
 # `small` of a change of fewer than `lines` lines; the rest is named by number.

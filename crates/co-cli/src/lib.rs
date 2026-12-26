@@ -34,6 +34,7 @@ pub mod cmd {
     pub mod offer;
     pub mod order;
     pub mod page;
+    pub mod pages;
     pub mod plan_row;
     pub mod prs;
     pub mod question;
@@ -152,6 +153,24 @@ pub trait Command: Sized {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal>;
 }
 
+impl<C: Command> Command for Box<C> {
+    fn queue(&self) -> QueueCheck {
+        (**self).queue()
+    }
+
+    fn passes(&self, item: &Item) -> bool {
+        (**self).passes(item)
+    }
+
+    fn about(&self) -> Option<About> {
+        (**self).about()
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        checked.hand(ctx, *self)
+    }
+}
+
 /// What a command reads and where it prints. Two fields, so a command holds the store while it writes its output.
 pub struct Context<'a> {
     /// The company the command runs in: its store, session and config, each read on first use, and the clock.
@@ -179,7 +198,7 @@ pub use gate::Checked;
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
     use super::{About, Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
-    use crate::cmd::msg::{ANSWER, Show};
+    use crate::cmd::msg::{ANSWER, Reads, Show};
     use co_core::System;
     use co_core::daemon::ask;
     use co_messages::envelope::{MessageId, ShowRoute};
@@ -282,14 +301,14 @@ mod gate {
             command.run(self, Checked::at(level))
         }
 
-        /// What of `open` still holds a step on `about`. Each unread message about something else is printed and marked
-        /// read, unless a filter may drop the print: it stays unread then.
+        /// What of `open` still holds a step on `about`. Each unread message about something else is printed, and marked
+        /// read where the caller reads the command's output; else it comes with its next call.
         fn over(&mut self, about: About, open: Vec<Item>) -> Result<Vec<Item>, Refusal> {
             if !open.iter().any(|item| matches!(item, Item::Unread { .. })) {
                 return Ok(open);
             }
             let about = about.whole(&self.company)?;
-            let filtered = self.company.filtered();
+            let reads = self.company.reads();
             let mut held = Vec::new();
             for item in open {
                 let Item::Unread { id, .. } = &item else {
@@ -298,33 +317,38 @@ mod gate {
                 };
                 let shown = ask::<ShowRoute>(self.company.daemon()?, id, ANSWER);
                 let passed = shown.is_ok_and(|received| !about.stopped_by(&received.message));
-                if !passed || !filtered && self.show(*id).is_err() {
+                if !passed || reads != Reads::Nothing && self.show(*id, reads).is_err() {
                     held.push(item);
                 }
             }
             Ok(held)
         }
 
-        /// What `open` refuses a step with: each unread message is printed and marked read, unless a filter may drop
-        /// the print; one that does not print stays unread, and the refusal names it.
+        /// What `open` refuses a step with: each unread message is printed, unless the caller reads nothing of that, and
+        /// marked read where it reads the command's output. The refusal names one that stays unread.
         fn held(&mut self, open: Vec<Item>) -> Held {
-            let filtered = self.company.filtered();
+            let reads = self.company.reads();
             let (shown, open) = open.into_iter().partition(|item| match item {
-                Item::Unread { id, .. } if !filtered => self.show(*id).map_or_else(
+                Item::Unread { id, .. } if reads != Reads::Nothing => self.show(*id, reads).map_or_else(
                     |error| {
                         tracing::warn!(%id, %error, "an unread message does not show");
                         false
                     },
-                    |()| true,
+                    |()| reads == Reads::Out,
                 ),
                 Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
             });
             Held { shown, open }
         }
 
-        /// Prints the caller's message `id`, then marks it read.
-        fn show(&mut self, id: MessageId) -> Result<(), Refusal> {
-            Show { id }.print(self.company.daemon()?, self.company.home()?, &mut *self.out)
+        /// Prints the caller's message `id` where it `reads` it, then marks it read. One printed to the errors stays
+        /// unread: those may go to a file that nobody opens.
+        fn show(&mut self, id: MessageId, reads: Reads) -> Result<(), Refusal> {
+            let (daemon, home) = (self.company.daemon()?, self.company.home()?);
+            match reads {
+                Reads::Out | Reads::Nothing => Show { id }.print(daemon, home, &mut *self.out),
+                Reads::Errors => Show { id }.tell(daemon, home, &mut std::io::stderr()),
+            }
         }
     }
 

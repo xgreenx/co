@@ -1,6 +1,5 @@
-//! A Bash call whose line zsh would misread, or whose `git grep` would search no file of the folder it names, put right
-//! before it runs, and one that starts a container without a label, given the task's: for the members `build/shell.toml`
-//! serves, with each change written down.
+//! A Bash call that starts a container without a label, given the task's before it runs: for the members
+//! `build/shell.toml` serves, with each change written down.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -8,27 +7,21 @@ use std::path::PathBuf;
 use co_command::lock::Lock;
 use co_core::{At, Build, ConfigError, Home, Refusal, ToolUseId};
 use co_docker::Labels;
-use co_watch::listed::FirstFew;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
 use crate::cmd::hook::labelled::{Taker, Unlabelled};
-use crate::cmd::hook::misread::{Misread, Repair};
 use crate::cmd::hook::post::Kept;
-use crate::cmd::hook::starred::Starred;
 
 /// The table in the build folder.
 pub const FILE: &str = "shell.toml";
 
-/// How many of a line's changes the member reads.
-const NAMED: usize = 5;
-
-/// `build/shell.toml`: whose Bash lines are put right, and whether one that names a closed path is refused. Without the
-/// file, none is.
+/// `build/shell.toml`: whose containers get a label, and whether a Bash line that names a closed path is refused. Without
+/// the file, none is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShellToml {
-    /// Whether any line is.
+    /// Whether any container does.
     #[serde(default)]
     on: bool,
     /// The members, by name; without the list, every standing member and the manager.
@@ -57,7 +50,7 @@ impl ShellToml {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
-    /// Whether the lines of `member`, one of the staff or the manager, are put right.
+    /// Whether the containers of `member`, one of the staff or the manager, get one.
     fn serves(&self, member: &str) -> bool {
         self.members
             .as_ref()
@@ -95,26 +88,23 @@ pub struct Repaired {
 }
 
 impl Repaired {
-    /// Where each line put right is written down under `home`, one JSON line each.
+    /// Where each changed line is written down under `home`, one JSON line each.
     pub fn log(home: &Home) -> PathBuf {
         home.state().join("lines-repaired.jsonl")
     }
 
-    /// `call`'s line put right and written down, with what the member reads of it; none when zsh and `git grep` read it
-    /// as it is meant and each container it starts has a label or its caller no open row, or the settings leave the caller
-    /// out.
+    /// `call`'s line with a label on each container and written down, with what the member reads of it; none when each has
+    /// one, its caller has no open row, or the settings leave the caller out.
     pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
             return Ok(None);
         }
-        let misread = Misread::of(call.line);
-        let right = misread.put_right(call.line);
-        let starred = Starred::of(&right);
-        let right = starred.put_right(&right);
-        let bare = settings.container.as_ref().map(|labels| Unlabelled::of(&right, labels));
-        let bare = bare.filter(|bare| !bare.is_empty());
-        if misread.repairs().is_empty() && starred.is_empty() && bare.is_none() {
+        let Some(labels) = &settings.container else {
+            return Ok(None);
+        };
+        let bare = Unlabelled::of(call.line, labels);
+        if bare.is_empty() {
             return Ok(None);
         }
         let store = company.reader()?;
@@ -126,50 +116,21 @@ impl Repaired {
         let Some(member) = member.filter(|name| settings.serves(name)) else {
             return Ok(None);
         };
-        let mut told = Vec::new();
-        if !misread.repairs().is_empty() {
-            told.push(Repaired::told(misread.repairs()));
-        }
-        if !starred.is_empty() {
-            told.push(starred.told());
-        }
-        let mut ran = right.clone();
-        if let Some(bare) = bare
-            && let Some(task) = Taker(&member).task(store)?
-        {
-            ran = bare.labelled(&right, &task);
-            told.push(bare.told(&task));
-        }
-        if told.is_empty() {
+        let Some(task) = Taker(&member).task(store)? else {
             return Ok(None);
-        }
+        };
         let repaired = Repaired {
             at: At::from(company.now()),
             member,
             conversation: call.conversation.map(str::to_owned),
             call: call.id.cloned(),
             written: call.line.to_owned(),
-            ran,
+            ran: bare.labelled(call.line, &task),
         };
         let path = Repaired::log(company.home()?);
         Kept(&path)
             .append(&repaired)
             .map_err(|e| Refusal::new(format!("{}: {e}", path.display())))?;
-        Ok(Some((repaired, told.join(" "))))
-    }
-
-    /// What the member reads of `repairs`: each place once, as it ran and as the line spells it.
-    fn told(repairs: &[Repair]) -> String {
-        let mut places: Vec<String> = Vec::new();
-        for Repair { written, ran, .. } in repairs {
-            let place = format!("`{ran}` for `{written}`");
-            if !places.contains(&place) {
-                places.push(place);
-            }
-        }
-        format!(
-            "zsh would have misread this command, so it ran with {}. The rest ran as you wrote it.",
-            FirstFew::<NAMED>::of(places)
-        )
+        Ok(Some((repaired, bare.told(&task))))
     }
 }

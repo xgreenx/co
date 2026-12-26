@@ -1,8 +1,8 @@
 //! Whether a command's output reaches the session that ran it.
 
 use std::fs::File;
-use std::io::{IsTerminal as _, Stdout};
-use std::os::fd::AsFd as _;
+use std::io::{IsTerminal, Stderr, Stdout};
+use std::os::fd::AsFd;
 use std::os::unix::fs::FileTypeExt as _;
 
 /// Whether what a stream carries may not reach the caller.
@@ -12,7 +12,35 @@ pub(crate) trait Filtered {
     fn filtered(&self) -> bool;
 }
 
-impl Filtered for Stdout {
+/// Which of a command's two streams the session that ran it reads whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reads {
+    /// Its output.
+    Out,
+    /// Its errors alone: the output runs through a filter.
+    Errors,
+    /// Neither.
+    Nothing,
+}
+
+impl Reads {
+    /// What the session reads of a command that prints to `out` and `errors`.
+    pub(crate) fn of(out: &impl Filtered, errors: &impl Filtered) -> Reads {
+        match (out.filtered(), errors.filtered()) {
+            (false, _) => Reads::Out,
+            (true, false) => Reads::Errors,
+            (true, true) => Reads::Nothing,
+        }
+    }
+}
+
+/// A stream of this process.
+trait Stream: AsFd + IsTerminal {}
+
+impl Stream for Stdout {}
+impl Stream for Stderr {}
+
+impl<S: Stream> Filtered for S {
     fn filtered(&self) -> bool {
         let kind = self
             .as_fd()

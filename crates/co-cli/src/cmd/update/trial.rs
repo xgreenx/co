@@ -15,6 +15,7 @@ use co_core::company::Settings;
 use co_core::{At, Command, CommandRunner as _, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, System};
 use co_store::log::LogRow as _;
 use co_store::roster::{self, Change};
+use co_sys::FileLock;
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -57,6 +58,13 @@ impl Tries for Trial {
     fn run(&self, program: &Path) -> Result<(), Refusal> {
         let folder = self.0.path().join(FOLDER);
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+        fs::create_dir_all(folder.parent().unwrap_or(&folder)).map_err(at)?;
+        let Some(_held) = FileLock::try_open(&folder.with_extension("lock")).map_err(at)? else {
+            return Err(Refusal::new(format!(
+                "another trial is under way in {}: try again once it has ended",
+                folder.display()
+            )));
+        };
         fs::remove_dir_all(&folder).if_there().map_err(at)?;
         let place = Place {
             unwound: Unwound::hold().map_err(at)?,
@@ -64,11 +72,56 @@ impl Tries for Trial {
             program: program.to_owned(),
             folder: folder.clone(),
         };
+        let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
         place
             .steps()
             .map_err(|why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display())))?;
         fs::remove_dir_all(&folder).map_err(at)
+    }
+}
+
+/// The files a trial lays beside its program; dropped, it takes them away.
+struct Beside(Vec<PathBuf>);
+
+impl Beside {
+    /// Copies `program` and its settings to `claude`, the name by which the daemon knows a member's session. Refused where
+    /// a file stands there that is no such copy: it is somebody's own. One that a killed trial left is used, and stays.
+    fn lay(program: &Path, claude: &Path) -> Result<Beside, Refusal> {
+        let mut laid = Beside(Vec::new());
+        for (from, to) in [
+            (program.to_owned(), claude.to_owned()),
+            (Settings::beside(program), Settings::beside(claude)),
+        ] {
+            let at = |path: &Path, e: &io::Error| Refusal::new(format!("{}: {e}", path.display()));
+            let bytes = fs::read(&from).map_err(|e| at(&from, &e))?;
+            match File::create_new(&to) {
+                Ok(_) => {
+                    laid.0.push(to.clone());
+                    fs::copy(&from, &to).map_err(|e| at(&to, &e))?;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if fs::read(&to).map_err(|e| at(&to, &e))? != bytes {
+                        return Err(Refusal::new(format!(
+                            "{} stands there already, and the trial needs that name for a copy of the program: try the \
+                             program in a folder of its own",
+                            to.display()
+                        )));
+                    }
+                }
+                Err(e) => return Err(at(&to, &e)),
+            }
+        }
+        Ok(laid)
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            // One that stays is used by the next trial, or refuses it by its name.
+            drop(fs::remove_file(path));
+        }
     }
 }
 
@@ -136,8 +189,6 @@ impl Place {
         // The git that the company runs with: the system's own may be older than co needs.
         let git = Env::current().real_tool("git", &self.folder);
         symlink(git, self.folder.join("bin/git"))?;
-        fs::copy(&self.program, &self.claude)?;
-        fs::copy(Settings::beside(&self.program), Settings::beside(&self.claude))?;
         for (name, text) in [
             ("split.toml", include_str!("trial/split.toml")),
             ("review.json", include_str!("trial/review.json")),

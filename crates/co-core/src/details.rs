@@ -119,11 +119,6 @@ impl Say {
         let text = text.trim();
         self.0 == text || self.0.to_lowercase() == text.trim_end_matches('.').to_lowercase()
     }
-
-    /// Whether it is a plain `yes` or `no`.
-    pub fn is_yes_or_no(&self) -> bool {
-        matches!(self.as_str(), "yes" | "no")
-    }
 }
 
 /// A text that is no answer to choose.
