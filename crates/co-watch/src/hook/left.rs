@@ -13,8 +13,8 @@ use co_store::task::{Carries, ChangedPaths, MissingError, OwnChecks, Task};
 pub(crate) enum Left {
     /// The answer to the changes a member asks for.
     Changes,
-    /// An approve of each of these review groups; none where no approve that counts tells which it needs.
-    Reviews(Option<Vec<Group>>),
+    /// An approve of each of these review groups; empty where no approve that counts tells which it needs.
+    Reviews(Vec<Group>),
     /// Its merge line, to this member.
     Line(String),
 }
@@ -78,8 +78,8 @@ impl Reviewed {
         }
         Ok(match turns.missing(&self.pr, head, &own)? {
             Some(missing) if missing.is_empty() => Left::Line(self.to),
-            Some(missing) => Left::Reviews(Some(own.asked_first(&self.pr, &self.task, missing)?)),
-            None => Left::Reviews(None),
+            Some(missing) => Left::Reviews(own.asked_first(&self.pr, &self.task, missing)?),
+            None => Left::Reviews(Vec::new()),
         })
     }
 }
