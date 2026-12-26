@@ -3,13 +3,16 @@
 use crate::commands::Commands;
 use crate::doors::{Door, Doors};
 use crate::index::{Call, How, Index, Item};
+use crate::page;
 use crate::rules::Rules;
 use crate::scip::{self, Document, NotScip};
+use crate::script;
 use crate::symbol::Symbol;
 use crate::testcode::TestCode;
 use crate::texts::Texts;
 use crate::{Kind, Place, texts};
 use co_core::{CommandRunner, Refuses, RunError, Sha};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
 use std::path::Path;
@@ -229,10 +232,12 @@ impl<'c, 's> Items<'c, 's> {
         let mut defined: Vec<_> = code
             .defined
             .iter()
-            .filter(|(symbol, _)| {
+            .filter(|(symbol, defined)| {
+                // What stands at the top of a script runs as it is loaded.
+                let runs = |symbol: &Symbol<'_>| symbol.is_module() && script::is_script(defined.file);
                 code.symbols
                     .get(*symbol)
-                    .is_some_and(|symbol| symbol.runs() || symbol.is_whole_type())
+                    .is_some_and(|symbol| symbol.runs() || symbol.is_whole_type() || runs(symbol))
             })
             .collect();
         defined.sort_unstable_by_key(|(symbol, defined)| (defined.file, *defined.lines.start(), **symbol));
@@ -293,8 +298,15 @@ impl<'c, 's> Items<'c, 's> {
                     Some((*lines.start(), *lines.end(), *self.by_symbol.get(name.symbol)?))
                 })
                 .collect();
-            within.sort_unstable();
-            for name in document.names.iter().filter(|name| name.defines.is_none()) {
+            // Of two that begin on one line the inner one comes last.
+            within.sort_unstable_by_key(|(first, last, item)| (*first, Reverse(*last), *item));
+            let text = code
+                .texts
+                .get(document.file)
+                .filter(|_| script::is_script(document.file));
+            let imports = text.map(|text| script::imports(text)).unwrap_or_default();
+            let names = document.names.iter().filter(|name| name.defines.is_none());
+            for name in names.filter(|name| !imports.contains(&name.line)) {
                 let Some(symbol) = code.symbols.get(name.symbol) else {
                     continue;
                 };
@@ -431,12 +443,14 @@ impl<'c, 's> Items<'c, 's> {
             items: &self,
             spoken: &spoken,
         };
+        let mut doors = doors.all();
+        doors.extend(page::doors(&self, &spoken));
         for Door {
             item,
             kind,
             name,
             tested,
-        } in doors.all()
+        } in doors
         {
             self.enters(item, kind, name, tested);
         }
@@ -482,6 +496,16 @@ impl<'c, 's> Items<'c, 's> {
             (item.at.file == file && (item.first..=item.last).contains(&line)).then_some((item.first, number))
         });
         holds.max().map(|(_, number)| number)
+    }
+
+    /// The innermost item around the line `line` of `file`.
+    pub(crate) fn innermost(&self, file: &str, line: u32) -> Option<u32> {
+        let holds = self
+            .numbers()
+            .zip(&self.items)
+            .filter(|(_, item)| item.at.file == file && (item.first..=item.last).contains(&line));
+        let inner = holds.max_by_key(|(_, item)| (item.first, Reverse(item.last)));
+        inner.map(|(number, _)| number)
     }
 
     /// Whether the repository defines a type or a trait of the name `name`.

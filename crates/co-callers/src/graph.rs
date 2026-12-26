@@ -1,9 +1,10 @@
 //! The index joined with what a change does to it.
 
 use crate::added::{Added, defines};
-use crate::change::{Change, Hunk};
+use crate::change::{Change, Hunk, runs_nothing};
 use crate::doors::is_called_there;
 use crate::index::{How, Index, Item};
+use crate::script;
 use crate::testcode::TestCode;
 use crate::texts::Texts;
 use crate::{Kind, Place};
@@ -106,7 +107,7 @@ impl<'i> Graph<'i> {
                 let was = |hunk: &Hunk<'_>| {
                     hunk.removed
                         .iter()
-                        .any(|line| defines(line) == Some(own(self.name(number))))
+                        .any(|line| defines(&place.file, line) == Some(own(self.name(number))))
                 };
                 hunks.0.iter().any(|hunk| whole(hunk) && !was(hunk))
             })
@@ -222,11 +223,11 @@ impl<'i> Graph<'i> {
         let mut new: Vec<(&str, &str, u32)> = Vec::new();
         for (file, hunks) in &self.change.0 {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in hunks.0.iter().filter(|hunk| hunk.changes_code()) {
+            for hunk in hunks.0.iter().filter(|hunk| hunk.changes_code(script::is_script(file))) {
                 let mut here: BTreeSet<&str> = BTreeSet::new();
                 for (number, item) in hunk.innermost(items) {
                     let own = own(&item.name);
-                    let stays = || hunk.added.iter().any(|line| defines(line) == Some(own));
+                    let stays = || hunk.added.iter().any(|line| defines(file, line) == Some(own));
                     if item.test {
                         continue;
                     }
@@ -243,7 +244,7 @@ impl<'i> Graph<'i> {
                     self.changed.entry(number).or_insert(Place { file, line });
                 }
                 let begin = (hunk.new.start..).zip(&hunk.added);
-                let begin = begin.filter_map(|(line, text)| Some((*file, defines(text)?, line)));
+                let begin = begin.filter_map(|(line, text)| Some((*file, defines(file, text)?, line)));
                 new.extend(begin.filter(|(_, name, line)| !here.contains(name) && !hunk.others.contains(line)));
             }
         }
@@ -307,15 +308,18 @@ impl<'i> Graph<'i> {
         let mut found = Vec::new();
         for (file, hunks) in self.change.0.iter().filter(|(file, _)| !self.tests.is_file(file)) {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
+            let is_script = script::is_script(file);
+            let text = self.texts.get(*file).filter(|_| is_script);
+            let imports = text.map(|text| script::imports(text)).unwrap_or_default();
             for hunk in &hunks.0 {
-                let code = (hunk.new.start..)
-                    .zip(&hunk.added)
-                    .filter(|(line, text)| !text.trim_start().starts_with("//") && !self.tests.holds(file, *line));
+                let code = (hunk.new.start..).zip(&hunk.added).filter(|(line, text)| {
+                    !runs_nothing(text, is_script) && !self.tests.holds(file, *line) && !imports.contains(line)
+                });
                 for (line, text) in code {
                     let named: Vec<(&str, &Meant<'_>)> = text
                         .words()
                         .filter_map(|(at, word)| Some((text.get(..at)?, wanted.get(word)?)))
-                        .filter(|(before, _)| !before.ends_with("fn "))
+                        .filter(|(before, _)| !before.ends_with("fn ") && !before.ends_with("function "))
                         .flat_map(|(before, meant)| meant.iter().map(move |meant| (before, meant)))
                         .collect();
                     if named.is_empty() {
@@ -450,8 +454,15 @@ impl Hunk<'_> {
             .copied()
             .collect();
         let holds = |outer: &Item, inner: &Item| {
+            // A script with one function has its lines.
+            let below = || {
+                inner
+                    .name
+                    .strip_prefix(&outer.name)
+                    .is_some_and(|rest| rest.starts_with("::"))
+            };
             let (outer, inner) = ((outer.first, outer.last), (inner.first, inner.last));
-            outer.0 <= inner.0 && inner.1 <= outer.1 && outer != inner
+            outer.0 <= inner.0 && inner.1 <= outer.1 && (outer != inner || below())
         };
         let whole = |item: &Item| self.old.start >= item.first && self.old.end <= item.last + 1;
         let hidden = |item: &Item| met.iter().any(|(_, inner)| holds(item, inner) && whole(inner));

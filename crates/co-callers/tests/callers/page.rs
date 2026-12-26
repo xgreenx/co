@@ -1,0 +1,212 @@
+//! The entry points of a page: its buttons, and what else the browser calls.
+
+use crate::code::{Name, Post};
+use crate::told;
+
+const CARD: &str = r#"import { byId, button } from './dom.js'
+import { wide } from './wide.js'
+
+/** Shows `it's` card. */
+export function card(task) {
+  const stop = button('Stop it', () => {
+    halt(task)
+  })
+  const again = button(task ? 'Do it (again)' : 'Do it', () => redo(), /[)']/)
+  return [stop, again, sorted([2, 1])]
+}
+
+function halt(task) {
+  return `${task} is ${{ a: '}' }.a} halted`
+}
+
+const redo = () => wide(3)
+
+function sorted(all) {
+  return all.sort()
+}
+
+export function lists() {
+  byId('list').addEventListener('scroll', () => sorted([]))
+}
+
+byId('all').addEventListener('click', () => {
+  wide(1)
+})
+"#;
+
+const CARD_NAMES: &[Name] = &[
+    ("import { byId", "page/`card.js`/", Some("")),
+    ("import { byId", "page/`dom.js`/byId().", None),
+    ("import { byId", "page/`dom.js`/button().", None),
+    ("import { wide", "page/`wide.js`/wide().", None),
+    (
+        "export function card",
+        "page/`card.js`/card().",
+        Some("export function card"),
+    ),
+    ("  const stop", "page/`dom.js`/button().", None),
+    ("    halt(task)", "page/`card.js`/halt().", None),
+    ("    halt(task)", "page/`card.js`/card().(task)", None),
+    ("  const again", "page/`dom.js`/button().", None),
+    ("  const again", "page/`card.js`/redo.", None),
+    ("  return [stop", "page/`card.js`/sorted().", None),
+    ("function halt", "page/`card.js`/halt().", Some("function halt")),
+    ("const redo", "page/`card.js`/redo.", Some("const redo")),
+    ("const redo", "page/`wide.js`/wide().", None),
+    ("function sorted", "page/`card.js`/sorted().", Some("function sorted")),
+    (
+        "export function lists",
+        "page/`card.js`/lists().",
+        Some("export function lists"),
+    ),
+    (
+        "  byId('list')",
+        "typescript lib/`lib.dom.d.ts`/HTMLElement#addEventListener().",
+        None,
+    ),
+    ("  byId('list')", "page/`card.js`/sorted().", None),
+    (
+        "byId('all')",
+        "typescript lib/`lib.dom.d.ts`/HTMLElement#addEventListener().",
+        None,
+    ),
+    ("  wide(1)", "page/`wide.js`/wide().", None),
+];
+
+const DOM: &str = r#"export const byId = (id) => document.getElementById(id)
+
+function plain(className, press, ...children) {
+  const made = document.createElement('button')
+  made.addEventListener('click', press)
+  return made
+}
+
+export function button(words, press) {
+  return plain('button', ({ detail }) => detail < 2 && press(), words)
+}
+"#;
+
+const DOM_NAMES: &[Name] = &[
+    ("export const byId", "page/`dom.js`/", Some("")),
+    ("export const byId", "page/`dom.js`/byId.", Some("export const byId")),
+    ("function plain", "page/`dom.js`/plain().", Some("function plain")),
+    (
+        "function plain",
+        "page/`dom.js`/plain().(press)",
+        Some("function plain"),
+    ),
+    (
+        "  made.addEventListener",
+        "typescript lib/`lib.dom.d.ts`/HTMLElement#addEventListener().",
+        None,
+    ),
+    ("  made.addEventListener", "page/`dom.js`/plain().(press)", None),
+    (
+        "export function button",
+        "page/`dom.js`/button().",
+        Some("export function button"),
+    ),
+    (
+        "export function button",
+        "page/`dom.js`/button().(press)",
+        Some("export function button"),
+    ),
+    ("  return plain", "page/`dom.js`/plain().", None),
+    ("  return plain", "page/`dom.js`/button().(press)", None),
+];
+
+const WIDE: &str = "export function wide(n) {\n  return n\n}\n";
+
+const WIDE_NAMES: &[Name] = &[
+    ("export function wide", "page/`wide.js`/", Some("")),
+    (
+        "export function wide",
+        "page/`wide.js`/wide().",
+        Some("export function wide"),
+    ),
+];
+
+const SPEC: &str =
+    "test('it stops', async ({ page }) => {\n  await page.getByRole('button', { name: 'Stop it' }).click()\n})\n";
+
+/// The page whose first script is `file`.
+fn page(file: &str) -> Post {
+    let mut scripts = [
+        ("page/card.js", CARD, CARD_NAMES),
+        ("page/dom.js", DOM, DOM_NAMES),
+        ("page/wide.js", WIDE, WIDE_NAMES),
+    ];
+    let at = scripts.iter().position(|(name, ..)| *name == file).expect("a script");
+    scripts.swap(0, at);
+    Post::page(&scripts, SPEC)
+}
+
+/// Each name that the change of `old` to `new` in `file` changes, with the ways up from it.
+fn ways(file: &str, old: &str, new: &str) -> Vec<(String, Vec<String>)> {
+    let changed = page(file).changed(&[(old, new)]);
+    let told = |one: &co_callers::Changed| (one.name.clone(), one.ways.iter().map(told).collect());
+    changed.iter().map(told).collect()
+}
+
+/// Breaks, each in turn: name a button by its function; take the words of the listener for those of the button; close a call
+/// at a bracket in a string or a pattern; or count a name that is brought in as one that is used.
+#[test]
+fn a_button_is_named_by_its_words() {
+    let card = "Button Stop it, Do it (again), Do it: ".to_owned();
+    assert_eq!(
+        ways("page/card.js", "is ${{ a: '}' }.a} halted", "stands"),
+        [(
+            "page::card.js::halt".to_owned(),
+            vec![format!("{card}page::card.js::card")]
+        )]
+    );
+    assert_eq!(
+        ways("page/card.js", "  return [stop, again,", "  return [again, stop,"),
+        [("page::card.js::card".to_owned(), vec![card])]
+    );
+}
+
+/// Breaks, each in turn: leave what stands at the top of a script to nobody; or call a scroll a button.
+#[test]
+fn a_listener_without_words_is_named_by_its_event() {
+    assert_eq!(
+        ways("page/wide.js", "  return n", "  return n + 1"),
+        [(
+            "page::wide.js::wide".to_owned(),
+            vec![
+                "Button click in page::card.js, untested: page::card.js".to_owned(),
+                "Button Stop it, Do it (again), Do it: page::card.js::redo < page::card.js::card".to_owned(),
+            ]
+        )]
+    );
+    let sorted = ways("page/card.js", "all.sort()", "all.toSorted()");
+    let by = "Handler scroll in page::card.js::lists, untested: page::card.js::lists";
+    assert!(sorted[0].1.contains(&by.to_owned()), "{sorted:?}");
+}
+
+/// Break: take the function that hands a listener on for the button.
+#[test]
+fn what_makes_the_buttons_is_none_itself() {
+    let made = ways("page/dom.js", "detail < 2", "detail < 3");
+    let card = "Button Stop it, Do it (again), Do it: page::card.js::card".to_owned();
+    assert_eq!(made, [("page::dom.js::button".to_owned(), vec![card])]);
+}
+
+/// Breaks: read a script by the rules of Rust, and what stands inside a function is a name of its own; or take a comment or
+/// what is brought in for a change.
+#[test]
+fn a_new_function_is_known_and_a_comment_changes_nothing() {
+    let with = "const redo = () => fresh()\n\nfunction fresh() {\n  const made = 1\n  return made\n}";
+    let changed = ways("page/card.js", "const redo = () => wide(3)", with);
+    let names: Vec<&str> = changed.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["page::card.js::redo", "page::card.js::fresh"]);
+    let up = "Button Stop it, Do it (again), Do it: page::card.js::redo < page::card.js::card";
+    assert_eq!(changed[1].1, [up]);
+
+    assert_eq!(
+        ways("page/card.js", "/** Shows `it's` card. */", "/** Shows a card. */"),
+        []
+    );
+    let more = "import { wide } from './wide.js'\nimport { other } from './other.js'";
+    assert_eq!(ways("page/card.js", "import { wide } from './wide.js'", more), []);
+}
