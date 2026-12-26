@@ -10,6 +10,7 @@ use co_core::daemon::Serves as _;
 use co_messages::messages::room::Room;
 use co_store::settings::Settings;
 use co_watch::calls::CallNews;
+use co_watch::watched::{LiveRows, WatchedRows};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -29,6 +30,7 @@ impl Company {
         let build = Build::at(folder.path());
         let taking = Taking {
             settings: Settings::of(&build)?,
+            watched: LiveRows::from(WatchedRows::of(&build)?),
             build,
             calls: CallNews::of(Arc::new(Room::opening())),
         };
@@ -67,6 +69,51 @@ fn a_file_that_does_not_read_is_refused_with_the_others() -> Outcome {
         "{took:?}"
     );
     assert!(Arc::ptr_eq(&before, &company.taking.settings.now()));
+    Ok(())
+}
+
+/// One workflow whose runs somebody hears of.
+const RUNS: &str =
+    "[[watch]]\nrepo = \"acme/site\"\nworkflows = [\"live.yml\"]\nevent = \"schedule\"\nto = \"team-lead\"\n";
+
+/// Breaks: leave the rows of the start; or name the file though its rows are the same.
+#[test]
+fn the_daemon_takes_the_watched_runs_as_it_runs() -> Outcome {
+    let company = Company::open()?;
+    assert_eq!(
+        company.takes("runs.toml", RUNS)?,
+        Took::These(vec!["runs.toml".to_owned()])
+    );
+    assert_eq!(
+        company.takes("runs.toml", &format!("# a comment\n{RUNS}"))?,
+        Took::Nothing
+    );
+    assert_eq!(company.taking.watched.now().runs.len(), 1);
+    Ok(())
+}
+
+/// Break: take the limits beside it.
+#[test]
+fn watched_runs_that_do_not_read_are_refused_with_the_others() -> Outcome {
+    let company = Company::open()?;
+    let before = company.taking.settings.now();
+    fs::write(company.folder.path().join("limits.toml"), "")?;
+    let filtered = format!("{RUNS}branch = \"main\"\n").replace("schedule", "workflow_run");
+    let took = company.takes("runs.toml", &filtered)?;
+    assert!(
+        matches!(&took, Took::Refused(why) if why.starts_with("runs.toml: ")),
+        "{took:?}"
+    );
+    assert!(Arc::ptr_eq(&before, &company.taking.settings.now()));
+    Ok(())
+}
+
+/// What the start left off is told until the next one. Break: take the mended file as any other.
+#[test]
+fn a_part_that_the_start_left_off_needs_a_start() -> Outcome {
+    let mut company = Company::open()?;
+    company.taking.watched = LiveRows::started(None, Some(Vec::new()));
+    assert_eq!(company.takes("runs.toml", RUNS)?, Took::NeedsStart);
     Ok(())
 }
 

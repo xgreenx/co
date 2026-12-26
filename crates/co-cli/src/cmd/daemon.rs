@@ -712,7 +712,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, &staff, clock.clone())?,
-            mains: self.parts.mains.clone(),
+            mains: self.parts.watched.clone(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),

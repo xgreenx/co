@@ -11,6 +11,7 @@ use crate::hook::logged::{Logged, Untold};
 use crate::hook::reach::Reach;
 use crate::listed::FirstFew;
 use crate::runwatch::{Failure, JobLog};
+use crate::watched::LiveRows;
 use co_core::{MANAGER, PullRequestRef, Repo, Sha, TEAM_LEAD};
 use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, MainRow, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -97,7 +98,9 @@ struct Hearers {
 
 /// The watch of the main branches.
 pub(crate) struct Trunk<G> {
-    rows: Vec<MainRow>,
+    rows: LiveRows,
+    /// The repositories whose checks were read since a row named them.
+    begun: BTreeSet<Repo>,
     github: Arc<G>,
     staff: Arc<KeptStaff>,
     settings: Settings,
@@ -108,9 +111,9 @@ pub(crate) struct Trunk<G> {
 }
 
 impl<G: GitHub> Trunk<G> {
-    /// The watch of `rows`, reading `github`.
+    /// The watch of the main branches that `rows` name at each look, reading `github`.
     pub(crate) fn of(
-        rows: Vec<MainRow>,
+        rows: LiveRows,
         github: Arc<G>,
         staff: Arc<KeptStaff>,
         settings: Settings,
@@ -118,6 +121,7 @@ impl<G: GitHub> Trunk<G> {
     ) -> Trunk<G> {
         Trunk {
             rows,
+            begun: BTreeSet::new(),
             github,
             staff,
             settings,
@@ -127,9 +131,12 @@ impl<G: GitHub> Trunk<G> {
         }
     }
 
-    /// The repositories it watches.
-    pub(crate) fn repos(&self) -> BTreeSet<Repo> {
-        self.rows.iter().map(|row| row.repo.clone()).collect()
+    /// The repositories that rows name since the last call: their checks are to be read without an event.
+    pub(crate) fn begins(&mut self) -> Vec<Repo> {
+        let named: BTreeSet<Repo> = self.rows.now().mains.iter().map(|row| row.repo.clone()).collect();
+        let new = named.difference(&self.begun).cloned().collect();
+        self.begun = named;
+        new
     }
 
     /// When the next red run still standing is told to its team lead.
@@ -139,9 +146,9 @@ impl<G: GitHub> Trunk<G> {
 
     /// Reads the runs on the main branch of `repo` and tells what is new, at `now`: no GitHub call where no row names it.
     pub(crate) fn moved(&mut self, log: &mut Logged, repo: &Repo, now: Timestamp) -> Result<(), Untold> {
-        let rows: Vec<MainRow> = self.rows.iter().filter(|row| row.repo == *repo).cloned().collect();
+        let rows = self.rows.now();
         let mut untold = Ok(());
-        for row in &rows {
+        for row in rows.mains.iter().filter(|row| row.repo == *repo) {
             for (workflow, gate) in &row.workflows {
                 let check = Check { row, workflow, gate };
                 untold = self.follow(log, &check, now).and(untold);

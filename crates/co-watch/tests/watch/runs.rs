@@ -18,6 +18,7 @@ use co_watch::duty::{Duty, Tell};
 use co_watch::runwatch::{
     FailedRun, Failure, JobLog, RUN_WATCH, Results, RunReads, Runs, RunsFileError, RunsTold, Watched,
 };
+use co_watch::watched::{LiveRows, TookRows, WatchedRows};
 use jiff::Timestamp;
 
 /// A made-up answer in GitHub's shape: the annotations of a job it refused to start for billing.
@@ -186,6 +187,11 @@ struct Watch {
 }
 
 impl Watch {
+    /// Its rows, as the daemon goes by them.
+    fn live(&self) -> LiveRows {
+        LiveRows::started(Some(self.rows.clone()), Some(Vec::new()))
+    }
+
     fn of(rows: Vec<Watched>) -> Watch {
         Watch {
             rows,
@@ -196,7 +202,7 @@ impl Watch {
 
     /// One pass's tells.
     fn pass(&mut self) -> Vec<Tell> {
-        let mut runs = Runs::new(self.rows.clone(), self.actions.clone());
+        let mut runs = Runs::new(self.live(), self.actions.clone());
         let Ok(tells) = runs.pass(&mut self.told, Timestamp::UNIX_EPOCH);
         let kept = serde_json::to_string(&self.told).expect("the record writes");
         self.told = serde_json::from_str(&kept).expect("the record reads back");
@@ -296,7 +302,7 @@ mod live {
         watch.actions.gone.insert("live.yml".into());
         watch.failed(30, false, "live-production.yml");
         assert_eq!(watch.sent(), vec![rel()]);
-        let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+        let mut runs = Runs::new(watch.live(), watch.actions.clone());
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
         let [row] = runs.tried() else { panic!("one row") };
         assert_eq!(row.to, "release-operator");
@@ -320,7 +326,7 @@ mod live {
         watch.failed(30, false, "live.yml");
         watch.actions.down = true;
         let tried = |watch: &mut Watch| {
-            let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+            let mut runs = Runs::new(watch.live(), watch.actions.clone());
             let Ok(tells) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
             assert_eq!(tells, []);
             let [row] = runs.tried() else { panic!("one row") };
@@ -345,6 +351,26 @@ mod live {
         assert_eq!((renamed.what, renamed.failed), (gone.what, None));
     }
 
+    /// Breaks: go by the rows of the start; forget what was told where the file names no row.
+    #[test]
+    fn a_row_named_as_the_watch_runs_is_read_at_its_next_pass() {
+        let mut watch = watch();
+        let rows = LiveRows::started(Some(Vec::new()), Some(Vec::new()));
+        let mut runs = Runs::new(rows.clone(), watch.actions.clone());
+        watch.pass();
+        let told = watch.told.clone();
+        let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+        assert_eq!((runs.tried(), &watch.told), (&[][..], &told));
+
+        let named = WatchedRows {
+            runs: watch.rows.clone(),
+            mains: Vec::new(),
+        };
+        assert_eq!(rows.take(named), TookRows::New);
+        let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+        assert_eq!(runs.tried().len(), 1);
+    }
+
     /// Two rows of one thing are one, or the one that reads would end the other's failure at each turn.
     /// Break: a thing for each row.
     #[test]
@@ -352,7 +378,7 @@ mod live {
         let rows = ["live.yml", "live-production.yml"].map(|file| row(REPO, &[file], "schedule", "release-operator"));
         let mut watch = Watch::of(rows.to_vec());
         watch.actions.gone.insert("live.yml".into());
-        let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+        let mut runs = Runs::new(watch.live(), watch.actions.clone());
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
         assert!(
             matches!(runs.tried(), [one] if one.failed.is_some()),
@@ -1223,7 +1249,7 @@ mod record {
     /// Break: name the duty `run`.
     #[test]
     fn the_duty_reads_every_quarter_hour_under_its_name() {
-        let runs = Runs::new(vec![], Actions::default());
+        let runs = Runs::new(LiveRows::default(), Actions::default());
         assert_eq!(
             (<Runs<Actions> as Duty>::NAME, runs.every(Timestamp::UNIX_EPOCH)),
             ("runs", RUN_WATCH)

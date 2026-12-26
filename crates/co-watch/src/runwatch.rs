@@ -26,10 +26,9 @@ use serde::{Deserialize, Serialize};
 use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
 use crate::tried::{Tried, Tries};
+use crate::watched::{LiveRows, WatchedRows};
 use co_messages::messages::record::Wake;
 
-/// The table in the build folder.
-const FILE: &str = "runs.toml";
 /// How often the runs are read: a refused scheduled run reaches its address well within the hour.
 pub const RUN_WATCH: Duration = Duration::from_secs(900);
 /// The conclusions of a run that failed by itself: one cancelled or held for an action turns a pull request red, as
@@ -113,7 +112,8 @@ pub enum RunsFileError {
     /// branch's Preview too, reports that branch: a filter keeps everything, and a held row would read a Preview's
     /// success as the branch passing again.
     #[error(
-        "{FILE}: the workflow_run row of {repo} names a branch or is held, and its runs all report the default branch"
+        "{}: the workflow_run row of {repo} names a branch or is held, and its runs all report the default branch",
+        WatchedRows::FILE
     )]
     WorkflowRunFiltered {
         /// The row's repository.
@@ -125,13 +125,13 @@ impl Watched {
     /// The repositories that `stops` of `runs.toml` in `build` names, where a manager's `co run stop` ends a run; none
     /// where it names none.
     pub fn stops(build: &Build) -> Result<BTreeSet<Repo>, ConfigError> {
-        let file: Option<RunsFile> = build.read_if_there(FILE)?;
+        let file: Option<RunsFile> = build.read_if_there(WatchedRows::FILE)?;
         Ok(file.map(|file| file.stops.into_iter().collect()).unwrap_or_default())
     }
 
     /// The `[[watch]]` rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Watched>, RunsFileError> {
-        let file: RunsFile = build.read_if_there(FILE)?.unwrap_or_default();
+        let file: RunsFile = build.read_if_there(WatchedRows::FILE)?.unwrap_or_default();
         match file
             .watch
             .iter()
@@ -720,15 +720,15 @@ struct RunPass {
 
 /// The run watch: the rows of `build/runs.toml`, read through GitHub.
 pub struct Runs<R> {
-    rows: Vec<Watched>,
+    rows: LiveRows,
     github: R,
     /// Each row's read at the last pass.
     tried: Vec<Tried>,
 }
 
 impl<R: RunReads> Runs<R> {
-    /// The watch of `rows`, reading through `github`.
-    pub fn new(rows: Vec<Watched>, github: R) -> Runs<R> {
+    /// The watch of the runs that `rows` name at each pass, reading through `github`.
+    pub fn new(rows: LiveRows, github: R) -> Runs<R> {
         Runs {
             rows,
             github,
@@ -954,11 +954,17 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
 
     /// Tells each failed or passing run a row's read names to the row's address as a notice, and each billing block
     /// that asks to the managers as a message that waits on an answer, recording each row beside the other rows of its
-    /// repository; a repository or workflow file no row names any more is forgotten.
+    /// repository; a repository or workflow file no row names any more is forgotten. Without a row nothing is read or
+    /// forgotten: the file may not have been read.
     fn pass(&mut self, told: &mut RunsTold, _now: Timestamp) -> Result<Vec<Tell>, Infallible> {
         let mut tells = Vec::new();
         let mut tried = Tries::default();
-        for watched in &self.rows {
+        let rows = self.rows.now();
+        if rows.runs.is_empty() {
+            self.tried.clear();
+            return Ok(tells);
+        }
+        for watched in &rows.runs {
             let read = self.read(watched, told);
             tried.add(watched.runs(), &watched.to, read.unread);
             for one in read.due {
@@ -991,7 +997,7 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
             told.alerts.entry(watched.repo.clone()).or_default().extend(read.alerts);
         }
         let mut named: BTreeMap<&Repo, BTreeSet<RunKey>> = BTreeMap::new();
-        for watched in &self.rows {
+        for watched in &rows.runs {
             named
                 .entry(&watched.repo)
                 .or_default()
