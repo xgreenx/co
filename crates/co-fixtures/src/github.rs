@@ -1174,6 +1174,7 @@ impl GitHub for FakeGitHub {
     }
 
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
+        self.called("open_pulls", 1);
         if self.hidden.contains(repo) {
             return Err(Self::none(format!("no repository {repo}")));
         }
