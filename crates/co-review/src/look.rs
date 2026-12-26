@@ -41,6 +41,12 @@ pub struct OneLineError;
 
 impl Refuses for OneLineError {}
 
+impl AsRef<str> for OneLine {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 impl FromStr for OneLine {
     type Err = OneLineError;
 

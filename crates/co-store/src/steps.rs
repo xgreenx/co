@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    mem,
     ops::RangeInclusive,
     slice,
     str::FromStr,
@@ -89,7 +90,7 @@ pub enum Sight {
     Request,
     /// `merged:`: a request of the row merged.
     Merged,
-    /// `live:`: the row ended with what was seen of it live.
+    /// `live:`: a look saw the row work, or its member ended it with what was seen of it live.
     Live,
 }
 
@@ -158,9 +159,18 @@ impl Sight {
                 merges.filter_map(mark).collect()
             }
             Sight::Live => {
-                let ends = task.events_of(row).filter(|(_, event)| match &event.body {
-                    Body::Finished(finished) => finished.seen.is_some(),
-                    _ => false,
+                // A look that ends its row writes both, and saw it once.
+                let mut by_look = false;
+                let ends = task.events_of(row).filter(|(_, event)| {
+                    let before = mem::take(&mut by_look);
+                    match &event.body {
+                        Body::LookEnded(ended) => {
+                            by_look = !ended.found.fails();
+                            by_look
+                        }
+                        Body::Finished(finished) => finished.seen.is_some() && !before,
+                        _ => false,
+                    }
                 });
                 let mark = |(_, event): (usize, &Event)| {
                     let mark = Mark {

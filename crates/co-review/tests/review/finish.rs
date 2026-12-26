@@ -1063,6 +1063,40 @@ fn a_row_counts_no_run_of_the_row_before_and_stores_no_credential() -> Outcome {
     Ok(())
 }
 
+/// The watcher ends row A at its merge. Break: look for ends that the member wrote itself, and the runs of A count for B.
+#[test]
+fn a_row_counts_no_run_from_before_an_end_that_somebody_else_wrote() -> Outcome {
+    let desk = desk(&[
+        "| A. one | dev-row | | open |",
+        "| B. two | dev-row | | open |",
+    ])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    desk.co("dev-row").take(desk.id(), also("B"))?;
+    let desk = desk.later();
+    let end = Finished {
+        row: "A".to_owned(),
+        results: Vec::new(),
+        dropped: None,
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+    };
+    desk.write_as("manager", end)?;
+    let ended = desk.task()?.events.last().ok_or("the end")?.at;
+    let runs = Asked::default();
+    let done = Done {
+        results: &[Proof::Link("https://example.org/run/7".into())],
+        seen: Some(&LOOK.parse()?),
+        parts: &["1=done".parse()?],
+        met: &["1=once the runner had no disk left".parse()?],
+        runs: Some(&runs),
+    };
+    desk.ends("dev-row", "B", How::Done(done))?;
+    let since = runs.since.lock().expect("one thread");
+    assert_eq!(since[0].1, Timestamp::from(ended));
+    Ok(())
+}
+
 /// Break: ask whoever ends the row, and a lead has to say why another's tests were red.
 #[test]
 fn only_the_owner_of_a_row_is_asked_what_went_wrong() -> Outcome {

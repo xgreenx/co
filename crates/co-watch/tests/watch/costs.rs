@@ -105,6 +105,7 @@ use co_store::{
     roster::Member,
     task::{
         KeptFiles,
+        Looker,
         NoCarry,
         Step,
         Tasks as _,
@@ -123,6 +124,7 @@ use co_watch::{
     duty::{
         Duty,
         Passed,
+        Tell,
     },
     event::GitHubEvent,
     gripes::TopGripes,
@@ -203,11 +205,21 @@ const OPEN_REQUESTS: &str = "open-requests";
 struct NoLooks;
 
 impl Looks for NoLooks {
-    fn open(&self, _: &TaskId, _: LookOpened) -> Result<(), Refusal> {
-        Ok(())
+    fn open(&self, _: &TaskId, _: LookOpened) -> Result<Vec<Tell>, Refusal> {
+        Ok(Vec::new())
     }
 
     fn close(&self, _: &TaskId, _: &str, _: String) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn give(
+        &self,
+        _: &TaskId,
+        _: &str,
+        _: &Member,
+        _: Option<&Looker>,
+    ) -> Result<(), Refusal> {
         Ok(())
     }
 

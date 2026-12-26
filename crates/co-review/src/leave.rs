@@ -305,7 +305,7 @@ impl Company<'_> {
             for pr in &shared {
                 roster.keeps_rows(&task, pr, iter::once(&id))?;
             }
-            let (mut after, row) = self.let_go(write, task_id, left)?;
+            let (mut after, row) = self.let_go(write, task_id, left, None)?;
             for pr in shared {
                 let left = PrRowLeft {
                     url: pr.clone(),
@@ -390,7 +390,7 @@ impl Company<'_> {
                 );
                 return Err(Refusal::new(text).into());
             }
-            self.let_go(write, task_id, left.clone())
+            self.let_go(write, task_id, left.clone(), None)
         })
     }
 
@@ -422,12 +422,14 @@ impl Company<'_> {
         })
     }
 
-    /// Writes the let-go `left` of the open row that its `row` names by the first words of its label.
+    /// Writes the let-go `left` of the open row that its `row` names by the first words of its label; of the row `done` too,
+    /// which opens again in the same write.
     pub(crate) fn let_go(
         &mut self,
         write: &mut Write<'_>,
         task_id: &TaskId,
         left: Left,
+        done: Option<&Row>,
     ) -> Result<(Task, Row), CompanyError> {
         let words: Vec<&str> = left.row.split_whitespace().collect();
         let last = LastPlanned::of(self.store, task_id.as_str())?;
@@ -435,6 +437,10 @@ impl Company<'_> {
         let file = TaskFile::Plan;
         let restore = |text: &str| {
             let plan = Plan::from(text);
+            let plan = match done {
+                Some(done) => Plan::from(plan.with_state(done, "open").as_str()),
+                None => plan,
+            };
             let (row, was) = Company::taken(task_id, &plan, &words, &left.name)?;
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal);

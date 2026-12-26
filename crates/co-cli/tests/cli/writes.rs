@@ -47,13 +47,13 @@ use co_store::{
 use serde::Serialize;
 use serde_json::value::to_raw_value;
 
-const CALLER: Caller = Caller {
+pub(crate) const CALLER: Caller = Caller {
     pid: 1,
     pid_version: 1,
 };
 
 /// The member that each caller is; none for a caller of no session.
-struct Seat(Option<&'static str>);
+pub(crate) struct Seat(pub(crate) Option<&'static str>);
 
 impl Identify for Seat {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {

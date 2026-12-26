@@ -291,6 +291,8 @@ impl<'r> Crew<'r> {
 /// The open tasks as one read has them, in the order of the company's list.
 pub(crate) struct Board<'r> {
     tasks: Vec<OpenTask<'r>>,
+    /// The tasks with an open last look, closed ones too.
+    looked: Vec<Arc<Task>>,
     /// What their rows wait for.
     pub(crate) waits: Waits,
     /// The place of each row in the one order they are offered in.
@@ -325,6 +327,9 @@ impl<'r> Board<'r> {
             .tasks
             .sort_by(|one, other| orders.by_task(one, other));
         let waits = Waits::of(&listing.tasks, plan, told)?;
+        let looked = listing.tasks.iter();
+        let looked = looked.filter(|task| task.looked_rows().next().is_some());
+        let looked = looked.cloned().collect();
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
@@ -348,6 +353,7 @@ impl<'r> Board<'r> {
             orders.places(tasks.iter().map(|open| (&*open.task, open.rows.clone())));
         Ok(Board {
             tasks,
+            looked,
             waits,
             places,
             allowance,
@@ -551,11 +557,30 @@ impl<'r> Board<'r> {
             .sum()
     }
 
-    /// Whether `member` has no row to work on now, of whatever task.
+    /// Whether `member` has no row to work on now, of whatever task, and no last look.
     fn rests(&self, member: &Member) -> bool {
-        self.tasks
-            .iter()
-            .all(|open| open.share(member, self).to_start() == 0)
+        let to_start = |open: &OpenTask| open.share(member, self).to_start();
+        !self.looks(member) && self.tasks.iter().all(|open| to_start(open) == 0)
+    }
+
+    /// Whether `member` has the last look at a row, of whatever task, a closed one too, that neither the owner's hold nor a
+    /// person holds.
+    pub(crate) fn looks(&self, member: &Member) -> bool {
+        self.looked.iter().any(|task| {
+            let held = |row: &str| {
+                let mut rows = self.waits.rows(&task.id).iter();
+                self.hold.is_some_and(|hold| hold.holds(&task.id, row))
+                    || rows.any(|one| {
+                        one.id() == row && !one.closed() && one.on_hold().is_some()
+                    })
+            };
+            let mut looks = task.looked_rows().filter(|row| !held(row));
+            looks.any(|row| {
+                let look = task.open_look(row);
+                let holder = look.and_then(|look| look.holder.as_ref());
+                holder.is_some_and(|one| one.member == member.session)
+            })
+        })
     }
 
     /// Whether the leads heard already that `member` has no row after `rows`.

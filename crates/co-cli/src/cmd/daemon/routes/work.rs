@@ -88,6 +88,7 @@ impl Common<'_> {
             moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
+            ripe: Arc::clone(&self.ripe),
         };
         let free = Free { looks: looks() };
         let also = AlsoChanges {

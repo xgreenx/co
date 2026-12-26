@@ -328,13 +328,46 @@ pub struct LookTaken {
     pub name: String,
 }
 
-/// What a look at a plan row has to see has not happened yet.
+/// The watcher gives the look at a plan row to a member at rest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookGiven {
+    /// The row's id.
+    pub row: String,
+    /// The member's id.
+    pub member: String,
+    /// The member's session name.
+    pub name: String,
+}
+
+/// What a look at a plan row has to see has not happened yet: whoever has the look is free of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookWaits {
     /// The row's id.
     pub row: String,
     /// What it waits for.
     pub on: String,
+    /// When it can be seen; none where a line of an earlier version does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<SeenOnce>,
+}
+
+/// When something can be seen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SeenOnce {
+    /// At this moment.
+    At(At),
+    /// Once this happened.
+    Event(String),
+}
+
+impl fmt::Display for SeenOnce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SeenOnce::At(at) => write!(f, "at {at}"),
+            SeenOnce::Event(event) => write!(f, "once this happened: {event}"),
+        }
+    }
 }
 
 /// The look at a plan row ended.
@@ -1514,6 +1547,7 @@ bodies! {
     LookOpened => "look-opened",
     LookLater => "look-later",
     LookTaken => "look-taken",
+    LookGiven => "look-given",
     LookWaits => "look-waits",
     LookEnded => "look-ended",
     ShapeAsked => "shape-asked",
