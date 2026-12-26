@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, RunError};
-use co_lints::{Edited, ReadError, Reader, Sides};
+use co_core::{Done, RunError};
+use co_lints::{Answers, Edited, ReadError, Reader, Sides};
 
 /// A text at which the scripted process ends by a signal.
 const DEEP: &str = "deep";
@@ -28,18 +28,15 @@ impl Scripted {
     /// The reader over it, and itself for its count.
     fn starts(self) -> (Reader, Arc<Scripted>) {
         let runner = Arc::new(self);
-        let reader = Reader {
-            program: vec!["scripted".to_owned()],
-            runner: Arc::clone(&runner) as Arc<dyn CommandRunner + Send + Sync>,
-        };
+        let reader = Reader(Arc::clone(&runner) as Arc<dyn Answers>);
         (reader, runner)
     }
 }
 
-impl CommandRunner for Scripted {
-    fn run(&self, command: &Command) -> Result<Done, RunError> {
+impl Answers for Scripted {
+    fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {
         self.started.fetch_add(1, Ordering::Relaxed);
-        let files: Vec<(Option<String>, Option<String>)> = serde_json::from_slice(command.given()).expect("the files");
+        let files: Vec<(Option<String>, Option<String>)> = serde_json::from_slice(&given).expect("the files");
         let ends = |file: &(Option<String>, Option<String>)| {
             let after = file.1.as_deref();
             [DEEP, LONG, SHORT].into_iter().find(|end| after == Some(end))

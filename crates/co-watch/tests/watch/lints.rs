@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves as _;
-use co_core::{Command, CommandRunner, Done, PrState, Repo, RunError, Sha};
+use co_core::{Done, PrState, Repo, RunError, Sha};
 use co_fixtures::github::{FakeGitHub, Repo as _, TRUNK};
 use co_fixtures::tasks::{REPO, URL, commit_id};
 use co_github::{Copies, FetchLogin, Mirrors, PullRequest, Source};
-use co_lints::{Reader, Sides};
+use co_lints::{Answers, Reader, Sides};
 use co_messages::members::KeptStaff;
 use co_watch::callersindex::{Reviewed, UnderReview};
 use co_watch::duty::{Duty as _, Tell};
@@ -20,13 +20,13 @@ use jiff::Timestamp;
 
 use crate::duties::Desk;
 
-/// Reads the files in this process, as the program of a [`Reader`] does in its own.
+/// Reads the files in this process, as a process of a [`Reader`] does in its own.
 struct Here;
 
-impl CommandRunner for Here {
-    fn run(&self, command: &Command) -> Result<Done, RunError> {
+impl Answers for Here {
+    fn answer(&self, files: Vec<u8>) -> Result<Done, RunError> {
         let mut stdout = Vec::new();
-        Sides::answer(command.given(), &mut stdout).expect("the files read");
+        Sides::answer(files.as_slice(), &mut stdout).expect("the files read");
         Ok(Done {
             program: "here".to_owned(),
             code: Some(0),
@@ -113,10 +113,7 @@ impl Case {
                     login: FetchLogin::Nobody,
                 },
             })),
-            reader: Reader {
-                program: vec!["here".to_owned()],
-                runner: Arc::new(Here),
-            },
+            reader: Reader(Arc::new(Here)),
         }
     }
 

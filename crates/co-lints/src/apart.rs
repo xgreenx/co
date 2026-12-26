@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, RunError};
+use co_core::{Command, CommandRunner as _, Done, RunError, System};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -43,14 +43,25 @@ pub enum ReadError {
     },
 }
 
-/// Starts the process that reads.
-#[derive(Clone)]
-pub struct Reader {
-    /// The program and its words: it answers its standard input with [`Sides::answer`].
-    pub program: Vec<String>,
-    /// What starts it.
-    pub runner: Arc<dyn CommandRunner + Send + Sync>,
+/// A process that answers its standard input with [`Sides::answer`].
+pub trait Answers: Send + Sync {
+    /// Starts it on `files` and waits for its end.
+    fn answer(&self, files: Vec<u8>) -> Result<Done, RunError>;
 }
+
+/// The program of such a process, and its words.
+#[derive(Clone, Debug)]
+pub struct Program(pub Vec<String>);
+
+impl Answers for Program {
+    fn answer(&self, files: Vec<u8>) -> Result<Done, RunError> {
+        System::default().run(&Command::new(self.0.iter().cloned(), READ).input(files))
+    }
+}
+
+/// Reads files by such processes.
+#[derive(Clone)]
+pub struct Reader(pub Arc<dyn Answers>);
 
 impl Sides {
     /// Reads the files on `input`, the text of each before and after, and writes the [`Sides`] of each on a line of
@@ -78,8 +89,7 @@ impl Reader {
         let mut read: Vec<Option<Sides>> = Vec::with_capacity(files.len());
         while let Some(left) = files.get(read.len()..).filter(|left| !left.is_empty()) {
             let texts: Vec<_> = left.iter().map(|file| (file.before, file.after)).collect();
-            let command = Command::new(self.program.iter().cloned(), READ).input(serde_json::to_vec(&texts)?);
-            let done = match self.runner.run(&command) {
+            let done = match self.0.answer(serde_json::to_vec(&texts)?) {
                 Err(RunError::Timeout { .. }) => {
                     read.resize(files.len(), None);
                     break;

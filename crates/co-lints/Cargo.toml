@@ -22,8 +22,5 @@ syn.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
-[dev-dependencies]
-co-core = { workspace = true, features = ["test-helpers"] }
-
 [lints]
 workspace = true
