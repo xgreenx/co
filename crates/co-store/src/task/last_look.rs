@@ -127,15 +127,14 @@ impl Task {
 
     /// The looks that closed a row, each with the row's id, the newest first.
     pub fn closing_looks(&self) -> Vec<(&str, &EndedLook)> {
-        let works = |(row, look)| match look {
-            RowLook::Over(look) if !look.found.fails() => Some((row, look)),
-            _ => None,
-        };
-        let rows = self
+        let mut looks: Vec<(&str, &EndedLook)> = self
             .row_looks
             .iter()
-            .map(|(row, look)| (row.as_str(), look));
-        let mut looks: Vec<(&str, &EndedLook)> = rows.filter_map(works).collect();
+            .filter_map(|(row, look)| match look {
+                RowLook::Over(look) if !look.found.fails() => Some((row.as_str(), look)),
+                _ => None,
+            })
+            .collect();
         looks.sort_by_key(|(_, look)| Reverse(look.at));
         looks
     }
