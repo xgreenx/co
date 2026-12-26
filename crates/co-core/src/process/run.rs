@@ -263,7 +263,7 @@ impl CommandRunner for System {
             Some(ended) => ended,
             None => {
                 self.end(&mut child, &exited, command.guest.is_some());
-                ENDED.get().inspect(|hear| hear(&program, child.id()));
+                ENDED.get().inspect(|hear| hear(child.id()));
                 drop(child.wait());
                 return Err(RunError::Timeout {
                     program,
@@ -279,7 +279,7 @@ impl CommandRunner for System {
             // The leader is unreaped, so the group's number is still its own; the kill fails where nobody is left in it.
             kill_process_group(RawPid::from_child(&child), Signal::KILL).ok();
         }
-        ENDED.get().inspect(|hear| hear(&program, child.id()));
+        ENDED.get().inspect(|hear| hear(child.id()));
         let status = child.wait().map_err(|source| RunError::Wait {
             program: program.clone(),
             source,
@@ -302,12 +302,12 @@ impl CommandRunner for System {
     }
 }
 
-/// Hears of each command that ended, by its program and its pid, which is still its own.
-static ENDED: OnceLock<fn(&str, u32)> = OnceLock::new();
+/// Hears of each command that ended, by its pid, which is still its own.
+static ENDED: OnceLock<fn(u32)> = OnceLock::new();
 
 impl System {
     /// Has `hear` told of each command that ends from now on; the first one given stays.
-    pub fn tell_ended(hear: fn(&str, u32)) {
+    pub fn tell_ended(hear: fn(u32)) {
         ENDED.get_or_init(|| hear);
     }
 

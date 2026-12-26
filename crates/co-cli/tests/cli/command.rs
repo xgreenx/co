@@ -1005,6 +1005,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "docker extend T-0001",
                 "docker done T-0001",
                 "next",
+                "github",
+                "github --day",
                 "webhook",
                 "hook stop",
                 "hook post",

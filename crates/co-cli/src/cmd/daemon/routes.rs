@@ -30,7 +30,6 @@ use co_messages::word::{WordMail, WorkNotices};
 use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::tasks::OpenTasks;
 use co_page::written::Written;
-use co_watch::costs::Metered;
 use co_watch::hook::Misses;
 
 use super::common::Common;
@@ -184,9 +183,6 @@ impl Common<'_> {
         handlers.extend(takes.clone().map(Takes::handlers).unwrap_or_default());
         handlers.push(Arc::new(disk));
         handlers.push(self.tally.clone());
-        let handlers = handlers
-            .into_iter()
-            .map(|handler| Arc::new(Metered(handler)) as Arc<dyn Handler>);
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         Ok((server, takes.map(|takes| Tended { takes, heard })))
     }
