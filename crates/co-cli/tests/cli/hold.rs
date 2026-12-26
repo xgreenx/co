@@ -768,29 +768,21 @@ fn only_a_manager_hires_and_never_itself() {
 fn a_member_s_card_shows_the_persona_its_manager_gave_it_last() {
     let case = Case::new();
     case.daemon(None);
-    let hire = [
-        "staff",
-        "hire",
-        "local_fresh-1",
-        "developer",
-        "--name",
-        "dev-7",
-    ];
-    assert_eq!(case.co("manager", &hire, "").code, Some(0));
-    let give = ["staff", "persona", "dev-7", "--body-file", "-"];
+    case.hire();
+    let give = ["staff", "persona", "dev-9", "--body-file", "-"];
     let ran = case.co("manager", &give, "You test first.\n");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert_eq!(
         ran.out,
-        "dev-7's persona was:\nnone\n\nIt is now, and dev-7 reads it at its next start:\nYou test first.\n"
+        "dev-9's persona was:\nnone\n\nIt is now, and dev-9 reads it at its next start:\nYou test first.\n"
     );
     let ran = case.co("manager", &give, "You measure first.\n");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert_eq!(
         ran.out,
-        "dev-7's persona was:\nYou test first.\n\nIt is now, and dev-7 reads it at its next start:\nYou measure first.\n"
+        "dev-9's persona was:\nYou test first.\n\nIt is now, and dev-9 reads it at its next start:\nYou measure first.\n"
     );
-    let card = case.co("fresh-1", &["staff", "card"], "");
+    let card = case.co("developer", &["staff", "card"], "");
     assert_eq!((card.code, card.err.as_str()), (Some(0), ""));
     assert!(card.out.contains("You measure first."), "{}", card.out);
     assert!(!card.out.contains("You test first."), "{}", card.out);
@@ -801,20 +793,12 @@ fn a_member_s_card_shows_the_persona_its_manager_gave_it_last() {
 fn a_persona_that_may_not_stand_is_refused() {
     let case = Case::new();
     case.daemon(None);
-    let hire = [
-        "staff",
-        "hire",
-        "local_fresh-1",
-        "developer",
-        "--name",
-        "dev-7",
-    ];
-    assert_eq!(case.co("manager", &hire, "").code, Some(0));
+    case.hire();
     let secret = format!("You sign in with ghp_{}", "a".repeat(36));
     for (who, name, text, why) in [
         (
             "developer",
-            "dev-7",
+            "dev-9",
             "You test first.",
             "a persona belongs to the manager",
         ),
@@ -824,10 +808,10 @@ fn a_persona_that_may_not_stand_is_refused() {
             "You test first.",
             "no member \"dev-8\" on the staff: `co staff list` names them",
         ),
-        ("manager", "dev-7", " \n", "the persona is empty"),
+        ("manager", "dev-9", " \n", "the persona is empty"),
         (
             "manager",
-            "dev-7",
+            "dev-9",
             secret.as_str(),
             "the persona holds a credential (ghp_aa…); the staff log is pushed to the tasks branch.",
         ),
@@ -836,7 +820,7 @@ fn a_persona_that_may_not_stand_is_refused() {
         assert_eq!((ran.code, ran.err), (Some(1), format!("co: {why}\n")));
     }
     let roster = case.roster();
-    assert_eq!(roster.member("dev-7").expect("on the staff").persona, "");
+    assert_eq!(roster.member("dev-9").expect("on the staff").persona, "");
 }
 
 /// Break: let every member say it, or write a line that the roster doesn't read.
