@@ -66,6 +66,21 @@ def bring_in():
     shutil.rmtree(NEW)
 
 
+def apply(disk: int, length: int):
+    """The checkout, which holds the image's main, takes the job's difference against it, committed. A file it leaves
+    alone keeps its time, so cargo builds nothing anew for it."""
+    os.lseek(disk, PAGE, os.SEEK_SET)
+    git = start(["git", "apply", "--index", "--whitespace=nowarn", "-"], stdin=subprocess.PIPE)
+    with git.stdin:
+        while length:
+            piece = os.read(disk, min(length, 1 << 20))
+            git.stdin.write(piece)
+            length -= len(piece)
+    if git.wait():
+        raise RuntimeError("the difference does not apply to the main of the build server's image")
+    must(["git", "commit", "-q", "--allow-empty", "--no-verify", "-m", "job"], stdin=subprocess.DEVNULL)
+
+
 def shell_code(code: int) -> int:
     return code if code >= 0 else 128 - code
 
@@ -125,8 +140,11 @@ def main():
         code = 0
         # A machine that only tries its image gets no files.
         if order["files"]:
-            unpack(disk, order["files"])
-            bring_in()
+            if order.get("kind") == "diff":
+                apply(disk, order["files"])
+            else:
+                unpack(disk, order["files"])
+                bring_in()
             code = make_own(order["command"], port)
         code = code or work(order["command"], port)
         # Such an end says nothing of the code, so the job has none.
