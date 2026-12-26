@@ -17,28 +17,30 @@ const WALK: Duration = Duration::from_secs(2);
 impl Index {
     /// What `asked` reaches, by this index of its base or of a commit shortly before it.
     pub fn reaches(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Answer, RunError> {
-        let own = diff(asked, &asked.base, &[], runner)?;
+        let own = asked.diff(&asked.base, &[], runner)?;
         let own = Change::read(&own);
         let files: Vec<&str> = own.0.keys().copied().collect();
         let since;
         let change = if self.commit == asked.base {
             own
         } else {
-            since = diff(asked, &self.commit, &files, runner)?;
+            since = asked.diff(&self.commit, &files, runner)?;
             Change::read(&since).only_with(&own)
         };
         let new = change
             .0
             .iter()
-            .filter(|(_, hunks)| hunks.iter().any(|hunk| !hunk.added.is_empty()));
+            .filter(|(_, hunks)| hunks.0.iter().any(|hunk| !hunk.added.is_empty()));
         let texts = texts::read(asked.clone, &asked.head, new.map(|(file, _)| *file), runner)?;
-        Ok(Answer::Reaches(self.walk(&Graph::of(self, &change, &texts))))
+        let behind = asked.since(&self.commit, runner)?;
+        Ok(Answer::Reaches(self.walk(&Graph::of(self, &change, &texts), behind)))
     }
 
-    fn walk(&self, graph: &Graph<'_>) -> Reaches {
+    fn walk(&self, graph: &Graph<'_>, behind: u32) -> Reaches {
         let begun = Instant::now();
         let mut reaches = Reaches {
             index: self.commit.clone(),
+            behind,
             changed: Vec::new(),
             left_out: Vec::new(),
         };
@@ -119,8 +121,8 @@ impl<'d> Change<'d> {
     /// Its hunks whose new lines `own` changes too.
     fn only_with(mut self, own: &Change<'_>) -> Change<'d> {
         for (file, hunks) in &mut self.0 {
-            let own = own.0.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in hunks.iter_mut() {
+            let own = own.0.get(file).map_or(&[][..], |own| &own.0);
+            for hunk in &mut hunks.0 {
                 let meets = own
                     .iter()
                     .any(|own| own.new.start <= hunk.new.end && hunk.new.start <= own.new.end);
@@ -135,19 +137,32 @@ impl<'d> Change<'d> {
     }
 }
 
-/// What git writes of `files` between `from` and the head, all files where none are named.
-fn diff(asked: &Asked<'_>, from: &Sha, files: &[&str], runner: &dyn CommandRunner) -> Result<String, RunError> {
-    let fixed = [
-        "diff",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-renames",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-    ];
-    let ends = [from.as_str(), asked.head.as_str(), "--"];
-    let command = Command::git(fixed.iter().chain(&ends).chain(files), GIT).cwd(asked.clone);
-    let done = runner.run(&command)?.checked()?;
-    Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+impl Asked<'_> {
+    /// How many commits the base holds that `index` does not.
+    fn since(&self, index: &Sha, runner: &dyn CommandRunner) -> Result<u32, RunError> {
+        if *index == self.base {
+            return Ok(0);
+        }
+        let range = format!("{index}..{}", self.base);
+        let command = Command::git(["rev-list", "--count", &range, "--"], GIT).cwd(self.clone);
+        let done = runner.run(&command)?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).trim().parse().unwrap_or(u32::MAX))
+    }
+
+    /// What git writes of `files` between `from` and the head, all files where none are named.
+    fn diff(&self, from: &Sha, files: &[&str], runner: &dyn CommandRunner) -> Result<String, RunError> {
+        let fixed = [
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ];
+        let ends = [from.as_str(), self.head.as_str(), "--"];
+        let command = Command::git(fixed.iter().chain(&ends).chain(files), GIT).cwd(self.clone);
+        let done = runner.run(&command)?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
 }

@@ -122,6 +122,31 @@ fn a_new_function_is_reached_from_its_new_callers() {
 }
 
 #[test]
+fn a_word_on_a_new_line_that_many_have_means_none_of_them() {
+    let new = "    self.pass();\n    Drill::pass();\n    Other::pass();\n    1;\n";
+    let drill = (
+        "        deliver();\n    }\n}\n\nfn deliver",
+        "        deliver();\n        8;\n    }\n}\n\nfn deliver",
+    );
+    let changed = Post::new().changed(&[drill, ("fn size() {\n    1;\n", &format!("fn size() {{\n{new}"))]);
+    let pass = changed
+        .iter()
+        .find(|changed| changed.name == "Drill::pass")
+        .expect("it is told");
+    let ways: Vec<String> = pass.ways.iter().map(told).collect();
+    assert_eq!(ways[1], "Command send: size < checked < deliver < SendArgs::run");
+    let line = |name: &str| {
+        changed
+            .iter()
+            .find(|changed| changed.name == name)
+            .expect("it is told")
+            .at
+            .line
+    };
+    assert_eq!(pass.ways[1].through[0].at.line, line("size") + 2);
+}
+
+#[test]
 fn a_new_duty_is_an_entry_point() {
     let duty = "impl<T: Copy> Duty for Sweep<T> {\n    fn pass() {\n        1;\n    }\n}\n\nfn listed";
     let (name, ways) = only(Post::new().changed(&[("fn listed", duty)]));
@@ -182,7 +207,7 @@ fn the_index_of_an_earlier_commit_serves_and_tells_the_own_changes_alone() {
     ]);
     let head = post.change(&[("    1;", "    4;")]);
     let reaches = post.reaches(&base, head);
-    assert_eq!(reaches.index, post.base);
+    assert_eq!((&reaches.index, reaches.behind), (&post.base, 1));
     let (name, ways) = only(reaches.changed);
     assert_eq!(name, "size");
     assert_eq!(ways.len(), 2);

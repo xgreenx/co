@@ -214,7 +214,18 @@ impl fmt::Display for Told<'_> {
             let left_out = &self.reaches.left_out;
             writeln!(f, "No time was left for {}: {}.", left_out.len(), left_out.join(", "))?;
         }
-        writeln!(f, "By the index of {}.", self.reaches.index.short_sha())
+        let index = self.reaches.index.short_sha();
+        match self.reaches.behind {
+            0 => writeln!(f, "By the index of {index}."),
+            1 => writeln!(
+                f,
+                "By the index of {index}, one commit before its base: a call added since is missing."
+            ),
+            behind => writeln!(
+                f,
+                "By the index of {index}, {behind} commits before its base: calls added since are missing."
+            ),
+        }
     }
 }
 
@@ -222,7 +233,7 @@ impl Told<'_> {
     /// The ways of `changed` as a tree: what two of them share stands once.
     fn ways(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if changed.ways.is_empty() {
-            return writeln!(f, "  nothing known calls it");
+            return writeln!(f, "  no caller known");
         }
         let mut shown: Vec<&Way> = changed.ways.iter().take(self.most).collect();
         // Ways that share their beginning stand together, in the order of the shortest of them.

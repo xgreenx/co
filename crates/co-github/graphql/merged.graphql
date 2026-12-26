@@ -1,5 +1,5 @@
 # The newest commits of a branch at one of them, each with the pull request that brought it.
-query($owner: String!, $name: String!, $head: GitObjectID!) {
+query Merged($owner: String!, $name: String!, $head: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     object(oid: $head) {
       ... on Commit {

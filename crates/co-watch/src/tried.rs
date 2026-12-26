@@ -128,12 +128,9 @@ impl Starts {
 
 impl Duty for Starts {
     const NAME: &'static str = "starts";
+    const EVERY: Duration = RETRY;
     type Told = ();
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        RETRY
-    }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         Ok(Vec::new())

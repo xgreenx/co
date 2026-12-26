@@ -10,9 +10,9 @@ use std::time::Duration;
 use std::{ptr, slice};
 
 use co_core::company::OWNER;
-use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Ruling, Sha};
 use co_github::github::GitHub;
-use co_github::{ByPr, Carry, GitHubError, Head, Known, Login, MergeStatus};
+use co_github::{ByPr, Carry, Head, Known, Login, MergeStatus};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
@@ -24,9 +24,8 @@ use co_store::roster::Roster;
 use co_store::task::{ChangedPaths, Judge, MissingError, NoReviews, OwnChecks, Said, Task, Turn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 
 /// How often the open PRs are read.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -73,17 +72,6 @@ impl Seen {
             None => now.duration_since(since) >= DAY,
         }
     }
-}
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum ApprovedError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the PRs.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
 }
 
 /// An open PR whose thread ends in an approve, as its task tells it.
@@ -242,14 +230,11 @@ impl fmt::Display for Waits<'_> {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     const NAME: &'static str = "approved";
+    const EVERY: Duration = EVERY;
     type Told = ApprovedTold;
-    type Error = ApprovedError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
-
-    fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, ApprovedError> {
+    fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let table = &self.config.approvals.merge;
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;

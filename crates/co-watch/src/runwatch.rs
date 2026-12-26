@@ -939,12 +939,9 @@ impl<R: RunReads> Runs<R> {
 
 impl<R: RunReads + Send + 'static> Duty for Runs<R> {
     const NAME: &'static str = "runs";
+    const EVERY: Duration = RUN_WATCH;
     type Told = RunsTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        RUN_WATCH
-    }
 
     /// Tells each failed or passing run a row's read names to the row's address as a notice, and each billing block
     /// that asks to the managers as a message that waits on an answer, recording each row beside the other rows of its

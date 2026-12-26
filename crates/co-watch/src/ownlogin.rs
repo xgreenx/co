@@ -46,12 +46,9 @@ pub struct OwnLoginTold(BTreeMap<String, At>);
 
 impl Duty for OwnLogin {
     const NAME: &'static str = "own-login";
+    const EVERY: Duration = EVERY;
     type Told = OwnLoginTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, told: &mut OwnLoginTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
         told.0

@@ -2,14 +2,12 @@
 
 use crate::Place;
 use crate::symbol::bare;
+use co_core::pattern;
 use co_core::regex::Regex;
 use std::sync::LazyLock;
 
-#[expect(clippy::unwrap_used, reason = "the pattern is a constant, which a test reads")]
-static ITEM: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?(?:unsafe )?fn|const|static(?: mut)?) (\w+)")
-        .unwrap()
-});
+static ITEM: LazyLock<Regex> =
+    pattern!(r"^\s*(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?(?:unsafe )?fn|const|static(?: mut)?) (\w+)");
 
 /// A function or a constant that a change adds.
 #[derive(Debug)]

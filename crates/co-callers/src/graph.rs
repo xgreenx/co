@@ -1,7 +1,7 @@
 //! The index joined with what a change does to it.
 
 use crate::added::{Added, defines};
-use crate::change::{Change, Hunk, moved};
+use crate::change::{Change, Hunk};
 use crate::index::{How, Index, Item};
 use crate::texts::Texts;
 use crate::{Kind, Place};
@@ -100,7 +100,7 @@ impl<'i> Graph<'i> {
 
     /// Where the line `line` of `file` in the index stands at the head.
     fn line(&self, file: &str, line: u32) -> u32 {
-        self.change.0.get(file).map_or(line, |hunks| moved(hunks, line))
+        self.change.0.get(file).map_or(line, |hunks| hunks.moved(line))
     }
 
     /// What the item is to a person or a program, and whether a test starts there.
@@ -115,7 +115,7 @@ impl<'i> Graph<'i> {
         let tested = self
             .texts
             .iter()
-            .any(|(file, text)| file.contains("tests/") && holds(text, of));
+            .any(|(file, text)| file.contains("tests/") && text.holds(of));
         Some((*kind, of, tested))
     }
 
@@ -142,8 +142,8 @@ impl<'i> Graph<'i> {
     /// Whether the change takes out the line on which `by` names `item`, and names it nowhere in its place.
     fn takes_out(&self, item: &Item, line: u32, by: &Item) -> bool {
         let hunks = self.change.0.get(by.at.file.as_str());
-        let hunk = hunks.into_iter().flatten().find(|hunk| hunk.old.contains(&line));
-        hunk.is_some_and(|hunk| !hunk.removed.is_empty() && !hunk.added.iter().any(|text| holds(text, own(&item.name))))
+        let hunk = hunks.and_then(|hunks| hunks.0.iter().find(|hunk| hunk.old.contains(&line)));
+        hunk.is_some_and(|hunk| !hunk.removed.is_empty() && !hunk.added.iter().any(|text| text.holds(own(&item.name))))
     }
 
     /// Finds the items that the change changes, and reads the ones it adds. One that goes in one place and comes in
@@ -153,7 +153,7 @@ impl<'i> Graph<'i> {
         let mut new: Vec<(&str, &str, u32)> = Vec::new();
         for (file, hunks) in &self.change.0 {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in hunks.iter().filter(|hunk| hunk.changes_code()) {
+            for hunk in hunks.0.iter().filter(|hunk| hunk.changes_code()) {
                 let mut here: BTreeSet<&str> = BTreeSet::new();
                 for (number, item) in hunk.innermost(items) {
                     let own = own(&item.name);
@@ -166,7 +166,7 @@ impl<'i> Graph<'i> {
                         continue;
                     }
                     here.insert(own);
-                    let line = moved(hunks, item.at.line);
+                    let line = hunks.moved(item.at.line);
                     let file = (*file).to_owned();
                     self.changed.entry(number).or_insert(Place { file, line });
                 }
@@ -188,49 +188,66 @@ impl<'i> Graph<'i> {
 
     /// Finds who names a changed or added item on a new line.
     fn join_new_lines(&mut self, touched: &Touched<'i>) {
-        let mut wanted: HashMap<&str, Vec<(u32, Option<&str>)>> = HashMap::new();
+        let mut wanted: HashMap<&str, Vec<Meant<'_>>> = HashMap::new();
         for number in self.starts() {
-            let name = self.name(number);
-            let of = match self.added(number) {
-                Some(added) => added.of.as_deref(),
-                None => name.rsplit("::").nth(1).filter(|of| of.starts_with(char::is_uppercase)),
+            let file = match (self.added(number), self.changed.get(&number)) {
+                (Some(Added { at, .. }), _) | (None, Some(at)) => at.file.as_str(),
+                (None, None) => continue,
             };
-            wanted.entry(own(name)).or_default().push((number, of));
+            wanted.entry(own(self.name(number))).or_default().push(Meant {
+                number,
+                of: self.type_of(number),
+                file,
+                alone: true,
+            });
+        }
+        for item in &self.index.items {
+            for meant in wanted.get_mut(own(&item.name)).into_iter().flatten() {
+                meant.alone &= self.name(meant.number) == item.name;
+            }
+        }
+        for meant in wanted.values_mut().filter(|meant| meant.len() > 1) {
+            meant.iter_mut().for_each(|meant| meant.alone = false);
         }
         let mut found = Vec::new();
         for (file, hunks) in self.change.0.iter().filter(|(file, _)| !file.contains("tests/")) {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in hunks {
-                for (line, text) in (hunk.new.start..).zip(&hunk.added) {
-                    if text.trim_start().starts_with("//") {
-                        continue;
-                    }
-                    let named: Vec<(u32, How)> = words(text)
-                        .filter_map(|(at, word)| Some((at, wanted.get(word)?)))
-                        .flat_map(|(at, meant)| {
-                            let before = text.get(..at).unwrap_or_default();
-                            meant
-                                .iter()
-                                .filter_map(move |(number, of)| Some((*number, how(before, *of)?)))
-                        })
+            for hunk in &hunks.0 {
+                let code = (hunk.new.start..)
+                    .zip(&hunk.added)
+                    .filter(|(_, text)| !text.trim_start().starts_with("//"));
+                for (line, text) in code {
+                    let named: Vec<(&str, &Meant<'_>)> = text
+                        .words()
+                        .filter_map(|(at, word)| Some((text.get(..at)?, wanted.get(word)?)))
+                        .filter(|(before, _)| !before.ends_with("fn "))
+                        .flat_map(|(before, meant)| meant.iter().map(move |meant| (before, meant)))
                         .collect();
-                    if named.is_empty() || defines(text).is_some_and(|own| wanted.contains_key(own) && named.len() == 1)
-                    {
+                    if named.is_empty() {
                         continue;
                     }
                     for by in self.around(file, line, hunk, items) {
-                        found.extend(
-                            named
-                                .iter()
-                                .map(|(number, how)| (*number, Caller { by, line, how: *how })),
-                        );
+                        let within = self.type_of(by);
+                        found.extend(named.iter().filter_map(|(before, meant)| {
+                            let how = meant.named_after(before, file, within)?;
+                            (meant.number != by).then_some((meant.number, Caller { by, line, how }))
+                        }));
                     }
                 }
             }
         }
         for (number, caller) in found {
-            if number != caller.by {
-                self.calls.entry(number).or_default().push(caller);
+            self.calls.entry(number).or_default().push(caller);
+        }
+    }
+
+    /// The type that the item belongs to.
+    fn type_of(&self, number: u32) -> Option<&str> {
+        match self.added(number) {
+            Some(added) => added.of.as_deref(),
+            None => {
+                let around = self.item(number)?.name.rsplit("::").nth(1)?;
+                around.starts_with(char::is_uppercase).then_some(around)
             }
         }
     }
@@ -247,24 +264,41 @@ impl<'i> Graph<'i> {
     }
 }
 
-/// How a text that ends in `before` names what follows, where that is defined for the type `of`; none where it means
-/// another type's.
-fn how(before: &str, of: Option<&str>) -> Option<How> {
-    if let Some(path) = before.strip_suffix("::") {
-        let path = path.trim_end_matches('>');
-        let owner = words(path).last().map_or("", |(_, word)| word);
-        let types = owner.starts_with(char::is_uppercase);
-        return match of {
-            Some(of) if owner == of => Some(How::Named),
-            Some(_) if owner == "Self" => Some(How::Word),
-            None if !types => Some(How::Named),
+/// An item that a word may mean.
+struct Meant<'g> {
+    number: u32,
+    /// The type it belongs to.
+    of: Option<&'g str>,
+    file: &'g str,
+    /// Whether nothing else in the code has its name.
+    alone: bool,
+}
+
+impl Meant<'_> {
+    /// How its name after the text `before` means it, in `file` and there in code of the type `within`; none where that
+    /// means another.
+    fn named_after(&self, before: &str, file: &str, within: Option<&str>) -> Option<How> {
+        let likely = (self.alone || self.file == file).then_some(How::Word);
+        if let Some(path) = before.strip_suffix("::") {
+            let owner = path.trim_end_matches('>').words().last().map_or("", |(_, word)| word);
+            let owner = if owner == "Self" { within } else { Some(owner) };
+            return match self.of {
+                Some(_) => (owner == self.of).then_some(How::Named),
+                None if owner.is_some_and(|owner| owner.starts_with(char::is_uppercase)) => None,
+                None => likely,
+            };
+        }
+        match (before.strip_suffix('.'), self.of) {
+            (Some(on), Some(_))
+                if on.words().last().is_some_and(|(_, word)| word == "self") && on.ends_with("self") =>
+            {
+                (within == self.of).then_some(How::Named)
+            }
+            (Some(_), Some(_)) => likely,
+            (None, None) if self.file == file => Some(How::Named),
+            (None, None) => likely,
             _ => None,
-        };
-    }
-    match (before.ends_with('.'), of) {
-        (true, Some(_)) => Some(How::Word),
-        (false, None) => Some(How::Named),
-        _ => None,
+        }
     }
 }
 
@@ -273,17 +307,30 @@ fn own(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
 }
 
-/// The words of `text`, each with where it begins.
-fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    let parts = text.split(|c: char| !c.is_alphanumeric() && c != '_');
-    parts
-        .filter(|word| !word.is_empty())
-        .map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
+/// A text by its words.
+trait Words {
+    /// The words, each with where it begins.
+    fn words(&self) -> impl Iterator<Item = (usize, &str)>;
+
+    /// Whether `name` is one of them.
+    fn holds(&self, name: &str) -> bool {
+        self.words().any(|(_, word)| word == name)
+    }
 }
 
-/// Whether `text` holds the word `name`.
-fn holds(text: &str, name: &str) -> bool {
-    words(text).any(|(_, word)| word == name)
+impl Words for str {
+    fn words(&self) -> impl Iterator<Item = (usize, &str)> {
+        let mut end = 0;
+        self.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .map(move |word| {
+                let begin = end;
+                end = begin + word.len();
+                let after = self.get(end..).and_then(|rest| rest.chars().next());
+                end += after.map_or(0, char::len_utf8);
+                (begin, word)
+            })
+            .filter(|(_, word)| !word.is_empty())
+    }
 }
 
 impl Hunk<'_> {
