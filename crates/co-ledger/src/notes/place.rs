@@ -1,6 +1,6 @@
 //! Where the words a note rests on stand.
 
-use co_core::{At, DecisionId, PullRequestRef, Repo};
+use co_core::{At, DecisionId, PullRequestRef, Repo, UrlPath};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -112,7 +112,8 @@ impl Source {
             Source::File { repository, path, .. } => {
                 let written = Timestamp::from(written);
                 Some(format!(
-                    "https://github.com/{repository}/blob/HEAD@%7B{written}%7D/{path}"
+                    "https://github.com/{repository}/blob/HEAD@%7B{written}%7D/{}",
+                    UrlPath(path)
                 ))
             }
             Source::Ruling { id } => Some(id.clone()),

@@ -188,7 +188,7 @@ fn a_note_says_where_it_was_learned_and_what_it_rests_on() {
     };
     rests(Source::File {
         repository: "acme/site".parse().expect("a repository"),
-        path: "docs/prices.md".into(),
+        path: "docs/the prices.md".into(),
         quote: quote(),
     });
     rests(Source::Pull {
@@ -219,7 +219,7 @@ fn a_note_says_where_it_was_learned_and_what_it_rests_on() {
     assert_eq!(
         sources,
         [
-            Some("https://github.com/acme/site/blob/HEAD@%7B2026-12-18T00:00:10Z%7D/docs/prices.md"),
+            Some("https://github.com/acme/site/blob/HEAD@%7B2026-12-18T00:00:10Z%7D/docs/the%20prices.md"),
             Some("https://github.com/acme/site/pull/12"),
             Some("P-0007"),
             Some("D-001"),
