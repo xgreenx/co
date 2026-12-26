@@ -190,7 +190,7 @@ pub(crate) struct Git<'a> {
 
 impl Git<'_> {
     /// git's standard output with `args`, fed `input`; git never waits for a credential, passphrase or host-key
-    /// answer nobody is there to give.
+    /// answer nobody is there to give, and it runs no hook of the repository.
     pub(crate) fn run(
         &self,
         args: &[&str],
@@ -203,7 +203,7 @@ impl Git<'_> {
         env.0
             .entry(OsString::from("GIT_SSH_COMMAND"))
             .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
-        let mut command = Command::git(&args, DEADLINE).env(env);
+        let mut command = Command::steady_git(&args, DEADLINE).env(env);
         if let Some(cwd) = self.cwd {
             command = command.cwd(cwd);
         }

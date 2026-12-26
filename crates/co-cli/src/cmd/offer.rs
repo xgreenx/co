@@ -151,7 +151,7 @@ impl fmt::Display for Offered<'_> {
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
 /// has open waits for somebody else. One whose session is down with a row
-/// to work on hears nothing, nor does one that has to begin an empty conversation first.
+/// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
 pub struct Idle<'m> {
     /// What those have in work who have some.
     in_work: BTreeMap<String, InWork>,
