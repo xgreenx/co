@@ -27,8 +27,10 @@ to = "team-lead"
 held = true
 
 # The checks on a main branch: who broke them hears at once, and the team lead again when nobody repaired them.
+# `most_ready`, how many pull requests of it may be ready at once: five without it.
 [[main]]
 repo = "acme/site"
 branch = "main"
 workflows = { "site.yml" = "site" }
 repair = "30m"
+most_ready = 5

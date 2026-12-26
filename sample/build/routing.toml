@@ -4,6 +4,8 @@ asks_split = false
 asks_steps = false
 # The members that hear of their next piece of work as a turn ends: a list of names and roles, or "all".
 next_piece = []
+# The points of open rows that a member should come to with a take. Without the line it is five too.
+allowance = 5
 # From when a row that names one member is open to the others of its role. Without the line it waits for that member.
 # named_rows_free = "2030-01-01T09:00:00+00:00"
 # From when `co` calls the reviewers of a linked pull request. Without the line its author asks them.
