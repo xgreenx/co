@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Args;
-use co_core::{Command as Run, CommandRunner as _, DecisionId, Done, Env, PushRef, Refusal, Sha, Subject, System};
+use co_core::{DecisionId, Env, PushRef, Refusal, Sha, Subject, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company as Reviewing;
@@ -14,6 +14,7 @@ use co_review::push::{Next, Shown};
 use tempfile::TempDir;
 
 use crate::cmd::msg::Print;
+use crate::git_in::GitIn;
 use crate::{Checked, Command, Company, Context};
 
 /// How long one call of git may take.
@@ -200,8 +201,10 @@ impl Pushing {
             return Ok(None);
         }
         let (from_base, to) = (base.to_string(), sha.to_string());
+        // Whole ids: git shortens them by the number of objects it holds, and the digest is of this text.
         let diff = [
             "diff",
+            "--full-index",
             "--no-renames",
             "--text",
             "--no-ext-diff",
@@ -254,6 +257,7 @@ impl Pushing {
                 let mut log = vec![
                     "log",
                     "--patch",
+                    "--full-index",
                     "--no-renames",
                     "--cc",
                     "--text",
@@ -290,7 +294,7 @@ impl Pushing {
     /// Pushes `sha`, which [`Pushing::show`] fetched, onto `branch` without force, then reads the branch back.
     pub fn push(&self, branch: &str, sha: &Sha) -> Result<(), Refusal> {
         self.git(&["push", "--quiet", &self.address, &format!("{sha}:refs/heads/{branch}")])?;
-        match self.tip(branch)? {
+        match self.here().tip(&self.address, branch)? {
             Some(tip) if tip == *sha => Ok(()),
             tip => Err(Refusal::new(format!(
                 "pushed, but {branch} is at {}.",
@@ -317,14 +321,16 @@ impl Pushing {
     fn fetch_from(&self, address: &str, branch: &str) -> Result<Sha, Refusal> {
         let branch = format!("refs/heads/{branch}");
         self.git(&["fetch", "--quiet", "--no-tags", "--", address, &branch])?;
-        self.commit("FETCH_HEAD")
+        self.here().commit("FETCH_HEAD")
     }
 
     /// Where the change starts: the commit `branch` holds at the address, which `sha` has to hold, or where `sha`
     /// leaves `trunk` for a new branch.
     fn base(&self, branch: &str, trunk: &str, sha: &Sha) -> Result<Sha, Refusal> {
-        if let Some(tip) = self.tip(branch)? {
-            let ancestor = self.run(&["merge-base", "--is-ancestor", &tip.to_string(), &sha.to_string()])?;
+        if let Some(tip) = self.here().tip(&self.address, branch)? {
+            let ancestor = self
+                .here()
+                .ended(&["merge-base", "--is-ancestor", &tip.to_string(), &sha.to_string()], "")?;
             return match ancestor.succeeded() {
                 true => Ok(tip),
                 false => Err(Refusal::new(format!(
@@ -334,41 +340,25 @@ impl Pushing {
         }
         // The author's branch holds the trunk only as it stood where the branch was made.
         let main = self.fetch_from(&self.address, trunk)?;
-        let base = self.run(&["merge-base", &main.to_string(), &sha.to_string()])?;
+        let base = self
+            .here()
+            .ended(&["merge-base", &main.to_string(), &sha.to_string()], "")?;
         match base.succeeded() {
-            true => self.commit(String::from_utf8_lossy(&base.stdout).trim()),
+            true => self.here().commit(String::from_utf8_lossy(&base.stdout).trim()),
             false => Err(Refusal::new(format!(
                 "{sha} shares no commit with {trunk} of {}.",
                 self.address
             ))),
         }
     }
-    /// The commit at the end of `branch` at the address now; none without that branch.
-    fn tip(&self, branch: &str) -> Result<Option<Sha>, Refusal> {
-        let told = self.git(&["ls-remote", &self.address, &format!("refs/heads/{branch}")])?;
-        let tip = told.split_whitespace().next();
-        tip.map(|tip| tip.parse().map_err(|e| Refusal::new(format!("{branch}: {e}"))))
-            .transpose()
-    }
-
-    /// The commit that `rev` names here.
-    fn commit(&self, rev: &str) -> Result<Sha, Refusal> {
-        let told = self.git(&["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?;
-        told.trim().parse().map_err(|e| Refusal::new(format!("{rev}: {e}")))
-    }
 
     /// What git prints here, refused where it fails.
     fn git(&self, args: &[&str]) -> Result<String, Refusal> {
-        let failed = |why: String| Refusal::new(format!("git {}: {why}", args.join(" ")));
-        let done = self.run(args)?.checked().map_err(|e| failed(e.to_string()))?;
-        String::from_utf8(done.stdout).map_err(|e| failed(e.to_string()))
+        self.here().git(args)
     }
 
-    /// git with `args` here, ended however it ended.
-    fn run(&self, args: &[&str]) -> Result<Done, Refusal> {
-        let git = Run::git(args, CALL).cwd(self.folder.path()).env(self.env.clone());
-        System::default()
-            .run(&git)
-            .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))
+    /// git in the repository.
+    fn here(&self) -> GitIn<'_> {
+        GitIn::of(self.folder.path(), &self.env).within(CALL)
     }
 }

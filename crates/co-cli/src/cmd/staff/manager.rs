@@ -10,8 +10,8 @@ use co_messages::queue::Item;
 use co_store::raised::TaskQuestions;
 use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks};
+use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -76,7 +76,7 @@ impl<'c> ManagerCard<'c> {
         for (who, mut waiting) in [("you", blocks), (&*OWNER, asked)] {
             waiting.sort_by_key(|(since, _)| Reverse(*since));
             open.extend(waiting.into_iter().map(|(since, what)| {
-                let day = Day::from(Timestamp::from(since).to_zoned(TimeZone::UTC).date());
+                let day = Day::from(Timestamp::from(since).utc_day());
                 format!("{what} (waits on {who} since {day})")
             }));
         }

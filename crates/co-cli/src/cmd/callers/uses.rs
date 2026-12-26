@@ -96,8 +96,7 @@ impl UsesArgs {
                 used.uses.len()
             );
             for one in used.uses {
-                let repo = one.repo.map(|repo| format!("{repo} ")).unwrap_or_default();
-                let _ = writeln!(text, "  {repo}{}: {}", one.at, one.text);
+                let _ = writeln!(text, "  {one}: {}", one.text);
             }
         }
         for repo in &neighbours.missing {

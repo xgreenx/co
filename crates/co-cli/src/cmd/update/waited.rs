@@ -9,8 +9,8 @@ use co_core::{IfThere as _, Refusal, Sha};
 use co_github::Commit;
 use jiff::Timestamp;
 
-use super::main_git::MainGit;
 use super::version::{LIVE, Passed, Way};
+use crate::git_in::GitIn;
 
 /// The minutes of each change, the shortest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,10 +51,7 @@ impl Way<'_> {
         };
         let served = self.serves_since()?;
         let history = self.history(version)?;
-        let there = MainGit {
-            main: &history,
-            env: self.update.env,
-        };
+        let there = GitIn::of(&history, self.update.env);
         let range = format!("{}..{}", before.rev, version.rev);
         let told = there.git(&["log", "--first-parent", "--format=%ct", &range])?;
         let merged = told.lines().map(|line| {

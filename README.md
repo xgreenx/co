@@ -35,11 +35,11 @@ A member hears of a message from `co msg wait`. Its card, the short text that `c
 [Each version](https://github.com/xgreenx/co/releases) has a program for a Mac with an Apple chip. On any other machine, [build it](#build).
 
 ```sh
-curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin
-curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin.sha256
-shasum -a 256 -c co-aarch64-apple-darwin.sha256
-gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co
-chmod +x co-aarch64-apple-darwin
+curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin &&
+curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin.sha256 &&
+shasum -a 256 -c co-aarch64-apple-darwin.sha256 &&
+gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co &&
+chmod +x co-aarch64-apple-darwin &&
 ./co-aarch64-apple-darwin --version
 ```
 

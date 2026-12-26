@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use clap::Args;
 use co_core::daemon::{Socket, StoreId, StoreKind, ask};
 use co_core::{
-    Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, MANAGER, Pid, Presence, Refusal, SessionRecord,
+    Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, Pid, Presence, Refusal, SessionRecord,
     SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, TaskId, Wakes,
 };
 use co_ledger::stages::{self, Stages, StagesRoute};
@@ -39,6 +39,7 @@ use co_watch::ringing::Ringing;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;
 
+use crate::cmd::counted::Counted;
 use crate::cmd::msg::ANSWER;
 use crate::cmd::update::Job;
 use crate::wake::Resumer;
@@ -419,23 +420,8 @@ impl Machine {
     pub fn staff(home: &Home, directory: &Directory, roster: &Roster) -> Result<cuts::Staff, Refusal> {
         let state = RingState::read(&RingState::file(home))?;
         let records = SessionRecords(home.claude_sessions()).all()?;
-        let mut counted: BTreeSet<String> = directory.staff.keys().cloned().collect();
-        counted.extend(directory.roles.get(MANAGER).into_iter().flatten().cloned());
-        let sessions = counted
-            .iter()
-            .filter_map(|member| Some((member.clone(), state.current(&records, directory, member)?)))
-            .collect();
-        Ok(cuts::Staff {
-            projects: home.claude_projects(),
-            sessions,
-            counted,
-            lifted: roster
-                .lifted
-                .iter()
-                .map(|(member, at)| (member.clone(), SystemTime::from(jiff::Timestamp::from(*at))))
-                .collect(),
-            co: home.co().display().to_string(),
-        })
+        let counted = Counted::of(&state, &records, directory, &[]);
+        Ok(counted.staff(roster, home.claude_projects(), home.co().display().to_string()))
     }
 }
 

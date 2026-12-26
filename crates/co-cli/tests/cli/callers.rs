@@ -371,7 +371,8 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     fs::remove_dir_all(&copy)?;
     fs::rename(&git, &copy)?;
     let told = world.co(&["uses", "--name", "--dry-run"])?;
-    let both = own.replace("1 uses", "2 uses") + "  acme/site night.sh:1: send --dry-run all\n";
+    let both = own.replace("1 uses", "2 uses")
+        + "  acme/site night.sh:1 (not listed as public: tell the name alone): send --dry-run all\n";
     assert_eq!(told.stdout, both, "{told}");
     Ok(())
 }

@@ -44,15 +44,26 @@ impl WatchedRows {
     }
 }
 
-/// The rows that count now, shared by the parts that go by them: a clone gives the same ones.
+/// The rows that count now, shared by the parts that go by them: a clone gives the same ones. The default is a daemon's
+/// that watches nothing, whatever the file says.
 #[derive(Clone, Debug, Default)]
 pub struct LiveRows(Arc<RwLock<Held>>);
 
 #[derive(Debug, Default)]
 struct Held {
     rows: Arc<WatchedRows>,
-    /// Whether the daemon read the whole file as it started.
-    whole: bool,
+    read: FileRead,
+}
+
+/// What a daemon read of the file as it started.
+#[derive(Clone, Copy, Debug, Default)]
+enum FileRead {
+    /// Nothing: it watches nothing.
+    #[default]
+    Off,
+    /// Not all of it.
+    Part,
+    Whole,
 }
 
 /// What became of rows that stand now.
@@ -60,9 +71,9 @@ struct Held {
 pub enum TookRows {
     /// They count from now on.
     New,
-    /// They are those that count.
+    /// Nothing changes: they are those that count, or the daemon watches nothing.
     Same,
-    /// The daemon started without a part of the file and says so until its next start, or it watches nothing.
+    /// The daemon started without a part of the file and says so until its next start.
     NeedsStart,
 }
 
@@ -78,13 +89,16 @@ impl From<WatchedRows> for LiveRows {
 
 impl From<RowsRead> for LiveRows {
     fn from(RowsRead { runs, mains, stops }: RowsRead) -> LiveRows {
-        let whole = runs.is_some() && mains.is_some() && stops.is_some();
+        let read = match runs.is_some() && mains.is_some() && stops.is_some() {
+            true => FileRead::Whole,
+            false => FileRead::Part,
+        };
         let rows = Arc::new(WatchedRows {
             runs: runs.unwrap_or_default(),
             mains: mains.unwrap_or_default(),
             stops: stops.unwrap_or_default(),
         });
-        LiveRows(Arc::new(RwLock::new(Held { rows, whole })))
+        LiveRows(Arc::new(RwLock::new(Held { rows, read })))
     }
 }
 
@@ -97,13 +111,14 @@ impl LiveRows {
     /// Goes by `rows` from now on.
     pub fn take(&self, rows: WatchedRows) -> TookRows {
         let mut held = self.0.write().whole();
-        if !held.whole {
-            return TookRows::NeedsStart;
+        match held.read {
+            FileRead::Off => TookRows::Same,
+            FileRead::Part => TookRows::NeedsStart,
+            FileRead::Whole if *held.rows == rows => TookRows::Same,
+            FileRead::Whole => {
+                held.rows = Arc::new(rows);
+                TookRows::New
+            }
         }
-        if *held.rows == rows {
-            return TookRows::Same;
-        }
-        held.rows = Arc::new(rows);
-        TookRows::New
     }
 }

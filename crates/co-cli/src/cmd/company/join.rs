@@ -211,22 +211,21 @@ impl Joined {
 }
 
 impl Tools<'_> {
-    fn ran(&self, argv: Vec<String>, env: Env, input: &str) -> Result<Done, RunError> {
-        let command = Run::new(argv, CALL).cwd(self.folder).env(env);
-        System::default().run(&command.input(input)).and_then(Done::checked)
+    fn ran(&self, command: Run<'_>) -> Result<Done, RunError> {
+        System::default().run(&command.cwd(self.folder)).and_then(Done::checked)
     }
 
     /// What `git <args>` prints, trimmed.
     fn git(&self, args: &[&str]) -> Result<String, RunError> {
-        let argv = ["git"].iter().chain(args).map(|&word| word.to_owned()).collect();
-        let done = self.ran(argv, self.env.clone(), "")?;
+        let done = self.ran(Run::git(args, CALL).env(self.env.clone()))?;
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
     /// Runs `gh <args>` with `input` on its standard input.
     fn gh(&self, args: &[&str], input: &str) -> Result<(), Refusal> {
-        let argv = ["gh"].iter().chain(args).map(|&word| word.to_owned()).collect();
-        self.ran(argv, self.env.clone().past_closed_login(), input)?;
+        let argv = ["gh"].iter().chain(args).map(|&word| word.to_owned());
+        let env = self.env.clone().past_closed_login();
+        self.ran(Run::new(argv, CALL).env(env).input(input))?;
         Ok(())
     }
 

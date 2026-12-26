@@ -32,13 +32,13 @@ use super::cargo::FindsCargo as _;
 use super::faults::Faults;
 use super::fetch::{Release, Version};
 use super::live::{CompanyRequests, Offer, Offered, Requests};
-use super::main_git::MainGit;
 use super::pin::{FOLDER, LOCKED, PIN, Pin};
 use super::proofs::{CHECKOUT, Proofs, Tried};
 use super::trial::{Trial, Tries};
 use super::turn::Turn;
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
+use crate::git_in::GitIn;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The settings of a version's trial and of the look at it, in the build folder.
@@ -458,7 +458,7 @@ impl Way<'_> {
         let ours = main.repository()?;
         if let Some(request) = self.update.github.open_pr(&ours, &next.branch).at(Stage::Request)? {
             let request = request.to_string();
-            let open = self.update.github.pull_request(Some(&request), None, main.main);
+            let open = self.update.github.pull_request(Some(&request), None, main.folder);
             let open = open.at(Stage::Request)?;
             let tried = self.proofs().tried(&next.commit).at(Stage::Merge)?;
             let Some(tried) = tried.filter(|tried| tried.head == open.head_sha) else {
@@ -471,7 +471,7 @@ impl Way<'_> {
             if args.by_itself && open.draft {
                 // As it was opened: the call that did ended before it told the daemon, which makes it ready.
                 out.print(format_args!("{request} is open and not offered yet\n"))?;
-                let trials = Trials::of(&Build::at(main.main.join(BUILT))).at(Stage::Request)?;
+                let trials = Trials::of(&Build::at(main.folder.join(BUILT))).at(Stage::Request)?;
                 return Ok(End::Opened(Opened {
                     laid: tried.laid,
                     pr: open.reference,
@@ -551,11 +551,8 @@ impl Way<'_> {
         self.proofs().keep(version, FAULTS, &named)
     }
 
-    pub(crate) fn main(&self) -> MainGit<'_> {
-        MainGit {
-            main: &self.update.checkout,
-            env: self.update.env,
-        }
+    pub(crate) fn main(&self) -> GitIn<'_> {
+        GitIn::of(&self.update.checkout, self.update.env)
     }
 
     /// The commit that a pin's `manifest` names.
@@ -591,13 +588,10 @@ impl Way<'_> {
         self.leave(&checkout).at(Stage::Pin)?;
         let shown = checkout.display().to_string();
         // A program finds its company's settings through the git folder that a checkout shares, so this one has its own.
-        let from = main.main.display().to_string();
+        let from = main.folder.display().to_string();
         main.git(&["clone", "--quiet", "--shared", "--no-checkout", &from, &shown])
             .at(Stage::Pin)?;
-        let there = MainGit {
-            main: &checkout,
-            env: self.update.env,
-        };
+        let there = GitIn::of(&checkout, self.update.env);
         there
             .git(&["remote", "set-url", "origin", &main.address()?])
             .at(Stage::Pin)?;
@@ -952,7 +946,7 @@ pub(crate) struct Next {
 
 impl Next {
     /// That of `to`, where origin's main stands at `head`.
-    pub(crate) fn of(to: &To, main: &MainGit<'_>, (head, named): (&Sha, &Commit)) -> Result<Next, Refusal> {
+    pub(crate) fn of(to: &To, main: &GitIn<'_>, (head, named): (&Sha, &Commit)) -> Result<Next, Refusal> {
         match to {
             To::Version(version) => {
                 let repo = PROGRAM_REPOSITORY.parse()?;

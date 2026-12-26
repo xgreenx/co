@@ -112,6 +112,12 @@ fn main() -> Outcome<ExitCode> {
     let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
     let (disk, waits) = (disk::sample()?, waits::sample()?);
+    let [together, by_topic] = stream::sample(
+        company.crew(&room)?,
+        company.standing(&room)?,
+        waits.clone(),
+        disk.clone(),
+    )?;
     let mut stale = false;
     let answers = [
         (MembersRoute::NAME, json(&company.crew(&room)?)?),
@@ -139,15 +145,8 @@ fn main() -> Outcome<ExitCode> {
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
         (TableRoute::NAME, json(&table::sample()?)?),
-        (
-            StreamRoute::NAME,
-            json(&stream::sample(
-                company.crew(&room)?,
-                company.standing(&room)?,
-                waits.clone(),
-                disk.clone(),
-            )?)?,
-        ),
+        (StreamRoute::NAME, json(&together)?),
+        ("page.stream.by_topic", json(&by_topic)?),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();

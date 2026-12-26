@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use co_callers::{Beside, Found, TooManyNames, Used, Uses};
+use co_callers::{Beside, Found, Place, TooManyNames, Use, Used, Uses};
 use co_core::{Globs, Sha, System};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
@@ -176,6 +176,23 @@ fn a_name_taken_away_tells_who_uses_it_in_both_repositories() {
     assert_eq!(used[0].at.to_string(), format!("{ARGS}:30"));
     assert_eq!(used[0].uses[0].text, "shop order send --parcel-size 3 --now noon \\");
     assert_eq!(shop.told(&[("top_row", "first_row")]), [both_set("top-row gone", 5, 1)]);
+}
+
+/// Breaks: leave the mark off a repository that strangers do not read; or put it on one that they do, or on the change's
+/// own.
+#[test]
+fn a_place_in_a_repository_not_listed_as_public_says_so() {
+    let place = |repo: Option<&str>| Use {
+        repo: repo.map(|repo| repo.parse().expect("a repository")),
+        at: Place {
+            file: "run.sh".to_owned(),
+            line: 3,
+        },
+        text: String::new(),
+    };
+    let told = [None, Some("ada/co-page"), Some("ada/scripts")].map(|repo| place(repo).to_string());
+    let marked = "ada/scripts run.sh:3 (not listed as public: tell the name alone)";
+    assert_eq!(told, ["run.sh:3", "ada/co-page run.sh:3", marked]);
 }
 
 /// Breaks: go by the name in the code; or pass over an option that several commands take in.

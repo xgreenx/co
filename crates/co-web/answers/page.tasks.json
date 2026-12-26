@@ -150,6 +150,7 @@
         "all": 25
       },
       "spec": null,
+      "blockers": [],
       "prs": [
         {
           "owner": "acme",
@@ -172,8 +173,7 @@
           "day": "2026-05-02",
           "text": "The shop opens in one country first."
         }
-      ],
-      "blockers": []
+      ]
     },
     {
       "id": "T-0002",
@@ -390,6 +390,15 @@
         "all": 20
       },
       "spec": null,
+      "blockers": [
+        {
+          "id": "B1",
+          "by": "dev-2",
+          "what": "Which town comes second?",
+          "to": "owner",
+          "since": "2026-05-04T10:30:00+00:00"
+        }
+      ],
       "prs": [
         {
           "owner": "acme",
@@ -401,16 +410,7 @@
           "rows": []
         }
       ],
-      "decisions": [],
-      "blockers": [
-        {
-          "id": "B1",
-          "by": "dev-2",
-          "what": "Which town comes second?",
-          "to": "owner",
-          "since": "2026-05-04T10:30:00+00:00"
-        }
-      ]
+      "decisions": []
     },
     {
       "id": "T-0003",
@@ -437,9 +437,9 @@
         "all": 8
       },
       "spec": null,
+      "blockers": [],
       "prs": [],
-      "decisions": [],
-      "blockers": []
+      "decisions": []
     },
     {
       "id": "T-0004",
@@ -518,9 +518,9 @@
         "all": 6
       },
       "spec": null,
+      "blockers": [],
       "prs": [],
-      "decisions": [],
-      "blockers": []
+      "decisions": []
     },
     {
       "id": "T-0005",
@@ -544,9 +544,9 @@
       "merges_without_owner": true,
       "filled": null,
       "spec": null,
+      "blockers": [],
       "prs": [],
-      "decisions": [],
-      "blockers": []
+      "decisions": []
     }
   ],
   "bases": {

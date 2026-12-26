@@ -170,6 +170,20 @@ fn a_part_that_the_start_left_off_needs_a_start() -> Outcome {
     Ok(())
 }
 
+/// A daemon over a copy of a store watches nothing. Break: have it need a start for what it never read, and it takes no
+/// setting as it runs.
+#[test]
+fn a_daemon_that_watches_nothing_takes_the_other_files() -> Outcome {
+    let mut company = Company::open()?;
+    company.taking.watched = LiveRows::default();
+    assert_eq!(company.takes("runs.toml", RUNS)?, Took::Nothing);
+    assert_eq!(
+        company.takes("limits.toml", "")?,
+        Took::These(vec!["limits.toml".to_owned()])
+    );
+    Ok(())
+}
+
 /// Break: take it as any other approval, and the open store goes on with the writer of before.
 #[test]
 fn another_writer_of_the_store_needs_a_start() -> Outcome {

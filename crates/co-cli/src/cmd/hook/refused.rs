@@ -6,6 +6,7 @@ use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::PathBuf;
 
 use co_core::IfThere as _;
+use co_session::Content;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -109,7 +110,7 @@ enum Block {
     ToolResult {
         /// The answer; a refusal's is plain text.
         #[serde(default)]
-        content: Option<Answer>,
+        content: Option<Content<IgnoredAny>>,
         /// Whether the call failed.
         #[serde(default)]
         is_error: bool,
@@ -117,16 +118,6 @@ enum Block {
     /// Anything else.
     #[serde(other)]
     Other,
-}
-
-/// A tool's answer.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Answer {
-    /// Plain text.
-    Text(String),
-    /// Blocks, such as an image's.
-    Other(IgnoredAny),
 }
 
 impl Entry {
@@ -137,7 +128,7 @@ impl Entry {
         };
         let answers = entry.message.content.into_iter().filter_map(|block| match block {
             Block::ToolResult {
-                content: Some(Answer::Text(text)),
+                content: Some(Content::Text(text)),
                 is_error: true,
             } => Some(text),
             _ => None,

@@ -19,12 +19,12 @@ use co_store::store::Store;
 use co_web::Served;
 
 use super::beside::ACTS;
-use super::main_git::MainGit;
 use super::web::{Page, WEB, Web};
 use super::{CompanyDaemon, FOLDER};
 use crate::Context;
 use crate::cmd::msg::Print as _;
 use crate::cmd::settings::{Read, Setting};
+use crate::git_in::GitIn;
 
 /// How long one call of git or gh may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -437,11 +437,8 @@ impl Live<'_> {
     }
 
     /// The main checkout, as git reads and writes it.
-    fn here(&self) -> MainGit<'_> {
-        MainGit {
-            main: &self.main,
-            env: self.env,
-        }
+    fn here(&self) -> GitIn<'_> {
+        GitIn::of(&self.main, self.env)
     }
 }
 
