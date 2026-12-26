@@ -784,6 +784,26 @@ fn rounds_list_each_head_sent_back_with_its_last_request_and_positions() {
     );
 }
 
+/// Breaks: count the lifted verdict; or the approve that its giver took back with it.
+#[test]
+fn a_changes_that_another_lifted_counts_nowhere_and_nor_does_what_came_before_it() {
+    let mut case = Case::new();
+    case.review("peer", HEAD, Decision::Approve);
+    case.review("peer", HEAD, Decision::Changes);
+    let lifting = Verdict {
+        lifts: [(id("peer"), case.at)].into(),
+        ..case.typed_verdict("developer", HEAD, Decision::Approve, None)
+    };
+    case.by("other", lifting);
+    let task = case.task();
+    let Ok(ballots) = task
+        .turns(&mut NoCarry)
+        .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
+    let counted: Vec<&str> = ballots.keys().map(|(member, _)| *member).collect();
+    assert_eq!(counted, ["local_other"]);
+    assert!(task.asking(&pull(URL), &"developer".into()).is_empty());
+}
+
 #[test]
 fn a_changes_at_an_older_commit_takes_back_its_members_approve_at_the_head() {
     let peer = ("local_peer", "developer");
