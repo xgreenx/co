@@ -92,8 +92,7 @@ impl Handing {
         incoming.keep()
     }
 
-    /// The folder as it stands now. A member may put a link in the place of any folder that it writes in, and none is
-    /// followed.
+    /// The folder as it stands now, no part of its path below co's state a link.
     fn held(&self) -> io::Result<PlainFolder> {
         let below = self.folder.strip_prefix(&self.state).map_err(io::Error::other)?;
         PlainFolder::below(&self.state, below)

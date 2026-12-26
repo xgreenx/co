@@ -955,8 +955,7 @@ fn only_a_file_that_was_laid_is_taken() {
     }
 }
 
-/// Break: go by the path of the folder, and a link in its place, or in that of the one above it, has the daemon copy and
-/// delete the files of another folder.
+/// Break: go by the path of the folder.
 #[test]
 fn no_link_in_the_place_of_the_members_folder_is_followed() {
     let desk = Desk::open();
