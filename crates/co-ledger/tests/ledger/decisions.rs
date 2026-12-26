@@ -263,7 +263,9 @@ impl Records {
 
     fn title(&self, task: &str) -> String {
         let status = self.tasks.get(task).and_then(|files| files.get("status.md"));
-        Unit::title(task, status.map_or("", String::as_str))
+        let first = status.and_then(|text| text.lines().next());
+        let title = first.and_then(|line| line.strip_prefix(&format!("# {task} ")));
+        title.unwrap_or_default().to_owned()
     }
 
     /// The records `co recall` searches, in its order: `docs/decisions.md`, every task's files, every task's

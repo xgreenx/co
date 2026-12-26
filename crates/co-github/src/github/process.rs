@@ -9,7 +9,7 @@ use co_core::{Command, CommandRunner, Env, System};
 use crate::github::error::GitHubError;
 
 /// How long one `gh` or `git` call may take.
-const DEADLINE: Duration = Duration::from_secs(20);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
 
 /// A program `co` reads through, each call bounded by its deadline.
 pub(crate) struct Tool {
