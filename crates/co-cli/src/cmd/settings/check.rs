@@ -15,6 +15,7 @@ use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_store::hooks::HookFolder;
+use co_usage::tokens::PriceList;
 use co_web::{WebPage, sample};
 use regex::Regex;
 
@@ -230,6 +231,10 @@ impl Found {
         let Some(company) = text.and_then(|text| self.hold(&what, Settings::read(&file, &text))) else {
             return;
         };
+        let unknown = company.models().into_iter().filter(|(_, model)| !PriceList::lists(model));
+        self.wrong.extend(unknown.map(|(key, model)| {
+            format!("{what}: `{key}` of `models` under `[claude]` is {model}, a model co does not know")
+        }));
         // Settings that do not load are told where the lines are asked.
         if let Ok(config) = Config::load(build) {
             self.hold(&what, SecretValue::none_in(&company.claude_env, &config.approvals));

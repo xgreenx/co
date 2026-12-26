@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use clap::Args;
+use co_core::company::WAKE_MODEL;
 use co_core::daemon::{Socket, StoreId, StoreKind, ask};
 use co_core::{
     Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, Pid, Presence, Refusal, SessionRecord,
@@ -48,9 +49,6 @@ use crate::wake::Resumer;
 /// earlier ringer's.
 const LOCK: &str = "ring.lock";
 
-/// The model a wake runs on.
-const WAKE_MODEL: &str = "claude-opus-5-6";
-
 /// `co msg ring`: rings and wakes members for the co daemon's messages until stopped; launchd keeps it running.
 #[derive(Debug, Args)]
 pub struct Ring {
@@ -80,7 +78,7 @@ impl Ring {
         let servers = WakeServers::of(build).map_err(|e| refused(&e))?;
         let resume = Resume {
             co: home.co().display().to_string(),
-            model: WAKE_MODEL.to_owned(),
+            model: WAKE_MODEL.to_string(),
             folder: Wakes::of(&home).0,
             home: home.clone(),
             build: build.clone(),

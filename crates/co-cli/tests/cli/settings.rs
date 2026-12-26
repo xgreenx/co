@@ -647,6 +647,22 @@ fn the_room_co_asks_for_is_checked_with_its_file() -> Outcome {
     Ok(())
 }
 
+/// The models of `[claude]` are asked: a known one passes, an unknown one is a fault. Break: take any name, and a wake
+/// starts a claude that refuses the model.
+#[test]
+fn a_model_co_does_not_know_is_a_fault() -> Outcome {
+    let known = "program = \"claude\"\nmodels = { wake = \"claude-sonnet-5-6\" }";
+    let checkout = Checkout::open()?.turned("build/company.toml", "program = \"claude\"", known)?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    let unknown = "program = \"claude\"\nmodels = { judge = \"claude-opus-9\" }";
+    let faults = Checkout::open()?
+        .turned("build/company.toml", "program = \"claude\"", unknown)?
+        .faults()?;
+    let told = "- build/company.toml: `judge` of `models` under `[claude]` is claude-opus-9, a model co does not know";
+    assert_eq!(faults, [told]);
+    Ok(())
+}
+
 /// A hook of the company's own beside the printed ones is no fault. Break: hold each hook against the printed ones.
 #[test]
 fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
