@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
 use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
-use co_cli::cmd::hook::closed::{Closed, Places};
+use co_cli::cmd::hook::closed::{Bound, Closed, Places};
 use co_core::Home;
 use co_core::daemon::StoreId;
 use co_watch::duty::Duty as _;
@@ -106,6 +106,15 @@ impl Desk {
     fn refuses(&self, line: &str) -> Result<bool, Box<dyn Error>> {
         let answer = self.answer(line)?;
         Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    }
+
+    /// Whether the guard refuses `line` when it reads no more than `bound` where the daemon's list says nothing.
+    fn refuses_within(&self, bound: Bound, line: &str) -> Result<bool, Box<dyn Error>> {
+        let home = self.home.path();
+        let state = Home::at(home).state_dir(&StoreId::of(self.tasks.path())?);
+        let mut closed = Closed::of(self.main.path(), home)?.listed_in(Some(state));
+        closed.bound = bound;
+        Ok(closed.refused(line, &self.main.path().canonicalize()?, home).is_some())
     }
 }
 
@@ -705,6 +714,48 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
     ] {
         assert!(refused(line)?, "runs: {line}");
     }
+    Ok(())
+}
+
+/// Breaks: judge a command inside a line in the first and the last folder alone; or take a folder for the next one's
+/// where the line may not have gone there.
+#[test]
+fn a_command_inside_a_line_is_judged_in_each_folder_the_line_goes_to() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let home = desk.home.path();
+    for folder in ["notes/more", "drafts", ".vault"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    symlink(home, home.join("notes/up"))?;
+    let refused = |line: &str| -> Result<bool, Box<dyn Error>> {
+        let answer = desk.answer_in(home, line)?;
+        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    };
+    for line in [
+        "cd ~/notes; f=$(find . -type f | head -1); cd ~/drafts; ls",
+        "cd ~/notes && f=$(grep -r key .) && cd ~/drafts && cat \"$f\"",
+        "cd ~/notes; cd ~/drafts; f=$(find . -type f); cd ~/notes/more",
+    ] {
+        assert!(!refused(line)?, "refused: {line}");
+    }
+    for line in [
+        "cd ~/notes; cd ~; a=$(cat .vault/a); cd ~/drafts",
+        "cd ~/notes; cd ..; a=$(cat .vault/a); cd ~/drafts",
+        "cd ~/notes; cd up; a=$(cat .vault/a); cd ~/drafts",
+        "cd ~/notes; (cd more); cd up; a=$(cat .vault/a); cd ~/drafts",
+        "cd ~/notes; chdir ..; a=$(cat .vault/a); cd ~/drafts",
+        "cd ~/notes; cd ~/none; cd ~/drafts; a=$(cat ../.vault/a)",
+        "a=$(cat .vault/a); cd ~/notes; cd ~/drafts",
+        "cd ~/notes; cd ~/drafts ~; a=$(cat .vault/a); cd ~/notes",
+        "cd ~/notes; x=$(cat ../.vault/a; cd ~/drafts; echo $(ls)); cd ~/drafts",
+    ] {
+        assert!(refused(line)?, "runs: {line}");
+    }
+    let elsewhere = desk.answer("cd ~; a=$(cat .vault/a); cd ~/notes")?;
+    assert_eq!(
+        elsewhere.and_then(|answer| answer.permission_decision).as_deref(),
+        Some("deny")
+    );
     Ok(())
 }
 
@@ -1479,6 +1530,39 @@ fn what_a_rule_with_a_star_closes_is_found_at_any_depth() -> Outcome {
     Ok(())
 }
 
+/// A bound that a small folder goes past.
+const FEW: Bound = Bound {
+    names: 1_000,
+    time: Duration::from_secs(3),
+};
+
+/// Breaks: stop reading a new folder at the names that are read beside the list; or go on past the bound's time.
+#[test]
+fn a_large_folder_that_the_list_does_not_know_is_read_to_its_end() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
+    let work = desk.home.path().join("work");
+    let packages = work.join("a/node_modules/one");
+    fs::create_dir_all(&packages)?;
+    for name in 0..=40_000 {
+        fs::write(packages.join(name.to_string()), "")?;
+    }
+    desk.listed(Timestamp::now())?;
+    let lines = ["rm -rf ~/work/a/node_modules", "grep -r key ~/work/a/node_modules"];
+    for line in lines {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+        let none = Bound {
+            time: Duration::ZERO,
+            ..Bound::default()
+        };
+        assert!(desk.refuses_within(none, line)?, "runs: {line}");
+    }
+    fs::create_dir(packages.join(".box"))?;
+    for line in lines {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
 /// Breaks: take a disk that has too many names to say for one that holds nothing closed; or refuse what goes into no
 /// folder, or leaves the closed name out.
 #[test]
@@ -1486,7 +1570,7 @@ fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> O
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)","Read(~/work/**/seal)"]}}"#)?;
     let many = desk.home.path().join("work/a/many");
     fs::create_dir_all(&many)?;
-    for name in 0..=40_000 {
+    for name in 0..=FEW.names {
         fs::write(many.join(name.to_string()), "")?;
     }
     for line in [
@@ -1500,7 +1584,7 @@ fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> O
         "grep -r key ~/work/a",
         "grep -r --exclude=seal key ~/work/a",
     ] {
-        assert!(desk.refuses(line)?, "runs: {line}");
+        assert!(desk.refuses_within(FEW, line)?, "runs: {line}");
     }
     for line in [
         "find ~/work -type f -name '*.rs' | xargs grep -n key",
@@ -1511,7 +1595,7 @@ fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> O
         "grep -r --exclude-dir=.box --exclude=seal key ~/work/a",
         "find ~/other -type d | xargs grep -r key",
     ] {
-        assert!(!desk.refuses(line)?, "refused: {line}");
+        assert!(!desk.refuses_within(FEW, line)?, "refused: {line}");
     }
     Ok(())
 }
@@ -1546,7 +1630,7 @@ fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
 
     // A walk that began before the folder was made knows nothing of it.
     listed(now - SignedDuration::from_mins(30))?;
-    assert!(desk.refuses(search)?);
+    assert!(desk.refuses_within(FEW, search)?);
 
     let list = listed(now)?.join("closed-places.json");
     let read = fs::read_to_string(&list)?;
@@ -1554,12 +1638,12 @@ fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
     let left_out = read.replace(r#""unread":[]"#, &unread);
     assert_ne!(left_out, read);
     fs::write(&list, left_out)?;
-    assert!(desk.refuses(search)?, "a folder below failed to read");
+    assert!(desk.refuses_within(FEW, search)?, "a folder below failed to read");
 
     fs::write(&list, read)?;
-    assert!(!desk.refuses(search)?);
+    assert!(!desk.refuses_within(FEW, search)?);
     fs::write(desk.main.path().join(".claude/settings.json"), settings(".pail"))?;
-    assert!(desk.refuses(search)?);
+    assert!(desk.refuses_within(FEW, search)?);
     Ok(())
 }
 

@@ -12,6 +12,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use co_core::{Globs, IfThere as _, Refusal, pattern};
 use co_usage::shell::{Heredoc, Ran, Script, Then};
@@ -263,6 +264,28 @@ pub struct Closed {
     rules: Vec<Rule>,
     /// The daemon's folder, which has the list of [`Places`].
     state: Option<PathBuf>,
+    /// How far it looks for one line where the list says nothing.
+    pub bound: Bound,
+}
+
+/// How much is read on the disk for one line, to find what lies at any depth where the daemon's list says nothing. A
+/// line that needs more is taken to reach a closed place.
+#[derive(Clone, Copy, Debug)]
+pub struct Bound {
+    /// How many names.
+    pub names: usize,
+    /// For how long.
+    pub time: Duration,
+}
+
+impl Default for Bound {
+    fn default() -> Bound {
+        // The names of a large package folder, or of several copies of a repository.
+        Bound {
+            names: 200_000,
+            time: Duration::from_secs(3),
+        }
+    }
 }
 
 /// Why a line is refused.
@@ -340,6 +363,7 @@ impl Closed {
                 .collect::<Result<_, RuleError>>()
                 .map_err(|e| unread(e.to_string()))?,
             state: None,
+            bound: Bound::default(),
         })
     }
 
@@ -442,6 +466,8 @@ impl Closed {
             asks: None,
             moves: 0,
             settled: true,
+            surely: true,
+            stood: Vec::new(),
             matches: false,
             home,
             folder: folder.to_owned(),
@@ -797,13 +823,15 @@ const MOST_NAMES: usize = 20_000;
 /// How often the disk is asked for one line at most. What it was not asked for counts as there.
 const MOST_ASKED: usize = 4_000;
 
-/// The most names that are read for one line to find what lies at any depth.
+/// The most names that are read for one line beside the daemon's list.
 const MOST_WALKED: usize = 40_000;
 /// The part of the names still left for the line that is read for one folder where the daemon's list says what lies
 /// there: the look then finds what was made since, near the folder.
 const BESIDE: usize = 8;
 /// The names that have to be left after such a look: a line with fewer has looked at too many folders to say.
 const LEAST_LEFT: usize = 4_000;
+/// How many names of one folder are read between two looks at the clock.
+const TIMED: usize = 1_024;
 
 /// Whose wildcards a path has.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -825,8 +853,10 @@ struct Disk {
     filled: RefCell<HashMap<(String, Stars), Option<Paths>>>,
     /// What lies below a folder, the nearest first, by whether the list has it too, and whether it is all.
     below: RefCell<HashMap<(PathBuf, bool), (Paths, bool)>>,
-    /// How many names were read for `below`, of all its folders.
+    /// How many names were read for `below` beside the list, of all its folders.
     walked: Cell<usize>,
+    /// How much may still be read where the list says nothing.
+    bound: Cell<Bound>,
     /// The files that were seen: nothing lies below them.
     files: RefCell<HashSet<PathBuf>>,
     /// How often it was asked.
@@ -848,6 +878,7 @@ impl Disk {
         Disk {
             shut: shut.map(|rule| rule.stem.clone()).collect(),
             state: closed.state.clone(),
+            bound: Cell::new(closed.bound),
             ..Disk::default()
         }
     }
@@ -1009,35 +1040,54 @@ impl Disk {
         Some(found)
     }
 
-    /// How many names may still be read for this line.
+    /// How many names may still be read for this line beside the list.
     fn left(&self) -> usize {
         MOST_WALKED.saturating_sub(self.walked.get())
     }
 
-    /// What lies below `folder`, the nearest first, and whether it is all that is there: no more than [`MOST_WALKED`]
-    /// names are read for one line, and one part in [`BESIDE`] of what is left of them for a `listed` folder. What a link
-    /// leads to is no part of it.
+    /// What lies below `folder`, the nearest first, and whether it is all that is there. For a `listed` folder one part
+    /// in [`BESIDE`] of the names still left for the line is read, for another all that the line's [`Bound`] leaves. What
+    /// a link leads to is no part of it.
     fn below(&self, folder: &Path, listed: bool) -> (Paths, bool) {
         let asked = (folder.to_owned(), listed);
         if let Some((below, all)) = self.below.borrow().get(&asked) {
             return (Rc::clone(below), *all);
         }
-        let left = self.left();
-        let (below, all) = self.walk(folder, if listed { left / BESIDE } else { left });
+        let bound = self.bound.get();
+        let may = match listed {
+            true => Bound {
+                names: self.left() / BESIDE,
+                time: Duration::MAX,
+            },
+            false => bound,
+        };
+        let began = Instant::now();
+        let (below, read, all) = self.walk(folder, may);
+        match listed {
+            true => self.walked.set(self.walked.get() + read),
+            false => self.bound.set(Bound {
+                names: bound.names.saturating_sub(read),
+                time: bound.time.saturating_sub(began.elapsed()),
+            }),
+        }
         let below = Paths::from(below);
         self.below.borrow_mut().insert(asked, (Rc::clone(&below), all));
         (below, all)
     }
 
-    fn walk(&self, folder: &Path, most: usize) -> (Vec<PathBuf>, bool) {
+    /// What lies below `folder` as far as `may` lets it read, how many names it read, and whether that is all.
+    fn walk(&self, folder: &Path, may: Bound) -> (Vec<PathBuf>, usize, bool) {
         let (mut below, mut left) = (Vec::new(), VecDeque::from([folder.to_owned()]));
-        let before = self.walked.get();
+        let (began, mut read) = (Instant::now(), 0);
         while let Some(folder) = left.pop_front() {
+            if began.elapsed() > may.time {
+                return (below, read, false);
+            }
             // What doesn't read shows a search nothing either.
             for file in fs::read_dir(folder).into_iter().flatten().flatten() {
-                self.walked.set(self.walked.get() + 1);
-                if self.walked.get() - before > most {
-                    return (below, false);
+                read += 1;
+                if read > may.names || (read % TIMED == 0 && began.elapsed() > may.time) {
+                    return (below, read, false);
                 }
                 if file.file_type().is_ok_and(|kind| kind.is_dir()) && self.is_open(&file.path()) {
                     left.push_back(file.path());
@@ -1045,7 +1095,7 @@ impl Disk {
                 below.push(file.path());
             }
         }
-        (below, true)
+        (below, read, true)
     }
 }
 
@@ -1082,6 +1132,9 @@ impl Asks {
     }
 }
 
+/// How many folders that a line goes to are kept: each command inside it is read once for each.
+const STOOD: usize = 4;
+
 /// A look through one line.
 struct Look<'c> {
     closed: &'c Closed,
@@ -1092,6 +1145,11 @@ struct Look<'c> {
     moves: usize,
     /// Whether its next command surely runs in `folder`, as each one but the `cd` that its line begins with did.
     settled: bool,
+    /// Whether the line began with a `cd`, and each command since that may have changed the folder is a `cd` to a place
+    /// that surely is there: it runs in no folder but those that it `stood` in.
+    surely: bool,
+    /// The folders that it went to, up to [`STOOD`] of them.
+    stood: Vec<PathBuf>,
     /// Whether the command it reads matches wildcards itself.
     matches: bool,
     home: &'c Path,
@@ -1229,13 +1287,20 @@ impl Look<'_> {
     fn inner(&mut self, lines: &[Inner<'_>], started: &Path) -> Option<Named> {
         let ended = self.folder.clone();
         let within = self.within;
-        // A line that begins with its one `cd` has left the folder it started in before anything else ran.
-        let started = (!self.settled).then_some(started);
+        // A line that begins with a `cd` has left the folder it started in before anything else ran.
+        let (left, stood) = match self.depth {
+            1 => (self.surely, &*self.stood),
+            _ => (self.settled, &[][..]),
+        };
+        let mut folders = Vec::from_iter((!left).then(|| started.to_owned()));
+        folders.extend(stood.iter().cloned());
+        folders.push(ended.clone());
+        let mut seen = HashSet::new();
+        folders.retain(|folder| seen.insert(folder.clone()));
         let named = lines.iter().find_map(|Inner { line, as_file }| {
             self.within = within || !as_file || self.hands_on;
-            let folders = [started, Some(&*ended).filter(|ended| Some(*ended) != started)];
-            folders.into_iter().flatten().find_map(|folder| {
-                self.folder = folder.to_owned();
+            folders.iter().find_map(|folder| {
+                self.folder.clone_from(folder);
                 self.line(line)
             })
         });
@@ -1343,9 +1408,11 @@ impl Look<'_> {
         let goes = || ran.args.is_empty() && at(self.home, &self.folder, start(&ran.spelled)).is_dir();
         // Nor does a line tell what a program is whose name it reads from a variable.
         let unnamed = ran.spelled.contains('$');
+        let mut surely = false;
         if MOVERS.contains(&ran.program.as_str()) || unnamed || (!ran.spelled.is_empty() && goes()) {
             self.moves += 1;
             self.settled = false;
+            surely = mem::take(&mut self.surely);
         }
         if ran.program == "popd" {
             self.folder = self.pushed.pop().unwrap_or_else(|| mem::take(&mut self.folder));
@@ -1361,6 +1428,13 @@ impl Look<'_> {
                 let started = self.asks.as_ref().is_some_and(|asks| asks.starts);
                 self.settled =
                     started && self.moves == 1 && !to.is_some_and(|to| to.contains("..")) && self.stands_there();
+                self.surely = self.settled || surely && self.leads_to(&ran);
+                if !self.stood.contains(&self.folder) {
+                    self.surely &= self.stood.len() < STOOD;
+                    if self.stood.len() < STOOD {
+                        self.stood.push(self.folder.clone());
+                    }
+                }
             }
         }
         // Its program stands behind an option, as in `-e CODE`, or in the same word, as in `--eval=CODE`.
@@ -1368,6 +1442,13 @@ impl Look<'_> {
             return None;
         }
         ran.args.iter().find_map(|arg| self.code(arg))
+    }
+
+    /// Whether `ran` is a `cd` that surely ends in the folder the line has gone to, from wherever it starts.
+    fn leads_to(&self, ran: &Ran) -> bool {
+        let [to] = &ran.args[..] else { return false };
+        let whole = to.starts_with('/') || to == "~" || to.starts_with("~/");
+        ran.program == "cd" && whole && start(to) == to && !to.contains("..") && self.stands_there()
     }
 
     /// Whether the folder the line has gone to is one, with no link on the way there.
