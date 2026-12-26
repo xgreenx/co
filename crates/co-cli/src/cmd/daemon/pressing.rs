@@ -8,7 +8,7 @@ use std::{io, slice, thread};
 
 use co_core::company::REPOSITORY;
 use co_core::daemon::Handler;
-use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock};
 use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
@@ -86,10 +86,7 @@ impl LiveLooks {
             config: &self.config,
             build: &self.build,
             store: &self.store,
-            session: Session {
-                id: WATCHER.to_owned(),
-                claude: None,
-            },
+            session: Session::watcher(),
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
             questions: Box::new(&*self.room),

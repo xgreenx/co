@@ -3,19 +3,17 @@
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::daemon::ask;
 use co_core::{MANAGER, Refusal, ReminderId};
 use co_ledger::Reminders;
 use co_ledger::gripes::Mend;
 use co_ledger::reminders::{Found, Line, Look, Reminder};
-use co_messages::envelope::{Kind, Outgoing, SendRoute};
+use co_messages::envelope::Kind;
 use co_store::called::called;
 use co_store::order::Subtask;
 use co_store::roster::{Directory, Roster};
 use co_store::task::Tasks as _;
 
 use super::{Pen, RemindAdd, RemindCommand, RemindDone, RemindMove};
-use crate::cmd::msg::ANSWER;
 
 /// What `co remind` recorded. It reads as the line it prints.
 pub struct Reminded {
@@ -43,19 +41,11 @@ impl Broken {
     /// Tells the lead. Answers who got it.
     pub fn tell(&self, company: &crate::Company<'_>) -> Result<String, Refusal> {
         let Broken { row, lead, finding } = self;
-        let outgoing = Outgoing {
-            address: lead.clone(),
-            text: format!(
-                "A later look at {row} found that it works no more: {finding}\nOpen a row that mends it, first in the \
+        let text = format!(
+            "A later look at {row} found that it works no more: {finding}\nOpen a row that mends it, first in the \
                  order, or say why not."
-            ),
-            kind: Kind::Ask,
-            no_deadline: false,
-            merge: None,
-        };
-        let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
-        Ok(format!("{} with {}", names.join(", "), sent.id))
+        );
+        company.tell(lead, text, Kind::Ask)
     }
 }
 

@@ -72,6 +72,12 @@ impl<'lock> Command<'lock> {
         }
     }
 
+    /// git with `args`, given up on past `deadline`.
+    pub fn git(args: impl IntoIterator<Item = impl AsRef<str>>, deadline: Duration) -> Command<'lock> {
+        let args = args.into_iter().map(|arg| arg.as_ref().to_owned());
+        Command::new(["git".to_owned()].into_iter().chain(args), deadline)
+    }
+
     /// Run in `cwd`.
     pub fn cwd(mut self, cwd: impl AsRef<Path>) -> Command<'lock> {
         self.cwd = Some(cwd.as_ref().to_path_buf());

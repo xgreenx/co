@@ -12,8 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, WATCHER,
-    Whole as _,
+    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, Whole as _,
 };
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -415,10 +414,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
                 return Ok(());
             }
             let writer = Writer {
-                session: &Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                },
+                session: &Session::watcher(),
                 routing: &self.routing,
                 carry: &mut NoCarry,
             };
