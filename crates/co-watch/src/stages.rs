@@ -313,7 +313,7 @@ impl<G> StageReads<G> {
             let Some(reviewed) = reviewed else { continue };
             let left = reviewed.left(&ci.head, &self.config, standing, &mut kept.carried());
             let lacks = match left {
-                Ok(Left::Changes(_)) => Lacks::Changes,
+                Ok(Left::Changes) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),
                 Ok(Left::Line(_)) => Lacks::Nothing,
                 Err(error) => {

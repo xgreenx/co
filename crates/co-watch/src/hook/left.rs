@@ -11,8 +11,8 @@ use co_store::task::{Carries, ChangedPaths, MissingError, OwnChecks, Task};
 /// What a pull request waits for once its checks passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Left {
-    /// The answer to the changes these members ask for, by name.
-    Changes(Vec<String>),
+    /// The answer to the changes a member asks for.
+    Changes,
     /// An approve of each of these review groups; none where no approve that counts tells which it needs.
     Reviews(Option<Vec<Group>>),
     /// Its merge line, to this member.
@@ -73,14 +73,8 @@ impl Reviewed {
         let ballots = turns
             .ballots(&(&self.pr).into(), Some(head), None)
             .map_err(MissingError::Carry)?;
-        let against = ballots
-            .iter()
-            .filter(|(_, verdict)| verdict.decision != Decision::Approve);
-        let against: BTreeSet<&str> = against
-            .map(|((member, _), verdict)| self.task.reviewer(member, verdict))
-            .collect();
-        if !against.is_empty() {
-            return Ok(Left::Changes(against.into_iter().map(str::to_owned).collect()));
+        if ballots.values().any(|verdict| verdict.decision != Decision::Approve) {
+            return Ok(Left::Changes);
         }
         Ok(match turns.missing(&self.pr, head, &own)? {
             Some(missing) if missing.is_empty() => Left::Line(self.to),
