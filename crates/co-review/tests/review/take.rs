@@ -682,6 +682,16 @@ fn a_take_reads_the_plan_as_co_plan_last_wrote_it() -> Outcome {
             "A",
             "rows B",
         ),
+        (
+            "seven rows more, of which five are named",
+            ["C", "D", "E", "F", "G", "H", "I"]
+                .iter()
+                .fold(planned.clone(), |plan, id| {
+                    plan + &row_b.replace("| B. ", &format!("| {id}. "))
+                }),
+            "A",
+            "rows C, D, E, F, G and 2 more",
+        ),
     ] {
         fs::write(desk.path("plan.md"), &text)?;
         let said = desk.co("dev-9").take(desk.id(), row).refused();

@@ -72,7 +72,7 @@ impl Judged<'_> {
         let claude = home.claude();
         let session = Headless {
             program: &claude,
-            model: Model::Opus.id(),
+            model: Model::Judge.id(),
             prompt: Judged::SYSTEM,
             tools: "",
         };
@@ -81,7 +81,7 @@ impl Judged<'_> {
                 .env(Headless::env(parent, &KEPT).signed_in())
                 .cwd(room)
                 .input(self.input());
-        let Answer { text, spent } = Model::Opus.answer(runner, &command)?;
+        let Answer { text, spent } = Model::Judge.answer(runner, &command)?;
         Ok(Verdict {
             asked: self.asked(&text),
             listed: self.listed(&text),

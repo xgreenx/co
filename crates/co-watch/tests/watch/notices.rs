@@ -3833,6 +3833,13 @@ fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in
     });
     watched.event(Kind::CheckSuite, Some(9));
     watched.approve();
+    watched.ground.github.say(URL, comment("bo", 3));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(
+        watched.next(),
+        watched.commented("bo", 3),
+        "the first approve was read, and told nobody"
+    );
     watched
         .folder
         .decided(&watched.task, LEAD, Decision::Approve);

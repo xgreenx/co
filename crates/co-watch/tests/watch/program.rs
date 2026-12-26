@@ -1,12 +1,18 @@
 //! Which merges the program that runs holds, as git tells it from a copy of the repository.
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
+    Refusal,
+    Repo,
     Sha,
     company::PROGRAM_REPOSITORY,
 };
@@ -28,20 +34,23 @@ use co_github::{
 use co_watch::program::{
     Built,
     Program,
+    Serving,
 };
 use tempfile::TempDir;
 
 /// A program of which a GitHub in memory tells what it holds.
 pub(crate) struct Holding {
     github: Arc<FakeGitHub>,
+    repo: Repo,
     commit: String,
 }
 
 impl Holding {
-    /// The one built at `commit`.
-    pub(crate) fn of(github: &Arc<FakeGitHub>, commit: &str) -> Holding {
+    /// The one built at `commit` of `repo`.
+    pub(crate) fn of(github: &Arc<FakeGitHub>, repo: &Repo, commit: &str) -> Holding {
         Holding {
             github: Arc::clone(github),
+            repo: repo.clone(),
             commit: commit.to_owned(),
         }
     }
@@ -49,12 +58,29 @@ impl Holding {
 
 impl Program for Holding {
     fn holds(&self, commit: &Sha) -> Result<bool, GitHubError> {
-        let repo = PROGRAM_REPOSITORY.parse().expect("a repository");
-        self.github.contains(&repo, commit, &self.commit)
+        self.github.contains(&self.repo, commit, &self.commit)
     }
 
     fn brought(&self, _: &str) -> Result<Vec<Brought>, GitHubError> {
         Ok(Vec::new())
+    }
+}
+
+/// The programs that serve, as a test last put them.
+#[derive(Default)]
+pub(crate) struct Programs(Mutex<BTreeMap<Repo, Arc<dyn Program>>>);
+
+impl Programs {
+    /// The one of `repo` is now the one built at `commit`, of which `github` tells.
+    pub(crate) fn puts(&self, github: &Arc<FakeGitHub>, repo: &Repo, commit: &str) {
+        let program = Arc::new(Holding::of(github, repo, commit));
+        self.0.lock().unwrap().insert(repo.clone(), program);
+    }
+}
+
+impl Serving for Programs {
+    fn now(&self) -> Result<BTreeMap<Repo, Arc<dyn Program>>, Refusal> {
+        Ok(self.0.lock().unwrap().clone())
     }
 }
 

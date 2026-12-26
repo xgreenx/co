@@ -1,0 +1,1 @@
+- **`co costs` compares a command by the runs that did their work.** A refused run ends at once, so a version with many of them made the next one look slower. The table counts them in a column of their own, `refused`.

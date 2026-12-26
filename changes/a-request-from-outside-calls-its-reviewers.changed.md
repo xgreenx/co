@@ -1,0 +1,1 @@
+- **A new commit of a pull request from outside the company calls its reviewers,** whenever the request was linked. The call names whose verdict is of an older commit. Such a request is told as its author's to merge, also in a repository whose merges are the owner's.

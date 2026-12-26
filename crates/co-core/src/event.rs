@@ -466,6 +466,9 @@ pub struct SplitWhy {
     pub beside: String,
     /// Who tests while others write.
     pub tests: String,
+    /// Which open row that is near a new one is extended, or what differs; none where no row was near.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<String>,
 }
 
 /// A member heard of the task's news up to this line's time, which it is to tell the owner.
@@ -700,6 +703,30 @@ pub struct PrLinked {
     pub author: String,
 }
 
+/// A reviewed push that nothing stopped any more, written ahead of it: the change that its reviews let go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushLetGo {
+    /// The branch it lands on.
+    pub push: PushRef,
+    /// The commit it lands.
+    pub sha: Sha,
+    /// The commit the change was shown from.
+    pub base: Sha,
+}
+
+/// The verdicts on a push at one commit count on the PR opened from its branch at that commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushCounts {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The push.
+    pub push: PushRef,
+    /// The commit.
+    pub sha: Sha,
+    /// The commit its reviewers read the change from.
+    pub base: Sha,
+}
+
 /// The plan rows a linked PR is for, in place of those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
@@ -921,6 +948,14 @@ impl Verdict {
         match self.beside {
             Some(_) => ", beside the seats",
             None => "",
+        }
+    }
+
+    /// What stands behind it among the verdicts on a PR: the push it was given on, where it was not given on the PR.
+    pub fn given_on(&self) -> String {
+        match &self.subject {
+            Subject::Push(push) => format!(", given on {push}"),
+            _ => String::new(),
         }
     }
 
@@ -1183,6 +1218,7 @@ struct Named {
     subject: Option<String>,
     sha: Option<String>,
     base_sha: Option<String>,
+    base: Option<String>,
     since_base: Option<String>,
     since: Option<String>,
     commit: Option<String>,
@@ -1210,6 +1246,10 @@ impl Named {
             "pr-mends" => {
                 names_no::<PullRequestRef>(&named.url)
                     || names_no::<PullRequestRef>(&named.mends)
+            }
+            "push-let-go" | "push-counts" => {
+                names_no::<PullRequestRef>(&named.url)
+                    || [&named.sha, &named.base].into_iter().any(names_no::<Sha>)
             }
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
@@ -1300,6 +1340,8 @@ bodies! {
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
     PrMends => "pr-mends",
+    PushLetGo => "push-let-go",
+    PushCounts => "push-counts",
     PrLook => "pr-look",
     PrOutside => "outside",
     PrSettled => "settled",

@@ -342,6 +342,21 @@ impl Checkout {
     }
 }
 
+/// Break: print nothing where nothing is wrong, or the path as it was given: whoever stands in a clone takes the answer for
+/// one about their branch.
+#[test]
+fn the_check_says_first_which_checkout_it_read() -> Outcome {
+    let checkout = Checkout::open()?;
+    let folder = checkout.0.path().canonicalize()?;
+    let said = checkout.said()?;
+    let first = said.lines().next();
+    assert_eq!(
+        first,
+        Some(format!("Read in {}.", folder.display()).as_str())
+    );
+    Ok(())
+}
+
 /// Each kind of line is asked, and each wrong one is told. Break: leave a kind out of `Expected::unmet`.
 #[test]
 fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {

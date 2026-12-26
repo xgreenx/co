@@ -1080,6 +1080,64 @@ fn a_review_ask_passes_over_a_member_that_takes_no_reviews() {
     );
 }
 
+/// Breaks: choose the author of the change that an ask to its role links, the first with nothing to read; refuse the ask
+/// where nobody else of the role is there; or keep a notice or an ask by name from its author.
+#[test]
+fn an_ask_on_a_change_passes_over_who_wrote_it_while_another_can_answer() {
+    let link = "https://github.com/o/r/pull/7";
+    let ask = format!("does {link} hold?");
+    let written = |limits: Vec<Limit>| {
+        let desk = Desk::limited(StaffLimits {
+            limits,
+            ..StaffLimits::default()
+        });
+        let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+        let directory = Arc::make_mut(&mut reach.directory);
+        let author = directory
+            .names
+            .iter()
+            .find_map(|(session, name)| (name == "dev-a").then(|| session.clone()))
+            .expect("dev-a is a member");
+        let pr = link.parse().expect("a pull request");
+        directory.authors.insert(pr, author);
+        drop(reach);
+        desk
+    };
+    let off = || limit("me", Never::Anything);
+    let desk = written(vec![off()]);
+    desk.ask("dev-b", "first, this one")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let names = |name: &str| vec![name.to_owned()];
+    assert_eq!(
+        dispatched(desk.ask("developer", &ask)),
+        (names("dev-b"), vec![format!("dev-a wrote {link}")])
+    );
+    assert_eq!(
+        dispatched(desk.ask("developer", "does https://github.com/o/r/pull/8 hold?")),
+        (names("dev-a"), Vec::new()),
+        "another change"
+    );
+    assert_eq!(
+        dispatched(desk.ask("dev-a", &ask)),
+        (names("dev-a"), Vec::new())
+    );
+
+    let desk = written(vec![off()]);
+    desk.ask("dev-b", "first, this one")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        dispatched(desk.send("developer", &ask, Kind::Notice, false)),
+        (names("dev-a"), Vec::new()),
+        "a notice"
+    );
+    let alone = written(vec![off(), limit("dev-b", Never::Anything)]);
+    assert_eq!(
+        dispatched(alone.ask("developer", &ask)).0,
+        ["dev-a"],
+        "nobody else is there"
+    );
+}
+
 /// A message naming a repository a member never works on passes it over, in a link or in words; one naming a
 /// repository whose name only begins the same reaches it. With every member of the role kept, the send is refused with
 /// each limit.

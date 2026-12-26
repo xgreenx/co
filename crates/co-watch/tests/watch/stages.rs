@@ -266,7 +266,11 @@ impl Epic {
             settings: settings(StaffLimits::default()),
             build: Build::at(self._kept.path()),
             room,
-            program: Some(Arc::new(Holding::of(&github, BUILT))),
+            program: Some(Arc::new(Holding::of(
+                &github,
+                &PROGRAM_REPOSITORY.parse().unwrap(),
+                BUILT,
+            ))),
             held: Mutex::default(),
             line: Arc::new(line),
             last: LastTold::open(self._kept.path().join(LastTold::FILE)),

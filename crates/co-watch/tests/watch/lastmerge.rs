@@ -77,12 +77,11 @@ use co_watch::{
         LastMergeTold,
         Looks,
     },
-    program::Program,
 };
 
 use crate::{
     duties::Desk,
-    program::Holding,
+    program::Programs,
 };
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
@@ -162,7 +161,7 @@ impl Case {
             asked: Arc::default(),
             full: Arc::default(),
         };
-        let duty = Case::duty(&desk, &kept, FakeGitHub::new(), None);
+        let duty = Case::duty(&desk, &kept, FakeGitHub::new(), Arc::default());
         let case = Case { desk, kept, duty };
         case.plan(TAKEN);
         case.takes();
@@ -180,32 +179,26 @@ impl Case {
     fn duty(
         desk: &Desk,
         kept: &Kept,
-        github: FakeGitHub,
-        program: Option<&str>,
+        github: impl Into<Arc<FakeGitHub>>,
+        serving: Arc<Programs>,
     ) -> LastMerge<FakeGitHub, Kept> {
         let store = desk.store.reading();
         let staff = Arc::new(KeptStaff::of(Arc::clone(store)));
         let sends = desk.duties.sends.clone();
-        let github = Arc::new(github);
-        LastMerge::new(
-            staff,
-            sends,
-            Arc::clone(&github),
-            program
-                .map(|commit| Arc::new(Holding::of(&github, commit)) as Arc<dyn Program>),
-            kept.clone(),
-        )
+        LastMerge::new(staff, sends, github.into(), serving, kept.clone())
     }
 
     /// A program built at `program` serves, on a GitHub where request `url` merged as `merge`, a commit that the
     /// program's history holds where `holds` says so.
     fn serves(&mut self, program: &str, url: &str, merge: Option<&str>, holds: bool) {
-        self.duty = Case::duty(
-            &self.desk,
-            &self.kept,
-            Case::telling(program, url, merge, holds),
-            Some(program),
-        );
+        self.served_by(Case::telling(program, url, merge, holds), url, program);
+    }
+
+    /// The program built at `program` of the repository of `url` serves, on `github`.
+    fn served_by(&mut self, github: FakeGitHub, url: &str, program: &str) {
+        let (github, serving) = (Arc::new(github), Arc::new(Programs::default()));
+        serving.puts(&github, &pull(url).repo, program);
+        self.duty = Case::duty(&self.desk, &self.kept, github, serving);
     }
 
     /// The GitHub that [`Case::serves`] asks.
@@ -227,7 +220,7 @@ impl Case {
         github.settled.insert(url.to_owned(), settled);
         if let Some(merge) = merge {
             let asked = (
-                PROGRAM_REPOSITORY.to_string(),
+                pull(url).repo.to_string(),
                 commit_id(merge).to_string(),
                 program.to_owned(),
             );
@@ -464,7 +457,7 @@ fn a_merge_that_the_daemon_did_not_see_has_its_look_after_the_next_start() {
     case.links(URL);
     assert_eq!(case.told(), []);
     case.settles(URL, PrState::Merged);
-    case.duty = Case::duty(&case.desk, &case.kept, FakeGitHub::new(), None);
+    case.duty = Case::duty(&case.desk, &case.kept, FakeGitHub::new(), Arc::default());
     case.told();
     assert!(case.looked());
 }
@@ -631,6 +624,52 @@ fn a_ripe_look_goes_to_those_who_help_first_and_never_to_its_builder() {
     case.serves("aa", url, Some("cc"), false);
     case.desk.at("2026-12-17T14:00:00Z");
     assert_eq!(case.told(), [], "an older program serves again");
+}
+
+/// The page changes while the daemon runs, and an update may put the page before back. Breaks: offer the look before the page
+/// that serves holds the merge; go on with what served at the daemon's start; or let a repository wait of which nothing is
+/// known to serve.
+#[test]
+fn a_look_at_the_page_is_open_while_the_page_that_serves_holds_it() {
+    let mut case = Case::merged();
+    case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
+    let mut github = Case::telling("aa", URL, Some("cc"), false);
+    let page = &pull(URL).repo;
+    let newer = (
+        page.to_string(),
+        commit_id("cc").to_string(),
+        "bb".to_owned(),
+    );
+    github.holds.insert(newer);
+    let (github, serving) = (Arc::new(github), Arc::new(Programs::default()));
+    serving.puts(&github, page, "aa");
+    case.duty = Case::duty(
+        &case.desk,
+        &case.kept,
+        Arc::clone(&github),
+        Arc::clone(&serving),
+    );
+    case.told();
+    assert_eq!(
+        (case.told(), case.looked()),
+        (vec![], true),
+        "the older page"
+    );
+    serving.puts(&github, page, "bb");
+    assert_eq!(case.hearers(), ["local_dev-2", "local_dev-3"]);
+    serving.puts(&github, page, "aa");
+    case.desk.at("2026-12-17T14:00:00Z");
+    assert_eq!(case.told(), [], "the older page is back");
+
+    let mut unnamed = Case::merged();
+    unnamed.rest(&[("dev-2", "developer")]);
+    unnamed.serves("aa", &program(), Some("cc"), false);
+    unnamed.told();
+    assert_eq!(
+        unnamed.hearers(),
+        ["local_dev-2"],
+        "nothing tells what serves"
+    );
 }
 
 /// Break: keep the developers waiting for helpers that are not there.
@@ -855,7 +894,7 @@ fn a_merge_that_was_not_read_is_ripe_once_its_accounts_limit_is_back() {
     github
         .paused
         .extend(PROGRAM_REPOSITORY.split('/').next().map(str::to_owned));
-    case.duty = Case::duty(&case.desk, &case.kept, github, Some("bb"));
+    case.served_by(github, url, "bb");
     case.told();
     assert_eq!(case.told(), []);
     case.serves("bb", url, Some("cc"), true);
