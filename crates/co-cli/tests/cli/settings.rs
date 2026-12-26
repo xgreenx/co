@@ -1669,7 +1669,8 @@ fn a_head_hides_no_file_from_the_check() -> Outcome {
     Ok(())
 }
 
-/// Breaks: move it past a file changed by hand, a version under way, a merge that says not yet, or a fault that it has not.
+/// Breaks: move it past a file changed by hand, a version under way, a merge that says not yet, or a fault that it has not;
+/// tell one fault in other words after each merge.
 #[test]
 fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     let origin = Origin::open()?;
@@ -1723,6 +1724,12 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
         return Err("a fault of the settings".into());
     };
     assert!(why.contains(STALE.1), "{why}");
+    origin.commit("main", "docs/org.md", "A line beside it.\n")?;
+    assert_eq!(
+        origin.follows()?,
+        Followed::Held(why),
+        "one fault, whatever merged since"
+    );
     let mended = fs::read_to_string(at.join("build/templates/brief/developer.md"))?.replacen(STALE.0, "", 1);
     fs::write(at.join("build/templates/brief/developer.md"), mended)?;
     Origin::git(at, &["commit", "--quiet", "--all", "--message", "mended"])?;
