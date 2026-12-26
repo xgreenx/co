@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
 
+# The called workflow stops an older run by itself. A `concurrency` here with its group would make the run wait for itself.
 jobs:
   callers:
     uses: <program>/.github/workflows/callers.yml@main
