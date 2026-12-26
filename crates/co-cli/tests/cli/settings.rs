@@ -993,8 +993,8 @@ fn a_copy_of_a_build_s_program_serves_the_sample_by_the_note_of_its_place() -> O
 }
 
 /// `co update` writes the settings its own program lacks, as origin's main holds them, and starts again with them: here
-/// it then stops, as the checkout is off main. Asked for a name alone, it prints that. Breaks: refuse the update like any
-/// other command; or start it again with `update` alone.
+/// it then stops, as the checkout is off main. Asked to try a program alone, it looks for that one. Breaks: refuse the
+/// update like any other command; or start it again with `update` alone.
 #[test]
 fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
     let installed = Installed::open()?;
@@ -1017,17 +1017,13 @@ fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
 
     fs::remove_file(installed.file()?)?;
-    fs::create_dir(root.join("build/co"))?;
-    let pin = format!("[dependencies]\nco-cli = {{ git = \"https://github.com/ada/co\", rev = \"{BUILD}\" }}\n");
-    fs::write(root.join("build/co/Cargo.toml"), pin)?;
     let ran = Command::new(installed.program()?)
-        .args(["update", "name", "."])
+        .args(["update", "try", "no-program"])
         .env("HOME", &root)
         .current_dir(&root)
         .output()?;
     let said = String::from_utf8(ran.stderr)?;
-    let named = String::from_utf8(ran.stdout)?;
-    assert!(ran.status.success() && named.starts_with("co-"), "{named}{said}");
+    assert!(said.contains("no-program") && !said.contains("is on aside"), "{said}");
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
     Ok(())
 }
