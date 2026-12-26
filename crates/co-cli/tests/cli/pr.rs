@@ -927,16 +927,14 @@ fn a_further_request_goes_to_reviewers_only_with_a_reason() {
         let call = [&call, more].concat();
         joining.case.co("developer", &call, &joining.checkout.path())
     };
+    // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
+    let passes = |ran: &Ran| ran.err.contains("no App token");
     let ran = opens(&["Why it is.", "--draft"]);
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(passes(&ran), "{}", ran.err);
     let ran = opens(&["Why it is."]);
-    assert_ne!(ran.code, Some(0), "{}", ran.out);
     let nearest = format!("nearest is https://github.com/{REPO}/pull/11 ");
-    assert!(
-        ran.err.contains("has 5 open requests") && ran.err.contains(&nearest),
-        "{}",
-        ran.err
-    );
+    assert!(!passes(&ran) && ran.err.contains("has 5 open requests"), "{}", ran.err);
+    assert!(ran.err.contains(&nearest), "{}", ran.err);
     let ran = opens(&["Alone: main is red"]);
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(passes(&ran), "{}", ran.err);
 }
