@@ -1287,6 +1287,22 @@ fn a_script_gets_the_files_as_they_were_when_the_run_was_added() {
     assert!(output.contains("as added\ncargo test two words at 1\n"), "{output}");
 }
 
+/// Break: give the run's place before the environment it starts with.
+#[test]
+fn a_script_started_from_within_another_run_gets_its_own_place() {
+    let machine = Machine::new();
+    let script = machine.path("script");
+    script.script("#!/bin/sh\necho at $CO_RUN_PLACE\n").expect("a script");
+    let outer = Path::new("9");
+    let run = machine.add_with(
+        machine.what(&["cargo", "test"]),
+        &[(SCRIPT, &script), ("CO_RUN_PLACE", outer)],
+    );
+    assert_eq!(machine.ended(run), State::Ended(End::Passed));
+    let output = machine.output(run);
+    assert!(output.contains("at 1\n"), "{output}");
+}
+
 /// Breaks: name cargo's own path; leave out where cargo put it; keep a test's program; keep those of a build that failed; let the clone's earlier ones
 /// stay; let those of a day ago stay.
 #[test]
