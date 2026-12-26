@@ -5,7 +5,7 @@ use std::os::fd::AsFd;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, RunError};
+use co_core::{Command, CommandRunner, Done, Env, RunError, Say};
 
 /// How long a git of the store may run.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
@@ -83,6 +83,15 @@ impl<'a> Git<'a> {
     /// git for `args`, however it ended.
     pub(crate) fn ask(&self, args: &[&str]) -> Result<Done, RunError> {
         self.process.run(&self.command(args, None))
+    }
+
+    /// git for `args` in a talk, however it ended: `next` tells what is said to it by all it answered so far.
+    pub(crate) fn talk(
+        &self,
+        args: &[&str],
+        next: impl Fn(&[u8]) -> Say + Send + Sync + 'static,
+    ) -> Result<Done, RunError> {
+        self.process.run(&self.command(args, None).talk(next))
     }
 
     /// The command for `args`, with `paths` on its standard input and the lock it holds.

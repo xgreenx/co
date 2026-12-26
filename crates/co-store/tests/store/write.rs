@@ -71,6 +71,11 @@ impl<'c> Call<'c> {
         System::default().run(self.command)
     }
 
+    /// Whether it holds the store lock.
+    fn holds(&self) -> bool {
+        !format!("{:?}", self.command).contains("held: None")
+    }
+
     /// Whether `arg` is one of its arguments, as a commit's subject.
     fn names(&self, arg: &str) -> bool {
         self.command.argv().iter().any(|each| each == arg)
@@ -413,7 +418,7 @@ fn a_commit_git_refuses_takes_the_write_back() {
     let refusing = Arc::new(AtomicBool::new(true));
     let refuses = Arc::clone(&refusing);
     let store = fixture.store_with(Watched::new(move |call| {
-        if call.sub == "commit" && refuses.load(Ordering::SeqCst) {
+        if call.sub == "fast-import" && refuses.load(Ordering::SeqCst) {
             return Err(refused());
         }
         call.run()
@@ -462,11 +467,11 @@ fn a_write_whose_commit_cannot_be_told_may_stand() {
         let (publish, started) = Started::of(fixture.root());
         let store = fixture.store_with(Watched::new(move |call| {
             let failing = fails.load(Ordering::SeqCst);
-            if failing && call.sub == "commit" && !commits {
+            if failing && call.sub == "fast-import" && !commits {
                 return Err(refused());
             }
             let done = call.run()?;
-            if failing && (call.sub == "commit" || call.sub == "ls-tree") {
+            if failing && (call.sub == "fast-import" || call.sub == "ls-tree") {
                 return Err(given_up());
             }
             Ok(done)
@@ -495,7 +500,7 @@ fn a_git_given_up_on_after_it_committed_keeps_the_write() {
     let fixture = GitStore::opened();
     let store = fixture.store_with(Watched::new(|call| {
         let done = call.run()?;
-        if call.sub == "commit" {
+        if call.sub == "fast-import" {
             return Err(given_up());
         }
         Ok(done)
@@ -644,28 +649,27 @@ fn a_write_asks_for_no_signature() {
 }
 
 #[test]
-fn a_git_that_cannot_take_the_index_fails_the_write_and_names_why() {
+fn an_index_that_git_cannot_take_stops_the_write_after_and_names_why() {
     let fixture = GitStore::opened();
     fs::write(fixture.root().join(".git/index.lock"), "").expect("a lock file");
+    fixture.store().send_back().expect("a write takes no index");
+    let landed = fixture.head();
     let error = fixture.store().send_back().expect_err("git cannot take the index");
     assert!(matches!(error, StoreError::Git(RunError::Failed { .. })), "{error:?}");
     assert!(error.to_string().contains("index.lock"), "{error}");
     fs::remove_file(fixture.root().join(".git/index.lock")).expect("the lock file goes");
-    assert_eq!(fixture.status(), "");
-    assert_eq!(fixture.head(), fixture.base);
+    assert_eq!(fixture.head(), landed);
+    fixture.next_write();
 }
 
 #[test]
 fn a_line_forged_after_co_appended_its_own_is_taken_out_of_the_commit() {
     let fixture = GitStore::opened();
     let root = fixture.root().to_owned();
-    let said = fixture.during("add", 0, move || {
+    fixture.during("fast-import", 0, move || {
         forge(&root.join(LOG));
     });
-    assert!(
-        said.contains("dropped a change no co write committed path=T-0001/events.jsonl"),
-        "{said}"
-    );
+    fixture.next_write();
     fixture.assert_only_the_write();
 }
 
@@ -673,9 +677,10 @@ fn a_line_forged_after_co_appended_its_own_is_taken_out_of_the_commit() {
 fn a_log_flagged_just_before_the_commit_is_committed_with_the_write() {
     let fixture = GitStore::opened();
     let root = fixture.root().to_owned();
-    fixture.during("add", 0, move || {
+    fixture.during("fast-import", 0, move || {
         git(&root, &["update-index", "--skip-worktree", LOG]);
     });
+    fixture.next_write();
     fixture.assert_only_the_write();
 }
 
@@ -698,16 +703,15 @@ fn a_change_that_a_flag_hides_is_dropped_before_the_write_decides() {
 }
 
 /// A git that reads can outlive a killed writer and write the index beside the next one. The three meet, so none waits
-/// for another. Breaks: start them on threads of their own without the lock; ask them in turn.
+/// for another. The first three settle a store that no write counted yet, the next three ask before the write takes the
+/// lock. Breaks: start them on threads of their own without the lock; ask them in turn.
 #[test]
-fn the_questions_before_a_write_are_asked_at_once_and_each_holds_the_lock() {
+fn the_questions_of_a_write_are_asked_at_once_and_those_under_the_lock_hold_it() {
     let fixture = GitStore::opened();
     let (meet, met) = mpsc::channel();
     let gates = Mutex::new(Vec::new());
     let store = fixture.store_with(Watched::new(move |call| {
         if ["for-each-ref", "ls-files", "status"].contains(&call.sub) {
-            let asked = format!("{:?}", call.command);
-            assert!(!asked.contains("held: None"), "{asked}");
             let (opens, gate) = mpsc::channel::<()>();
             let mut open = gates.lock().expect("the gates");
             open.push(opens);
@@ -717,20 +721,170 @@ fn the_questions_before_a_write_are_asked_at_once_and_each_holds_the_lock() {
             drop(open);
             // It ends once the third is here and lets every gate go.
             let alone = gate.recv_timeout(Duration::from_secs(20)) == Err(mpsc::RecvTimeoutError::Timeout);
-            meet.send(!alone).expect("the test listens");
+            meet.send((call.holds(), !alone)).expect("the test listens");
         }
         call.run()
     }));
-    store.send_back().expect("the write");
+    store.send_back().expect("the first write");
+    store.send_back().expect("the next");
     drop(store);
-    assert_eq!(met.iter().collect::<Vec<_>>(), [true; 3]);
+    assert_eq!(
+        met.iter().collect::<Vec<_>>(),
+        [[(true, true); 3], [(false, true); 3]].concat()
+    );
+}
+
+/// The status that a write asked for before it took the lock says nothing of what came between: a writer that was at
+/// work then and was cut since, by an odd number in the lock's file or by one that doesn't read, or one that began and was
+/// cut since. Break: compare the two numbers alone, or compare none.
+#[test]
+fn a_line_that_a_cut_writer_left_after_the_look_is_dropped() {
+    for (number, since) in [
+        ("7\n", "7\n"),
+        ("", ""),
+        ("12345 and more\n", "12345 and more\n"),
+        ("8\n", "9\n"),
+    ] {
+        let fixture = GitStore::opened();
+        fixture.next_write();
+        fs::write(fixture.root().join(".lock"), number).expect("the number");
+        let (log, lock) = (fixture.root().join(LOG), fixture.root().join(".lock"));
+        let looks = AtomicUsize::new(0);
+        let store = fixture.store_with(Watched::new(move |call| {
+            if call.sub != "status" || looks.fetch_add(1, Ordering::SeqCst) > 0 {
+                return call.run();
+            }
+            // The cut writer let the lock go before this write took it.
+            let file = fs::File::open(&lock).expect("the lock file");
+            let done = file.try_lock().is_ok().then(|| {
+                let done = call.run();
+                fs::write(&lock, since).expect("the number since");
+                done
+            });
+            forge(&log);
+            done.unwrap_or_else(|| call.run())
+        }));
+        let (written, _) = Warnings::during(|| {
+            store.write(|write| {
+                assert!(!write.read_log(TASK)?.contains("forged"), "{number:?}");
+                write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")
+            })
+        });
+        written.expect("the write");
+        fixture.assert_only_the_write();
+    }
+}
+
+/// Breaks: take the look's answer though a write landed since, or though a commit that no writer counted did.
+#[test]
+fn a_commit_between_the_look_and_the_lock_stays_below_the_write() {
+    for counted in [true, false] {
+        let fixture = GitStore::opened();
+        fixture.next_write();
+        let root = fixture.root().to_owned();
+        let other = fixture.store();
+        let looks = AtomicUsize::new(0);
+        let store = fixture.store_with(Watched::new(move |call| {
+            let done = call.run();
+            if call.sub == "status" && looks.fetch_add(1, Ordering::SeqCst) == 0 {
+                match counted {
+                    true => other.judge("theirs"),
+                    false => drop(git(&root, &["commit", "-q", "--allow-empty", "-m", "T-0001: verdict"])),
+                }
+            }
+            done
+        }));
+        let (written, _) = Warnings::during(|| store.send_back());
+        written.expect("the write");
+        assert_eq!(
+            fixture.subjects()[1..],
+            ["T-0001: verdict", "T-0001: verdict; messages: message"],
+            "{counted}"
+        );
+        assert_eq!(fixture.committed(LOG).contains("theirs"), counted);
+        fixture.assert_only_the_write();
+    }
+}
+
+/// Break: move the mark though the branch did not take the commit, and the next write finds a branch that lost lines.
+#[test]
+fn a_branch_moved_beside_co_during_the_commit_leaves_the_mark() {
+    let fixture = GitStore::opened();
+    fixture.next_write();
+    let marked = fixture.git(&["rev-parse", MARK]);
+    let root = fixture.root().to_owned();
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "fast-import" {
+            git(&root, &["commit", "-q", "--allow-empty", "-m", "beside"]);
+        }
+        call.run()
+    }));
+    store.send_back().expect_err("the branch moved on");
+    assert_eq!(fixture.git(&["rev-parse", MARK]), marked);
+    assert_eq!(fixture.status(), "");
+    fixture.next_write();
+    assert!(!fixture.committed(LOG).contains(r#""changes""#));
+}
+
+/// The writer's git hears nothing from `cut` on. Breaks: commit without `feature done`, and a write whose talk was cut
+/// lands; move the mark before the branch; or leave git's report of the cut.
+#[test]
+fn a_talk_cut_short_lands_whole_or_not_at_all() {
+    for (cut, lands) in [("checkpoint", false), ("done", true)] {
+        let fixture = GitStore::opened();
+        fixture.next_write();
+        let tools = fixture.outside().join("tools");
+        fs::create_dir(&tools).expect("the tools' folder");
+        let path = env::var("PATH").expect("the PATH");
+        tools
+            .join("git")
+            .script(&format!(
+                "#!/bin/sh\nPATH='{path}'\ncase \" $* \" in *' fast-import '*) while IFS= read -r line; do\n\
+                 [ \"$line\" = {cut} ] && break; printf '%s\\n' \"$line\"; done | git \"$@\"; exit ;; esac\n\
+                 exec git \"$@\"\n"
+            ))
+            .expect("the writer's git");
+        let ended = fixture
+            .cut_writer(usize::MAX, SEND_BACK)
+            .env("PATH", format!("{}:{path}", tools.display()))
+            .status()
+            .expect("the writer runs");
+        assert_eq!(ended.success(), lands, "{cut}");
+        let reports = fs::read_dir(fixture.root().join(".git")).expect("the git folder");
+        let names = reports.map(|entry| entry.expect("an entry").file_name());
+        let left: Vec<OsString> = names
+            .filter(|name| name.to_string_lossy().starts_with("fast_import_crash"))
+            .collect();
+        assert!(left.is_empty(), "{cut}: {left:?}");
+        assert_eq!(fixture.committed(LOG).contains(r#""changes""#), lands, "{cut}");
+        assert_eq!(fixture.status(), "", "{cut}");
+        fixture.next_write();
+        assert_eq!(fixture.git(&["rev-parse", MARK]).trim(), fixture.head(), "{cut}");
+        assert_eq!(fixture.committed(LOG).contains(r#""changes""#), lands, "{cut}");
+    }
+}
+
+/// Break: commit the edit from an index that lacks the write before it, and that commit takes the write's lines out.
+#[test]
+fn an_edit_after_a_write_whose_index_stayed_behind_keeps_the_write() {
+    let fixture = GitStore::opened();
+    let store = fixture.store_with(Watched::new(|call| match call.sub {
+        "update-index" => Err(refused()),
+        _ => call.run(),
+    }));
+    store.send_back().expect("the write");
+    assert_ne!(fixture.status(), "", "the index stayed behind");
+    fs::write(fixture.root().join("T-0001/intake.md"), "# mine\n").expect("an edit");
+    fixture.next_write();
+    assert_eq!(fixture.committed("T-0001/intake.md"), "# mine\n");
+    fixture.assert_only_the_write();
 }
 
 #[test]
 fn a_forged_file_staged_just_before_the_commit_is_no_part_of_it() {
     let fixture = GitStore::opened();
     let root = fixture.root().to_owned();
-    fixture.during("add", 0, move || {
+    fixture.during("fast-import", 0, move || {
         fs::create_dir(root.join("T-0777")).expect("a folder");
         fs::write(root.join("T-0777/events.jsonl"), format!("{FORGED}\n")).expect("a forged log");
         git(&root, &["add", "-f", "T-0777/events.jsonl"]);
@@ -804,32 +958,12 @@ fn an_edit_of_an_older_message_log_is_dropped() {
 }
 
 #[test]
-fn edits_at_every_try_stop_the_write() {
-    let fixture = GitStore::opened();
-    let root = fixture.root().to_owned();
-    let tries = Arc::new(AtomicUsize::new(0));
-    let tried = Arc::clone(&tries);
-    let store = fixture.store_with(Watched::new(move |call| {
-        if call.sub == "add" {
-            tried.fetch_add(1, Ordering::SeqCst);
-            forge(&root.join(LOG));
-        }
-        call.run()
-    }));
-    let (stopped, _) = Warnings::during(|| store.send_back());
-    let error = stopped.expect_err("edited at each try");
-    assert!(
-        error.to_string().contains("edited outside co at each of 3 tries"),
-        "{error}"
-    );
-    assert_eq!((tries.load(Ordering::SeqCst), fixture.head()), (3, fixture.base));
-}
-
-#[test]
 fn a_hand_edit_made_meanwhile_waits_for_the_next_write() {
     let fixture = GitStore::opened();
     let intake = fixture.root().join("T-0001/intake.md");
-    fixture.during("add", 0, move || fs::write(&intake, "# mine\n").expect("an edit"));
+    fixture.during("fast-import", 0, move || {
+        fs::write(&intake, "# mine\n").expect("an edit")
+    });
     assert_ne!(fixture.committed("T-0001/intake.md"), "# mine\n");
     fixture.next_write();
     assert_eq!(fixture.committed("T-0001/intake.md"), "# mine\n");
@@ -964,7 +1098,7 @@ fn a_plan_git_refuses_is_taken_back_unless_somebody_edited_it_since() {
         let plan = fixture.root().join("T-0001/plan.md");
         let theirs = plan.clone();
         let store = fixture.store_with(Watched::new(move |call| {
-            if call.sub == "commit" {
+            if call.sub == "fast-import" {
                 let text = fs::read_to_string(&theirs).expect("the plan");
                 fs::write(&theirs, text + edit).expect("their edit");
                 return Err(refused());
@@ -990,7 +1124,7 @@ fn a_plan_git_refuses_is_taken_back_unless_somebody_edited_it_since() {
 fn a_write_taken_back_is_journaled() {
     let fixture = GitStore::opened();
     let store = fixture.store_with(Watched::new(|call| match call.sub {
-        "commit" => Err(refused()),
+        "fast-import" => Err(refused()),
         _ => call.run(),
     }));
     let before = store.written().expect("the journal");
@@ -1140,7 +1274,7 @@ fn a_staged_repository_its_own_settings_hide() {
     let root = fixture.root().to_owned();
     let base = fixture.base.clone();
     let store = fixture.store_with(Watched::new(move |call| {
-        if call.sub == "add" {
+        if call.sub == "fast-import" {
             git(
                 &root,
                 &["update-index", "--add", "--cacheinfo", &format!("160000,{base},T-0777")],
@@ -1271,15 +1405,15 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     }
 }
 
-/// Break: lay the guard at each write, or read the branch against the mark more than once, and each write starts more; or
-/// leave the gits that run beside each other out of the writer's own count.
+/// Breaks: lay the guard at each write, ask the store's state under the lock, or leave the index behind the branch, and
+/// one starts more; leave the gits that run beside each other out of the writer's own count.
 #[test]
-fn a_write_with_nothing_staged_starts_seven_gits() {
+fn a_write_starts_one_git_under_the_lock() {
     let fixture = GitStore::opened();
     let ran = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&ran);
     let store = fixture.store_with(Watched::new(move |call| {
-        seen.lock().expect("the gits").push(call.sub.to_owned());
+        seen.lock().expect("the gits").push((call.sub.to_owned(), call.holds()));
         call.run()
     }));
     let write = || {
@@ -1296,19 +1430,19 @@ fn a_write_with_nothing_staged_starts_seven_gits() {
     assert_eq!((Used::so_far() - before).programs, ran.len() as u64);
     // The first three run at the same time.
     ran[..3].sort();
+    let ran: Vec<(&str, bool)> = ran.iter().map(|(sub, held)| (sub.as_str(), *held)).collect();
     assert_eq!(
-        ran[..7],
+        ran,
         [
-            "for-each-ref",
-            "ls-files",
-            "status",
-            "add",
-            "diff-index",
-            "commit",
-            "update-ref"
+            ("for-each-ref", false),
+            ("ls-files", false),
+            ("status", false),
+            ("fast-import", true),
+            // The index follows, and what is unpublished is told.
+            ("update-index", false),
+            ("log", false),
         ]
     );
-    assert_eq!(ran[7..], ["log"], "what is unpublished, after the lock");
 }
 
 #[test]
@@ -1435,7 +1569,7 @@ fn a_commit_git_refuses_opens_the_closed_log_again() {
     let whole = long();
     fixture.store().judge(&whole[1]);
     let refusing = fixture.store_with(Watched::new(|call| match call.sub {
-        "commit" => Err(refused()),
+        "fast-import" => Err(refused()),
         _ => call.run(),
     }));
     let written = refusing.write(|write| write.add_lines(TASK, &[VERDICT.to_owned()], "verdict"));
@@ -1651,10 +1785,10 @@ fn an_older_log_that_is_a_link_or_a_folder_stops_no_reader() {
 #[test]
 fn a_rename_git_refuses_leaves_the_write_and_is_tried_again() {
     let fixture = GitStore::opened();
-    let refusing = Arc::new(AtomicBool::new(true));
-    let refuses = Arc::clone(&refusing);
+    let commits = AtomicUsize::new(0);
     let store = fixture.store_with(Watched::new(move |call| {
-        if call.sub == "commit" && call.names("messages: 0001.jsonl") && refuses.load(Ordering::SeqCst) {
+        // The rename's commit is the write's second.
+        if call.sub == "fast-import" && commits.fetch_add(1, Ordering::SeqCst) == 1 {
             return Err(refused());
         }
         call.run()
@@ -1668,7 +1802,6 @@ fn a_rename_git_refuses_leaves_the_write_and_is_tried_again() {
         (fixture.files(), fixture.subjects()),
         (listed(&[("events.jsonl", 1)]), vec!["messages: message".to_owned()])
     );
-    refusing.store(false, Ordering::SeqCst);
     store
         .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
         .expect("the next write");
@@ -1685,29 +1818,24 @@ fn the_rename_holds_the_lock() {
     let held = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&held);
     let store = fixture.store_with(Watched::new(move |call| {
-        if call.sub == "commit" {
+        if call.sub == "fast-import" {
             let file = fs::OpenOptions::new().append(true).open(&lock).expect("the lock file");
-            if file.try_lock().is_err() {
-                seen.lock()
-                    .expect("the commits")
-                    .push(call.command.argv().last().cloned().unwrap_or_default());
-            }
+            seen.lock().expect("the commits").push(file.try_lock().is_err());
         }
         call.run()
     }));
     store.send(&[big("a")]);
-    assert_eq!(
-        *held.lock().expect("the commits"),
-        ["messages: message", "messages: 0001.jsonl"]
-    );
+    assert_eq!(fixture.subjects(), ["messages: message", "messages: 0001.jsonl"]);
+    assert_eq!(*held.lock().expect("the commits"), [true; 2]);
 }
 
 #[test]
 fn a_git_given_up_on_after_it_renamed_the_log_keeps_it() {
     let fixture = GitStore::opened();
-    let store = fixture.store_with(Watched::new(|call| {
+    let commits = AtomicUsize::new(0);
+    let store = fixture.store_with(Watched::new(move |call| {
         let done = call.run()?;
-        if call.sub == "commit" && call.names("messages: 0001.jsonl") {
+        if call.sub == "fast-import" && commits.fetch_add(1, Ordering::SeqCst) == 1 {
             return Err(given_up());
         }
         Ok(done)
@@ -1724,19 +1852,16 @@ fn a_line_forged_as_the_log_is_renamed_is_in_neither() {
     for at in ["events.jsonl", "0001.jsonl"] {
         let fixture = GitStore::opened();
         let folder = fixture.root().join(MESSAGES);
-        let adds = AtomicUsize::new(0);
+        let commits = AtomicUsize::new(0);
         let store = fixture.store_with(Watched::new(move |call| {
             // The rename's commit is the write's second.
-            if call.sub == "add" && adds.fetch_add(1, Ordering::SeqCst) == 1 {
+            if call.sub == "fast-import" && commits.fetch_add(1, Ordering::SeqCst) == 1 {
                 forge(&folder.join(at));
             }
             call.run()
         }));
-        let said = store.send(&[big("a")]);
-        assert!(
-            said.contains("dropped a change no co write committed path=messages/"),
-            "{at}: {said}"
-        );
+        store.send(&[big("a")]);
+        fixture.next_write();
         assert_eq!(fixture.files(), listed(&[("0001.jsonl", 1)]), "{at}");
         assert_eq!(store.texts(), [big("a")], "{at}");
     }
@@ -2206,7 +2331,7 @@ fn a_writer_killed_while_its_git_runs_leaves_the_lock_to_that_git() {
     tools
         .join("git")
         .script(&format!(
-            "#!/bin/sh\ncase \" $* \" in *' commit '*) echo began > '{}'; read _ < '{}'; exit 1 ;; esac\n\
+            "#!/bin/sh\ncase \" $* \" in *' fast-import '*) echo began > '{}'; read _ < '{}'; exit 1 ;; esac\n\
              PATH='{path}' exec git \"$@\"\n",
             commits.display(),
             go.display()
