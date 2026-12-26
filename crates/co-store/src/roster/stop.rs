@@ -125,6 +125,25 @@ impl Roster {
     }
 }
 
+impl Roster {
+    /// Who goes on with the pull request `pr`, by session and name: the member that linked it to one of the `open`
+    /// tasks. None for one that no such task links or that somebody outside the company opened, and where the task is
+    /// paused or a hold of the owner's stops the request.
+    pub fn goes_on<'t>(
+        &self,
+        open: impl IntoIterator<Item = &'t Task>,
+        pr: &PullRequestRef,
+    ) -> Option<(&'t str, &'t str)> {
+        open.into_iter().find_map(|task| {
+            let member = task.self_reviewer(pr)?;
+            let stops = |hold: &Hold| hold.holds_request(&task.id, task.rows_of(pr));
+            let rests = task.paused.is_some() || self.hold.as_ref().is_some_and(stops);
+            let name = task.names.get(member).map_or(member, String::as_str);
+            (!rests).then_some((member, name))
+        })
+    }
+}
+
 impl Hold {
     /// Whether it holds `row` of `task`: every row but an excepted one or one of an excepted task.
     pub fn holds(&self, task: &str, row: &str) -> bool {

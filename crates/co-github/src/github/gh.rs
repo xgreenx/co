@@ -23,14 +23,14 @@ use crate::github::commit::{Commit, MAIN};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FilesAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
-    NEWEST, NewestRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
+    NEWEST, NewestRaw, OPEN, OpenRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
 };
 use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    OpenPull, Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
@@ -216,7 +216,7 @@ impl GitHub for Gh {
         if let Some(repo) = repo {
             args.extend(["--repo", repo.as_str()]);
         }
-        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
+        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
         args.extend(["--json", fields]);
         let out = self.api.pauses.ask(None, Quota::GraphQl, || {
             self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
@@ -547,6 +547,11 @@ impl GitHub for Gh {
         self.api.of(repo).json(&[&words[..], &asked].concat())
     }
 
+    fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
+        let found: OpenRaw = self.api.repository(repo, OPEN, &[])?;
+        Ok(found.of(repo))
+    }
+
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
         let found: NewestRaw = self.api.repository(repo, NEWEST, &[])?;
         Ok(found.of(repo))
@@ -626,7 +631,12 @@ impl GitHub for Gh {
                 });
             }
             for ((name, _), path) in fields.iter().zip(paths) {
-                let text = match found.files.remove(*name).flatten() {
+                // GitHub names each file it was asked for, null for one that is not there.
+                let file = found.files.remove(*name).ok_or_else(|| GitHubError::Shape {
+                    what: format!("{path} of {repo} at {git_ref}"),
+                    answer: "no answer for this file".to_owned(),
+                })?;
+                let text = match file {
                     Some(blob) => Some(blob.text.ok_or_else(|| GitHubError::NoText {
                         repo: repo.to_owned(),
                         path: (*path).to_owned(),

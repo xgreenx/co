@@ -34,7 +34,7 @@ use co_cli::cmd::update::{
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
-use co_command::shim::Shim;
+use co_command::shim::{Opening, OpeningKind, Shim};
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Serves as _, Socket, Unanswered, ask};
 use co_core::{
@@ -46,6 +46,7 @@ use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
+use co_github::crowd::Change;
 use co_github::{ActionsRun, Commit, Conclusion, JobAttempt, Landed, RunEvent, RunStatus};
 use co_messages::doubles::{OpenPrs, Planted, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -3356,7 +3357,8 @@ struct Origin {
     row: Option<Subtask>,
 }
 
-/// What a double keeps of `offer`: refused where the call would open it to its reviewers, by the rule of `co gh-app`.
+/// What a double keeps of `offer`: refused where the call would open it to its reviewers, or where its text lets it be
+/// held for the requests that are ready beside it, by the rules of `co gh-app`.
 fn drafted(offer: &Offer<'_>) -> Result<(String, String), Refusal> {
     assert_eq!(offer.repo.as_str(), &*REPOSITORY);
     let shim = Shim {
@@ -3370,8 +3372,20 @@ fn drafted(offer: &Offer<'_>) -> Result<(String, String), Refusal> {
         .opening(&offer.call(), None, &mut io::empty())
         .map_err(|e| Refusal::new(e.to_string()))?;
     match opening {
-        Some(_) => Err(Refusal::new("nothing is opened: a pull request starts as a draft")),
-        None => Ok((offer.branch.to_owned(), offer.body.to_owned())),
+        Some(Opening {
+            kind: OpeningKind::Drafted,
+            ..
+        }) => {}
+        other => return Err(Refusal::new(format!("a pull request starts as a draft: {other:?}"))),
+    }
+    let change = Change {
+        own: None,
+        files: &[],
+        text: &offer.text(),
+    };
+    match change.alone() {
+        true => Ok((offer.branch.to_owned(), offer.body.to_owned())),
+        false => Err(Refusal::new("five ready requests hold it: its text says no `Alone:`")),
     }
 }
 

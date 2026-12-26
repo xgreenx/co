@@ -161,6 +161,45 @@ impl Company<'_> {
         Ok(row)
     }
 
+    /// Records that `into`, which any member linked, is for the rows of `own` too, whose work stands on its branch now:
+    /// the rows of `own`, none where no open task links it or it is for none. What is recorded already is written no
+    /// second time. Refused where the task of `own` does not link `into`.
+    pub fn rows_go_along(&mut self, own: &PullRequestRef, into: &PullRequestRef) -> Result<Vec<String>, CompanyError> {
+        let store = self.store;
+        let tasks = store.tasks()?.tasks;
+        let Some(id) = tasks
+            .iter()
+            .find(|task| task.open() && task.prs.contains_key(own))
+            .map(|task| &task.id)
+        else {
+            return Ok(Vec::new());
+        };
+        store.write(|write| {
+            let task = write.load(id)?;
+            let rows = task.rows_of(own).to_vec();
+            let mut all = task.rows_of(into).to_vec();
+            let mut new: Vec<String> = rows.iter().filter(|row| !all.contains(row)).cloned().collect();
+            let Some(row) = new.pop() else {
+                return Ok(rows);
+            };
+            if !task.prs.contains_key(into) {
+                return Err(Refusal::new(format!(
+                    "{id} does not link {into}: end each of its rows, {}, with `co finish {id} <row> --result {into}`",
+                    rows.join(", ")
+                ))
+                .into());
+            }
+            all.append(&mut new);
+            let named = PrRow {
+                url: into.clone(),
+                row,
+                beside: all,
+            };
+            self.append(write, id, named.into(), None)?;
+            Ok(rows)
+        })
+    }
+
     /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, with those
     /// beside it that the request was last for and in place of any other; or else the ones recorded before, or the member's
     /// only open row there. A standing member takes the row with it where nobody has begun it. What is recorded already is

@@ -151,6 +151,8 @@ impl GhCall<'_> {
 pub struct Advice {
     /// One line for each kind of fault.
     pub lines: Vec<String>,
+    /// The text the call writes, where it writes one that reads.
+    pub text: Option<String>,
     /// The standard input the shim read, from its start, for gh to read; None when it read none.
     pub input: Option<File>,
 }
@@ -168,18 +170,29 @@ impl Shim<'_> {
         };
         let mut lines: Vec<String> = self.unsearched(call).into_iter().collect();
         let Some(Written { place, source }) = call.written() else {
-            return Ok(Advice { lines, input: None });
+            return Ok(Advice {
+                lines,
+                ..Advice::default()
+            });
         };
         let mut kept = None;
         let text = match source {
             Source::Argument(text) => text,
             Source::File(name) => match self.body_file(&name) {
                 Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                None => return Ok(Advice { lines, input: None }),
+                None => {
+                    return Ok(Advice {
+                        lines,
+                        ..Advice::default()
+                    });
+                }
             },
             Source::Input => {
                 let Ok(file) = tempfile::tempfile() else {
-                    return Ok(Advice { lines, input: None });
+                    return Ok(Advice {
+                        lines,
+                        ..Advice::default()
+                    });
                 };
                 let (file, bytes) = Shim::keep(file, input)?;
                 kept = Some(file);
@@ -195,7 +208,11 @@ impl Shim<'_> {
             ));
         }
         lines.extend(self.strangers(call, place, &prose.logins()));
-        Ok(Advice { lines, input: kept })
+        Ok(Advice {
+            lines,
+            text: Some(text),
+            input: kept,
+        })
     }
 
     /// All of `input`, and `file` with it, read from its start.
