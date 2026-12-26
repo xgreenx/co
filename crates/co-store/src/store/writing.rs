@@ -293,7 +293,11 @@ impl Store {
             Err(error) => return Err(error.into()),
         };
         self.journal_folders(&folders);
-        let renamed = self.rotate(&landed.tip, current.as_deref().unwrap_or_default());
+        let renamed = match &landed.tip {
+            Some(tip) => self.rotate(tip, current.as_deref().unwrap_or_default()),
+            // The next write renames the log.
+            None => Vec::new(),
+        };
         writing.release();
         drop(writing);
         self.follow_index(&[landed.paths, renamed].concat());
