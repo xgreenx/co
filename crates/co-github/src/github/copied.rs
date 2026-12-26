@@ -7,8 +7,8 @@ use crate::github::pull_request::{
     FileDiff,
 };
 
-/// git's call for the files between two commits, each with its patch. What a setting could change is said here.
-pub(crate) const DIFF: [&str; 19] = [
+/// git's call for the files between two commits. What a setting could change is said here.
+pub(crate) const DIFF: [&str; 17] = [
     "--no-replace-objects",
     "-c",
     "core.hooksPath=/dev/null",
@@ -16,13 +16,11 @@ pub(crate) const DIFF: [&str; 19] = [
     "-r",
     "-z",
     "--raw",
-    "--patch",
     "--full-index",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
     "--submodule=short",
-    "--unified=3",
     "--inter-hunk-context=0",
     "--diff-algorithm=myers",
     "--indent-heuristic",
@@ -30,21 +28,39 @@ pub(crate) const DIFF: [&str; 19] = [
     "-l1000",
 ];
 
+/// What has [`DIFF`] print each file's patch too. The number of lines around a change would do that alone.
+pub(crate) const PATCHES: [&str; 2] = ["--patch", "--unified=3"];
+
 /// The mode of a file on the side where there is none.
 const NO_FILE: &str = "000000";
 /// The mode of a plain file.
 const PLAIN: &str = "100644";
 
 impl Compare {
-    /// What [`DIFF`] `printed` between `merge_base` and a head; none where it reads otherwise.
-    pub(crate) fn printed(merge_base: &Sha, printed: &[u8]) -> Option<Compare> {
+    /// What [`DIFF`] `printed` between `merge_base` and a head, with [`PATCHES`] where it is `patched`; none where it reads
+    /// otherwise.
+    pub(crate) fn printed(
+        merge_base: &Sha,
+        printed: &[u8],
+        patched: bool,
+    ) -> Option<Compare> {
         let mut files = Vec::new();
         if !printed.is_empty() {
-            let end = printed.windows(2).position(|two| two == [0, 0])?;
-            let mut fields = printed[..end].split(|byte| *byte == 0);
-            let mut patches = Patch::each(&printed[end + 2..]).into_iter();
+            let (listed, each) = match patched {
+                true => {
+                    let end = printed.windows(2).position(|two| two == [0, 0])?;
+                    (&printed[..end], Some(Patch::each(&printed[end + 2..])))
+                }
+                false => (printed.strip_suffix(&[0])?, None),
+            };
+            let mut fields = listed.split(|byte| *byte == 0);
+            let mut patches = each.unwrap_or_default().into_iter();
             while let Some(entry) = fields.next() {
-                files.push(FileDiff::printed(entry, &mut fields, &mut patches)?);
+                let mut next = || match patched {
+                    true => patches.next(),
+                    false => Some(Patch(&[])),
+                };
+                files.push(FileDiff::printed(entry, &mut fields, &mut next)?);
             }
             if patches.next().is_some() {
                 return None;
@@ -57,39 +73,51 @@ impl Compare {
     }
 }
 
-/// The lines of one file's patch.
-struct Patch<'p>(Vec<&'p [u8]>);
+/// One file's patch, a part of what git printed: many short lines take no more room than their bytes.
+struct Patch<'p>(&'p [u8]);
 
 impl<'p> Patch<'p> {
+    /// How each begins.
+    const HEAD: &'static [u8] = b"diff --git ";
+
     /// Each patch of `printed`. A line of a file has a sign before it, so none starts as a patch does.
     fn each(printed: &'p [u8]) -> Vec<Patch<'p>> {
-        let mut patches: Vec<Patch<'p>> = Vec::new();
-        let printed = printed.strip_suffix(b"\n").unwrap_or(printed);
-        for line in printed.split(|byte| *byte == b'\n') {
-            match patches.last_mut() {
-                _ if line.starts_with(b"diff --git ") => patches.push(Patch(Vec::new())),
-                Some(patch) => patch.0.push(line),
-                None => {}
+        let mut patches = Vec::new();
+        let mut from = None;
+        let mut at = 0;
+        for line in printed.split_inclusive(|byte| *byte == b'\n') {
+            if line.starts_with(Patch::HEAD) {
+                patches.extend(from.replace(at).map(|from| Patch(&printed[from..at])));
             }
+            at += line.len();
         }
+        patches.extend(from.map(|from| Patch(&printed[from..])));
         patches
     }
 
     /// Its hunks; none where it has none, and where they are no text: two files that differ would read alike.
     fn text(&self) -> Option<String> {
-        let start = self.0.iter().position(|line| line.starts_with(b"@@ "))?;
-        String::from_utf8(self.0[start..].join(&b'\n')).ok()
+        let mut at = 0;
+        let mut lines = self.0.split_inclusive(|byte| *byte == b'\n');
+        lines.find(|line| {
+            let hunk = line.starts_with(b"@@ ");
+            at += if hunk { 0 } else { line.len() };
+            hunk
+        })?;
+        let hunks = &self.0[at..];
+        let hunks = hunks.strip_suffix(b"\n").unwrap_or(hunks);
+        str::from_utf8(hunks).ok().map(str::to_owned)
     }
 }
 
 impl FileDiff {
-    /// The file of `entry`, git's line for it, whose paths come next in `fields` and its patch next in `patches`. One whose
+    /// The file of `entry`, git's line for it, whose paths come next in `fields` and whose patch `patch` gives. One whose
     /// mode or type changes has no patch: its lines alone would hide that, and its status names the new mode. So does that of
     /// an added one that is a link or a program, as its lines would be those of a plain file.
     fn printed<'p>(
         entry: &[u8],
         fields: &mut impl Iterator<Item = &'p [u8]>,
-        patches: &mut impl Iterator<Item = Patch<'p>>,
+        next: &mut impl FnMut() -> Option<Patch<'p>>,
     ) -> Option<FileDiff> {
         let entry: Vec<&str> = str::from_utf8(entry)
             .ok()?
@@ -102,7 +130,7 @@ impl FileDiff {
         let mut path = || String::from_utf8(fields.next()?.to_vec()).ok();
         let mut filename = path()?;
         let mut previous_filename = None;
-        let patch = patches.next()?;
+        let patch = next()?;
         let status = match kind.as_bytes().first()? {
             b'A' => "added",
             b'D' => "removed",
@@ -114,7 +142,7 @@ impl FileDiff {
             }
             b'T' => {
                 // git takes the old one out and puts the new one in.
-                patches.next()?;
+                next()?;
                 "changed"
             }
             _ => return None,

@@ -8,6 +8,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    ffi::OsStr,
     fs,
     io,
     iter,
@@ -41,7 +42,10 @@ use crate::{
             Fork,
             Holds,
         },
-        copied::DIFF,
+        copied::{
+            DIFF,
+            PATCHES,
+        },
         error::GitHubError,
         gh::Gh,
         merging::Merging,
@@ -58,10 +62,17 @@ use crate::{
     },
 };
 
+/// Where git looks for grafts: no file can stand there. Of one that opens, an empty one too, git prints a hint each time.
+const NO_GRAFTS: &str = "/dev/null/grafts";
+/// The variable that names git's list of commits whose parents a copy lacks, and a path where no file can stand.
+const SHALLOW: &str = "GIT_SHALLOW_FILE";
+const NOT_SHALLOW: &str = "/dev/null/shallow";
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
 /// How many bytes of files one read of a copy gives at most: whoever writes a change says how large they are.
 const LONGEST: u64 = 16 * 1024 * 1024;
+/// How many bytes of files a compare reads at most to tell their lines: whoever writes a change says how large they are.
+const COMPARED: u64 = 128 * 1024 * 1024;
 /// How much a copy grows, in KiB, before it is made anew.
 const GROWN: u64 = 1024 * 1024;
 /// The file in a copy that holds its size after its first fetch, in KiB.
@@ -118,6 +129,14 @@ impl Source {
     /// The copy of `repo` in the bare repository at `path`.
     fn at(&self, repo: &Repo, path: PathBuf) -> Mirror<'_> {
         let mut git = Tool::own_git().with_deadline(DEADLINE);
+        // A line in a file of the copy could else give a commit other parents, or put another object in its place.
+        let alone = [
+            ("GIT_GRAFT_FILE", NO_GRAFTS),
+            ("GIT_NO_REPLACE_OBJECTS", "1"),
+            (SHALLOW, NOT_SHALLOW),
+        ];
+        let alone = alone.map(|(name, value)| (name.into(), value.into()));
+        git.env.0.extend(alone);
         if self.login == FetchLogin::Nobody {
             // The copy's folder holds no `.netrc`.
             git.env.0.insert("HOME".into(), path.clone().into());
@@ -379,7 +398,9 @@ impl Mirror<'_> {
 
     /// Fetches the newest commit of the repository's main branch alone, without what it stands on, as
     /// [`Mirror::NEWEST`].
-    pub fn fetch_newest(&self) -> Result<()> {
+    pub fn fetch_newest(mut self) -> Result<()> {
+        // git notes there that this commit's parents are left out.
+        self.git.env.0.remove(OsStr::new(SHALLOW));
         self.open()?;
         let call = [&FETCH[..], &["--depth", "1"]].concat();
         self.asks(&call, &[format!("+HEAD:{}", Mirror::NEWEST)])?;
@@ -482,30 +503,16 @@ impl Mirror<'_> {
         }
         let names = paths.iter().map(|path| format!("{commit}:{path}\n"));
         let asks: String = iter::once(format!("{commit}\n")).chain(names).collect();
-        let read = |how: &str| {
-            let done = self
-                .git
-                .process
-                .run(&self.command(&["cat-file", how]).input(asks.clone()))
-                .and_then(Done::checked);
-            done.map(|done| done.stdout)
-                .map_err(|source| GitHubError::Run {
-                    command: format!("git cat-file {how}"),
-                    source,
-                })
-        };
-        // The sizes come before the bytes. What is not there has a line that is no number.
-        let sizes = read("--batch-check=%(objectsize)")?;
-        let sizes = String::from_utf8_lossy(&sizes);
-        let bytes = sizes.lines().filter_map(|size| size.parse::<u64>().ok());
-        let bytes = bytes.fold(0, u64::saturating_add);
+        // The sizes come before the bytes.
+        let bytes = self.sizes(&asks)?;
         if bytes > LONGEST {
-            return Err(GitHubError::Shape {
+            return Err(GitHubError::TooLong {
                 what: what(),
-                answer: format!("{bytes} bytes, and one read gives {LONGEST} at most"),
+                bytes,
+                most: LONGEST,
             });
         }
-        let told = read("--batch")?;
+        let told = self.objects("--batch", &asks)?;
         let mut objects = GitObjects::of(&told);
         let mut next = || {
             objects.read().map_err(|error| GitHubError::Shape {
@@ -537,27 +544,149 @@ impl Mirror<'_> {
         Ok(Some(texts))
     }
 
-    /// What `head` changes since it left `base`; none where it lacks one of them.
-    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+    /// An answer on `base` and `head` that does not read.
+    fn odd(&self, base: &Sha, head: &Sha, answer: &str) -> GitHubError {
+        GitHubError::Shape {
+            what: format!("the copy of {} for {base} and {head}", self.repo),
+            answer: answer.to_owned(),
+        }
+    }
+
+    /// The last commit that `base` and `head` both hold; none where it lacks one of them.
+    pub fn shared(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
         if !self.whole()? {
             return Ok(None);
         }
+        let failed = |source| GitHubError::Run {
+            command: format!("git merge-base {base} {head}"),
+            source,
+        };
+        match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
+            Fork::At(commit) => self.sha(&commit).map(Some),
+            Fork::Apart => Err(self.odd(base, head, "they share no commit")),
+            Fork::NotHere => Ok(None),
+        }
+    }
+
+    /// How many bytes the files hold that differ between `start` and `head`, on both sides.
+    fn weight(&self, start: &Sha, head: &Sha) -> Result<u64> {
+        let listed = self.git(&[
+            "diff-tree",
+            "-r",
+            "--raw",
+            "--no-renames",
+            "--no-abbrev",
+            start.as_str(),
+            head.as_str(),
+        ])?;
+        // `:<mode> <mode> <blob> <blob> <kind>\t<path>`; a side without the file has a blob of zeros, which is not there.
+        let blobs = listed
+            .lines()
+            .flat_map(|line| line.split(' ').skip(2).take(2));
+        let asks: String = blobs.flat_map(|blob| [blob, "\n"]).collect();
+        if asks.is_empty() {
+            return Ok(0);
+        }
+        self.sizes(&asks)
+    }
+
+    /// How many bytes the objects hold that `asks` names, a line each; one that is not there holds none.
+    fn sizes(&self, asks: &str) -> Result<u64> {
+        let printed = self.objects("--batch-check=%(objectsize)", asks)?;
+        let printed = String::from_utf8_lossy(&printed);
+        // What is not there has a line that is no number.
+        let sizes = printed.lines().filter_map(|size| size.parse::<u64>().ok());
+        Ok(sizes.fold(0, u64::saturating_add))
+    }
+
+    /// What `git cat-file` prints in the way `how` of the objects that `asks` names, a line each.
+    fn objects(&self, how: &str, asks: &str) -> Result<Vec<u8>> {
+        let done = self
+            .git
+            .process
+            .run(&self.command(&["cat-file", how]).input(asks.to_owned()))
+            .and_then(Done::checked);
+        done.map(|done| done.stdout)
+            .map_err(|source| GitHubError::Run {
+                command: format!("git cat-file {how}"),
+                source,
+            })
+    }
+
+    /// Whether it holds each of `commits`.
+    fn has(&self, commits: &[&Sha]) -> Result<bool> {
+        if !self.whole()? {
+            return Ok(false);
+        }
+        for commit in commits {
+            let named = Ancestry::named(self, commit.as_str());
+            let named = named.map_err(|source| GitHubError::Run {
+                command: format!("git rev-parse {commit}"),
+                source,
+            })?;
+            if named.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The parents of `commit`, first parent first; none where it lacks that one.
+    pub fn parents(&self, commit: &Sha) -> Result<Option<Vec<Sha>>> {
+        if !self.has(&[commit])? {
+            return Ok(None);
+        }
+        let printed =
+            self.git(&["rev-list", "--parents", "--max-count=1", commit.as_str()])?;
+        let parents = printed.split_whitespace().skip(1);
+        parents
+            .map(|parent| self.sha(parent))
+            .collect::<Result<_>>()
+            .map(Some)
+    }
+
+    /// The commits that `head` holds and `base` lacks, the oldest first, as GitHub lists those of a request; none where it
+    /// lacks one of the two.
+    pub fn commits(&self, base: &Sha, head: &Sha) -> Result<Option<Vec<Sha>>> {
+        if !self.has(&[base, head])? {
+            return Ok(None);
+        }
+        let printed =
+            self.git(&["rev-list", "--reverse", head.as_str(), &format!("^{base}")])?;
+        printed
+            .lines()
+            .map(|commit| self.sha(commit))
+            .collect::<Result<_>>()
+            .map(Some)
+    }
+
+    /// What `head` changes since it left `base`; none where it lacks one of them.
+    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+        self.differ(base, head, true)
+    }
+
+    /// The same without the lines of any file: naming the files alone reads none of them.
+    pub fn listed(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+        self.differ(base, head, false)
+    }
+
+    fn differ(&self, base: &Sha, head: &Sha, lines: bool) -> Result<Option<Compare>> {
+        if !self.whole()? {
+            return Ok(None);
+        }
+        let Some(start) = self.shared(base, head)? else {
+            return Ok(None);
+        };
         let failed = |command: String| move |source| GitHubError::Run { command, source };
-        let odd = |answer: &str| GitHubError::Shape {
-            what: format!("the copy of {} for {base} and {head}", self.repo),
-            answer: answer.to_owned(),
-        };
-        let fork = Ancestry::fork(self, base.as_str(), head.as_str());
-        let start = match fork.map_err(failed(format!("git merge-base {base} {head}")))? {
-            Fork::At(commit) => self.sha(&commit)?,
-            Fork::Apart => return Err(odd("they share no commit")),
-            Fork::NotHere => return Ok(None),
-        };
-        let done = self.ran(&[&DIFF[..], &[start.as_str(), head.as_str()]].concat());
+        let odd = |answer: &str| self.odd(base, head, answer);
+        let patched = lines && self.weight(&start, head)? <= COMPARED;
+        let patches: &[&str] = if patched { &PATCHES } else { &[] };
+        let done =
+            self.ran(&[&DIFF[..], patches, &[start.as_str(), head.as_str()]].concat());
         let done = done
             .and_then(Done::checked)
             .map_err(failed(format!("git diff-tree {start} {head}")))?;
-        let compare = Compare::printed(&start, &done.stdout)
+        let compare = Compare::printed(&start, &done.stdout, patched)
             .ok_or_else(|| odd("git's diff does not read"))?;
         Ok(Some(compare))
     }
