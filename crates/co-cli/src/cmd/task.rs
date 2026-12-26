@@ -204,7 +204,7 @@ impl NewArgs {
     /// returns it with its pin.
     fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
         // A program from before the goal opens its tasks without one; its title stands for the goal there.
-        let missing = self.goal.is_none().then(|| self.again("--goal"));
+        let missing = self.goal.is_none();
         let said = self.goal.as_deref().unwrap_or(&self.title);
         let Some(goal) = Goal::said(said) else {
             return Err(Refusal::new(format!(
@@ -233,12 +233,12 @@ impl NewArgs {
             again: &again,
         };
         let task = co.new_task(&new, head.git(), &main)?;
-        if let Some(again) = missing {
+        if missing {
+            let id = &task.id;
             writeln!(
                 io::stderr(),
-                "co task new: {} has no goal, so its title stands for it; a task says what it is for in the owner's \
-                 words: {again}",
-                task.id
+                "co task new: {id} has no goal, so its title stands for it. Write what it is for, in the owner's \
+                 words, on its Goal line: `co plan {id} intake.md --body-file <the intake with it>`"
             )
             .ok();
         }
