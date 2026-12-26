@@ -1,0 +1,4 @@
+- **A path of `[lock]` in `shell.toml` takes a `*` in any name.**
+- **What `[lock]` closes is held before it is there,** so nothing is made there under the lock, and by its real path where a folder above it is a link.
+- **`harmless` of `[lock]`** names files and links that somebody looked at: `co settings lay --lock` and `co settings check` say nothing of them. Of the others each file with a second name is named, not the first alone.
+- **`who` of `[lock]` alone says whom the lock holds, a manager too:** one named under `all-but` runs free.

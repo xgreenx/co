@@ -29,6 +29,7 @@ impl Starting<'_> {
                     program: daemon.home.claude(),
                     env: Env::current(),
                     folder: PathBuf::from("/"),
+                    approvals: daemon.config.approvals.clone(),
                 },
             };
             self.start(days)?;

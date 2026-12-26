@@ -23,8 +23,8 @@ co-store.workspace = true
 co-usage.workspace = true
 # jiff: the day a list is of.
 jiff = { workspace = true, features = ["serde"] }
-# regex: the handles and addresses a visitor's report names, which its summary may not repeat;
-# the shapes of keys.
+# regex: the handles and addresses a visitor's report names, which its summary may not repeat; the words that announce
+# a secret.
 regex.workspace = true
 serde.workspace = true
 # raw_value: the look-ups' schemas and claude's own tool answers pass through as written.
