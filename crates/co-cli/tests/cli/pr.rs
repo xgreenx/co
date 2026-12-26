@@ -173,10 +173,10 @@ struct Viewed<'a> {
 
 /// A PR's author in it.
 #[derive(Serialize)]
-struct Author<'a> {
-    login: &'a str,
+pub(crate) struct Author<'a> {
+    pub(crate) login: &'a str,
     /// Whether it is an app.
-    is_bot: bool,
+    pub(crate) is_bot: bool,
 }
 
 /// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
@@ -347,7 +347,7 @@ impl Case {
 
     /// A stand-in `gh` that answers `pr view` with `head` on `base`, the compare and the default branch for PRs 31 and
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
-    pub(crate) fn gh(&self, head: &str, base: &str) {
+    fn gh(&self, head: &str, base: &str) {
         let author = Author {
             login: &APP_LOGIN,
             is_bot: false,
@@ -356,7 +356,7 @@ impl Case {
     }
 
     /// The same for a request that `author` opened.
-    fn gh_by(&self, head: &str, base: &str, author: &Author<'_>) {
+    pub(crate) fn gh_by(&self, head: &str, base: &str, author: &Author<'_>) {
         let viewed = |url: &str| {
             let viewed = Viewed {
                 url,

@@ -13,6 +13,7 @@ use co_core::{
     Home,
     RunError,
     System,
+    company::APP_LOGIN,
     daemon::{
         Request,
         Route as _,
@@ -43,6 +44,7 @@ use serde_json::value::RawValue;
 
 use crate::{
     pr::{
+        Author,
         BRANCH,
         Case,
         NEW,
@@ -127,7 +129,12 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     fs::write(clone.join("chain/src/Vault.sol"), VAULT).expect("a contract");
     clone.commit_paths(&["chain"], "a vault");
     let head = clone.head();
-    case.gh(&head, &base);
+    // The lints read no request from outside the company.
+    let author = Author {
+        login: &APP_LOGIN,
+        is_bot: true,
+    };
+    case.gh_by(&head, &base, &author);
     let link = || {
         let ran = case.co("developer", &["pr", "link", &case.task, NEW], clone);
         assert_eq!(ran.code, Some(0), "{}", ran.err);
@@ -149,7 +156,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         first: Switched::first(),
         words: switched.words(),
     };
-    let at = Some(At::from(Timestamp::now()));
+    let at = At::from(Timestamp::now());
     let mut entry = Entry {
         v: 1,
         id: 1,
@@ -172,14 +179,14 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             part: None,
             in_turn: Some(turn),
         },
-        added: at.expect("a moment"),
+        added: at,
         process: None,
-        started: at,
+        started: Some(at),
         place: Some(1),
         quiet: false,
         slow_server: None,
         shut: None,
-        ended: at,
+        ended: Some(at),
         end: Some(End::Failed(Some(1))),
     };
     let runs = Home::at(case.home.path()).work().join("runs");
