@@ -183,7 +183,10 @@ impl<'a> Answering<'a> {
     fn jobs(&self, jobs: &Jobs, member: &Member) -> impl Iterator<Item = &'a JobSpend> {
         let logs = &self.inner.logs;
         let ids = member.keys.union(&member.claude);
-        let ran: Vec<&Held> = ids.filter_map(|id| logs.get(&jobs.log(id))).collect();
+        let ran: Vec<&Held> = ids
+            .flat_map(|id| jobs.logs(id))
+            .filter_map(|log| logs.get(&log))
+            .collect();
         ran.into_iter().flat_map(|held| &held.log.jobs)
     }
 }

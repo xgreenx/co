@@ -20,7 +20,7 @@ use co_page::switches::Switched;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
 use co_store::board::Boards;
-use co_store::publish::LOG;
+use co_store::publish::Logs;
 use co_watch::queues::Queues;
 
 use super::Handlers;
@@ -43,7 +43,7 @@ impl Common<'_> {
         let build = self.daemon.build.clone();
         let boards = Boards {
             store: Arc::clone(store.reading()),
-            publish_log: home.state_dir(id).join(LOG),
+            publish_logs: Logs::of(home, id),
             settings: self.daemon.settings.clone(),
             questions: self.room.clone(),
             decisions: Box::new(move |store| {

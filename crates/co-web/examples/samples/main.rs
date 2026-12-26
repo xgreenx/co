@@ -15,6 +15,7 @@ mod merges;
 mod roles;
 mod runs;
 mod steps;
+mod stream;
 mod table;
 mod talk;
 mod traffic;
@@ -63,6 +64,7 @@ use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
 use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
+use co_page::stream::StreamRoute;
 use co_page::switches::{Switched, Switches, SwitchesRoute};
 use co_page::table::TableRoute;
 use co_page::talk::TalkRoute;
@@ -136,6 +138,7 @@ fn main() -> Outcome<ExitCode> {
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
         (TableRoute::NAME, json(&table::sample()?)?),
+        (StreamRoute::NAME, json(&stream::sample()?)?),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();

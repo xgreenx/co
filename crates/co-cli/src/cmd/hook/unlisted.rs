@@ -87,9 +87,9 @@ pub enum Unjudged {
     },
 }
 
-/// The log of the judged replies in the state folder, a line for each, without a word of them.
+/// The log of the judged replies in the members' folder, a line for each, without a word of them.
 const LOG: &str = "asks.jsonl";
-/// The judge's empty folder in the state folder.
+/// The judge's empty folder in the members' folder.
 const ROOM: &str = "judge";
 /// How often in a row a turn is held at most, so that one ends whose member can put nothing more on the list.
 const HOLDS: u32 = 3;
@@ -192,9 +192,9 @@ impl Unlisted {
     pub(crate) fn asked(&self, ctx: &Context<'_>, daemon: &dyn Daemon) -> Option<String> {
         let outcome = ctx
             .company
-            .state_dir()
+            .members_dir()
             .map_err(Unjudged::from)
-            .and_then(|state| self.judged(daemon, ctx.company.env(), &state.join(ROOM)));
+            .and_then(|members| self.judged(daemon, ctx.company.env(), &members.join(ROOM)));
         let (went, sentences, listed, spent) = match &outcome {
             Ok(outcome) => (
                 outcome.went,
@@ -297,7 +297,7 @@ impl Unlisted {
     }
 
     fn log(&self, ctx: &Context<'_>, line: &JudgedReply) -> Result<(), Refusal> {
-        let path = ctx.company.state_dir()?.join(LOG);
+        let path = ctx.company.members_dir()?.join(LOG);
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("{}: {e}", path.display()));
         let line = serde_json::to_vec(line).map_err(|e| refused(&e))?;
         path.append_line(line).map_err(|e| refused(&e))

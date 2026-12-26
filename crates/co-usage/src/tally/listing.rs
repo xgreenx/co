@@ -161,9 +161,11 @@ impl Listing {
                 }
             }
         }
-        for log in listing.entries(places.jobs.folder()).iter() {
-            if log.ends_in(".jsonl") {
-                listing.log(log.clone(), Kind::Jobs);
+        for folder in places.jobs.folders() {
+            for log in listing.entries(folder).iter() {
+                if log.ends_in(".jsonl") {
+                    listing.log(log.clone(), Kind::Jobs);
+                }
             }
         }
         *folders = mem::take(&mut listing.listed);

@@ -63,13 +63,14 @@ pub struct Places {
 }
 
 impl Places {
-    /// The places of a daemon with `home`, its main checkout `main`, its mailroom `messages` and its state folder.
-    pub fn of(home: &Home, main: &Path, messages: PathBuf, state: &Path) -> Places {
+    /// The places of a daemon with `home`, its main checkout `main`, its mailroom `messages`, its state folder
+    /// and the folder of what `members` keep.
+    pub fn of(home: &Home, main: &Path, messages: PathBuf, state: &Path, members: &Path) -> Places {
         Places {
             projects: home.claude_projects(),
             sessions: SessionRecords(home.claude_sessions()),
             harness: home.launchers(),
-            jobs: Jobs::of(state),
+            jobs: Jobs::of(members, state),
             messages,
             build: Build::at(main.join("build")),
             history: Store::company_file(main, &USAGE_HISTORY_TASK, TaskFile::ApiHistory),

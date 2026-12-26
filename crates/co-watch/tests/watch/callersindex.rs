@@ -183,7 +183,7 @@ impl Desk {
 
     /// The commits whose index is kept.
     fn kept(&self) -> Vec<String> {
-        self.kept_in("callers/o/r")
+        self.kept_in("indexes/o/r")
     }
 
     fn kept_in(&self, folder: &str) -> Vec<String> {
@@ -235,7 +235,7 @@ fn an_index_that_is_kept_is_not_fetched_again() {
 #[test]
 fn a_head_under_review_has_an_index_until_it_moves() {
     let desk = Desk::new();
-    let branches = "callers/o/r/branches";
+    let branches = "indexes/o/r/branches";
     let runs = [(1, "a", Conclusion::Success, "a"), (2, "b", Conclusion::Success, "b")];
 
     desk.pass_with("pull_request", "", &runs, &["a"]).expect("a pass");
@@ -269,7 +269,7 @@ fn a_run_from_a_fork_gives_no_index() {
             .expect("a pass"),
         []
     );
-    assert_eq!(desk.kept_in("callers/o/r/branches"), Vec::<String>::new());
+    assert_eq!(desk.kept_in("indexes/o/r/branches"), Vec::<String>::new());
 }
 
 /// Break: make them of the base's index, or for a request whose head has no index.
@@ -327,7 +327,7 @@ fn the_indexes_of_branches_stay_while_the_requests_are_not_known() {
             .expect("a pass"),
         []
     );
-    assert_eq!(desk.kept_in("callers/o/r/branches"), ["a"]);
+    assert_eq!(desk.kept_in("indexes/o/r/branches"), ["a"]);
 }
 
 /// Break: end the pass at the first index that does not come.
@@ -337,7 +337,7 @@ fn an_index_that_does_not_come_keeps_no_other_back() {
     let runs = [(2, "b", Conclusion::Success, "c"), (1, "a", Conclusion::Success, "a")];
     desk.pass_with("pull_request", "", &runs, &["a", "b"])
         .expect_err("one is another commit's");
-    assert_eq!(desk.kept_in("callers/o/r/branches"), ["a"]);
+    assert_eq!(desk.kept_in("indexes/o/r/branches"), ["a"]);
 }
 
 /// Break: take GitHub's word that there is no such workflow for a failure, which a lead would hear of.
@@ -382,7 +382,7 @@ fn a_run_s_end_brings_a_look_at_its_own_repository() {
     let minute = |at: i64| Timestamp::from_second(at * 60).expect("a time");
     duty.looked = Some(minute(0));
     news.hear(&Desk::event("p/q", "callers.yml", false));
-    let kept = |desk: &Desk| (desk.kept().len(), desk.kept_in("callers/p/q").len());
+    let kept = |desk: &Desk| (desk.kept().len(), desk.kept_in("indexes/p/q").len());
     let mut told = Without::default();
     duty.pass(&mut told, minute(1)).expect("a pass");
     assert_eq!(kept(&desk), (0, 1));
@@ -406,7 +406,7 @@ fn each_repository_whose_workflow_ran_has_its_index() {
         []
     );
     assert_eq!(
-        (desk.kept(), desk.kept_in("callers/p/q")),
+        (desk.kept(), desk.kept_in("indexes/p/q")),
         (vec!["a".to_owned()], vec!["a".to_owned()])
     );
 }
