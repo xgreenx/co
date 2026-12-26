@@ -259,7 +259,8 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
     assert!(why.contains("None of them takes another in now"), "{why}");
 }
 
-/// Breaks: ask GitHub at each question; or go on with what it told before once an event came.
+/// Breaks: ask GitHub at each question; go on with what it told before once an event came; or judge a draft that is to be
+/// ready by it, whose text its author has just changed.
 #[test]
 fn github_tells_the_open_requests_once_until_an_event_comes() {
     let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
@@ -287,6 +288,8 @@ fn github_tells_the_open_requests_once_until_an_event_comes() {
     crowding.duty.0.pulls.hear(&event(REPO));
     crowding.refused(None, &["a.rs"], "").expect("two are ready");
     assert_eq!(told(), 2);
+    crowding.refused(Some(pr!(77)), &[], "").expect("two are ready");
+    assert_eq!(told(), 3);
 }
 
 /// Break: read the state of a draft's checks alone, and a workflow that leaves drafts out makes each one finished.

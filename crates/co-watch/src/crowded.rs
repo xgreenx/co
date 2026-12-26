@@ -58,6 +58,11 @@ impl<G: GitHub> OpenPulls<G> {
         }
     }
 
+    /// What was told of `repo` stands no longer.
+    fn moves(&self, repo: &Repo) {
+        self.moved.lock().whole().insert(repo.clone());
+    }
+
     /// Those of `repo` at `now`.
     fn at(&self, repo: &Repo, now: Timestamp) -> Result<Arc<Vec<OpenPull>>, GitHubError> {
         let moved = self.moved.lock().whole().remove(repo);
@@ -66,7 +71,7 @@ impl<G: GitHub> OpenPulls<G> {
             return Ok(told.pulls);
         }
         let pulls = OpenPull::of(&*self.github, repo).inspect_err(|_| {
-            self.moved.lock().whole().insert(repo.clone());
+            self.moves(repo);
         })?;
         let pulls = Arc::new(pulls);
         let told = Told {
@@ -82,7 +87,7 @@ impl<G: GitHub + Send + Sync> Hears for OpenPulls<G> {
     /// A run that goes on changes nothing: its end has an event of its own.
     fn hear(&self, event: &GitHubEvent) {
         if !event.going {
-            self.moved.lock().whole().insert(event.repo.clone());
+            self.moves(&event.repo);
         }
     }
 }
@@ -209,6 +214,10 @@ impl<G: GitHub> Crowd<G> {
     fn refusal(&self, ask: &CrowdAsk) -> Result<Option<String>, CrowdedError> {
         let now = self.clock.now();
         let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
+        if ask.own.is_some() {
+            // Its author may have opened it or changed its text a moment ago, before the event of that came.
+            self.pulls.moves(&ask.repo);
+        }
         let open = self.pulls.at(&ask.repo, now)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
         let change = own.map_or(
