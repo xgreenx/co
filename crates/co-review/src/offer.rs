@@ -67,11 +67,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let stops = self.stops(github, &request, &state)?;
         let standing = &state.standing;
         let checks = standing.ci.required_checks();
-        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out.
+        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out. Where
+        // none is asked for either, the settings check stands for them, once the settings take it and it is made below.
+        let merge = &self.config.approvals.merge;
+        let only_settings = matches!(checks, RequiredChecks::Absent(_)) && !merge.asks_runs(&pr.repo);
         let unchecked = match &checks {
-            RequiredChecks::Absent(required) => {
-                !required.is_empty() || !self.config.approvals.merge.asks_runs(&pr.repo)
-            }
+            RequiredChecks::Absent(required) => !required.is_empty() || only_settings && !merge.takes_settings_check(),
             _ => false,
         };
         if unchecked || stops.iter().any(|stop| stop.kind != StopKind::Approval) {
@@ -95,12 +96,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let told = match files.lets(&request) {
             Ok(Files::Pass(told)) => told,
+            Ok(Files::Elsewhere) if only_settings => return Ok(Whose::NotYet),
             Ok(Files::Elsewhere) => None,
             Ok(Files::Faulty(why)) => return Ok(Whose::Faulty(why)),
             Err(error) => {
                 tracing::warn!(%error, %pr, "co_review::offer: the files of its merge are not checked");
                 return Ok(Whose::Untold);
             }
+        };
+        // Only a passed settings check comes this far where it is the only one.
+        let checks = match only_settings {
+            true => "none on GitHub, and the check of the settings passed".to_owned(),
+            false => checks.to_string(),
         };
         let offer = Offer {
             what: what.to_string(),
@@ -140,7 +147,8 @@ struct Read<'r> {
     shown: &'r Shown,
     /// When.
     at: At,
-    checks: RequiredChecks,
+    /// How its checks stand, in words.
+    checks: String,
     /// What the check of the files its merge makes tells, where it tells something.
     told: Option<String>,
 }

@@ -849,6 +849,7 @@ fn a_watcher_s_message_to_a_member_that_is_off_goes_to_the_managers() {
                 never: Never::Anything,
                 reason: "a test".into(),
             }],
+            ..StaffLimits::default()
         }),
         ..desk.watcher(reach)
     };

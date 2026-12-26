@@ -120,7 +120,8 @@ impl RunOrders {
     /// Why a start again of `run` at `head` is refused: a workflow or script there names who started the run, which a
     /// start again by another login changes, or a workflow hands on the whole context or calls one of another
     /// repository, whose text is not read; or the files can't be read. A word search, so a script that builds the name
-    /// or asks GitHub's API for it passes.
+    /// or asks GitHub's API for it passes. A pull request's run takes its workflows from the merge with its base, whose
+    /// own names go unseen.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
         let copy = self.copies.of(&run.repo);
         let found = copy.hold(&[head]).and_then(|()| {

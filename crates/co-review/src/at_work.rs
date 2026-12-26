@@ -91,8 +91,9 @@ impl InWork {
         (!hands.is_empty()).then(|| {
             Refusal::new(format!(
                 "you have {} in work, and a piece goes to whoever has nothing to write: go on with that first. What waits \
-                 for a review, a check, a merge or a version does not count. Where a fault of yours is live, it goes \
-                 first: add --mend \"<what broke>\".",
+                 for a review, a check, a merge or a version does not count. Where another member's request merged with \
+                 the work of one: `co pr join <its link> --row <row>`. Where a fault of yours is live, it goes first: \
+                 add --mend \"<what broke>\".",
                 Hands(hands)
             ))
         })
