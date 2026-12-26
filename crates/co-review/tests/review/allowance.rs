@@ -550,7 +550,8 @@ fn told(desk: &Desk, writes: bool) -> Outcome<Stages> {
     Ok(Stages {
         rows: BTreeMap::from([(subtask, Standing::of(&stood, &[], None, None))]),
         failed: None,
-        at: "2026-12-26T00:00:00+00:00".parse()?,
+        before: BTreeMap::new(),
+        at: Some("2026-12-26T00:00:00+00:00".parse()?),
     })
 }
 

@@ -111,8 +111,7 @@ impl Pages<'_> {
             old: stages.old(Timestamp::now()),
             untold: stages.failed.clone(),
             rows: stages
-                .rows
-                .iter()
+                .all_shown()
                 .map(|(key, row)| (key.row.clone(), row.to_string()))
                 .collect(),
         });
@@ -184,11 +183,11 @@ impl Pages<'_> {
                 )
                 .reduce(|one, other| format!("{one}; {other}")),
         };
-        let rows = stages.map(|stages| stages.rows).unwrap_or_default();
         let with = |(key, by, about): (String, By, String)| {
-            let stands = key.parse::<Subtask>().ok().and_then(|row| rows.get(&row));
+            let row = key.parse::<Subtask>().ok();
+            let stands = row.and_then(|row| stages.as_ref().ok()?.shown(&row));
             let about = match stands {
-                Some(stands) if short => format!("{about} [{}]", stands.stage),
+                Some(stands) if short => format!("{about} [{}]", stands.stage()),
                 Some(stands) => format!("{about} [{stands}]"),
                 None => about,
             };
