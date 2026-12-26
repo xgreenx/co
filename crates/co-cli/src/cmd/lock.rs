@@ -53,9 +53,12 @@ pub(crate) struct Gaps {
 }
 
 impl Gaps {
-    /// What `lock` leaves open in the home of `folder`.
+    /// What `lock` leaves open in the home of `folder`. Where nobody can tell who asks, the places are only counted.
     pub(crate) fn of(ctx: &Context<'_>, lock: Option<&Lock>, folder: &LockFolder) -> Result<Gaps, Refusal> {
-        let named = ctx.company.is_lead_or_terminal()?;
+        let named = ctx.company.is_lead_or_terminal().unwrap_or_else(|error| {
+            tracing::warn!(%error, "co lock: nobody can tell who asks, so the places are counted");
+            false
+        });
         let found = lock.map(|lock| lock.gaps(folder.home())).transpose();
         let found = found.map_err(|error| match named {
             true => LockArgs::refused(&error),

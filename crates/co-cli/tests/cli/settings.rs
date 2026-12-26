@@ -22,7 +22,7 @@ use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
 use co_cli::provenance::Provenance;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::daemon::{Daemon, Stamp, StoreId, Unanswered};
-use co_core::{Acts, Build, Env, Home, Refusal, Sha};
+use co_core::{Acts, Build, Env, HOST_SESSION, Home, Refusal, Sha};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::staff::hired;
@@ -110,6 +110,13 @@ impl Installed {
 
     fn program(&self) -> Result<PathBuf, Box<dyn Error>> {
         Ok(self.0.path().canonicalize()?.join("bin").join(&self.1))
+    }
+
+    /// It, typed in a terminal: the session that runs the tests, if any, does not type it.
+    fn typed(&self) -> Result<Command, Box<dyn Error>> {
+        let mut typed = Command::new(self.program()?);
+        typed.env_remove(HOST_SESSION).env_remove("CLAUDE_CODE_SESSION_ID");
+        Ok(typed)
     }
 
     fn file(&self) -> Result<PathBuf, Box<dyn Error>> {
@@ -1276,7 +1283,7 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
 
 /// The place holds a folder that nobody may list, so whatever goes through it fails. Breaks: lay the lock without its
 /// switch, compare nothing in `settings check` or go through the places there, call a place without a rule nothing wrong, pass
-/// over rules that do not read, or leave out a place that is not there.
+/// over rules that do not read, leave out a place that is not there, or refuse a session that nobody knows once all is laid.
 #[test]
 fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1286,7 +1293,8 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     fs::create_dir(home.path().join("shut"))?;
     let installed = Installed::with(&settings("office"))?;
     let co = |args: &[&str], root: Option<&Path>| -> Result<(String, String), Box<dyn Error>> {
-        let ran = Command::new(installed.program()?)
+        let ran = installed
+            .typed()?
             .args(args)
             .args(root)
             .env("HOME", home.path())
@@ -1323,7 +1331,7 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     fs::write(&rules, bare.replacen('{', ruled, 1))?;
     symlink("/", home.path().join("shut/out"))?;
     let run = |args: &[&str], root: Option<&Path>| {
-        let mut run = Command::new(installed.program()?);
+        let mut run = installed.typed()?;
         run.args(args).args(root).env("HOME", home.path());
         Ok::<_, Box<dyn Error>>(run.output()?)
     };
@@ -1331,6 +1339,22 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     let said = String::from_utf8(laid.stderr)?;
     assert!(
         laid.status.code() == Some(1) && said.contains("leads out of it"),
+        "{said}"
+    );
+    // No main checkout tells whose this session is.
+    let laid = installed
+        .typed()?
+        .args(["settings", "lay", "--lock"])
+        .args(root)
+        .env("HOME", home.path())
+        .env(HOST_SESSION, "local_somebody")
+        .output()?;
+    let said = String::from_utf8(laid.stderr)?;
+    assert!(
+        laid.status.code() == Some(1)
+            && said.contains("1 way into closed places")
+            && !said.contains("leads out of it")
+            && !said.contains("\nco: "),
         "{said}"
     );
     let nobodys = home.path().join("shut/nobodys");
@@ -1378,7 +1402,8 @@ fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() 
     fs::write(build.join("shell.toml"), table)?;
     Origin::git(installed.0.path(), &["init", "--quiet"])?;
     let co = |act: &str| -> Result<(Option<i32>, String), Box<dyn Error>> {
-        let ran = Command::new(installed.program()?)
+        let ran = installed
+            .typed()?
             .args(["lock", act])
             .env("HOME", home.path())
             .output()?;

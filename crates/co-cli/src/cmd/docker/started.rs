@@ -17,8 +17,9 @@ use crate::Company;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::roles::CHECKOUT;
 
-/// How long docker may take to print its help, which asks no machine.
-const HELP: Duration = Duration::from_secs(10);
+/// How long docker may take to print its help, which asks no machine: only a docker that hangs takes so long, however busy
+/// the machine is.
+const HELP: Duration = Duration::from_secs(60);
 
 /// Docker's words, on their way to it.
 pub(crate) struct Started<'c, 'e> {
