@@ -27,6 +27,8 @@ use super::*;
 
 /// The folder of the clone beside the programs.
 const CLONE: &str = "clone";
+/// The folder beside them that holds a file for each call of `gh` and `git`, named by its process.
+const CALLS: &str = "calls";
 /// The file of a review, beside them.
 const REVIEW: &str = "review.json";
 /// A review that finds nothing.
@@ -46,7 +48,7 @@ const ROWS: &str = "| task | owner | files | points | after | state |\n|---|---|
 /// A company at work: its members, and tasks with a row at work and a request.
 struct Firm {
     case: Case,
-    /// The programs `gh` and `git`, which write down each call, and that file.
+    /// The programs `gh` and `git`, which write down each call.
     programs: TempDir,
     path: OsString,
     transcript: String,
@@ -62,7 +64,7 @@ struct Counted {
     cost: Cost,
     /// The bytes that it and its programs read; none where the kernel does not say.
     read: Option<u64>,
-    /// The calls of `gh` and `git`, in order.
+    /// The calls of `gh` and `git`, in no order.
     calls: Vec<String>,
 }
 
@@ -145,10 +147,10 @@ impl Firm {
             base: &base,
         };
         for (name, then) in [("gh", gh.script(programs.path()).as_str()), ("git", git.as_str())] {
-            let calls = programs.path().join("calls");
-            // One write for each call: two may go out at once.
+            let calls = programs.path().join(CALLS);
+            // A file for each call: two go out at once, and a shell writes a long line in several parts.
             let script = format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$(echo {name} $* | tr '\\n' ' ')\" >> '{}'\n{then}\n",
+                "#!/bin/sh\nprintf '%s' \"{name} $*\" > '{}'/$$\n{then}\n",
                 calls.display()
             );
             programs.path().join(name).script(&script).expect("a program");
@@ -189,8 +191,8 @@ impl Firm {
 
     /// `co <args>` typed by `local_<key>` in a shell, `input` on its standard input.
     fn types(&self, key: &str, args: &str, input: &str) -> Counted {
-        let calls = self.programs.path().join("calls");
-        fs::write(&calls, "").expect("the calls");
+        let calls = self.programs.path().join(CALLS);
+        fs::create_dir(&calls).expect("a folder for the calls");
         let script = format!("\"$CO\" {args}; code=$?; cat /proc/$$/io >&2 2>/dev/null; exit $code");
         let ran = Ran::given(
             Command::new("/bin/sh")
@@ -212,10 +214,12 @@ impl Firm {
                 .replace("$TRANSCRIPT", &self.transcript)
                 .replace("$HEAD", &self.head),
         );
-        let calls = fs::read_to_string(&calls).expect("the calls");
-        let calls: Vec<String> = calls.lines().map(str::to_owned).collect();
+        let made = fs::read_dir(&calls).expect("the calls");
+        let made = made.map(|call| fs::read_to_string(call.expect("a call").path()).expect("its words"));
+        let made: Vec<String> = made.collect();
+        fs::remove_dir_all(&calls).expect("the calls are read");
         let github = Called {
-            calls: calls.iter().filter(|call| call.starts_with("gh ")).count(),
+            calls: made.iter().filter(|call| call.starts_with("gh ")).count(),
             items: 0,
         };
         let told = |name: &str| {
@@ -248,7 +252,7 @@ impl Firm {
             said,
             cost,
             read,
-            calls,
+            calls: made,
         }
     }
 }
@@ -272,6 +276,9 @@ fn at_each_size<T: Send>(measure: impl Fn(usize) -> T + Sync) -> [T; 2] {
 /// Breaks: read the tasks in `co queue`'s way for the caller's name alone; read the whole transcript in a hook.
 #[test]
 fn a_command_asks_for_what_its_line_says() {
+    // Both sizes share the copy of the pinned texts, which stands beside the program: the first to ask makes it.
+    let hook = TYPED.iter().find(|typed| typed.args == "roles hook").expect("a line");
+    Firm::of(1).types(hook.by, hook.args, hook.input);
     let sizes = at_each_size(|size| {
         let firm = Firm::of(size);
         let _post = firm.case.daemon();
@@ -305,7 +312,8 @@ fn a_command_asks_for_what_its_line_says() {
             ));
         }
         if !wrong.is_empty() {
-            faults.push(format!("co {}: {wrong:#?}", typed.args));
+            let calls = [few, many].map(|size| size.each_ref().map(|ran| &ran.calls));
+            faults.push(format!("co {}: {wrong:#?}, by the calls {calls:#?}", typed.args));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));

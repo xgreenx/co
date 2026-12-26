@@ -5,7 +5,6 @@
 
 use std::fmt;
 use std::ops::Not;
-use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
@@ -15,7 +14,6 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::button::{Act, Mark};
-use crate::envelope::WaitRoute;
 use crate::messages::record::Awaited;
 use crate::question::Whom;
 
@@ -353,53 +351,4 @@ impl Route for ListRoute {
     type Ask = ();
     type Answer = Vec<Item>;
     const WRITES: bool = false;
-}
-
-/// `wait.follow`: the owner's list once it differs from the one the caller holds, for a manager.
-pub struct FollowRoute;
-
-impl FollowRoute {
-    /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
-    pub const POLL: Duration = WaitRoute::POLL;
-}
-
-impl Route for FollowRoute {
-    const NAME: &'static str = "wait.follow";
-    type Ask = Follow;
-    type Answer = Followed;
-    const WRITES: bool = false;
-}
-
-/// One `wait.follow` poll.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Follow {
-    /// The [`Followed::List`] the caller holds, by its `changes`; none before its first.
-    pub known: Option<u64>,
-    /// The blockers the caller holds; none from a caller that reads the items alone.
-    #[serde(default)]
-    pub blockers: Option<Vec<BlockerRef>>,
-    /// How long it may wait, at most [`FollowRoute::POLL`].
-    pub poll: Duration,
-}
-
-/// What a `wait.follow` poll found.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Followed {
-    /// The list as it stands, which the caller does not hold.
-    List {
-        /// How often it changed since the log's start, the next poll's `known`.
-        changes: u64,
-        /// Its items, in the order added.
-        items: Vec<Item>,
-        /// The open blockers to the owner. One raised or resolved while a poll waits is in the answer at its end: the
-        /// member that writes it does so without the daemon.
-        #[serde(default)]
-        blockers: Vec<OwnersBlocker>,
-    },
-    /// The poll ended with no change.
-    Unchanged,
-    /// The caller is no manager.
-    NotManager,
 }

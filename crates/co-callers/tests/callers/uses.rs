@@ -333,6 +333,16 @@ fn a_type_with_another_name_keeps_its_fields() {
     assert_eq!(Shop::told_of_more(old, &without, script), ["old_one gone: run.sh:2"]);
 }
 
+/// Breaks: tell a name that a module of tests alone declares; or pass over every module.
+#[test]
+fn a_module_of_tests_declares_no_name() {
+    let old = "mod rows {\n    #[derive(Deserialize)]\n    struct Row {\n        old_one: u32,\n    }\n}\n";
+    let script = "jq .old_one row.json\n";
+    let told = |old: &str| Shop::told_of_more(old, &old.replace("old_one", "new_one"), script);
+    assert_eq!(told(old), ["old_one gone: run.sh:1"]);
+    assert_eq!(told(&format!("#[cfg(test)]\n{old}")), [""; 0]);
+}
+
 /// Breaks: take a type of another module for the one of the same name in this file; or follow it round without an end.
 #[test]
 fn a_command_may_hold_a_type_of_its_own_name() {

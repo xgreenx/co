@@ -6,18 +6,15 @@ use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::hint::Hint;
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_cli::cmd::question::AlikeArgs;
-use co_core::daemon::Unanswered;
 use co_core::details::{Belongs, Choice, Details, Draft, Say};
 use co_core::{Build, Refusal};
 use co_github::MergeMethod;
 use co_messages::awaited::{
-    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Join, JoinRoute, Line, Link,
-    ListRoute, OwnersBlocker,
+    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Item, Join, JoinRoute, Link, ListRoute, OwnersBlocker,
 };
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Meaning, Shown};
 use std::process::ExitCode;
-use std::time::Duration;
 
 const PR: &str = "https://github.com/ada/company/pull/12";
 const RUN: &str = "https://github.com/ada/company/actions/runs/5";
@@ -411,7 +408,7 @@ fn a_done_item_is_printed_as_it_stood() {
 
 #[test]
 fn the_list_prints_as_text_or_as_one_json_line() {
-    let list = |json| WaitCommand::List(WaitList { json, follow: false });
+    let list = |json| WaitCommand::List(WaitList { json });
     let items = vec![item(4, Some(PR)), item(5, None)];
     let unblocked: Vec<OwnersBlocker> = Vec::new();
     let text = format!(
@@ -461,10 +458,7 @@ fn blocker() -> OwnersBlocker {
 /// Break: call a list empty by its items alone, and a blocker to the owner is not shown.
 #[test]
 fn a_blocker_to_the_owner_stands_in_the_list() {
-    let list = WaitCommand::List(WaitList {
-        json: false,
-        follow: false,
-    });
+    let list = WaitCommand::List(WaitList { json: false });
     let untold = OwnersBlocker {
         what: None,
         recommend: String::new(),
@@ -477,49 +471,6 @@ fn a_blocker_to_the_owner_stands_in_the_list() {
          T-0001 B2. What it says stays with the task's members. {ends}"
     );
     assert_eq!(daemon.printed(list), Ok((ExitCode::SUCCESS, line)));
-}
-
-/// Break: ask each poll as the first, and the line prints again each minute.
-#[test]
-fn a_follower_prints_the_list_at_each_change_and_leaves_with_3_once_its_session_manages_nothing() {
-    let daemon = Scripted::new()
-        .then(&Followed::List {
-            changes: 7,
-            items: Vec::new(),
-            blockers: Vec::new(),
-        })
-        .then(&Followed::Unchanged)
-        .then_unanswered(Unanswered::Late(Duration::from_secs(70)))
-        .then(&Followed::List {
-            changes: 8,
-            items: vec![item(4, None)],
-            blockers: vec![blocker()],
-        })
-        .then(&Followed::NotManager);
-    let follow = WaitCommand::List(WaitList {
-        json: true,
-        follow: true,
-    });
-    let (code, out) = daemon.printed(follow).expect("it ends by itself");
-
-    assert_eq!(code, ExitCode::from(3));
-    let numbers: Vec<Vec<u32>> = out
-        .lines()
-        .map(|line| {
-            let line: Line = serde_json::from_str(line).expect("a JSON line");
-            line.items.iter().map(|item| item.n).collect()
-        })
-        .collect();
-    assert_eq!(numbers, [vec![], vec![4]]);
-    let known: Vec<(Option<u64>, Option<usize>)> = (0..5)
-        .map(|nth| {
-            let (Follow { known, blockers, poll }, _) = daemon.asked::<FollowRoute>(nth);
-            assert_eq!(poll, FollowRoute::POLL);
-            (known, blockers.map(|held| held.len()))
-        })
-        .collect();
-    let first = (Some(7), Some(0));
-    assert_eq!(known, [(None, Some(0)), first, first, first, (Some(8), Some(1))]);
 }
 
 /// The act `options` ask the daemon for on an item about `link`; else why none.
