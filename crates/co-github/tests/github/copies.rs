@@ -159,7 +159,7 @@ fn a_copy_half_removed_is_made_again() {
 }
 
 /// Files read from the copy as GitHub tells them. Breaks, each in turn: take a commit that the copy lacks for one without
-/// these files; give a folder's list for a text; or decode a picture.
+/// these files; take a folder for a file that is not there; or decode a picture.
 #[test]
 fn a_copy_tells_the_texts_of_a_commit() {
     let shelf = Shelf::open();
@@ -172,18 +172,37 @@ fn a_copy_tells_the_texts_of_a_commit() {
     let copies = shelf.copies();
     let texts = |at: &Sha, paths: &[&str]| copies.texts(&repo(REPO), at, paths);
 
-    let asked = ["a folder/a b.txt", "none.txt", "empty.txt", "a folder"];
+    let asked = ["a folder/a b.txt", "none.txt", "empty.txt"];
     for (at, text) in [(&first, "one\n"), (&second, "two\n")] {
         let told = texts(at, &asked).expect("the copy tells");
         let told = asked.map(|path| told[path].as_deref());
-        assert_eq!(told, [Some(text), None, Some(""), None]);
+        assert_eq!(told, [Some(text), None, Some("")]);
     }
-    let picture = texts(&second, &["picture.png"]).expect_err("no text");
-    assert!(matches!(picture, GitHubError::NoText { .. }), "{picture:?}");
+    for path in ["picture.png", "a folder"] {
+        let why = texts(&second, &["empty.txt", path]).expect_err("no text");
+        assert!(matches!(why, GitHubError::NoText { .. }), "{path}: {why:?}");
+    }
     let two = texts(&second, &["a\nb"]).expect_err("two names");
     assert!(two.to_string().contains("one line"), "{two}");
     let nowhere = commit_id(&"a".repeat(40));
     texts(&nowhere, &asked).expect_err("GitHub has no such commit");
+}
+
+/// Break: read the files before their sizes, or count one that stands at two paths once.
+#[test]
+fn a_copy_gives_so_many_bytes_of_files_at_most() {
+    let shelf = Shelf::open();
+    let large = "a".repeat(9 << 20);
+    shelf.write("one.txt", &large);
+    shelf.write("two.txt", &large);
+    let head = shelf.commit("start");
+    let copies = shelf.copies();
+    let texts = |paths: &[&str]| copies.texts(&repo(REPO), &head, paths);
+
+    let one = texts(&["one.txt", "none.txt"]).expect("the copy tells");
+    assert_eq!(one["one.txt"].as_ref().map(String::len), Some(9 << 20));
+    let why = texts(&["one.txt", "two.txt"]).expect_err("too many bytes");
+    assert!(why.to_string().contains("at most"), "{why}");
 }
 
 /// `text` numbered from one, `lines` lines of it.

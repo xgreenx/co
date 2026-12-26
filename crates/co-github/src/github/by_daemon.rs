@@ -391,15 +391,24 @@ impl Read {
                 Told::whole(&github.annotations(repo, *check_run)?)
             }
             Read::CopiedTexts { repo, paths, at } => {
-                let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-                Told::whole(&github.file_texts(repo, &paths, at.as_str())?)
+                Self::file_texts(github, repo, paths, at.as_str())
             }
             Read::FileTexts { repo, paths, at } => {
-                let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-                Told::whole(&github.file_texts(repo, &paths, at.as_str())?)
+                Self::file_texts(github, repo, paths, at.as_str())
             }
             Read::IssueText { issue } => Told::whole(&github.issue_text(issue)?),
         }
+    }
+
+    /// The text of each of `paths` of `repo` at `at`.
+    fn file_texts(
+        github: &impl GitHub,
+        repo: &Repo,
+        paths: &[String],
+        at: &str,
+    ) -> Result<Told> {
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        Told::whole(&github.file_texts(repo, &paths, at)?)
     }
 
     /// The paths at `head`. The request is read here: `github` may keep the list by its base, so no caller names that.
