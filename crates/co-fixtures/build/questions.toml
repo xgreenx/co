@@ -14,7 +14,7 @@
 # the role was asked there yet, and once all were asked, the one asked longest ago.
 # A question that led to a finding comes back at the next head.
 # The question `closing` ends every review.
-# No approve waits for these answers.
+# No approve waits for these answers; a merge does for those of `[bonds]`.
 # Without the file, only calls are asked about.
 
 # What `co pr link` asks the author of a change, by what the change touches.

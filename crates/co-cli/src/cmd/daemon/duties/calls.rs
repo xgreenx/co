@@ -1,10 +1,16 @@
 use std::sync::Arc;
 
-use co_core::Refusal;
+use co_core::{
+    PullRequestRef,
+    Refusal,
+};
+use co_review::answers::AuthorsSides;
+use co_store::store::ReadStore;
 use co_watch::{
     calls::{
         self,
         Calls,
+        KnowsSides,
     },
     duty::Records,
     recalls::Pushes,
@@ -12,6 +18,19 @@ use co_watch::{
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
+
+/// The other sides of the bonds of a request, by its author's answers.
+struct Bonded(Arc<ReadStore>);
+
+impl KnowsSides for Bonded {
+    fn sides(&self, task: &str, pr: &PullRequestRef) -> Vec<String> {
+        let sides = AuthorsSides::of(&*self.0, task, pr).unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "co daemon: what a request does one thing with did not read");
+            AuthorsSides::default()
+        });
+        sides.0.iter().map(ToString::to_string).collect()
+    }
+}
 
 impl Starting<'_> {
     /// Starts [`Calls`], where the settings have reviewers called.
@@ -38,6 +57,7 @@ impl Starting<'_> {
                     .folder
                     .join(Pushes::FILE),
             ),
+            sides: Arc::new(Bonded(Arc::clone(daemon.store.reading()))),
             looked: calls::Looked::default(),
         };
         self.start(calls)?;

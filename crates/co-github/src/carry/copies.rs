@@ -30,6 +30,8 @@ use crate::github::{
     Result,
     error::GitHubError,
     mirror::{
+        Commits,
+        MOST_COMMITS,
         Mirror,
         Mirrors,
     },
@@ -59,8 +61,12 @@ pub trait TellsCompares: Debug + Send + Sync {
     /// The parents of `commit`, first parent first.
     fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>>;
 
-    /// The commits that the head of `pair` holds and its base lacks, the oldest first.
+    /// The commits that the head of `pair` holds and its base lacks, the oldest first; an error where they are too many for
+    /// a list.
     fn commits(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Vec<Sha>>;
+
+    /// How many commits the head of `pair` holds that its base lacks.
+    fn ahead(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<u64>;
 
     /// The text of each of `paths` of `repo` at `commit`; none for a file that is not there.
     fn texts(
@@ -114,7 +120,9 @@ pub struct Copies {
     /// The commit that the two share.
     forks: Kept<Sha>,
     /// The commits that the second holds and the first lacks.
-    commits: Kept<Vec<Sha>>,
+    commits: Kept<Commits>,
+    /// How many they are.
+    ahead: Kept<u64>,
 }
 
 impl Copies {
@@ -128,6 +136,7 @@ impl Copies {
             holds: Kept::new(),
             forks: Kept::new(),
             commits: Kept::new(),
+            ahead: Kept::new(),
         }
     }
 
@@ -250,8 +259,21 @@ impl TellsCompares for Copies {
     }
 
     fn commits(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Vec<Sha>> {
-        self.commits.or(repo, (base, head), || {
+        let commits = self.commits.or(repo, (base, head), || {
             self.told(repo, &[base, head], |copy| copy.commits(base, head))
+        })?;
+        match commits {
+            Commits::Listed(commits) => Ok(commits),
+            Commits::TooMany => Err(GitHubError::TooMany {
+                what: format!("{repo} from {base} to {head}"),
+                most: MOST_COMMITS,
+            }),
+        }
+    }
+
+    fn ahead(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<u64> {
+        self.ahead.or(repo, (base, head), || {
+            self.told(repo, &[base, head], |copy| copy.ahead(base, head))
         })
     }
 

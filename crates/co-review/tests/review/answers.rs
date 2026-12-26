@@ -362,7 +362,7 @@ impl Case {
     }
 
     /// Someone outside the staff opened the pull request.
-    fn by_outsider(&self) -> Outcome {
+    pub(crate) fn by_outsider(&self) -> Outcome {
         let outside = PrOutside {
             url: pull(URL),
             author: "grace".to_owned(),
@@ -552,7 +552,12 @@ impl Case {
     }
 
     /// The verdict of `review` weighed, and recorded where it judges an answer and nothing refuses it.
-    fn weighed(&self, key: &str, review: &Path, checks: &[String]) -> Outcome<Weighed> {
+    pub(crate) fn weighed(
+        &self,
+        key: &str,
+        review: &Path,
+        checks: &[String],
+    ) -> Outcome<Weighed> {
         let typed = Findings::load(review)?;
         let reads = Reads {
             github: &self.github,
@@ -1772,10 +1777,10 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
     Ok(())
 }
 
-/// The architect of a request asks one question first, and reads the answer where one came. Breaks: put it to another role; or
-/// take the answer about the shape in words for one about the code, or the other way round; take that about
-/// another request's code for one about this, or say nothing of it; ask again for a second row of the request; or tell the
-/// answers in words of the first row alone.
+/// The architect of a request asks one question first, and reads the answer where one came. Breaks: put it to another
+/// role; or take the answer about the shape in words for one about the code, or the other way round; take that about
+/// another request's code for one about this, or say nothing of it; tell this one's twice; ask again for a second row of
+/// the request; or tell the answers in words of the first row alone.
 #[test]
 fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let case = Case::by_role()?;
@@ -1837,7 +1842,7 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     answers("Rope", Some(URL), "the mast")?;
     let told = read("architect")?;
     assert!(
-        told.contains(":** the mast\n") && !told.contains("co shape ask"),
+        told.matches(":** the mast\n").count() == 1 && !told.contains("co shape ask"),
         "{told}"
     );
     Ok(())

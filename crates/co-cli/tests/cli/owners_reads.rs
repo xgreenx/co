@@ -120,6 +120,10 @@ impl TellsCompares for Alike {
         Ok(vec![head.clone()])
     }
 
+    fn ahead(&self, _: &Repo, _: (&Sha, &Sha)) -> Result<u64, GitHubError> {
+        Ok(1)
+    }
+
     /// Each file holds the commit it is read at.
     fn texts(
         &self,
