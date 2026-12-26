@@ -242,7 +242,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     let merged = task.merged_rows(None);
     let merged: Vec<_> = merged["Menu"].iter().map(|(pr, _)| *pr).collect();
-    assert_eq!(merged, [&pull(CODE)]);
+    assert_eq!(merged, [&pull(CODE).into()]);
     Ok(())
 }
 
