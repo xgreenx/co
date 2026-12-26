@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use co_core::{PullRequestRef, Refusal};
 use co_messages::answer::{Answer, Asking};
-use co_review::state::{Kept, Remembered, StateRoute};
+use co_review::state::{Head, Kept, Remembered, StateRoute};
 use co_watch::standings::OpenRequests;
 
 use super::pressing::LiveLooks;
@@ -40,6 +40,10 @@ impl Answer<StateRoute> for States {
         Ok(state.map(|state| Remembered {
             text: state.to_string(),
             at: state.at,
+            head: Some(Head {
+                sha: state.standing.ci.head,
+                branch: state.standing.ci.branch,
+            }),
         }))
     }
 }
