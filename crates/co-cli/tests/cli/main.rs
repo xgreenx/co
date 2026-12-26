@@ -16,6 +16,7 @@ mod cli;
 mod closed;
 mod command;
 mod company;
+mod contentseats;
 mod context;
 mod costs;
 mod cut;

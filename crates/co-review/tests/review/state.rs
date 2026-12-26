@@ -75,7 +75,7 @@ const OLDER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const PUSHED: &str = "2026-12-17T12:00:00+00:00";
 
 /// GitHub's answers on one PR, which a case changes.
-struct Answers {
+pub(crate) struct Answers {
     ci: Ci,
     merge: MergeState,
     notes: Vec<Note>,
@@ -83,7 +83,7 @@ struct Answers {
 
 impl Answers {
     /// An open PR of the App's at [`HEAD`] into `main`, one check passed, mergeable, with no note.
-    fn passing() -> Answers {
+    pub(crate) fn passing() -> Answers {
         let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
         ci.passed = vec!["tests".to_owned()];
         Answers {
@@ -103,7 +103,7 @@ impl Answers {
     }
 
     /// What `co pr state` prints of `url` with these answers, asked by the developer.
-    fn state(self, desk: &Desk, url: &str) -> Outcome<String> {
+    pub(crate) fn state(self, desk: &Desk, url: &str) -> Outcome<String> {
         let github = self.github(url)?;
         Ok(desk
             .co("developer")

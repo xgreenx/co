@@ -2,6 +2,7 @@
 //! `co verdict`, with the questions of each reviewer's role.
 
 use std::{
+    borrow::Cow,
     collections::{
         BTreeSet,
         HashMap,
@@ -87,11 +88,13 @@ use crate::{
     verdict::Judgment,
 };
 
+mod by_content;
 mod by_trace;
 mod early;
 mod pick;
 mod reviewing;
 
+pub use by_content::ByContent;
 pub use early::AskedTask;
 
 /// A pull request at the head its change is asked about, on the task that links it.
@@ -121,6 +124,31 @@ fn judge_of(groups: &[Group]) -> &'static str {
     }
 }
 
+/// A file of a change with its text at the head.
+struct ReadFile<'f> {
+    path: &'f str,
+    patch: Cow<'f, str>,
+    text: String,
+}
+
+impl ReadFile<'_> {
+    fn as_changed(&self) -> ChangedFile<'_> {
+        ChangedFile {
+            path: self.path,
+            patch: &self.patch,
+            text: &self.text,
+        }
+    }
+}
+
+/// The files of a change that somebody reads.
+#[derive(Default)]
+struct Changed<'f> {
+    read: Vec<ReadFile<'f>>,
+    /// Those that GitHub gives no patch or text of.
+    unread: Vec<String>,
+}
+
 /// The files of a pull request at its head, their list and the text of each read from GitHub once.
 pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
@@ -146,11 +174,11 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         }
     }
 
-    /// What the change does to each file; none where GitHub cuts the list. A file that `questions` don't read may lack its
+    /// What the change does to each file; none where GitHub cuts the list. A file that `reads` leaves out may lack its
     /// patch.
     fn files(
         &mut self,
-        questions: &Questions,
+        reads: impl Fn(&str) -> bool,
     ) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
         if let Some(files) = &self.files {
             return Ok(files.clone());
@@ -158,9 +186,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         let mut files = self.github.whole_files(self.at.pr)?;
         // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes, as of a picture.
         let lacks = |file: &FileDiff| {
-            file.patch.is_none()
-                && file.moved().is_none()
-                && questions.reads(&file.filename)
+            file.patch.is_none() && file.moved().is_none() && reads(&file.filename)
         };
         match &mut files {
             None => files = self.compared(),
@@ -214,6 +240,47 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         Ok(())
     }
 
+    /// Those of `files` that `reads` names, but for a move alone, with their texts at the head, which are read together
+    /// with `beside`.
+    fn changed<'f>(
+        &mut self,
+        files: &'f [FileDiff],
+        reads: impl Fn(&str) -> bool,
+        beside: impl Iterator<Item = &'f str>,
+    ) -> Result<Changed<'f>, CompanyError> {
+        let changed = files
+            .iter()
+            .filter(|file| file.moved().is_none() && reads(&file.filename));
+        let held = changed.clone().filter(|file| file.status != "removed");
+        self.fetch(held.map(|file| file.filename.as_str()).chain(beside))?;
+        let mut found = Changed::default();
+        for file in changed {
+            let path = file.filename.as_str();
+            // A file that the change removes has no text at the head.
+            let removed = file.status == "removed";
+            let text = match removed {
+                true => Some(String::new()),
+                false => self.text(path)?.map(str::to_owned),
+            };
+            match (file.patch.as_deref(), text) {
+                (Some(patch), Some(text)) => {
+                    let patch = Patch {
+                        path,
+                        text: patch,
+                        head: &text,
+                    }
+                    .beside_layout();
+                    if !patch.is_empty() {
+                        found.read.push(ReadFile { path, patch, text });
+                    }
+                }
+                _ if removed => {}
+                _ => found.unread.push(path.to_owned()),
+            }
+        }
+        Ok(found)
+    }
+
     /// The text of `file`; none where the head has no such file.
     fn text(&mut self, file: &str) -> Result<Option<&str>, CompanyError> {
         self.fetch([file])?;
@@ -259,53 +326,23 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             asked.scopes = Some(Vec::new());
             return Ok(asked);
         }
-        let Some(files) = self.files(questions)? else {
+        let Some(files) = self.files(|path| questions.reads(path))? else {
             asked
                 .unread
                 .push("the files past the end of GitHub's list".to_owned());
             asked.scopes = Some(Vec::new());
             return Ok(asked);
         };
-        let changed = files
-            .iter()
-            .filter(|file| file.moved().is_none() && questions.reads(&file.filename));
         let answers = log.answers(self.at.sha);
-        // What the change holds at the head, and what an answer given before points to.
-        let held = changed.clone().filter(|file| file.status != "removed");
+        // What an answer given before points to is read with what the change holds.
         let shown = answers.values().filter_map(|(grounds, _)| match grounds {
             Grounds::Shown { at, .. } => Some(at.file.as_str()),
             Grounds::Cannot(_) => None,
         });
-        self.fetch(held.map(|file| file.filename.as_str()).chain(shown))?;
-        let mut read = Vec::new();
-        for file in changed {
-            let path = file.filename.as_str();
-            // A file that the change removes has no text at the head.
-            let removed = file.status == "removed";
-            let text = match removed {
-                true => Some(String::new()),
-                false => self.text(path)?.map(str::to_owned),
-            };
-            match (file.patch.as_deref(), text) {
-                (Some(patch), Some(text)) => {
-                    let patch = Patch {
-                        path,
-                        text: patch,
-                        head: &text,
-                    }
-                    .beside_layout();
-                    if !patch.is_empty() {
-                        read.push((path, patch, text));
-                    }
-                }
-                _ if removed => {}
-                _ => asked.unread.push(path.to_owned()),
-            }
-        }
-        let read: Vec<ChangedFile<'_>> = read
-            .iter()
-            .map(|(path, patch, text)| ChangedFile { path, patch, text })
-            .collect();
+        let changed = self.changed(&files, |path| questions.reads(path), shown)?;
+        asked.unread.extend(changed.unread);
+        let read: Vec<ChangedFile<'_>> =
+            changed.read.iter().map(ReadFile::as_changed).collect();
         let touched = questions.touched(&read);
         asked.points = questions.points(&read, &touched);
         if let Some(reaches) = reaches {
@@ -446,7 +483,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .as_ref()
             .map_or_else(Vec::new, |head| questions.lints.unlooked(&head.lints));
         if !unlooked.is_empty()
-            && let Some(files) = texts.files(&questions)?
+            && let Some(files) = texts.files(|path| questions.reads(path))?
         {
             let files = files.iter().map(|file| file.filename.as_str());
             if let Some(names) = Lint::over(&unlooked, files) {

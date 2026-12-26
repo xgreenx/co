@@ -31,6 +31,7 @@ use co_store::{
         Write,
     },
     task::{
+        TagNote,
         Task,
         TaskFile,
         Tasks,
@@ -438,20 +439,36 @@ impl Company<'_> {
                 url: pr.clone(),
                 importance: importance.to_owned(),
                 groups: groups.clone(),
+                holds: None,
             };
             self.append(write, &task.id, tagged.into(), None)
         })
     }
 
-    /// Takes a tag back from an open PR, for its task's team lead: that importance's review groups leave it.
+    /// Takes a tag back from an open PR, for its task's team lead: that importance's review groups leave it. One that is
+    /// there for what the change holds goes for its author too, and only for a `reason`.
     pub fn untag(
         &mut self,
         pr: &PullRequestRef,
         importance: &str,
+        reason: Option<&str>,
     ) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let task = self.taggable(write, pr)?;
+            let task = self.of_open_pr(write, pr)?;
+            let note = task.tag_notes.get(pr).and_then(|notes| notes.get(importance));
+            let by_content = matches!(note, Some(TagNote::Holds(_)));
+            let own = task.self_reviewer(pr) == Some(task.member_id(&self.session.id));
+            if !(by_content && own) {
+                self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
+            }
+            let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
+            if by_content && reason.is_none() {
+                return Err(Refusal::new(format!(
+                    "{pr} carries '{importance}' for what its change holds: say why it needs none, with `--reason`."
+                ))
+                .into());
+            }
             let tags = task.tags.get(pr).map_or(&[][..], Vec::as_slice);
             if !tags.iter().any(|tag| tag == importance) {
                 let tags = if tags.is_empty() {
@@ -467,6 +484,7 @@ impl Company<'_> {
             let untagged = PrUntagged {
                 url: pr.clone(),
                 importance: importance.to_owned(),
+                reason: reason.map(str::to_owned),
             };
             self.append(write, &task.id, untagged.into(), None)
         })
@@ -476,6 +494,17 @@ impl Company<'_> {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The open task an open PR belongs to, for its team lead.
     fn taggable(
+        &self,
+        write: &Write<'_>,
+        pr: &PullRequestRef,
+    ) -> Result<Task, CompanyError> {
+        let task = self.of_open_pr(write, pr)?;
+        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
+        Ok(task)
+    }
+
+    /// The open task an open PR belongs to.
+    fn of_open_pr(
         &self,
         write: &Write<'_>,
         pr: &PullRequestRef,
@@ -490,9 +519,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         };
-        let task = write.load(&owner.id)?;
-        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
-        Ok(task)
+        Ok(write.load(&owner.id)?)
     }
 
     /// Refused where only the owner's account moves a base in the PR's repo and the repo's opener account opened it on

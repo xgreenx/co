@@ -867,8 +867,8 @@ pub struct PrHeld {
     pub until: PullRequestRef,
 }
 
-/// A linked PR its team lead tagged with an importance of routing.toml: that importance's review groups join the
-/// ones its paths name.
+/// A linked PR that carries an importance of routing.toml by a tag, of its team lead or for what its change holds: that
+/// importance's review groups join the ones its paths name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrTagged {
     /// The PR's link.
@@ -878,15 +878,21 @@ pub struct PrTagged {
     /// The importance's review groups when it was tagged.
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// The scopes its change is in that call for the importance, each with its first line; none for a tag of a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds: Option<String>,
 }
 
-/// A tag its team lead took back from a linked PR: that importance's review groups leave it.
+/// A tag taken back from a linked PR: that importance's review groups leave it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrUntagged {
     /// The PR's link.
     pub url: PullRequestRef,
     /// The importance.
     pub importance: String,
+    /// Why, in the words of whoever took it back. With it, no later push brings the tag again for what the change holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A message in a PR's review thread; its text is in the task's `threads/` file.

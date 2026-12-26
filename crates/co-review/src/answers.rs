@@ -60,6 +60,7 @@ mod ways;
 pub use asking::{
     AskedAt,
     AskedTask,
+    ByContent,
     Ring,
     Weighed,
 };

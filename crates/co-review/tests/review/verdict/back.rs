@@ -116,6 +116,7 @@ fn a_role_that_a_tag_asks_for_is_offered_every_file() -> Outcome {
         url: pr(),
         importance: "security".to_owned(),
         groups: vec![vec!["security-auditor".to_owned()]],
+        holds: None,
     })?;
     let task = bench.load()?;
     assert_eq!(task.tagged_groups(&pr()).len(), 1);

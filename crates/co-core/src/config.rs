@@ -126,6 +126,7 @@ pub use routing::{
     Question,
     Route,
     Routing,
+    ScopeRule,
 };
 
 /// One group of roles: an approval from any of them satisfies it.
@@ -254,7 +255,7 @@ impl Refuses for ConfigError {}
 
 impl ConfigError {
     /// An error with each of `names` that is none of `known`; `what` says in it what they are.
-    pub(crate) fn unless_known<'n>(
+    pub fn unless_known<'n>(
         what: &'static str,
         names: impl IntoIterator<Item = &'n String>,
         known: impl IntoIterator<Item = &'n String>,
@@ -754,6 +755,11 @@ impl Config {
         ConfigError::unless_known(
             "importance of a path rule",
             ruled,
+            routing.importance.keys(),
+        )?;
+        ConfigError::unless_known(
+            "importance of a scope rule",
+            routing.scopes.iter().map(|rule| &rule.importance),
             routing.importance.keys(),
         )
     }

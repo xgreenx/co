@@ -67,6 +67,7 @@ use co_store::{
         OwnChecks,
         Pin,
         Said,
+        TagNote,
         Task,
         Tasks,
         Turn,
@@ -176,6 +177,8 @@ pub struct State {
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
+    /// What is told of its tags: those it has for what its change holds, and those taken back.
+    tags: Vec<String>,
     /// What the approves that count at the head come to, given there or carried to it.
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
@@ -666,6 +669,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews: self.reviews(pr)?,
+            tags: self.tags_told(pr)?,
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
@@ -777,6 +781,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 activity: kept.activity.clone(),
             },
             reviews: self.reviews(pr)?,
+            tags: self.tags_told(pr)?,
             approved,
             holds: self.holds.on(pr),
             waits: Ok(None),
@@ -888,6 +893,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .lacks_beside(|| judge.pin_of(&pr.repo, || github.whole_files(pr), &reviews)))
     }
 
+    /// A line for each tag of `pr` that its change called for, and for each that somebody took back.
+    fn tags_told(&self, pr: &PullRequestRef) -> Result<Vec<String>, CompanyError> {
+        let listing = self.store.as_ref().tasks()?;
+        let Some(task) = listing.task_of(&pr.into()) else {
+            return Ok(Vec::new());
+        };
+        let notes = task.tag_notes.get(pr).into_iter().flatten();
+        let told = notes.map(|(importance, note)| match note {
+            TagNote::Holds(holds) => {
+                format!("tagged {importance} for what it changes: {holds}")
+            }
+            TagNote::TakenBack { by, why } => {
+                let by = task.names.get(task.member_id(by)).unwrap_or(by);
+                format!("tag {importance} taken back by {by}: {why}")
+            }
+        });
+        Ok(told.collect())
+    }
+
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
     pub(crate) fn reviews(
@@ -923,6 +947,9 @@ impl fmt::Display for State {
             head: &standing.ci.head,
         };
         write!(f, "{reviews}")?;
+        self.tags
+            .iter()
+            .try_for_each(|told| writeln!(f, "{told}"))?;
         if self.reviews.is_some() && open {
             let waits = match &self.waits {
                 Ok(path) => path.as_ref().map(Critical::to_string),

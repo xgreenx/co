@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    Routing,
     checked_text,
 };
 use regex::Regex;
@@ -229,6 +230,17 @@ impl Scopes {
     /// The settings of the build folder; none where it holds no such file.
     pub fn of(build: &Build) -> Result<Option<Scopes>, ConfigError> {
         build.read_if_there(SCOPES)
+    }
+
+    /// Refused where a scope rule of `routing` names a scope that the build folder's settings lack.
+    pub fn check(build: &Build, routing: &Routing) -> Result<(), ConfigError> {
+        let named = routing.scopes.iter().map(|rule| &rule.scope);
+        let held: Vec<String> = Scopes::of(build)?
+            .iter()
+            .flat_map(|scopes| &scopes.scope)
+            .map(|scope| scope.name.to_string())
+            .collect();
+        ConfigError::unless_known("scope of a scope rule", named, &held)
     }
 
     /// Whether one of them has this name.

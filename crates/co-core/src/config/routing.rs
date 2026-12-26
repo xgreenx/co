@@ -74,6 +74,24 @@ impl PathRule {
     }
 }
 
+/// A rule giving the PRs of a repo whose change is in a scope an importance.
+#[derive(Clone, Debug)]
+pub struct ScopeRule {
+    /// The repo, or `*` for every repo.
+    pub repo: String,
+    /// The scope, as `scopes.toml` names it.
+    pub scope: String,
+    /// The importance.
+    pub importance: String,
+}
+
+impl ScopeRule {
+    /// Whether it is a rule of `repo`.
+    pub fn covers(&self, repo: &str) -> bool {
+        self.repo == "*" || self.repo == repo
+    }
+}
+
 impl fmt::Display for PathRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} in {}", self.importance, self.repo)
@@ -91,6 +109,8 @@ pub struct Routing {
     pub importance: IndexMap<String, Vec<Group>>,
     /// The path rules.
     pub paths: Vec<PathRule>,
+    /// The scope rules.
+    pub scopes: Vec<ScopeRule>,
     /// The review rounds before escalation.
     pub rounds: u32,
     /// Whom each role escalates to.
@@ -288,6 +308,8 @@ struct Review {
     importance: IndexMap<String, Vec<Group>>,
     #[serde(default)]
     path: Vec<PathRow>,
+    #[serde(default)]
+    scope: Vec<ScopeRow>,
 }
 
 #[derive(Deserialize)]
@@ -295,6 +317,14 @@ struct Review {
 struct PathRow {
     repo: String,
     globs: Vec<String>,
+    importance: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopeRow {
+    scope: String,
+    repo: String,
     importance: String,
 }
 
@@ -331,11 +361,17 @@ impl TryFrom<RoutingFile> for Routing {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
+        let scopes = raw.review.scope.into_iter().map(|row| ScopeRule {
+            repo: row.repo.to_lowercase(),
+            scope: row.scope,
+            importance: row.importance,
+        });
         Ok(Routing {
             questions: raw.triage.question,
             always: raw.review.always,
             importance: raw.review.importance,
             paths,
+            scopes: scopes.collect(),
             rounds: raw.escalation.rounds,
             next: raw.escalation.next,
             topic: raw.escalation.topic,
