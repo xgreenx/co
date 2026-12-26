@@ -1410,7 +1410,8 @@ fn the_duty_names_no_request_that_a_join_refuses() {
     assert!(text.contains(&format!("co pr join {OLDEST}")), "{text}");
 }
 
-/// Breaks: open one more where none takes another in; or name none of what the refusal has to name.
+/// Breaks: open one more where none takes another in; name none of what the refusal has to name; or have a member ask
+/// themself.
 #[test]
 fn the_refusal_names_the_request_its_author_and_the_command() {
     let two = OpenPull {
@@ -1428,13 +1429,20 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
          - {OLDEST}, dry-team-lead's, waits for its checks: `co pr state {OLDEST}`. It takes your change in, and changes no \
          file of yours.\n\
          To put yours into one, the nearest is {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your \
-         files: ask dry-developer first, by `co msg send dry-developer --body-file -`: a yes, or why not, comes within \
-         minutes. Then `co pr join {URL}`, from the folder of your branch, puts your commits onto its branch.\n\
+         files: `co pr join {URL}`, from the folder of your branch, puts your commits onto its branch.\n\
          What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
          a file that the manager alone pushes goes into no other: say why in a line of its text, `Alone: <why>`. One that \
          mends the red main branch names the run, `Mends: <its link>`, and goes first"
     );
     assert_eq!(why, Some(says));
+    let others = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let why = others.judge.refused(None, &["a.rs"], "");
+    let first = "ask dry-team-lead first, by `co msg send dry-team-lead --body-file -`: a yes, or why not, comes within \
+                 minutes. Then `co pr join";
+    assert!(
+        why.as_ref().is_some_and(|why| why.contains(first)),
+        "{why:?}"
+    );
     let alone = |one: OpenPull| OpenPull {
         body: "Alone: main is red".to_owned(),
         ..one

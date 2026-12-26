@@ -540,7 +540,8 @@ impl<G: GitHub> Crowd<G> {
                 }
                 Some(nearest) => {
                     let link = &nearest.into.pr;
-                    let ask = nearest.author.map_or_else(String::new, |author| {
+                    let other = nearest.author.filter(|author| *author != asking.name.as_str());
+                    let ask = other.map_or_else(String::new, |author| {
                         format!(
                             "ask {author} first, by `co msg send {author} --body-file -`: a yes, or why not, comes within \
                              minutes. Then "
