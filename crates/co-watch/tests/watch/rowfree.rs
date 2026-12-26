@@ -216,16 +216,19 @@ impl Case {
     fn merged() -> Case {
         let (case, url) = (Case::new(), pull("https://github.com/acme/company/pull/12"));
         case.log(PrLinked {
-            url: url.clone(),
+            url: url.clone().into(),
             author: String::new(),
         });
         case.log(PrRow {
-            url: url.clone(),
+            url: url.clone().into(),
             row: "Menu".to_owned(),
             beside: Vec::new(),
         });
         let state = PrState::Merged;
-        case.log(PrSettled { url, state });
+        case.log(PrSettled {
+            url: url.into(),
+            state,
+        });
         case
     }
 
@@ -612,11 +615,11 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     let requested = Case::new();
     let request = pull("https://github.com/acme/company/pull/12");
     requested.log(PrLinked {
-        url: request.clone(),
+        url: request.clone().into(),
         author: String::new(),
     });
     requested.log(PrRow {
-        url: request,
+        url: request.into(),
         row: "Menu".to_owned(),
         beside: Vec::new(),
     });

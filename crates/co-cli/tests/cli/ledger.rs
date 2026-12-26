@@ -481,7 +481,7 @@ impl Desk {
     /// `url` linked and approved by every group it requires and by the team lead: its turn is the merge.
     fn to_merge(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.write("developer", linked, None)?;

@@ -1224,7 +1224,7 @@ fn two_drafts_whose_rows_have_an_order_stay_apart() {
     let drafts = [draft(20, "c.rs"), draft(21, "d.rs")];
     for (one, row) in drafts.iter().zip(["Oven", "Door"]) {
         let joined = PrJoined {
-            url: one.pr.clone(),
+            url: one.pr.clone().into(),
             rows: vec![row.to_owned()],
         };
         let tasks = &crowding.desk.tasks;

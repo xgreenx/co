@@ -970,7 +970,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert!(warned.trim_end().ends_with(&astray), "{warned}");
     again()?;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     bench

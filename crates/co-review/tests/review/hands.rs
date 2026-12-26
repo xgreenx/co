@@ -422,13 +422,13 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_bac
 -> Outcome {
     let case = Case::open()?;
     let tag = |importance: &str, role: &str, holds: ScopePlaces| PrTagged {
-        url: pull(URL),
+        url: pull(URL).into(),
         importance: importance.to_owned(),
         groups: vec![vec![role.to_owned()]],
         holds,
     };
     let untag = |importance: &str| PrUntagged {
-        url: pull(URL),
+        url: pull(URL).into(),
         importance: importance.to_owned(),
         reason: Some("a test's own row".to_owned()),
     };

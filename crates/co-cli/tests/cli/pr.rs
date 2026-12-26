@@ -35,6 +35,7 @@ use co_core::{
     Assigned,
     Body,
     Build,
+    ChangeName,
     Created,
     PrLinked,
     PrRow,
@@ -338,7 +339,7 @@ impl Case {
     /// `url` linked to the staffed task by its author.
     fn linked(&self, url: &str) {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.folder
@@ -552,16 +553,16 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let case = Case::new();
     let peer = session("local_peer");
     let row = PrRow {
-        url: pull(FIRST),
+        url: pull(FIRST).into(),
         row: "Lights".to_owned(),
         beside: Vec::new(),
     };
     let settled = PrSettled {
-        url: pull(FIRST),
+        url: pull(FIRST).into(),
         state: PrState::Merged,
     };
     let link = PrLinked {
-        url: pull(FIRST),
+        url: pull(FIRST).into(),
         author: String::new(),
     };
     for body in [Body::from(link), row.into(), settled.into()] {
@@ -1563,11 +1564,11 @@ impl Joining {
     fn links_for_a_row(&self, url: &str) {
         let (lead, task) = (session("local_team-lead"), &self.case.task);
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         let row = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: "Bread".to_owned(),
             beside: Vec::new(),
         };
@@ -1582,7 +1583,7 @@ impl Joining {
     /// The request [`URL`] is for the row `Butter`.
     fn theirs_goes_on(&self) {
         let theirs = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: "Butter".to_owned(),
             beside: Vec::new(),
         };
@@ -1810,7 +1811,7 @@ fn a_row_of_another_task_keeps_the_request_it_went_into() {
 
         let store = case.folder.store();
         let row_s = store.load(&other).expect("the row's task");
-        let into = pull(URL);
+        let into: ChangeName = pull(URL).into();
         assert_eq!(row_s.prs_of("Crumb"), slice::from_ref(&into));
         assert!(row_s.prs.is_empty(), "the request stays with its own task");
         assert_eq!(row_s.merged(&into), !open);
@@ -1857,7 +1858,7 @@ fn a_change_for_no_row_joins_nothing_while_work_is_held() {
         let task = &joining.case.task;
         if own {
             let linked = PrLinked {
-                url: pull(NEW),
+                url: pull(NEW).into(),
                 author: String::new(),
             };
             joining

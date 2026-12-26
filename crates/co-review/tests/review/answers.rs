@@ -1128,7 +1128,7 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     let id = case.desk.id();
     let of_rows = |row: &str, beside: &[&str]| {
         let named = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: row.to_owned(),
             beside: beside.iter().map(|&row| row.to_owned()).collect(),
         };
@@ -1192,7 +1192,7 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     assert_eq!(how("Door")?.as_deref(), Some("the door"));
 
     let closed = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Closed,
     };
     case.desk.write_as("local_developer", closed)?;
@@ -1787,7 +1787,7 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     case.link("developer", None)?;
     let is_for = |url: &str, row: &str, beside: &[&str]| -> Outcome {
         let named = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: beside.iter().map(|&row| row.to_owned()).collect(),
         };
@@ -1803,7 +1803,7 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let answers = |row: &str, pr: Option<&str>, object: &str| -> Outcome {
         let asked = ShapeAsked {
             row: row.to_owned(),
-            pr: pr.map(pull),
+            pr: pr.map(|pr| pull(pr).into()),
             answer: Some(format!("Another main object: {object}")),
             seconds: 90,
         };

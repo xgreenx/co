@@ -1104,12 +1104,12 @@ impl Desk {
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
     pub(crate) fn merged(&self, url: &str, row: &str) {
         let of = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state: PrState::Merged,
         };
         for body in [linked(url), of.into(), settled.into()] {

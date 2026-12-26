@@ -474,7 +474,7 @@ fn a_task_knows_the_repositories_of_what_it_links_and_judges() {
     let developer = session("local_dev");
     let task = folder.create("One", &session("local_m"));
     let link = PrLinked {
-        url: pull("https://github.com/acme-labs/browser-tests/pull/3"),
+        url: pull("https://github.com/acme-labs/browser-tests/pull/3").into(),
         author: String::new(),
     };
     for body in [link.into(), verdict("developer", Decision::Approve)] {
@@ -510,7 +510,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .expect("a verdict before the link");
     assert!(!thread.exists());
     let link = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     folder
@@ -791,7 +791,7 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
         format!("https://github.com/{REPO}/pull/11"),
     ] {
         let link = PrLinked {
-            url: pull(&url),
+            url: pull(&url).into(),
             author: String::new(),
         };
         folder

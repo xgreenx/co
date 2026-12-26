@@ -128,12 +128,24 @@ impl Desk {
     fn settled(&self, key: &str, url: &str, state: PrState) -> Outcome {
         self.linked_by(key, url)?;
         let url = pull(url);
-        self.write_as("manager", PrSettled { url, state })
+        self.write_as(
+            "manager",
+            PrSettled {
+                url: url.into(),
+                state,
+            },
+        )
     }
 
     fn linked_by(&self, key: &str, url: &str) -> Outcome {
         let (url, author) = (pull(url), String::new());
-        self.write_as(key, PrLinked { url, author })
+        self.write_as(
+            key,
+            PrLinked {
+                url: url.into(),
+                author,
+            },
+        )
     }
 
     fn ends(&self, key: &str, row: &str, how: How<'_>) -> Result<Finish, CompanyError> {
@@ -217,7 +229,14 @@ fn a_row_waits_for_the_request_of_another_task_that_its_change_went_into() -> Ou
     let other = desk.open_task("Another")?;
     for url in [ONE, TWO] {
         let (url, author) = (pull(url), String::new());
-        desk.write_to(&other, "manager", PrLinked { url, author })?;
+        desk.write_to(
+            &other,
+            "manager",
+            PrLinked {
+                url: url.into(),
+                author,
+            },
+        )?;
     }
     let joins = |row: &str, url: &str, state: PrState| {
         desk.co("dev-row").take(desk.id(), row)?;
@@ -231,7 +250,13 @@ fn a_row_waits_for_the_request_of_another_task_that_its_change_went_into() -> Ou
     let refused = desk.ends("dev-row", "A", done(&[])).refused();
     assert!(refused.ends_with(&format!("first:\n- {ONE}")), "{refused}");
     let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as("manager", PrSettled { url, state })?;
+    desk.write_as(
+        "manager",
+        PrSettled {
+            url: url.into(),
+            state,
+        },
+    )?;
     assert_eq!(desk.ended("dev-row", "A", done(&[]))?.results, [ONE]);
 
     assert_eq!(joins("B", TWO, PrState::Merged)?, ["B"]);
@@ -308,11 +333,24 @@ fn an_outside_author_s_open_request_holds_the_row_it_is_linked_for_alone() -> Ou
     let row = ["| A. one | dev-row | | open |"];
     let linked_for_it = |desk: &Desk, url: &str| {
         let (url, row, beside) = (pull(url), "A".to_owned(), Vec::new());
-        desk.write_as("dev-row", PrRow { url, row, beside })
+        desk.write_as(
+            "dev-row",
+            PrRow {
+                url: url.into(),
+                row,
+                beside,
+            },
+        )
     };
     let reviewed = desk(&row)?;
     let (url, author) = (pull(ONE), "octocat".to_owned());
-    reviewed.write_as("dev-row", PrLinked { url, author })?;
+    reviewed.write_as(
+        "dev-row",
+        PrLinked {
+            url: url.into(),
+            author,
+        },
+    )?;
     reviewed.settled("dev-row", TWO, PrState::Merged)?;
     linked_for_it(&reviewed, TWO)?;
     assert_eq!(reviewed.ended("dev-row", "A", done(&[]))?.results, [TWO]);
@@ -325,7 +363,13 @@ fn an_outside_author_s_open_request_holds_the_row_it_is_linked_for_alone() -> Ou
     assert!(held.contains(&format!("- {ONE}")), "{held}");
 
     let (url, author) = (pull(ONE), "octocat".to_owned());
-    desk.write_as("dev-row", PrLinked { url, author })?;
+    desk.write_as(
+        "dev-row",
+        PrLinked {
+            url: url.into(),
+            author,
+        },
+    )?;
     linked_for_it(&desk, ONE)?;
     let held = desk.ends("dev-row", "A", done(&[])).refused();
     assert!(held.contains(&format!("- {ONE}")), "{held}");
@@ -364,14 +408,27 @@ fn a_request_linked_for_a_row_holds_and_ends_that_row_alone() -> Outcome {
     let linked_for = |url: &str, row: &str| -> Outcome {
         desk.linked_by("dev-row", url)?;
         let (url, row, beside) = (pull(url), row.to_owned(), Vec::new());
-        desk.write_as("dev-row", PrRow { url, row, beside })
+        desk.write_as(
+            "dev-row",
+            PrRow {
+                url: url.into(),
+                row,
+                beside,
+            },
+        )
     };
     linked_for(ONE, "A")?;
     linked_for(TWO, "B")?;
     let refused = desk.ends("dev-row", "A", done(&[])).refused();
     assert!(refused.contains(ONE) && !refused.contains(TWO), "{refused}");
     let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as("manager", PrSettled { url, state })?;
+    desk.write_as(
+        "manager",
+        PrSettled {
+            url: url.into(),
+            state,
+        },
+    )?;
     assert_eq!(desk.ended("dev-row", "A", done(&[]))?.results, [ONE]);
     let named = [Proof::Request(pull(ONE))];
     let refused = desk.ends("dev-row", "B", done(&named)).refused();
@@ -395,12 +452,25 @@ fn a_merged_request_names_each_row_of_its_owner_that_owes_nothing_else() -> Outc
     let linked_for = |url: &str, row: &str, beside: &[&str]| {
         let (url, row) = (pull(url), row.to_owned());
         let beside = beside.iter().map(|&one| one.to_owned()).collect();
-        desk.write_as("dev-row", PrRow { url, row, beside })
+        desk.write_as(
+            "dev-row",
+            PrRow {
+                url: url.into(),
+                row,
+                beside,
+            },
+        )
     };
     linked_for(ONE, "E", &["A", "B", "C", "D"])?;
     linked_for(TWO, "C", &[])?;
     let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as("manager", PrSettled { url, state })?;
+    desk.write_as(
+        "manager",
+        PrSettled {
+            url: url.into(),
+            state,
+        },
+    )?;
     let closed = desk.ended("dev-row", "A", done(&[]))?;
     assert_eq!(
         closed.beside.iter().map(|row| row.id()).collect::<Vec<_>>(),
@@ -736,7 +806,7 @@ fn hard() -> Outcome<Desk> {
     desk.write_as(
         "dev-row",
         PrRow {
-            url: pull(ONE),
+            url: pull(ONE).into(),
             row: "A".into(),
             beside: Vec::new(),
         },
@@ -755,7 +825,13 @@ fn hard() -> Outcome<Desk> {
         },
     )?;
     let (url, state) = (pull(ONE), PrState::Merged);
-    desk.write_as("manager", PrSettled { url, state })?;
+    desk.write_as(
+        "manager",
+        PrSettled {
+            url: url.into(),
+            state,
+        },
+    )?;
     Ok(desk)
 }
 

@@ -33,7 +33,7 @@ fn busy(rows: &str, linked: bool) -> Outcome<bool> {
     )?;
     if linked {
         let link = PrLinked {
-            url: pull(pr!(21)),
+            url: pull(pr!(21)).into(),
             author: String::new(),
         };
         desk.write_as("dev-row", link)?;
@@ -62,14 +62,14 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
     };
     for url in [pull(pr!(21)), pull(pr!(22))] {
         let link = PrLinked {
-            url: url.clone(),
+            url: url.clone().into(),
             author: String::new(),
         };
         desk.write_as("dev-row", link)?;
         desk.write_as(
             "dev-row",
             PrRow {
-                url,
+                url: url.into(),
                 row: "T".into(),
                 beside: Vec::new(),
             },
@@ -80,7 +80,7 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
     desk.write_as(
         "dev-row",
         PrRow {
-            url: pull(pr!(22)),
+            url: pull(pr!(22)).into(),
             row,
             beside: Vec::new(),
         },

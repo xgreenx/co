@@ -695,14 +695,14 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     case.writes(
         "dev-2",
         PrLinked {
-            url: url.clone(),
+            url: url.clone().into(),
             author,
         },
     );
     case.writes(
         "dev-2",
         PrRow {
-            url: url.clone(),
+            url: url.clone().into(),
             row: "Page".to_owned(),
             beside: Vec::new(),
         },
@@ -715,7 +715,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     case.writes(
         "dev-2",
         PrSettled {
-            url,
+            url: url.into(),
             state: PrState::Merged,
         },
     );
@@ -860,7 +860,7 @@ fn who_comes_to_rest_is_given_a_look_before_a_row_is_named() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let opened = LookOpened {
         row: "Seen".to_owned(),
-        requests: BTreeSet::from([pull(REQUEST)]),
+        requests: BTreeSet::from([pull(REQUEST).into()]),
     };
     case.writes("dev-2", opened);
     case.commits();
