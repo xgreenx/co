@@ -93,15 +93,7 @@ impl Process {
     /// this pid or it is another user's.
     #[cfg(target_os = "macos")]
     pub fn entry(self) -> Option<Entry> {
-        // SAFETY: `proc_bsdinfo` is plain C data, for which all-zero bytes are a value.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        // SAFETY: `info` is a `repr(C)` struct of `size` bytes that outlives the call; proc_pidinfo writes at most
-        // `size` bytes into it and returns how many it wrote.
-        let written = unsafe { libc::proc_pidinfo(self.0, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-        if written != size {
-            return None;
-        }
+        let info = self.table()?;
         let text = |chars: &[libc::c_char]| {
             let bytes: Vec<u8> = chars
                 .iter()
@@ -161,6 +153,28 @@ impl Process {
             line.split_whitespace().next()?.parse().ok()
         };
         Some((kib("RssAnon:")? + kib("VmSwap:")?) * 1024)
+    }
+
+    /// What the process table holds of it.
+    #[cfg(target_os = "macos")]
+    fn table(self) -> Option<libc::proc_bsdinfo> {
+        // SAFETY: `proc_bsdinfo` is plain C data, for which all-zero bytes are a value.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a `repr(C)` struct of `size` bytes that outlives the call; proc_pidinfo writes at most
+        // `size` bytes into it and returns how many it wrote.
+        let written = unsafe { libc::proc_pidinfo(self.0, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+        (written == size).then_some(info)
+    }
+
+    /// Whether the process is in the background class, whose threads macOS keeps on the slow cores and at the lowest
+    /// priority. None when no process runs at this pid or it is another user's.
+    #[cfg(target_os = "macos")]
+    pub fn background(self) -> Option<bool> {
+        /// xnu's `PROC_FLAG_DARWINBG` and `PROC_FLAG_EXT_DARWINBG`: it entered the class itself, or another put it there. The
+        /// priority of its task does not tell: a server that left its starter has the usual one, and threads at the lowest.
+        const BACKGROUND: u32 = 0x8000 | 0x1_0000;
+        self.table().map(|info| info.pbi_flags & BACKGROUND != 0)
     }
 
     /// What the kernel counts of the process, also once it exited, until its parent waits on it.
