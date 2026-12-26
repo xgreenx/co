@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 FULL, BROKE = 75, 70
-PLACES = 15
+PLACES = 12
 
 
 class Row:
