@@ -19,6 +19,7 @@ use co_core::{
     },
 };
 use co_fixtures::tasks::{
+    AT,
     TaskFolder,
     session,
 };
@@ -85,11 +86,16 @@ impl Way for Applier {
     }
 }
 
-/// A gripe that names who writes it.
+/// A gripe named once more, and who names it.
 #[derive(Serialize)]
 struct Gripe {
+    v: u8,
     kind: &'static str,
+    id: &'static str,
+    opens: bool,
+    at: &'static str,
     by: &'static str,
+    text: &'static str,
 }
 
 impl LogRow for Gripe {
@@ -109,7 +115,15 @@ impl Seat {
             },
             answered: Arc::clone(&answered),
         };
-        let gripe = Gripe { kind: "added", by };
+        let gripe = Gripe {
+            v: 1,
+            kind: "again",
+            id: "G-0001",
+            opens: false,
+            at: AT,
+            by,
+            text: "The queue is long.",
+        };
         Store::folder(folder.root())
             .handing(applier)
             .write(|write| write.add_rows(slice::from_ref(&gripe), "gripe"))
@@ -127,7 +141,10 @@ fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     let kept = Seat(Some("local_a")).gripes(&folder, "local_a");
     assert_eq!(kept, Applied::Took(Hand::Kept));
     let posing = Seat(Some("local_a")).gripes(&folder, "local_b");
-    assert!(matches!(posing, Applied::Refused(_)), "{posing:?}");
+    assert!(
+        matches!(&posing, Applied::Refused(why) if why.contains("local_b")),
+        "{posing:?}"
+    );
     let nobody = Seat(None).gripes(&folder, "local_a");
     assert!(matches!(nobody, Applied::Nobody(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
