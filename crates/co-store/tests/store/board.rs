@@ -61,7 +61,7 @@ fn standing(members: &[(&str, &str)]) -> Seating {
                 position: (*position).to_owned(),
             })
             .collect(),
-        settings: settings(StaffLimits::default()),
+        limits: StaffLimits::default(),
     }
 }
 

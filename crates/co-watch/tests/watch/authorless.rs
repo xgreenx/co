@@ -74,11 +74,13 @@ impl Orphans {
 
     /// The member `name` is off from now on.
     fn off(&mut self, name: &str) {
-        self.duty.limits.limits.push(Limit {
+        let mut limits = self.duty.settings.now().limits.clone();
+        limits.limits.push(Limit {
             member: name.parse::<MemberName>().unwrap(),
             never: Never::Anything,
             reason: "rests".to_owned(),
         });
+        self.duty.settings = settings(limits);
     }
 
     fn write(&self, by: &str, body: impl Into<Body>) {

@@ -18,22 +18,20 @@ impl Starting<'_> {
             board,
             ..
         } = self.common;
-        if daemon.settings.now().config.routing.reviewers_called.is_some() {
-            let calls = Calls {
-                staff: Arc::clone(staff),
-                store: Arc::clone(daemon.store.reading()),
-                sends: self.duties.sends.clone(),
-                github: daemon.github(),
-                carry: Arc::clone(&daemon.carry),
-                settings: daemon.settings.clone(),
-                attendance: self.present()?,
-                news: calls.clone(),
-                board: board.clone(),
-                pushes: Pushes(Records::of(&daemon.home, &daemon.id).folder.join(Pushes::FILE)),
-                looked: calls::Looked::default(),
-            };
-            self.start(calls)?;
-        }
+        let calls = Calls {
+            staff: Arc::clone(staff),
+            store: Arc::clone(daemon.store.reading()),
+            sends: self.duties.sends.clone(),
+            github: daemon.github(),
+            carry: Arc::clone(&daemon.carry),
+            settings: daemon.settings.clone(),
+            attendance: self.present()?,
+            news: calls.clone(),
+            board: board.clone(),
+            pushes: Pushes(Records::of(&daemon.home, &daemon.id).folder.join(Pushes::FILE)),
+            looked: calls::Looked::default(),
+        };
+        self.start(calls)?;
         Ok(())
     }
 }

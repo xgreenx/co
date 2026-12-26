@@ -27,7 +27,7 @@ use co_page::mail::{Mail as Signs, Unread};
 use co_page::seen::Seen;
 use co_page::talk::{Ask, Talk, TaskTalk};
 
-use crate::{Build, Company, Hand, LEAD, Mail, Member, Outcome, Present, TASKS};
+use crate::{Company, Hand, LEAD, Mail, Member, Outcome, Present, TASKS};
 
 const MANAGER: &str = "local_manager";
 /// The manager and the team lead.

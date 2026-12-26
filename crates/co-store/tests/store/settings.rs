@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use co_core::Build;
 use co_fixtures::tasks::TaskFolder;
-use co_store::settings::Settings;
+use co_store::settings::{Settings, SettingsSet};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -50,7 +50,7 @@ fn each_part_goes_by_the_set_taken_last_and_a_turn_by_the_one_it_began_with() ->
     assert!(Arc::ptr_eq(&turn, &part.now()), "nobody took the new one");
     assert_eq!(turn.build.limits()?, turn.limits);
 
-    settings.take(&company.build())?;
+    assert_eq!(settings.take(SettingsSet::of(&company.build())?)?, ["limits.toml"]);
 
     assert_ne!(part.now().limits, turn.limits);
     assert_eq!(turn.build.limits()?, turn.limits, "a turn that goes on");
@@ -66,13 +66,16 @@ fn one_file_that_does_not_read_leaves_the_whole_set_as_it_was() -> Outcome {
     company.write("limits.toml", "")?;
     company.write("approvals.toml", "[half")?;
 
-    let refused = settings.take(&company.build()).map_err(|e| e.to_string());
+    let refused = SettingsSet::of(&company.build()).map(drop);
 
+    let refused = refused.map_err(|e| e.to_string());
     assert!(refused.is_err_and(|e| e.starts_with("approvals.toml does not parse")));
     assert!(Arc::ptr_eq(&before, &settings.now()));
 
     company.write("approvals.toml", &company.whole.build().text("approvals.toml")?)?;
-    settings.take(&company.build())?;
+    let taken = settings.take(SettingsSet::of(&company.build())?)?;
+    assert_eq!(taken, ["limits.toml"]);
+    assert_eq!(settings.take(SettingsSet::of(&company.build())?)?, Vec::<&str>::new());
     assert_ne!(settings.now().limits, before.limits);
     Ok(())
 }

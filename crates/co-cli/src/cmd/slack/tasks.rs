@@ -261,7 +261,7 @@ impl ChatTasks {
         };
         let reach = self.now.staff.reach()?;
         let named = reach.directory.resolve(&lead);
-        let to = named.and_then(|to| reach.but_off(to, &self.now.limits));
+        let to = named.and_then(|to| reach.but_off(to, &self.now.settings.now().limits));
         Ok(to.ok().map(|to| Letter {
             address: reach.directory.label(&lead).to_owned(),
             to,

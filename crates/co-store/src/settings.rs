@@ -16,7 +16,7 @@ pub struct SettingsSet {
 }
 
 impl SettingsSet {
-    /// The set in `build` as it stands.
+    /// The set in `build` as it stands; refused where a file does not read, or the files do not go together.
     pub fn of(build: &Build) -> Result<SettingsSet, ConfigError> {
         let build = build.pinning(&SET_FILES)?;
         Ok(SettingsSet {
@@ -49,11 +49,18 @@ impl Settings {
         Arc::clone(&self.0.read().whole())
     }
 
-    /// Takes the set in `build` in place of the one that counts. Where a file does not read, or the files do not go
-    /// together, the one before counts on.
-    pub fn take(&self, build: &Build) -> Result<(), ConfigError> {
-        let taken = Arc::new(SettingsSet::of(build)?);
-        *self.0.write().whole() = taken;
-        Ok(())
+    /// Takes `set` in place of the one that counts: the files that read otherwise, none where all are as before.
+    pub fn take(&self, set: SettingsSet) -> Result<Vec<&'static str>, ConfigError> {
+        let before = self.now();
+        let mut changed = Vec::new();
+        for name in SET_FILES {
+            if set.build.text(name)? != before.build.text(name)? {
+                changed.push(name);
+            }
+        }
+        if !changed.is_empty() {
+            *self.0.write().whole() = Arc::new(set);
+        }
+        Ok(changed)
     }
 }

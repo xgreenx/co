@@ -22,15 +22,15 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::{Leads, Managers};
-use co_cli::cmd::settings::Setting;
+use co_cli::cmd::settings::{Read, Setting};
 use co_cli::cmd::update::duties::{Fault, Rehearsed};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::trial::{Candidate, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::{
-    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
-    Update, UpdateArgs,
+    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Took,
+    Tree, Update, UpdateArgs,
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
@@ -176,9 +176,15 @@ struct Heard {
     launches: PathBuf,
     deaf: bool,
     failures: Mutex<Vec<(Failed, Vec<String>)>>,
+    /// What the daemon answers that is to take new settings; without one it knows no such ask.
+    took: Option<Took>,
 }
 
 impl Tell for Heard {
+    fn take(&self) -> Result<Took, Refusal> {
+        self.took.clone().ok_or_else(|| Refusal::new("no route settings.take"))
+    }
+
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal> {
         let launched = fs::read_to_string(&self.launches)
             .unwrap_or_default()
@@ -463,6 +469,7 @@ impl Checkout {
             launches: self.launches.clone(),
             deaf: false,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         let mut github = self.github(rev, vec![checked(rev)]);
         let records = records.into_iter();
@@ -491,6 +498,7 @@ impl Checkout {
             launches: self.launches.clone(),
             deaf: false,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -537,6 +545,19 @@ impl Checkout {
         self.update_told(vars, false, 0)
     }
 
+    /// An update beside a daemon that answers `took` when it is to take new settings.
+    fn update_taking(&self, took: Option<Took>) -> Ran {
+        let mut env = self.env.clone();
+        env.0.insert(OsString::from("LOADED"), OsString::from("1"));
+        let heard = Heard {
+            launches: self.launches.clone(),
+            deaf: false,
+            failures: Mutex::default(),
+            took,
+        };
+        self.update_by(&env, &heard, 0, &FakeGitHub::new())
+    }
+
     /// An update with `vars` set, told by managers that refuse every telling when `deaf`, refused under `min_free`
     /// bytes free on the disk.
     fn update_told(&self, vars: &[(&str, &str)], deaf: bool, min_free: u64) -> Ran {
@@ -548,6 +569,7 @@ impl Checkout {
             launches: self.launches.clone(),
             deaf,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
     }
@@ -1546,6 +1568,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 launches: checkout.launches.clone(),
                 deaf: false,
                 failures: Mutex::new(Vec::new()),
+                took: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -1942,7 +1965,9 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
 fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
     let checkout = Checkout::open();
     checkout.update(&[]);
-    let live = Setting::ALL.into_iter().filter(|setting| !setting.at_start());
+    let live = Setting::ALL
+        .into_iter()
+        .filter(|setting| setting.when_read() == Read::AtEachUse);
     let files: Vec<String> = live.map(|setting| format!("build/{}", setting.file())).collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
     read.push("build/limits.toml");
@@ -1968,6 +1993,57 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
     checkout.update(&[("LOADED", "1")]);
     let after = [Job::Page, Job::Daemon].map(Kickstart::kickstart);
     assert_eq!(checkout.kicks(), after, "a limit is kept from the start");
+}
+
+/// A new limit reaches the daemon that runs. Breaks, each in turn: start it anew all the same; start it where it refused
+/// the new settings, which a start would end at; or leave it with the old ones where it can't take them.
+#[test]
+fn the_daemon_takes_a_new_limit_as_it_runs() {
+    let daemon = [Job::Daemon].map(Kickstart::kickstart);
+    for (took, kicks, said) in [
+        (
+            Some(Took::These(vec!["limits.toml".to_owned()])),
+            &[][..],
+            "the daemon goes by the new limits.toml as it runs",
+        ),
+        (Some(Took::Nothing), &[], ""),
+        (Some(Took::NeedsStart), &daemon, "read changed"),
+        (None, &daemon, "read changed"),
+    ] {
+        let checkout = Checkout::open();
+        checkout.update(&[]);
+        for job in EVERY_JOB {
+            checkout.reading(
+                job,
+                if job == Job::Daemon {
+                    &["build/limits.toml"]
+                } else {
+                    &[]
+                },
+            );
+        }
+        checkout.started(EVERY_JOB);
+        checkout.limit("one");
+
+        let ran = checkout.update_taking(took.clone());
+
+        assert_eq!(ran.stopped(), None, "{took:?}: {}", ran.err);
+        assert_eq!(checkout.kicks(), kicks, "{took:?}");
+        assert!(ran.out.contains(said), "{took:?}: {}", ran.out);
+    }
+
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    checkout.limit("one");
+    let ran = checkout.update_taking(Some(Took::Refused("routing.toml does not parse".to_owned())));
+    assert_eq!(ran.stopped(), Some(Step::Settings));
+    assert!(
+        ran.err
+            .contains("the daemon goes on by the settings it has: routing.toml does not parse"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
 }
 
 /// Break: take a missing file for one that stands, and the page reads no new `page.toml` until it starts for another reason.
@@ -2251,7 +2327,7 @@ fn only_the_files_the_services_start_with_must_be_there() {
 fn only_the_files_the_services_read_once_restart_them() {
     let others: Vec<&str> = Setting::ALL
         .into_iter()
-        .filter(|setting| !setting.at_start())
+        .filter(|setting| setting.when_read() == Read::AtEachUse)
         .map(Setting::file)
         .collect();
 
@@ -2691,6 +2767,7 @@ impl Paged {
             launches: checkout.launches.clone(),
             deaf: false,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         checkout.update_by(&env, &heard, 0, &github)
     }
@@ -3837,6 +3914,7 @@ impl Versions {
             launches: self.checkout.launches.clone(),
             deaf: false,
             failures: Mutex::default(),
+            took: None,
         };
         let work = self.checkout._folder.path();
         let way = Way {

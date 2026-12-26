@@ -28,6 +28,7 @@ use co_sys::{Bytes, FileLock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::cmd::settings::Read;
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use beside::{ACTS, APP, Folder, Listed, NoFile};
 use checked::Unfit;
@@ -35,7 +36,7 @@ use fetch::{Release, Version};
 pub use noted::{Found, Noted, Source};
 use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
-pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
+pub use stopped::{Failed, FailedRoute, Step, TakeSettingsRoute, Tell, Told, Took};
 pub use swapped::Job;
 use trial::{Trial, Tries as _};
 pub use web::Page;
@@ -439,7 +440,14 @@ impl Update<'_> {
             writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
         } else {
             let now = |source, path: &Path, found: &Found| self.now(&sources.commit, source, path, found);
-            let unsettled: Vec<Job> = Job::ALL.into_iter().filter(|job| job.unsettled(&bin, now)).collect();
+            let mut unsettled = Vec::new();
+            for job in Job::ALL {
+                match job.unsettled(&bin, now) {
+                    Some(Read::AsItRuns) if self.taken(&tree, out, err)? => {}
+                    Some(_) => unsettled.push(job),
+                    None => {}
+                }
+            }
             if !unsettled.is_empty() {
                 Update::mark(&bin, &tree, &unsettled)?;
                 let jobs: Vec<String> = unsettled.iter().map(Job::to_string).collect();

@@ -20,6 +20,7 @@ use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::managers::{Leads, Managers};
+use crate::cmd::daemon::taking::Taking;
 
 impl Common<'_> {
     /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notices
@@ -67,6 +68,11 @@ impl Common<'_> {
         let managers = Arc::new(Managers::of(&sending, home, &state));
         vec![
             Arc::new(Leads(Arc::clone(&managers))),
+            Arc::new(Taking {
+                build: self.daemon.build.clone(),
+                settings: self.daemon.settings.clone(),
+                calls: self.calls.clone(),
+            }),
             managers,
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),

@@ -339,15 +339,13 @@ impl Daemon {
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
-        let set = self.settings.now();
-        let approvals = &set.config.approvals;
         Ok(SelfMerging {
             staff: Arc::clone(staff),
             sending,
             judge: LiveLines {
                 looks: self.looks(room, &github, Arc::clone(staff) as _),
             },
-            acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
+            acting: CompanyDoers::installed(&github, &self.build, &self.settings, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
@@ -363,9 +361,7 @@ impl Daemon {
             return Ok(None);
         }
         let folder = self.home.state_dir(&self.id);
-        let set = self.settings.now();
-        let approvals = &set.config.approvals;
-        let acting = CompanyDoers::installed(&self.github(), &self.build, approvals, &self.home, &folder)?;
+        let acting = CompanyDoers::installed(&self.github(), &self.build, &self.settings, &self.home, &folder)?;
         Ok(Some(LeftApprovalsDuty {
             acting,
             repos,
@@ -380,10 +376,8 @@ impl Daemon {
         github: &Arc<Gh>,
         staff: &Arc<dyn Staff>,
     ) -> Result<Pressing, ActsError> {
-        let set = self.settings.now();
-        let approvals = &set.config.approvals;
         let folder = self.home.state_dir(&self.id);
-        let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
+        let doers = CompanyDoers::installed(github, &self.build, &self.settings, &self.home, &folder)?;
         Ok(Pressing {
             room: Arc::clone(room),
             staff: Arc::clone(staff),

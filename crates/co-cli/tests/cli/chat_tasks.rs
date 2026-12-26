@@ -212,9 +212,10 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
     let office = Office::open()?;
     let settings = office.tasks.settings.now()?.value;
     let task = words(ADA, 1, 1, "Paint the door");
+    let tables = office.tasks.tables.now();
     let terms = Terms {
         settings: &settings,
-        approvals: &office.tasks.approvals,
+        approvals: &tables.config.approvals,
     };
     let taken = office
         .tasks

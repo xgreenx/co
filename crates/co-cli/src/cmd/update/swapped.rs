@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::{CURRENT, Failed, START, Step, Stop, Tree, Update};
-use crate::cmd::settings::Setting;
+use crate::cmd::settings::{Read, Setting};
 
 /// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
 /// update leaves.
@@ -115,28 +115,30 @@ impl Job {
         }
     }
 
-    /// Whether this job reads the setting at `path` at each use, so a change of it takes no start.
-    fn reads_anew(self, path: &Path) -> bool {
-        let read_live =
-            |setting: Setting| !setting.at_start() && path.ends_with(Path::new("build").join(setting.file()));
-        self == Job::Daemon && Setting::ALL.into_iter().any(read_live)
+    /// When this job reads a change of the file at `path`: only the daemon does so before its next start.
+    fn read(self, path: &Path) -> Read {
+        let its = |setting: &Setting| path.ends_with(Path::new("build").join(setting.file()));
+        let setting = Setting::ALL.into_iter().find(its).filter(|_| self == Job::Daemon);
+        setting.map_or(Read::AtTheStart, Setting::when_read)
     }
 
-    /// Whether a find of a setting that this job noted in `bin` and keeps from its start now reads otherwise, or it has no
-    /// notes that read, so it must start anew to read what stands. `now` says what a read of a path from a source finds now, in the kind of the
+    /// What brings this job the settings that stand, where a find that it noted in `bin` now reads otherwise; none where
+    /// each reads the same or is read at each use. A job without notes that read has to start anew. `now` says what a read of a path from a source finds now, in the kind of the
     /// note; none where it cannot tell.
-    pub(crate) fn unsettled(self, bin: &Path, now: impl Fn(Source, &Path, &Found) -> Option<Found>) -> bool {
+    pub(crate) fn unsettled(self, bin: &Path, now: impl Fn(Source, &Path, &Found) -> Option<Found>) -> Option<Read> {
         let Some(noted) = Noted::of(&bin.join(self.notes())) else {
-            return true;
+            return Some(Read::AtTheStart);
         };
-        let changed = |source, read: &BTreeMap<PathBuf, BTreeSet<Found>>| {
+        let changed = |kind, source, read: &BTreeMap<PathBuf, BTreeSet<Found>>| {
             let mut finds = read
                 .iter()
-                .filter(|(path, _)| !self.reads_anew(path))
+                .filter(|(path, _)| self.read(path) == kind)
                 .flat_map(|(path, finds)| finds.iter().map(move |found| (path, found)));
             finds.any(|(path, found)| now(source, path, found).as_ref() != Some(found))
         };
-        changed(Source::Disk, &noted.disk) || changed(Source::Main, &noted.main)
+        [Read::AtTheStart, Read::AsItRuns]
+            .into_iter()
+            .find(|kind| changed(*kind, Source::Disk, &noted.disk) || changed(*kind, Source::Main, &noted.main))
     }
 
     /// This user's GUI domain, where launchd loads the job.
