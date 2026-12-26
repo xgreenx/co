@@ -7,11 +7,13 @@
     co pr link <task> <its link>        links it to the task that it is for, from its branch
     gh pr ready <its link>              has it tested and reviewed
 
-It cuts the number from the newest state of `main` whose release is no pre-release, for a state loses that mark once it
-served and passed its look. A note that ends with `.do.md` grows the middle number, any other the last one. It opens
-nothing and says why while the last number is on its way or a number's request is open, and where that state has no
-note. It needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch waits
-for it. To cut that number from a newer state, delete its branch first.
+It tells the notes of the newest state of `main` whose release is no pre-release, for a state loses that mark once it
+served and passed its look. The branch begins at the tip of `main`. A note that was added or changed since that state
+stays there for the next number. A note that ends with `.do.md` grows the middle number, any other the last one. It
+opens nothing and says why while the last number is on its way or a number's request is open, and where that state has
+no note. It needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch
+waits for it. Where the request conflicts with `main`, one of its notes was changed after the cut: close it, delete its
+branch and call this again.
 """
 
 import json
@@ -28,6 +30,8 @@ MANIFEST = "crates/co-cli/Cargo.toml"
 LOCKED = "Cargo.lock"
 # How the branch of a number begins.
 BRANCH = "version-"
+# How the line of a number's commit begins that names the state whose notes it tells.
+SOURCE = "Notes-of: "
 STATE = re.compile(r"main-([0-9a-f]{8})")
 
 
@@ -49,11 +53,14 @@ def ran(*command: str, at: Path | None = None) -> str:
 
 @dataclass(frozen=True)
 class Number:
-    """A number to cut, from the state of `main` at `commit`."""
+    """A number to cut, with the notes of the state of `main` at `commit`."""
 
     last: str
     next: str
     commit: str
+    # The tip of `main`, and its notes that are not as they were at `commit`.
+    main: str
+    later: tuple[str, ...]
 
     @property
     def branch(self) -> str:
@@ -63,6 +70,11 @@ class Number:
     def title(self) -> str:
         """`release.yml` and `ci.yml` know the commit of a number by this beginning."""
         return f"chore: version {self.next}"
+
+    @property
+    def source(self) -> str:
+        """The line of its commit that names the state, for a later call."""
+        return f"{SOURCE}{self.commit}"
 
     @property
     def body(self) -> str:
@@ -80,7 +92,8 @@ Whoever takes `co` from its releases gets what `main` has got since {self.last}.
 - `main` at {self.commit[:8]} served and passed its look.
 
 **Not verified**
-- What `main` got after {self.commit[:8]}. The release holds that too, and its notes stay in `changes/` for the next number.
+- What `main` got after {self.commit[:8]}. The release holds that too, and the notes that were added or changed since \
+stay in `changes/` for the next number.
 """
 
     def moved(self, text: str, before: str) -> str:
@@ -122,22 +135,30 @@ def due() -> Number:
         raise NotDue(f"{number_at(main)} is on its way: no state of main that holds it has served")
     if not ran("git", "tag", "--list", last).strip():
         raise NotDue(f"{last} is not published yet")
-    notes = [name for name in ran("git", "ls-tree", "--name-only", commit, "changes/").split() if name.endswith(".md")]
+    since = ("--name-only", "--no-renames", "--diff-filter=d", commit, main)
+    later = ran("git", "diff", *since, "--", "changes/*.md").split()
+    held = ran("git", "ls-tree", "--name-only", main, "changes/").split()
+    notes = [name for name in held if name.endswith(".md") and name not in later]
     if not notes:
-        raise NotDue(f"main at {commit[:8]} has no note")
+        raise NotDue(f"main at {commit[:8]} has no note that stands unchanged")
     first, middle, end = map(int, last.split("."))
     asks = any(note.endswith(".do.md") for note in notes)
-    return Number(last, f"{first}.{middle + 1}.0" if asks else f"{first}.{middle}.{end + 1}", commit)
+    following = f"{first}.{middle + 1}.0" if asks else f"{first}.{middle}.{end + 1}"
+    return Number(last, following, commit, main, tuple(later))
 
 
 def cut(number: Number, at: Path) -> None:
     """Commits `number` in the checkout `at`."""
+    for note in number.later:
+        (at / note).unlink()
     ran(sys.executable, "-I", "changes/changes.py", "cut", number.next, at=at)
+    if number.later:
+        ran("git", "checkout", "--quiet", "--", *number.later, at=at)
     for file, before in ((MANIFEST, "\n"), (LOCKED, '\nname = "co-cli"\n')):
         path = at / file
         path.write_text(number.moved(path.read_text(), before))
     ran("git", "add", "--", "CHANGELOG.md", LOCKED, MANIFEST, "changes", at=at)
-    ran("git", "commit", "--quiet", "--signoff", "-m", number.title, at=at)
+    ran("git", "commit", "--quiet", "--signoff", "-m", number.title, "-m", number.source, at=at)
 
 
 def pushed(number: Number) -> Number:
@@ -145,10 +166,14 @@ def pushed(number: Number) -> Number:
     ref = f"refs/heads/{number.branch}"
     if ran("git", "ls-remote", "origin", ref):
         ran("git", "fetch", "--quiet", "origin", ref)
-        return replace(number, commit=ran("git", "rev-parse", "FETCH_HEAD^").strip())
+        said = ran("git", "log", "-1", "--format=%B", "FETCH_HEAD").splitlines()
+        sources = [line.removeprefix(SOURCE) for line in said if line.startswith(SOURCE)]
+        if len(sources) != 1:
+            raise Failed(f"the branch {number.branch} names no state: delete it and call this again")
+        return replace(number, commit=sources[0])
     with tempfile.TemporaryDirectory() as folder:
         at = Path(folder) / "co"
-        ran("git", "worktree", "add", "--quiet", "--detach", str(at), number.commit)
+        ran("git", "worktree", "add", "--quiet", "--detach", str(at), number.main)
         try:
             cut(number, at)
             ran("git", "push", "--quiet", "origin", f"HEAD:{ref}", at=at)
