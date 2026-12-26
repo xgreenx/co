@@ -135,6 +135,21 @@
           "comments": 0,
           "unseen": 0
         }
+      ],
+      "cancelled": [
+        {
+          "key": "T-0001/Voucher",
+          "id": "Voucher",
+          "label": "A voucher as a present",
+          "points": 3,
+          "plain": {
+            "what": "Customers buy a voucher and give it to somebody.",
+            "why": "Many asked for one before a birthday.",
+            "gives": null
+          },
+          "at": "2026-05-04T09:30:00+00:00",
+          "word": "W-0009"
+        }
       ]
     },
     {
@@ -259,7 +274,8 @@
           "comments": 0,
           "unseen": 0
         }
-      ]
+      ],
+      "cancelled": []
     }
   ],
   "sum": {

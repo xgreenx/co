@@ -1,10 +1,11 @@
 //! `page.table`: all unfinished work as one table, each epic with its subtasks in the owner's order.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, Refusal, Repo, TaskId};
+use co_core::{At, MemberName, Refusal, Repo, TaskId, WordId};
 use co_ledger::Projects;
 use co_ledger::decisions::RowName;
 use co_ledger::stages::{self, Stages, StagesRoute, Standing, StepsDone};
@@ -75,6 +76,27 @@ pub struct Epic {
     pub sum: Sum,
     /// Its unfinished rows, in their order.
     pub rows: Vec<TableRow>,
+    /// The rows the owner cancelled and can take back, the last one first. They count in no sum.
+    pub cancelled: Vec<CancelledRow>,
+}
+
+/// A row that the owner cancelled. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelledRow {
+    /// Its key.
+    pub key: Subtask,
+    /// Its id.
+    pub id: Line,
+    /// Its name, as its label gives it.
+    pub label: Option<Line>,
+    /// How much work it was; none where its plan says not.
+    pub points: Option<Points>,
+    /// What it is in plain words; none where nobody wrote them.
+    pub plain: Option<Plain>,
+    /// When it was cancelled.
+    pub at: At,
+    /// The word that cancelled it, which an undo names.
+    pub word: WordId,
 }
 
 /// How much work some rows are.
@@ -328,6 +350,9 @@ impl<'t> Open<'t> {
             }
         }
         rows.sort_by_key(|row| row.place);
+        let dropped = plan.iter().filter(|row| row.closed() && !row.done());
+        let mut cancelled: Vec<CancelledRow> = dropped.filter_map(|row| self.cancelled(row)).collect();
+        cancelled.sort_by_key(|row| Reverse(row.word));
         let spot = self.lineup.task(&self.id);
         Epic {
             id: self.id.clone(),
@@ -339,6 +364,33 @@ impl<'t> Open<'t> {
             paused: self.task.paused.map(|pause| pause.since),
             sum: rows.iter().collect(),
             rows,
+            cancelled,
+        }
+    }
+
+    /// A dropped row that the owner cancelled; none for one that somebody else dropped, and where the page never shows it.
+    fn cancelled(&self, row: &Row) -> Option<CancelledRow> {
+        let by = self.task.cancelled.get(row.id())?;
+        if self.reader.screen.names([self.id.as_str(), &row.line], &self.repos) {
+            return None;
+        }
+        let label = self.reader.label(row, &self.repos);
+        Some(CancelledRow {
+            key: self.key(row),
+            id: self.line(row.id())?,
+            label: label.and_then(|label| self.line(&label.name)),
+            points: row.points,
+            plain: row.plain.as_ref().and_then(|plain| self.plain(plain)),
+            at: by.at,
+            word: by.word,
+        })
+    }
+
+    /// How the orders name `row`.
+    fn key(&self, row: &Row) -> Subtask {
+        Subtask {
+            task: self.id.clone(),
+            row: row.id().to_owned(),
         }
     }
 
@@ -347,10 +399,7 @@ impl<'t> Open<'t> {
         if self.reader.screen.names([self.id.as_str(), &row.line], &self.repos) {
             return None;
         }
-        let key = Subtask {
-            task: self.id.clone(),
-            row: row.id().to_owned(),
-        };
+        let key = self.key(row);
         let spot = self.lineup.row(&key);
         let label = self.reader.label(row, &self.repos);
         let standing = self.stages.and_then(|stages| stages.rows.get(&key));

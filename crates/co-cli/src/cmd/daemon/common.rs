@@ -2,17 +2,20 @@
 
 use std::sync::{Arc, Mutex};
 
-use co_core::{Build, Refusal, StaffLimits, SystemClock};
+use co_core::{Build, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry};
-use co_messages::members::KeptStaff;
+use co_messages::answer::Identify;
+use co_messages::members::{KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
+use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::question::{Deciding, Questioning};
 use co_messages::msg::traffic::Carried;
 use co_messages::send::Sending;
 use co_messages::underway::Underway;
 use co_messages::word::Words;
 use co_page::seen::Seen;
+use co_store::roster::Callers;
 use co_usage::{Places, Tally};
 use co_watch::calls::{CallBoard, CallNews};
 use co_watch::conflicts::{ConflictNews, ConflictsHeard};
@@ -43,6 +46,10 @@ pub struct Common<'d> {
     pub github: Arc<Gh>,
     /// The time.
     pub clock: Arc<SystemClock>,
+    /// What names the member behind a request.
+    pub identify: Arc<dyn Identify>,
+    /// What each session was delivered and may not have read.
+    pub deliveries: Arc<Deliveries>,
     /// The judgements of members' stops.
     pub hearing: Arc<StoreHearing>,
     /// What the members never take.
@@ -111,6 +118,14 @@ impl<'d> Common<'d> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
+        let callers = Callers {
+            records: SessionRecords(daemon.home.claude_sessions()),
+            launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
+        };
+        let deliveries = Deliveries::open(
+            daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),
+            daemon.home.claude_projects(),
+        );
         let limits = Arc::new(daemon.limits()?);
         let folder = daemon.home.words_dir(&daemon.id);
         let seen = Seen::open(&folder, Arc::clone(&room), clock.clone());
@@ -146,6 +161,8 @@ impl<'d> Common<'d> {
             words: Arc::new(words),
             seen: Arc::new(seen),
             tally: Arc::new(tally),
+            identify: Arc::new(Walk::of(callers, staff.clone())),
+            deliveries: Arc::new(deliveries),
             runs: Arc::new(runs),
             runs_heard,
             underway,

@@ -325,29 +325,29 @@ fn each_form_makes_its_sentence() {
         task: "T-0001".parse().expect("a task"),
         row: "Fee".parse().expect("a row"),
     };
-    assert!(!cancel.by_program());
+    assert!(cancel.undoable(), "the press drops the row itself");
     assert_eq!(desk.sentence(19, cancel), "Cancel Fee of T-0001.");
     let orders = [
         (
             r#"{"says":"place_task","task":"T-0001","at":3,"base":4}"#,
-            "Put T-0001 at place 3 of all tasks (base 4).",
+            "Put T-0001 at place 3 of all tasks.",
         ),
         (
             r#"{"says":"place_row","task":"T-0001","row":"Fee","at":2,"base":0}"#,
-            "Put Fee at place 2 in T-0001 (base none).",
+            "Put Fee at place 2 in T-0001.",
         ),
         (
             r#"{"says":"set_row","task":"T-0001","row":"Fee","at":1,"base":1}"#,
-            "Set Fee of T-0001 to place 1 of all subtasks (base 1).",
+            "Set Fee of T-0001 to place 1 of all subtasks.",
         ),
         (
             r#"{"says":"unset_row","task":"T-0001","row":"Fee","base":2}"#,
-            "Take the place of its own back from Fee of T-0001 (base 2).",
+            "Take the place of its own back from Fee of T-0001.",
         ),
     ];
     for (form, (text, sentence)) in (20..).zip(orders) {
         let word: Word = serde_json::from_str(text).expect("a word");
-        assert!(!word.by_program(), "the manager writes the orders: {text}");
+        assert!(word.by_program(), "the press writes the order itself: {text}");
         assert_eq!(desk.sentence(form, word), sentence);
     }
     let zeroth = r#"{"says":"place_task","task":"T-0001","at":0,"base":4}"#;
