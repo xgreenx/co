@@ -11,6 +11,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use co_cli::cmd::settings::check::Found;
 use co_cli::cmd::settings::follow::MainCheckout;
@@ -19,7 +20,7 @@ use co_cli::cmd::settings::kept::KeptChecks;
 use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
 use co_cli::provenance::Provenance;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
-use co_core::daemon::{Stamp, StoreId};
+use co_core::daemon::{Daemon, Stamp, StoreId, Unanswered};
 use co_core::{Acts, Build, Env, Home, Refusal, Sha};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
@@ -31,6 +32,7 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows as _};
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::ran::{Ran, short_home};
@@ -1659,6 +1661,23 @@ fn what_the_check_finds_at_a_merge_is_kept_while_the_commits_stand() -> Outcome 
     asked(COMPANY, &stale, pin)?.ok_or("a version's request")?;
     unreachable(&|| asked(COMPANY, &stale, pin))?.expect_err("its trial may pass");
     Ok(())
+}
+
+/// A daemon whose check of a merge takes longer than its caller waits.
+struct Busy;
+
+impl Daemon for Busy {
+    fn ask_line(&self, _: &str, _: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        Err(Unanswered::Late(deadline))
+    }
+}
+
+/// A check that did not end in time is told, so that nobody takes silence for "nothing found". Break: print nothing.
+#[test]
+fn a_check_that_takes_too_long_is_told() {
+    let told = KeptChecks::told_by(&Busy, &COMPANY.parse().expect("a request"));
+    let words = format!("`co settings check` at the merge of {COMPANY} did not end within 10s: ask again");
+    assert_eq!(told, Some(words));
 }
 
 /// A fault that main has stops no merge and is told, wherever its file is laid; one the merge adds stops it. Breaks:

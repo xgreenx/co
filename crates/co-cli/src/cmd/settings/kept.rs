@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use co_core::daemon::ask;
+use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::{Build, Env, Home, ORIGIN_MAIN, PullRequestRef, Refusal, Sha, Whole as _};
 use co_review::merge::{Files, FilesRoute};
 
@@ -38,16 +38,23 @@ pub struct AtMain {
 }
 
 impl KeptChecks {
-    /// What the daemon of `place` tells of `pr`; none where it has nothing to tell, or does not answer.
+    /// What the daemon of `place` tells of `pr`; none where it has nothing to tell, or none runs.
     pub(crate) fn told(place: &Company<'_>, pr: &PullRequestRef) -> Option<String> {
-        let told = place
-            .daemon()
-            .and_then(|daemon| Ok(ask::<FilesRoute>(daemon, pr, ANSWER)?));
-        told.inspect_err(
-            |error| tracing::debug!(%error, %pr, "co settings: what the check finds at its merge is not told"),
-        )
-        .ok()
-        .flatten()
+        Self::told_by(place.daemon().ok()?, pr)
+    }
+
+    /// What `daemon` tells of `pr`. A check that takes too long is told: silence would read as nothing found.
+    pub fn told_by(daemon: &dyn Daemon, pr: &PullRequestRef) -> Option<String> {
+        match ask::<FilesRoute>(daemon, pr, ANSWER) {
+            Ok(found) => found,
+            Err(Unanswered::Late(after) | Unanswered::Deadline(after)) => Some(format!(
+                "`co settings check` at the merge of {pr} did not end within {after:?}: ask again"
+            )),
+            Err(error) => {
+                tracing::debug!(%error, %pr, "co settings: what the check finds at its merge is not told");
+                None
+            }
+        }
     }
 
     /// What the check finds at the merge of `pr` at `sha`, which changes `paths`, or why it can't be checked; none where
