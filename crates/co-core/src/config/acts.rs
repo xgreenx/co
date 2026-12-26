@@ -237,7 +237,6 @@ struct Act {
     push: Named,
     only_co_merges: Vec<Repo>,
     approves_as_owner: Vec<Repo>,
-    stops_runs: Vec<Repo>,
     passed_checks: BTreeMap<Repo, Vec<String>>,
 }
 
@@ -334,7 +333,6 @@ pub struct Acts {
     push: ByRepo<Account>,
     only_co_merges: Vec<Repo>,
     approves_as_owner: Vec<Repo>,
-    stops_runs: Vec<Repo>,
     passed_checks: BTreeMap<Repo, Vec<String>>,
     others: Account,
 }
@@ -427,7 +425,6 @@ impl Acts {
             push: act.push.doers("[act] push", members, account)?,
             only_co_merges: act.only_co_merges,
             approves_as_owner: act.approves_as_owner,
-            stops_runs: act.stops_runs,
             passed_checks: act.passed_checks,
             others: members,
         })
@@ -452,12 +449,6 @@ impl Acts {
     /// account.
     pub fn approves_as_owner(&self) -> &[Repo] {
         &self.approves_as_owner
-    }
-
-    /// The repositories where a manager's `co run stop` ends a run by the login that merges; none where the company
-    /// names none.
-    pub fn stops_runs(&self) -> &[Repo] {
-        &self.stops_runs
     }
 
     /// The checks from GitHub Actions that have to have passed in `repo` before that approval, beside those the rules of
