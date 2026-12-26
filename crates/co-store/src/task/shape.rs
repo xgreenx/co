@@ -28,15 +28,20 @@ impl Task {
             .rfind(|told| told.is(row, None) && told.asked.answer.is_some())
     }
 
-    /// What was answered about the code of `row`, on whichever request that is for it: one question covers all rows of the
-    /// request it is asked on. None where nobody asked, or no answer came in time.
-    pub fn shape_in_code(&self, row: &str) -> Option<&ShapeTold> {
+    /// What was answered about the code of `pr`, for all of its rows. None where nobody asked, or no answer came in time.
+    pub fn shape_in_code(&self, pr: &PullRequestRef) -> Option<&ShapeTold> {
+        self.shapes.iter().rfind(|told| {
+            told.asked.pr.as_ref() == Some(pr) && told.asked.answer.is_some()
+        })
+    }
+
+    /// What was answered about the code of `row` on another request than `pr`, the newest one.
+    pub fn shape_elsewhere(&self, row: &str, pr: &PullRequestRef) -> Option<&ShapeTold> {
         self.shapes.iter().rfind(|told| {
             let asked = &told.asked;
-            asked.answer.is_some()
-                && asked.pr.as_ref().is_some_and(|pr| {
-                    asked.row == row || self.rows_of(pr).iter().any(|one| one == row)
-                })
+            asked.row == row
+                && asked.answer.is_some()
+                && asked.pr.as_ref().is_some_and(|other| other != pr)
         })
     }
 

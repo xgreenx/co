@@ -210,7 +210,10 @@ impl Command for ShapeArgs {
                     }
                 };
                 if let Some(spent) = spent {
-                    place.add_job(&spent.job(place.now()))?;
+                    // The answer is paid for: it is told and kept all the same.
+                    if let Err(error) = place.add_job(&spent.job(place.now())) {
+                        tracing::warn!(%error, "co shape: `co usage` does not count this job");
+                    }
                 }
                 let asked = ShapeAsked {
                     row: posed.row,

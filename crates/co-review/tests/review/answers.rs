@@ -1773,8 +1773,9 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
 }
 
 /// The architect of a request asks one question first, and reads the answer where one came. Breaks: put it to another role; or
-/// take the answer about the shape in words for one about the code, or the other way round; ask again on a second request of
-/// the row; never about a row that came to it; or tell the answers in words of the first row alone.
+/// take the answer about the shape in words for one about the code, or the other way round; take that about
+/// another request's code for one about this, or say nothing of it; ask again for a second row of the request; or tell the
+/// answers in words of the first row alone.
 #[test]
 fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let case = Case::by_role()?;
@@ -1816,25 +1817,27 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let earlier = pr!(3);
     is_for(earlier, "Net", &[])?;
     answers("Net", Some(earlier), "the net")?;
-    let told = read("architect")?;
-    assert!(
-        told.contains(":** the net\n") && !told.contains("co shape ask"),
-        "{told}"
-    );
     is_for(URL, "Net", &["Rope"])?;
     answers("Rope", None, "the knot")?;
     let told = read("architect")?;
-    let ask = format!("`co shape ask T-0001 Rope --code {URL}`");
+    let named = format!("The code of another request, {earlier}, had this answer:\n");
+    let ask = format!("--code {URL}`");
     assert!(
-        [":** the line\n", ":** the knot\n", ":** the net\n", &ask]
-            .iter()
-            .all(|said| told.contains(said)),
+        [
+            ":** the line\n",
+            ":** the knot\n",
+            &named,
+            ":** the net\n",
+            &ask
+        ]
+        .iter()
+        .all(|said| told.contains(said)),
         "{told}"
     );
-    is_for(earlier, "Net", &["Rope"])?;
+    answers("Rope", Some(URL), "the mast")?;
     let told = read("architect")?;
     assert!(
-        told.matches(":** the net\n").count() == 1 && !told.contains("co shape ask"),
+        told.contains(":** the mast\n") && !told.contains("co shape ask"),
         "{told}"
     );
     Ok(())
