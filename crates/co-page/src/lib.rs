@@ -36,6 +36,7 @@ pub mod seen;
 pub mod steps;
 pub mod stumble;
 pub mod switches;
+pub mod table;
 pub mod talk;
 pub mod tasks;
 pub mod waits;

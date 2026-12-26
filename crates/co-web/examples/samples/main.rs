@@ -14,6 +14,7 @@ mod merges;
 mod roles;
 mod runs;
 mod steps;
+mod table;
 mod talk;
 mod traffic;
 mod versions;
@@ -61,6 +62,7 @@ use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
 use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
 use co_page::switches::{Switched, Switches, SwitchesRoute};
+use co_page::table::TableRoute;
 use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
@@ -130,6 +132,7 @@ fn main() -> Outcome<ExitCode> {
         (LookRoute::NAME, json(&look::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
+        (TableRoute::NAME, json(&table::sample()?)?),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();

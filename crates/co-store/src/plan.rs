@@ -3,6 +3,7 @@
 mod label;
 mod one_row;
 mod owner;
+mod plain;
 mod points;
 mod stage;
 mod state;
@@ -22,6 +23,7 @@ pub use label::{Label, unmarked};
 pub use one_row::{NewCell, NewCellError, RowError};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
+pub use plain::Plain;
 pub use points::{OffScale, Points};
 pub use stage::{Lacks, Next, Requested, RowRequest, Served, Stage, Stood};
 pub use state::RowState;
@@ -111,6 +113,8 @@ pub struct Row {
     pub points: Option<Points>,
     /// The features it serves; empty in a table without that column.
     pub features: Vec<FeatureName>,
+    /// What it is in plain words; none in a table without those columns.
+    pub plain: Option<Plain>,
 }
 
 impl Row {
@@ -529,6 +533,7 @@ impl Plan {
                     needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
                     features: get(FEATURE).map(|cell| FeatureName::listed(&cell)).unwrap_or_default(),
+                    plain: Plain::of(get),
                 });
             }
         }
