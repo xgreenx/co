@@ -309,11 +309,12 @@ impl Decisions for StoreDecisions {
         };
         let stopped = (!look.stopped.is_empty())
             .then(|| format!("Stopped, so do no work on them: {}.", look.stopped))
-            .filter(|stopped| room.take(&format!("\n{stopped}")));
+            .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)));
         let decided = list.within(room);
         let text = match (decided, stopped) {
             (Some(decided), Some(stopped)) => Some(format!("{decided}\n{stopped}")),
-            (decided, stopped) => decided.or(stopped),
+            (None, Some(stopped)) => Some(format!("{}\n{stopped}", *WORDS_DECIDE)),
+            (decided, None) => decided,
         };
         if text.is_some() {
             self.record(look.shown, look.last.as_ref(), Vec::new())?;

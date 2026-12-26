@@ -11,7 +11,7 @@ use co_core::company::OWNER;
 use co_core::{At, Build, CompanySession, Config, HookRoom, ReposAdded};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::tasks::{AT, TaskFolder, session};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, WORDS_DECIDE};
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -295,18 +295,16 @@ fn a_start_names_the_rows_a_stop_holds_and_keeps_their_decisions_for_later() -> 
     Ok(())
 }
 
-/// A member whose every row a stop holds reads their names, with no decision beside them. Break: say nothing where no
-/// decision is left to show.
+/// A member whose every row a stop holds reads their names, with no decision beside them, and still when the owner's own
+/// words are to be read. Breaks: say nothing where no decision is left to show; or leave the sentence to the decisions.
 #[test]
 fn a_member_whose_every_row_is_stopped_reads_their_names() -> Outcome {
     let company = Company::open()?;
     company.decide("the page is blue", &["A"])?;
     company.hold(&["T-0999".to_owned()])?;
     let text = company.daemon()?.in_force(HookRoom::hook())?;
-    assert_eq!(
-        text,
-        Some(format!("Stopped, so do no work on them: {}/A.", company.task))
-    );
+    let stopped = format!("Stopped, so do no work on them: {}/A.", company.task);
+    assert_eq!(text, Some(format!("{}\n{stopped}", *WORDS_DECIDE)));
     Ok(())
 }
 
