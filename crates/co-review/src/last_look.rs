@@ -7,6 +7,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    slice,
 };
 
 use co_core::{
@@ -67,6 +68,7 @@ use crate::{
         RowEnd,
         open_first,
     },
+    stands::Stand,
 };
 
 /// The longest that a look waits before somebody looks whether it waits still.
@@ -568,9 +570,8 @@ impl Company<'_> {
         staff: &Roster,
         free: &[Subtask],
     ) -> Result<bool, CompanyError> {
-        let fresh = self.awaiting_fresh(staff, Some(&member.session))?;
-        let busy = self.members_now(staff)?.busy;
-        if !fresh.is_empty() || busy.contains_key(&member.session) {
+        let (_, stands) = self.stands(staff, slice::from_ref(member))?;
+        if !stands.values().all(Stand::at_rest) {
             return Ok(false);
         }
         let for_it = |one: &&Subtask| self.is_for(one, member, staff).unwrap_or(false);

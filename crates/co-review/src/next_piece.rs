@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    slice,
 };
 
 use co_core::{
@@ -276,14 +277,11 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
-        if !self
-            .awaiting_fresh(&roster, Some(&member.session))?
-            .is_empty()
-        {
+        let (board, mut stands) = self.stands(&roster, slice::from_ref(member))?;
+        let Some(stand) = stands.remove(&member.session) else {
             return Ok(None);
-        }
-        let board = self.board(&roster)?;
-        if board.looks(member) {
+        };
+        if stand.ended.is_some() || stand.look.is_some() {
             return Ok(None);
         }
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
@@ -322,11 +320,10 @@ impl Company<'_> {
             return Ok(None);
         };
         let decided = self.decided_for_all(&self.store.load(&free.task)?);
-        let rest = board.at_rest(member);
         Ok(Some(NextPiece {
             free,
             decided,
-            rest,
+            rest: stand.rest,
         }))
     }
 

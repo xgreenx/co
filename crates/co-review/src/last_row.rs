@@ -62,7 +62,6 @@ use crate::{
         AtRest,
         Known,
     },
-    beside::SmallRows,
     company::{
         Company,
         CompanyError,
@@ -560,16 +559,21 @@ impl<'r> Board<'r> {
             .sum()
     }
 
-    /// Whether `member` has no row to work on now, of whatever task, and no last look.
-    fn rests(&self, member: &Member) -> bool {
-        let to_start = |open: &OpenTask| open.share(member, self).to_start();
-        !self.looks(member) && self.tasks.iter().all(|open| to_start(open) == 0)
+    /// Whether `member` has a row to work on now, of whatever task.
+    pub(crate) fn starts(&self, member: &Member) -> bool {
+        let mut open = self.tasks.iter();
+        open.any(|open| open.share(member, self).to_start() > 0)
     }
 
-    /// Whether `member` has the last look at a row, of whatever task, a closed one too, that neither the owner's hold nor a
+    /// Whether `member` has no row to work on now, of whatever task, and no last look.
+    fn rests(&self, member: &Member) -> bool {
+        self.look_of(member).is_none() && !self.starts(member)
+    }
+
+    /// The last look that `member` has, at a row of whatever task, a closed one too, that neither the owner's hold nor a
     /// person holds.
-    pub(crate) fn looks(&self, member: &Member) -> bool {
-        self.looked.iter().any(|task| {
+    pub(crate) fn look_of(&self, member: &Member) -> Option<Subtask> {
+        self.looked.iter().find_map(|task| {
             let held = |row: &str| {
                 let mut rows = self.waits.rows(&task.id).iter();
                 self.hold.is_some_and(|hold| hold.holds(&task.id, row))
@@ -578,10 +582,14 @@ impl<'r> Board<'r> {
                     })
             };
             let mut looks = task.looked_rows().filter(|row| !held(row));
-            looks.any(|row| {
+            let row = looks.find(|row| {
                 let look = task.open_look(row);
                 let holder = look.and_then(|look| look.holder.as_ref());
                 holder.is_some_and(|one| one.member == member.session)
+            })?;
+            Some(Subtask {
+                task: task.id.parse().ok()?,
+                row: row.to_owned(),
             })
         })
     }
@@ -618,8 +626,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         roster: &'r Roster,
     ) -> Result<Board<'r>, CompanyError> {
+        self.board_with(roster, Open::of(self.store.as_ref())?)
+    }
+
+    /// The same for the tasks of `open`, which this read of the store told.
+    pub(crate) fn board_with<'r>(
+        &self,
+        roster: &'r Roster,
+        open: Open,
+    ) -> Result<Board<'r>, CompanyError> {
         let store = self.store.as_ref();
-        let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.plan(id);
         let listed = self.listed(store, &open);
@@ -661,40 +677,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<BTreeMap<String, InWork>, CompanyError> {
         Ok(self.board(roster)?.busy(roster))
     }
-
-    /// How each member of `roster` stands, all by one read of the plans.
-    pub fn members_now<'c>(
-        &'c self,
-        roster: &'c Roster,
-    ) -> Result<MembersNow<'c>, CompanyError> {
-        let board = self.board(roster)?;
-        let members = roster.members().iter();
-        Ok(MembersNow {
-            busy: board.busy(roster),
-            turns: board.turns(roster),
-            rest: members
-                .map(|one| (one.session.clone(), board.at_rest(one)))
-                .collect(),
-            small: SmallRows {
-                store: self.store.as_ref(),
-                routing: &self.config.routing,
-                limits: self.build.limits()?,
-                board,
-            },
-        })
-    }
-}
-
-/// How the members stand, each by its session.
-pub struct MembersNow<'c> {
-    /// What those have in work who have some.
-    pub busy: BTreeMap<String, InWork>,
-    /// Whose turn it is to hear of a free row first: the least of them.
-    pub turns: BTreeMap<String, Turn>,
-    /// Why each is free, as far as it is.
-    pub rest: BTreeMap<String, AtRest>,
-    /// What goes beside a free row for each.
-    pub small: SmallRows<'c>,
 }
 
 impl Board<'_> {
@@ -706,7 +688,7 @@ impl Board<'_> {
     }
 
     /// Whose turn it is to hear of a free row first.
-    fn turns(&self, roster: &Roster) -> BTreeMap<String, Turn> {
+    pub(crate) fn turns(&self, roster: &Roster) -> BTreeMap<String, Turn> {
         let named = self.named(Timestamp::MIN);
         let heard: BTreeMap<&str, Timestamp> =
             named.iter().map(|one| (one.member, one.at)).collect();

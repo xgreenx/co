@@ -577,18 +577,6 @@ impl FreshStart<'_> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The members of `roster` that begin an empty conversation before anything new, as [`FreshStart::awaiting`] finds
-    /// them with whom the company names for it; of `one` alone, where that names a session.
-    pub fn awaiting_fresh(
-        &self,
-        roster: &Roster,
-        one: Option<&str>,
-    ) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
-        let (store, allowance) = (self.store.as_ref(), self.config.routing.allowance);
-        self.fresh_start(roster, None)
-            .awaiting(store, self.tells(), allowance, one)
-    }
-
     /// The members whose memory nothing needs any more, as [`FreshStart::due`] finds them;
     /// `work` holds the members' folders.
     pub fn due_fresh(

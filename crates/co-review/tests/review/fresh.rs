@@ -180,10 +180,9 @@ impl Desk {
     /// The sessions that begin an empty conversation before anything new, each with the row it ended.
     fn awaiting(&self) -> Outcome<Vec<(String, EndedRow)>> {
         let roster = Roster::of(self.store())?;
-        Ok(self
-            .co("dev-row")
-            .awaiting_fresh(&roster, None)?
-            .into_iter()
+        let stands = self.co("dev-row").members_now(&roster)?.stands.into_iter();
+        Ok(stands
+            .filter_map(|(session, stand)| Some((session, stand.ended?)))
             .collect())
     }
 }

@@ -71,6 +71,7 @@ pub mod sets;
 pub mod settled;
 pub mod shape;
 pub mod split;
+pub mod stands;
 pub mod state;
 pub mod step;
 pub mod steps;
