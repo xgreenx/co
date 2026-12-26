@@ -68,6 +68,7 @@ use super::{
     Standing,
     ToldUses,
     Waiting,
+    bonded::Sides,
     given::Says,
     traces::Reached,
 };
@@ -411,11 +412,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The answers' log of the pull request, and what its head asks where no line of it says so yet, or where the change
-    /// was not followed up its callers or not read by the lints there and now is.
+    /// was not followed up its callers or not read by the lints there and now is, or the other side of a bond, read as
+    /// `sides` says, is another.
     fn asked_at<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
+        sides: Sides,
     ) -> Result<(AnswerLog, Option<AskedHere>), CompanyError> {
         let AskedAt {
             task_id, pr, sha, ..
@@ -433,6 +436,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             _ => Some(texts.asked(questions, &log, reaches.as_ref())?),
         };
         let asked = AskedHere::linted(asked, here, texts.at.linted, &questions.lints);
+        let (sides, bonds) = match questions.bonds().filter(|_| sides != Sides::Unread) {
+            Some(asked) => (sides, self.sides_of(texts.github, pr, &asked.name)?),
+            None => (Sides::Unread, Vec::new()),
+        };
+        let asked = AskedHere::bonded(asked, here, bonds, sides);
         Ok((log, asked))
     }
 
@@ -441,9 +449,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
+        sides: Sides,
     ) -> Result<Option<AskedHead>, CompanyError> {
         let at = texts.at;
-        let (mut log, asked) = self.asked_at(texts, questions)?;
+        let (mut log, asked) = self.asked_at(texts, questions, sides)?;
         log.0
             .extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
         Ok(log.at(at.sha))
@@ -477,7 +486,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(None);
         }
         let mut texts = HeadTexts::new(github, at);
-        let head = self.head_now(&mut texts, &questions)?;
+        let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
         // GitHub is asked for the files only where a lint that asks has not looked.
         let unlooked = head
             .as_ref()
@@ -527,15 +536,17 @@ impl Company<'_, Store> {
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
+        sides: Sides,
     ) -> Result<AskedHead, CompanyError> {
         let at = texts.at;
-        if let (_, Some(asked)) = self.asked_at(texts, questions)? {
+        if let (_, Some(asked)) = self.asked_at(texts, questions, sides)? {
             self.store.write(|write| {
                 // Another command may have asked at this head since.
                 let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
                 let more = |here: &AskedHere| {
                     here.followed.is_none() && asked.followed.is_some()
                         || !asked.lints.is_subset(&here.lints)
+                        || sides != Sides::Unread && !asked.bonds().eq(here.bonds())
                 };
                 if log.here(at.sha).is_none_or(more) {
                     write.add_answers(
@@ -604,7 +615,12 @@ impl Company<'_, Store> {
             };
         }
         let mut texts = HeadTexts::new(github, at);
-        let mut head = match self.ask(&mut texts, &questions) {
+        // An answer speaks of the commit that its author was shown.
+        let sides = match given {
+            Some(_) => Sides::AsPut,
+            None => Sides::Newest,
+        };
+        let mut head = match self.ask(&mut texts, &questions, sides) {
             Err(why) if !questions.held() && given.is_none() => {
                 return Ok(NotAsked(&why).to_string())
             }
@@ -649,6 +665,7 @@ impl Company<'_, Store> {
                 let grounds = texts.grounds(given, grounds)?;
                 self.clean(&grounds.to_string())?;
                 answers.push(Answered {
+                    compared: head.side_of(to).cloned(),
                     to: to.clone(),
                     grounds,
                     mended: given
@@ -767,15 +784,16 @@ impl Company<'_, Store> {
             callers: &NoCallers,
             linted,
         };
-        let mut head = match self.ask(&mut HeadTexts::new(github, at), questions) {
-            Err(why) if !questions.held() => {
-                return Ok(Weighed {
-                    said: NotAsked(&why).to_string(),
-                    ..Weighed::default()
-                });
-            }
-            asked => asked?,
-        };
+        let mut head =
+            match self.ask(&mut HeadTexts::new(github, at), questions, Sides::Unread) {
+                Err(why) if !questions.held() => {
+                    return Ok(Weighed {
+                        said: NotAsked(&why).to_string(),
+                        ..Weighed::default()
+                    });
+                }
+                asked => asked?,
+            };
         let mut judgements: Vec<Judged> = Vec::new();
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         for given in given {
@@ -1137,6 +1155,23 @@ struct Blank<'h> {
     shown: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cannot: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared: Option<&'static str>,
+}
+
+impl<'h> Blank<'h> {
+    /// That of `question` about the place `number`, with the one field that its set's answers hold.
+    fn of(set: &'h SetName, number: usize, question: &'h QuestionName) -> Blank<'h> {
+        let (lint, bond) = (*set == SetName::lints(), *set == SetName::bonds());
+        Blank {
+            set,
+            place: vec![number],
+            question,
+            shown: (!lint && !bond).then_some(""),
+            cannot: lint.then_some(""),
+            compared: bond.then_some(""),
+        }
+    }
 }
 
 /// What `co pr link` prints of a change's questions: those still open, with the text of each, and the list to fill.
@@ -1171,6 +1206,7 @@ impl fmt::Display for AskedOfAuthor<'_> {
         if self.questions.traces().is_some() {
             Unmarked(self).fmt(f)?;
         }
+        MovedOn(self).fmt(f)?;
         let open = self.head.questions(|standing| *standing == Standing::Open);
         let (later, open): (Vec<_>, Vec<_>) = open
             .into_iter()
@@ -1238,13 +1274,9 @@ impl fmt::Display for AskedOfAuthor<'_> {
                     *blank.set == question.set && *blank.question == question.question
                 }) {
                     Some(blank) => blank.place.push(number),
-                    None => blanks.push(Blank {
-                        set: &question.set,
-                        place: vec![number],
-                        question: &question.question,
-                        shown: (!of_lints(question)).then_some(""),
-                        cannot: of_lints(question).then_some(""),
-                    }),
+                    None => {
+                        blanks.push(Blank::of(&question.set, number, &question.question))
+                    }
                 }
             }
             if names.is_empty() {
@@ -1267,6 +1299,32 @@ impl fmt::Display for AskedOfAuthor<'_> {
             blanks.join(",\n")
         )?;
         later.fmt(f)
+    }
+}
+
+/// The answers about bonds whose other side moved since, each with the entry of a new one; nothing for none.
+struct MovedOn<'a, 'h>(&'a AskedOfAuthor<'h>);
+
+impl fmt::Display for MovedOn<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let MovedOn(AskedOfAuthor {
+            task_id, pr, head, ..
+        }) = self;
+        if head.moved.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "What you compared with has moved since. Where your answer no longer holds, `co pr link {task_id} {pr} \
+             --answers -` takes a new one:"
+        )?;
+        let bonds = SetName::bonds();
+        for moved in &head.moved {
+            let blank = Blank::of(&bonds, moved.place, &moved.question);
+            let blank = serde_json::to_string(&blank).map_err(|_| fmt::Error)?;
+            writeln!(f, "{moved}: {blank}")?;
+        }
+        writeln!(f)
     }
 }
 

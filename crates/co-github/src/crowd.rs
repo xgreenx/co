@@ -39,6 +39,9 @@ pub const MENDS: &str = "Mends:";
 /// the change into one.
 pub const WAITS: &str = "Waits:";
 
+/// The heading of the list of what a request took in, which stands at the end of its text.
+pub const JOINED: &str = "**Joined**";
+
 /// How a request's list of what it took in names, at the end of a line, a branch that had no request of its own.
 #[derive(Clone, Copy, Debug)]
 pub struct FromBranch<'b>(pub &'b str);
@@ -93,6 +96,13 @@ impl Change<'_> {
         self.text
             .lines()
             .any(|line| line.trim_end().ends_with(&from))
+    }
+
+    /// How many others it took in, by the list in its text.
+    pub fn joined(&self) -> usize {
+        let list = self.text.split_once(JOINED).map_or("", |(_, list)| list);
+        let entries = list.lines().filter(|line| line.starts_with("- "));
+        entries.count()
     }
 
     /// The run that it mends, by the link in its text.

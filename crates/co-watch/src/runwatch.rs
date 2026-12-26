@@ -537,6 +537,23 @@ pub struct Results {
     pub failed: BTreeSet<String>,
 }
 
+impl fmt::Display for Results {
+    /// As cargo's own runner ends a log, by which [`JobLog`] counts the tests and names the failed ones.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for test in &self.failed {
+            let name = test.split_once(' ').map_or(test.as_str(), |(_, name)| name);
+            writeln!(f, "test {name} ... FAILED")?;
+        }
+        let word = if self.failed.is_empty() {
+            "ok"
+        } else {
+            "FAILED"
+        };
+        let [passed, failed] = [&self.passed, &self.failed].map(BTreeSet::len);
+        write!(f, "test result: {word}. {passed} passed; {failed} failed;")
+    }
+}
+
 /// A job log: the output of each of its steps between GitHub's own lines.
 pub struct JobLog<'a>(pub &'a str);
 

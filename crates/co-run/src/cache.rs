@@ -10,7 +10,10 @@ use co_core::{
     System,
 };
 #[cfg(target_os = "macos")]
-use co_sys::Process;
+use co_sys::{
+    LSOF,
+    Process,
+};
 #[cfg(target_os = "macos")]
 use jiff::Timestamp;
 use serde::{
@@ -102,7 +105,7 @@ impl Listener {
     #[cfg(target_os = "macos")]
     fn on(port: u16) -> Option<Listener> {
         let asks = [
-            "/usr/sbin/lsof",
+            LSOF,
             "-nP",
             "-a",
             &format!("-iTCP:{port}"),

@@ -8,6 +8,7 @@ mod finish;
 mod leave;
 mod offers;
 mod plan;
+mod shape;
 mod take;
 mod turn_end;
 mod verdict;

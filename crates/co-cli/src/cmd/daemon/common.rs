@@ -271,6 +271,8 @@ impl<'d> Common<'d> {
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
+        let queue = Runs::home(&daemon.home)
+            .map_err(|error| Refusal::new(format!("co daemon: {error}")))?;
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
@@ -286,6 +288,7 @@ impl<'d> Common<'d> {
             )?),
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
+            runs: queue,
         };
         let row_runs = Runs::home(&daemon.home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the time of no row tells of its runs"))

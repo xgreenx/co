@@ -367,7 +367,7 @@ impl Company<'_> {
     }
 
     /// `text` without the space around it, refused with `why` where nothing is left.
-    fn worded<'t>(text: &'t str, why: &str) -> Result<&'t str, Refusal> {
+    pub(crate) fn worded<'t>(text: &'t str, why: &str) -> Result<&'t str, Refusal> {
         Some(text.trim())
             .filter(|text| !text.is_empty())
             .ok_or_else(|| Refusal::new(why))

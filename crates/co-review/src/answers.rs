@@ -49,6 +49,7 @@ use crate::{
 };
 
 mod asking;
+mod bonded;
 mod given;
 mod linted;
 mod traces;
@@ -62,6 +63,8 @@ pub use asking::{
     Ring,
     Weighed,
 };
+pub use bonded::AskedBond;
+use bonded::Moved;
 pub(crate) use given::Entry;
 pub use given::{
     Given,
@@ -119,6 +122,11 @@ impl SetName {
     /// The set asked once for each trace of the change.
     pub(crate) fn traces() -> SetName {
         SetName("traces".to_owned())
+    }
+
+    /// The set asked once for each other side of a bond of the change's rows.
+    pub(crate) fn bonds() -> SetName {
+        SetName("bonds".to_owned())
     }
 
     /// The set asked once for each place that a lint finds: its questions have the lints' names.
@@ -309,6 +317,8 @@ pub struct AskedPoint {
 pub enum AskedPlace {
     /// A way from the change up to an entry point; it holds all that a line does, so it is tried first.
     Way(AskedWay),
+    /// The other side of a bond, tried before a line for the same reason.
+    Bond(AskedBond),
     /// A line.
     Line(AskedLine),
     /// The whole change.
@@ -364,6 +374,7 @@ impl AskedPlace {
     fn id(&self) -> PlaceId {
         match self {
             AskedPlace::Way(way) => PlaceId::Line(way.id().clone()),
+            AskedPlace::Bond(bond) => PlaceId::Line(bond.id().clone()),
             AskedPlace::Line(line) => PlaceId::Line(line.id.clone()),
             AskedPlace::Change { .. } => PlaceId::Change,
         }
@@ -372,7 +383,7 @@ impl AskedPlace {
     /// The lines it keeps of those that put the change in its scopes.
     fn touched(&self) -> &[TouchedLine] {
         match self {
-            AskedPlace::Way(_) | AskedPlace::Line(_) => &[],
+            AskedPlace::Way(_) | AskedPlace::Bond(_) | AskedPlace::Line(_) => &[],
             AskedPlace::Change { touched, .. } => touched,
         }
     }
@@ -389,6 +400,7 @@ impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AskedPlace::Way(way) => way.fmt(f),
+            AskedPlace::Bond(bond) => bond.fmt(f),
             AskedPlace::Line(AskedLine { id, of, line, says }) => match says {
                 Some(says) => write!(f, "{}:{line} {says}", id.file),
                 None => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
@@ -466,6 +478,9 @@ struct Answered {
     /// The commit it led to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mended: Option<Sha>,
+    /// The commit of a bond's other side that it was compared with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compared: Option<Sha>,
 }
 
 /// A reviewer's answer to a question of its role.
@@ -491,7 +506,7 @@ pub enum Grounds {
         /// Its number when it was given.
         line: usize,
     },
-    /// Why the question can't arise.
+    /// Why the question can't arise; about a bond, what was compared.
     Cannot(String),
 }
 
@@ -702,11 +717,12 @@ impl AnswerLog {
                 point.questions.iter().map(stands).collect(),
             )
         });
-        // The ways have a number of their own, and what the lints find is mended rather than answered.
+        // The ways have a number of their own, what the lints find is mended rather than answered, and each bond is asked.
+        let past = [SetName::ways(), SetName::lints(), SetName::bonds()];
         let limited = asked
             .points
             .iter()
-            .filter(|point| ![SetName::ways(), SetName::lints()].contains(&point.set));
+            .filter(|point| !past.contains(&point.set));
         let names: IndexSet<&QuestionName> =
             limited.flat_map(|point| &point.questions).collect();
         let later = names.into_iter().skip(asked.limit.unwrap_or(usize::MAX));
@@ -716,6 +732,7 @@ impl AnswerLog {
             unread: asked.unread.clone(),
             followed: asked.followed.clone(),
             lints: asked.lints.clone(),
+            moved: self.moved(asked),
             marked: self.stricter().is_some(),
         })
     }
@@ -789,6 +806,8 @@ struct AskedHead {
     followed: Option<Followed>,
     /// The lints that looked at the change.
     lints: BTreeSet<LintName>,
+    /// The answers about bonds whose other side moved since.
+    moved: Vec<Moved>,
     /// Whether the author said which functions got stricter.
     marked: bool,
 }

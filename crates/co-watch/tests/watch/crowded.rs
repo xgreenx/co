@@ -15,6 +15,7 @@ use co_core::{
     Build,
     Conclusion,
     Decision,
+    PrJoined,
     PrState,
     RowCancelled,
     Sha,
@@ -67,6 +68,11 @@ use co_messages::{
     doubles::Planted,
     members::KeptStaff,
 };
+use co_run::{
+    Lane,
+    Runs,
+    What,
+};
 use co_store::task::KeptFiles;
 use co_watch::{
     calls::{
@@ -74,6 +80,7 @@ use co_watch::{
         Followed,
     },
     crowded::{
+        ApartRoute,
         Crowd,
         CrowdAsk,
         CrowdRoute,
@@ -184,6 +191,7 @@ impl Judge {
             ),
             secrets: Arc::new(Planted),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
+            runs: Runs::at(desk.tasks.root().join("queue")).expect("a queue"),
         }))
     }
 
@@ -211,6 +219,7 @@ impl Judge {
             files: files.iter().map(|&file| file.to_owned()).collect(),
             text: text.to_owned(),
             tip,
+            draft: false,
         };
         self.answers("local_developer", ask)
     }
@@ -223,6 +232,7 @@ impl Judge {
             files: files.iter().map(|&file| file.to_owned()).collect(),
             text: String::new(),
             tip: None,
+            draft: false,
         };
         let why = self.answers(member, ask).expect("no place");
         let lines = why.lines().filter_map(|line| line.strip_prefix("- "));
@@ -695,7 +705,502 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         room: false,
         first: None,
         works: None,
+        moved: None,
+        warned: false,
+        ran_out: false,
+        files: Vec::new(),
+        alone: false,
+        took: 0,
+        together: None,
+        apart: None,
     }
+}
+
+/// The change of `member` on `branch`, which changes `files`, as it waits in line.
+fn changes(member: &str, branch: &str, files: &[&str]) -> Finished {
+    Finished {
+        member: format!("local_{member}"),
+        name: format!("dry-{member}"),
+        files: files.iter().map(|&file| file.to_owned()).collect(),
+        ..waits(None, branch)
+    }
+}
+
+impl Crowding {
+    /// One whose two places are taken, with `line` in its line.
+    fn full(line: Vec<Finished>) -> Crowding {
+        let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+        for one in line {
+            crowding.judge.0.line.join(one);
+        }
+        crowding
+    }
+
+    /// Each branch in line with the one whose request it goes into, itself for the one that opens that.
+    fn groups(&self) -> Vec<(String, Option<String>)> {
+        let waiting = self.judge.0.line.waiting().into_iter();
+        let into =
+            |one: Finished| (one.tip.branch, one.together.map(|together| together.into));
+        waiting.map(into).collect()
+    }
+
+    /// The word of `key` that the change on `branch` goes in by itself.
+    fn apart(&self, key: &str, branch: &str) -> Result<(), String> {
+        let put = PutFirst {
+            branch: branch.to_owned(),
+            repo: None,
+            because: "it changes how the store is written".to_owned(),
+        };
+        let by = asking(&format!("local_{key}"));
+        let said = Answer::<ApartRoute>::answer(&self.judge.0, &by, put);
+        said.map_err(|why| why.to_string())
+    }
+}
+
+/// `branch` beside the branch whose request it goes into.
+fn into(branch: &str, into: Option<&str>) -> (String, Option<String>) {
+    (branch.to_owned(), into.map(str::to_owned))
+}
+
+/// Breaks: leave two that share no file to wait each for a place; tell one of them alone, or twice; let the second open a
+/// request of its own; keep the first from the draft that the others need; or call both to a place.
+#[test]
+fn two_finished_changes_go_into_one_request_and_that_gets_the_place() {
+    let line = vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["d.rs"]),
+    ];
+    let mut crowding = Crowding::full(line);
+    let told = crowding.told();
+    let [(first, opens), (second, joins)] = told.as_slice() else {
+        panic!("both hear: {told:?}")
+    };
+    assert_eq!([first, second], ["local_developer", "local_peer"]);
+    assert!(
+        opens.contains("takes in `door`, dry-peer's") && opens.contains("as a draft now"),
+        "{opens}"
+    );
+    assert!(
+        joins.contains("with `oven`, dry-developer's") && !joins.contains("co pr join"),
+        "{joins}"
+    );
+    assert_eq!(crowding.told(), []);
+
+    let asks = |branch: &str, draft: bool| {
+        let ask = CrowdAsk {
+            repo: REPO.parse().expect("a repository"),
+            own: None,
+            files: vec!["c.rs".to_owned()],
+            text: String::new(),
+            tip: tip(branch, "a"),
+            draft,
+        };
+        crowding.judge.answers("local_developer", ask)
+    };
+    assert_eq!(asks("oven", true), None);
+    assert!(asks("oven", false).is_some_and(|why| why.contains("0 before it")));
+    let refused = asks("door", true).expect("it goes into the other");
+    assert!(refused.contains("one request with `oven`"), "{refused}");
+
+    let draft = OpenPull {
+        draft: true,
+        branch: "oven".to_owned(),
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft.clone()]);
+    let told = crowding.told();
+    let command = format!("`co pr join {}`", draft.pr);
+    assert!(
+        told.len() == 1 && told[0].0 == "local_peer" && told[0].1.contains(&command),
+        "{told:?}"
+    );
+
+    crowding.has(vec![draft]);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1
+            && told[0].0 == "local_developer"
+            && told[0].1.contains("is free for"),
+        "{told:?}"
+    );
+}
+
+/// Breaks: put two together that change one file, or of whose rows one waits for the other; take in a fourth; or have the
+/// request opened by one that says it stands alone.
+#[test]
+fn a_group_has_three_at_most_that_share_no_file_and_have_no_order() {
+    let row = |name: &str| Some(format!("{TASK}/{name}").parse().expect("a row"));
+    let mut crowding = Crowding::full(vec![
+        Finished {
+            row: row("Oven"),
+            alone: true,
+            ..changes("developer", "oven", &["c.rs"])
+        },
+        changes("peer", "same", &["c.rs", "x.rs"]),
+        Finished {
+            row: row("Door"),
+            ..changes("peer", "door", &["d.rs"])
+        },
+        changes("peer", "sign", &["e.rs"]),
+        changes("peer", "roof", &["f.rs"]),
+        changes("peer", "wall", &["g.rs"]),
+    ]);
+    let plan = "| task | owner | after | state |\n|---|---|---|---|\n| Oven: it bakes | a | | open |\n\
+                | Door: it opens | b | Oven | open |\n";
+    fs::write(crowding.desk.tasks.root().join(TASK).join("plan.md"), plan)
+        .expect("a plan");
+    crowding.told();
+    assert_eq!(
+        crowding.groups(),
+        [
+            into("sign", Some("sign")),
+            into("oven", Some("sign")),
+            into("same", Some("same")),
+            into("door", Some("same")),
+            into("roof", Some("sign")),
+            into("wall", Some("same")),
+        ]
+    );
+}
+
+impl Crowding {
+    /// The draft of `change-9` has a place since 10:00, and `late`, which changes the same file, waits for the next one.
+    fn with_a_place() -> Crowding {
+        let mut crowding = Crowding::full(vec![
+            waits(None, "change-9"),
+            changes("peer", "late", &["c.rs"]),
+        ]);
+        let draft = OpenPull {
+            draft: true,
+            ..open(9, "c.rs")
+        };
+        crowding.has(vec![open(5, "a.rs"), draft]);
+        assert_eq!(crowding.who_hears("10:00"), ["change-9 has one"]);
+        crowding
+    }
+
+    /// What a look at `time` of the day tells: whose place is free, or runs out.
+    fn who_hears(&mut self, time: &str) -> Vec<&'static str> {
+        self.desk.at(&format!("2026-12-17T{time}:00Z"));
+        let told = self.told();
+        let said = told.iter().map(|(to, text)| {
+            match (to.as_str(), text.contains("runs out within 5 minutes")) {
+                ("local_peer", false) => "late has one",
+                (_, true) => "change-9 runs out",
+                (_, false) => "change-9 has one",
+            }
+        });
+        said.collect()
+    }
+
+    /// Somebody pushes to `branch`.
+    fn pushes(&self, branch: &str) {
+        self.judge.0.line.hear(&GitHubEvent {
+            branch: Some(branch.to_owned()),
+            head: Some("c".repeat(40).parse::<Sha>().expect("a commit")),
+            ..event(Kind::Push, None)
+        });
+    }
+}
+
+/// `co pr join` pushes to the draft's branch. Breaks: count the time from the first word alone; end a place without a word
+/// before; or say that word again at each look.
+#[test]
+fn a_place_is_kept_for_as_long_as_its_draft_is_pushed_to() {
+    let mut crowding = Crowding::with_a_place();
+    assert_eq!(crowding.who_hears("10:09"), [""; 0]);
+    assert_eq!(crowding.who_hears("10:10"), ["change-9 runs out"]);
+    assert_eq!(crowding.who_hears("10:11"), [""; 0]);
+    crowding.desk.at("2026-12-17T10:12:00Z");
+    crowding.pushes("change-9");
+    assert_eq!(crowding.who_hears("10:16"), [""; 0]);
+    assert_eq!(crowding.who_hears("10:22"), ["change-9 runs out"]);
+    assert_eq!(crowding.who_hears("10:27"), ["late has one"]);
+}
+
+/// Break: let a place run out while its draft is tested; or keep it for a run of another commit.
+#[test]
+fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
+    let mut crowding = Crowding::with_a_place();
+    let tested = |commit: &str| What {
+        owner: "local_developer".to_owned(),
+        task: None,
+        row: None,
+        repo: Some(REPO.parse().expect("a repository")),
+        clone: "/work/oven".into(),
+        folder: "".into(),
+        commit: Some(commit.repeat(40).parse().expect("a commit")),
+        tree: None,
+        command: vec!["cargo".to_owned(), "test".to_owned()],
+        lane: Lane::Main,
+        front: None,
+        alone: false,
+        mac: None,
+        server: None,
+        public: false,
+        part: None,
+        in_turn: None,
+    };
+    let add = |crowding: &Crowding, commit: &str, at: &str| {
+        let at = format!("2026-12-17T{at}:00+00:00").parse().expect("a time");
+        let runs = &crowding.judge.0.runs;
+        runs.add(tested(commit), at).expect("a run")
+    };
+    let goes = add(&crowding, "a", "10:05");
+    assert_eq!(crowding.who_hears("10:14"), [""; 0]);
+    assert_eq!(crowding.who_hears("10:30"), [""; 0]);
+    drop(goes);
+    let _other = add(&crowding, "b", "10:31");
+    assert_eq!(crowding.who_hears("10:40"), ["change-9 runs out"]);
+    assert_eq!(crowding.who_hears("10:45"), ["late has one"]);
+}
+
+/// Breaks: put a branch whose place ran out at the end of the line; call it again before its author asks; or let a push take
+/// it out.
+#[test]
+fn a_branch_whose_place_ran_out_stands_first_once_its_author_asks_again() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["c.rs"]),
+        changes("peer", "sign", &["c.rs"]),
+    ]);
+    crowding.has(vec![open(5, "a.rs")]);
+    crowding.told();
+    crowding.desk.at("2026-12-17T10:20:00Z");
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
+    assert_eq!(crowding.in_line(), ["sign"]);
+    crowding.pushes("oven");
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("developer", "oven", &["c.rs"]));
+    assert_eq!(crowding.in_line(), ["oven", "sign"]);
+}
+
+/// Break: leave the drafts that waited before their files were kept to go in one by one.
+#[test]
+fn a_draft_in_line_goes_with_others_by_the_files_that_github_shows() {
+    let mut crowding = Crowding::full(vec![
+        waits(None, "change-9"),
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft.clone()]);
+    let told = crowding.told();
+    let command = format!("`co pr join {}`", draft.pr);
+    assert!(
+        told.iter().any(|(_, text)| text.contains(&command)),
+        "{told:?}"
+    );
+    assert_eq!(
+        crowding.groups(),
+        [
+            into("change-9", Some("change-9")),
+            into("door", Some("change-9"))
+        ]
+    );
+}
+
+/// Break: put a change first that goes in by the request of another, and leave that request where it stands.
+#[test]
+fn a_change_put_first_brings_the_request_that_it_goes_into() {
+    let mut crowding = Crowding::full(vec![
+        changes("peer", "late", &["c.rs", "d.rs"]),
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    crowding.told();
+    let put = PutFirst {
+        branch: "door".to_owned(),
+        repo: None,
+        because: "each build waits for it.".to_owned(),
+    };
+    let said = Answer::<FirstRoute>::answer(&crowding.judge.0, &asking(LEAD), put);
+    assert_eq!(said.map_err(|why| why.to_string()), Ok(0));
+    assert_eq!(crowding.in_line(), ["oven", "late", "door"]);
+}
+
+/// Breaks: let any member keep a change apart; let the group stand once a team lead ends it, or once its opener is gone; or
+/// say nothing of that to whoever went with it.
+#[test]
+fn a_change_goes_in_by_itself_by_a_team_lead_s_word_alone() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    crowding.told();
+    let refused = crowding.apart("developer", "oven").expect_err("no lead");
+    assert!(refused.contains("team-lead's word"), "{refused}");
+    assert_eq!(crowding.apart("team-lead", "oven"), Ok(()));
+    let told = crowding.told();
+    assert!(
+        told.len() == 1
+            && told[0].0 == "local_peer"
+            && told[0].1.contains("waits by itself again"),
+        "{told:?}"
+    );
+    assert_eq!(crowding.groups(), [into("oven", None), into("door", None)]);
+    // It holds through a push, and when its author asks again.
+    let pushed = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        head: Some("c".repeat(40).parse::<Sha>().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    crowding.judge.0.line.hear(&pushed("oven"));
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("developer", "oven", &["c.rs"]));
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("peer", "sign", &["e.rs"]));
+    crowding.told();
+    assert_eq!(
+        crowding.groups(),
+        [
+            into("oven", None),
+            into("door", Some("door")),
+            into("sign", Some("door"))
+        ]
+    );
+    crowding.judge.0.line.hear(&pushed("door"));
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("oven", None), into("sign", None)]);
+}
+
+/// Breaks: take a fourth change into a request that took two in; or have it lose its place at the push that brought them.
+#[test]
+fn a_request_that_took_two_in_takes_no_more() {
+    let mut crowding = Crowding::full(vec![changes("developer", "oven", &["c.rs"])]);
+    let joined = OpenPull {
+        draft: true,
+        branch: "oven".to_owned(),
+        body: format!(
+            "**Joined**\n\n- The door, from the branch `door`\n\n- The sign, from {}\n",
+            pr!(15)
+        ),
+        commits: vec!["a".repeat(40).parse().expect("a commit")],
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), joined]);
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("peer", "roof", &["f.rs"]));
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("oven", None), into("roof", None)]);
+}
+
+/// Break: hold what mends the red main branch back for the request that it was to go into.
+#[test]
+fn a_grouped_change_that_mends_the_red_main_branch_goes_by_itself() {
+    let mut crowding = Crowding::full(vec![
+        changes("peer", "oven", &["c.rs"]),
+        changes("developer", "door", &["d.rs"]),
+    ]);
+    crowding.told();
+    let run = "https://github.com/ada/company/actions/runs/7";
+    let mends = format!("Mends: {run}");
+    let asks = |crowding: &Crowding| {
+        let judge = &crowding.judge;
+        let why = judge.refused_at(None, &["d.rs"], &mends, tip("door", "a"));
+        why.expect("no place")
+    };
+    let grouped = asks(&crowding);
+    assert!(grouped.contains("one request with `oven`"), "{grouped}");
+    crowding.reddens(run);
+    let why = asks(&crowding);
+    assert!(why.contains("makes room"), "{why}");
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("door", None), into("oven", None)]);
+}
+
+/// Breaks: hold the others back for an opener that works on its branch again and has no request; or send the request that
+/// others go into to the end of the line.
+#[test]
+fn an_opener_that_pushes_keeps_its_place_with_its_draft_alone() {
+    let line = || {
+        vec![
+            changes("developer", "oven", &["c.rs"]),
+            changes("peer", "door", &["d.rs"]),
+            changes("peer", "late", &["c.rs", "d.rs"]),
+        ]
+    };
+    let pushed = GitHubEvent {
+        branch: Some("oven".to_owned()),
+        head: Some("b".repeat(40).parse::<Sha>().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    let mut crowding = Crowding::full(line());
+    crowding.told();
+    crowding.judge.0.line.hear(&pushed);
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    let is_called = |(to, text): &(String, String)| {
+        to == "local_peer" && text.contains("is free for your branch `door`")
+    };
+    assert!(told.iter().any(is_called), "{told:?}");
+
+    let mut crowding = Crowding::full(line());
+    let draft = OpenPull {
+        draft: true,
+        branch: "oven".to_owned(),
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft]);
+    crowding.told();
+    let line = Arc::clone(&crowding.judge.0.line);
+    line.hear(&pushed);
+    let again = Finished {
+        tip: tip("oven", "b").expect("a branch"),
+        ..changes("developer", "oven", &["c.rs", "d.rs"])
+    };
+    assert_eq!(line.join(again), 0);
+    assert_eq!(crowding.in_line(), ["oven", "door", "late"]);
+}
+
+/// Break: put two drafts together of whose rows, as their links name them, one waits for the other.
+#[test]
+fn two_drafts_whose_rows_have_an_order_stay_apart() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let plan = "| task | owner | after | state |\n|---|---|---|---|\n| Oven: it bakes | a | | open |\n\
+                | Door: it opens | b | Oven | open |\n";
+    fs::write(crowding.desk.tasks.root().join(TASK).join("plan.md"), plan)
+        .expect("a plan");
+    let draft = |n: u64, file: &str| OpenPull {
+        draft: true,
+        ..open(n, file)
+    };
+    let drafts = [draft(20, "c.rs"), draft(21, "d.rs")];
+    for (one, row) in drafts.iter().zip(["Oven", "Door"]) {
+        let joined = PrJoined {
+            url: one.pr.clone(),
+            rows: vec![row.to_owned()],
+        };
+        let tasks = &crowding.desk.tasks;
+        tasks
+            .append(TASK, &session(LEAD), joined.into(), None)
+            .expect("the rows");
+    }
+    let [oven, door] = drafts;
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), oven, door]);
+    for branch in ["change-20", "change-21"] {
+        crowding.judge.0.line.join(waits(None, branch));
+    }
+    crowding.told();
+    assert_eq!(
+        crowding.groups(),
+        [into("change-20", None), into("change-21", None)]
+    );
 }
 
 /// Breaks: leave a mend of the red main branch at the end of the line; ask nobody to make room, or twice; ask for a change
@@ -1470,8 +1975,9 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
          To put yours into one, the nearest is {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your \
          files: `co pr join {URL}`, from the folder of your branch, puts your commits onto its branch.\n\
          What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
-         a file that the manager alone pushes goes into no other: say why in a line of its text, `Alone: <why>`. One that \
-         mends the red main branch names the run, `Mends: <its link>`, and goes first"
+         a file that the manager alone pushes goes into no other: say why in a line of its text, `Alone: <why>`. Once \
+         it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \"<why>\"`. One \
+         that mends the red main branch names the run, `Mends: <its link>`, and goes first"
     );
     assert_eq!(why, Some(says));
     let others = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
