@@ -66,6 +66,7 @@ use crate::{
 pub use self::contracts::{
     Contracts,
     Given,
+    NoClone,
 };
 
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.

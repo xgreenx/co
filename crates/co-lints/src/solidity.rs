@@ -180,7 +180,9 @@ impl Solidity<'_> {
         if before.texts == after.texts {
             return Ok((Vec::new(), None));
         }
-        let before = before.looked(&project, &settings)?;
+        let before = before
+            .looked(&project, &settings)
+            .map_err(|why| CompileError::Before(Box::new(why)))?;
         let mut stood: BTreeSet<(LintName, String)> = before
             .finds
             .into_iter()

@@ -28,6 +28,7 @@ use co_lints::{
 use co_watch::lints::{
     Contracts,
     LintAsk,
+    NoClone,
 };
 
 const FORGE: &str = r#"{"src":".","remappings":[],"solc":"0.8.33","evm_version":null}"#;
@@ -67,8 +68,9 @@ fn commit(clone: &Path, file: &str, text: &str) -> Sha {
     head.trim().parse().expect("a commit")
 }
 
-/// Breaks: read the base as it is now, not where the change left it; read a change that touches no contract; read in a
-/// folder without the commits; or read where the settings ask nothing.
+/// Breaks: read the base as it is now, not where the change left it; read a change that touches no contract; say
+/// nothing in a folder without the commits, or say it of a change without contracts; or read where the settings ask
+/// nothing.
 #[test]
 fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -89,7 +91,11 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
         fs::write(build.path().join("lints.toml"), text).expect("the settings");
         LintRules::of(&Build::at(build.path())).expect("they read")
     };
-    let linted = |folder: &Path, base: &Sha, head: &Sha, rules: &str| -> Option<Linted> {
+    let linted = |folder: &Path,
+                  base: &Sha,
+                  head: &Sha,
+                  rules: &str|
+     -> Result<Option<Linted>, NoClone> {
         let contracts = Contracts {
             folder,
             home,
@@ -101,15 +107,34 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
             head: head.clone(),
         };
         let given = contracts.given(&change, &settings(rules))?;
-        Some(given.read.linted)
+        Ok(given.map(|given| given.read.linted))
     };
     let below = clone.join("below");
-    let read = linted(&below, &base, &head, "").expect("they are read");
+    let nothing = |folder: &Path, base: &Sha, head: &Sha, rules: &str| {
+        linted(folder, base, head, rules)
+            .expect("a clone that holds it")
+            .is_none()
+    };
+    let read = linted(&below, &base, &head, "").expect("a clone that holds it");
+    let read = read.expect("they are read");
     let finds: Vec<String> = read.finds.iter().map(ToString::to_string).collect();
     assert_eq!(finds, ["End.sol:2: selfdestruct ends the contract"]);
     assert_eq!((read.read.len(), read.unread.len()), (2, 0));
 
-    assert_eq!(linted(&below, &head, &later, ""), None);
-    assert_eq!(linted(home, &base, &head, ""), None);
-    assert_eq!(linted(&below, &base, &head, "asked = false\n"), None);
+    assert!(nothing(&below, &head, &later, ""));
+    assert!(nothing(&below, &base, &head, "asked = false\n"));
+    assert!(nothing(home, &base, &head, "asked = false\n"));
+
+    let elsewhere: Sha = "1".repeat(40).parse().expect("a commit");
+    for (folder, base) in [(home, &base), (below.as_path(), &elsewhere)] {
+        let away = || linted(folder, base, &head, "").expect_err("no clone holds it");
+        let unread = |file: &str| away().linted(&[file.to_owned()]).unread;
+        assert_eq!(
+            unread("End.sol"),
+            [
+                "the contracts: this folder is in no clone that holds the change's commits: ask from one that does"
+            ]
+        );
+        assert_eq!(unread("notes.md"), [""; 0]);
+    }
 }

@@ -59,6 +59,11 @@ pub(crate) enum CompileError {
     /// The contracts are wrong, or a library is not there.
     #[error("solc refuses them: {0}")]
     Refused(String),
+    /// Those of the side before did not read; they are asked with the settings and the libraries of the side after.
+    #[error(
+        "as they stood before the change, with the settings and the libraries of now: {0}"
+    )]
+    Before(#[source] Box<CompileError>),
 }
 
 /// What forge says of a project, by its `foundry.toml` and its libraries.

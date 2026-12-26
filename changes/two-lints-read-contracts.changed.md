@@ -5,5 +5,5 @@
   tokens taken from an address the caller names, chance taken from the block, and several texts hashed side by side.
   The lint is `contract-hole`.
 - **Both read what solc prints of the syntax of both sides,** in a few seconds, and build nothing. They need the solc that
-  `foundry.toml` names, as forge keeps it, and the libraries in the working folder. Without them `co pr link` says what
-  did not read. Both start as `told`.
+  `foundry.toml` names, as forge keeps it, and the libraries in the working folder, a clone that holds the change.
+  Without them `co pr link` says what did not read. Both start as `told`.
