@@ -1,0 +1,217 @@
+//! GitHub's events, and the views that hear of them.
+
+use std::collections::BTreeMap;
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex};
+
+use co_core::{At, Clock, PullRequestRef, Refusal, StaffLimits};
+use co_github::Gh;
+use co_messages::msg::buttons::KeptButtons;
+use co_messages::msg::notices::WakeNotices;
+use co_messages::msg::traffic::Carried;
+use co_page::members::Crews;
+use co_page::merges::{ListedTitles, RequestMerges, Titles};
+use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
+use co_page::table::WorkTable;
+use co_run::Runs;
+use co_shown::Line;
+use co_staff::staff::Standings;
+use co_store::publish::LOG;
+use co_watch::headchecks::HeadChecks;
+use co_watch::hook::Arrivals;
+use co_watch::prs::{Hears, Prs};
+use co_watch::stages::StageReads;
+use co_watch::standings::RequestSources;
+
+use super::Handlers;
+use crate::cmd::daemon::Daemon;
+use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
+use crate::cmd::daemon::pressing::PressNews;
+use crate::cmd::msg::ring::Machine;
+use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
+use crate::main_head::MainSettings;
+use crate::provenance::Provenance;
+
+/// The titles that the board's kept requests hold.
+struct OwnTitles(Arc<Prs<Gh>>);
+
+impl Titles for OwnTitles {
+    fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+        self.0.own_titles(prs)
+    }
+}
+
+/// The checks that the daemon's own reads of GitHub last told of.
+struct LastChecks(Arc<HeadChecks<Gh>>);
+
+impl KnownChecks for LastChecks {
+    fn told(&self, since: At) -> Vec<ToldChecks> {
+        let told = self.0.told(since.into()).into_iter();
+        told.map(|(pr, ci, read)| ToldChecks {
+            pr,
+            ci,
+            read: read.into(),
+        })
+        .collect()
+    }
+}
+
+impl Common<'_> {
+    /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
+    /// of a wake's end, of the pinned versions, and of the titles of the requests the page lists.
+    pub fn events(
+        &self,
+        arrived: SyncSender<()>,
+        presses: Arc<PressNews>,
+        buttons: Option<Arc<KeptButtons>>,
+    ) -> Result<Handlers, Refusal> {
+        let Daemon { home, store, id, .. } = self.daemon;
+        let staff = self.staff.clone();
+        let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
+        self.follow_requests(checks.clone())?;
+        let route = self
+            .daemon
+            .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
+        let prs = Arc::new(Prs::of(
+            staff.clone(),
+            checks.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
+            self.room.clone(),
+        ));
+        let stages = StageReads {
+            staff: staff.clone(),
+            store: Arc::clone(store.reading()),
+            standings: self.standings.clone(),
+            github: self.github.clone(),
+            config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
+            limits: self.limits.clone(),
+            room: self.room.clone(),
+            built: Provenance::here().commit().map(str::to_owned),
+            held: Mutex::default(),
+            clock: self.clock.clone(),
+        };
+        let stages = Arc::new(stages);
+        let followed = Arc::clone(&stages).follow();
+        followed
+            .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
+        let pages = Arc::new(KeptPages {
+            config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
+            store: Arc::clone(store.reading()),
+            room: self.room.clone(),
+            stages: Arc::clone(&stages),
+        });
+        let table = WorkTable {
+            talk: Arc::new(self.talk()),
+            seen: Arc::clone(&self.seen),
+            stages: stages.clone(),
+        };
+        let queue = Runs::home(home)
+            .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
+            .ok();
+        let runs = RecentRuns::of(
+            Arc::new(LastChecks(checks)),
+            queue.map(|queue| Arc::new(queue) as Arc<dyn RunQueue>),
+            staff.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
+        );
+        let wakes = WakeNotices {
+            room: self.room.clone(),
+            staff,
+            clock: self.clock.clone(),
+            store: Arc::clone(store.reading()),
+            publish_log: home.state_dir(id).join(LOG),
+            told: Arc::default(),
+        };
+        // The carry first: those after it read a PR's base as they hear of it.
+        let mut hears: Vec<Arc<dyn Hears>> = vec![
+            self.carry.clone(),
+            prs.clone(),
+            self.standings.clone(),
+            presses,
+            self.runs.clone(),
+            self.conflicts.clone(),
+            Arc::new(self.offers.clone()),
+            Arc::new(self.merges.clone()),
+            Arc::new(self.calls.clone()),
+        ];
+        hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
+        let approves = route.approves();
+        let arrivals = Arrivals { route, hears, arrived };
+        let titles = ListedTitles {
+            merges: Arc::new(self.request_merges()),
+            titles: Arc::new(OwnTitles(prs.clone())),
+        };
+        let runs = Arc::new(runs);
+        Ok(vec![
+            Arc::new(arrivals),
+            Arc::new(approves),
+            prs,
+            stages,
+            Arc::new(TellsPages(Arc::clone(&pages))),
+            Arc::new(TellsOrders(pages)),
+            Arc::new(table),
+            self.versions.clone(),
+            Arc::new(wakes),
+            Arc::new(titles),
+            Arc::new(self.crews(Arc::clone(&runs))),
+            runs,
+        ])
+    }
+
+    /// Has the thread of the open requests' standings read them from now on, their checks through `checks`.
+    fn follow_requests(&self, checks: Arc<HeadChecks<Gh>>) -> Result<(), Refusal> {
+        let clock = self.clock.clone();
+        let looks = RequestSources {
+            store: Arc::clone(self.daemon.store.reading()),
+            merge: self.daemon.config.approvals.merge.clone(),
+            github: self.github.clone(),
+            carry: self.carry.clone(),
+            checks: Box::new(move |prs| checks.read(prs, clock.now())),
+        };
+        let started = Arc::clone(&self.standings).follow(looks);
+        started.map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: the thread of the open requests did not start: {error}"
+            ))
+        })
+    }
+
+    /// What each member does, and why one that does nothing stands still, which may wait for a test of `runs`.
+    fn crews(&self, runs: Arc<RecentRuns>) -> Crews<Standings, RecentRuns, Carried> {
+        let standings = || self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
+        let limits = AtLimits {
+            present: Present(standings()),
+            machine: Machine::of(self.daemon.home.clone(), Arc::clone(&self.staff), self.clock.clone()),
+        };
+        Crews {
+            staff: standings(),
+            screens: self.screens.clone(),
+            limits: Arc::new(RestingAtLimits::of(limits)),
+            kept: Arc::clone(&self.staff),
+            store: Arc::clone(self.daemon.store.reading()),
+            questions: self.room.clone(),
+            runs,
+            messages: Arc::clone(&self.carried),
+            clock: self.clock.clone(),
+        }
+    }
+
+    /// The list of the requests on hold and of those that merged by themselves.
+    pub fn request_merges(&self) -> RequestMerges {
+        RequestMerges {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            alone: Arc::new(MainSettings {
+                main: self.daemon.main.clone(),
+                config: self.daemon.config.clone(),
+            }),
+            screens: self.screens.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+}

@@ -11,10 +11,9 @@ use co_core::{
 };
 use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row};
+use co_store::{LastPlanned, Plan, Row};
 
 use crate::company::{Company, CompanyError};
-use crate::plan::LastPlanned;
 
 /// How long git has for each question about the clone.
 const GIT_DEADLINE: Duration = Duration::from_secs(30);

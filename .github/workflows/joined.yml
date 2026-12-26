@@ -5,7 +5,8 @@ name: Joined
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Once, as it is made ready, and not at each push: a red run here holds no merge.
+    types: [opened, reopened, ready_for_review]
 
 concurrency:
   group: joined-${{ github.event.pull_request.number }}
@@ -34,8 +35,7 @@ jobs:
       joined: ${{ steps.find.outputs.joined }}
     steps:
       - name: Find the ready requests that share a file
-        # A red one is left out: it merges only after a run of its own, which joins this one. So of two that are ready and
-        # passed, the later run has joined both.
+        # A red one is left out. What merges untested together is tested on main.
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
