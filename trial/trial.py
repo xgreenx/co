@@ -16,14 +16,16 @@ import os
 import re
 import subprocess
 import sys
-import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from time import sleep
 from urllib.parse import quote
 
 SETTING = Path("trial.toml")
 PAUSES = (5, 20)
+# How many seconds one call may take, its answer included.
+DEADLINE = 30
 LISTED = 100
 
 
@@ -83,14 +85,18 @@ class Release:
 def ask(*words: str) -> str:
     """What `gh` answers, asked three times at most."""
     for pause in (*PAUSES, None):
-        done = subprocess.run(["gh", *words], capture_output=True, text=True)
-        if done.returncode == 0:
-            return done.stdout
-        if "HTTP 404" in done.stderr:
-            raise NoFile
-        sys.stderr.write(done.stderr)
+        try:
+            done = subprocess.run(["gh", *words], capture_output=True, text=True, timeout=DEADLINE)
+        except subprocess.TimeoutExpired as error:
+            print(error, file=sys.stderr)
+        else:
+            if done.returncode == 0:
+                return done.stdout
+            if "HTTP 404" in done.stderr:
+                raise NoFile
+            sys.stderr.write(done.stderr)
         if pause is not None:
-            time.sleep(pause)
+            sleep(pause)
     raise Refused(
         f'GitHub did not answer "gh {" ".join(words[:2])}" in three tries. That is no fault of this change: run the job again.'
     )

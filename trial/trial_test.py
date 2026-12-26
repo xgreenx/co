@@ -8,6 +8,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -20,6 +21,7 @@ GH = """#!/bin/sh
 echo "$*" >> "$0.asked"
 case "$*" in
 "release list --repo a/b "*)
+  [ ! -e "$0.hangs" ] || exec sleep 20
   [ ! -e "$0.silent" ] || {{ echo "HTTP 502" >&2; exit 1; }}
   printf '%s' '[{{"tagName":"3.0","isPrerelease":true}},{{"tagName":"v2/b","isPrerelease":true}},'
   printf '%s' '{{"tagName":"2.0","isPrerelease":false}},{{"tagName":"1.0","isPrerelease":false}}]' ;;
@@ -51,7 +53,7 @@ class Project(unittest.TestCase):
         self.addCleanup(os.chdir, back)
         os.chdir(self.at)
         env = {"PATH": f"{self.at / 'bin'}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "a/b"}
-        for patched in (mock.patch.dict(os.environ, env), mock.patch.object(trial.time, "sleep")):
+        for patched in (mock.patch.dict(os.environ, env), mock.patch.object(trial, "sleep")):
             patched.start()
             self.addCleanup(patched.stop)
 
@@ -148,6 +150,16 @@ class Project(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("no fault of this change", said)
         self.assertEqual(len((self.at / "bin/gh.asked").read_text().splitlines()), 3)
+
+    def test_a_call_that_github_never_answers_ends(self) -> None:
+        """Break: ask without a deadline."""
+        (self.at / "bin/gh.hangs").touch()
+        began = time.monotonic()
+        with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(trial, "DEADLINE", 0.2, create=True):
+            code, said = self.run_it("versions")
+        self.assertEqual(code, 1)
+        self.assertIn("no fault of this change", said)
+        self.assertLess(time.monotonic() - began, 10)
 
     def test_a_setting_that_does_not_read_is_refused(self) -> None:
         """Break: pass over a key that nobody knows, a path out of the project, or a command without a word."""
