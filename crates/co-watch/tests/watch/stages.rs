@@ -12,9 +12,10 @@ use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, ses
 use co_github::{Carry, GitHub as _, KeptCarry, Known, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
+use co_store::stages::{Ask, Stages};
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
-use co_watch::stages::{Ask, StageReads, Stages};
+use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::Timestamp;
 use tempfile::TempDir;

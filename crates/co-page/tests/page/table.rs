@@ -1,0 +1,168 @@
+//! `page.table`: all unfinished work, each task and row where it stands.
+
+use std::sync::Arc;
+
+use co_core::daemon::Serves;
+use co_core::{PrState, Refusal};
+use co_page::table::{Plain, RequestState, Sum, Table, WorkTable};
+use co_shown::Line;
+use co_store::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
+use co_store::{Points, Stage};
+
+use crate::day::{HIDDEN, Page, at, created, settled};
+
+const PR: &str = "https://github.com/acme/shop/pull/";
+
+/// What the daemon tells of the stages.
+struct Told(Result<Stages, &'static str>);
+
+impl Serves for Told {
+    type Route = StagesRoute;
+    type Error = Refusal;
+
+    fn serve(&self, _: Ask) -> Result<Stages, Refusal> {
+        self.0.clone().map_err(Refusal::new)
+    }
+}
+
+impl Page {
+    fn table(&self, stages: Result<Stages, &'static str>) -> Table {
+        let route = WorkTable {
+            store: Arc::clone(self.store().reading()),
+            staff: Arc::clone(&self.days.staff),
+            questions: self.questions.clone(),
+            screens: Arc::clone(&self.days.screens),
+            stages: Arc::new(Told(stages)),
+        };
+        route.serve(()).expect("a table")
+    }
+}
+
+/// A plan of `rows`, each `task | owner | after | points | what | why | gives | state`.
+fn plan(rows: &[&str]) -> String {
+    let head = "| task | owner | after | points | what | why | gives | state |\n|---|---|---|---|---|---|---|---|\n";
+    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+    format!("# Plan\n\n{head}{rows}")
+}
+
+fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing {
+    let requests = requests.iter().map(|pr| pr.parse().expect("a request"));
+    Standing {
+        stage,
+        steps: Some(StepsDone { done: 1, all: 3 }),
+        next: next.to_owned(),
+        merged: 0,
+        requests: requests.collect(),
+        drafts: Vec::new(),
+        moved: Some(at(60)),
+    }
+}
+
+fn text(line: &str) -> Line {
+    serde_json::from_value(line.into()).expect("a line")
+}
+
+/// Breaks: list the rows as the plan has them; count a finished row, or one without points as none; call each open request
+/// ready; leave out the plain words; or show a row or a request that names what is listed.
+#[test]
+fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    page.log("T-0002", 0, "local_manager", created());
+    let rows = [
+        "Menu **What we sell** | free (developer) | Till | | | | | open",
+        "Till | dev-1 | any | 5 | You pay by card. | Coins ran out. | Shorter queues. | open",
+        "Lamp of T-0008 | dev-1 | any | 8 | A lamp. | | | open",
+        "Attic | dev-1 | any | 3 | | | | done",
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows));
+    page.orders(&[
+        r#""kind":"tasks","base":0,"keys":["T-0002","T-0001"]"#,
+        r#""kind":"subtasks","base":0,"of":"T-0001","keys":["T-0001/Till","T-0001/Menu"]"#,
+        r#""kind":"set","base":0,"keys":[{"key":"T-0001/Menu","ahead":[]}]"#,
+    ]);
+    page.log("T-0001", 5, "local_dev", settled(&format!("{PR}3"), PrState::Merged));
+    let [draft, open, merged] = [7, 8, 3].map(|n| format!("{PR}{n}"));
+    let mut till = standing(
+        Stage::InReview,
+        "approves by architect",
+        &[&draft, &open, HIDDEN, &merged],
+    );
+    till.drafts = vec![draft.parse().expect("a request")];
+    let stages = Stages {
+        rows: [("T-0001/Till".parse().expect("a key"), till)].into(),
+        failed: Some("acme/shop#9 is not read yet".to_owned()),
+        at: at(90),
+    };
+
+    let table = page.table(Ok(stages));
+
+    let epics: Vec<_> = table
+        .epics
+        .iter()
+        .map(|epic| (epic.id.as_str(), epic.place, epic.rows.len()))
+        .collect();
+    assert_eq!(epics, [("T-0002", Some(1), 0), ("T-0001", Some(2), 2)]);
+    let sum = Sum {
+        rows: 2,
+        points: 5,
+        without_points: 1,
+        stages: [(Stage::InReview, 1)].into(),
+    };
+    assert_eq!((&table.sum, &table.epics[1].sum), (&sum, &sum));
+    assert_eq!(table.stages_at, Some(at(90)));
+    assert_eq!(table.stages_missing, Some(text("acme/shop#9 is not read yet")));
+
+    let [till, menu] = &table.epics[1].rows[..] else {
+        panic!("two rows: {:?}", table.epics[1].rows)
+    };
+    assert_eq!(
+        (till.key.to_string().as_str(), till.place, till.global, till.set),
+        ("T-0001/Till", Some(1), Some(2), false)
+    );
+    assert_eq!(
+        (menu.key.to_string().as_str(), menu.place, menu.global, menu.set),
+        ("T-0001/Menu", Some(2), Some(1), true)
+    );
+    assert_eq!(till.points.map(u8::from), Some(5));
+    assert_eq!(menu.points, None::<Points>);
+    assert_eq!(menu.label, Some(text("What we sell")));
+    assert_eq!(
+        (&menu.after[..], &menu.free_for),
+        (&[text("Till")][..], &Some(text("developer")))
+    );
+    assert_eq!((menu.stage, &menu.next, &menu.plain), (None, &None, &None));
+    assert_eq!(
+        (till.stage, &till.next),
+        (Some(Stage::InReview), &Some(text("approves by architect")))
+    );
+    assert_eq!(till.moved, Some(at(60)));
+    let requests: Vec<_> = till.requests.iter().map(|one| (one.link.number, one.state)).collect();
+    assert_eq!(
+        requests,
+        [
+            (7, RequestState::Draft),
+            (8, RequestState::Open),
+            (3, RequestState::Merged)
+        ]
+    );
+    let plain = Plain {
+        what: text("You pay by card."),
+        why: Some(text("Coins ran out.")),
+        gives: Some(text("Shorter queues.")),
+    };
+    assert_eq!(till.plain, Some(plain));
+}
+
+/// Break: refuse the table where the stages are refused.
+#[test]
+fn the_table_stands_while_nobody_tells_the_stages() {
+    let page = Page::open();
+    page.write("T-0001", "plan.md", &plan(&["Till | dev-1 | any | 5 | | | | open"]));
+
+    let table = page.table(Err("GitHub is still being read"));
+
+    assert_eq!((table.sum.rows, table.epics[0].rows[0].stage), (1, None));
+    assert_eq!(table.stages_at, None);
+    assert_eq!(table.stages_missing, Some(text("GitHub is still being read")));
+}

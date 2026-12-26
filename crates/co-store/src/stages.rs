@@ -1,0 +1,157 @@
+//! `stages.read`: how far each open row of the plans is, and what comes next for it, as the daemon tells it.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use co_core::daemon::Route;
+use co_core::{At, PullRequestRef, TaskId};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::order::Subtask;
+use crate::plan::{Requested, RowRequest, Stage, Stood};
+use crate::steps::Steps;
+
+/// From how many minutes on an answer says how old it is: without an event the daemon looks at GitHub each five.
+const OLD: i64 = 6;
+
+/// `stages.read`: how far the open rows are.
+pub struct StagesRoute;
+
+impl Route for StagesRoute {
+    const NAME: &'static str = "stages.read";
+    type Ask = Ask;
+    type Answer = Stages;
+    const WRITES: bool = false;
+}
+
+/// Whose rows are asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    /// The task; every open one without it.
+    pub task: Option<TaskId>,
+}
+
+/// How far each open row is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stages {
+    /// Each row; one whose requests nobody told of is left out.
+    pub rows: BTreeMap<Subtask, Standing>,
+    /// Why some are left out.
+    pub failed: Option<String>,
+    /// When GitHub was last looked at for them.
+    pub at: At,
+}
+
+/// Where a row stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    /// How far it is.
+    pub stage: Stage,
+    /// How many of its steps are done; none for a row without steps.
+    pub steps: Option<StepsDone>,
+    /// What comes next, and who does it.
+    pub next: String,
+    /// How many of its requests merged.
+    pub merged: usize,
+    /// Its requests that are open or merged, the open ones first.
+    pub requests: Vec<PullRequestRef>,
+    /// Those of them that are drafts.
+    #[serde(default)]
+    pub drafts: Vec<PullRequestRef>,
+    /// When something of it last changed in the tasks' logs.
+    pub moved: Option<At>,
+}
+
+/// How many of a row's steps are done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepsDone {
+    /// These are.
+    pub done: usize,
+    /// It has these.
+    pub all: usize,
+}
+
+impl From<&Steps> for StepsDone {
+    fn from(steps: &Steps) -> StepsDone {
+        StepsDone {
+            done: steps.done(),
+            all: steps.all(),
+        }
+    }
+}
+
+impl Standing {
+    /// That of a row that stands as `stood`, with its `requests` and its `steps`.
+    pub fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>) -> Standing {
+        let mut requests: Vec<&RowRequest> = requests.iter().collect();
+        requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
+        let drafts = requests.iter().filter(|one| one.stands == Requested::Draft);
+        Standing {
+            stage: stood.next.stage(),
+            steps: steps.map(StepsDone::from),
+            next: stood.next.to_string(),
+            merged: stood.merged,
+            drafts: drafts.map(|one| one.pr.clone()).collect(),
+            requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
+            moved: stood.moved,
+        }
+    }
+}
+
+impl fmt::Display for Standing {
+    /// `in review, 3 of 5 steps done: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.stage)?;
+        if let Some(StepsDone { done, all }) = self.steps {
+            write!(f, ", {done} of {all} steps done")?;
+        }
+        write!(f, ": {}", self.next)?;
+        let all = self.requests.len();
+        if self.merged > 0 && self.merged < all {
+            write!(f, "; {} of {all} requests merged", self.merged)?;
+        }
+        if let Some(moved) = &self.moved {
+            write!(f, "; last change {moved}")?;
+        }
+        if all > 0 {
+            let links: Vec<String> = self.requests.iter().map(ToString::to_string).collect();
+            write!(f, "; {}", links.join(" "))?;
+        }
+        Ok(())
+    }
+}
+
+/// How many rows are at each stage, for an epic's own line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counted(BTreeMap<Stage, usize>);
+
+impl Stages {
+    /// How old they are at `now`, in words; none before [`OLD`].
+    pub fn old(&self, now: Timestamp) -> Option<String> {
+        let minutes = now.duration_since(self.at.into()).as_mins();
+        (minutes >= OLD).then(|| format!("as GitHub stood {minutes} min ago"))
+    }
+
+    /// The rows of `task` by their stage.
+    pub fn counted(&self, task: &TaskId) -> Counted {
+        let mut counted = BTreeMap::new();
+        for (_, row) in self.rows.iter().filter(|(key, _)| key.task == *task) {
+            *counted.entry(row.stage).or_default() += 1;
+        }
+        Counted(counted)
+    }
+}
+
+impl fmt::Display for Counted {
+    /// The furthest first: `2 live, last look; 1 in review`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let counted: Vec<String> = self
+            .0
+            .iter()
+            .rev()
+            .map(|(stage, rows)| format!("{rows} {stage}"))
+            .collect();
+        f.write_str(&counted.join("; "))
+    }
+}

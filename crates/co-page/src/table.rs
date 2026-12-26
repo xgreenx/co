@@ -1,0 +1,342 @@
+//! `page.table`: all unfinished work as one table, each epic with its subtasks in the owner's order.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use co_core::daemon::{Route, Serves};
+use co_core::{At, MemberName, Refusal, Repo, TaskId};
+use co_messages::members::KeptStaff;
+use co_shown::{Line, Screens};
+use co_store::order::{Base, Orders, Subtask};
+use co_store::raised::TellsQuestions;
+use co_store::stages::{self, Stages, StagesRoute, Standing, StepsDone};
+use co_store::store::ReadStore;
+use co_store::task::{Step, Task};
+use co_store::{Points, Row, Stage};
+use serde::{Deserialize, Serialize};
+
+use crate::link::PrLink;
+use crate::reader::{Links as _, Reader};
+use crate::tasks::Bases;
+use crate::tasks::lineup::Lineup;
+
+/// `page.table`: the open tasks with their open rows.
+pub struct TableRoute;
+
+impl Route for TableRoute {
+    const NAME: &'static str = "page.table";
+    type Ask = ();
+    type Answer = Table;
+    const WRITES: bool = false;
+}
+
+/// All unfinished work.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    /// The open tasks, in the order of the board.
+    pub epics: Vec<Epic>,
+    /// How much work they are.
+    pub sum: Sum,
+    /// Which orders their places are of.
+    pub bases: Bases,
+    /// When GitHub was last looked at for the stages; none while it is still being read.
+    pub stages_at: Option<At>,
+    /// Why some rows have no stage.
+    pub stages_missing: Option<Line>,
+    /// The tasks that are missing, as their logs cannot be read.
+    pub unread_in: Vec<TaskId>,
+}
+
+/// An open task. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Epic {
+    /// Its id.
+    pub id: TaskId,
+    /// Its title.
+    pub title: Option<Line>,
+    /// Its place on the board, counted from 1.
+    pub place: Option<usize>,
+    /// Whether it came after the board's order was written.
+    pub new: bool,
+    /// Which order of its rows their places are of.
+    pub base: Base,
+    /// The step it is at.
+    pub step: Step,
+    /// Since when the owner has it paused; none while it goes on.
+    pub paused: Option<At>,
+    /// How much work it is.
+    pub sum: Sum,
+    /// Its unfinished rows, in their order.
+    pub rows: Vec<TableRow>,
+}
+
+/// How much work some rows are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sum {
+    /// How many they are.
+    pub rows: usize,
+    /// Their points.
+    pub points: u32,
+    /// How many of them say no points.
+    pub without_points: usize,
+    /// How many are at each stage; one whose stage is not known is in none.
+    pub stages: BTreeMap<Stage, usize>,
+}
+
+/// An unfinished row of a plan. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableRow {
+    /// How the orders name it, `T-0001/Menu`.
+    pub key: Subtask,
+    /// Its id.
+    pub id: Line,
+    /// Its name, as its label gives it.
+    pub label: Option<Line>,
+    /// Its place in its task, counted from 1.
+    pub place: Option<usize>,
+    /// Whether it came after the order of its task was written.
+    pub new: bool,
+    /// Its place among the rows of all tasks, counted from 1: work is offered in this order.
+    pub global: Option<usize>,
+    /// Whether it was set to that place, whatever the place of its task.
+    pub set: bool,
+    /// How much work it is; none where its plan says not.
+    pub points: Option<Points>,
+    /// The standing members that own it.
+    pub owners: Vec<MemberName>,
+    /// The role it is free for.
+    pub free_for: Option<Line>,
+    /// What it comes after.
+    pub after: Vec<Line>,
+    /// How far it is; none where GitHub did not tell of a request of it.
+    pub stage: Option<Stage>,
+    /// What comes next, and who does it.
+    pub next: Option<Line>,
+    /// How many of its steps are done; none for a row without steps.
+    pub steps: Option<StepsDone>,
+    /// When something of it last changed.
+    pub moved: Option<At>,
+    /// Its requests that are open or merged, the open ones first.
+    pub requests: Vec<Requested>,
+    /// What it is in plain words; none where nobody wrote them.
+    pub plain: Option<Plain>,
+}
+
+/// A request of a row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Requested {
+    /// Its link.
+    #[serde(flatten)]
+    pub link: PrLink,
+    /// How far it is.
+    pub state: RequestState,
+}
+
+/// How far a request is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestState {
+    /// Its author still writes it.
+    Draft,
+    /// It is open for its reviewers.
+    Open,
+    /// It merged.
+    Merged,
+}
+
+/// What a row is, for a reader who does not work on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plain {
+    /// What it does.
+    pub what: Line,
+    /// What was wrong without it.
+    pub why: Option<Line>,
+    /// What it gives.
+    pub gives: Option<Line>,
+}
+
+impl<'r> FromIterator<&'r TableRow> for Sum {
+    fn from_iter<I: IntoIterator<Item = &'r TableRow>>(rows: I) -> Sum {
+        let mut sum = Sum::default();
+        for row in rows {
+            sum.rows += 1;
+            match row.points {
+                Some(points) => sum.points += u32::from(u8::from(points)),
+                None => sum.without_points += 1,
+            }
+            if let Some(stage) = row.stage {
+                *sum.stages.entry(stage).or_default() += 1;
+            }
+        }
+        sum
+    }
+}
+
+/// The `page.table` route's handler, over the handler of the stages.
+pub struct WorkTable<S> {
+    /// The store, for the plans and the orders.
+    pub store: Arc<ReadStore>,
+    /// The tasks and the members.
+    pub staff: Arc<KeptStaff>,
+    /// The questions a row may wait for.
+    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
+    /// Where each ask gets the judge of what it answers.
+    pub screens: Arc<dyn Screens>,
+    /// Who tells how far each row is.
+    pub stages: Arc<S>,
+}
+
+impl<S: Serves<Route = StagesRoute, Error = Refusal>> Serves for WorkTable<S> {
+    type Route = TableRoute;
+    type Error = Refusal;
+
+    /// The table. A task or a row that names what the page never shows is missing. Without the stages the rest stands.
+    fn serve(&self, (): ()) -> Result<Table, Refusal> {
+        let reader = Reader::of(&self.staff, &*self.screens)?;
+        // The questions and the stages take locks of their own, so neither is asked while the staff is held.
+        let ids = self.staff.read(|index, _| index.ids())?;
+        let questions = self.questions.of(&ids)?;
+        let orders = Orders::of(&*self.store).map_err(Refusal::of)?;
+        let (mut tasks, missing) = self.staff.read(|index, _| {
+            let missing = reader.unread(index).filter_map(|id| id.parse().ok()).collect();
+            (index.shared(), missing)
+        })?;
+        tasks.sort_by(|one, other| orders.by_task(one, other));
+        let lineup = Lineup::of(&self.store, orders, &tasks, &questions)?;
+        let (stages, untold) = match self.stages.serve(stages::Ask::default()) {
+            Ok(stages) => (Some(stages), None),
+            Err(refusal) => (None, Some(refusal.to_string())),
+        };
+        let open = tasks.iter().filter(|task| task.open());
+        let epics: Vec<Epic> = open
+            .filter_map(|task| Some(Open::of(task, &reader, &lineup, stages.as_ref())?.epic()))
+            .collect();
+        let untold = untold.or_else(|| stages.as_ref()?.failed.clone());
+        Ok(Table {
+            sum: epics.iter().flat_map(|epic| &epic.rows).collect(),
+            epics,
+            bases: Bases {
+                board: lineup.orders.tasks.base,
+                global: lineup.orders.set.base,
+            },
+            stages_at: stages.map(|stages| stages.at),
+            stages_missing: untold.and_then(|untold| reader.line(&untold, &[])),
+            unread_in: missing,
+        })
+    }
+}
+
+/// An open task that the page shows, with what its rows are read from.
+struct Open<'t> {
+    task: &'t Task,
+    id: TaskId,
+    /// The repositories a bare `#7` in its texts may mean.
+    repos: Vec<Repo>,
+    reader: &'t Reader,
+    lineup: &'t Lineup,
+    /// None where nobody tells them.
+    stages: Option<&'t Stages>,
+}
+
+impl<'t> Open<'t> {
+    /// That of `task`; none where the page never shows it.
+    fn of(task: &'t Task, reader: &'t Reader, lineup: &'t Lineup, stages: Option<&'t Stages>) -> Option<Open<'t>> {
+        let repos = task.repos();
+        let names = reader.screen.names([task.id.as_str(), &task.title], &repos);
+        Some(Open {
+            id: task.id.parse().ok().filter(|_| !names)?,
+            task,
+            repos,
+            reader,
+            lineup,
+            stages,
+        })
+    }
+
+    /// `text` as the page shows it.
+    fn line(&self, text: &str) -> Option<Line> {
+        self.reader.line(text, &self.repos)
+    }
+
+    /// The task with its unfinished rows, in their order.
+    fn epic(&self) -> Epic {
+        let mut rows: Vec<TableRow> = Vec::new();
+        let plan = self.lineup.now.rows(&self.task.id);
+        for row in plan.iter().filter(|row| row.unfinished()) {
+            // The orders name the first of two rows of one word alone.
+            if rows.iter().all(|other| other.key.row != row.id()) {
+                rows.extend(self.row(row));
+            }
+        }
+        rows.sort_by_key(|row| row.place);
+        let spot = self.lineup.task(&self.id);
+        Epic {
+            id: self.id.clone(),
+            title: self.line(&self.task.title),
+            place: spot.map(|spot| spot.place),
+            new: spot.is_some_and(|spot| spot.new),
+            base: self.lineup.base(&self.id),
+            step: self.task.step(),
+            paused: self.task.paused.map(|pause| pause.since),
+            sum: rows.iter().collect(),
+            rows,
+        }
+    }
+
+    /// One row; none where the page never shows it.
+    fn row(&self, row: &Row) -> Option<TableRow> {
+        if self.reader.screen.names([self.id.as_str(), &row.line], &self.repos) {
+            return None;
+        }
+        let key = Subtask {
+            task: self.id.clone(),
+            row: row.id().to_owned(),
+        };
+        let spot = self.lineup.row(&key);
+        let label = self.reader.label(row, &self.repos);
+        let standing = self.stages.and_then(|stages| stages.rows.get(&key));
+        Some(TableRow {
+            id: self.line(row.id())?,
+            label: label.and_then(|label| self.line(&label.name)),
+            place: spot.map(|spot| spot.place),
+            new: spot.is_some_and(|spot| spot.new),
+            global: self.lineup.global(&key),
+            set: self.lineup.orders.set.holds(&key),
+            points: row.points,
+            owners: self.reader.owners(row),
+            free_for: row.free_for().and_then(|role| self.line(role)),
+            after: row.needs.iter().filter_map(|need| self.line(&need.text)).collect(),
+            stage: standing.map(|standing| standing.stage),
+            next: standing.and_then(|standing| self.line(&standing.next)),
+            steps: standing.and_then(|standing| standing.steps),
+            moved: standing.and_then(|standing| standing.moved),
+            requests: standing.map_or_else(Vec::new, |standing| self.requests(standing)),
+            plain: row.plain.as_ref().and_then(|plain| self.plain(plain)),
+            key,
+        })
+    }
+
+    /// The requests of the row that stands as `standing`, less those the page never names.
+    fn requests(&self, standing: &Standing) -> Vec<Requested> {
+        let requests = standing.requests.iter();
+        let shown = requests.filter(|pr| !self.reader.screen.names([pr.to_string().as_str()], &[]));
+        let requested = shown.map(|pr| Requested {
+            link: pr.clone().into(),
+            state: match standing.drafts.contains(pr) {
+                true => RequestState::Draft,
+                false if self.task.merged(pr) => RequestState::Merged,
+                false => RequestState::Open,
+            },
+        });
+        requested.collect()
+    }
+
+    fn plain(&self, plain: &co_store::Plain) -> Option<Plain> {
+        let line = |text: &Option<String>| text.as_ref().and_then(|text| self.line(text));
+        Some(Plain {
+            what: self.line(&plain.what)?,
+            why: line(&plain.why),
+            gives: line(&plain.gives),
+        })
+    }
+}

@@ -28,14 +28,15 @@ pub mod queue;
 pub mod raised;
 pub mod roster;
 pub mod spec;
+pub mod stages;
 pub mod steps;
 pub mod store;
 pub mod task;
 mod template;
 
 pub use plan::{
-    Label, Lacks, Need, Needed, NewCell, NewCellError, Next, NoOwner, OffScale, Outside, OwnerCell, Plan, Points,
-    Requested, Row, RowError, RowRequest, RowState, Served, Stage, Stands, Stood, TableLine, Typed, Untyped, Wait,
-    Waits, What, unmarked,
+    Label, Lacks, Need, Needed, NewCell, NewCellError, Next, NoOwner, OffScale, Outside, OwnerCell, Plain, Plan,
+    Points, Requested, Row, RowError, RowRequest, RowState, Served, Stage, Stands, Stood, TableLine, Typed, Untyped,
+    Wait, Waits, What, unmarked,
 };
 pub use template::{Template, TemplateError};

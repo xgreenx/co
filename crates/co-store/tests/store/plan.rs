@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 
-use co_store::{Label, Outside, OwnerCell, Plan, Row, Untyped};
+use co_store::{Label, Outside, OwnerCell, Plain, Plan, Row, Untyped};
 use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -841,4 +841,25 @@ fn a_new_row_says_how_much_work_it_is() {
     let lost = "the table loses its column `points`.".to_owned();
     assert_eq!(told(&without, &before), [("Rows".to_owned(), vec![lost])]);
     assert_eq!(told(&without, &Plan::from("")), [("Core".to_owned(), missing())]);
+}
+
+/// Breaks: read the cells by their place; or take empty cells for words.
+#[test]
+fn a_row_says_in_plain_words_what_it_is_beside_columns_that_nobody_reads() {
+    let text = "| task | what | mood | owner | why | gives | points | state |\n|---|---|---|---|---|---|---|---|\n\
+                | Till | You pay by card. | glad | dev-1 | Coins ran out. | | 5 | open |\n\
+                | Menu | | | dev-2 | It was long. | | 3 | open |\n";
+    let rows = Plan::from(text).rows();
+    let plain = Plain {
+        what: "You pay by card.".to_owned(),
+        why: Some("Coins ran out.".to_owned()),
+        gives: None,
+    };
+    assert_eq!(rows[0].plain, Some(plain));
+    assert_eq!(
+        (rows[0].owner.as_str(), rows[0].state.as_deref()),
+        ("dev-1", Some("open"))
+    );
+    assert_eq!(rows[0].points.map(u8::from), Some(5));
+    assert_eq!(rows[1].plain, None);
 }

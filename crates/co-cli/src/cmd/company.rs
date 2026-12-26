@@ -62,6 +62,7 @@ use co_store::order::Subtask;
 use co_store::raised::{Answer, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Roster};
 use co_store::spec::Spec;
+use co_store::stages::{self, Stages, StagesRoute};
 use co_store::steps::RowLists;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Step, Task, TaskFile, Tasks, Who};
@@ -69,7 +70,6 @@ use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
-use co_watch::stages::{self, Stages, StagesRoute};
 use jiff::tz::TimeZone;
 use thiserror::Error;
 
