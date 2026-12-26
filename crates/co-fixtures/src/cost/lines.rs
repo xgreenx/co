@@ -429,6 +429,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks git in the main checkout, and GitHub once for all new commits",
     ),
     (
+        "content-seats",
+        "it stands in `co-cli`, out of reach of the tests that count; a head it read is not asked for again",
+    ),
+    (
         "idle-lints",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),

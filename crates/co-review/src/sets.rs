@@ -9,8 +9,10 @@ use co_core::{
     Build,
     ConfigError,
     Globs,
+    InScope,
     Refuses,
     RoleKey,
+    ScopeName,
     checked_text,
 };
 use co_lints::{
@@ -37,8 +39,6 @@ use crate::{
         QuestionName,
     },
     scope::{
-        InScope,
-        ScopeName,
         Scopes,
         Touched,
     },

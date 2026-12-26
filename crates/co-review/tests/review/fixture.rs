@@ -38,6 +38,7 @@ use co_core::{
     Refusal,
     ReposAdded,
     SECURITY_AUDITOR,
+    ScopeRule,
     TaskId,
     Verdict,
     company::OWNER_WORD,
@@ -362,7 +363,12 @@ impl Desk {
         }
     }
 
-    /// The config the company reads.
+    /// The settings folder.
+    pub(crate) fn build(&self) -> &Build {
+        &self.build
+    }
+
+    /// The company's config.
     pub(crate) fn config(&self) -> &Config {
         &self.config
     }
@@ -540,6 +546,26 @@ impl Desk {
             importance: "audited".to_owned(),
         });
         Ok(self)
+    }
+
+    /// The same desk where a change in `scope` of any repo carries `importance`.
+    pub(crate) fn scoped(mut self, scope: &str, importance: &str) -> Outcome<Desk> {
+        self.config.routing.scopes.push(ScopeRule {
+            repo: "*".to_owned(),
+            scope: scope.parse()?,
+            importance: importance.to_owned(),
+        });
+        Ok(self)
+    }
+
+    /// The same desk where `role` reviews what carries `importance`.
+    pub(crate) fn reviewed_by(mut self, role: &str, importance: &str) -> Desk {
+        let groups = vec![vec![role.to_owned()]];
+        self.config
+            .routing
+            .importance
+            .insert(importance.to_owned(), groups);
+        self
     }
 
     /// The same desk where a member may hold `points`.

@@ -694,7 +694,10 @@ impl Setting {
             Setting::Acts => drop(Acts::of(&build.path().join("acts"), build)?),
             Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
-            Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
+            Setting::Approvals => drop(Config::load(build)?),
+            Setting::Routing | Setting::Scopes => {
+                Scopes::check(build, &Config::load(build)?.routing)?
+            }
             Setting::Asks => drop(AsksToml::of(build)?),
             Setting::Aws => drop(AwsAccounts::of(build)?),
             Setting::Budget => drop(Budget::of(build)?),
@@ -714,7 +717,6 @@ impl Setting {
             Setting::Names => drop(NamesFile::of(build)?),
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
-            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Page => {
                 PageList::of(build)?;
                 PageLook::of(build)?;

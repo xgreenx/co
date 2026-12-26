@@ -12,6 +12,7 @@ mod block;
 mod bonds;
 mod briefs;
 mod busy;
+mod by_content;
 mod by_itself;
 mod change;
 mod decided;

@@ -43,6 +43,7 @@ mod refusal;
 pub mod replace;
 mod role;
 mod row_id;
+mod scope;
 mod scoped;
 mod seen;
 mod sha;
@@ -274,6 +275,11 @@ pub use row_id::{
     RowIdError,
     WordId,
 };
+pub use scope::{
+    InScope,
+    ScopeName,
+    ScopePlaces,
+};
 pub use scoped::ScopedAnswer;
 pub use seen::{
     AsSeen,
@@ -311,6 +317,7 @@ pub use text::{
     OneLine,
     STOPWORDS,
     TooLong,
+    one_line,
 };
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
