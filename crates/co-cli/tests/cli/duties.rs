@@ -347,4 +347,30 @@ mod sandboxed {
         );
         assert!(folder.exists());
     }
+
+    /// The version before runs by its own settings: a key that only the next one's settings hold stops no trial there.
+    /// Here both are this build, so the second daemon refuses the key. Break: give both the next one's settings.
+    #[test]
+    fn the_version_before_reads_no_setting_of_the_next_one() {
+        let (serves, next) = (Renamed::open().expect("a company"), Renamed::open().expect("a company"));
+        let [before, program] = [&serves, &next].map(|company| company.at("bin/co"));
+        for program in [&before, &program] {
+            program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        }
+        let routing = next.at("build/routing.toml");
+        let known = fs::read_to_string(&routing).expect("the settings");
+        fs::write(routing, format!("unheard = true\n{known}")).expect("a key more");
+        let (home, store) = (short_home(), store());
+        let handover = Handover {
+            home: &Home::at(home.path()),
+            store: store.path(),
+            turns: Duration::from_secs(5),
+        };
+
+        let left = handover
+            .left_by(&before, &program, &home.path().join("r"))
+            .expect("its records");
+        let why = left.read().expect_err("a key that it does not know").to_string();
+        assert!(why.contains("unheard"), "{why}");
+    }
 }
