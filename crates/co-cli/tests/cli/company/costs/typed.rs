@@ -127,45 +127,42 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS_TWICE]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[PLANS, STAMPS_TWICE]),
-    typed("team-lead", "pr tag $PR security").may(&[LOGS]),
+    typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),
     typed("developer", "take $TASK Bar")
         .may(&[
-            grows(What::Files, 4, "breach: each plan is read three times in one take"),
+            PLANS,
             grows(
                 What::Looks,
-                3,
-                "breach: the time of each task's log is asked for three times in one take",
+                4,
+                "breach: the time of each task's log is asked for four times in one take",
             ),
         ])
         .then(&[
+            PLANS,
             grows(
-                What::Files,
-                4,
-                "breach: each plan is read three times before the take is refused",
+                What::Looks,
+                3,
+                "breach: the time of each task's log is asked for three times before the take is refused",
             ),
-            STAMPS_TWICE,
         ]),
     typed(
         "developer",
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
     )
     .may(&[
-        grows(What::Files, 9, "breach: each plan is read eight times in one finish"),
-        grows(
-            What::Looks,
-            6,
-            "breach: the time of each task's log is asked for six times in one finish",
-        ),
-    ])
-    .then(&[
         grows(
             What::Files,
             4,
-            "breach: each plan is read three times before the finish is refused",
+            "each task's log and plan, and both again as the last commit has them, by which free rows are offered",
         ),
-        STAMPS,
-    ]),
+        grows(
+            What::Looks,
+            9,
+            "breach: the time of each task's log is asked for nine times in one finish",
+        ),
+    ])
+    .then(&[PLANS, STAMPS_TWICE]),
     typed("team-lead", "plan row --set points=2 $TASK/Menu")
         .may(&[LOGS, STAMPS])
         .then(&[NAMED]),
@@ -194,20 +191,21 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task repos $TASK add ada/other").may(&[NAMED]),
     typed("manager", "task title $TASK Page").may(&[NAMED]),
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
-    typed("manager", "task move $TASK now").may(&[LOGS]),
+    typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
     typed("manager", "task new --repo ada/company Another").may(&[
         LOGS,
+        STAMPS,
         grows(What::Programs, 0, "git tells which commit the task stands on"),
     ]),
     typed("manager", "remind add 2027-01-02 look").may(&[LOGS, STAMPS]),
     typed("manager", "remind move R-0001 2027-01-03").may(&[LOGS, STAMPS]),
     typed("manager", "remind done R-0001").may(&[LOGS, STAMPS]),
     typed("manager", "order set --base 0 --at 1 $TASK/Menu")
-        .may(&[PLANS])
+        .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("manager", "order unset --base 1 $TASK/Menu")
-        .may(&[PLANS])
+        .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("manager", "staff hire --name dev-7 local_dev-7 developer").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
