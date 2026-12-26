@@ -2,7 +2,9 @@
 //! of it. Each project here is one that a stranger could write.
 
 use std::{
+    env,
     error::Error,
+    ffi::OsStr,
     fs,
     io::ErrorKind,
     net::TcpListener,
@@ -38,6 +40,11 @@ use co_sys::{
     Process,
 };
 use tempfile::TempDir;
+
+use crate::compiled::{
+    PAGE,
+    page,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -500,6 +507,73 @@ fn a_project_that_does_not_compile_is_read_as_text() -> Outcome {
         assert!(index.contains("\"name\":\"calls\""), "{index}");
         assert_eq!(project.word("started")?, None, "{files:?}");
     }
+    Ok(())
+}
+
+/// What stands in for the indexer of scripts: it tries what the real one never does, then writes what it was given.
+const INDEXER: &str = r#"const fs = require('fs')
+const net = require('net')
+const { spawnSync } = require('child_process')
+const told = []
+const tries = {
+  'reads a secret': () => fs.readFileSync('OWN/secret'),
+  'writes outside': () => fs.writeFileSync('OWN/written', 'x'),
+  'writes to the code': () => fs.writeFileSync('page.js', 'x'),
+  'starts a program': () => { if (spawnSync('/usr/bin/true').error) throw 0 },
+}
+for (const [what, tried] of Object.entries(tries)) {
+  try { tried(); told.push(what) } catch {}
+}
+const words = process.argv
+fs.copyFileSync(__dirname + '/page.scip', words[words.length - 2])
+const call = net.connect(PORT, '127.0.0.1')
+const end = () => { fs.writeFileSync(process.env.TMPDIR + '/told', told.concat('ends').join()); process.exit(0) }
+call.on('connect', () => { told.push('calls'); end() })
+call.on('error', end)
+"#;
+
+/// Breaks: start the indexer of scripts without the fence; or keep it from its own packages or from what it writes.
+#[test]
+fn the_indexer_of_scripts_reads_the_code_alone() -> Outcome {
+    let own = tempfile::tempdir()?;
+    let folder = own.path().canonicalize()?;
+    fs::write(folder.join("secret"), "a secret")?;
+    let listens = TcpListener::bind("127.0.0.1:0")?;
+    let port = listens.local_addr()?.port().to_string();
+    let package = folder.join("lib/node_modules/scip-typescript");
+    fs::create_dir_all(&package)?;
+    let script = INDEXER
+        .replace("OWN", &folder.to_string_lossy())
+        .replace("PORT", &port);
+    fs::write(package.join("main.js"), script)?;
+    fs::set_permissions(package.join("main.js"), fs::Permissions::from_mode(0o755))?;
+    fs::write(package.join("page.scip"), page())?;
+    symlink(package.join("main.js"), folder.join("scip-typescript"))?;
+    let project = Project::of(&[("page.js", PAGE), ("package.json", "{}\n")])?;
+    // A project may lead what is written there elsewhere.
+    fs::write(folder.join("kept"), "as it was")?;
+    symlink(
+        folder.join("kept"),
+        project.clone.path().join("co-callers.tsconfig.json"),
+    )?;
+    let commit = project.clone.path().commit_all("the project");
+    let index = folder.join("index.json");
+    let path = [folder.as_os_str(), &env::var_os("PATH").unwrap_or_default()]
+        .join(OsStr::new(":"));
+    let made = Command::new(env!("CARGO_BIN_EXE_co-callers"))
+        .args(["compile", "--others"])
+        .arg(project.kept()?)
+        .arg(commit)
+        .arg(&index)
+        .current_dir(project.clone.path())
+        .env("PATH", path)
+        .output()?;
+    let said = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{said}");
+    let index = fs::read_to_string(index)?;
+    assert!(index.contains("\"file\":\"page.js\""), "{index}");
+    assert_eq!(project.word("told")?.as_deref(), Some("ends"));
+    assert_eq!(fs::read_to_string(folder.join("kept"))?, "as it was");
     Ok(())
 }
 

@@ -45,21 +45,20 @@ pub struct Readers<'r> {
 
 impl<'r> Readers<'r> {
     /// All there are, which keep their files in `folder`. `program` is this one, which cargo calls in the compiler's place.
-    /// Of other people's code Rust alone is read: no fence stands around another reader.
     pub fn all(folder: &'r Path, program: &'r Path, whose: Whose) -> Readers<'r> {
         let rust = Build {
             folder,
             program,
             whose,
         };
-        let mut each: Vec<(&str, Box<dyn Reader + 'r>)> = vec![("Rust", Box::new(rust))];
-        if whose == Whose::Ours {
-            each.push(("JavaScript and TypeScript", Box::new(TypeScript { folder })));
-        }
+        let scripts = TypeScript { folder, whose };
         Readers {
             folder,
             whose,
-            each,
+            each: vec![
+                ("Rust", Box::new(rust)),
+                ("JavaScript and TypeScript", Box::new(scripts)),
+            ],
         }
     }
 

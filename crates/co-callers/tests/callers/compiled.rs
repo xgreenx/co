@@ -1336,7 +1336,7 @@ fn without_a_sandbox_nothing_of_others_compiles() -> Outcome {
 }
 
 /// A script beside the program, in which one function calls another.
-const PAGE: &str = "export function low() {\n  return 1\n}\n\nexport function top() {\n  return low()\n}\n";
+pub(crate) const PAGE: &str = "export function low() {\n  return 1\n}\n\nexport function top() {\n  return low()\n}\n";
 
 impl Program {
     /// The program with a page, whose settings leave the page out.
@@ -1363,7 +1363,7 @@ impl Program {
 }
 
 /// What the indexer of scripts writes of the page.
-fn page() -> Vec<u8> {
+pub(crate) fn page() -> Vec<u8> {
     let names = [
         ("export function low", "page/`page.js`/", Some("")),
         (

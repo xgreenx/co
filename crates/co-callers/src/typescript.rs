@@ -1,24 +1,47 @@
 //! The index of JavaScript and TypeScript, by `scip-typescript`, which starts nothing of the project and needs none of its
-//! packages.
+//! packages. It runs in the fence where the system has one; other people's code is read there alone.
 
 use crate::{
+    Bounds,
     Files,
     Index,
     Reader,
+    Whose,
+    fence::{
+        Fence,
+        FenceError,
+        May,
+        Runs,
+    },
+    fenced::Written as _,
     script::is_script,
 };
 use co_core::{
     Command,
-    IfThere as _,
+    CommandRunner,
+    Done,
+    Env,
     Refusal,
     RunError,
 };
 use serde::Serialize;
 use std::{
-    fs,
-    io,
-    path::Path,
-    time::Duration,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 /// The program.
@@ -35,6 +58,58 @@ const OURS: &str = "co-callers.tsconfig.json";
 pub(crate) struct TypeScript<'t> {
     /// The folder.
     pub folder: &'t Path,
+    /// Whose code it is.
+    pub whose: Whose,
+}
+
+/// The program where it is installed, each path without links.
+struct Installed {
+    /// What runs it.
+    node: PathBuf,
+    /// Its script.
+    script: PathBuf,
+}
+
+impl Installed {
+    /// The one that the `PATH` of this process finds; none where it has not both. A relative entry starts at `folder`.
+    fn find(folder: &Path) -> Option<Installed> {
+        let env = Env::current();
+        let find = |name| env.which_real(name, folder)?.canonicalize().ok();
+        Some(Installed {
+            node: find("node")?,
+            script: find(INDEXER)?,
+        })
+    }
+
+    /// The folders that hold node and the script with the packages it needs.
+    fn folders(&self) -> Vec<PathBuf> {
+        let node = self.node.ancestors().nth(2);
+        let packages = self
+            .script
+            .ancestors()
+            .find(|folder| folder.ends_with("node_modules"))
+            .or_else(|| self.script.parent());
+        node.into_iter()
+            .chain(packages)
+            .map(Path::to_owned)
+            .collect()
+    }
+}
+
+/// What runs the program in a fence.
+struct Inside<'f> {
+    installed: &'f Installed,
+    runs: Runs<'f>,
+}
+
+impl CommandRunner for Inside<'_> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let path = |path: &Path| path.to_string_lossy().into_owned();
+        let words = command.argv().iter().skip(1).cloned();
+        let lead = [path(&self.installed.node), path(&self.installed.script)];
+        self.runs
+            .run(&command.clone().with_argv(lead.into_iter().chain(words)))
+    }
 }
 
 /// The settings that have the program read every script of a commit, where a project's own may leave some out.
@@ -77,6 +152,36 @@ impl Alone {
 }
 
 impl TypeScript<'_> {
+    /// The fence around the program and where that lies. None where our own code is read and there is no fence, or no
+    /// program that it could go around.
+    fn fence(&self, at: &Files<'_>) -> Result<Option<(Fence, Installed)>, Refusal> {
+        let bounds = match self.whose {
+            Whose::Ours => Bounds::default(),
+            Whose::Others(bounds) => bounds,
+        };
+        let refused = |error: FenceError| Refusal::new(error.to_string());
+        let Some(installed) = Installed::find(self.folder) else {
+            return match self.whose {
+                Whose::Ours => Ok(None),
+                Whose::Others(_) => {
+                    Err(Refusal::new(format!("`{INDEXER}` is not installed")))
+                }
+            };
+        };
+        let real = |path: &Path| {
+            path.canonicalize()
+                .map_err(|error| Refusal::new(format!("{}: {error}", path.display())))
+        };
+        let (folder, code) = (real(self.folder)?, real(at.clone)?);
+        let stands =
+            Fence::around(&folder, vec![code], (bounds, Instant::now()), at.runner);
+        match stands {
+            Ok(fence) => Ok(Some((fence, installed))),
+            Err(FenceError::NoSandbox(_)) if self.whose == Whose::Ours => Ok(None),
+            Err(error) => Err(refused(error)),
+        }
+    }
+
     /// What the program writes of `files` in the checkout `code`, by the project's settings where `with_own`; none where it
     /// can't read those.
     fn written(
@@ -101,9 +206,13 @@ impl TypeScript<'_> {
         let ours = at.clone.join(OURS);
         let text = serde_json::to_vec(&settings)
             .map_err(|error| Refusal::new(format!("{OURS}: {error}")))?;
-        fs::write(&ours, text).map_err(failed(&ours))?;
+        // The project may have a link of this name, which leads anywhere.
+        ours.leave().map_err(failed(&ours))?;
+        File::create_new(&ours)
+            .and_then(|mut file| file.write_all(&text))
+            .map_err(failed(&ours))?;
         let scip = self.folder.join("scripts.scip");
-        fs::remove_file(&scip).if_there().map_err(failed(&scip))?;
+        scip.leave().map_err(failed(&scip))?;
         let words = [
             INDEXER,
             "index",
@@ -113,7 +222,22 @@ impl TypeScript<'_> {
             OURS,
         ]
         .map(str::to_owned);
-        let ran = at.runner.run(&Command::new(words, LONGEST).cwd(at.clone));
+        let command = Command::new(words, LONGEST).cwd(at.clone);
+        let ran = match self.fence(at)? {
+            None => at.runner.run(&command),
+            Some((fence, installed)) => {
+                let may = May {
+                    starts: installed.folders(),
+                    file: Some(scip.clone()),
+                    ..May::default()
+                };
+                let inside = Inside {
+                    installed: &installed,
+                    runs: fence.lets(may, at.runner),
+                };
+                inside.run(&command.env(fence.env(&[])))
+            }
+        };
         fs::remove_file(&ours).map_err(failed(&ours))?;
         let ended = ran.map_err(|error| match error {
             RunError::Spawn { .. } => {
@@ -121,7 +245,10 @@ impl TypeScript<'_> {
             }
             error => error.into(),
         })?;
-        let written = fs::read(&scip).if_there().map_err(failed(&scip))?;
+        let written = scip.bytes();
+        if !ended.succeeded() && !with_own && self.whose != Whose::Ours {
+            return Err(Refusal::new(format!("`{INDEXER}` does not read them")));
+        }
         if !ended.succeeded() && !with_own {
             let said = ended.said();
             let why = said.lines().next().unwrap_or("it ended without a word");
