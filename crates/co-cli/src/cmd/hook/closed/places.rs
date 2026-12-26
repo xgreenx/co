@@ -17,6 +17,10 @@ use std::{
     time::Duration,
 };
 
+use co_command::lock::{
+    Lock,
+    LockedPath,
+};
 use co_core::{
     Globs,
     IfThere as _,
@@ -72,7 +76,12 @@ pub(crate) struct Deep {
 impl Deep {
     /// What `rule` closes at any depth; none for one that has no `**`, or a wildcard before it.
     fn of(rule: &Rule) -> Option<Deep> {
-        let path = rule.path.to_string_lossy();
+        Deep::at(&rule.path, rule.folder)
+    }
+
+    /// The same for a `path` as a rule spells it, and for all in it where it is a `folder`.
+    fn at(path: &Path, folder: bool) -> Option<Deep> {
+        let path = path.to_string_lossy();
         let mut parts = path.split('/').filter(|part| !part.is_empty());
         let start: PathBuf = parts.by_ref().take_while(|part| !is_deep(part)).collect();
         let rest = parts.collect::<Vec<_>>().join("/").to_lowercase();
@@ -80,7 +89,7 @@ impl Deep {
         known.then(|| Deep {
             start: Path::new("/").join(start),
             rest,
-            folder: rule.folder,
+            folder,
         })
     }
 }
@@ -184,13 +193,13 @@ impl Places {
         serde_json::from_slice(&fs::read(state.join(FILE)).ok()?).ok()
     }
 
-    /// Where the last walk found each, by the list in the daemon's folder `state`; none without one.
-    pub(crate) fn walked(state: &Path) -> Vec<PathBuf> {
-        let list = Places::left(state);
-        list.iter()
-            .flat_map(Places::paths)
-            .map(Path::to_owned)
-            .collect()
+    /// Whether the walk looked for `path`, which has a `**`.
+    fn sought(&self, path: &Path) -> bool {
+        Deep::at(path, false).is_some_and(|deep| {
+            let mut rules = self.rules.iter();
+            rules
+                .any(|rule| rule.rest == deep.rest && deep.start.starts_with(&rule.start))
+        })
     }
 
     /// Where each of them is.
@@ -279,6 +288,43 @@ impl Places {
         let place = self.places.iter().find(|place| place.path == path);
         let kinds = place.and_then(|place| place.kinds.as_ref());
         kinds.is_some_and(|kinds| kinds.lack(path, endings))
+    }
+}
+
+/// What the last walk says of a lock's places at any depth.
+#[derive(Default)]
+pub(crate) struct Walked {
+    /// When it began; none where no list is there, or one too old.
+    pub(crate) began: Option<Timestamp>,
+    /// Where it found each.
+    pub(crate) paths: Vec<PathBuf>,
+    /// How many of the lock's places it did not look for.
+    pub(crate) unsought: usize,
+}
+
+impl Walked {
+    /// For `lock` in `home` at `now`, by the list in the daemon's folder `state`.
+    pub(crate) fn of(
+        lock: &Lock,
+        home: &Path,
+        state: Option<&Path>,
+        now: Timestamp,
+    ) -> Walked {
+        let list = state.and_then(|state| Places::read(state, now));
+        let deep = lock.places.iter().filter(|place| place.is_deep());
+        let sought = |place: &&LockedPath| {
+            let list = list.as_ref();
+            list.is_some_and(|list| list.sought(&place.spelled(home)))
+        };
+        Walked {
+            unsought: deep.filter(|place| !sought(place)).count(),
+            began: list.as_ref().map(|list| list.began),
+            paths: list
+                .iter()
+                .flat_map(Places::paths)
+                .map(Path::to_owned)
+                .collect(),
+        }
     }
 }
 

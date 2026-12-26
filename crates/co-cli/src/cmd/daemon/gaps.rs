@@ -29,7 +29,7 @@ use sha2::{
 
 use crate::cmd::{
     hook::{
-        closed::Places,
+        closed::Walked,
         shelltoml::ShellToml,
     },
     lock::Ways,
@@ -37,6 +37,8 @@ use crate::cmd::{
 
 /// How long after a look the next one is.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// The same where no walk looked for a place at any depth: the walk at a daemon's start takes a minute.
+const SOON: Duration = Duration::from_secs(10 * 60);
 
 /// The duty: a look through all closed places at the daemon's start, once a day, and at once after the lock was laid or
 /// switched.
@@ -47,7 +49,7 @@ pub struct LockGaps {
     pub home: Home,
     /// The daemon's folder, which the list of the walk for names at any depth lies in.
     pub state: PathBuf,
-    /// When the last look was, and how the lock stood then.
+    /// Until when the last look serves, and how the lock stood then.
     pub looked: Option<(Timestamp, Turned)>,
 }
 
@@ -60,7 +62,7 @@ impl Duty for LockGaps {
     type Error = Refusal;
 
     fn next(&self, _: Timestamp) -> Option<Timestamp> {
-        self.looked.map(|(at, _)| at + EVERY)
+        self.looked.map(|(until, _)| until)
     }
 
     fn follows(&self) -> Vec<PathBuf> {
@@ -91,14 +93,15 @@ impl Duty for LockGaps {
         // The folder holds the list of sessions too, which changes many times a day.
         if self
             .looked
-            .is_some_and(|(at, stood)| stood == turned && now < at + EVERY)
+            .is_some_and(|(until, stood)| stood == turned && now < until)
         {
             return Ok(Vec::new());
         }
-        let gaps = lock
-            .gaps(folder.home(), &Places::walked(&self.state))
-            .map_err(unread)?;
-        self.looked = Some((now, turned));
+        let walked = Walked::of(&lock, folder.home(), Some(&self.state), now);
+        let gaps = lock.gaps(folder.home(), &walked.paths).map_err(unread)?;
+        // Without a walk for each place, what was told of before may stand still, and the next look comes soon.
+        let whole = walked.unsought == 0;
+        self.looked = Some((now + if whole { EVERY } else { SOON }, turned));
         let gaps: BTreeSet<String> = gaps
             .iter()
             .map(|gap| hex::encode(Sha256::digest(gap.to_string())))
@@ -107,7 +110,10 @@ impl Duty for LockGaps {
             count: gaps.difference(told).count(),
             new: true,
         };
-        *told = gaps;
+        match whole {
+            true => *told = gaps,
+            false => told.extend(gaps),
+        }
         if ways.count == 0 {
             return Ok(Vec::new());
         }

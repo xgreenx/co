@@ -55,18 +55,18 @@ pub struct Lock {
     /// The programs, and folders of programs, that start without the lock: macOS starts none with raised rights under
     /// it, and none with a lock of its own.
     #[serde(default)]
-    pub free_programs: Vec<LockedPath>,
+    pub free_programs: Vec<OnePath>,
     /// The applications, by their bundle identifiers, that a locked command may steer with Apple Events; no other.
     #[serde(default)]
     pub steered: Vec<Bundle>,
     /// What somebody looked at and found to open nothing of a place, though it has a second name or leads out: the
     /// laying says nothing of it, nor of what lies below it.
     #[serde(default)]
-    pub harmless: Vec<LockedPath>,
+    pub harmless: Vec<OnePath>,
     /// The variables that a locked command starts with, each a path: a program then reads the file made for it in place of
     /// one whose keys the lock closes. A command can set another value.
     #[serde(default)]
-    pub vars: BTreeMap<Variable, LockedPath>,
+    pub vars: BTreeMap<Variable, OnePath>,
 }
 
 /// The name of a variable of the environment.
@@ -179,6 +179,9 @@ pub enum LockedPathError {
          another, a name without a `*` first, and at its end no name that is `*` or `**`"
     )]
     Loose(String),
+    /// It holds a `**` in a list that names single places.
+    #[error("`{0}` holds a `**`, which `places`, `kept` and `outside` alone take")]
+    Deep(String),
 }
 
 impl FromStr for LockedPath {
@@ -219,6 +222,30 @@ impl TryFrom<String> for LockedPath {
 
     fn try_from(text: String) -> Result<LockedPath, LockedPathError> {
         text.parse()
+    }
+}
+
+/// A path of the lock without a `**`. A program that starts free is named so, and what is harmless, and a variable's value.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "LockedPath")]
+pub struct OnePath(LockedPath);
+
+impl TryFrom<LockedPath> for OnePath {
+    type Error = LockedPathError;
+
+    fn try_from(path: LockedPath) -> Result<OnePath, LockedPathError> {
+        match path.is_deep() {
+            true => Err(LockedPathError::Deep(path.0)),
+            false => Ok(OnePath(path)),
+        }
+    }
+}
+
+impl FromStr for OnePath {
+    type Err = LockedPathError;
+
+    fn from_str(text: &str) -> Result<OnePath, LockedPathError> {
+        text.parse::<LockedPath>()?.try_into()
     }
 }
 
@@ -266,7 +293,7 @@ impl LockedPath {
     }
 
     /// Whether it names something at any depth.
-    fn is_deep(&self) -> bool {
+    pub fn is_deep(&self) -> bool {
         self.0.contains("/**/")
     }
 
@@ -368,7 +395,7 @@ impl LockedPath {
     }
 
     /// It in `home`, each `*` as it is spelled.
-    fn spelled(&self, home: &Path) -> PathBuf {
+    pub fn spelled(&self, home: &Path) -> PathBuf {
         match self.0.strip_prefix("~/") {
             Some(below) => home.join(below),
             None => PathBuf::from(&self.0),
@@ -535,13 +562,23 @@ impl Lock {
             places.push(place);
         }
         self.places = places;
-        for paths in [&mut self.kept, &mut self.outside, &mut self.free_programs] {
+        for paths in [&mut self.kept, &mut self.outside] {
             let mut real = Vec::new();
             for path in paths.iter() {
                 real.extend(path.real(home, &path.stands(home)?)?);
             }
             paths.extend(real);
         }
+        let mut free = Vec::new();
+        for OnePath(path) in &self.free_programs {
+            for real in path.real(home, &path.stands(home)?)? {
+                let one = OnePath::try_from(real);
+                free.push(
+                    one.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+                );
+            }
+        }
+        self.free_programs.extend(free);
         Ok((self, said))
     }
 
@@ -563,8 +600,11 @@ impl Lock {
             .flat_map(|(_, roots)| roots)
             .map(PathBuf::as_path)
             .collect();
-        let harmless =
-            |path: &PathBuf| self.harmless.iter().any(|one| one.holds(path, home));
+        let harmless = |path: &PathBuf| {
+            self.harmless
+                .iter()
+                .any(|OnePath(one)| one.holds(path, home))
+        };
         let mut gaps = Vec::new();
         for (place, roots) in &there {
             let looked = Looked::through(roots, &held)?;
@@ -642,7 +682,7 @@ impl LockFolder {
     /// Each file co lays there for `lock`: its name, its text and its mode.
     fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 3] {
         // Neither a name nor a path can hold a quote.
-        let vars = lock.vars.iter().map(|(Variable(name), path)| {
+        let vars = lock.vars.iter().map(|(Variable(name), OnePath(path))| {
             let path = path.spelled(&self.home);
             format!("export {name}='{}'\n", path.display())
         });
@@ -827,7 +867,7 @@ impl LockFolder {
             rule("allow appleevent-send", &steered),
             rule(
                 "allow process-exec* (with no-sandbox)",
-                &each(&lock.free_programs),
+                &filters(&mut lock.free_programs.iter().map(|OnePath(path)| path)),
             ),
         ]
         .concat()

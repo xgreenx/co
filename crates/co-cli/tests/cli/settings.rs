@@ -94,7 +94,10 @@ use co_watch::followmain::{
     Followed,
     Follows as _,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -1725,8 +1728,9 @@ fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() 
     Ok(())
 }
 
-/// Breaks: count what the walk found in the members' work folders with the rest; look at none of it for a second name; or
-/// print a path to say how many.
+/// Breaks: count what the walk found in the members' work folders with the rest; look at none of it for a second name;
+/// print a path to say how many; or call all well where no walk looked, where it was long ago, or where it looked for
+/// other places.
 #[test]
 fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
     let home = tempfile::tempdir()?;
@@ -1750,9 +1754,9 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
     let tasks = folder.join("tasks");
     let state = Home::at(&folder).state_dir(&StoreId::of(&tasks)?);
     fs::create_dir_all(&state)?;
-    Closed::of(&main, &folder)?
-        .places(Timestamp::now())?
-        .save(&state)?;
+    let walk = |began: Timestamp| -> Outcome {
+        Ok(Closed::of(&main, &folder)?.places(began)?.save(&state)?)
+    };
     let check = || -> Result<(Option<i32>, String), Box<dyn Error>> {
         let mut co = installed.typed()?;
         co.args(["lock", "check"])
@@ -1764,8 +1768,28 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
             String::from_utf8([ran.stdout, ran.stderr].concat())?,
         ))
     };
-    let count =
-        "3 closed at any depth, by the last walk; 2 of them in members' work folders\n";
+    let unsought = |count: u32| {
+        format!(
+            "{count} of the places at any depth: no walk of the last two hours looked for them, so nobody knows what \
+             reads there; the daemon walks each hour\n"
+        )
+    };
+    assert_eq!(check()?, (Some(3), unsought(2)));
+    let now = Timestamp::now();
+    walk(now - SignedDuration::from_hours(3))?;
+    assert_eq!(check()?, (Some(3), unsought(2)));
+    let narrow = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
+    fs::write(main.join(".claude/settings.json"), narrow)?;
+    walk(now)?;
+    let (code, said) = check()?;
+    assert!(code == Some(3) && said.starts_with(&unsought(1)), "{said}");
+
+    fs::write(main.join(".claude/settings.json"), rules)?;
+    walk(now)?;
+    let count = format!(
+        "3 closed at any depth, by the walk at {}; 2 of them in members' work folders\n",
+        now.strftime("%H:%M UTC")
+    );
     let none = format!("{count}nothing in the closed places reads under the lock\n");
     assert_eq!(check()?, (Some(0), none));
 
@@ -1774,7 +1798,7 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
     assert!(
         code == Some(3)
             && said.contains("secret has a second name")
-            && said.ends_with(count),
+            && said.ends_with(&count),
         "{code:?}: {said}"
     );
     Ok(())

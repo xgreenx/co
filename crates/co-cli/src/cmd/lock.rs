@@ -25,7 +25,7 @@ use crate::{
     NO,
     cmd::{
         hook::{
-            closed::Places,
+            closed::Walked,
             shelltoml::ShellToml,
         },
         msg::Print as _,
@@ -67,9 +67,10 @@ impl LockArgs {
 /// What the lock leaves open, as the one who asks may read it.
 pub(crate) struct Gaps {
     found: Vec<Gap>,
-    /// How many closed files and folders the last walk found at any depth, and how many of them lie in the members' work
-    /// folders.
-    walked: (usize, usize),
+    /// What the last walk found at any depth.
+    walked: Walked,
+    /// How many of these lie in the members' work folders.
+    in_work: usize,
     /// Whether the places are named, or only counted.
     named: bool,
 }
@@ -86,13 +87,14 @@ impl Gaps {
             false
         });
         // A lock is laid before a new company has its store, and then no walk has been.
-        let walked = ctx
-            .company
-            .state_dir()
-            .map(|state| Places::walked(&state))
+        let state = ctx.company.state_dir().ok();
+        let walked = lock
+            .map(|lock| {
+                Walked::of(lock, folder.home(), state.as_deref(), ctx.company.now())
+            })
             .unwrap_or_default();
         let found = lock
-            .map(|lock| lock.gaps(folder.home(), &walked))
+            .map(|lock| lock.gaps(folder.home(), &walked.paths))
             .transpose();
         let work = ctx.company.home()?.work();
         let found = found.map_err(|error| match named {
@@ -104,10 +106,11 @@ impl Gaps {
         })?;
         Ok(Gaps {
             found: found.unwrap_or_default(),
-            walked: (
-                walked.len(),
-                walked.iter().filter(|path| path.starts_with(&work)).count(),
-            ),
+            in_work: {
+                let paths = walked.paths.iter();
+                paths.filter(|path| path.starts_with(&work)).count()
+            },
+            walked,
             named,
         })
     }
@@ -118,7 +121,7 @@ impl Gaps {
 
     /// What is printed of them, a line each.
     pub(crate) fn lines(&self) -> Vec<String> {
-        match (self.named, self.found.len()) {
+        let mut lines = match (self.named, self.found.len()) {
             (_, 0) => Vec::new(),
             (true, _) => self.found.iter().map(ToString::to_string).collect(),
             (false, count) => {
@@ -127,7 +130,15 @@ impl Gaps {
                     "{ways}: `co lock check` prints them to a team lead"
                 )]
             }
+        };
+        if self.walked.unsought > 0 {
+            lines.push(format!(
+                "{} of the places at any depth: no walk of the last two hours looked for them, so nobody knows what \
+                 reads there; the daemon walks each hour",
+                self.walked.unsought
+            ));
         }
+        lines
     }
 }
 
@@ -183,13 +194,19 @@ impl Command for LockArgs {
         for line in gaps.lines() {
             ctx.out.print(format_args!("{line}\n"))?;
         }
-        if let (Act::Check, (found @ 1.., members)) = (self.act, gaps.walked) {
+        if let (Act::Check, Some(began), found @ 1..) =
+            (self.act, gaps.walked.began, gaps.walked.paths.len())
+        {
             ctx.out.print(format_args!(
-                "{found} closed at any depth, by the last walk; {members} of them in members' work folders\n"
+                "{found} closed at any depth, by the walk at {}; {} of them in members' work folders\n",
+                began.strftime("%H:%M UTC"),
+                gaps.in_work
             ))?;
         }
         Ok(match self.act {
-            Act::Check if !gaps.is_empty() => ExitCode::from(NO),
+            Act::Check if !gaps.is_empty() || gaps.walked.unsought > 0 => {
+                ExitCode::from(NO)
+            }
             Act::Check => {
                 ctx.out
                     .print("nothing in the closed places reads under the lock\n")?;

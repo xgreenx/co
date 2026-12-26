@@ -312,6 +312,33 @@ fn what_is_no_variable_s_name_is_refused() {
     }
 }
 
+/// Break: take a `**` in one of these lists.
+#[test]
+fn a_list_of_single_places_takes_none_at_any_depth() -> Outcome {
+    let deep = "~/work/**/run";
+    for (list, with) in [
+        (
+            "free_programs = [\"/bin/ps\"]",
+            format!("free_programs = [\"{deep}\"]"),
+        ),
+        ("steered =", format!("harmless = [\"{deep}\"]\nsteered =")),
+        ("\"~/work/a word\"", format!("\"{deep}\"")),
+    ] {
+        let table = TABLE.replace(list, &with);
+        let refused = toml::from_str::<Lock>(&table).err().ok_or(with)?;
+        let why = LockedPathError::Deep(deep.to_owned()).to_string();
+        assert!(refused.to_string().contains(&why), "{refused}");
+    }
+    for (list, with) in [
+        ("places = [", "places = [\"~/work/**/run\", "),
+        ("kept = [", "kept = [\"~/work/**/run\", "),
+        ("outside = [", "outside = [\"~/work/**/run\", "),
+    ] {
+        toml::from_str::<Lock>(&TABLE.replace(list, with))?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_path_the_lock_would_misread_is_refused() {
     let read = |text: &str| text.parse::<LockedPath>();
@@ -458,6 +485,8 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
         "echo made up > keys/shut/secret".to_owned(),
         "mv work/a/b/secret work/a/b/told && cat work/a/b/told".to_owned(),
         "ln work/a/b/secret work/told && cat work/told".to_owned(),
+        // The two change places in one step: `renameatx_np` with `RENAME_SWAP`.
+        "perl -e 'exit(syscall(488, -2, $ARGV[0], -2, $ARGV[1], 2) != 0)' work/a/b/secret work/a/open".to_owned(),
         format!("mv work/a/b '{far}/b' && cat '{far}/b/secret'"),
         format!("mv '{far}/b' '{far}/c' && cat '{far}/c/secret'"),
         format!("mv team/a/b '{far}/k' && cat '{far}/k/k.seal'"),
