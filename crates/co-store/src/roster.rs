@@ -324,7 +324,8 @@ impl Hold {
     /// Its line, with `going` as what goes on.
     fn but_for(&self, going: &str) -> String {
         format!(
-            "held by {OWNER} since {} UTC but for {going}: no other row is offered, taken, freed or merged",
+            "held by {OWNER} since {} UTC but for {going}: no other row is offered, taken, freed or merged, \
+             but the review of a request from outside the company is",
             Minute::from(self.at)
         )
     }

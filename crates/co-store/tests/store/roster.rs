@@ -966,7 +966,8 @@ fn a_hold_with_excepted_rows_holds_every_other_row() {
     assert_eq!(
         hold.to_string(),
         format!(
-            "held by {OWNER} since 2026-12-17 14:24 UTC but for T-0001/Row: no other row is offered, taken, freed or merged"
+            "held by {OWNER} since 2026-12-17 14:24 UTC but for T-0001/Row: no other row is offered, taken, freed or merged, \
+             but the review of a request from outside the company is"
         )
     );
 }

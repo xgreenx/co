@@ -1,6 +1,6 @@
 //! The owner's hold read row by row: a hold with excepted rows and tasks stops the company's work but for them; nothing
-//! else is offered, taken, freed, asked about as quiet or merged while it stands. A hold without exceptions stops every
-//! turn.
+//! else is offered, taken, freed, asked about as quiet or merged while it stands, but the review of a request from
+//! outside the company. A hold without exceptions stops every turn.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
