@@ -133,7 +133,7 @@ impl Search<'_> {
         let half = LEAST.max(3 * depth);
         Ok(texts
             .iter()
-            .zip(found.chunks_exact(WIDTH))
+            .zip(found.as_chunks::<WIDTH>().0)
             .map(|(text, vector)| {
                 let words = self
                     .words

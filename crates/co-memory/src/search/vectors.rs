@@ -57,7 +57,7 @@ impl Vectors {
     /// Keeps the passages' vectors, laid end to end, and writes the file again whole: a reader sees the old file or
     /// the new one, never part of one.
     pub(crate) fn keep(&mut self, passages: &[&str], vectors: &[f32]) -> Result<(), SearchError> {
-        for (passage, vector) in passages.iter().zip(vectors.chunks_exact(WIDTH)) {
+        for (passage, vector) in passages.iter().zip(vectors.as_chunks::<WIDTH>().0) {
             self.known.insert(Self::sum(passage), vector.to_vec());
         }
         let mut bytes = Vec::with_capacity(self.known.len() * (32 + 4 * WIDTH));
