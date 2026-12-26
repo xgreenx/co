@@ -11,7 +11,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::str::FromStr;
 use std::time::Duration;
@@ -37,15 +37,18 @@ use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
 pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
 pub use swapped::Job;
+use trial::{Trial, Tries as _};
 pub use web::Page;
 
 pub(crate) mod beside;
 mod checked;
+pub mod duties;
 pub mod faults;
 mod fetch;
 pub mod live;
 mod made;
 mod main_git;
+mod next;
 mod noted;
 mod pin;
 mod stopped;
@@ -59,7 +62,7 @@ pub(crate) const CURRENT: &str = "co-current";
 /// The workspace of a checkout that pins no commit.
 const WORKSPACE: &str = "build/rust";
 /// The folder of the work folder where a pinned commit is built.
-const BUILDS: &str = "co-update";
+pub(crate) const BUILDS: &str = "co-update";
 /// The company's settings, which stand beside its binary as `bin/co-<tree>.toml`.
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.
@@ -105,6 +108,23 @@ pub enum Only {
         commit: Sha,
         /// Where the program goes: a path where nothing stands.
         file: PathBuf,
+    },
+    /// Have a program run the watcher's duties for about 13 minutes over a copy of the store and the messages, in a
+    /// sandbox with no network, and tell a team lead of a flood, a thing told twice, a duty that never began or a daemon
+    /// that finds no rest. `co version` calls it beside each version.
+    Duties {
+        /// The program's version, such as 0.3.0.
+        version: Version,
+        /// The commit it was built of.
+        commit: Sha,
+        /// The program, which reads the settings beside it and the tables in `build` beside its folder.
+        program: PathBuf,
+    },
+    /// Try another program of co as `co version` tries one, on a store of its own under the home folder, which stays where
+    /// a step fails. The program lies in `bin` of a checkout of the company, with its settings beside it.
+    Try {
+        /// The program, such as bin/co of a checkout.
+        program: PathBuf,
     },
 }
 
@@ -189,6 +209,26 @@ impl Only {
                 let github = ctx.company.github()?;
                 let release = Release::unpinned(version, &commit, &github, ctx.company.env(), &file);
                 release.map(|release| release.to_string()).map_err(Refusal::of)
+            }
+            Only::Duties {
+                version,
+                commit,
+                program,
+            } => {
+                let store = Store::company_folder(&ctx.company.main_checkout()?);
+                let company = duties::Company {
+                    home: ctx.company.home()?,
+                    store: &store,
+                    pace: duties::PACE,
+                };
+                let lead = CompanyDaemon { tasks: store.clone() };
+                company.rehearse(version, commit, &program, &lead)
+            }
+            Only::Try { program } => {
+                let program =
+                    path::absolute(&program).map_err(|e| Refusal::new(format!("{}: {e}", program.display())))?;
+                Trial(ctx.company.home()?.clone()).run(&program)?;
+                Ok(format!("{} passed its trial\n", program.display()))
             }
         }
     }
@@ -607,8 +647,7 @@ impl Update<'_> {
 
 impl Ancestry for Update<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-        let command = Command::new(argv, GIT)
+        let command = Command::git(args, GIT)
             .cwd(&self.checkout)
             .env(self.env.clone().real().for_repo());
         System::default().run(&command)

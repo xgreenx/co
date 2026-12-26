@@ -3,12 +3,13 @@
 use std::fs;
 use std::sync::Arc;
 
+use co_core::RowCancelled;
 use co_core::daemon::Serves as _;
 use co_ledger::stages::{Stages, StagesRoute, Standing, StepsDone};
 use co_page::table::{Table, WorkTable};
 use co_store::Stage;
 
-use crate::{Company, MEMBERS, Outcome, TASKS, Told};
+use crate::{Company, MEMBERS, Outcome, TASKS, Told, talk};
 
 const HEAD: &str =
     "| task | owner | after | points | what | why | gives | state |\n|---|---|---|---|---|---|---|---|\n";
@@ -18,6 +19,7 @@ const SHOP: &str = "\
 | Basket **Seeds by weight** | dev-2, rev-1 | any | 3 | A customer types how many grams of a seed they want. | Until now they could only buy whole bags. | Small gardens buy too. | open |
 | Receipt | dev-1 | any | 2 | | | | open |
 | Search | free (developer) | any | | | | | open |
+| Voucher **A voucher as a present** | free (developer) | any | 3 | Customers buy a voucher and give it to somebody. | Many asked for one before a birthday. | | dropped |
 ";
 /// The plan of the bus times.
 const BUSES: &str = "\
@@ -83,7 +85,8 @@ const ROWS: [Row; 7] = [
 ];
 
 pub(crate) fn sample() -> Outcome<Table> {
-    let company = Company::of(&MEMBERS)?;
+    let members = [&talk::MEMBERS[..], &MEMBERS[1..]].concat();
+    let company = Company::of(&members)?;
     let tasks = company.home.path().join("tasks");
     for (nth, plan) in [SHOP, BUSES].into_iter().enumerate() {
         company.open(&TASKS[nth], nth)?;
@@ -91,6 +94,12 @@ pub(crate) fn sample() -> Outcome<Table> {
     }
     fs::create_dir_all(tasks.join("order"))?;
     fs::write(tasks.join("order/events.jsonl"), ORDERS)?;
+    let cancelled = RowCancelled {
+        row: "Voucher".into(),
+        state: Some("open".into()),
+        word: "W-0009".parse()?,
+    };
+    company.log("T-0001", "2026-05-04T09:30:00+00:00", "owner", cancelled.into())?;
     let mut stages = Stages {
         rows: [].into(),
         failed: Some("https://github.com/acme/app/pull/8 is not read yet".to_owned()),
@@ -116,11 +125,22 @@ pub(crate) fn sample() -> Outcome<Table> {
         }
         stages.rows.insert(key.parse()?, standing);
     }
+    let said = talk::Told::of(company)?;
+    let days = said.desk.write_at(
+        Some("Calendar"),
+        "2026-05-04T09:00:00Z",
+        "T-0001",
+        "Which days are closed in May?",
+    )?;
+    let closed = "The 14th and the 25th.";
+    said.desk
+        .answer(talk::MEMBERS[0], (days.0, &days.1), "2026-05-04T09:05:00+00:00", closed)?;
+    let print = "Print the day on the bill too.";
+    said.desk
+        .write_at(Some("Calendar"), "2026-05-04T09:20:00Z", "T-0001", print)?;
     let route = WorkTable {
-        store: Arc::clone(company.store().reading()),
-        staff: company.staff(),
-        questions: company.room(Vec::new())?,
-        screens: company.screens(),
+        talk: Arc::new(said.talk()),
+        seen: Arc::clone(&said.seen),
         stages: Arc::new(Told::<StagesRoute>(stages)),
     };
     Ok(route.serve(())?)

@@ -12,9 +12,9 @@ use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
 use co_store::steps::{RowList, RowStep};
-use co_store::store::{ReadStore, StoreError};
+use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks};
-use co_store::{Plan, Row};
+use co_store::{Plan, Row, RowChange};
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
@@ -26,8 +26,8 @@ use crate::take::{Taker, Takes};
 pub struct Changed {
     /// The member's id on the task.
     pub member: String,
-    /// The rows, as written.
-    pub rows: Vec<String>,
+    /// The rows, each with its cells that changed.
+    pub rows: Vec<RowChange>,
     /// Whether one is new to it, so it hears its brief rather than the rows alone.
     pub new: bool,
 }
@@ -69,9 +69,9 @@ impl fmt::Display for Ended {
 }
 
 impl Changed {
-    /// `rows`, each on a line of its own.
-    fn listed(rows: &[String]) -> String {
-        rows.iter().map(|row| format!("{row}\n")).collect()
+    /// The rows as written.
+    pub fn whole(&self) -> Vec<String> {
+        self.rows.iter().map(|change| change.row.line.clone()).collect()
     }
 }
 
@@ -358,48 +358,6 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// A task's `plan.md` as `co plan` last wrote it. A take or an unassign writes the whole file as co's plan, and the
-/// push gate's authors come from it, so either writes only while the file reads exactly so.
-pub(crate) struct LastPlanned<'a> {
-    /// The task.
-    task_id: &'a str,
-    /// The text `co plan` last wrote; empty when it wrote none.
-    text: String,
-}
-
-impl<'a> LastPlanned<'a> {
-    /// The plan of `task_id` as `store`'s last commit holds it from `co plan`.
-    pub(crate) fn of(store: &ReadStore, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
-        Ok(LastPlanned {
-            task_id,
-            text: store.snapshot()?.planned(task_id)?,
-        })
-    }
-
-    /// Why a write over `held` is refused: rows, or else the header, read otherwise than `co plan` last wrote them.
-    pub(crate) fn refusal(&self, held: &str) -> Option<Refusal> {
-        if held == self.text {
-            return None;
-        }
-        let changed = Plan::from(held).differing(&Plan::from(self.text.as_str()));
-        Some(Refusal::new(match changed.is_empty() {
-            false => format!(
-                "rows {} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the {:#} to write \
-                 them with co plan.",
-                changed.join(", "),
-                self.task_id,
-                called(TEAM_LEAD)
-            ),
-            true => format!(
-                "the text of {}'s plan.md reads otherwise than `co plan` last wrote it: ask the {:#} to write it \
-                 with co plan.",
-                self.task_id,
-                called(TEAM_LEAD)
-            ),
-        }))
-    }
-}
-
 /// A hand file `co plan` wrote: the text it replaced and the text written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Planned {
@@ -557,24 +515,21 @@ impl Planned {
     }
 
     /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
-    /// rows, and whether one is new to it ([`Plan::new_to`]).
+    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]).
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
         let (before, after) = (Plan::from(self.before.as_str()), Plan::from(self.after.as_str()));
-        let added = self.added();
-        let rows: Vec<Row> = after
-            .rows()
-            .into_iter()
-            .filter(|row| added.contains(&row.line))
-            .collect();
+        let changes = after.changed_since(&before);
         task.names
             .iter()
             .filter(|(member, _)| Some(member.as_str()) != writer)
             .filter_map(|(member, name)| {
-                let named: Vec<Row> = rows.iter().filter(|row| row.names(name)).cloned().collect();
+                let named = changes.iter().filter(|change| change.row.names(name));
+                let named: Vec<RowChange> = named.cloned().collect();
+                let rows: Vec<Row> = named.iter().map(|change| change.row.clone()).collect();
                 (!named.is_empty()).then(|| Changed {
                     member: member.clone(),
-                    new: after.new_to(&before, &named, name),
-                    rows: named.into_iter().map(|row| row.line).collect(),
+                    new: after.new_to(&before, &rows, name),
+                    rows: named,
                 })
             })
             .collect()
@@ -635,7 +590,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             false => format!(
                 "Your rows of {}:\n{}",
                 folder.join(HandFile::Plan.name()).display(),
-                Changed::listed(&rows)
+                rows.iter().map(|row| format!("{row}\n")).collect::<String>()
             ),
         };
         Ok(format!(
@@ -648,14 +603,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         ))
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new to it: those rows.
-    pub fn rows_changed(&self, task: &Task, rows: &[String]) -> String {
+    /// What a member hears when rows of `plan.md` that name it change and none is new to it: the cells that changed.
+    pub fn rows_changed(&self, task: &Task, rows: &[RowChange]) -> String {
         let task_id = &task.id;
         let plan = self.store.as_ref().root().join(task_id).join(HandFile::Plan.name());
         format!(
             "{task_id}: your rows of {} changed:\n{}",
             plan.display(),
-            Changed::listed(rows)
+            rows.iter().map(RowChange::to_string).collect::<String>()
         )
     }
 }

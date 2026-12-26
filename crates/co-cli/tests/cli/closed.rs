@@ -14,6 +14,7 @@ use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
 use co_cli::cmd::hook::closed::{Closed, Places};
 use co_core::Home;
 use co_core::daemon::StoreId;
+use co_fixtures::tasks::TaskFolder;
 use co_watch::duty::Duty as _;
 use jiff::{SignedDuration, Timestamp};
 #[cfg(target_os = "macos")]
@@ -21,9 +22,12 @@ use rustix::fs::{CWD, CloneFlags, fclonefileat};
 use serde::Deserialize;
 use tempfile::TempDir;
 
-use crate::member::Member;
+use crate::member::{Member, Takes as _};
 
 type Outcome = Result<(), Box<dyn Error>>;
+
+/// A table that refuses closed paths and labels every member's containers.
+const LABELLED: &str = "closed = true\non = true\n[container]\ntest_of = \"shop.test-of\"\nkeep = \"shop.keep\"\n";
 
 /// One path closed to reading and one to a change alone, beside a rule that closes no path.
 const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.keyrc)","Read(//open/safe/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
@@ -32,7 +36,7 @@ const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.k
 struct Desk {
     home: TempDir,
     main: TempDir,
-    tasks: TempDir,
+    tasks: TaskFolder,
 }
 
 impl Desk {
@@ -41,7 +45,7 @@ impl Desk {
         let desk = Desk {
             home: tempfile::tempdir()?,
             main: tempfile::tempdir()?,
-            tasks: tempfile::tempdir()?,
+            tasks: TaskFolder::open(),
         };
         for folder in [".git", ".claude", "build", "ledger"] {
             fs::create_dir(desk.main.path().join(folder))?;
@@ -57,7 +61,7 @@ impl Desk {
     fn member(&self) -> Member<'_> {
         Member {
             home: self.home.path(),
-            store: self.tasks.path(),
+            store: self.tasks.root(),
             session: "local_developer",
         }
     }
@@ -69,7 +73,7 @@ impl Desk {
     /// Puts the daemon's list there, made by a walk that begins at `began`, and says in which folder.
     fn listed(&self, began: Timestamp) -> Result<PathBuf, Box<dyn Error>> {
         let home = self.home.path();
-        let state = Home::at(home).state_dir(&StoreId::of(self.tasks.path())?);
+        let state = Home::at(home).state_dir(&StoreId::of(self.tasks.root())?);
         fs::create_dir_all(&state)?;
         let closed = Closed::of(self.main.path(), home)?.listed_in(Some(state.clone()));
         closed.places(began)?.save(&state)?;
@@ -708,6 +712,74 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: judge a command inside a line in the first and the last folder alone; add the first folder to a line that has
+/// surely left it; or let a line go on past the folders it may be judged in.
+#[test]
+fn a_command_inside_a_line_is_judged_in_each_folder_the_line_goes_to() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let home = desk.home.path();
+    for folder in ["notes/more", "drafts", ".vault"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    symlink(home, home.join("notes/up"))?;
+    let drafts = home.join("drafts").canonicalize()?;
+    let decided = |folder: &Path, line: &str| -> Result<bool, Box<dyn Error>> {
+        let answer = desk.answer_in(folder, line)?;
+        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    };
+    for inner in [
+        "echo \"$(grep -r key .)\"",
+        "x=\"a $(grep -r key .) b\"",
+        "x=$(grep -r key .)",
+        "x=`grep -r key .`",
+        "echo \"`grep -r key .`\"",
+        "echo \"${y:-$(grep -r key .)}\"",
+        "echo \"$(echo \"$(grep -r key .)\")\"",
+        "echo $(echo $(grep -r key .))",
+        "cat <(grep -r key .)",
+        "cat <<E\n$(grep -r key .)\nE\n",
+        "{ grep -r key .; }",
+        "( grep -r key . )",
+        "eval \"grep -r key .\"",
+        "bash -c 'grep -r key .'",
+    ] {
+        for line in [
+            format!("cd ~; {inner}; cd ~/drafts"),
+            format!("cd ~/notes; cd ~; {inner}; cd ~/drafts"),
+            format!("cd ~/notes && pushd ~ && {inner}; popd"),
+            format!("x=$(cd ~; {inner}; cd ~/drafts)"),
+        ] {
+            // A heredoc's end stands alone on its line.
+            let line = line.replace("\n;", "\n").replace("\n &&", "\n");
+            assert!(decided(&drafts, &line)?, "runs: {line}");
+        }
+        let line = format!("cd ~/notes; {inner}; cd ~/drafts").replace("\n;", "\n");
+        assert!(!decided(home, &line)?, "refused: {line}");
+    }
+    for line in [
+        "f() { grep -r key .; }; cd ~; f; cd ~/drafts",
+        "function f { grep -r key .; }; cd ~; f; cd ~/drafts",
+        "bash -c 'cd ~; echo \"$(grep -r key .)\"; cd ~/drafts'",
+    ] {
+        assert!(decided(&drafts, line)?, "runs: {line}");
+    }
+    for line in [
+        "cd ~/notes; cd ..; a=\"$(cat .vault/a)\"; cd ~/drafts",
+        "cd ~/notes; cd up; a=\"$(cat .vault/a)\"; cd ~/drafts",
+        "cd ~/notes; chdir ..; a=\"$(cat .vault/a)\"; cd ~/drafts",
+        "cd ~/notes; cd ~/drafts ~; a=\"$(cat .vault/a)\"; cd ~/notes",
+        "a=\"$(cat .vault/a)\"; cd ~/notes; cd ~/drafts",
+    ] {
+        assert!(decided(home, line)?, "runs: {line}");
+    }
+    let line = "cd ~/notes; f=$(find . -type f | head -1); cd ~/drafts; cat \"$f\"";
+    assert!(!decided(home, line)?, "refused: {line}");
+    let far = (0..40).map(|at| format!("cd ~/notes/{at}; ")).collect::<String>();
+    let line = format!("{far}{}", "echo \"$(ls)\"; ".repeat(40));
+    assert!(decided(home, &line)?, "a line too crowded to judge");
+    Ok(())
+}
+
 /// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
 /// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length; or copy a
 /// command's words for each of them.
@@ -1032,16 +1104,14 @@ fn a_path_closed_to_a_change_is_read_freely() -> Outcome {
 
 /// Break: let the change of a line stand before its refusal.
 #[test]
-fn a_line_put_right_and_refused_stays_refused() -> Outcome {
+fn a_labelled_line_that_is_refused_stays_refused() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
-    desk.switch("closed = true\non = true\nmembers = [\"dry-developer\"]\n")?;
-    let right = desk.answer("git show $REV:crates/a.rs")?.ok_or("not put right")?;
-    assert_eq!(right.permission_decision, None);
-    let runs = right.updated_input.map(|given| given.command);
-    assert_eq!(runs.as_deref(), Some("git show ${REV}:crates/a.rs"));
-    let answer = desk
-        .answer("git show $REV:crates/a.rs; cat ~/.vault/a")?
-        .ok_or("runs")?;
+    desk.switch(LABELLED)?;
+    desk.tasks.takes("dry-developer", "The menu", "open")?;
+    let labelled = desk.answer("docker run redis")?.ok_or("no label")?;
+    assert_eq!(labelled.permission_decision, None);
+    assert!(labelled.updated_input.is_some());
+    let answer = desk.answer("docker run redis; cat ~/.vault/a")?.ok_or("runs")?;
     assert_eq!(answer.permission_decision.as_deref(), Some("deny"));
     assert_eq!(answer.updated_input, None);
     Ok(())
@@ -2070,12 +2140,13 @@ fn settings_that_do_not_read_are_told() -> Outcome {
     assert!(told.starts_with("No command is checked for closed paths: "), "{told}");
     assert!(told.contains("/.claude/settings.json: "), "{told}");
 
-    desk.switch("closed = true\non = true\nmembers = [\"dry-developer\"]\n")?;
-    let answer = desk.answer("git show $REV:crates/a.rs")?.ok_or("nothing said")?;
+    desk.switch(LABELLED)?;
+    desk.tasks.takes("dry-developer", "The menu", "open")?;
+    let answer = desk.answer("docker run redis")?.ok_or("nothing said")?;
     assert!(answer.updated_input.is_some());
     let told = answer.additional_context.ok_or("no word to the member")?;
     assert!(
-        told.contains("zsh would have misread") && told.contains("No command is checked"),
+        told.contains("--label shop.test-of=") && told.contains("No command is checked"),
         "{told}"
     );
 

@@ -26,9 +26,11 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, STORE_REST, Tell};
 use crate::leadlast::TaskNews;
 
+/// How the question to a row's owner begins; its row and task follow, then ` is merged`.
+pub const ASKS_OF_A_ROW: &str = "Each request linked for your row ";
 /// How often the rows are read with no change of a task, at least: a plan that did not read is read again.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -184,10 +186,11 @@ impl Merged {
 
     /// The ask that each row of `plan` calls for at `moment`, after the asks `told` made.
     fn asks(&self, plan: &Plan, moment: Moment<'_>, told: Option<&BTreeMap<String, Ask>>) -> BTreeMap<String, Ask> {
+        let rows = plan.unfinished();
         let asks = self.rows.iter().filter_map(|(id, merged)| {
-            let row = plan.unfinished_row(id)?;
+            let row = rows.iter().find(|row| row.id() == id)?;
             let before = told.and_then(|asks| asks.get(id));
-            Some((id.clone(), self.ask(&row, merged, moment, before)?))
+            Some((id.clone(), self.ask(row, merged, moment, before)?))
         });
         asks.collect()
     }
@@ -223,7 +226,7 @@ impl Merged {
         let finish = format!("`bin/co finish {task} {id} --seen \"<what, where, what it showed>\"`");
         let text = match with {
             With::Held if row.builds() == Some(false) => format!(
-                "Each request linked for your row `{id}` of {task} is merged, and the co that serves holds them:\n\
+                "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
                  {links}It changes no program, so there is nothing to look at: `bin/co finish {task} {id}` ends it, and \
                  you are free. Is something left? Link its next request with `bin/co pr link`."
             ),
@@ -235,7 +238,7 @@ impl Merged {
                     .find(|sentence| sentence.starts_with("Done:"));
                 let look = done.map_or(String::new(), |done| format!(" {}.", done.trim_end_matches('.')));
                 format!(
-                    "Each request linked for your row `{id}` of {task} is merged, and the co that serves holds them:\n\
+                    "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
                      {links}Look at it live, once, 15 minutes: {}.{look} Seen it work? {finish} ends the row, what \
                      waits for it starts, and you are free. Does it have to show itself over days? It ends now all the \
                      same: `bin/co remind add <day> \"<what to see, and the number to compare>\" --row {task}/{id}` asks \
@@ -249,7 +252,7 @@ impl Merged {
                     _ => "after the row's next merge",
                 };
                 format!(
-                    "Each request linked for your row `{id}` of {task} is merged:\n{links}Is it live, and did you see it \
+                    "{ASKS_OF_A_ROW}`{id}` of {task} is merged:\n{links}Is it live, and did you see it \
                  work? {finish} ends the row, and what waits for it starts. Is something left? Link its next request \
                  with `bin/co pr link`. Not live yet, or more to come? Answer `bin/co msg taken` with this message's \
                  id: you are asked again {again}."
@@ -267,6 +270,7 @@ impl Merged {
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "last-merge";
     type Told = LastMergeTold;
     type Error = LastMergeError;

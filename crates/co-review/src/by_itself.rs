@@ -16,13 +16,23 @@ use co_store::task::{Task, Tasks as _};
 use thiserror::Error;
 
 use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, Stop, StopKind};
+use crate::merge::{Files, HeadFiles, MergeRequest, Stop, StopKind};
 use crate::state::State;
 
 /// Who tells the merge lines.
 pub trait MergeLines {
     /// Each member's last merge line on `pr`, but for an answered one.
     fn last(&self, pr: &PullRequestRef) -> Result<Vec<MergeLine>, Refusal>;
+}
+
+/// What tells of a request besides GitHub and the store, where it is judged whether it merges by itself.
+pub struct Judging<'a, L, F> {
+    /// Who tells the merge lines.
+    pub lines: &'a L,
+    /// The checks on each default branch.
+    pub mains: &'a [MainRow],
+    /// The check of the files its merge makes.
+    pub files: &'a F,
 }
 
 /// One thing that keeps a request from merging by itself.
@@ -76,6 +86,9 @@ pub enum Leaves {
     /// The settings leave it to a person.
     #[error("{0}")]
     ByHand(ByHand),
+    /// The check of the files that its merge makes finds them faulty.
+    #[error("{0}")]
+    Faulty(String),
     /// Its branch is in another repository, whose people push to it.
     #[error("its branch is of a fork")]
     Fork,
@@ -148,6 +161,41 @@ impl Leaves {
         }
     }
 
+    /// Whether a person's merge settles it on `repo`: it keeps the line from merging by itself, not from a merge by hand.
+    /// A red branch stops a merge by hand only where a `[[main]]` row of `mains` for it says `stops_merges`.
+    fn is_for_a_person(&self, repo: &Repo, mains: &[MainRow]) -> bool {
+        match self {
+            Leaves::NoWord
+            | Leaves::Joint
+            | Leaves::ByHand(_)
+            | Leaves::Fork
+            | Leaves::Commit { .. }
+            | Leaves::Person { .. }
+            | Leaves::Stranger { .. }
+            | Leaves::Unchecked
+            | Leaves::Unwatched(_)
+            | Leaves::Unsaid { .. } => true,
+            Leaves::Stop(stop) => stop.kind == StopKind::ToRead,
+            Leaves::Red { branch, .. } => !mains
+                .iter()
+                .any(|row| row.stops_merges && row.repo == *repo && row.branch == *branch),
+            Leaves::Unlinked
+            | Leaves::NoLine
+            | Leaves::NoCommit(_)
+            | Leaves::After(_)
+            | Leaves::Closed(_)
+            | Leaves::Circle(_)
+            | Leaves::Work(_)
+            | Leaves::Running
+            | Leaves::Unsettled
+            | Leaves::Moved(_)
+            | Leaves::Owner(_)
+            | Leaves::Method(_)
+            | Leaves::Headless(_)
+            | Leaves::Faulty(_) => false,
+        }
+    }
+
     /// Who clears it.
     fn clears(&self) -> &'static str {
         match self {
@@ -171,6 +219,7 @@ impl Leaves {
                 StopKind::Approval => "the approval clears it",
             },
             Leaves::Owner(_) => "the owner merges it",
+            Leaves::Faulty(_) => "its author clears it, or a version of co that takes it, which merges it as it starts",
             Leaves::Red { .. } | Leaves::Unsaid { .. } => "a run that passes there clears it",
             Leaves::Unwatched(_) => "a row in runs.toml clears it",
             Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running => "it passes",
@@ -234,6 +283,14 @@ impl Leaves {
         Ok(leaves)
     }
 
+    /// What `files` finds faulty in the merge that `request` makes.
+    fn faulty(files: &impl HeadFiles, request: &MergeRequest) -> Result<Option<Leaves>, Refusal> {
+        Ok(match files.lets(request)? {
+            Files::Pass(_) => None,
+            Files::Faulty(why) => Some(Leaves::Faulty(why)),
+        })
+    }
+
     /// What is not the company's own among those who `touched` a request whose head is `head`.
     fn touched(touched: &Touched, head: &Sha) -> Vec<Leaves> {
         let foreign = touched.commits.iter().filter(|commit| {
@@ -266,6 +323,17 @@ impl Leaves {
     }
 }
 
+/// Where a merge line that a person merges stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hand {
+    /// Only a person's merge is missing: why it is left to one, a line each.
+    Ready(Vec<String>),
+    /// Only a person's merge is missing, once they read what stops it: it merges in a call of its own with `--read`.
+    Read(Vec<String>),
+    /// Something else is missing first, with who clears it.
+    Missing(String),
+}
+
 /// What was found of one request.
 #[derive(Clone, Debug)]
 pub struct Found {
@@ -285,6 +353,25 @@ impl Found {
             leaves,
             merge: None,
         }
+    }
+
+    /// Where the line stands for a person who merges it; none where it has no line, or nothing but time and events keeps
+    /// it from merging by itself.
+    pub fn by_hand(&self, mains: &[MainRow]) -> Option<Hand> {
+        let repo = &self.line.as_ref()?.pr.repo;
+        let personal = |why: &&Leaves| why.is_for_a_person(repo, mains);
+        if !self.leaves.iter().any(|why| personal(&why)) {
+            return None;
+        }
+        if let Some(why) = self.leaves.iter().find(|why| !personal(why)) {
+            return Some(Hand::Missing(format!("{why} ({})", why.clears())));
+        }
+        let why = self.leaves.iter().map(ToString::to_string).collect();
+        let read = |why: &Leaves| matches!(why, Leaves::Stop(stop) if stop.kind == StopKind::ToRead);
+        Some(match self.leaves.iter().any(read) {
+            true => Hand::Read(why),
+            false => Hand::Ready(why),
+        })
     }
 
     /// What becomes of the line. What passes by itself is told of nobody, and what else there is once it has passed.
@@ -320,16 +407,16 @@ impl Found {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// Whether `pr` merges by itself now, by the last line of its author that `lines` tells and everything `github` and
-    /// the store hold against it, `mains` naming the checks on each default branch. An error is a read that failed, and
-    /// then it does not.
+    /// Whether `pr` merges by itself now, by the last line of its author that `by` tells and everything `github` and
+    /// the store hold against it. The files are checked of a request that nothing else keeps, since that lays the whole
+    /// merge. An error is a read that failed, and then it does not.
     pub fn by_itself(
         &mut self,
         github: &impl GitHub,
-        lines: &impl MergeLines,
-        mains: &[MainRow],
+        by: &Judging<'_, impl MergeLines, impl HeadFiles>,
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
+        let Judging { lines, mains, files } = *by;
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Found::short(None, vec![Leaves::Unlinked]));
@@ -353,8 +440,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(Found::short(Some(line), leaves));
         };
         let state = self.state(github, pr)?;
-        let (judged, act) = self.judged(github, mains, &Self::request(&line, sha), &state)?;
+        let request = Self::request(&line, sha);
+        let (judged, act) = self.judged(github, mains, &request, &state)?;
         leaves.extend(judged);
+        if leaves.is_empty() {
+            leaves.extend(Leaves::faulty(files, &request)?);
+        }
         let subject = pr.into();
         let thread = task.thread(&subject);
         let last = thread.iter().rfind(|entry| entry.verdict().is_some());
@@ -377,15 +468,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn tried(
         &mut self,
         github: &impl GitHub,
-        lines: &impl MergeLines,
-        mains: &[MainRow],
+        by: &Judging<'_, impl MergeLines, impl HeadFiles>,
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
         let Found {
             line,
             mut leaves,
             merge,
-        } = self.by_itself(github, lines, mains, pr)?;
+        } = self.by_itself(github, by, pr)?;
         if line.is_some() {
             return Ok(Found { line, leaves, merge });
         }
@@ -403,7 +493,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             decision: None,
             reverts: None,
         };
-        leaves.extend(self.judged(github, mains, &request, &state)?.0);
+        leaves.extend(self.judged(github, by.mains, &request, &state)?.0);
+        leaves.extend(Leaves::faulty(by.files, &request)?);
         Ok(Found::short(None, leaves))
     }
 

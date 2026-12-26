@@ -86,6 +86,8 @@ const RUN_TASKS: &str = "CO_DAEMON_TEST_RUN_TASKS";
 const RUN_ARGS: &str = "CO_DAEMON_TEST_RUN_ARGS";
 /// Set in a co-running child that hands co a standard input: its text.
 const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
+/// The file that takes the errors of a co run, in place of a pipe.
+const RUN_ERRORS: &str = "CO_DAEMON_TEST_RUN_ERRORS";
 /// The line a co-running child prints before what the co binary did.
 const RAN: &str = "co-daemon-test: ran ";
 /// The test whose daemon child starts through `Daemon::of`, its `HOME` a temporary folder.
@@ -572,6 +574,8 @@ impl Asker {
     fn runs(self, tasks: OsString, args: Vec<String>) {
         let home = self.home.clone();
         drop(self.recorded());
+        let errors = env::var_os(RUN_ERRORS).map(|file| File::create(file).unwrap_or_else(|e| panic!("{e}")));
+        let errors = errors.map_or_else(Stdio::piped, Stdio::from);
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(&args)
             .env("HOME", home)
@@ -579,7 +583,7 @@ impl Asker {
             .env(CLAUDE_CHILD, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(errors)
             .spawn()
             .unwrap_or_else(|e| panic!("{e}"));
         let stdin = env::var(RUN_STDIN).unwrap_or_default();
@@ -943,6 +947,22 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         [(asked.id, at)].into(),
         "the next daemon kept the first delivery's moment"
     );
+}
+
+/// Break: mark a message read once it is printed to the errors, and nobody hears of one that went to a file there.
+#[test]
+fn a_message_printed_to_the_errors_alone_stays_unread() {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let sent = lab.send("the oven is cold");
+    let errors = lab.home.path().join("errors.txt");
+    let mut step = lab.co("local_peer", "", &["remind", "done", "R-9999"]);
+    assert_eq!(Ran::of(step.env(RUN_ERRORS, &errors)).code, Some(1));
+    let printed = fs::read_to_string(&errors).unwrap_or_else(|e| panic!("{e}"));
+    assert!(printed.contains("the oven is cold"), "{printed}");
+    let unread = lab.run(&["msg", "unread"]);
+    assert!(unread.out.contains(&sent.id.to_string()), "{}", unread.out);
+    serving.crash();
 }
 
 /// Through the co binary and a real daemon: dev-2's forward step is refused while a message to it is unread,
@@ -1761,7 +1781,7 @@ fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dy
 }
 
 /// `co prs --json` through a real daemon: it reads the board's PR links on standard input and prints the version-1
-/// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Routes::server`; the daemon
+/// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Common::server`; the daemon
 /// refuses the route.
 #[test]
 fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
@@ -1867,7 +1887,7 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the
 /// tally's version-3 document, each standing member live; input that is no tasks and staff is refused. The home holds
 /// no log, so the answer is the same before and after the tally's first pass. Break: no `usage.read` handler in
-/// `Routes::server`; the daemon refuses the route.
+/// `Common::server`; the daemon refuses the route.
 #[test]
 fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
     let lab = Lab::open();

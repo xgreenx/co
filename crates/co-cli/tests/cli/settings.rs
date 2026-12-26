@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_cli::cmd::settings::head::HeadCheck;
+use co_cli::provenance::Provenance;
 use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Env, Home};
@@ -1199,7 +1200,7 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     Ok(())
 }
 
-/// Break: lay the lock without its switch, compare nothing in `settings check`, or lay a place that is not there.
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or leave out a place that is not there.
 #[test]
 fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1242,7 +1243,10 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     assert_eq!(laid.status.code(), Some(1), "a link leads out");
     assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
     let profile = fs::read_to_string(parts.join("profile.sb"))?;
-    assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
+    assert!(
+        profile.contains("/shut\")") && profile.contains("/gone\")"),
+        "{profile}"
+    );
     for (turn, off) in [("off", true), ("on", false)] {
         co(&["lock", turn], None)?;
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
@@ -1395,6 +1399,28 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
         .split_once("Main has these already, which stop no merge:")
         .map(|(_, had)| had);
     assert!(had.is_some_and(|had| had.contains(STALE.1)), "{refused}");
+    Ok(())
+}
+
+/// A key that this program does not know stops the merge that brings it, by the key and the program's version: once merged
+/// it would stop every command. Breaks: compare the merge's faults with nothing; or name no version, and nobody knows
+/// what the request waits for; or name main's commit, and its author hears of the same fault each time main moves.
+#[test]
+fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() -> Outcome {
+    let origin = Origin::open()?;
+    let later = origin.commit("main~0", "build/company.toml", "\nof_a_later_version = true\n")?;
+    let refused = origin
+        .lets(COMPANY, &later)?
+        .expect_err("a key nobody reads stops the merge");
+    assert!(refused.contains("of_a_later_version"), "{refused}");
+    let runs = format!("of {}, which runs here", Provenance::here());
+    assert!(refused.contains(&runs), "{refused}");
+    Origin::git(
+        origin.sample.0.path(),
+        &["commit", "--quiet", "--allow-empty", "--message", "main moves"],
+    )?;
+    let again = origin.lets(COMPANY, &later)?.expect_err("it still does");
+    assert_eq!(again, refused, "the same fault is told once");
     Ok(())
 }
 

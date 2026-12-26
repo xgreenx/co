@@ -1,22 +1,28 @@
 //! `page.table`: all unfinished work as one table, each epic with its subtasks in the owner's order.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, Refusal, Repo, TaskId};
+use co_core::{At, MemberName, Refusal, Repo, TaskId, WordId};
+use co_ledger::Projects;
+use co_ledger::decisions::RowName;
 use co_ledger::stages::{self, Stages, StagesRoute, Standing, StepsDone};
-use co_messages::members::KeptStaff;
-use co_shown::{Line, Screens};
+use co_messages::word::Said;
+use co_shown::Line;
 use co_store::order::{Base, Orders, Subtask};
-use co_store::raised::TellsQuestions;
-use co_store::store::ReadStore;
+use co_store::raised::TellsQuestions as _;
 use co_store::task::{Step, Task};
 use co_store::{Points, Row, Stage};
 use serde::{Deserialize, Serialize};
 
+use crate::decisions::Places;
 use crate::link::PrLink;
 use crate::reader::{Links as _, Reader};
+use crate::seen::{Seen, Upto};
+use crate::talk::pieces::Piece;
+use crate::talk::{Judge, TaskTalk};
 use crate::tasks::Bases;
 use crate::tasks::lineup::Lineup;
 
@@ -70,6 +76,27 @@ pub struct Epic {
     pub sum: Sum,
     /// Its unfinished rows, in their order.
     pub rows: Vec<TableRow>,
+    /// The rows the owner cancelled and can take back, the last one first. They count in no sum.
+    pub cancelled: Vec<CancelledRow>,
+}
+
+/// A row that the owner cancelled. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelledRow {
+    /// Its key.
+    pub key: Subtask,
+    /// Its id.
+    pub id: Line,
+    /// Its name, as its label gives it.
+    pub label: Option<Line>,
+    /// How much work it was; none where its plan says not.
+    pub points: Option<Points>,
+    /// What it is in plain words; none where nobody wrote them.
+    pub plain: Option<Plain>,
+    /// When it was cancelled.
+    pub at: At,
+    /// The word that cancelled it, which an undo names.
+    pub word: WordId,
 }
 
 /// How much work some rows are.
@@ -122,6 +149,18 @@ pub struct TableRow {
     pub requests: Vec<Requested>,
     /// What it is in plain words; none where nobody wrote them.
     pub plain: Option<Plain>,
+    /// What was said at it.
+    #[serde(flatten)]
+    pub said: SaidAt,
+}
+
+/// How much was said at a row, by what the page may show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaidAt {
+    /// The owner's comments.
+    pub comments: usize,
+    /// The answers to them that the owner has not read.
+    pub unseen: usize,
 }
 
 /// A request of a row.
@@ -174,45 +213,50 @@ impl<'r> FromIterator<&'r TableRow> for Sum {
     }
 }
 
-/// The `page.table` route's handler, over the handler of the stages.
-pub struct WorkTable<S> {
-    /// The store, for the plans and the orders.
-    pub store: Arc<ReadStore>,
-    /// The tasks and the members.
-    pub staff: Arc<KeptStaff>,
-    /// The questions a row may wait for.
-    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
-    /// Where each ask gets the judge of what it answers.
-    pub screens: Arc<dyn Screens>,
+/// The `page.table` route's handler, over the handler of the stages and the talk of each task.
+pub struct WorkTable<S, A> {
+    /// The talk, and with it the store, the staff and the questions a row may wait for.
+    pub talk: Arc<TaskTalk<A>>,
+    /// How far the owner read each talk.
+    pub seen: Arc<Seen>,
     /// Who tells how far each row is.
     pub stages: Arc<S>,
 }
 
-impl<S: Serves<Route = StagesRoute, Error = Refusal>> Serves for WorkTable<S> {
+impl<S, A> Serves for WorkTable<S, A>
+where
+    S: Serves<Route = StagesRoute, Error = Refusal>,
+    A: Send + Sync,
+{
     type Route = TableRoute;
     type Error = Refusal;
 
     /// The table. A task or a row that names what the page never shows is missing. Without the stages the rest stands.
     fn serve(&self, (): ()) -> Result<Table, Refusal> {
-        let reader = Reader::of(&self.staff, &*self.screens)?;
+        let TaskTalk { store, staff, room, .. } = &*self.talk;
+        let reader = Reader::of(staff, &*self.talk.screens)?;
         // The questions and the stages take locks of their own, so neither is asked while the staff is held.
-        let ids = self.staff.read(|index, _| index.ids())?;
-        let questions = self.questions.of(&ids)?;
-        let orders = Orders::of(&*self.store).map_err(Refusal::of)?;
-        let (mut tasks, missing) = self.staff.read(|index, _| {
+        let ids = staff.read(|index, _| index.ids())?;
+        let questions = room.of(&ids)?;
+        let orders = Orders::of(&**store).map_err(Refusal::of)?;
+        let projects = Projects::of(&self.talk.build)?;
+        let (mut tasks, missing, places) = staff.read(|index, _| {
             let missing = reader.unread(index).filter_map(|id| id.parse().ok()).collect();
-            (index.shared(), missing)
+            (index.shared(), missing, Places::of(index, projects))
         })?;
         tasks.sort_by(|one, other| orders.by_task(one, other));
-        let lineup = Lineup::of(&self.store, orders, &tasks, &questions)?;
+        let lineup = Lineup::of(store, orders, &tasks, &questions)?;
         let (stages, untold) = match self.stages.serve(stages::Ask::default()) {
             Ok(stages) => (Some(stages), None),
             Err(refusal) => (None, Some(refusal.to_string())),
         };
+        let words = self.talk.words.all()?;
+        let upto = self.seen.upto()?;
         let open = tasks.iter().filter(|task| task.open());
-        let epics: Vec<Epic> = open
-            .filter_map(|task| Some(Open::of(task, &reader, &lineup, stages.as_ref())?.epic()))
-            .collect();
+        let epics = open
+            .filter_map(|task| Open::of(task, &reader, &lineup, stages.as_ref()))
+            .map(|open| Ok(open.epic(&self.said(&open, &places, &words, &upto)?)))
+            .collect::<Result<Vec<Epic>, Refusal>>()?;
         let untold = untold.or_else(|| stages.as_ref()?.failed.clone());
         let sum: Sum = epics.iter().flat_map(|epic| &epic.rows).collect();
         Ok(Table {
@@ -227,6 +271,39 @@ impl<S: Serves<Route = StagesRoute, Error = Refusal>> Serves for WorkTable<S> {
             stages_missing: untold.and_then(|untold| reader.line(&untold, &[])),
             unread_in: missing,
         })
+    }
+}
+
+impl<S, A> WorkTable<S, A> {
+    /// What `words`, those of all tasks, and their answers say at each row of `open`, read up to `upto`.
+    fn said(
+        &self,
+        open: &Open<'_>,
+        places: &Places,
+        words: &[Said],
+        upto: &Upto,
+    ) -> Result<BTreeMap<RowName, SaidAt>, Refusal> {
+        let judge = Judge {
+            reader: open.reader,
+            staff: &[],
+            places,
+            repos: &open.repos,
+            task: Some(&open.id),
+        };
+        let at_rows = words.iter().filter(|said| {
+            let word = said.word.as_ref();
+            word.is_some_and(|word| word.at_row().is_some() && word.task() == Some(&open.id))
+        });
+        let mut pieces: BTreeMap<_, _> = at_rows.map(Piece::said).collect();
+        self.talk.add_answers(&mut pieces)?;
+        let mut rows: BTreeMap<RowName, SaidAt> = BTreeMap::new();
+        for (place, piece) in &pieces {
+            let Some(row) = piece.row() else { continue };
+            let said = rows.entry(row.clone()).or_default();
+            said.comments += usize::from(piece.word().is_some_and(|word| judge.word(word).is_some()));
+            said.unseen += usize::from(upto.leaves(&open.id, place, piece) && judge.mail(piece).is_some());
+        }
+        Ok(rows)
     }
 }
 
@@ -262,17 +339,20 @@ impl<'t> Open<'t> {
         self.reader.line(text, &self.repos)
     }
 
-    /// The task with its unfinished rows, in their order.
-    fn epic(&self) -> Epic {
+    /// The task with its unfinished rows, in their order, and what was `said` at each.
+    fn epic(&self, said: &BTreeMap<RowName, SaidAt>) -> Epic {
         let mut rows: Vec<TableRow> = Vec::new();
         let plan = self.lineup.now.rows(&self.task.id);
         for row in plan.iter().filter(|row| row.unfinished()) {
             // The orders name the first of two rows of one word alone.
             if rows.iter().all(|other| other.key.row != row.id()) {
-                rows.extend(self.row(row));
+                rows.extend(self.row(row, said));
             }
         }
         rows.sort_by_key(|row| row.place);
+        let dropped = plan.iter().filter(|row| row.closed() && !row.done());
+        let mut cancelled: Vec<CancelledRow> = dropped.filter_map(|row| self.cancelled(row)).collect();
+        cancelled.sort_by_key(|row| Reverse(row.word));
         let spot = self.lineup.task(&self.id);
         Epic {
             id: self.id.clone(),
@@ -284,18 +364,42 @@ impl<'t> Open<'t> {
             paused: self.task.paused.map(|pause| pause.since),
             sum: rows.iter().collect(),
             rows,
+            cancelled,
+        }
+    }
+
+    /// A dropped row that the owner cancelled; none for one that somebody else dropped, and where the page never shows it.
+    fn cancelled(&self, row: &Row) -> Option<CancelledRow> {
+        let by = self.task.cancelled.get(row.id())?;
+        if self.reader.screen.names([self.id.as_str(), &row.line], &self.repos) {
+            return None;
+        }
+        let label = self.reader.label(row, &self.repos);
+        Some(CancelledRow {
+            key: self.key(row),
+            id: self.line(row.id())?,
+            label: label.and_then(|label| self.line(&label.name)),
+            points: row.points,
+            plain: row.plain.as_ref().and_then(|plain| self.plain(plain)),
+            at: by.at,
+            word: by.word,
+        })
+    }
+
+    /// How the orders name `row`.
+    fn key(&self, row: &Row) -> Subtask {
+        Subtask {
+            task: self.id.clone(),
+            row: row.id().to_owned(),
         }
     }
 
     /// One row; none where the page never shows it.
-    fn row(&self, row: &Row) -> Option<TableRow> {
+    fn row(&self, row: &Row, said: &BTreeMap<RowName, SaidAt>) -> Option<TableRow> {
         if self.reader.screen.names([self.id.as_str(), &row.line], &self.repos) {
             return None;
         }
-        let key = Subtask {
-            task: self.id.clone(),
-            row: row.id().to_owned(),
-        };
+        let key = self.key(row);
         let spot = self.lineup.row(&key);
         let label = self.reader.label(row, &self.repos);
         let standing = self.stages.and_then(|stages| stages.rows.get(&key));
@@ -316,6 +420,12 @@ impl<'t> Open<'t> {
             moved: standing.and_then(|standing| standing.moved),
             requests: standing.map_or_else(Vec::new, |standing| self.requests(standing)),
             plain: row.plain.as_ref().and_then(|plain| self.plain(plain)),
+            said: row
+                .id()
+                .parse()
+                .ok()
+                .and_then(|name: RowName| said.get(&name).copied())
+                .unwrap_or_default(),
             key,
         })
     }

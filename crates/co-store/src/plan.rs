@@ -4,6 +4,7 @@ mod label;
 mod one_row;
 mod owner;
 mod plain;
+mod planned;
 mod points;
 mod stage;
 mod state;
@@ -24,6 +25,7 @@ pub use one_row::{NewCell, NewCellError, RowError};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
 pub use plain::Plain;
+pub use planned::LastPlanned;
 pub use points::{OffScale, Points};
 pub use stage::{Lacks, Next, Requested, RowRequest, Served, Stage, Stood};
 pub use state::RowState;
@@ -38,7 +40,7 @@ const CLOSED: [&str; 2] = [DONE, DROPPED];
 /// The `state` of a plan row whose work is in.
 const DONE: &str = "done";
 /// The `state` of a plan row nobody does.
-const DROPPED: &str = "dropped";
+pub const DROPPED: &str = "dropped";
 
 /// A markdown table row, and the separator under its header.
 static ROW: LazyLock<Regex> = pattern!(r"^\s*\|.*\|\s*$");
@@ -421,6 +423,15 @@ impl TableLine<'_> {
     pub fn cell(&self, heading: &str) -> Option<&str> {
         let at = self.table.header.iter().position(|name| name == heading)?;
         self.cells.get(at).map(String::as_str)
+    }
+
+    /// Its cells that read otherwise than those of `old` under the same heading, each with that heading.
+    fn unlike(&self, old: &TableLine<'_>) -> Vec<(String, String)> {
+        let cells = self.table.header.iter().zip(&self.cells);
+        cells
+            .filter(|(heading, cell)| old.cell(heading).unwrap_or_default() != cell.as_str())
+            .map(|(heading, cell)| (heading.clone(), cell.clone()))
+            .collect()
     }
 
     /// The heading its table stands under, as written; empty above the first.
@@ -839,6 +850,30 @@ impl Plan {
             .collect()
     }
 
+    /// The rows with a cell that reads otherwise than in `before`, and those `before` did not hold, matched as
+    /// [`Plan::new_to`] matches them. A closed row is among them only where `before` held it open; an empty cell of a
+    /// column that `before` lacks is no change.
+    pub fn changed_since(&self, before: &Plan) -> Vec<RowChange> {
+        let (key, held) = (Key::of(before, self), before.owned_lines());
+        let held: HashMap<&str, &(Row, TableLine<'_>)> = held.iter().map(|old| (key.row(&old.0), old)).collect();
+        let changed = self.owned_lines().into_iter().filter_map(|(row, line)| {
+            let old = held.get(key.row(&row));
+            if row.closed() && !old.is_some_and(|(old, _)| old.open()) {
+                return None;
+            }
+            let cells = old.map(|(_, old)| line.unlike(old));
+            let same = cells.as_ref().is_some_and(Vec::is_empty);
+            (!same).then_some(RowChange { row, cells })
+        });
+        changed.collect()
+    }
+
+    /// Each of its rows with its line.
+    fn owned_lines(&self) -> Vec<(Row, TableLine<'_>)> {
+        let owned = |line: &TableLine<'_>| line.table.header.iter().any(|heading| heading == "owner");
+        self.rows().into_iter().zip(self.lines().filter(owned)).collect()
+    }
+
     /// Whether an open row of `changed`, rows of this plan, names `name` in its owner cell where no open row of
     /// `before` did, or gives it as an owner where none did. A row is matched by its id, and by its label where
     /// either plan holds its id twice; a closed row is new to nobody, and an id a closed row held is new work.
@@ -851,6 +886,29 @@ impl Plan {
             .iter()
             .filter(|r| r.open() && r.names(name))
             .any(|r| !named.contains(key.row(r)) || r.owned_by(name) && !owned.contains(key.row(r)))
+    }
+}
+
+/// A row of a plan that reads otherwise than in the plan before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowChange {
+    /// The row as it reads now.
+    pub row: Row,
+    /// Its changed cells, each with the heading of its column; none for a row the plan before did not hold.
+    pub cells: Option<Vec<(String, String)>>,
+}
+
+/// Its changed cells, one a line behind the row's id, or the whole row where the plan before did not hold it.
+impl fmt::Display for RowChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(cells) = &self.cells else {
+            return writeln!(f, "{}", self.row.line);
+        };
+        for (heading, cell) in cells {
+            let cell = if cell.is_empty() { "(empty)" } else { cell };
+            writeln!(f, "{}, {heading}: {cell}", self.row.id())?;
+        }
+        Ok(())
     }
 }
 

@@ -143,9 +143,8 @@ impl Files {
         if let Some(index) = index {
             env.0.insert("GIT_INDEX_FILE".into(), index.to_owned());
         }
-        let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
         let done = System::default()
-            .run(&Command::new(argv, DEADLINE).cwd(clone).env(env))?
+            .run(&Command::git(args, DEADLINE).cwd(clone).env(env))?
             .checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }

@@ -592,7 +592,7 @@ pub struct AwaitedEdited {
 impl From<Awaited> for Record {
     /// The kind every `co` that reads the log can take `item` in.
     fn from(item: Awaited) -> Record {
-        match item.recommend.is_yes_or_no() {
+        match matches!(item.recommend.as_str(), "yes" | "no") {
             true => Record::Awaited(item),
             false => Record::AwaitedChoice(item),
         }
@@ -853,6 +853,9 @@ pub struct SelfMergeEnded {
     /// What GitHub showed; for an end this co does not know, that nobody can tell.
     #[serde(deserialize_with = "PressSeen::known")]
     pub seen: Seen,
+    /// Whether it may start once more at its head: GitHub refused it though nothing was missing.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub again: bool,
 }
 
 /// One line of the messages log.

@@ -219,37 +219,61 @@ mod jobs {
         assert!(argv.contains(&"--paginate".to_owned()));
     }
 
-    /// GitHub's answers for four runs of this repository's macOS workflow, cut to a job's name, times and end.
-    /// Break: count a job cancelled on its machine as given up, or a run without jobs as one without a machine.
+    /// What GitHub notes on a job of a run that a person stopped.
+    const STOPPED: &str = r#"[
+        {"annotation_level": "failure", "message": "The run was canceled by @octocat."},
+        {"annotation_level": "failure", "message": "The operation was canceled."}
+    ]"#;
+
+    /// GitHub's answers for five runs of this repository's workflows, cut to a job's name, times and end.
+    /// Breaks: read no note of a job cut off on its machine, and a time limit's reads as a person's stop; or count that
+    /// stop as red, a job cancelled on its machine as given up, or a run without jobs as one without a machine.
     #[test]
     fn a_runs_jobs_say_what_became_of_its_tests() {
         let cases = [
             (
                 "two tries were given up and the third passed",
-                include_str!("fixtures/run-jobs/51263689290.json"),
+                "macos",
+                &[include_str!("fixtures/run-jobs/51263689290.json")][..],
                 Tested::Passed,
             ),
             (
                 "three tries were given up",
-                include_str!("fixtures/run-jobs/51236801451.json"),
+                "macos",
+                &[include_str!("fixtures/run-jobs/51236801451.json")],
                 Tested::NoMachine,
             ),
             (
                 "the time limit cut the tests off",
-                include_str!("fixtures/run-jobs/51264710235.json"),
+                "macos",
+                &[
+                    include_str!("fixtures/run-jobs/51264710235.json"),
+                    r#"[
+                        {"annotation_level": "failure", "message": "The job has exceeded the maximum execution time of 2m0s"},
+                        {"annotation_level": "failure", "message": "The operation was canceled."}
+                    ]"#,
+                ],
                 Tested::Red("Lints and tests on macOS".to_owned()),
             ),
             (
                 "a newer push came before it started",
-                include_str!("fixtures/run-jobs/51240823502.json"),
+                "macos",
+                &[include_str!("fixtures/run-jobs/51240823502.json")],
+                Tested::Open,
+            ),
+            (
+                "a person stopped it",
+                "ci",
+                &[include_str!("fixtures/run-jobs/51875964431.json"), STOPPED, STOPPED],
                 Tested::Open,
             ),
         ];
-        for (case, answer, tested) in cases {
-            let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        for (case, gate, answers, tested) in cases {
+            let answers: Vec<Answer> = answers.iter().map(|answer| Answer::ok(*answer)).collect();
+            let script = ScriptedGh::new(&answers);
             let jobs = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
-            assert_eq!(Gate("macos").tested(1, &jobs), tested, "{case}");
-            let failed = Gate("macos").failed(1, &jobs);
+            assert_eq!(Gate(gate).tested(1, &jobs), tested, "{case}");
+            let failed = Gate(gate).failed(1, &jobs);
             let red = failed.first().map(|job| Tested::Red(job.name.clone()));
             assert_eq!(
                 red,

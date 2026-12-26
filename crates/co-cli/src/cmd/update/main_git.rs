@@ -65,8 +65,7 @@ impl MainGit<'_> {
 
     /// What git prints in the main checkout, given `input`.
     pub(crate) fn fed(&self, args: &[&str], input: &str) -> Result<String, Refusal> {
-        let argv = ["git"].iter().chain(args).map(|&arg| arg.to_owned());
-        let git = Command::new(argv, CALL)
+        let git = Command::git(args, CALL)
             .cwd(self.main)
             .env(self.env.clone())
             .input(input);

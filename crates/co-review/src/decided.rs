@@ -82,7 +82,7 @@ impl Holdings for ReadStore {
 
     fn whole_task(&self, task: &Task, projects: &Projects) -> Result<WholeTask, CompanyError> {
         let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, day(self.now()));
+        let moment = Moment::at(self, day(self.now())).knowing([(task.id.clone(), task.open())]);
         Ok(WholeTask::of(task, &ledger.holding(task, projects, &moment)))
     }
 }

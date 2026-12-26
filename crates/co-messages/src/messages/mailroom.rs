@@ -577,6 +577,12 @@ impl Mailroom {
         self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))
     }
 
+    /// [`Mailroom::last_lines`] but for those whose merge by itself was started at their heads.
+    pub fn unstarted_lines(&self) -> impl Iterator<Item = &MergeLine> {
+        let started = |line: &MergeLine| line.sha.parse().is_ok_and(|head| self.was_self_merged(&line.pr, &head));
+        self.last_lines().filter(move |line| !started(line))
+    }
+
     /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
     pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))
@@ -597,9 +603,14 @@ impl Mailroom {
         self.index.self_merges.open()
     }
 
-    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
+    /// Whether the daemon started the merge of `pr` at `head` by itself and starts it there no more.
     pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         self.index.self_merges.was_started(pr, head)
+    }
+
+    /// Whether GitHub refused the first one of `pr` at `head`, so that the next is the last.
+    pub fn self_merges_again(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.self_merges.goes_again(pr, head)
     }
 
     /// Whether one of those in `repo` has not ended.
