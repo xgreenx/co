@@ -16,6 +16,7 @@ use co_cli::cmd::{
 };
 use co_core::{
     Env,
+    PrState,
     PullRequestRef,
     Refusal,
     Sha,
@@ -37,6 +38,7 @@ use co_store::order::Subtask;
 
 const BRANCH: &str = "design-T-0001-Menu";
 const LINK: &str = "https://github.com/acme/designs/pull/7";
+const CLOSED: &str = "https://github.com/acme/designs/pull/6";
 
 /// GitHub's side of a request; the first call of a [`Page::down`] one fails.
 #[derive(Default)]
@@ -95,7 +97,7 @@ fn opens(
 }
 
 /// Breaks: put another file into the commit or lose one; open the request as no draft; push a second commit where the call
-/// before died after the first; or open a second request beside an open one.
+/// before died after the first; take a closed request for the design's; or open a second one beside an open one.
 #[test]
 fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
     let root = tempfile::tempdir().expect("a folder");
@@ -131,6 +133,13 @@ fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
     };
     assert!(call.contains("--draft --repo acme/designs"), "{call}");
     assert!(call.contains(&format!("--head {BRANCH}")), "{call}");
+
+    let mut closed = opened(pull(CLOSED), HEAD);
+    closed.state = PrState::Closed;
+    github.prs.insert(BRANCH.to_owned(), closed);
+    let anew = Opening::default();
+    assert_eq!(opens(&origin, &github, &anew), Ok(pull(LINK)));
+    assert_eq!(anew.opened.lock().whole().len(), 1, "a new one");
 
     github
         .prs
