@@ -112,17 +112,15 @@ impl Round<'_> {
     ) -> Result<Ran, RoundError> {
         let mut room = Room::open()?;
         let mut codes: HashMap<&Name, Code> = HashMap::new();
-        for Ask { case, .. } in self.asks() {
+        for Ask { case, .. } in self.pairs() {
             if !codes.contains_key(&case.name) {
                 codes.insert(&case.name, room.code(&case.code)?);
             }
         }
         // What co asks today, by the role and the case.
         let mut today: HashMap<(&str, &Name), String> = HashMap::new();
-        for Ask { arm, case } in self.asks() {
-            if arm.asks == Asks::Today
-                && !today.contains_key(&(arm.role.as_str(), &case.name))
-            {
+        for Ask { arm, case } in self.pairs() {
+            if arm.asks == Asks::Today {
                 let role = RoleKey::from(arm.role.as_str());
                 let mut asked = String::new();
                 if let (Some(all), Some(code)) = (start.questions, codes.get(&case.name))
