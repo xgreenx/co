@@ -212,6 +212,25 @@ pub fn between(size: u8) -> bool {
     }
 }
 
+pub struct Holds<T>(T);
+
+impl<T> Holds<T> {
+    pub const FULL: u8 = 220;
+
+    pub fn new(one: T) -> Holds<T> {
+        drop(230);
+        Holds(one)
+    }
+
+    pub fn is_full(&self, size: u8) -> bool {
+        matches!(size, Self::FULL)
+    }
+}
+
+pub fn holds(one: impl Whole) -> bool {
+    Holds::new(one).is_full(1)
+}
+
 pub static BOTH: [&LazyLock<u8>; 1] = [&LAZY];
 
 pub fn takes_any<T>(one: impl Into<u8>, _: T) -> u8 {
@@ -286,6 +305,7 @@ const MAIN: &str = "fn main() {
     shop::least(1);
     shop::gives_one(1);
     shop::between(1);
+    shop::holds(1_u8);
     shop::waits_for_it();
     shop::goes_far();
     shop::in_closures(&[]);
@@ -525,6 +545,16 @@ fn the_one_type_of_a_trait_is_meant_by_any_name() -> Outcome {
 fn a_function_that_takes_any_type_is_reached() -> Outcome {
     let found = way("shop/src/lib.rs", "one.into() + 190", "one.into() + 191")?;
     assert_eq!(found, is("takes_any", "Command shop: gives_one < main"));
+    Ok(())
+}
+
+/// Break: take what a type is generic over for the type of an `impl`.
+#[test]
+fn a_method_of_a_type_that_takes_any_type_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "drop(230)", "drop(231)")?;
+    assert_eq!(found, is("Holds::new", "Command shop: holds < main"));
+    let found = way("shop/src/lib.rs", "FULL: u8 = 220", "FULL: u8 = 221")?;
+    assert_eq!(found, is("Holds::FULL", "Command shop: Holds::is_full < holds < main"));
     Ok(())
 }
 

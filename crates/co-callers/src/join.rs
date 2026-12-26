@@ -276,7 +276,12 @@ impl OnType {
 impl Written {
     fn read(name: &str) -> Option<Written> {
         // `other::<impl Word>::far`: an `impl` in another module than its type's.
-        let own_impl = plain(name).find_map(|(at, _)| name.get(at..)?.strip_prefix("::<impl "));
+        // Behind a type stands what that is generic over: `Reader::<impl Read>::new`.
+        let own_impl = plain(name).find_map(|(at, _)| {
+            let around = segments(name.get(..at)?).pop()?;
+            let inner = name.get(at..)?.strip_prefix("::<impl ")?;
+            around.starts_with(char::is_lowercase).then_some(inner)
+        });
         if let Some(inner) = own_impl.or_else(|| name.strip_prefix("<impl "))
             && !inner.starts_with("at ")
             && let Some((of, after)) = inner.split_at_checked(closing(inner)?)

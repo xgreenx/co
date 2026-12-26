@@ -350,6 +350,7 @@ impl Walk<'_> {
             head.push_str(&format!("[{}]", written(&text(implemented))));
         }
         let mut items = BTreeMap::new();
+        let known = self.source.written.len();
         for item in &whole.items {
             let (ident, ends, body) = match item {
                 ImplItem::Fn(function) => (&function.sig.ident, "().", true),
@@ -366,9 +367,15 @@ impl Walk<'_> {
             }
             items.insert(ident.to_string(), symbol);
         }
+        let of = path_of(&whole.self_ty);
+        for written in self.source.written.iter_mut().skip(known) {
+            if let (Some("Self"), Some(of)) = (written.path.first().map(String::as_str), &of) {
+                written.path.splice(..1, of.iter().cloned());
+            }
+        }
         self.source.impls.push(Impl {
             module: self.module.clone(),
-            of: path_of(&whole.self_ty),
+            of,
             implemented: whole.trait_.as_ref().and_then(|(implemented, _)| {
                 let last = implemented.segments.last()?;
                 let syn::PathArguments::AngleBracketed(over) = &last.arguments else {
