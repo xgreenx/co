@@ -476,7 +476,7 @@ fn a_member_reads_where_to_go_on_after_a_compaction_alone() -> Outcome {
     Ok(())
 }
 
-/// What a start prints for a member with no message, decision or stop fits in 2,300 characters. Break: print how a message
+/// What a start prints for a member with no message, decision or stop fits in 1,700 characters. Break: print how a message
 /// is answered, which stands beside each message.
 #[test]
 fn a_members_start_stays_short() -> Outcome {
@@ -484,7 +484,7 @@ fn a_members_start_stays_short() -> Outcome {
     hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
     let start = hall.card("developer", true)?.text;
     let length = start.chars().count();
-    assert!(length <= 2_300, "{length} characters:\n{start}");
+    assert!(length <= 1_700, "{length} characters:\n{start}");
     Ok(())
 }
 
