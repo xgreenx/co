@@ -9,7 +9,7 @@ use co_cli::cmd::daemon::reads::OwnersReads;
 use co_command::reads::{Answered, OwnersGh, READS, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{GitHubRoute, Read, Told};
 use co_messages::answer::{Asking, Identify};
 use co_sys::Process;
@@ -45,24 +45,33 @@ impl CommandRunner for Echo {
 
 /// The daemon's handler, in a company with an App.
 struct Desk {
-    reads: OwnersReads<Echo, SystemClock, FakeGitHub>,
+    reads: OwnersReads<Echo, SystemClock>,
     build: TempDir,
+    /// Its program goes with it.
+    _github: ScriptedGh,
 }
 
 impl Desk {
     fn new() -> Desk {
         let build = tempfile::tempdir().expect("a build folder");
         fs::write(build.path().join("app.toml"), APP).expect("the App's settings");
+        let github = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
         Desk {
             reads: OwnersReads {
-                gh: Some(OwnersGh::of(Echo, SystemClock, "gh".into(), "/home/ada".into())),
-                github: FakeGitHub::new(),
+                gh: Some(Arc::new(OwnersGh::of(
+                    Echo,
+                    SystemClock,
+                    "gh".into(),
+                    "/home/ada".into(),
+                ))),
+                github: github.gh(),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(Nobody),
                 },
             },
             build,
+            _github: github,
         }
     }
 

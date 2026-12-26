@@ -1,10 +1,12 @@
 //! Members' reads on the owner's login of GitHub, which the daemon alone holds: gh's, and those of `co`'s own commands.
 
+use std::sync::Arc;
+
 use co_command::ghapp::AppConfig;
 use co_command::reads::{self, Answered, Of, OwnersGh, ReadError, ReadRoute};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{Build, Clock, CommandRunner, Refusal};
-use co_github::{GitHub, GitHubRoute, Read, Told};
+use co_github::{Gh, GitHubRoute, Meter, Read, Told};
 use serde_json::value::RawValue;
 
 use super::installed::Installed;
@@ -16,11 +18,11 @@ const NO_SESSION: &str = "no session";
 const LONGEST: usize = 16 * 1024 * 1024;
 
 /// Runs a read for the installed `co` alone.
-pub struct OwnersReads<R, C, G> {
+pub struct OwnersReads<R, C> {
     /// What runs them; none for a daemon over a copy of the store.
-    pub gh: Option<OwnersGh<R, C>>,
+    pub gh: Option<Arc<OwnersGh<R, C>>>,
     /// What answers the reads of `co`'s own commands.
-    pub github: G,
+    pub github: Gh,
     /// The build whose `app.toml` names the accounts that the App is on.
     pub build: Build,
     /// Which callers may read.
@@ -35,7 +37,23 @@ struct Asker {
     member: String,
 }
 
-impl<R: CommandRunner, C: Clock, G: GitHub> OwnersReads<R, C, G> {
+/// Counts the calls that one read makes on the owner's login among its member's.
+struct Calls<R, C> {
+    gh: Arc<OwnersGh<R, C>>,
+    member: String,
+}
+
+impl<R: CommandRunner + Send + Sync, C: Clock + Send + Sync> Meter for Calls<R, C> {
+    fn call(&self) -> Result<(), String> {
+        self.gh.call(&self.member).map_err(|why| why.to_string())
+    }
+}
+
+impl<R, C> OwnersReads<R, C>
+where
+    R: CommandRunner + Send + Sync + 'static,
+    C: Clock + Send + Sync + 'static,
+{
     /// What gh prints for `read`. A refusal leaves the caller to its own gh, as long as the login is open to that;
     /// [`Answered::Spent`] does not.
     fn gh(&self, caller: &Caller, read: &reads::Read) -> Result<Answered, Refusal> {
@@ -67,20 +85,20 @@ impl<R: CommandRunner, C: Clock, G: GitHub> OwnersReads<R, C, G> {
         let (asker, gh) = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
         let repos = read.repos();
-        let allowed = gh.allow(&asker.member, read.counts(), &repos, |account| {
-            accounts.contains_key(account)
-        });
-        let asker = asker.name;
+        let allowed = gh.allow(&asker.member, &repos, |account| accounts.contains_key(account));
         let running = match allowed {
             Ok(running) => running,
             Err(error) => {
-                tracing::warn!(%asker, ?read, %error, "co daemon: a read of co's own is refused");
+                tracing::warn!(asker = %asker.name, ?read, %error, "co daemon: a read of co's own is refused");
                 return Self::refused(error).map(Told::Spent);
             }
         };
-        let told = read.of(&self.github);
+        let told = read.of(&self.github.metered(Calls {
+            gh: Arc::clone(gh),
+            member: asker.member.clone(),
+        }));
         drop(running);
-        tracing::info!(%asker, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
+        tracing::info!(asker = %asker.name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
         match &told {
             Told::Read(answer) if answer.get().len() > LONGEST => Err(Refusal::new(format!(
                 "the answer is longer than the {LONGEST} bytes the daemon gives"
@@ -90,7 +108,7 @@ impl<R: CommandRunner, C: Clock, G: GitHub> OwnersReads<R, C, G> {
     }
 
     /// Who `caller` is, and what counts its reads.
-    fn asker(&self, caller: &Caller) -> Result<(Asker, &OwnersGh<R, C>), Refusal> {
+    fn asker(&self, caller: &Caller) -> Result<(Asker, &Arc<OwnersGh<R, C>>), Refusal> {
         let name = self.installed.asker(caller)?;
         let Some(gh) = &self.gh else {
             return Err(Refusal::new("this daemon reads nothing on the owner's login"));
@@ -109,11 +127,10 @@ impl<R: CommandRunner, C: Clock, G: GitHub> OwnersReads<R, C, G> {
     }
 }
 
-impl<R, C, G> Handler for OwnersReads<R, C, G>
+impl<R, C> Handler for OwnersReads<R, C>
 where
-    R: CommandRunner + Send + Sync,
-    C: Clock + Send + Sync,
-    G: GitHub + Send,
+    R: CommandRunner + Send + Sync + 'static,
+    C: Clock + Send + Sync + 'static,
 {
     fn routes(&self) -> &'static [&'static str] {
         &[ReadRoute::NAME, GitHubRoute::NAME]

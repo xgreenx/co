@@ -47,6 +47,7 @@ pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};
 pub use github::gh::{COMPARE_FILES, Gh, PR_FILES};
 pub use github::login::Login;
 pub use github::merging::Merging;
+pub use github::meter::Meter;
 pub use github::mirror::{Brought, FetchLogin, Mirror, Mirrors, Source};
 pub use github::object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use github::pause::Quota;

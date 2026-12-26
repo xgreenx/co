@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::slice;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ use crate::github::graphql::{
     NewestRaw, OPEN, OpenRaw, PathsRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw, TipsRaw,
 };
 use crate::github::listed::ViewedPr;
+use crate::github::meter::Meter;
 use crate::github::pause::Pauses;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
@@ -59,7 +60,7 @@ const RUNS: usize = 30;
 /// every minute while the PR waits at its merge turn.
 pub struct Gh {
     pub(crate) api: Api,
-    files: Mutex<HashMap<String, KeptFiles>>,
+    files: Arc<Mutex<HashMap<String, KeptFiles>>>,
     /// What tests each main branch.
     mains: Vec<MainRow>,
 }
@@ -82,15 +83,16 @@ impl Gh {
         Self {
             api: Api {
                 tool: Tool::new(gh),
-                pauses: Pauses::default(),
+                pauses: Arc::default(),
                 counts: Counts::default(),
                 tokens: None,
                 reserve: false,
                 app_alone: false,
                 connections: None,
-                rates: Rates::default(),
+                rates: Arc::default(),
+                meter: None,
             },
-            files: Mutex::new(HashMap::new()),
+            files: Arc::default(),
             mains: Vec::new(),
         }
     }
@@ -112,7 +114,7 @@ impl Gh {
     pub fn with_pause(self, pause: Duration) -> Self {
         Self {
             api: Api {
-                pauses: Pauses::of(pause),
+                pauses: Arc::new(Pauses::of(pause)),
                 ..self.api
             },
             ..self
@@ -123,7 +125,7 @@ impl Gh {
     pub fn reading_with(self, tokens: impl ReadTokens + 'static) -> Self {
         Self {
             api: Api {
-                tokens: Some(Box::new(tokens)),
+                tokens: Some(Arc::new(tokens)),
                 ..self.api
             },
             ..self
@@ -134,7 +136,7 @@ impl Gh {
     pub fn over(self, connections: Connections) -> Self {
         Self {
             api: Api {
-                connections: Some(connections),
+                connections: Some(Arc::new(connections)),
                 ..self.api
             },
             ..self
@@ -146,6 +148,18 @@ impl Gh {
         Self {
             api: Api { counts, ..self.api },
             ..self
+        }
+    }
+
+    /// The same, sharing all that this one knows, with each call on the login `gh` holds let out by `meter`.
+    pub fn metered(&self, meter: impl Meter + 'static) -> Self {
+        Self {
+            api: Api {
+                meter: Some(Arc::new(meter)),
+                ..self.api.clone()
+            },
+            files: Arc::clone(&self.files),
+            mains: self.mains.clone(),
         }
     }
 

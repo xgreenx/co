@@ -946,11 +946,11 @@ impl Daemon {
     }
 
     /// What reads on the owner's login for the members that `identify` names; over a copy of the store it reads nothing.
-    pub fn owners_reads(&self, identify: Arc<dyn Identify>) -> OwnersReads<System, SystemClock, Gh> {
+    pub fn owners_reads(&self, identify: Arc<dyn Identify>) -> OwnersReads<System, SystemClock> {
         let gh = Env::current().real_tool("gh", &self.main);
         let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
         OwnersReads {
-            gh: (self.serves == Serves::Company).then_some(gh),
+            gh: (self.serves == Serves::Company).then(|| Arc::new(gh)),
             // A verdict waits for no limit of the App's.
             github: self
                 .serves

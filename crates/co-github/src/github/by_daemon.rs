@@ -28,8 +28,6 @@ use crate::github::{GitHub, Result};
 /// How long a command waits for the daemon's answer: it looks at the login's limit and at who may read the repository
 /// before the read, which takes several calls of GitHub.
 const ANSWERS: Duration = Duration::from_secs(185);
-/// How many pull requests of a list count as one read.
-const LISTED: usize = 10;
 
 /// `github.read`: one read of GitHub.
 pub struct GitHubRoute;
@@ -67,6 +65,7 @@ impl From<GitHubError> for Told {
     fn from(error: GitHubError) -> Told {
         match error {
             GitHubError::Capped { what, listed, cap } => Told::Capped { what, listed, cap },
+            GitHubError::Spent(why) => Told::Spent(why),
             error => Told::Unread(Cause::from(&error)),
         }
     }
@@ -253,11 +252,6 @@ impl Read {
             | Read::PrText { pr }
             | Read::IssueText { issue: pr } => vec![&pr.repo],
         }
-    }
-
-    /// What it counts as among a member's reads.
-    pub fn counts(&self) -> usize {
-        self.repos().len().div_ceil(LISTED).max(1)
     }
 
     /// What `github` answers.

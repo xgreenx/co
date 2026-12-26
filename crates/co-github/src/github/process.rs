@@ -12,6 +12,7 @@ use crate::github::error::GitHubError;
 pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
 
 /// A program `co` reads through, each call bounded by its deadline.
+#[derive(Clone)]
 pub(crate) struct Tool {
     program: PathBuf,
     pub(crate) env: Env,

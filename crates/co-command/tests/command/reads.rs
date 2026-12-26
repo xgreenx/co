@@ -3,9 +3,7 @@
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 
-use co_command::reads::{
-    AT_ONCE, Answered, Here, MOST, NoRead, Of, OwnersGh, PAGED, READS, RESERVE, Read, ReadError, Shown,
-};
+use co_command::reads::{AT_ONCE, Answered, Here, MOST, NoRead, Of, OwnersGh, READS, RESERVE, Read, ReadError, Shown};
 use co_core::{Clock, Command, CommandRunner, Done, Repo, RunError};
 use co_fixtures::clock::Hands;
 use jiff::{SignedDuration, Timestamp};
@@ -147,6 +145,10 @@ fn no_other_call_is_a_read() {
         "api users/ada/received_events",
         "api orgs/ada/repos/x",
         "pr list --limit many",
+        "api repos/o/r/pulls --paginate --include",
+        "api repos/o/r/pulls --paginate --template x",
+        "api repos/o/r/pulls --paginate --slurp --jq .",
+        "api repos/o/r/pulls --slurp",
         "pr list --limit 0",
         "pr list --limit 1001",
         "api search/code?q=a",
@@ -349,15 +351,13 @@ fn a_look_that_failed_says_so() {
     }
 }
 
-/// Break: count each member's reads in one, or a read through all pages as one.
+/// Break: count each member's reads in one.
 #[test]
 fn a_member_has_so_many_reads_in_an_hour() {
     let (gh, clock) = (Gh::of("private", b""), Hands::at(noon()));
     let reads = owners(&gh, clock.clone());
-    let (one, paged) = (read("pr view 9"), read("api repos/ada/company/pulls --paginate"));
-    let (one, paged) = (one.expect("a read"), paged.expect("a read"));
-    reads.read("dev-1", &paged, on_ada).expect("an answer");
-    for _ in PAGED..READS {
+    let one = read("pr view 9").expect("a read");
+    for _ in 0..READS {
         reads.read("dev-1", &one, on_ada).expect("an answer");
     }
     let spent = reads.read("dev-1", &one, on_ada);
@@ -405,6 +405,137 @@ fn a_long_list_counts_its_pages() {
     }
 }
 
+/// GitHub's list of so many pages, one after the other, each as gh prints it with its heads.
+#[derive(Clone)]
+struct Pages {
+    started: Arc<Mutex<Vec<String>>>,
+    all: usize,
+}
+
+impl Pages {
+    fn of(all: usize) -> Pages {
+        Pages {
+            started: Arc::default(),
+            all,
+        }
+    }
+}
+
+impl CommandRunner for Pages {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let line = command.argv().join(" ");
+        let mut started = self.started.lock().expect("the calls");
+        let mut stdout = "{}".to_owned();
+        if !line.ends_with(" rate_limit") {
+            started.push(line);
+            let page = started.len();
+            let link = |page: usize, rel: &str| {
+                format!("<https://api.github.com/repositories/1/pulls?per_page=100&page={page}>; rel=\"{rel}\"")
+            };
+            let mut links = vec![link(1, "prev")];
+            links.extend((page < self.all).then(|| link(page + 1, "next")));
+            let links = links.join(", ");
+            stdout = format!("HTTP/2.0 200 OK\r\nLink: {links}\r\nX-Other: 1\r\n\r\n[{page},\"]\"]");
+        }
+        Ok(Done {
+            program: "gh".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// gh by itself asks for pages until its time is up. Break: hand it `--paginate`, take a caller's size of a page, or
+/// lose what the caller sent beside it.
+#[test]
+fn a_route_s_pages_are_asked_for_one_by_one() {
+    let gh = Pages::of(3);
+    let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
+    let shown = |line: &str| {
+        let shown = reads.read("dev-1", &read(line).expect("a read"), on_ada);
+        gh.started.lock().expect("the calls").drain(..).for_each(drop);
+        shown.expect("an answer").out
+    };
+    let asked = "api repos/ada/company/pulls?state=all&per_page=1 --paginate -X GET -f base=main -f per_page=2";
+    reads
+        .read("dev-1", &read(asked).expect("a read"), on_ada)
+        .expect("an answer");
+    let first = "gh api --method=GET --raw-field=base=main --include -- repos/ada/company/pulls?state=all&per_page=100";
+    let next = |page| format!("gh api --method=GET --include -- repos/ada/company/pulls?per_page=100&page={page}");
+    let started: Vec<_> = gh.started.lock().expect("the calls").drain(..).collect();
+    assert_eq!(started, [first.to_owned(), next(2), next(3)]);
+
+    assert_eq!(
+        shown("api repos/ada/company/pulls --paginate"),
+        r#"[1,"]",2,"]",3,"]"]"#
+    );
+    assert_eq!(
+        shown("api repos/ada/company/pulls --paginate --slurp"),
+        r#"[[1,"]"],[2,"]"],[3,"]"]]"#
+    );
+    assert_eq!(
+        shown("api repos/ada/company/pulls --paginate --jq ."),
+        r#"[1,"]"][2,"]"][3,"]"]"#
+    );
+}
+
+/// Break: go on for as long as GitHub names a next page, count such a read as one, or give a part of the list as all.
+#[test]
+fn a_route_with_too_many_pages_ends_at_the_most_and_counts_each() {
+    let gh = Pages::of(usize::MAX);
+    let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
+    let all = read("api repos/ada/company/pulls --paginate").expect("a read");
+    let one = read("api repos/ada/company/pulls").expect("a read");
+    let more = reads.read("dev-1", &all, on_ada);
+    assert!(matches!(more, Err(ReadError::More)), "{more:?}");
+    let pages = MOST / 100;
+    assert_eq!(gh.started.lock().expect("the calls").len(), pages);
+    for _ in pages..READS {
+        reads.read("dev-1", &one, on_ada).expect("an answer");
+    }
+    assert!(matches!(reads.read("dev-1", &one, on_ada), Err(ReadError::Spent(_))));
+}
+
+/// A gh whose look at the login's limit never ends in time.
+#[derive(Clone, Default)]
+struct NoLook(Arc<Mutex<Vec<String>>>);
+
+impl CommandRunner for NoLook {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let line = command.argv().join(" ");
+        let look = line.ends_with(" rate_limit");
+        self.0.lock().expect("the calls").push(line);
+        match look {
+            true => Err(RunError::Timeout {
+                program: "gh".to_owned(),
+                deadline: command.deadline(),
+            }),
+            false => Ok(Done {
+                program: "gh".to_owned(),
+                code: Some(0),
+                signal: None,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            }),
+        }
+    }
+}
+
+/// Break: refuse a read whose look failed, or look again at each.
+#[test]
+fn a_look_at_the_limit_that_fails_holds_nobody() {
+    let (gh, one) = (NoLook::default(), read("pr view 9").expect("a read"));
+    let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
+    for _ in 0..3 {
+        reads.read("dev-1", &one, on_ada).expect("an answer");
+    }
+    let started = gh.0.lock().expect("the calls");
+    let looks = started.iter().filter(|line| line.ends_with(" rate_limit")).count();
+    assert_eq!((looks, started.len() - looks), (1, 3), "{started:?}");
+}
+
 /// Break: look at one of the two limits alone, ask for them at each read, or keep them for good.
 #[test]
 fn members_leave_the_login_what_merges_need() {
@@ -427,7 +558,7 @@ fn members_leave_the_login_what_merges_need() {
             refused.spent() && matches!(refused, ReadError::Reserved(_)),
             "{refused}"
         );
-        let own = reads.allow("dev-1", 1, &[], on_ada).expect_err("a refusal");
+        let own = reads.call("dev-1").expect_err("a refusal");
         assert!(matches!(own, ReadError::Reserved(_)), "{own}");
         let rate = read("api rate_limit").expect("a read");
         assert!(reads.read("dev-1", &rate, on_ada).is_ok(), "the limit itself is shown");

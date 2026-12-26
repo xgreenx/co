@@ -155,7 +155,9 @@ impl Route {
         Route(match args {
             ["api", "graphql", .., query] => format!("graphql {}", Route::query(query)),
             ["api", "-X", method, path, ..] => format!("{method} {}", Route::path(path)),
-            ["api", "--paginate" | "-H", rest @ ..] => rest.last().map(|path| Route::path(path)).unwrap_or_default(),
+            ["api", "--paginate" | "--include" | "-H", rest @ ..] => {
+                rest.last().map(|path| Route::path(path)).unwrap_or_default()
+            }
             ["api", path, ..] => Route::path(path),
             [command, what, ..] => format!("{command} {what}"),
             args => args.join(" "),

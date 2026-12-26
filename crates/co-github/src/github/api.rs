@@ -1,6 +1,7 @@
 //! The calls of `gh`, and the App's reads over connections: what a command prints, GitHub's REST answers with all their pages, and GraphQL.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 use std::thread;
 
 use co_core::{PullRequestRef, Repo, ScopedAnswer, UrlPath};
@@ -9,10 +10,11 @@ use serde::de::DeserializeOwned;
 use crate::github::answers::{Answers, Unread};
 use crate::github::asks::Asks;
 use crate::github::beside::Beside as _;
-use crate::github::connection::{Connections, Reply};
+use crate::github::connection::{Connections, Links, PAGES, Reply};
 use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, InRepository, Nodes};
+use crate::github::meter::Meter;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Done, Run, Tool};
 use crate::github::rate::Rates;
@@ -24,21 +26,24 @@ use crate::github::{ByPr, Result};
 const AT_ONCE: usize = 8;
 
 /// `gh`, asked for text, JSON, REST routes and GraphQL.
+#[derive(Clone)]
 pub(crate) struct Api {
     pub(crate) tool: Tool,
-    pub(crate) pauses: Pauses,
+    pub(crate) pauses: Arc<Pauses>,
     /// The calls it asked.
     pub(crate) counts: Counts,
     /// The App's reading tokens; none in a company without an App.
-    pub(crate) tokens: Option<Box<dyn ReadTokens>>,
+    pub(crate) tokens: Option<Arc<dyn ReadTokens>>,
     /// Whether the login `gh` holds reads once the App's limit is used up.
     pub(crate) reserve: bool,
     /// Whether the App reads alone: nothing is asked on the login `gh` holds.
     pub(crate) app_alone: bool,
     /// What carries the App's reads; without it `gh` does.
-    pub(crate) connections: Option<Connections>,
+    pub(crate) connections: Option<Arc<Connections>>,
     /// What GitHub said of the App's limits on the connections.
-    pub(crate) rates: Rates,
+    pub(crate) rates: Arc<Rates>,
+    /// What hears of each call on the login `gh` holds.
+    pub(crate) meter: Option<Arc<dyn Meter>>,
 }
 
 impl Api {
@@ -110,7 +115,40 @@ impl Api {
                 Ok(self.reply(connections, app, asks)?.body)
             });
         }
-        self.printed(&args, app)
+        match asks {
+            Asks::Pages(_) if app.is_none() && self.meter.is_some() => self.walked(asks.route()),
+            _ => self.printed(&args, app),
+        }
+    }
+
+    /// Every page of `route`, a list on the login `gh` holds, one after the other. Each is a call of its own, so that
+    /// the meter hears of each: `gh --paginate` goes on by itself.
+    fn walked(&self, mut route: String) -> Result<String> {
+        let mut text = String::new();
+        for _ in 0..PAGES {
+            let out = self.printed(&["api", "--include", &route], None)?;
+            let shape = || GitHubError::Shape {
+                what: route.clone(),
+                answer: head(&out),
+            };
+            let (heads, body) = out.split_once("\r\n\r\n").ok_or_else(shape)?;
+            text.push_str(body);
+            text.push('\n');
+            let mut links = heads.lines().filter_map(|line| line.split_once(": "));
+            let link = links.find(|(name, _)| name.eq_ignore_ascii_case("link"));
+            let Some(next) = link.and_then(|(_, link)| Links(link).next()) else {
+                return Ok(text);
+            };
+            let next = next
+                .strip_prefix("https://api.github.com/")
+                .ok_or_else(shape)?
+                .to_owned();
+            route = next;
+        }
+        Err(GitHubError::Shape {
+            what: route,
+            answer: format!("a list of more than {PAGES} pages"),
+        })
     }
 
     /// What `gh <args>` prints; an error when it fails.
@@ -133,6 +171,9 @@ impl Api {
             return Err(GitHubError::OwnersLogin);
         }
         self.pauses.ask(account, Quota::of(args), || {
+            if let (Some(meter), None) = (&self.meter, account) {
+                meter.call().map_err(GitHubError::Spent)?;
+            }
             let answer = ask();
             self.counts.note(Payer::of(account), args, &answer);
             answer

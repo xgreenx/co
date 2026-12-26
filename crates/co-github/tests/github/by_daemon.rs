@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::Path;
 use std::slice;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use co_core::daemon::{Daemon, Route as _, Unanswered};
@@ -11,8 +12,8 @@ use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, ci_at, opened};
 use co_github::{
     Activity, Association, Cause, CheckStands, Committed, Compare, DaemonReads, FileDiff, Gh, GitHub, GitHubError,
-    GitHubReview, GitHubRoute, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged, Note,
-    OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
+    GitHubReview, GitHubRoute, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged, Meter,
+    Note, OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
     Settlement, Title, Told, Touched,
 };
 use serde_json::value::{RawValue, to_raw_value};
@@ -510,12 +511,48 @@ fn a_caller_names_neither_the_base_of_a_request_nor_a_head_it_left() {
     assert_eq!(files.expect("the files on its own base"), ["src/a.rs"]);
 }
 
-/// Break: leave a repository out, or count a long list as one read.
+/// Break: leave a repository out.
 #[test]
 fn a_read_names_all_it_shows() {
     let link = |n: usize| format!("https://github.com/acme/r{n}/pull/1").parse().expect("a link");
     let prs: Vec<PullRequestRef> = (0..21).map(link).collect();
-    let read = Read::Checks { prs };
-    assert_eq!((read.repos().len(), read.counts()), (21, 3));
-    assert_eq!(Read::Heads { prs: Vec::new() }.counts(), 1);
+    assert_eq!(Read::Checks { prs }.repos().len(), 21);
+}
+
+/// Lets out as many calls as it holds.
+struct Purse(AtomicUsize);
+
+impl Meter for Purse {
+    fn call(&self) -> Result<(), String> {
+        let left = self
+            .0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1));
+        left.map(drop).map_err(|_| "used up".to_owned())
+    }
+}
+
+/// Break: count a list as one call, however many pages it has, or follow a page without its count.
+#[test]
+fn each_page_on_the_owners_login_is_a_call_of_its_own() {
+    let page = |next: &str, body: &str| Answer::ok(format!("HTTP/2.0 200 OK\r\nLink: {next}\r\n\r\n{body}"));
+    let next = "<https://api.github.com/repositories/1/pulls/7/reviews?page=2>; rel=\"next\"";
+    let last = "<https://api.github.com/repositories/1/pulls/7/reviews?page=1>; rel=\"prev\"";
+    let read = Read::Reviews { pr: pr() };
+    for (calls, whole) in [(2, true), (1, false), (0, false)] {
+        let gh = ScriptedGh::new(&[page(next, "[]"), page(last, "[]")]);
+        let told = read.of(&gh.gh().metered(Purse(AtomicUsize::new(calls))));
+        match whole {
+            true => assert!(matches!(told, Told::Read(_)), "{told:?}"),
+            false => assert!(matches!(&told, Told::Spent(why) if why == "used up"), "{told:?}"),
+        }
+        assert_eq!(gh.tokens().len(), calls);
+    }
+}
+
+/// Break: count what the App reads on its own limit.
+#[test]
+fn the_apps_calls_ask_no_meter() {
+    let gh = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
+    let github = gh.gh().reading_with(Installed).metered(Purse(AtomicUsize::new(0)));
+    assert_eq!(github.repo_default_branch(&repo("acme/r")).expect("the App's"), "main");
 }
