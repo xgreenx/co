@@ -8,6 +8,7 @@ use std::{
     fmt,
     fs,
     process::ExitCode,
+    slice,
     time::{
         Duration,
         Instant,
@@ -22,6 +23,7 @@ use co_core::{
 };
 use co_messages::queue::QueueCheck;
 use co_research::{
+    Dollars,
     Ended,
     Judged,
     Name,
@@ -40,7 +42,12 @@ use co_research::{
 };
 use co_review::sets::Questions;
 use co_roles::roles::AGENTS;
-use co_store::roster::Directory;
+use co_staff::agent::Cents;
+use co_store::roster::{
+    Agreed,
+    Change,
+    Directory,
+};
 use co_watch::pace::{
     Ahead,
     Budget,
@@ -59,6 +66,9 @@ use crate::{
     main_head::MainHead,
 };
 
+/// What the store's commit calls the manager's yes.
+const AGREED: &str = "agreed";
+
 /// The research commands.
 #[derive(Debug, Subcommand)]
 pub enum ResearchCommand {
@@ -73,7 +83,7 @@ pub enum ResearchCommand {
         name: Name,
         /// The most the round may cost, in dollars at list price.
         #[arg(long)]
-        dollars: f64,
+        dollars: Dollars,
     },
     /// Starts all agents of the next round at once, then a judge for each answer, and prints the table. It ends within ten
     /// minutes, with what is there.
@@ -95,15 +105,20 @@ pub enum ResearchCommand {
 }
 
 impl Command for ResearchCommand {
-    /// It writes nothing of the store's, so it never waits on a queue.
+    /// The manager's yes alone writes the store.
     fn queue(&self) -> QueueCheck {
-        QueueCheck::Read
+        match self {
+            ResearchCommand::Agree { .. } => QueueCheck::Forward,
+            ResearchCommand::New { .. }
+            | ResearchCommand::Run { .. }
+            | ResearchCommand::Show { .. } => QueueCheck::Read,
+        }
     }
 
     fn run(
         self,
         ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
+        checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let build = ctx.company.build();
         let settings = ResearchToml::of(build)?.ok_or_else(|| {
@@ -128,16 +143,26 @@ impl Command for ResearchCommand {
             ResearchCommand::Agree { name, dollars } => {
                 let research = Research::at(&researches, &name);
                 research.plan(&build.roles()?)?;
-                let directory = Directory::load(ctx.company.reader()?)?;
-                if !directory.manages(ctx.company.session()?) {
+                let store = ctx.company.store(&checked)?;
+                let session = ctx.company.session()?;
+                if !Directory::managed_by(store, session)? {
                     return Err(Refusal::new(
                         "co research: the manager alone says yes to what a round costs",
                     ));
                 }
-                let agreed = research.agree(dollars)?;
+                let agreed = Agreed {
+                    at: ctx.company.now().into(),
+                    research: name.to_string(),
+                    round: research.next_number()?,
+                    cents: dollars.0.0,
+                    by: session.id.clone(),
+                };
+                let round = agreed.round;
+                let agreed = Change::Agreed(agreed);
+                store.write(|write| write.add_rows(slice::from_ref(&agreed), AGREED))?;
                 ctx.out.print(format_args!(
-                    "Round {} of {name} may cost ${dollars:.2}.\n",
-                    agreed.round
+                    "Round {round} of {name} may cost ${:.2}.\n",
+                    f64::from(dollars)
                 ))?;
             }
             ResearchCommand::Run { name, arms, cases } => {
@@ -147,17 +172,30 @@ impl Command for ResearchCommand {
                 let part = Part { arms, cases };
                 let price = plan.round(&part, &past)?.price(&past, &settings);
                 let ahead = Budget::of(build)?.ahead(home, ctx.company.now());
-                if let Some(yes) = Yes::to(&price, &settings, &ahead)
-                    && !research.agreed(&price)?
-                {
+                let roster = ctx.company.reader()?.roster()?;
+                let agreed = roster
+                    .agreed
+                    .get(&(name.to_string(), research.next_number()?))
+                    .map(|agreed| Dollars(Cents(agreed.cents)));
+                let yes = Yes::to(&price, &settings, &ahead);
+                let cap = match (&yes, agreed) {
+                    (Some(_), None) => None,
+                    _ => price.cap(&settings, agreed),
+                };
+                let Some(cap) = cap else {
+                    let yes = yes.map_or_else(
+                        || "The manager agreed to less than it may need.".to_owned(),
+                        |yes| yes.to_string(),
+                    );
                     return Err(Refusal::new(format!(
                         "co research: {yes} It is said with `co research agree {name} --dollars {}`.",
-                        price.round.ceil()
+                        price.most().ceil()
                     )));
-                }
+                };
                 let cards = Cards::of(&ctx.company, &plan)?;
                 let questions = Questions::of(build)?;
                 let round = research.begin(&plan, &part, &past)?;
+                let shares = round.shares(cap);
                 let folder = research.next_round()?;
                 let began = Instant::now();
                 let start = Start {
@@ -167,12 +205,12 @@ impl Command for ResearchCommand {
                     cards: &cards.0,
                     questions: questions.as_ref(),
                     within: WITHIN,
-                    // A round above its limit starts on a yes to its price.
-                    each_step: round.step_share(price.round.max(settings.round_dollars)),
+                    each_step: shares.step,
                 };
                 let ran = round.run(&folder, &start)?;
                 let judges = Start {
                     within: ROUND.saturating_sub(began.elapsed()),
+                    each_step: shares.judge,
                     ..start
                 };
                 let judged = folder.judge(&plan, &ran.drawn, &judges)?;
@@ -233,10 +271,11 @@ impl Next<'_> {
         let round = plan.round(&Part::default(), past)?;
         let price = round.price(past, settings);
         let mut told = format!(
-            "{}\nThe next round asks for {} answers at once, for about ${:.2}:\n",
+            "{}\nThe next round asks for {} answers at once, for about ${:.2}, at most ${:.2}:\n",
             plan.question.trim(),
             round.asks().count(),
-            price.round
+            price.round,
+            price.most()
         );
         for arm in &plan.arms {
             let pairs = round.pairs().iter().filter(|ask| ask.arm == arm);

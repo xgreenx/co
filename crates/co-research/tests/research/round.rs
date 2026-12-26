@@ -1,17 +1,22 @@
 //! Which round may start, and what may not change after it.
 
+use co_core::Build;
 use co_research::{
     Broken,
+    Dollars,
     Drawn,
     Ended,
+    NoDollars,
     NoRound,
     Part,
     Past,
     Plan,
     Price,
     ResearchError,
+    ResearchToml,
     Run,
 };
+use co_staff::agent::Cents;
 
 use crate::plan::{
     Desk,
@@ -215,22 +220,47 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
     assert_eq!((past.steps, past.dollars), ((1, 1.2), 2.0));
 }
 
-/// Breaks: let one yes start every later round; or let it start one that costs more.
+/// Breaks: let a round cost more than the manager agreed to, or than what is left of the research; or count a yes to less
+/// than the round may need.
 #[test]
-fn a_yes_is_for_one_round_up_to_its_price() {
+fn a_round_costs_no_more_than_was_agreed_or_than_both_limits_leave() {
+    // The sample's limits: 25 dollars a round, 75 a research.
+    let settings = ResearchToml::of(&Build::compiled()).unwrap().unwrap();
+    let cap = |round, before, agreed: Option<&str>| {
+        let agreed = agreed.map(|typed| typed.parse().unwrap());
+        Price { round, before }.cap(&settings, agreed)
+    };
+    assert_eq!(cap(4.0, 0.0, None), Some(25.0));
+    assert_eq!(cap(4.0, 65.0, None), Some(10.0));
+    assert_eq!(cap(4.0, 70.0, None), None);
+    assert_eq!(cap(4.0, 70.0, Some("6")), Some(6.0));
+    assert_eq!(cap(40.0, 0.0, Some("60")), Some(60.0));
+    assert_eq!(cap(40.0, 0.0, Some("59")), None);
+}
+
+/// Break: take what is no sum for a yes.
+#[test]
+fn a_yes_is_to_a_sum_above_zero_with_an_end() {
+    for typed in ["inf", "NaN", "0", "-5", "0.001", "1e12", "much"] {
+        assert_eq!(typed.parse::<Dollars>(), Err(NoDollars), "{typed}");
+    }
+    assert_eq!("30.5".parse(), Ok(Dollars(Cents(3050))));
+}
+
+/// Breaks: give a judge as much as an agent; give an agent no more than a mean step; or share out more than the round has.
+#[test]
+fn an_agent_has_more_than_a_mean_step_and_all_shares_fit_the_round() {
     let desk = Desk::ready();
-    let costs = |round| Price { round, before: 0.0 };
-    assert!(
-        !desk.research.agreed(&costs(1.0)).unwrap(),
-        "nobody said yes"
-    );
-    let agreed = desk.research.agree(36.0).unwrap();
-    assert_eq!((agreed.round, agreed.dollars), (1, 36.0));
-    let within = [36.0, 36.5].map(|round| desk.research.agreed(&costs(round)).unwrap());
-    assert_eq!(within, [true, false]);
-    desk.research.next_round().unwrap();
-    assert!(
-        !desk.research.agreed(&costs(1.0)).unwrap(),
-        "the round after it"
-    );
+    let plan = desk.plan().unwrap();
+    let round = plan.round(&Part::default(), &Past::default()).unwrap();
+    let price = Price {
+        round: 12.0,
+        before: 0.0,
+    };
+    let shares = round.shares(price.most());
+    // Twelve answers of one step, a dollar each with its judge.
+    assert_eq!(round.asks().count(), 12);
+    assert_eq!(shares.step, Cents(120));
+    assert_eq!(shares.judge, Cents(30));
+    assert!(12 * (shares.step.0 + shares.judge.0) <= 1800);
 }

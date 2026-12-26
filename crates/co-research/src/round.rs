@@ -3,9 +3,11 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    str::FromStr,
 };
 
 use co_core::Refuses;
+use co_staff::agent::Cents;
 use thiserror::Error;
 
 use crate::{
@@ -79,10 +81,51 @@ impl Past {
     }
 }
 
+/// How many times its price a round may cost: an answer costs more than the mean about every second time.
+const SPREAD: f64 = 1.5;
+/// What a judge may cost as a part of what a step may.
+const JUDGE: f64 = 0.25;
+
+/// A sum that somebody says yes to, in dollars at list price: above zero, and with an end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Dollars(pub Cents);
+
+/// What is typed is no such sum.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[error("a sum in dollars above zero, such as 30, and at most a million")]
+pub struct NoDollars;
+
+impl FromStr for Dollars {
+    type Err = NoDollars;
+
+    fn from_str(typed: &str) -> Result<Dollars, NoDollars> {
+        let cents = typed.parse::<f64>().map_err(|_| NoDollars)? * 100.0;
+        match (1.0..=100_000_000.0).contains(&cents) {
+            true => Ok(Dollars(Cents(cents as u32))),
+            false => Err(NoDollars),
+        }
+    }
+}
+
+impl From<Dollars> for f64 {
+    fn from(Dollars(Cents(cents)): Dollars) -> f64 {
+        f64::from(cents) / 100.0
+    }
+}
+
+/// What each step of an agent and each judge may cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shares {
+    /// A step; one that costs less leaves more to the next of its agent.
+    pub step: Cents,
+    /// A judge.
+    pub judge: Cents,
+}
+
 /// What a round costs, in dollars at list price.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Price {
-    /// The round itself.
+    /// The round itself, by what a step cost on average.
     pub round: f64,
     /// The rounds before it.
     pub before: f64,
@@ -98,17 +141,30 @@ pub enum Over {
 }
 
 impl Price {
-    /// The limit of `settings` that the round goes above.
+    /// The most the round needs, where its answers cost more than the mean.
+    pub fn most(&self) -> f64 {
+        self.round * SPREAD
+    }
+
+    /// What the round may cost in all: the sum that the manager `agreed` to, else what both limits of `settings` leave. None
+    /// where that is less than it needs.
+    pub fn cap(&self, settings: &ResearchToml, agreed: Option<Dollars>) -> Option<f64> {
+        let left = settings.research_dollars - self.before;
+        let cap = agreed.map_or(settings.round_dollars.min(left), f64::from);
+        (self.most() <= cap).then_some(cap)
+    }
+
+    /// The limit of `settings` that the round may go above.
     pub fn over(&self, settings: &ResearchToml) -> Option<Over> {
         let ResearchToml {
             round_dollars: round,
             research_dollars: research,
             ..
         } = *settings;
-        if self.round > round {
+        if self.most() > round {
             return Some(Over::Round(round));
         }
-        (self.before + self.round > research).then_some(Over::Research(research))
+        (self.before + self.most() > research).then_some(Over::Research(research))
     }
 }
 
@@ -240,6 +296,16 @@ impl<'p> Round<'p> {
         Price {
             round: steps as f64 * step,
             before: past.dollars,
+        }
+    }
+
+    /// What each step and each judge may cost for the whole round to cost no more than `cap` dollars.
+    pub fn shares(&self, cap: f64) -> Shares {
+        let steps: usize = self.asks().map(|ask| ask.arm.asks.steps()).sum();
+        let step = cap * 100.0 / (steps as f64 + self.asks().count() as f64 * JUDGE);
+        Shares {
+            step: Cents(step as u32),
+            judge: Cents((step * JUDGE) as u32),
         }
     }
 }

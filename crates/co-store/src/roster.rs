@@ -167,6 +167,8 @@ pub enum Change {
     },
     /// This machine's builds were made slow, or fast again.
     Quiet(Quieted),
+    /// A manager said yes to what one round of a research may cost.
+    Agreed(Agreed),
     /// A member's session runs another conversation since.
     Began(Began),
     /// A kind this version does not know.
@@ -220,6 +222,21 @@ pub struct Quieted {
     /// The owner's word that says so; none from a command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
+}
+
+/// A manager's yes to one round of a research, up to a sum. The round after it asks anew.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agreed {
+    /// When it was said.
+    pub at: At,
+    /// The research.
+    pub research: String,
+    /// The number of its round.
+    pub round: usize,
+    /// The most the round may cost, in hundredths of a dollar at list price.
+    pub cents: u32,
+    /// The session of the manager who said it.
+    pub by: String,
 }
 
 /// The members a prompt of the owner's lifted the stops of, and when it was typed.
@@ -470,6 +487,8 @@ pub struct Roster {
     unlifted: Unlifted,
     /// Each word on how this machine's builds go, the last one the one that stands; empty before the first.
     pub quiet: Vec<Quieted>,
+    /// By research and round, the manager's last yes to what it may cost.
+    pub agreed: BTreeMap<(String, usize), Agreed>,
     /// By session, the conversation it runs; none for a session whose conversations `co` never heard of.
     pub running: BTreeMap<String, Running>,
     /// The prompts that lifted a hold or a stop.
@@ -609,6 +628,10 @@ impl Roster {
                 }
             }
             Change::Quiet(quieted) => self.quiet.push(quieted),
+            Change::Agreed(agreed) => {
+                let round = (agreed.research.clone(), agreed.round);
+                self.agreed.insert(round, agreed);
+            }
             Change::Began(Began {
                 at,
                 session,

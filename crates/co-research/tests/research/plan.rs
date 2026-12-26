@@ -202,8 +202,9 @@ fn a_round_costs_by_the_steps_of_its_answers_and_waits_above_either_limit() {
         })
     };
     // The sample's limits: 25 dollars a round, 75 a research.
-    let [cheap, dear, last] = [told(10, 10.0), told(10, 20.0), told(60, 60.0)];
-    assert_eq!([cheap.round, dear.round, last.round], [18.0, 36.0, 18.0]);
+    let [cheap, dear, last] = [told(10, 7.5), told(10, 10.0), told(80, 60.0)];
+    assert_eq!([cheap.round, dear.round, last.round], [13.5, 18.0, 13.5]);
+    assert_eq!([cheap.most(), dear.most()], [20.25, 27.0]);
     assert_eq!(
         [first, cheap, dear, last].map(|price| price.over(&settings)),
         [

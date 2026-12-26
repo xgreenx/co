@@ -8,6 +8,7 @@ use std::{
         Command,
         Output,
     },
+    slice,
 };
 
 use co_cli::{
@@ -25,8 +26,14 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
 };
-use co_research::Research;
 use co_roles::roles::AGENTS;
+use co_store::{
+    roster::{
+        Agreed,
+        Change,
+    },
+    store::Store,
+};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -69,6 +76,20 @@ impl Desk {
     /// The research `wallet`, where the sample's settings put it.
     fn wallet(&self) -> PathBuf {
         self.0.path().join("ada/research/wallet")
+    }
+
+    /// The manager's yes to the round `round` of the research, up to `dollars`.
+    fn agrees(&self, round: usize, dollars: u32) -> Outcome {
+        let agreed = Change::Agreed(Agreed {
+            at: "2026-12-26T10:00:00+00:00".parse()?,
+            research: "wallet".to_owned(),
+            round,
+            cents: dollars * 100,
+            by: "local_manager".to_owned(),
+        });
+        let store = Store::folder(self.0.path().join("tasks"));
+        store.write(|write| write.add_rows(slice::from_ref(&agreed), "agreed"))?;
+        Ok(())
     }
 
     /// Writes a word into each empty file of the research, and a file into the folder of each case's code.
@@ -116,7 +137,11 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
         .replace("# false_alarms_percent", "false_alarms_percent");
 
     let path = format!("{}:/bin:/usr/bin", home.join("bin").display());
-    let env = [("HOME", home.as_os_str().to_owned()), ("PATH", path.into())];
+    let env = [
+        ("HOME", home.as_os_str().to_owned()),
+        ("PATH", path.into()),
+        ("CO_STORE", home.join("tasks").into()),
+    ];
     let env = Env(env.map(|(name, value)| (name.into(), value)).into());
     let run = || -> Outcome<Result<String, Refusal>> {
         let mut out = Vec::new();
@@ -136,13 +161,20 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     fs::write(&file, plan.replace("runs = 3", "runs = 5"))?;
     let refused = run()?.err().ok_or("it ran")?.to_string();
     assert!(refused.contains("The manager says yes first"), "{refused}");
-    let line = "`co research agree wallet --dollars 26`";
+    let line = "`co research agree wallet --dollars 39`";
     assert!(refused.contains(line), "{refused}");
     assert!(!home.join("argv").exists());
 
-    let researches = desk.wallet();
-    let researches = researches.parent().ok_or("no folder")?;
-    Research::at(researches, &"wallet".parse()?).agree(26.0)?;
+    // A file that a member writes is no yes, and neither is one to another round.
+    fs::write(
+        desk.wallet().join("agreed.json"),
+        r#"{"round": 1, "dollars": 1000}"#,
+    )?;
+    desk.agrees(2, 39)?;
+    assert!(run()?.is_err());
+    assert!(!home.join("argv").exists());
+
+    desk.agrees(1, 39)?;
     let told = run()??;
     assert!(
         told.starts_with("20 of 20 agents answered. The round took "),
@@ -190,7 +222,7 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
     let shown = desk.co(&["show", "wallet"])?;
     assert_eq!(
         String::from_utf8(shown.stdout)?,
-        "Which question helps?\nThe next round asks for 20 answers at once, for about $26.00:\n- today, 5 times on each \
+        "Which question helps?\nThe next round asks for 20 answers at once, for about $26.00, at most $39.00:\n- today, 5 times on each \
          of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThe manager says \
          yes first: that is above the $25.00 of one round.\n"
     );
@@ -198,7 +230,7 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
     let agreed = desk.co(&["agree", "wallet", "--dollars", "30"])?;
     assert_eq!(agreed.status.code(), Some(1), "{agreed:?}");
     assert!(
-        !desk.wallet().join("agreed.json").exists(),
+        !desk.0.path().join("tasks/staff").exists(),
         "no manager typed it"
     );
     Ok(())

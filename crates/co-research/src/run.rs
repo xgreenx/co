@@ -71,7 +71,7 @@ pub struct Start<'s> {
     pub questions: Option<&'s Questions>,
     /// How long each has.
     pub within: Duration,
-    /// The most that a judge may spend, and an agent for each of its steps, one that costs less leaving more to the next.
+    /// The most that each may spend: an agent for each of its steps, one that costs less leaving more to the next.
     pub each_step: Cents,
 }
 
@@ -188,12 +188,6 @@ impl Round<'_> {
             }
             Ok(ran)
         })
-    }
-
-    /// What each step and each judge may cost for the whole round to cost no more than `dollars`.
-    pub fn step_share(&self, dollars: f64) -> Cents {
-        let steps: usize = self.asks().map(|ask| ask.arm.asks.steps() + 1).sum();
-        Cents((dollars * 100.0 / steps as f64) as u32)
     }
 
     /// A number for each answer, drawn at random from 1 on, and which of its arm's runs on its case it is.
