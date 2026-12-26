@@ -469,6 +469,7 @@ impl Running {
             Err(error) => tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME),
         }
         self.bells.push(bell);
+        tracing::debug!(duty = D::NAME, "duties: one starts");
         let thread = thread::Builder::new()
             .name(format!("co duty {}", D::NAME))
             .spawn(move || {

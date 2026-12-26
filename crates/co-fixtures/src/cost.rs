@@ -103,6 +103,13 @@ impl Line {
         assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
     }
 
+    /// [`Line::holds`] for a piece that has no repeat, such as a start.
+    #[track_caller]
+    pub fn holds_first(&self, few: &Cost, many: &Cost) {
+        let faults = Line::faults(self.first, few, many, false);
+        assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
+    }
+
     fn faults(may: &[Grows], few: &Cost, many: &Cost, repeat: bool) -> Vec<String> {
         let fault = |what: What| {
             let (few, many) = (few.count(what), many.count(what));
@@ -135,6 +142,22 @@ const STAMP: Grows = Grows {
 
 /// What each measured piece may ask for.
 const LINES: &[Line] = &[
+    Line {
+        of: "start",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 10,
+                why: "breach: the duties' first turns read each task's log once and its plan nine times",
+            },
+            Grows {
+                what: What::Looks,
+                each: 12,
+                why: "breach: nine duties ask for the time of each task's log, three of them twice",
+            },
+        ],
+        again: &[],
+    },
     Line {
         of: "pr link",
         first: &[
