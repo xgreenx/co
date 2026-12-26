@@ -188,7 +188,7 @@ impl Way<'_> {
     /// What is begun and not over: a way back; the version that main names while it has not passed its look, for the
     /// request after it merges no sooner; an open request.
     fn under_way(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
-        let open = self.open()?;
+        let open = self.open(stands)?;
         if open == Some(To::Back) || stands.serves && self.passed(&stands.named)? {
             return Ok(open);
         }
@@ -199,9 +199,11 @@ impl Way<'_> {
         Ok(self.pinned(&stands.head)?.map(To::Version).or(open))
     }
 
-    /// Where the open request goes, a way back before another; none where none is open.
-    fn open(&self) -> Result<Option<To>, Refusal> {
+    /// Where the open request goes, a way back before another; none where none is open. That of the version which main
+    /// names has merged, also where GitHub still shows it as open.
+    fn open(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
         let main = self.main();
+        let named = self.pinned(&stands.head)?.map(To::Version);
         let ours = main.repository()?;
         let pushed = main.git(&["ls-remote", &main.address()?, &format!("refs/heads/{BRANCH}*")])?;
         let mut first = None;
@@ -209,7 +211,7 @@ impl Way<'_> {
             let branch = line.rsplit("refs/heads/").next().unwrap_or(line);
             // Another branch may begin alike.
             let Some(to) = To::of_branch(branch) else { continue };
-            if first.is_some() && to != To::Back {
+            if Some(&to) == named.as_ref() || first.is_some() && to != To::Back {
                 continue;
             }
             let open = self.update.github.open_pr(&ours, branch);
@@ -278,7 +280,9 @@ impl Way<'_> {
             // It merges nothing.
             by_itself: true,
         };
-        let end = match self.open().at(Stage::Checks)? {
+        let end = match self.open(&stands).at(Stage::Checks)? {
+            // Nothing newer comes beside a way back.
+            Some(To::Back) => End::Waits,
             Some(to) => self.to(to, &stands, &args, out)?,
             None => self.newer(&stands, &args, out)?,
         };

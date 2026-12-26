@@ -4404,6 +4404,8 @@ fn a_version_that_comes_out_during_the_look_is_tried_then() {
     let mut versions = watched("6s", "true");
     versions.by_itself = true;
     versions.merged(1);
+    let answers = [&[RELEASED][..], &[WRONG; 4]].concat();
+    versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
     let folder = versions.checkout._folder.path().join("co-update/versions");
     let known = folder.join("known.json");
     // The first look for a newer version reads this, and stops at it.
