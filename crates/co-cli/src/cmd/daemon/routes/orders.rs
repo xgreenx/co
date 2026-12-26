@@ -49,8 +49,7 @@ impl Common<'_> {
     fn run_orders(&self) -> Result<RunOrders, String> {
         let daemon = self.daemon;
         let folder = daemon.home.state_dir(&daemon.id);
-        let approvals = &daemon.config.approvals;
-        let doers = CompanyDoers::installed(&self.github, &daemon.build, approvals, &daemon.home, &folder);
+        let doers = CompanyDoers::installed(&self.github, &daemon.build, &daemon.settings, &daemon.home, &folder);
         let acts = Acts::installed(&daemon.build).map_err(|error| error.to_string())?;
         let deploys = DeployRow::all(&daemon.build).map_err(|error| error.to_string())?;
         Ok(RunOrders {
