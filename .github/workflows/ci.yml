@@ -217,6 +217,10 @@ jobs:
           # An annotated tag names its commit on the line that ends in `^{}`.
           commit=$(git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}" |
             awk '{ named = $1 } /\^\{\}$/ { peeled = $1 } END { print peeled ? peeled : named }')
+          if [ -z "$commit" ]; then
+            echo "::error::GitHub names $tag as the version that went live, and origin has no such tag."
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
