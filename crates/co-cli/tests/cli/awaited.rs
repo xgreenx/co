@@ -3,6 +3,7 @@
 use crate::msg::Scripted;
 use clap::Parser;
 use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
+use co_cli::cmd::awaited::hint::Hint;
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_cli::cmd::question::AlikeArgs;
 use co_core::daemon::Unanswered;
@@ -298,6 +299,33 @@ fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
     );
     let plain = whole("Say yes.");
     assert!(!plain.contains("hint:"), "{plain}");
+}
+
+/// Break: count a link of an earlier step for none, or one pull request linked twice for two.
+#[test]
+fn what_may_make_the_owner_ask_back_is_hinted() {
+    let hints = |act: &[&str], why: &str| {
+        Hint::of(&Details {
+            task: None,
+            step: "Drawn.".to_owned(),
+            why: why.to_owned(),
+            act: act.iter().map(|&step| step.to_owned()).collect(),
+            because: "It is cheaper.".to_owned(),
+            choices: Vec::new(),
+            takes: "one press".to_owned(),
+            by: None,
+            undo: "Until it prints.".to_owned(),
+            holds: Vec::new(),
+            his: None,
+        })
+    };
+    let menu = "Open https://github.com/ada/menu/pull/1";
+    let card = "Merge https://github.com/ada/menu/pull/2";
+    assert_eq!(hints(&[menu, "Approve", menu], "The printer waits."), []);
+    let read = hints(&["Say yes.", "With a no: read the draft."], "The printer waits.");
+    assert_eq!(read, [Hint::Unlinked(2)]);
+    assert_eq!(hints(&[menu, card], "The printer waits."), [Hint::Several(2)]);
+    assert_eq!(hints(&["Say yes."], "The reason is in the chat."), [Hint::Elsewhere]);
 }
 
 /// Break: count another item as somebody who waits, and its writer doesn't learn that no member gets the answer.

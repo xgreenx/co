@@ -461,6 +461,7 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
     let c = Clone::new()?;
     let github = c.suite.root().join("github");
     let public = github.join("acme/tool.git");
+    fs::create_dir_all(github.join("acme"))?;
     c.path().copy_to(&public);
     public.put("a.txt", "three\n")?;
     let next = commit_id(&public.commit_all("the next head"));

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use co_core::replace::beside;
+use co_core::replace::{SPARE, beside};
 use co_core::{Command, CommandRunner as _, Env, IfThere as _, RunError, System};
 
 /// The longest a git that reads a setting may take.
@@ -89,8 +89,8 @@ impl HookFolder {
             source,
         };
         let git = |args: &[&str]| {
-            let argv = ["git", "-C", &root.display().to_string()].map(str::to_owned);
-            let command = Command::new(argv.into_iter().chain(args.iter().map(|arg| (*arg).to_owned())), GIT);
+            let folder = root.display().to_string();
+            let command = Command::git(["-C", folder.as_str()].iter().chain(args), GIT);
             System::default().run(&command.env(env.clone())).map_err(failed)
         };
         let common = git(&["rev-parse", "--git-common-dir"])?.checked().map_err(failed)?;
@@ -165,7 +165,7 @@ impl ReplaceAs for Path {
                 format!("mode {mode:o} lets others write"),
             ));
         }
-        let (spare, _) = beside(self, bytes, mode)?;
+        let (spare, _) = beside(self, SPARE, bytes, mode)?;
         spare.persist(self).map_err(|error| error.error)?;
         Ok(())
     }

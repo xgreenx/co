@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::daemon::{Route, Serves, Unanswered, ask};
-use co_core::{Build, Config, Refusal, TaskId, WATCHER};
+use co_core::{Build, Config, Refusal, TaskId};
 use co_github::Carry;
 use co_ledger::stages::{Ask, Stages};
 use co_ledger::{Projects, Reminders};
@@ -278,10 +278,7 @@ impl<G: Send + Sync> KeptPages<G> {
                 config: &self.config,
                 build: &self.build,
                 store: &*self.store,
-                session: Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                },
+                session: Session::watcher(),
                 carry: Box::new(None::<Carry<'_>>),
                 holds: Box::new(Untold),
                 questions: Box::new(&*self.room),
