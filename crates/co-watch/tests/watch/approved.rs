@@ -243,7 +243,7 @@ impl Merges {
         merges.write(
             "developer",
             PrLinked {
-                url: pull(OWNERS),
+                url: pull(OWNERS).into(),
                 author: String::new(),
             },
         );
@@ -453,7 +453,7 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
     let url = "https://github.com/acme-labs/plugins/pull/3";
     let mut merges = Merges::new();
     let linked = PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     };
     merges.write("developer", linked);
@@ -498,7 +498,7 @@ fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     merges.write(
         "developer",
         PrLinked {
-            url: pull(OWNERS),
+            url: pull(OWNERS).into(),
             author: String::new(),
         },
     );

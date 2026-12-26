@@ -144,7 +144,7 @@ fn a_repo_with_an_open_linked_pr_comes_off_once_it_settles() -> Outcome {
     desk.write_as(
         "manager",
         PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         },
     )?;

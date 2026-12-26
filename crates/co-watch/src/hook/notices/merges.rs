@@ -199,7 +199,7 @@ impl<G: GitHub> Teller<G> {
         let read = self.reads.present(|index, present| {
             let mut waiting = Vec::new();
             for task in index.open() {
-                for (open, by) in task.unsettled_links() {
+                for (open, by) in task.unsettled_pr_links() {
                     // A fork's branch is no base of the repo's PRs, whatever its name.
                     let stackable =
                         !settlement.fork && open.repo == pr.repo && open != pr;

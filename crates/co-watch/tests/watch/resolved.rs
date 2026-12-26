@@ -137,14 +137,14 @@ impl Desk {
     fn settled(&self, url: &str, state: PrState) {
         let (linked, author) = (pull(url), String::new());
         let link = PrLinked {
-            url: linked,
+            url: linked.into(),
             author,
         };
         self.tasks
             .append(TASK, &session(DEVELOPER), link.into(), None)
             .unwrap();
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         };
         self.tasks

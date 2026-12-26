@@ -1,0 +1,5 @@
+2026-12-26T22:03:09.1139540Z [32;1m Nextest run[0m ID [1m23a3cb91-661a-4eb1-bf0e-50fd389add94[0m with nextest profile: [1mdefault[0m
+2026-12-26T22:03:09.1140276Z [32;1m    Starting[0m [1m2256[0m tests across [1m38[0m binaries ([1m4531[0m tests [33;1mskipped[0m)
+2026-12-26T22:03:09.1226534Z [32;1m        PASS[0m [   0.006s] (   1/2256) [35;1mco-adapters::adapters[0m [36mantigravity[0m[36m::[0m[34;1ma_line_that_is_no_json_is_unread_and_a_blank_one_ignored[0m
+2026-12-26T22:03:59.0916644Z [32;1m        PASS[0m [   0.031s] (1200/2256) [35;1mco-review::review[0m [36mchange[0m[36m::[0m[34;1mthe_tree_diff_holds_each_changed_file[0m
+2026-12-26T22:04:29.7633890Z [32;1m     Summary[0m [  80.650s] [1m2256[0m tests run: [1m2256[0m [32;1mpassed[0m, [1m4531[0m [33;1mskipped[0m

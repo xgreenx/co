@@ -1185,7 +1185,7 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     let desk = Desk::open()?.on_own_checks(vec![&task])?;
     desk.write_as("developer", approve(URL, "developer", &every))?;
     let tagged = PrTagged {
-        url: pull(URL),
+        url: pull(URL).into(),
         importance: "design".to_owned(),
         groups: vec![vec!["architect".to_owned(), "team-lead".to_owned()]],
         holds: co_core::ScopePlaces::default(),
@@ -1231,7 +1231,7 @@ fn the_authors_approve_stands_for_no_review_once_its_task_closed_or_another_link
     let shared = desk()?;
     assert_eq!(shared.stops(None, &docs)?, [""; 0]);
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     shared.write_to(&shared.open_task("Another")?, "developer", linked)?;
@@ -1297,7 +1297,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
     let url = format!("https://github.com/{SECOND_REPO}/pull/4");
     let desk = Desk::open()?.with_second_repo()?;
     let linked = PrLinked {
-        url: pull(&url),
+        url: pull(&url).into(),
         author: String::new(),
     };
     desk.write_as("developer", linked)?;
@@ -1494,7 +1494,7 @@ impl Unsettled {
         desk.write_as(
             "developer",
             PrLinked {
-                url: pull(Self::OTHER),
+                url: pull(Self::OTHER).into(),
                 author: String::new(),
             },
         )?;
@@ -1703,7 +1703,7 @@ fn a_task_that_asks_the_owner_merges_nothing_even_once_closed() -> Outcome {
     let requests = [request.clone(), request.clone()];
     let earlier = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: pull(&URL.replace("/company/", "/Company/")),
+        url: pull(&URL.replace("/company/", "/Company/")).into(),
         author: String::new(),
     };
     let asks = MergesWithoutOwner {
@@ -2247,7 +2247,7 @@ fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
     };
     let another = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: pull(part),
+        url: pull(part).into(),
         author: String::new(),
     };
     desk.write_to(&another, "manager", linked)?;

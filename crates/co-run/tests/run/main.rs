@@ -68,6 +68,7 @@ use co_run::{
     Files,
     Follow,
     GRACE,
+    Host,
     Lane,
     Lanes,
     Out,
@@ -329,6 +330,7 @@ impl Machine {
             public: false,
             part: None,
             in_turn: None,
+            github: None,
         }
     }
 
@@ -653,6 +655,7 @@ fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
                 .expect("a look")
             {
                 Standing::First(_) => assert!(at < PLACES, "{at}"),
+                Standing::Aside => panic!("it needs a place"),
                 Standing::Behind(ahead) => {
                     assert!(at >= PLACES, "{at}");
                     woken += usize::from(ahead.iter().any(|(id, _)| *id == gone));
@@ -1043,6 +1046,33 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(ada, 1), [front.id()]);
     assert_eq!(behind(ben, 2), [front.id(), ada.id()]);
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
+}
+
+/// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
+#[test]
+fn a_run_that_github_has_takes_no_place_on_another_machine() {
+    let machine = Machine::new();
+    let add = |github| {
+        let what = What {
+            lane: Lane::Away,
+            github,
+            ..machine.what(&["true"])
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let standing = |place: &Place| {
+        let looks = &mut Over::default();
+        let standing = machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, looks);
+        standing.expect("a look")
+    };
+    let [first, other, second] =
+        [add(Some(Host::Linux)), add(None), add(Some(Host::Mac))];
+    assert_eq!(standing(&other), Standing::First(1));
+    assert_eq!(standing(&first), Standing::Aside);
+    assert_eq!(standing(&second), Standing::Aside);
 }
 
 /// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.

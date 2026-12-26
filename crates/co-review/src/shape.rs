@@ -13,6 +13,7 @@ use co_core::{
     ARCHITECT,
     Build,
     ConfigError,
+    NamesChange,
     PullRequestRef,
     Refusal,
     ShapeAsked,
@@ -430,7 +431,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let here = task.shape_in_code(pr);
         let mut text = String::new();
         for told in words.chain(elsewhere).chain(here) {
-            if let Some(other) = told.asked.pr.as_ref().filter(|other| *other != pr) {
+            if let Some(other) = told.asked.pr.as_ref().filter(|other| !pr.is(other)) {
                 let _ = writeln!(
                     text,
                     "The code of another request, {other}, had this answer:"

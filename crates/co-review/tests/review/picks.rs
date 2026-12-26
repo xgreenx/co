@@ -122,7 +122,7 @@ impl Case {
     fn of_rows(&mut self, prs: &[(&str, Option<&str>)]) -> Outcome {
         for &(url, row) in prs {
             let linked = PrLinked {
-                url: pull(url),
+                url: pull(url).into(),
                 author: String::new(),
             };
             if url != URL {
@@ -131,7 +131,7 @@ impl Case {
             }
             if let Some(row) = row {
                 let of = PrRow {
-                    url: pull(url),
+                    url: pull(url).into(),
                     row: row.to_owned(),
                     beside: Vec::new(),
                 };
