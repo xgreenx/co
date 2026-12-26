@@ -1291,7 +1291,7 @@ fn a_patch_that_github_leaves_out_comes_from_the_copy() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask about a call that a formatter only broke anew, or read its file; pass over a call whose code changed.
+/// Breaks: ask about a call that a formatter only broke anew; or pass over a call whose code changed.
 #[test]
 fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
     // Each is the line before, those after, and whether the code is the same.
@@ -1366,11 +1366,61 @@ fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
         let added: String = after.iter().map(|line| format!("+{line}\n")).collect();
         let patch = format!("@@ -1 +1,{} @@\n-{before}\n{added}", after.len());
         case.github.patches.insert("src/net.rs".to_owned(), patch);
-        case.github.take_calls();
         let asked = case.link("developer", None)?;
-        let read = case.github.take_calls().contains_key("file_texts");
-        assert_eq!(!read, *same, "{before} -> {after:?}: {asked}");
         assert_eq!(!asked.contains("http.get("), *same, "{before}: {asked}");
+    }
+    Ok(())
+}
+
+/// A hunk may begin inside a text or a comment of several lines, which the file alone tells. Breaks: read each hunk as code
+/// from its first line, and a line break behind `--` in SQL, which decides whether the next line runs, is asked nothing; or
+/// go on so where the sides of an earlier hunk end within different things.
+#[test]
+fn a_hunk_begins_in_what_the_file_says() -> Outcome {
+    // Each is the head, the hunk's lines, where it begins, and whether the code is the same.
+    let text = "@@ -2 +2,2 @@\n--- open http.get(a)\n+-- open\n+http.get(a)\n";
+    let later = "@@ -4 +4,2 @@\n-http.get(a, b);\n+http.get(a,\n+    b);\n";
+    let opens = "@@ -1 +1 @@\n-let a = 1;\n+let a = r#\"\n";
+    let cases: &[(&str, String, bool)] = &[
+        (
+            "let a = \"\n-- open\nhttp.get(a)\n\";",
+            text.to_owned(),
+            false,
+        ),
+        (
+            "let a = r#\"\n-- open\nhttp.get(a)\n\"#;",
+            text.to_owned(),
+            false,
+        ),
+        ("/* a\n-- open\nhttp.get(a)\n*/", text.to_owned(), false),
+        (
+            "/* \" */ let c = 'c';\nlet a = \"\n\";\nhttp.get(a,\n    b);",
+            later.to_owned(),
+            true,
+        ),
+        (
+            "let a = '\\\"';\n// \"\n;\nhttp.get(a,\n    b);",
+            later.to_owned(),
+            true,
+        ),
+        (
+            "let a = r#\"\n\"\n\"#;\nhttp.get(a,\n    b);",
+            later.to_owned(),
+            true,
+        ),
+        (
+            "let a = r#\"\n\"#;\n;\nhttp.get(a,\n    b);",
+            format!("{opens}{later}"),
+            false,
+        ),
+    ];
+    for (head, patch, same) in cases {
+        let mut case = Case::open("told")?;
+        case.push(HEAD, &head.lines().collect::<Vec<_>>());
+        let patches = &mut case.github.patches;
+        patches.insert("src/net.rs".to_owned(), patch.clone());
+        let asked = case.link("developer", None)?;
+        assert_eq!(!asked.contains("http.get("), *same, "{head}: {asked}");
     }
     Ok(())
 }

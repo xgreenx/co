@@ -244,25 +244,16 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         let changed = files
             .iter()
             .filter(|file| file.moved().is_none() && questions.reads(&file.filename));
-        // A file that is only laid out anew is asked nothing, so its text is not read either.
-        let changed: Vec<(&FileDiff, Option<Cow<'_, str>>)> = changed
-            .map(|file| {
-                let path = file.filename.as_str();
-                let patch = file.patch.as_deref();
-                (file, patch.map(|text| Patch { path, text }.beside_layout()))
-            })
-            .filter(|(_, patch)| patch.as_deref() != Some(""))
-            .collect();
         let answers = log.answers(self.at.sha);
         // What the change holds at the head, and what an answer given before points to.
-        let held = changed.iter().filter(|(file, _)| file.status != "removed");
+        let held = changed.clone().filter(|file| file.status != "removed");
         let shown = answers.values().filter_map(|(grounds, _)| match grounds {
             Grounds::Shown { at, .. } => Some(at.file.as_str()),
             Grounds::Cannot(_) => None,
         });
-        self.fetch(held.map(|(file, _)| file.filename.as_str()).chain(shown))?;
+        self.fetch(held.map(|file| file.filename.as_str()).chain(shown))?;
         let mut read = Vec::new();
-        for (file, patch) in &changed {
+        for file in changed {
             let path = file.filename.as_str();
             // A file that the change removes has no text at the head.
             let removed = file.status == "removed";
@@ -270,8 +261,18 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
                 true => Some(String::new()),
                 false => self.text(path)?.map(str::to_owned),
             };
-            match (patch.as_deref(), text) {
-                (Some(patch), Some(text)) => read.push((path, patch, text)),
+            match (file.patch.as_deref(), text) {
+                (Some(patch), Some(text)) => {
+                    let patch = Patch {
+                        path,
+                        text: patch,
+                        head: &text,
+                    }
+                    .beside_layout();
+                    if !patch.is_empty() {
+                        read.push((path, patch, text));
+                    }
+                }
                 _ if removed => {}
                 _ => asked.unread.push(path.to_owned()),
             }
