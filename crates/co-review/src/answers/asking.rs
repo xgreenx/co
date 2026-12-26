@@ -16,8 +16,8 @@ use serde::Serialize;
 use super::given::Says;
 use super::traces::Reached;
 use super::{
-    AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, AskedUse, Callers, Followed,
-    GivenAnswers, GivenGrounds, Grounds, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, Waiting,
+    AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Callers, Followed, GivenAnswers,
+    GivenGrounds, Grounds, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, ToldUses, Waiting,
 };
 use crate::company::{Company, CompanyError};
 use crate::findings::Line;
@@ -102,6 +102,13 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         self.followed.as_ref()?.as_ref()
     }
 
+    /// Who uses the names of the change outside the code; none where the settings tell nobody or nobody can look here.
+    fn uses(&self, questions: &Questions) -> Option<ToldUses> {
+        let told = questions.uses()?;
+        let found = self.at.callers.uses(self.at.pr, self.at.sha, &told.past)?;
+        Some(ToldUses { found, most: told.most })
+    }
+
     /// What the change asks at the head, with the answers of `log` that end there; `reaches` is what it reaches.
     fn asked(
         &mut self,
@@ -151,14 +158,6 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             let (points, followed) = Followed::of(reaches, questions.ways());
             asked.points.extend(points);
             asked.followed = Some(followed);
-        }
-        if let Some(uses) = questions.uses()
-            && let Some(found) = self.at.callers.uses(self.at.pr, self.at.sha, &uses.past)
-        {
-            let (points, past) = AskedUse::asked(&found.used, uses);
-            asked.points.extend(points);
-            asked.unasked_uses = past;
-            asked.too_many_names = found.too_many;
         }
         asked.scopes = Some(InScope::of(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
@@ -374,6 +373,7 @@ impl Company<'_, Store> {
         }
         let asked = AskedOfAuthor {
             unindexed: texts.unindexed.as_ref(),
+            uses: given.is_none().then(|| texts.uses(&questions)).flatten(),
             task_id: at.task_id,
             pr: at.pr,
             questions: &questions,
@@ -714,6 +714,8 @@ struct AskedOfAuthor<'h> {
     all: bool,
     /// The base without an index, for want of which the change is not followed.
     unindexed: Option<&'h Sha>,
+    /// Who uses its names; none beside answers, whose author was told.
+    uses: Option<ToldUses>,
 }
 
 impl fmt::Display for AskedOfAuthor<'_> {
@@ -728,15 +730,8 @@ impl fmt::Display for AskedOfAuthor<'_> {
         if let Some(followed) = &self.head.followed {
             followed.fmt(f)?;
         }
-        if self.head.unasked_uses > 0 {
-            writeln!(
-                f,
-                "{} more names of the change are used outside the code: `co callers uses` tells them.",
-                self.head.unasked_uses
-            )?;
-        }
-        if let Some(names) = self.head.too_many_names {
-            writeln!(f, "who uses {names} of the change is not asked: they are too many.")?;
+        if let Some(uses) = &self.uses {
+            uses.fmt(f)?;
         }
         if self.questions.traces().is_some() {
             Unmarked(self).fmt(f)?;
