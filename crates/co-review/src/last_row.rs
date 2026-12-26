@@ -486,6 +486,7 @@ impl<'r> Board<'r> {
         InWork {
             rows: going.flat_map(of).collect(),
             allowance: self.allowance,
+            look: self.looks(member),
         }
     }
 

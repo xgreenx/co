@@ -749,6 +749,16 @@ impl Runs {
         self.only(self.settled(), |_| true)
     }
 
+    /// The number of the oldest run that waits, goes on, or was added at `since` or later: each run before it is over, and
+    /// was added before `since`. It reads the files of those added since alone.
+    pub fn begins(&self, since: At) -> Result<u64, RunsError> {
+        let settled = self.settled();
+        let added = self.newest()?.take_while(|entry| entry.added >= since);
+        Ok(added
+            .last()
+            .map_or(settled, |oldest| oldest.id.min(settled)))
+    }
+
     /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
     /// a warning.
     pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {

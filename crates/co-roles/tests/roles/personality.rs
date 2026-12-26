@@ -186,6 +186,33 @@ fn an_open_task_keeps_its_pin_after_a_bump_until_it_is_released() -> Outcome {
     Ok(())
 }
 
+/// Break: start git in the cache without the switches of the store's, and its folder names a program that each fetch runs.
+#[test]
+fn a_hook_in_the_cache_runs_at_no_fetch() -> Outcome {
+    let mut company = Pinned::open()?;
+    company.hook();
+    let cache = company.root.join(".git/personality.git");
+    let ran = company.tmp().join("ran");
+    let hook = cache.join("hooks/pre-auto-gc");
+    fs::create_dir_all(cache.join("hooks"))?;
+    fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display()))?;
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+    // Each fetch leaves a pack, and git tidies up from the first one on, before it ends.
+    let mut config = fs::read_to_string(cache.join("config"))?;
+    config += "[fetch]\n\tunpackLimit = 1\n[gc]\n\tautoPackLimit = 1\n\tautoDetach = false\n\
+               [maintenance]\n\tautoDetach = false\n";
+    fs::write(cache.join("config"), config)?;
+
+    for core in ["# Core, revised\n", "# Core, revised again\n"] {
+        let pin = company.bump(core)?;
+        company.hook();
+        assert!(company.exports()?.contains(&pin), "{pin} is fetched");
+    }
+
+    assert!(!ran.exists());
+    Ok(())
+}
+
 #[test]
 fn a_task_pin_serves_the_prompts_committed_at_it_byte_for_byte() -> Outcome {
     let company = Pinned::open()?;

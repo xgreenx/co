@@ -1410,6 +1410,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "gripes end G-0001 --no w",
                 "staff hire local_a1 developer --name dev-1",
                 "staff fire dev-1",
+                "staff persona dev-1 --body-file -",
                 "research agree wallet --dollars 1",
                 "staff quiet on",
                 "pr design T-0001/Menu --role security-auditor",
