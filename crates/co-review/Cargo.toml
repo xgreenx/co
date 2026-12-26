@@ -14,11 +14,14 @@ layer = 5
 test = false
 
 [dependencies]
+co-callers.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
 co-messages.workspace = true
 co-store.workspace = true
+# hex: the mark of a function that a reviewer answered for.
+hex.workspace = true
 indexmap.workspace = true
 # jiff: the days plan rows are due on.
 jiff.workspace = true
@@ -28,7 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 # serde_path_to_error: a record that does not decode names its field.
 serde_path_to_error.workspace = true
-# sha2: the half of a lot that a branch's name draws.
+# sha2: the half of a lot that a branch's name draws, and that mark.
 sha2.workspace = true
 # shlex: the call `co finish` asks to send again, quoted for the shell.
 shlex.workspace = true

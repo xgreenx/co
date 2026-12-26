@@ -588,7 +588,9 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-github",
+ "co-growth",
  "co-store",
+ "co-sys",
  "indexmap",
  "jiff",
  "nix",
@@ -623,6 +625,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-growth"
+version = "0.1.0"
+dependencies = [
+ "co-growth",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "co-ledger"
 version = "0.1.0"
 dependencies = [
@@ -640,6 +651,18 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "co-lints"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "proc-macro2",
+ "serde",
+ "syn 3.0.10",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -739,6 +762,7 @@ dependencies = [
 name = "co-review"
 version = "0.1.0"
 dependencies = [
+ "co-callers",
  "co-core",
  "co-fixtures",
  "co-github",
@@ -746,6 +770,7 @@ dependencies = [
  "co-messages",
  "co-store",
  "co-sys",
+ "hex",
  "indexmap",
  "jiff",
  "regex",

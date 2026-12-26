@@ -14,8 +14,10 @@ pub trait HeadFiles {
 /// What the check found in the files of a merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Files {
-    /// Nothing that stops the merge; what to tell of them, where there is something.
-    Pass(Option<String>),
+    /// Nothing found at the merge, and the line that tells so.
+    Clean(String),
+    /// Faults that main has already, which stop no merge, in words.
+    Pass(String),
     /// Nothing was checked: the request goes into a repository whose files the check does not know.
     Elsewhere,
     /// Faults that stop it but for the owner's yes, in words.

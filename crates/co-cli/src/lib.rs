@@ -95,16 +95,17 @@ use cmd::{
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, SettingsReader, System,
-    SystemClock,
+    Build, Clock, Config, EachWay, Env, Home, MANAGER, Pid, Proc, Refusal, RoleSettings, SessionRecords,
+    SettingsReader, System, SystemClock, TEAM_LEAD,
 };
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_staff::profile::Profile;
 use co_store::publish::{LOG, Spawn};
-use co_store::roster::{Directory, Member, Roster, Session};
+use co_store::roster::{Directory, Member, Roster, Session, SessionError};
 use co_store::store::{LiveStore, ReadStore, Store};
+use co_sys::Used;
 use co_watch::costs::Ran;
 use jiff::Timestamp;
 use landing::Landing;
@@ -643,12 +644,7 @@ impl<'a> Company<'a> {
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
     pub fn caller(&self, store: &ReadStore) -> Result<String, Refusal> {
-        let session = self.session()?;
-        let directory = Directory::load(store)?;
-        Ok(directory
-            .member(session)
-            .map_or(session.id.as_str(), |member| directory.label(member))
-            .to_owned())
+        Ok(Directory::caller(store, self.session()?)?)
     }
 
     /// The member on `store`'s staff whose session runs the command; none, logged, where the session or the staff does
@@ -662,6 +658,23 @@ impl<'a> Company<'a> {
             .inspect_err(|error| tracing::warn!(%error, "co: the roster did not read"))
             .ok()?;
         roster.by_session(&session.id).cloned()
+    }
+
+    /// Whether the manager or a team lead types the command, or somebody in a terminal outside every session. Beside a
+    /// `CO_STORE` folder a Claude Code session is neither.
+    pub(crate) fn is_lead_or_terminal(&self) -> Result<bool, Refusal> {
+        let session = match Session::of_process(&Company::user_home()?) {
+            Ok(_) if self.copy_folder().is_some() => return Ok(false),
+            Ok(session) => session,
+            Err(SessionError::NoClaude) => match Session::from_env(self.env, None) {
+                Ok(session) => session,
+                Err(_) => return Ok(true),
+            },
+            Err(error) => return Err(Refusal::of(error)),
+        };
+        let roster = Roster::of(&**self.reader()?)?;
+        let member = roster.by_session(&session.id);
+        Ok(member.is_some_and(|member| [MANAGER, TEAM_LEAD].contains(&member.role.as_str())))
     }
 
     /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody
@@ -927,6 +940,7 @@ impl Cli {
             built_from: provenance::committed(),
         }
         .serve();
+        System::tell_ended(Used::ended);
         let env = Env::current();
         let mut out: Box<dyn Output> = match &self.command {
             Area::Wait(wait) if wait.follows() => Box::new(io::stdout()),
@@ -936,14 +950,20 @@ impl Cli {
             company: Company::new(&env, Build::compiled(), SystemClock),
             out: &mut *out,
         };
-        match ctx.run(self.command) {
-            Ok(code) => code,
-            Err(refusal) => {
-                // Standard error may be closed; the exit code still says co refused.
-                writeln!(io::stderr(), "co: {refusal}").ok();
-                ExitCode::FAILURE
-            }
-        }
+        let code = ctx.run(self.command).unwrap_or_else(|refusal| {
+            // Standard error may be closed; the exit code still says co refused.
+            writeln!(io::stderr(), "co: {refusal}").ok();
+            ExitCode::FAILURE
+        });
+        let used = Used::by_the_process();
+        tracing::debug!(
+            programs = used.programs,
+            files = used.files,
+            bytes = used.bytes,
+            looks = used.looks,
+            "what the command asked of the system"
+        );
+        code
     }
 }
 

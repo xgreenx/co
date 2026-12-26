@@ -64,6 +64,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         allowance: 5,
         work: PathBuf::new(),
         questions: Box::new(Untold),
+        stages: Box::new(Untold),
     };
     (git, company)
 }

@@ -17,6 +17,14 @@
 //! {"own": [{"question": "gap", "shown": "crates/x/src/net.rs:88", "finding": 1},
 //!          {"question": "blank", "cannot": "the change reads no guard"}]}
 //! ```
+//!
+//! So do its answers about the traces of the change, by the numbers they were put with:
+//!
+//! ```json
+//! {"traces": [{"trace": 1, "shown": "crates/x/src/cmd.rs:40", "finding": 1}, {"trace": [2, 3], "cannot": "it hands down its table"}]}
+//! ```
+//!
+//! An author names in `stricter` the functions that refuse more than before or answer otherwise, beside its answers.
 
 use std::fmt;
 use std::str::FromStr;
@@ -40,8 +48,11 @@ pub struct GivenAnswersError(#[from] serde_path_to_error::Error<serde_json::Erro
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GivenAnswers {
-    #[serde(deserialize_with = "Entry::list")]
+    #[serde(default, deserialize_with = "Entry::list")]
     pub(crate) answers: Vec<Given>,
+    /// The changed functions whose rule got stricter or whose answer is another one; none where the file is silent.
+    #[serde(default)]
+    pub(crate) stricter: Option<Vec<Line>>,
 }
 
 impl FromStr for GivenAnswers {
@@ -162,16 +173,56 @@ impl TryFrom<OwnFields> for Own {
     type Error = String;
 
     fn try_from(fields: OwnFields) -> Result<Own, String> {
-        let grounds = match (fields.shown, fields.cannot) {
-            (Some(shown), None) => shown.to_string().parse()?,
-            (None, Some(why)) => GivenGrounds::Cannot(why),
-            _ => return Err("an own answer holds one of shown and cannot".to_owned()),
-        };
+        let grounds = GivenGrounds::either(fields.shown, fields.cannot);
         Ok(Own {
             question: fields.question,
-            grounds,
+            grounds: grounds.ok_or("an own answer holds one of shown and cannot")??,
             finding: fields.finding,
         })
+    }
+}
+
+/// A reviewer's answer about traces of the change, by their numbers.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "TraceFields")]
+pub struct GivenTrace {
+    pub(crate) traces: Vec<usize>,
+    pub(crate) grounds: GivenGrounds,
+    /// The number of the review's finding it led to.
+    pub(crate) finding: Option<usize>,
+}
+
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TraceFields {
+    trace: Places,
+    shown: Option<Line>,
+    cannot: Option<Line>,
+    finding: Option<usize>,
+}
+
+impl TryFrom<TraceFields> for GivenTrace {
+    type Error = String;
+
+    fn try_from(fields: TraceFields) -> Result<GivenTrace, String> {
+        let grounds = GivenGrounds::either(fields.shown, fields.cannot);
+        Ok(GivenTrace {
+            traces: fields.trace.all()?,
+            grounds: grounds.ok_or("an answer about a trace holds one of shown and cannot")??,
+            finding: fields.finding,
+        })
+    }
+}
+
+impl GivenGrounds {
+    /// Those of an entry with one of the two fields; none for both or neither.
+    fn either(shown: Option<Line>, cannot: Option<Line>) -> Option<Result<GivenGrounds, String>> {
+        match (shown, cannot) {
+            (Some(shown), None) => Some(shown.to_string().parse()),
+            (None, Some(why)) => Some(Ok(GivenGrounds::Cannot(why))),
+            _ => None,
+        }
     }
 }
 
@@ -197,6 +248,17 @@ enum Places {
     Several(Vec<usize>),
 }
 
+impl Places {
+    /// Their numbers, one at least.
+    fn all(self) -> Result<Vec<usize>, String> {
+        match self {
+            Places::One(place) => Ok(vec![place]),
+            Places::Several(places) if places.is_empty() => Err("an entry names a place".to_owned()),
+            Places::Several(places) => Ok(places),
+        }
+    }
+}
+
 impl TryFrom<Fields> for Entry {
     type Error = String;
 
@@ -216,11 +278,7 @@ impl TryFrom<Fields> for Entry {
         if fields.mended.is_some() && matches!(says, Says::Judgement(_)) {
             return Err("mended goes with an answer, not with a judgement".to_owned());
         }
-        let places = match fields.place {
-            Places::One(place) => vec![place],
-            Places::Several(places) if places.is_empty() => return Err("an entry names a place".to_owned()),
-            Places::Several(places) => places,
-        };
+        let places = fields.place.all()?;
         let of = |place| Given {
             set: fields.set.clone(),
             place,

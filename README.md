@@ -57,7 +57,7 @@ xattr -d com.apple.quarantine co-aarch64-apple-darwin
 
 You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. Git needs your `user.name` and `user.email`: `co` commits too.
 
-`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in; but the daemon can't tell there who calls it, so it refuses each command that asks it, the sign-in too.
+`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in. The daemon answers commands from Linux 6.5 on; an older kernel can't tell it who calls, so it refuses each command that asks it, the sign-in too.
 
 ```sh
 git clone https://github.com/xgreenx/co && cd co
@@ -319,6 +319,8 @@ cargo test --locked
 ```
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
+
+`cargo run -p co-lints -- tell` names each free function whose first parameter is an object and that `free-functions.toml` does not name: it belongs on that type, as a method, or as a trait's where the type is another crate's. Without `tell` it fails where there is one. It reads any repository that git knows, from its root. That file, beside it, names the types that hold plain data, such as an id, and the functions that stood before; `co-lints list` writes these anew. A comment `// stays free: <why>` right above a function lets it stand, and each run shows it.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
 

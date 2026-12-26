@@ -62,8 +62,9 @@ pub enum RunCommand {
     /// deployment, a run started by hand, or one with a workflow, action or script that names who started the run, a
     /// workflow or action that hands on the whole context, or a workflow that calls another repository's.
     Again(OrderArgs),
-    /// End a GitHub workflow run that has not ended (manager), by the login that merges: never for a fork, a run that
-    /// waits for an approval, or a deployment.
+    /// End a GitHub workflow run that has not ended (manager), by the login that merges: only in a repository that
+    /// `stops` in runs.toml names, and never for a fork, a run that waits for an approval, or a
+    /// deployment.
     Stop(OrderArgs),
     /// What a run's own process does.
     #[command(name = TURN, hide = true)]
@@ -147,10 +148,7 @@ struct Caller {
 impl Caller {
     fn of(company: &Company<'_>) -> Result<Caller, Refusal> {
         let store = company.reader()?;
-        let directory = Directory::load(store)?;
-        let manages = directory
-            .member(company.session()?)
-            .is_some_and(|member| directory.is_manager(member));
+        let manages = Directory::managed_by(store, company.session()?)?;
         let leads = company
             .staff_member(store)
             .is_some_and(|member| member.role == TEAM_LEAD);

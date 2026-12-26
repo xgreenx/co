@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, ScopedAnswer, Sha, Verdict, Whole as _};
+use co_core::{NotASha, PullRequestRef, Refuses, Replace as _, Repo, ScopedAnswer, Sha, Verdict, Whole as _};
 use lru::LruCache;
 use thiserror::Error;
 
@@ -28,7 +28,7 @@ mod second_look;
 use announced::Announced;
 pub use announced::{News, STANDS};
 pub use carried::{Carried, Recorder, Untold};
-pub use copies::{AsksDaemon, Between, CompareRoute, Copies, TellsCompares, ToldCompare};
+pub use copies::{Copies, TellsCompares};
 pub use edits::Step;
 pub use lent::{CarryAnswer, CarryAsk, CarryQuestion, CarryRoute, Lent};
 pub use second_look::SecondLook;
@@ -71,7 +71,7 @@ pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
 /// The same, for a carry several threads read.
 pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 
-/// Each commit's parents, one file each under a folder every `co` process shares. A cache: a fact it cannot read or
+/// Each commit's parents, one file each under a folder that the daemon alone writes. A cache: a fact it cannot read or
 /// write is asked of GitHub instead, and a wrong entry carries nothing by itself, since every comparison is still made.
 /// Its clones share the compares this process read.
 #[derive(Debug, Clone)]
@@ -104,7 +104,7 @@ impl Known {
     /// Whether the history of `newer` holds `older`.
     fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
         match &self.by {
-            Some(by) if !self.merges => by.holds(github, repo, newer, older),
+            Some(by) if !self.merges => by.holds(repo, newer, older),
             _ => github.contains(repo, older, newer.as_str()),
         }
     }
@@ -114,17 +114,12 @@ impl Known {
         Self { by: Some(by), ..self }
     }
 
-    /// The cache every `co` process keeps, `<home>/.cache/co-carry`.
-    pub fn home(home: &Home) -> Self {
-        Self::new(home.cache("co-carry"))
-    }
-
     fn path(&self, repo: &Repo, sha: &Sha) -> PathBuf {
         self.root.join("parents").join(repo.as_str()).join(sha.as_str())
     }
 
-    /// The parents kept for `sha`, or None. Any session can write the file, so an entry with a word that is no full
-    /// sha is none: only shas reach GitHub's routes. An empty entry is a root commit's.
+    /// The parents kept for `sha`, or None. An entry with a word that is no full sha is none: only shas reach GitHub's
+    /// routes. An empty entry is a root commit's.
     pub fn parents(&self, repo: &Repo, sha: &Sha) -> Option<Vec<Sha>> {
         let path = self.path(repo, sha);
         let text = fs::read_to_string(&path).ok()?;
@@ -144,7 +139,7 @@ impl Known {
             return Ok(kept.clone());
         }
         let compared = match &self.by {
-            Some(by) => by.compare(github, repo, (base, head)),
+            Some(by) => by.compare(repo, (base, head)),
             None => github.compare(repo, base.as_str(), head.as_str()),
         };
         let compared = match compared {
@@ -171,7 +166,7 @@ impl Known {
         Ok(lines(one?)? == lines(other?)?)
     }
 
-    /// Keeps `parents` for `sha`, whole or not at all: a reader in another process never sees half a file.
+    /// Keeps `parents` for `sha`, whole or not at all: a daemon that stops midway leaves no half of them.
     pub fn keep_parents(&self, repo: &Repo, sha: &Sha, parents: &[Sha]) {
         let path = self.path(repo, sha);
         let lines: Vec<&str> = parents.iter().map(Sha::as_str).collect();
@@ -295,6 +290,8 @@ pub struct Carry<'a> {
     held: bool,
     /// A read that failed before then is asked again.
     begun: Duration,
+    /// What was read of a request or a branch before then is read again.
+    since: Duration,
     /// Who reads a request again after a push.
     second_look: SecondLook,
 }
@@ -465,6 +462,7 @@ impl KeptCarry {
             read: self.read.clone(),
             held: false,
             begun: Duration::ZERO,
+            since: Duration::ZERO,
             second_look: self.second_look.clone(),
         }
     }
@@ -472,6 +470,17 @@ impl KeptCarry {
     /// `ask`'s answer from a carry that knows what the ones before it read.
     pub fn lend<T>(&self, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
         ask(&mut self.lent())
+    }
+
+    /// `ask`'s answer from a carry for who merges: what it was told or read of a request and of a branch longer than
+    /// `age` ago counts for nothing, and which commit a branch holds is asked of GitHub.
+    pub fn lend_anew<T>(&self, age: Duration, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
+        let known = self.known.clone().for_merges();
+        ask(&mut Carry {
+            since: (self.clock)().saturating_sub(age),
+            known,
+            ..self.lent()
+        })
     }
 
     /// Takes in what an event of `repo` tells: what it moved is read again at the next ask, and what it did not stands
@@ -513,6 +522,7 @@ impl<'a> Carry<'a> {
             read: Arc::default(),
             held: false,
             begun: Duration::ZERO,
+            since: Duration::ZERO,
             second_look: SecondLook::default(),
         }
     }
@@ -529,8 +539,8 @@ impl<'a> Carry<'a> {
         self.held = held;
     }
 
-    /// Names `prs` as the ones the caller goes on to ask about: the first of them whose base is needed reads
-    /// the bases of all in one query, and none is read before one is needed.
+    /// Names `prs` as the ones the caller goes on to ask about: the first of them whose base or whose
+    /// head's parents are needed reads those of all in one query, and none is read before one is needed.
     pub fn expect(&mut self, prs: &[&PullRequestRef]) {
         self.expected = prs.iter().copied().cloned().collect();
     }
@@ -541,9 +551,7 @@ impl<'a> Carry<'a> {
     pub fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
         let asked = (self.clock)().saturating_sub(age);
         self.alone(pr, |carry| {
-            if carry.known.parents(&pr.repo, &tips.head).is_none() {
-                carry.known.keep_parents(&pr.repo, &tips.head, &tips.parents);
-            }
+            carry.keep_parents(&pr.repo, tips);
             let now = (carry.clock)();
             let mut bases = carry.read.bases.enter();
             let kept = bases.get(pr);
@@ -564,7 +572,7 @@ impl<'a> Carry<'a> {
 
     /// Whether an answer read at `at` is reused at `now`.
     fn fresh(&self, at: Duration, now: Duration) -> bool {
-        self.kept_at(now)(at)
+        at >= self.since && self.kept_at(now)(at)
     }
 
     /// Of an answer's moment of reading, whether it is reused at `now`: each insert drops the ones that are not.
@@ -742,11 +750,13 @@ impl<'a> Carry<'a> {
     /// Whether `line`, a branch or a head whose last commit is `tip`, holds `sha`.
     fn holds(&mut self, repo: &Repo, line: &str, tip: &Sha, sha: &Sha) -> Result<bool> {
         let key = (repo.clone(), line.to_owned(), sha.clone());
-        if sha == tip || self.read.held.enter().get(&key).is_some() {
+        // Neither says when it was read.
+        let anew = self.since > Duration::ZERO;
+        if sha == tip || !anew && self.read.held.enter().get(&key).is_some() {
             return Ok(true);
         }
         let lacked = (repo.clone(), tip.clone(), sha.clone());
-        if self.read.lacked.enter().get(&lacked).is_some() {
+        if !anew && self.read.lacked.enter().get(&lacked).is_some() {
             return Ok(false);
         }
         let held = self.known.holds(self.github, repo, tip, sha)?;
@@ -763,7 +773,7 @@ impl<'a> Carry<'a> {
         let key = (repo.clone(), branch.to_owned(), sha.clone());
         let now = (self.clock)();
         let apart = self.read.apart.enter().get(&key).map(|(asked, ())| *asked);
-        if apart.is_some_and(|asked| self.stood(repo, branch, asked, now)) {
+        if apart.is_some_and(|asked| asked >= self.since && self.stood(repo, branch, asked, now)) {
             return Ok(false);
         }
         let held = self.github.contains(repo, sha, &format!("refs/heads/{branch}"))?;
@@ -784,6 +794,11 @@ impl<'a> Carry<'a> {
     /// The head `merge` carries on `pr`, or None.
     fn carried(&mut self, pr: &PullRequestRef, merge: &Sha) -> Result<Option<Sha>> {
         let repo = &pr.repo;
+        if self.known.parents(repo, merge).is_none() && self.expected.contains(pr) {
+            // One question for all of the expected PRs keeps the parents of their heads too. What it does not tell is asked
+            // for below, and a failure stands for whoever needs the base.
+            drop(self.base(pr));
+        }
         let parents = self.parents(repo, merge)?;
         let [head, merged] = parents.as_slice() else {
             return Ok(None);
@@ -991,7 +1006,14 @@ impl<'a> Carry<'a> {
         Ok(below)
     }
 
-    /// The parents of `sha`, kept for every process once read.
+    /// Keeps the parents that `tips` names of its head, where none are kept.
+    fn keep_parents(&self, repo: &Repo, tips: &Tips) {
+        if self.known.parents(repo, &tips.head).is_none() {
+            self.known.keep_parents(repo, &tips.head, &tips.parents);
+        }
+    }
+
+    /// The parents of `sha`, kept past a restart once read.
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
         if let Some(parents) = self.known.parents(repo, sha) {
             return Ok(parents);
@@ -1015,14 +1037,14 @@ impl<'a> Carry<'a> {
             let read = base.as_ref().ok();
             announced.follows(&pr.repo, *asked, now) && read.is_some_and(|read| !announced.contradicts(pr, read))
         };
-        let known = !announced.moved(pr, *asked) && (self.fresh(*asked, now) || stands());
+        let known = *asked >= self.since && !announced.moved(pr, *asked) && (self.fresh(*asked, now) || stands());
         known.then_some(base)
     }
 
     /// The PR's [`Base`], read once per `FRESH` unless held, or [`STANDS`] where events come, so every comparison of a
     /// pass uses one tip.
-    /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
-    /// so a pass asks a GitHub that refuses once and not for each PR.
+    /// The read takes the bases of the expected PRs along and keeps the parents of every head. One that fails or leaves a
+    /// PR out is kept as an answer is, so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
         let read = self.read.clone();
         let mut bases = read.bases.enter();
@@ -1036,11 +1058,14 @@ impl<'a> Carry<'a> {
             .filter(|pr| self.known_base(&bases, pr, now).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let answer = self.github.bases(&asked).map_err(Arc::new);
+        let answer = self.github.tips(&asked).map_err(Arc::new);
+        for (pr, tips) in answer.iter().flatten() {
+            self.keep_parents(&pr.repo, tips);
+        }
         let at = (self.clock)();
         let told = |pr: &PullRequestRef| match &answer {
             // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-            Ok(named) => named.get(pr).cloned().ok_or_else(|| {
+            Ok(named) => named.get(pr).map(|tips| tips.base.clone()).ok_or_else(|| {
                 Arc::new(GitHubError::Failed {
                     command: "gh api graphql".to_owned(),
                     stderr: format!("GitHub names no base of {pr}"),
@@ -1080,9 +1105,9 @@ impl<'a> Carry<'a> {
     }
 }
 
-/// GitHub did not answer a read that tells which earlier verdicts count at a PR's commit.
+/// A read that tells which earlier verdicts count at a PR's commit got no answer.
 #[derive(Clone, Debug, Error)]
-#[error("GitHub did not tell which earlier verdicts count on {pr} at {sha}: {source}")]
+#[error("which earlier verdicts count on {pr} at {sha} is not known: {source}")]
 pub struct CarryError {
     /// The PR.
     pub pr: PullRequestRef,

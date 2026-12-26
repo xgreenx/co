@@ -1,0 +1,8 @@
+# A PR's base branch, the commit of that branch GitHub last compared the PR with, which can lag behind the tip, and the
+# PR's last commit with all its parents, which tell a merge of the base. Whoever counts the earlier verdicts of PRs asks
+# it for all of them, one aliased `repository` per PR.
+fragment Tips on PullRequest {
+  baseRefName
+  baseRefOid
+  newest: commits(last: 1) { nodes { commit { oid parents(first: 100) { nodes { oid } } } } }
+}

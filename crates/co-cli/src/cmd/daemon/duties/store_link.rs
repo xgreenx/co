@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`StoreLink`].
-    pub fn store_link(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn store_link(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         let store = daemon.store.clone();
         self.start(StoreLink {

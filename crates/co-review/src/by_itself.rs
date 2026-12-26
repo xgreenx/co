@@ -286,12 +286,18 @@ impl Leaves {
         Ok(leaves)
     }
 
-    /// What `files` leaves of the merge that `request` makes, where its pass may be the `only` check of it.
-    fn files(files: &impl HeadFiles, request: &MergeRequest, only: bool) -> Result<Option<Leaves>, Refusal> {
+    /// What `files` leaves of the merge that `request` makes, where its pass may be the `only` check of it; else the line
+    /// that tells of its pass, where it ran.
+    fn files(
+        files: &impl HeadFiles,
+        request: &MergeRequest,
+        only: bool,
+    ) -> Result<Result<Option<String>, Leaves>, Refusal> {
         Ok(match files.lets(request)? {
-            Files::Pass(_) => None,
-            Files::Elsewhere => only.then_some(Leaves::Unchecked),
-            Files::Faulty(why) => Some(Leaves::Faulty(why)),
+            Files::Clean(told) | Files::Pass(told) => Ok(Some(told)),
+            Files::Elsewhere if only => Err(Leaves::Unchecked),
+            Files::Elsewhere => Ok(None),
+            Files::Faulty(why) => Err(Leaves::Faulty(why)),
         })
     }
 
@@ -455,8 +461,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if own {
             leaves.retain(|why| !matches!(why, Leaves::ByHand(_)));
         }
+        let mut checked = None;
         if leaves.is_empty() {
-            leaves.extend(Leaves::files(files, &request, self.only_settings(&state))?);
+            match Leaves::files(files, &request, self.only_settings(&state))? {
+                Ok(told) => checked = told,
+                Err(left) => leaves.push(left),
+            }
         }
         let subject = pr.into();
         let thread = task.thread(&subject);
@@ -467,6 +477,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             approved: state.approved.by,
             judged: last.map(|entry| entry.event.at),
             wait: self.config.approvals.merge.wait_by_itself(),
+            checked,
         });
         Ok(Found {
             line: Some(line),
@@ -506,7 +517,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reverts: None,
         };
         leaves.extend(self.judged(github, by.mains, &request, &state)?.0);
-        leaves.extend(Leaves::files(by.files, &request, self.only_settings(&state))?);
+        leaves.extend(Leaves::files(by.files, &request, self.only_settings(&state))?.err());
         Ok(Found::short(None, leaves))
     }
 

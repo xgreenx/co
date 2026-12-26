@@ -20,6 +20,7 @@ co-disk = { path = "crates/co-disk" }
 co-docker = { path = "crates/co-docker" }
 co-fixtures = { path = "crates/co-fixtures" }
 co-github = { path = "crates/co-github" }
+co-growth = { path = "crates/co-growth" }
 co-ledger = { path = "crates/co-ledger" }
 co-memory = { path = "crates/co-memory" }
 co-messages = { path = "crates/co-messages" }
@@ -64,6 +65,7 @@ memmap2 = "0.9.12"
 nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
@@ -81,7 +83,7 @@ sha2 = "0.11.1"
 shlex = "2.0.1"
 signal-hook = "0.4.6"
 similar = { version = "3.3.0", default-features = false, features = ["std", "text"] }
-syn = { version = "3.0.10", default-features = false, features = ["full", "parsing", "printing", "visit"] }
+syn = { version = "3.0.10", features = ["full", "visit"] }
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

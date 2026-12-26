@@ -22,7 +22,7 @@ use co_store::called::called;
 use co_store::task::{Judge, Listing, NoReviews, Pin, Proven, Task, Tasks};
 use thiserror::Error;
 
-use crate::answers::AskedAt;
+use crate::answers::{AskedAt, NoCallers};
 use crate::company::{Company, CompanyError};
 use crate::decided::Yes;
 use crate::holds::Held;
@@ -590,7 +590,7 @@ impl Company<'_, Store> {
         request: &MergeRequest,
     ) -> Result<(Option<String>, Option<Yes>), Refusal> {
         match by.files.map_or(Ok(Files::Elsewhere), |files| files.lets(request))? {
-            Files::Pass(told) => Ok((told, None)),
+            Files::Clean(told) | Files::Pass(told) => Ok((Some(told), None)),
             Files::Elsewhere => Ok((None, None)),
             Files::Faulty(why) => {
                 let yes = self.yes_over(request, &request.pr, &why)?;
@@ -964,7 +964,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // itself passes over checks that no rule requires.
         let may_pass = stops.iter().all(|stop| stop.kind == StopKind::Checks);
         if let (true, Some((task_id, _))) = (may_pass, &state.reviews)
-            && let Some(why) = self.unjudged(github, AskedAt { task_id, pr, sha })?
+            && let Some(why) = self.unjudged(
+                github,
+                AskedAt {
+                    task_id,
+                    pr,
+                    sha,
+                    callers: &NoCallers,
+                },
+            )?
         {
             stops.push(Stop::new(StopKind::Review, format!("{why}.")));
         }
