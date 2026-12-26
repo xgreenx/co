@@ -1056,15 +1056,17 @@ fn a_late_note_names_its_row_only_where_the_page_may_show_it() {
         };
         said.page.log("T-0001", second, "local_dev", told.into());
         match said.of("T-0001").entries.remove(0).what {
-            What::Note { late, text, .. } => (late, text.is_some()),
+            What::Note { late, text, .. } => (
+                late.map(|LateRow { row, part }| (row.to_string(), part)),
+                text.is_some(),
+            ),
             what => panic!("a note: {what:?}"),
         }
     };
-    let shown = LateRow {
-        row: serde_json::from_value("Oven".into()).expect("a line"),
-        part: TimePart::Reviews,
-    };
-    assert_eq!(late(50, "Oven"), (Some(shown), true));
+    assert_eq!(
+        late(50, "Oven"),
+        (Some(("Oven".to_owned(), TimePart::Reviews)), true)
+    );
     assert_eq!(late(51, "T-0008-lamp"), (None, true));
 }
 
