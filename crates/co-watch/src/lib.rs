@@ -72,6 +72,7 @@ pub mod storelink;
 pub mod stuck;
 pub mod taken;
 pub mod toolless;
+pub mod train;
 pub mod tried;
 pub mod unbegun;
 pub mod unjudged;

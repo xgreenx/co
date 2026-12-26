@@ -1,0 +1,217 @@
+//! The versions of `co` that follow each other: a program of its own brings the next one, for an install starts the
+//! daemon anew, and this duty starts it again whenever something moved that it may wait for. What it opened goes to the
+//! reviewers, and what stopped it is told to a team lead once.
+
+use std::fs;
+use std::io;
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::time::Duration;
+
+use co_core::{IfThere as _, PullRequestRef, Refusal, Replace as _, Repo, Sha, TEAM_LEAD, Whole as _};
+use co_messages::messages::record::Wake;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::duty::{Duty, News, Tell};
+use crate::event::GitHubEvent;
+use crate::hook::Kind;
+use crate::prs::Hears;
+
+/// How often the duty looks with no news, for an event that never came.
+const PACE: Duration = Duration::from_secs(60 * 60);
+
+/// A request that the program opened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opened {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// Its branch.
+    pub branch: String,
+    /// Its head.
+    pub head: Sha,
+}
+
+/// How far a call of the program came.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum End {
+    /// A version passed its look; a newer one may be out by now.
+    Live,
+    /// Nothing newer is out.
+    Newest,
+    /// It opened this request.
+    Opened(Opened),
+    /// The open request waits to merge.
+    Waits,
+    /// It stopped, and says why.
+    Stopped(String),
+}
+
+/// The last call's end, which the program writes and the duty reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LastCall {
+    /// When it ended.
+    pub at: Timestamp,
+    /// How far it came.
+    pub end: End,
+}
+
+impl LastCall {
+    /// Writes it to `file`.
+    pub fn keep(&self, file: &Path) -> io::Result<()> {
+        file.replace_with(&serde_json::to_vec(self)?)
+    }
+}
+
+/// What the duty has done, by whoever can.
+pub trait Drives: Send + 'static {
+    /// Starts the program, which outlives the daemon. One that runs already goes on, and the new one ends at once.
+    fn start(&self) -> io::Result<()>;
+    /// Links `opened` in the watcher's name, opens it to its reviewers, and asks for its merge; done before, nothing
+    /// changes.
+    fn offer(&self, opened: &Opened) -> Result<(), Refusal>;
+}
+
+/// Hears what may let the program go on: a workflow's end in the repository of `co`, whose release may be out, and a
+/// push to the main branch of the company's, which may name another version.
+pub struct TrainNews {
+    program: Repo,
+    company: Repo,
+    bell: SyncSender<()>,
+}
+
+/// The bell that [`TrainNews`] rings.
+pub struct TrainBell(Mutex<Option<Receiver<()>>>);
+
+impl TrainNews {
+    /// What hears of `program` and `company`, and what the duty waits on.
+    pub fn of(program: Repo, company: Repo) -> (TrainNews, TrainBell) {
+        // One place: news that waits already covers the next.
+        let (bell, rung) = mpsc::sync_channel(1);
+        let news = TrainNews { program, company, bell };
+        (news, TrainBell(Mutex::new(Some(rung))))
+    }
+}
+
+impl Hears for TrainNews {
+    fn hear(&self, event: &GitHubEvent) {
+        let ours = match event.kind {
+            Kind::WorkflowRun => event.repo == self.program && !event.going,
+            Kind::Push => event.repo == self.company,
+            _ => false,
+        };
+        if ours {
+            // Full or closed: a look is due already, or nobody looks.
+            let _ = self.bell.try_send(());
+        }
+    }
+}
+
+/// Why a pass did not end.
+#[derive(Debug, Error)]
+pub enum TrainError {
+    /// The last call's end did not read, or the program did not start.
+    #[error("{file}: {error}")]
+    File {
+        /// The file.
+        file: String,
+        /// Why.
+        error: io::Error,
+    },
+    /// The request was not offered.
+    #[error(transparent)]
+    Offer(#[from] Refusal),
+}
+
+/// What the duty keeps between passes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrainTold {
+    /// The end of the call that was read last.
+    read: Option<Timestamp>,
+    /// What a lead was told last; none once the way goes on.
+    told: Option<String>,
+}
+
+/// The duty.
+pub struct Train<D> {
+    /// Who starts the program and offers its request.
+    pub drives: D,
+    /// Where the program writes its end.
+    pub last_call: PathBuf,
+    /// What rings when it may go on.
+    pub bell: TrainBell,
+    /// Whether this daemon started it yet.
+    pub started: bool,
+}
+
+impl<D: Drives> Train<D> {
+    fn failed(&self, error: io::Error) -> TrainError {
+        TrainError::File {
+            file: self.last_call.display().to_string(),
+            error,
+        }
+    }
+}
+
+impl<D: Drives> Duty for Train<D> {
+    const NAME: &'static str = "train";
+    type Told = TrainTold;
+    type Error = TrainError;
+
+    fn every(&self, _now: Timestamp) -> Duration {
+        PACE
+    }
+
+    fn follows(&self) -> Vec<PathBuf> {
+        vec![self.last_call.clone()]
+    }
+
+    /// The first call takes the bell.
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        let bell = self.bell.0.lock().whole().take();
+        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+    }
+
+    fn pass(&mut self, told: &mut TrainTold, _now: Timestamp) -> Result<Vec<Tell>, TrainError> {
+        let last = fs::read(&self.last_call).if_there().map_err(|e| self.failed(e))?;
+        let last: Option<LastCall> = last
+            .map(|last| serde_json::from_slice(&last))
+            .transpose()
+            .map_err(|e| self.failed(e.into()))?;
+        let new = last.filter(|last| told.read != Some(last.at));
+        let first = !mem::replace(&mut self.started, true);
+        let mut tells = Vec::new();
+        // Its own end brings a pass too, and only one that brought a version live is a reason to begin again.
+        let again = match &new {
+            None => true,
+            Some(LastCall { end, .. }) => {
+                match end {
+                    End::Opened(opened) => self.drives.offer(opened)?,
+                    End::Stopped(why) if told.told.as_ref() != Some(why) => {
+                        tells.push(Tell::ask(
+                            TEAM_LEAD,
+                            format!("**`co version next` stopped.**\n{why}"),
+                            Wake::Now,
+                        ));
+                        told.told = Some(why.clone());
+                    }
+                    End::Stopped(_) | End::Waits => {}
+                    End::Live | End::Newest => told.told = None,
+                }
+                *end == End::Live
+            }
+        };
+        told.read = new.map(|last| last.at).or(told.read);
+        if first || again {
+            self.drives.start().map_err(|e| self.failed(e))?;
+        }
+        Ok(tells)
+    }
+}

@@ -1,0 +1,155 @@
+//! The duty that keeps the versions of `co` coming.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::{io, mem};
+
+use co_core::{Refusal, Whole as _};
+use co_watch::duty::{Duty as _, Tell};
+use co_watch::hook::Kind;
+use co_watch::prs::Hears as _;
+use co_watch::train::{Drives, End, LastCall, Opened, Train, TrainNews, TrainTold};
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+use crate::deploys::event;
+
+/// What the duty had done: `start`, or the request it offered.
+#[derive(Clone, Default)]
+struct Did(Arc<Mutex<Vec<String>>>);
+
+impl Drives for Did {
+    fn start(&self) -> io::Result<()> {
+        self.0.lock().whole().push("start".to_owned());
+        Ok(())
+    }
+
+    fn offer(&self, opened: &Opened) -> Result<(), Refusal> {
+        self.0.lock().whole().push(opened.pr.to_string());
+        Ok(())
+    }
+}
+
+/// A duty with its record, and the file of the last call.
+struct Line {
+    _folder: TempDir,
+    file: PathBuf,
+    did: Did,
+    train: Train<Did>,
+    news: TrainNews,
+    told: TrainTold,
+    /// How many calls ended.
+    ended: i64,
+}
+
+impl Line {
+    fn open() -> Line {
+        let folder = TempDir::new().expect("a folder");
+        let file = folder.path().join("next.json");
+        let repo = |name: &str| name.parse().expect("a repository");
+        let (news, bell) = TrainNews::of(repo("acme/co"), repo("acme/company"));
+        let did = Did::default();
+        Line {
+            train: Train {
+                drives: did.clone(),
+                last_call: file.clone(),
+                bell,
+                started: false,
+            },
+            _folder: folder,
+            file,
+            did,
+            news,
+            told: TrainTold::default(),
+            ended: 0,
+        }
+    }
+
+    /// What a pass does and tells.
+    fn pass(&mut self) -> (Vec<String>, Vec<Tell>) {
+        let tells = self.train.pass(&mut self.told, Timestamp::UNIX_EPOCH).expect("a pass");
+        (mem::take(&mut *self.did.0.lock().whole()), tells)
+    }
+
+    /// The same once a call ended with `end`.
+    fn after(&mut self, end: End) -> (Vec<String>, Vec<Tell>) {
+        self.ended += 1;
+        let at = Timestamp::from_second(self.ended).expect("a time");
+        LastCall { at, end }.keep(&self.file).expect("the end");
+        self.pass()
+    }
+}
+
+/// Breaks: start again after each end; wait for news as the daemon starts.
+#[test]
+fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
+    let mut line = Line::open();
+
+    assert_eq!(line.pass().0, ["start"]);
+    assert_eq!(line.after(End::Live).0, ["start"]);
+    for end in [End::Newest, End::Waits, End::Stopped("the trial failed".to_owned())] {
+        assert_eq!(line.after(end.clone()).0, [""; 0], "{end:?}");
+    }
+    // What rang, or the hour.
+    assert_eq!(line.pass().0, ["start"]);
+}
+
+/// Break: tell of the same stop at each call.
+#[test]
+fn a_lead_hears_of_a_stop_once_until_the_way_goes_on() {
+    let mut line = Line::open();
+    let stop = || End::Stopped("the trial failed".to_owned());
+
+    let told = line.after(stop()).1;
+    let again = line.after(stop()).1;
+    line.after(End::Newest);
+    let anew = line.after(stop()).1;
+
+    let [tell] = told.as_slice() else {
+        panic!("one message: {told:?}");
+    };
+    assert!(
+        tell.address == "team-lead" && tell.text.contains("the trial failed"),
+        "{tell:?}"
+    );
+    assert_eq!((again.len(), anew.len()), (0, 1));
+}
+
+/// Break: offer a request at each pass.
+#[test]
+fn a_request_that_was_opened_is_offered_once() {
+    let mut line = Line::open();
+    line.pass();
+    let link = "https://github.com/acme/company/pull/7";
+    let opened = Opened {
+        pr: link.parse().expect("a request"),
+        branch: "co-0.3.0".to_owned(),
+        head: "a".repeat(40).parse().expect("a commit"),
+    };
+
+    assert_eq!(line.after(End::Opened(opened)).0, [link]);
+    assert_eq!(line.pass().0, ["start"]);
+}
+
+/// Breaks: ring at the start of a run; ring for another repository.
+#[test]
+fn the_end_of_a_run_of_co_and_a_push_to_the_company_ring() {
+    let line = Line::open();
+    let mut bell = line.train.news().expect("a bell").expect("the first call takes it");
+    let ended = |kind, repo| {
+        let mut event = event(kind, repo, "a");
+        event.going = false;
+        event
+    };
+
+    line.news.hear(&ended(Kind::WorkflowRun, "acme/co"));
+    bell.wait().expect("it rang");
+    line.news.hear(&ended(Kind::Push, "acme/company"));
+    bell.wait().expect("it rang");
+
+    line.news.hear(&event(Kind::WorkflowRun, "acme/co", "a"));
+    line.news.hear(&ended(Kind::WorkflowRun, "acme/other"));
+    line.news.hear(&ended(Kind::Push, "acme/co"));
+    drop(line);
+    bell.wait().expect_err("nothing rang since");
+}
