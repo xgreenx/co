@@ -241,6 +241,51 @@ fn a_git_of_the_launcher_is_no_shim() {
     asks(&checkouts.worktree_root(), "shims");
 }
 
+/// The first build runs the real cargo, past the stand-in of `bin/builds`, which only prints the line to type. Break:
+/// take the shims alone off PATH.
+#[test]
+fn the_first_build_runs_the_real_cargo() {
+    let checkouts = Checkouts::open();
+    let main = checkouts.main.path();
+    fs::create_dir_all(main.join("build/co")).expect("build/co");
+    let rev = "0".repeat(40);
+    let pin = format!("co-cli = {{ git = \"https://github.com/ada/co\", rev = \"{rev}\" }}\n");
+    fs::write(main.join("build/co/Cargo.toml"), pin).expect("the pin");
+    fs::write(main.join("build/company.toml"), "").expect("the settings");
+    checkouts.git(&["add", "build"]);
+    checkouts.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "pin"]);
+    let tools = tempfile::tempdir().expect("a folder of tools");
+    fs::create_dir(tools.path().join("builds")).expect("a folder of stand-ins");
+    for name in ["builds/cargo", "cargo"] {
+        tools
+            .path()
+            .join(name)
+            .script("#!/bin/sh\necho \"$*\" >> \"$0.log\"\nexit 1\n")
+            .expect("a cargo");
+    }
+    let path = env::join_paths([
+        tools.path().join("builds"),
+        tools.path().to_path_buf(),
+        "/usr/bin".into(),
+        "/bin".into(),
+    ])
+    .expect("a PATH");
+    // The first build clears a folder of its own under HOME.
+    let home = tempfile::tempdir().expect("a home");
+    let ran = Command::new(main.join("bin/co"))
+        .arg("update")
+        .env_remove(STORE[0])
+        .env_remove(STORE[1])
+        .env("PATH", &path)
+        .env("HOME", home.path())
+        .output()
+        .expect("bin/co runs");
+    assert!(!ran.status.success());
+    assert!(!tools.path().join("builds/cargo.log").exists(), "the stand-in ran");
+    let asked = fs::read_to_string(tools.path().join("cargo.log")).expect("the real cargo was asked");
+    assert!(asked.starts_with("install --git https://github.com/ada/co"), "{asked}");
+}
+
 /// Break: leave the real git out of the refusal, and nobody in a session knows a way back.
 #[test]
 fn without_a_binary_a_git_call_is_refused_with_the_way_back() {

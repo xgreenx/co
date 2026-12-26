@@ -8,7 +8,7 @@ use std::sync::Arc;
 use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
 use co_sys::Used;
 
-use super::{CURRENT, ReadStore, Store, StoreError, Write};
+use super::{CURRENT, ROTATE_AT, ReadStore, Store, StoreError, Write};
 use crate::Template;
 use crate::index::{Closed, Index};
 use crate::plan::Plan;
@@ -341,6 +341,31 @@ impl Store {
         writer: Writer<'_, impl Carries + ?Sized>,
     ) -> Result<Task, E> {
         self.write(|write| write.advance(task_id, decide, writer))
+    }
+
+    /// The closed part that takes over `held`, what the task's log at `path` holds, once that passed [`ROTATE_AT`]: the
+    /// one a cut that never ended left, else the next free number. None for any other file.
+    pub(crate) fn closes(&self, path: &str, held: &[u8]) -> Result<Option<String>, StoreError> {
+        let Some((task_id, CURRENT)) = path.split_once('/') else {
+            return Ok(None);
+        };
+        if !Task::is_id(task_id) || held.len() <= ROTATE_AT || !held.ends_with(b"\n") {
+            return Ok(None);
+        }
+        let last = self.parts(task_id)?.pop();
+        if let Some(name) = &last {
+            let part = format!("{task_id}/{name}");
+            if self.disk(&part)?.is_some_and(|half| held.starts_with(&half)) {
+                return Ok(Some(part));
+            }
+        }
+        let number = last.and_then(|name| TaskFile::log_part(&name)).unwrap_or(0);
+        // A link or a folder holds its number too.
+        let free = |part: &String| fs::symlink_metadata(self.root.join(part)).is_err();
+        Ok((number..=u64::MAX)
+            .skip(1)
+            .map(|number| format!("{task_id}/{}", TaskFile::part_name(number)))
+            .find(free))
     }
 }
 

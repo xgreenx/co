@@ -3,6 +3,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::iter;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -33,10 +34,10 @@ use git::GitArgs;
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
 pub enum ShimsArgs {
-    /// SessionStart: puts the checkout's bin/shims first on PATH for every Bash command of the session, or says what
-    /// belongs there when it is missing, and says which git variable the session was given otherwise than co's git
-    /// settings, and when the file they include for the clones of public repositories is not the one co prints. Without
-    /// `app.toml` the company has no App, and neither is said.
+    /// SessionStart: puts the checkout's bin/shims, and bin/builds where it has one, first on PATH for every Bash
+    /// command of the session, or says what belongs there when it is missing, and says which git variable the session
+    /// was given otherwise than co's git settings, and when the file they include for the clones of public repositories
+    /// is not the one co prints. Without `app.toml` the company has no App, and neither is said.
     Shims,
     /// The GitHub App's logins: gh's, and git's credential helper.
     #[command(subcommand)]
@@ -127,17 +128,27 @@ impl Checkout {
         self.0.join("bin").join("shims")
     }
 
-    /// The line that puts this checkout's `bin/shims` first on PATH, single-quoted for the shell.
+    /// The folder of the stand-ins of cargo and forge, which co steps past for the builds it starts.
+    fn builds(&self) -> PathBuf {
+        self.0.join("bin").join("builds")
+    }
+
+    /// The line that puts this checkout's `bin/shims`, and its `bin/builds` where it has one, first on PATH, each
+    /// single-quoted for the shell.
     pub fn export(&self) -> Vec<u8> {
-        let shims = self.shims();
-        let mut line = b"export PATH='".to_vec();
-        for &byte in shims.as_os_str().as_bytes() {
-            match byte {
-                b'\'' => line.extend_from_slice(b"'\\''"),
-                byte => line.push(byte),
+        let builds = Some(self.builds()).filter(|builds| builds.is_dir());
+        let mut line = b"export PATH=".to_vec();
+        for folder in iter::once(self.shims()).chain(builds) {
+            line.push(b'\'');
+            for &byte in folder.as_os_str().as_bytes() {
+                match byte {
+                    b'\'' => line.extend_from_slice(b"'\\''"),
+                    byte => line.push(byte),
+                }
             }
+            line.extend_from_slice(b"':");
         }
-        line.extend_from_slice(b"':\"$PATH\"\n");
+        line.extend_from_slice(b"\"$PATH\"\n");
         line
     }
 }
