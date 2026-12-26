@@ -9,12 +9,13 @@ use co_github::{Gh, MainRow, ReadTokens};
 use co_watch::ownlogin::Refused;
 
 /// The tokens of the App `app.toml` of this build names, read at each ask; none in a company without an App.
-pub(crate) struct AppReads {
-    pub(crate) build: Build,
+pub struct AppReads {
+    /// The build whose `app.toml` it is.
+    pub build: Build,
     /// What gives them.
-    pub(crate) app: Arc<dyn Mint + Send + Sync>,
+    pub app: Arc<dyn Mint + Send + Sync>,
     /// Where each account goes that a token was refused for.
-    pub(crate) refused: Refused,
+    pub refused: Refused,
 }
 
 impl AppReads {
