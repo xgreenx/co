@@ -6,7 +6,7 @@ use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
-use std::{env, fs, io, thread};
+use std::{env, fs, io};
 
 use co_core::{Env, Refusal};
 use co_github::{Gh, GitHub as _};
@@ -14,6 +14,7 @@ use co_messages::envelope::MergeAsk;
 use co_messages::messages::record::ByItself;
 use co_messages::msg::notices::WatcherSends;
 use co_store::order::Subtask;
+use co_watch::followmain::MainNews;
 use co_watch::train::{Drives, Opened, Train};
 
 use super::Daemon;
@@ -46,6 +47,8 @@ pub struct LiveDrives {
     pub main: PathBuf,
     /// The log of the last call.
     pub log: PathBuf,
+    /// What has the main checkout follow main, which each call holds back.
+    pub follow: Arc<MainNews>,
 }
 
 impl Drives for LiveDrives {
@@ -55,7 +58,7 @@ impl Drives for LiveDrives {
             fs::create_dir_all(folder)?;
         }
         let says = File::create(&self.log)?;
-        let mut call = Process::new(env::current_exe()?)
+        let call = Process::new(env::current_exe()?)
             .args(["version", "next", "--by-itself"])
             .current_dir(&self.main)
             .process_group(0)
@@ -63,11 +66,7 @@ impl Drives for LiveDrives {
             .stdout(says.try_clone()?)
             .stderr(says)
             .spawn()?;
-        // Read once it ends, so that it leaves no dead entry while the daemon lives.
-        thread::Builder::new()
-            .name("co version next".to_owned())
-            .spawn(move || call.wait())
-            .map(drop)
+        Arc::clone(&self.follow).after(call)
     }
 
     fn offer(&self, opened @ Opened { pr, passed, laid, .. }: &Opened) -> Result<(), Refusal> {
@@ -155,6 +154,7 @@ impl Daemon {
             sends,
             main: self.main.clone(),
             log: Proofs::folder_in(&builds).join(LOG),
+            follow: Arc::clone(&common.main),
         };
         let last_call = Way::last_call(&builds);
         let unlaid = |e| Refusal::new(format!("{}: {e}", last_call.display()));

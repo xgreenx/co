@@ -9,10 +9,10 @@ use std::process::{Command as Process, Stdio};
 
 use co_core::{Env, Home, ORIGIN_MAIN, Refusal, Sha};
 use co_github::FetchesMain as _;
-use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows};
 
 use super::head::HeadCheck;
+use crate::cmd::update::turn::Turn;
 use crate::cmd::update::version::UNDER_WAY;
 use crate::provenance::Provenance;
 
@@ -83,8 +83,7 @@ impl<C: Comes> Follows for MainCheckout<C> {
         }
         // Held until the move is over, so that no version begins in between.
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", self.versions.display()));
-        fs::create_dir_all(&self.versions).map_err(at)?;
-        let Some(no_version) = FileLock::try_open(&self.versions.join("lock")).map_err(at)? else {
+        let Some(turn) = Turn::of_a_move(&self.versions).map_err(at)? else {
             let which = fs::read_to_string(self.versions.join(UNDER_WAY)).unwrap_or_default();
             return Ok(Followed::Waits(format!("`co version {}` is under way.", which.trim())));
         };
@@ -96,7 +95,7 @@ impl<C: Comes> Follows for MainCheckout<C> {
             ));
         }
         let followed = self.forward(&env, &main);
-        drop(no_version);
+        drop(turn);
         followed
     }
 }

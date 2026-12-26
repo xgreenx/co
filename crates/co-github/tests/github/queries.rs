@@ -12,9 +12,9 @@ use co_core::{At, Clock as _, PrState, PullRequestRef, SystemClock};
 use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, SIGNED_OFF, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MainRow,
-    MergeStatus, Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
-    Tips,
+    Answers, Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login,
+    MainRow, MergeStatus, Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState,
+    RollupState, Tips,
 };
 use tempfile::TempDir;
 
@@ -99,6 +99,7 @@ fn a_pr_github_cannot_resolve_drops_alone() {
     let found = script
         .gh()
         .activity(&[reference(READABLE), reference(HIDDEN)])
+        .and_then(Answers::whole)
         .expect("the activity");
     assert_eq!(found.keys().collect::<Vec<_>>(), [&reference(READABLE)]);
 }
@@ -112,7 +113,11 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         r#"{{"headRefOid": "{HEAD}", "additions": 10, "deletions": 2, "changedFiles": 3, "state": "OPEN", "isDraft": false, "isCrossRepository": true, "author": null, "authorAssociation": "MEMBER", "baseRefName": "main", "timelineItems": {{"nodes": [{{"oldBase": "t010-reqwatch"}}]}}, "reviewRequests": {{"nodes": [{{"requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"requestedReviewer": {{"login": "cy"}}}}, {{"requestedReviewer": {{}}}}, {{"requestedReviewer": null}}]}}, "requests": {{"nodes": [{{"createdAt": "2026-12-03T10:06:27Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T04:17:31Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T05:00:00Z", "requestedReviewer": {{"login": "bo"}}}}, {{"createdAt": "2026-12-22T05:00:01Z", "requestedReviewer": {{}}}}, {{"createdAt": "2026-12-22T05:00:02Z", "requestedReviewer": null}}]}}}}"#
     );
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
-    let found = script.gh().heads(&[reference(READABLE)]).expect("the heads");
+    let found = script
+        .gh()
+        .heads(&[reference(READABLE)])
+        .and_then(Answers::whole)
+        .expect("the heads");
     let head = Head {
         sha: commit_id(HEAD),
         additions: 10,
@@ -142,7 +147,10 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
 #[test]
 fn no_data_at_all_is_an_error() {
     let script = ScriptedGh::new(&[unresolved(String::new())]);
-    let found = script.gh().activity(&[reference(READABLE), reference(HIDDEN)]);
+    let found = script
+        .gh()
+        .activity(&[reference(READABLE), reference(HIDDEN)])
+        .and_then(Answers::whole);
     assert!(
         matches!(&found, Err(GitHubError::Failed { stderr, .. }) if stderr.contains(UNRESOLVED)),
         "{found:?}"
@@ -164,7 +172,11 @@ fn the_states_of_many_prs_are_one_question_and_one_github_cannot_resolve_drops_a
         })
         .collect();
     let script = ScriptedGh::new(&[unresolved(format!(r#"{{"data": {{{}}}}}"#, fields.join(", ")))]);
-    let states = script.gh().pr_states(&prs).expect("the states");
+    let states = script
+        .gh()
+        .pr_states(&prs)
+        .and_then(Answers::whole)
+        .expect("the states");
     let expected: ByPr<PrState> = prs
         .iter()
         .filter(|pr| pr.number != 42)
@@ -207,7 +219,11 @@ fn a_pr_stacks_on_the_open_pr_that_heads_its_base() {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{{}}}}}"#, fields.join(", ")))]);
     let pr = |number: u64| reference(&format!("https://github.com/acme/tools/pull/{number}"));
     let prs: Vec<PullRequestRef> = (280..).map(pr).take(asked.len()).collect();
-    let states = script.gh().merge_states(&prs).expect("the merge states");
+    let states = script
+        .gh()
+        .merge_states(&prs)
+        .and_then(Answers::whole)
+        .expect("the merge states");
     for (at, (raw, on)) in prs.iter().zip(asked) {
         assert_eq!(states[at].stacked_on, on.map(pr), "{raw}");
     }
@@ -235,7 +251,10 @@ echo '{"data": {}}'
     let prs: Vec<PullRequestRef> = (1..=9)
         .map(|number| reference(&format!("https://github.com/acme/tools/pull/{number}")))
         .collect();
-    let states = Gh::new(gh).with_deadline(Duration::from_secs(5)).merge_states(&prs);
+    let states = Gh::new(gh)
+        .with_deadline(Duration::from_secs(5))
+        .merge_states(&prs)
+        .and_then(Answers::whole);
     assert!(states.expect("both answers").is_empty());
 }
 
@@ -251,7 +270,11 @@ fn a_look_reads_a_pr_from_one_answer() {
         let script = ScriptedGh::new(&[Answer::ok(raw)]);
         let pr = reference(READABLE);
         let other = reference(&format!("{READABLE}0"));
-        let mut looks = script.gh().looks(&[pr.clone(), other.clone()]).expect("the answer");
+        let mut looks = script
+            .gh()
+            .looks(&[pr.clone(), other.clone()])
+            .and_then(Answers::whole)
+            .expect("the answer");
         assert_eq!(script.calls().len(), 1);
         assert_eq!(looks.remove(&other), looks.get(&pr).cloned());
         looks.remove(&pr)
@@ -284,6 +307,7 @@ fn a_merge_state_tells_the_methods_its_repo_allows() {
         let states = ScriptedGh::new(&[Answer::ok(raw)])
             .gh()
             .merge_states(&[reference(READABLE)])
+            .and_then(Answers::whole)
             .expect("the merge states");
         let methods = states[&reference(READABLE)].methods;
         assert_eq!(
@@ -302,7 +326,8 @@ fn a_merge_state_tells_whether_the_pr_merges_by_itself() {
         );
         let states = ScriptedGh::new(&[Answer::ok(raw)])
             .gh()
-            .merge_states(&[reference(READABLE)]);
+            .merge_states(&[reference(READABLE)])
+            .and_then(Answers::whole);
         states.expect("the merge states")[&reference(READABLE)].by_itself
     };
     assert!(by_itself(r#"{"enabledAt": "2026-12-03T08:00:00Z"}"#));
@@ -319,6 +344,7 @@ fn a_merge_state_reads_github_s_words() {
         let states = ScriptedGh::new(&[Answer::ok(raw)])
             .gh()
             .merge_states(&[reference(READABLE)])
+            .and_then(Answers::whole)
             .expect("the merge states");
         states.into_values().map(|state| (state.status, state.decision)).next()
     };
@@ -781,7 +807,11 @@ fn unpaid() -> Answer {
 fn a_run_github_refused_for_billing_is_not_red() {
     let pr = "https://github.com/acme/site/pull/64";
     let script = ScriptedGh::new(&[Answer::ok(REFUSED), unpaid()]);
-    let checks = script.gh().checks(&[reference(pr)]).expect("the checks");
+    let checks = script
+        .gh()
+        .checks(&[reference(pr)])
+        .and_then(Answers::whole)
+        .expect("the checks");
     let ci = &checks[&reference(pr)];
     assert_eq!(ci.state, Some(RollupState::Failure));
     assert_eq!(ci.failing, ["Unit tests", "Benchmarks", "Release build"]);
@@ -795,6 +825,7 @@ fn a_run_github_refused_for_billing_is_not_red() {
     let checks = ScriptedGh::new(&[Answer::ok(FAILED), annotated(&[("run-1", Some(EXITED))])])
         .gh()
         .checks(&[reference(pr)])
+        .and_then(Answers::whole)
         .expect("the checks");
     let ci = &checks[&reference(pr)];
     assert_eq!(
@@ -810,7 +841,12 @@ fn a_run_github_refused_for_billing_is_not_red() {
 fn a_head_with_no_failed_check_run_costs_one_query_without_annotations() {
     let engine = reference("https://github.com/acme-labs/engine/pull/35");
     let script = ScriptedGh::new(&[Answer::ok(STATUSES)]);
-    let ci = script.gh().checks(slice::from_ref(&engine)).expect("the checks")[&engine].clone();
+    let ci = script
+        .gh()
+        .checks(slice::from_ref(&engine))
+        .and_then(Answers::whole)
+        .expect("the checks")[&engine]
+        .clone();
     assert_eq!(ci.failing.len(), 2, "commit statuses, which hold no annotation");
     assert_eq!(script.calls().len(), 1);
     assert!(!script.query(0).contains("annotations"), "{}", script.query(0));
@@ -837,7 +873,11 @@ fn the_ends_of_many_prs_are_one_query() {
         [{{"commit": {{"oid": "{head}", "parents": {{"nodes": [{{"oid": "{parent}"}}]}}}}}}]}}}}}}, "p1": null}}}}"#
     );
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
-    let read = script.gh().tips(&[one.clone(), gone]).expect("the ends");
+    let read = script
+        .gh()
+        .tips(&[one.clone(), gone])
+        .and_then(Answers::whole)
+        .expect("the ends");
     let base = Base {
         branch: "main".to_owned(),
         tip,
@@ -864,7 +904,11 @@ fn the_paths_of_many_prs_are_one_query_that_tells_which_it_cannot_list() {
     );
     let answer = format!(r#"{{"data": {{"p0": {plain}, "p1": {renamed}, "p2": {long}, "p3": null}}}}"#);
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
-    let read = script.gh().changed_paths(&prs).expect("the paths");
+    let read = script
+        .gh()
+        .changed_paths(&prs)
+        .and_then(Answers::whole)
+        .expect("the paths");
     let [plain, renamed, long, _] = prs;
     let whole = ["a.rs", "b.rs"].map(str::to_owned).to_vec();
     assert_eq!(read, [(plain, Some(whole)), (renamed, None), (long, None)].into());
@@ -910,7 +954,11 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
         (vec![Answer::ok(REFUSED), unpaid()], billed, None, None),
     ] {
         let script = ScriptedGh::new(&answers);
-        let checks = script.gh().checks(&[reference(pr)]).expect("the checks");
+        let checks = script
+            .gh()
+            .checks(&[reference(pr)])
+            .and_then(Answers::whole)
+            .expect("the checks");
         let [first, last] = [failed, last].map(|at| at.map(|at| at.parse::<At>().expect("co's form of a time")));
         let ci = &checks[&reference(pr)];
         assert_eq!((ci.failed, ci.last_owed), (first, last), "{pr}");
@@ -947,7 +995,11 @@ fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
     ];
     let mains = MainRow::read(&rows.concat()).expect("the rows");
     let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
-    let checks = script.gh().testing_by(mains).checks(slice::from_ref(&pr));
+    let checks = script
+        .gh()
+        .testing_by(mains)
+        .checks(slice::from_ref(&pr))
+        .and_then(Answers::whole);
     assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
 }
 
@@ -960,7 +1012,12 @@ fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
     let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
-    let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
+    let ci = script
+        .gh()
+        .checks(slice::from_ref(&pr))
+        .and_then(Answers::whole)
+        .expect("the checks")[&pr]
+        .clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
     // One that GitHub gave up told nothing, so a merge still waits for it.
@@ -1007,7 +1064,7 @@ const RAN_AGAIN: &str = include_str!("../checks/ran-again.json");
 fn the_newest_run_of_a_check_speaks_for_it() {
     let prs = [51, 52, 53, 54, 55, 56].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
     let script = ScriptedGh::new(&[Answer::ok(RAN_AGAIN), annotated(&[])]);
-    let checks = script.gh().checks(&prs).expect("the checks");
+    let checks = script.gh().checks(&prs).and_then(Answers::whole).expect("the checks");
     let stands: Vec<_> = prs
         .iter()
         .map(|pr| (checks[pr].required_checks().to_string(), checks[pr].outcome()))
@@ -1042,7 +1099,7 @@ fn a_head_passes_once_each_of_its_workflows_ended() {
     let prs =
         [61, 62, 63, 64, 65, 66, 68].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
     let script = ScriptedGh::new(&[Answer::ok(TO_COME)]);
-    let checks = script.gh().checks(&prs).expect("the checks");
+    let checks = script.gh().checks(&prs).and_then(Answers::whole).expect("the checks");
     let stands: Vec<_> = prs
         .iter()
         .map(|pr| (checks[pr].required_checks().to_string(), checks[pr].outcome()))
@@ -1072,7 +1129,11 @@ fn a_fresh_head_waits_for_its_first_workflow() {
         let script = ScriptedGh::new(&[Answer::ok(
             SIGNED_OFF.replace("2026-12-25T05:08:16Z", &ended.to_string()),
         )]);
-        let checks = script.gh().checks(slice::from_ref(&pr)).expect("the checks");
+        let checks = script
+            .gh()
+            .checks(slice::from_ref(&pr))
+            .and_then(Answers::whole)
+            .expect("the checks");
         (checks[&pr].required_checks().to_string(), checks[&pr].outcome())
     };
     assert_eq!(
@@ -1201,6 +1262,7 @@ fn a_failure_beside_a_refused_run_is_red() {
     let checks = ScriptedGh::new(&[Answer::ok(REFUSED), unpaid()])
         .gh()
         .checks(&[reference(pr)])
+        .and_then(Answers::whole)
         .expect("the checks");
     let refused = checks[&reference(pr)].clone();
     let beside = Ci {

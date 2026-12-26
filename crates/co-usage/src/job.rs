@@ -27,24 +27,37 @@ pub struct JobSpend {
 #[derive(Clone, Debug)]
 pub struct Jobs {
     folder: PathBuf,
+    /// Where versions up to 0.8 wrote them.
+    before: PathBuf,
 }
 
 impl Jobs {
-    /// The jobs' logs under `state`, the folder the store's daemon keeps its own files in.
-    pub fn of(state: &Path) -> Jobs {
+    /// The jobs' logs under `members`, the folder that members' commands keep their files in. What versions up to 0.8
+    /// wrote is read under `state`, the daemon's own.
+    pub fn of(members: &Path, state: &Path) -> Jobs {
         Jobs {
-            folder: state.join("jobs"),
+            folder: members.join("jobs"),
+            before: state.join("jobs"),
         }
     }
 
-    /// The folder.
-    pub fn folder(&self) -> &Path {
-        &self.folder
+    /// The folders that are read.
+    pub fn folders(&self) -> [&Path; 2] {
+        [&self.before, &self.folder]
     }
 
-    /// The log of the jobs `session` ran.
+    /// The log that the jobs of `session` are added to.
     pub fn log(&self, session: &str) -> PathBuf {
-        self.folder.join(format!("{session}.jsonl"))
+        self.folder.join(Jobs::name(session))
+    }
+
+    /// The logs of the jobs `session` ran.
+    pub fn logs(&self, session: &str) -> [PathBuf; 2] {
+        self.folders().map(|folder| folder.join(Jobs::name(session)))
+    }
+
+    fn name(session: &str) -> String {
+        format!("{session}.jsonl")
     }
 
     /// Adds `job` to the log of `session`: its line in one write, so jobs that end at once each keep their own.

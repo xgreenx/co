@@ -524,7 +524,7 @@ impl World<'_> {
     fn pull(&self, pull: &Pull) -> Result<String, LookError> {
         self.place(&pull.link.repo.to_string())?;
         let link = pull.link.to_string();
-        let heads = self.github.heads(std::slice::from_ref(&pull.link))?;
+        let heads = self.github.heads(std::slice::from_ref(&pull.link))?.whole()?;
         let Some(head) = heads.values().next() else {
             return Ok(format!("none: GitHub has no {link}"));
         };
@@ -567,7 +567,10 @@ impl World<'_> {
             .collect();
         let hits = self.github.search(SearchKind::Prs, &[], &flags)?;
         let link = |hit: &SearchHit| hit.url.parse::<PullRequestRef>().ok();
-        let heads = self.github.heads(&hits.iter().filter_map(link).collect::<Vec<_>>())?;
+        let heads = self
+            .github
+            .heads(&hits.iter().filter_map(link).collect::<Vec<_>>())?
+            .whole()?;
         let (inside, outside): (Vec<_>, Vec<_>) = hits.iter().partition(|hit| {
             let head = link(hit).and_then(|link| heads.get(&link));
             head.is_some_and(Head::opened_inside)

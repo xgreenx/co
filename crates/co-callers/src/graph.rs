@@ -9,6 +9,7 @@ use crate::{Kind, Place};
 use co_core::Sha;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+use std::path::Path;
 
 /// How the head of a change differs from what an index knows.
 #[derive(Debug, Default)]
@@ -32,6 +33,8 @@ pub(crate) struct Graph<'i> {
     lines: BTreeMap<&'i str, Vec<&'i str>>,
     /// What the index does not hold: what the change adds, and what others added since the index was made.
     added: Vec<Added>,
+    /// The changed files of which the index holds nothing.
+    unknown: Vec<&'i str>,
     /// The numbers of those that the change adds.
     fresh: BTreeSet<u32>,
     /// The items of each file that differs, by their lines at the head.
@@ -89,6 +92,12 @@ impl<'i> Graph<'i> {
                 .collect(),
             tests: TestCode::of(texts).with(&index.test_modules),
             added: Vec::new(),
+            unknown: change
+                .files
+                .keys()
+                .copied()
+                .filter(|file| !touched.contains_key(file))
+                .collect(),
             fresh: BTreeSet::new(),
             standing: HashMap::new(),
             places: BTreeMap::new(),
@@ -137,9 +146,32 @@ impl<'i> Graph<'i> {
         }
     }
 
-    /// What is missing from the index.
-    pub(crate) fn gaps(&self) -> &'i [String] {
-        &self.index.gaps
+    /// What is missing from the index for this change, a sentence each.
+    pub(crate) fn gaps(&self) -> Vec<String> {
+        let files: BTreeSet<String> = self.unknown.iter().filter_map(|file| self.unread(file)).collect();
+        self.index.gaps.iter().cloned().chain(files).collect()
+    }
+
+    /// Why the index holds nothing of the changed `file`, where the change is in code: one that is newer than the index
+    /// is no gap in a crate that was read, and an index made without the compiler read every file.
+    fn unread(&self, file: &str) -> Option<String> {
+        let hunks = self.change.files.get(file)?;
+        if !file.ends_with(".rs") || self.tests.is_file(file) || !hunks.parts.iter().any(Hunk::changes_code) {
+            return None;
+        }
+        let outside = self.index.outside.as_ref()?;
+        // A folder sorts before those in it, so the last that holds the file is its own package's.
+        let mut folders = outside.iter().rev();
+        if let Some((_, package)) = folders.find(|(folder, _)| Path::new(file).starts_with(folder)) {
+            return Some(format!(
+                "The code of `{package}` was not read: it is no member of the workspace."
+            ));
+        }
+        let lines = self.lines.get(file)?;
+        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(line).is_some());
+        defined.find(|(line, _)| !self.tests.holds(file, *line))?;
+        let new = matches!(hunks.parts.as_slice(), [all] if all.removed.is_empty() && all.added.len() == lines.len());
+        (!new).then(|| format!("The code of `{file}` was not read: it is in no crate that was compiled."))
     }
 
     /// Whether the compiler left the item out, so that who calls it is not known.

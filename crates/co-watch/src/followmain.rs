@@ -3,8 +3,10 @@
 //! it back that a person has to end.
 
 use std::io;
+use std::process::Child;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use co_core::{Refusal, Repo, Sha, TEAM_LEAD, Whole as _};
@@ -19,7 +21,7 @@ use crate::prs::Hears;
 
 /// How often it looks with no news, for a push that nobody told of.
 const EVERY: Duration = Duration::from_secs(60 * 60);
-/// How soon it looks again while something holds the checkout back: nothing tells of the end of that.
+/// How soon it looks again while something holds the checkout back: nothing tells when a person has ended it.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 /// The branch that the checkout follows.
 pub(crate) const MAIN: &str = "main";
@@ -48,7 +50,7 @@ pub trait Comes: Send + 'static {
     fn otherwise(&self, commits: &[Sha]) -> Option<String>;
 }
 
-/// Hears a push to main of the company's repository.
+/// Hears a push to main of the company's repository, and the end of a call that held the checkout back.
 pub struct MainNews {
     company: Repo,
     bell: SyncSender<()>,
@@ -65,13 +67,30 @@ impl MainNews {
         let (bell, rung) = mpsc::sync_channel(1);
         (MainNews { company, bell }, MainBell(Arc::new(Mutex::new(Some(rung)))))
     }
+
+    /// Has the duty look once `call` has ended: a `co version` holds the checkout back as long as it runs, also one that
+    /// finds nothing to bring.
+    pub fn after(self: Arc<Self>, mut call: Child) -> io::Result<()> {
+        thread::Builder::new()
+            .name("co version".to_owned())
+            .spawn(move || {
+                let ended = call.wait();
+                self.ring();
+                ended
+            })
+            .map(drop)
+    }
+
+    fn ring(&self) {
+        // Full or closed: a look is due already, or nobody looks.
+        let _ = self.bell.try_send(());
+    }
 }
 
 impl Hears for MainNews {
     fn hear(&self, event: &GitHubEvent) {
         if event.kind == Kind::Push && event.repo == self.company && event.branch.as_deref() == Some(MAIN) {
-            // Full or closed: a look is due already, or nobody looks.
-            let _ = self.bell.try_send(());
+            self.ring();
         }
     }
 }
@@ -90,9 +109,9 @@ pub struct FollowMain<F> {
     bell: MainBell,
     /// Whether the last look left the checkout behind main.
     behind: bool,
-    /// What held it back at the last look. GitHub may tell of a merge a little after its push, so a cause counts once it
-    /// stands at two looks in a row.
-    seen: Option<String>,
+    /// What held it back at the last look, and since when. GitHub may tell of a merge a little after its push, so a cause
+    /// counts once it has stood for [`AGAIN`], however often it was looked at meanwhile.
+    seen: Option<(String, Timestamp)>,
 }
 
 impl<F: Follows> FollowMain<F> {
@@ -123,7 +142,7 @@ impl<F: Follows> Duty for FollowMain<F> {
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
-    fn pass(&mut self, told: &mut FollowTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(&mut self, told: &mut FollowTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let followed = self.follows.follow()?;
         self.behind = followed != Followed::AtMain;
         let held = match followed {
@@ -134,9 +153,12 @@ impl<F: Follows> Duty for FollowMain<F> {
             }
             Followed::Held(why) => Some(why),
         };
-        let stood = held == self.seen;
-        self.seen.clone_from(&held);
-        if held.is_some() && !stood {
+        let since = match &self.seen {
+            Some((seen, since)) if held.as_ref() == Some(seen) => *since,
+            _ => now,
+        };
+        self.seen = held.clone().map(|why| (why, since));
+        if held.is_some() && now < since + AGAIN {
             return Ok(Vec::new());
         }
         let new = held.as_ref().filter(|why| told.held.as_ref() != Some(why));

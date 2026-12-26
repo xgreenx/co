@@ -248,7 +248,6 @@ impl Store {
         if self.git {
             self.own_tree()?;
             self.guard();
-            self.follow()?;
             self.settle()?;
         }
         let mut write = Write::new(self);

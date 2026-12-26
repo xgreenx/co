@@ -1,6 +1,7 @@
 //! What a member's `co agent` jobs spent, from the log each job adds its line to.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::thread;
 
 use co_usage::tokens::round4;
@@ -109,6 +110,20 @@ fn a_line_that_is_no_job_counts_nothing_and_the_next_job_does() {
     company.ran("local_d", &job("2026-11-01T12:05:00Z", 80, 0.01));
 
     assert_eq!(company.answer(&co()).jobs["local_d"].input, 780);
+}
+
+/// Breaks: read the new folder alone; or add to the old one.
+#[test]
+fn jobs_of_an_older_version_count_where_they_lie() {
+    let company = company();
+    let jobs = company.places().jobs;
+    let [before, _] = jobs.logs("local_d");
+    Log(before.clone()).write(&[job("2026-11-01T12:00:00Z", 700, 0.02)]);
+    let held = fs::read(&before).expect("the old log");
+    company.ran("local_d", &job("2026-11-01T12:05:00Z", 80, 0.01));
+
+    assert_eq!(company.answer(&co()).jobs["local_d"].input, 780);
+    assert_eq!(fs::read(&before).expect("the old log"), held);
 }
 
 #[test]
