@@ -26,6 +26,7 @@ pub mod dockerkeep;
 pub mod drillwatch;
 pub mod duty;
 pub mod event;
+pub mod githubcalls;
 pub mod gripes;
 pub mod headchecks;
 pub mod hook;

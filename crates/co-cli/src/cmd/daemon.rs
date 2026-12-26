@@ -49,7 +49,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, Wakes,
 };
-use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_github::{Carry, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -385,6 +385,8 @@ pub struct Daemon {
     main: PathBuf,
     /// The accounts the App gave it no reading token for.
     refused: Refused,
+    /// The calls its readers asked of GitHub.
+    asked: Counts,
     /// Whose store it serves, and so what it may reach.
     serves: Serves,
     /// What the settings of its optional parts say; nothing for a copy of a store, which must watch and tell nobody, and
@@ -451,12 +453,13 @@ impl Daemon {
         });
         let known = Known::home(&home);
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let refused = Refused::default();
-        let carry =
-            KeptCarry::new(serves.github(&main, &refused), known.clone(), Carry::monotonic()).looking(second_look);
+        let (refused, asked) = (Refused::default(), Counts::default());
+        let github = serves.github(&main, &refused, &asked);
+        let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
             refused,
+            asked,
             carry: Arc::new(carry),
             home,
             socket,
@@ -855,7 +858,7 @@ impl Daemon {
 
     /// GitHub, as what it serves may reach it.
     pub fn github(&self) -> Arc<Gh> {
-        self.serves.github(&self.main, &self.refused)
+        self.serves.github(&self.main, &self.refused, &self.asked)
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such
