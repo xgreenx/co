@@ -2,12 +2,13 @@
 
 use std::fs;
 
-use co_core::{Moved, Orbit, PrLinked, PrRow, RowMoved};
+use co_core::{Moved, Orbit, PrLinked, PrOutside, PrRow, RowMoved};
 use co_fixtures::orders::Orders as _;
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::company::Took;
-use co_store::roster::Roster;
+use co_store::roster::{Change, Roster};
+use jiff::Timestamp;
 
 use crate::fixture::{Desk, Outcome, Refused as _, also};
 
@@ -249,5 +250,52 @@ fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
     assert_eq!(desk.free_to("dev-a")?, free);
     let Took { row, .. } = desk.co("dev-a").take(desk.id(), "Oven")?;
     assert_eq!(row.owner, "dev-a (took; was free (developer))");
+    Ok(())
+}
+
+/// Breaks: hold the review of a request from outside with the products' work; let one go on whose opener is not known, or
+/// that changes files; or let one past a stop of every turn.
+#[test]
+fn a_stop_leaves_the_review_of_a_request_from_outside_to_be_taken() -> Outcome {
+    let row = |id: &str, link: &str, files: &str| {
+        format!("| {id}: the review of {link} | free (developer) | {files} | any | open | 1 |\n")
+    };
+    let link = |n: u8| format!("https://github.com/ada/engine/pull/{n}");
+    let rows = [
+        row("Theirs", &link(1), "ada/engine: none, a review"),
+        row("Unknown", &link(2), "ada/engine: none, a review"),
+        row("Builds", &link(1), "ada/engine: src/a.rs"),
+    ];
+    let held = |except: &[&str]| -> Outcome<Desk> {
+        let desk = desk()?;
+        fs::write(desk.path("plan.md"), format!("{HEAD}{}", rows.concat()))?;
+        let outside = PrOutside {
+            url: pull(&link(1)),
+            author: "grace".to_owned(),
+        };
+        desk.write_as("local_lead", outside)?;
+        desk.staff(Change::Held {
+            at: "2026-07-01T10:00:00Z".parse::<Timestamp>()?.into(),
+            entry: "u-1".to_owned(),
+            words: "stop".to_owned(),
+            except: except.iter().map(|&name| name.to_owned()).collect(),
+        })?;
+        Ok(desk)
+    };
+
+    let some = held(&["T-0999"])?;
+    let free = some.free_to("dev-a")?;
+    assert_eq!(
+        ["Theirs`", "Unknown`", "Builds`"].map(|row| free.contains(row)),
+        [true, false, false],
+        "{free}"
+    );
+    let task = some.task.parse()?;
+    assert!(some.co("dev-a").take(&task, "Unknown").is_err());
+    assert!(some.co("dev-a").take(&task, "Builds").is_err());
+    assert_eq!(some.co("dev-a").take(&task, "Theirs")?.row.id(), "Theirs");
+
+    let all = held(&[])?;
+    assert_eq!(all.free_to("dev-a")?, "No row is free for you now.");
     Ok(())
 }

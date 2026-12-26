@@ -62,6 +62,16 @@ impl TestRuns {
 /// An open request by its checks on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestedRequest {
+    /// It and its checks.
+    #[serde(flatten)]
+    pub tested: Tested,
+    /// When GitHub was last asked: what came after that is not known here.
+    pub read: At,
+}
+
+/// An open request and its checks, wherever they were read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tested {
     /// It.
     pub pr: PrLink,
     /// Its title; none where the page may not show it, or the company did not open it.
@@ -70,8 +80,6 @@ pub struct TestedRequest {
     pub owner: Option<MemberName>,
     /// Its task.
     pub task: Option<TaskId>,
-    /// When GitHub was last asked: what came after that is not known here.
-    pub read: At,
     /// Whether every check that its base branch requires passed, so that what still goes holds nothing up.
     pub through: bool,
     /// Its checks; none that was skipped or given up.
@@ -336,14 +344,13 @@ impl Serves for RecentRuns {
             })
             .filter(|request| {
                 request
+                    .tested
                     .checks
                     .iter()
                     .any(|check| check.ended.is_none_or(|at| at >= since))
             })
             .collect();
-        requests.sort_unstable_by(|a, b| {
-            (&a.pr.owner, &a.pr.repo, a.pr.number).cmp(&(&b.pr.owner, &b.pr.repo, b.pr.number))
-        });
+        requests.sort_unstable_by(|a, b| a.tested.pr.cmp(&b.tested.pr));
         let here = queued.map(|queued| {
             let shown = queued.into_iter().map(|(entry, end)| {
                 let title = entry.what.task.as_ref().and_then(|task| titles.get(task.as_str()));
@@ -385,15 +392,15 @@ impl Reader {
         let title = ci.ours().then(|| self.line(&ci.title, repos)).flatten();
         let through = !ci.required.is_empty() && ci.required.iter().all(|name| ci.passed.contains(name));
         let checks = ci.checks.iter().filter_map(|check| self.check(check, repos)).collect();
-        Some(TestedRequest {
+        let tested = Tested {
             title,
             owner: linked.as_ref().and_then(|linked| self.named(&linked.by)),
             task: linked.and_then(|linked| linked.task.parse().ok()),
-            read,
             through,
             checks,
             pr: pr.into(),
-        })
+        };
+        Some(TestedRequest { tested, read })
     }
 
     /// `check` of a request of `repos`; none for one that ended and said nothing of the commit.

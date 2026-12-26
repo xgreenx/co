@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, Repo, Sha};
@@ -28,6 +30,31 @@ pub(crate) struct Shown {
     pub(crate) main: Sha,
     /// The heads of all branches and pull requests.
     pub(crate) heads: BTreeSet<Sha>,
+}
+
+/// What GitHub shows of a repository, asked for on a thread of its own while the files of a run are read.
+pub struct Look(JoinHandle<Result<Shown, Stays>>);
+
+impl Look {
+    /// Asks `address` for `repo` with `runner`; the clone gets the head of `main`.
+    pub(crate) fn begin(
+        address: &str,
+        runner: Arc<dyn CommandRunner + Send + Sync>,
+        clone: &Path,
+        repo: &Repo,
+    ) -> Look {
+        let (address, clone, repo) = (address.to_owned(), clone.to_owned(), repo.clone());
+        Look(thread::spawn(move || {
+            let (address, clone, runner) = (address.as_str(), clone.as_path(), &*runner);
+            GitHub { address, runner }.shown(&Git { clone, runner }, &repo)
+        }))
+    }
+
+    /// What it shows, once it said so.
+    pub(crate) fn came(self) -> Result<Shown, Stays> {
+        let came = self.0.join();
+        came.unwrap_or_else(|_| Err(Stays::Shut("GitHub does not answer".to_owned())))
+    }
 }
 
 impl GitHub<'_> {

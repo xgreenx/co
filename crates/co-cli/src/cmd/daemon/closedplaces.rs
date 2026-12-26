@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use co_core::{Home, Refusal};
+use co_github::Part;
 use co_sys::ThisThread;
 use co_watch::duty::{Duty, Tell};
 use jiff::Timestamp;
@@ -89,7 +90,7 @@ impl Duty for ClosedPlaces {
         let (main, home, state) = (self.main.clone(), self.home.clone(), self.state.clone());
         let walk = thread::Builder::new()
             .name("co closed places".to_owned())
-            .spawn(move || ClosedPlaces::list(&main, &home, &state))
+            .spawn(move || Part::here().does(|| ClosedPlaces::list(&main, &home, &state)))
             .map_err(|e| Refusal::new(format!("the walk for the closed places: {e}")))?;
         self.walk = Some(walk);
         last.map(|()| Vec::new())

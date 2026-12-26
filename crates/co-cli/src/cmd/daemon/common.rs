@@ -16,6 +16,7 @@ use co_messages::send::Sending;
 use co_messages::underway::Underway;
 use co_messages::word::Words;
 use co_page::seen::Seen;
+use co_page::written::Written;
 use co_store::roster::Callers;
 use co_usage::{Places, Tally};
 use co_watch::callersindex::{IndexHeard, IndexNews};
@@ -76,6 +77,8 @@ pub struct Common<'d> {
     pub words: Arc<Words>,
     /// How far the owner read the talk of each task.
     pub seen: Arc<Seen>,
+    /// When the lines of the plans were written.
+    pub written: Arc<Written>,
     /// The pinned versions.
     pub versions: Arc<Versions<Gh>>,
     /// Who wrote to whom, as the page shows it.
@@ -197,7 +200,9 @@ impl<'d> Common<'d> {
             line: Arc::new(PlaceLine::open(
                 daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
                 Arc::clone(&room),
+                clock.clone(),
             )?),
+            secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
         };
         let built = Provenance::here()
@@ -215,6 +220,7 @@ impl<'d> Common<'d> {
             standings,
             words: Arc::new(words),
             seen: Arc::new(seen),
+            written: Arc::default(),
             tally: Arc::new(tally),
             identify: Arc::new(Walk::of(callers, staff.clone())),
             deliveries: Arc::new(deliveries),

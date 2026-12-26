@@ -28,7 +28,7 @@ use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::{FileRoom, FileRoomRoute, LONGEST};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
-use co_page::disk::{AskDisk, DiskRoute, DiskStands};
+use co_page::disk::{AskDisk, DiskFacts, DiskRoute, DiskStands};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::gripes::{Griped, GripesRoute};
 use co_page::history::{self, HistoryRoute, Past};
@@ -1488,7 +1488,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
     });
 }
 
-/// Break: pack without asking what the browser takes, or pack what waits, which holds the marks a press must carry.
+/// Breaks: pack without asking what the browser takes; or pack what waits, which holds the marks a press must carry, in an
+/// answer of its own or among the topics of the stream.
 #[test]
 fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_is() {
     let standing = Standing {
@@ -1504,10 +1505,21 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
         later_hidden: 0,
         unread: 4,
     };
+    let changes = Changes {
+        held: Held {
+            started: "2026-05-04T09:00:00+00:00".parse().expect("a moment"),
+            change: 7,
+            topics: [Topic::Table].into(),
+        },
+        whole: true,
+        set: Vec::new(),
+        gone: (1..100).map(Key::Item).collect(),
+    };
     let page = Page::of(
         Company::default()
             .replies::<TasksRoute>(&Reply::Answer(standing))
-            .replies::<WaitsRoute>(&Reply::Answer(waits)),
+            .replies::<WaitsRoute>(&Reply::Answer(waits))
+            .replies::<StreamRoute>(&Reply::Answer(changes)),
     );
     let takes = |path: &str, encodings: &str| {
         let answer = page.bytes(&format!(
@@ -1540,6 +1552,20 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
     }
     let waits = page.get("/answers/page.waits").body;
     assert_eq!(takes("/answers/page.waits", "gzip"), (false, waits.into_bytes()));
+
+    for (topics, packs) in [
+        ("", true),
+        ("?topics=staff,table", true),
+        ("?topics=waits", false),
+        ("?topics=table,disk", false),
+        (
+            "?started=2026-05-04T09:00:00%2B00:00&change=7&of=waits&topics=waits",
+            false,
+        ),
+    ] {
+        let path = format!("/answers/page.stream{topics}");
+        assert_eq!(takes(&path, "gzip, br").0, packs, "{topics}");
+    }
 }
 
 /// Breaks, each in turn: answer 304 whatever tag comes; look at the tag before the sign-in; let the browser keep the
@@ -1896,17 +1922,19 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
 #[test]
 fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
     let stands = DiskStands {
-        looked_at: None,
-        looking: true,
-        failed: None,
-        free: 7,
+        facts: DiskFacts {
+            looked_at: None,
+            looking: true,
+            failed: None,
+            free: 7,
+            docker_off: false,
+            by_settings: false,
+            freeing: None,
+            run: None,
+            run_failed: None,
+            docker: None,
+        },
         kinds: Vec::new(),
-        docker_off: false,
-        by_settings: false,
-        freeing: None,
-        run: None,
-        run_failed: None,
-        docker: None,
     };
     let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
     let page = Page::of(company.clone());

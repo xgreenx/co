@@ -281,6 +281,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
+    asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),
     asks("developer", "pr unhold $PR", &["queue.open", "pr.unhold"]),
     asks(

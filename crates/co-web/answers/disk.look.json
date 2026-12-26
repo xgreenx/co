@@ -3,6 +3,12 @@
   "looking": false,
   "failed": null,
   "free": 61203283968,
+  "docker_off": false,
+  "by_settings": false,
+  "freeing": null,
+  "run": null,
+  "run_failed": null,
+  "docker": null,
   "kinds": [
     {
       "kind": "builds",
@@ -72,11 +78,5 @@
       "goes": [],
       "stays": []
     }
-  ],
-  "docker_off": false,
-  "by_settings": false,
-  "freeing": null,
-  "run": null,
-  "run_failed": null,
-  "docker": null
+  ]
 }

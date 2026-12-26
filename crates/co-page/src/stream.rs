@@ -13,19 +13,28 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, Refusal, TaskId, Whole as _};
+use co_core::{At, Clock, MemberName, Refusal, TaskId, Whole as _};
+use co_disk::KindName;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
+use co_shown::Line;
 use co_store::order::Subtask;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-pub use topics::{Source, Topic, Topical};
+pub use topics::{OpenWork, Source, Told, Topic, Topical};
 
+use crate::disk::{DiskFacts, ShownKind};
 use crate::follow::{DEAF, Waiting};
+use crate::link::PrLink;
+use crate::mail::TaskMail;
 use crate::members::Member;
+use crate::merges::{HeldRequest, MergedRequest, Switched};
+use crate::runs::{QueuedRun, Tested};
 use crate::stream::topics::Moved;
 use crate::table::{EpicFacts, RowFacts, Table, TableRow};
-use crate::tasks::Bases;
+use crate::tasks::{Bases, RowMore, Standing, TaskMore};
+use crate::waits::{WaitingBlocker, WaitingItem, WaitingList, WaitingRef};
 
 /// How many entries that went are remembered. Whoever was away for more gets the whole.
 const GONE: usize = 1000;
@@ -100,13 +109,44 @@ pub enum Entry {
     /// stands at its place.
     Order(Vec<Option<Subtask>>),
     /// An open task.
-    Epic(StreamEpic),
+    Epic(Box<StreamEpic>),
     /// An unfinished row.
-    Row(Box<RowFacts>),
+    Row(Box<StreamRow>),
+    /// When an open task's log last grew: it does with each event, so the task's [`Entry::Epic`] stays out of it.
+    Last(TaskLast),
     /// The standing members, by role then name.
     Staff(Vec<MemberName>),
     /// A member now.
     Member(Box<Member>),
+    /// What holds for all test runs.
+    Runs(RunsHead),
+    /// When GitHub was last asked for the checks of each request in an [`Entry::Tested`], which each look at it renews.
+    TestsRead(Vec<TestsRead>),
+    /// An open request by its checks on GitHub.
+    Tested(Box<Tested>),
+    /// A run of this machine's queue, until [`RunsHead::hours`] after its end; one that is older may stay until another
+    /// run moves.
+    Run(Box<QueuedRun>),
+    /// What holds for all merges.
+    Merges(MergesHead),
+    /// A request on hold by a member.
+    Hold(HeldRequest),
+    /// A request whose merge the daemon started by itself.
+    Merged(MergedRequest),
+    /// What the owner has not read in a task; none for one where everything is.
+    Mail(TaskMail),
+    /// What waits for the owner, in its order.
+    Waits(WaitsHead),
+    /// An item of the owner's list, also one that is put off.
+    Item(Box<WaitingItem>),
+    /// A blocker that waits for the owner.
+    Blocker(Box<WaitingBlocker>),
+    /// A list whose items run one after the other.
+    Pressed(WaitingList),
+    /// How the disk stood at the last look.
+    Disk(Box<DiskFacts>),
+    /// What could go from the disk, of one kind.
+    DiskKind(Box<ShownKind>),
     /// This topic could not be read: what else is held of it is old, or missing.
     Unread(Topic),
 }
@@ -123,10 +163,40 @@ pub enum Key {
     Epic(TaskId),
     /// The [`Entry::Row`] that the orders name so.
     Row(Subtask),
+    /// The [`Entry::Last`] of this task.
+    Last(TaskId),
     /// [`Entry::Staff`].
     Staff,
     /// The [`Entry::Member`] of this name.
     Member(MemberName),
+    /// [`Entry::Runs`].
+    Runs,
+    /// [`Entry::TestsRead`].
+    TestsRead,
+    /// The [`Entry::Tested`] of this request.
+    Tested(PrLink),
+    /// The [`Entry::Run`] of this number.
+    Run(u64),
+    /// [`Entry::Merges`].
+    Merges,
+    /// The [`Entry::Hold`] of this request since then, by this member.
+    Hold(PrLink, At, Option<MemberName>),
+    /// The [`Entry::Merged`] of this request at that time.
+    Merged(PrLink, At),
+    /// The [`Entry::Mail`] of this task.
+    Mail(TaskId),
+    /// [`Entry::Waits`].
+    Waits,
+    /// The [`Entry::Item`] of this number.
+    Item(u32),
+    /// The [`Entry::Blocker`] of this name.
+    Blocker(WaitingRef),
+    /// The [`Entry::Pressed`] of this number.
+    Pressed(u32),
+    /// [`Entry::Disk`].
+    Disk,
+    /// The [`Entry::DiskKind`] of this kind.
+    DiskKind(KindName),
     /// The [`Entry::Unread`] of this topic.
     Unread(Topic),
 }
@@ -135,8 +205,13 @@ impl Key {
     /// What the entry is about.
     fn topic(&self) -> Topic {
         match self {
-            Key::Table | Key::Order | Key::Epic(_) | Key::Row(_) => Topic::Table,
+            Key::Table | Key::Order | Key::Epic(_) | Key::Row(_) | Key::Last(_) => Topic::Table,
             Key::Staff | Key::Member(_) => Topic::Staff,
+            Key::Runs | Key::TestsRead | Key::Tested(_) | Key::Run(_) => Topic::Runs,
+            Key::Merges | Key::Hold(..) | Key::Merged(..) => Topic::Merges,
+            Key::Mail(_) => Topic::Mail,
+            Key::Waits | Key::Item(_) | Key::Blocker(_) | Key::Pressed(_) => Topic::Waits,
+            Key::Disk | Key::DiskKind(_) => Topic::Disk,
             Key::Unread(topic) => *topic,
         }
     }
@@ -153,6 +228,8 @@ pub struct Head {
     pub bases: Bases,
     /// The tasks that are missing, as their logs cannot be read.
     pub unread_in: Vec<TaskId>,
+    /// The tasks that lack a part, as a file of theirs or the log of the owner's decisions cannot be read.
+    pub partly_in: Vec<TaskId>,
 }
 
 /// An open task and the order of its rows.
@@ -161,8 +238,93 @@ pub struct StreamEpic {
     /// What it is.
     #[serde(flatten)]
     pub facts: EpicFacts,
+    /// What else it is; none where the task came or went between the two reads, and the next look tells.
+    pub more: Option<TaskMore>,
     /// Its unfinished rows in their order. One the page never shows is none, so each stands at its place.
     pub rows: Vec<Option<Subtask>>,
+}
+
+/// When an open task's log last grew.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskLast {
+    /// The task.
+    pub task: TaskId,
+    /// When.
+    pub last: At,
+}
+
+/// An unfinished row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamRow {
+    /// What it is.
+    #[serde(flatten)]
+    pub facts: RowFacts,
+    /// What else it is; none as for a [`StreamEpic`].
+    pub more: Option<RowMore>,
+}
+
+/// What holds for all test runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsHead {
+    /// How many hours back the runs go.
+    pub hours: i64,
+    /// Whether this machine's queue reads.
+    pub queue: bool,
+}
+
+/// When GitHub was last asked for the checks of a request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestsRead {
+    /// The request.
+    pub pr: PrLink,
+    /// When.
+    pub read: At,
+}
+
+/// What holds for all merges.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergesHead {
+    /// The last switch of merging by itself, which is off before the first.
+    pub switched: Option<Switched>,
+    /// The repositories in which a complete request merges by itself while that is on; none where the settings do not
+    /// read.
+    pub repos: Option<Vec<Line>>,
+    /// How many more holds there are, whose requests the page never shows.
+    pub hidden: usize,
+    /// How many days back the merges go.
+    pub merged_days: i64,
+    /// How many older ones merged that no entry tells.
+    pub merged_more: usize,
+    /// How many more there are, whose requests the page never shows.
+    pub merged_hidden: usize,
+}
+
+/// What waits for the owner, in its order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitsHead {
+    /// The items, by their numbers.
+    pub items: Vec<u32>,
+    /// The blockers.
+    pub blockers: Vec<WaitingRef>,
+    /// The lists whose items run one after the other, by their numbers.
+    pub lists: Vec<u32>,
+    /// How many more there are that the page never shows.
+    pub hidden: usize,
+    /// The items put off, the next one back first.
+    pub later: Vec<OffUntil>,
+    /// How many more are put off that the page never shows.
+    pub later_hidden: usize,
+    /// How many tasks do not read, whose blockers are missing.
+    pub unread: usize,
+}
+
+/// An item that is put off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OffUntil {
+    /// Its number.
+    pub item: u32,
+    /// When it comes back.
+    pub until: At,
 }
 
 impl Entry {
@@ -172,35 +334,65 @@ impl Entry {
             Entry::Table(_) => Key::Table,
             Entry::Order(_) => Key::Order,
             Entry::Epic(epic) => Key::Epic(epic.facts.id.clone()),
-            Entry::Row(row) => Key::Row(row.key.clone()),
+            Entry::Row(row) => Key::Row(row.facts.key.clone()),
+            Entry::Last(last) => Key::Last(last.task.clone()),
             Entry::Staff(_) => Key::Staff,
             Entry::Member(member) => Key::Member(member.name.clone()),
+            Entry::Runs(_) => Key::Runs,
+            Entry::TestsRead(_) => Key::TestsRead,
+            Entry::Tested(tested) => Key::Tested(tested.pr.clone()),
+            Entry::Run(run) => Key::Run(run.id),
+            Entry::Merges(_) => Key::Merges,
+            Entry::Hold(held) => Key::Hold(held.pr.clone(), held.since, held.by.clone()),
+            Entry::Merged(merged) => Key::Merged(merged.pr.clone(), merged.at),
+            Entry::Mail(mail) => Key::Mail(mail.task.clone()),
+            Entry::Waits(_) => Key::Waits,
+            Entry::Item(item) => Key::Item(item.n),
+            Entry::Blocker(blocker) => Key::Blocker(blocker.blocker.clone()),
+            Entry::Pressed(list) => Key::Pressed(list.list),
+            Entry::Disk(_) => Key::Disk,
+            Entry::DiskKind(kind) => Key::DiskKind(kind.kind),
             Entry::Unread(topic) => Key::Unread(*topic),
         }
     }
 
-    /// Those of `table`.
-    fn of_table(table: Table) -> Vec<Entry> {
+    /// Those of `table`, each with what `open` says beyond it.
+    fn of_table(table: Table, open: Standing) -> Vec<Entry> {
+        let partly_in = open
+            .unread_in
+            .into_iter()
+            .filter(|task| !table.unread_in.contains(task));
+        let partly_in = partly_in.collect();
+        let mut tasks = BTreeMap::new();
+        let mut more_of = BTreeMap::new();
+        for task in open.tasks {
+            tasks.insert(task.id, (task.last, task.more));
+            more_of.extend(task.rows.into_iter().filter_map(|row| Some((row.key?, row.more))));
+        }
         let head = Head {
             epics: Entry::placed(table.epics.iter().map(|epic| (epic.place, &epic.facts.id))),
             hidden: table.hidden,
             bases: table.bases,
             unread_in: table.unread_in,
+            partly_in,
         };
         let rows = || table.epics.iter().flat_map(|epic| &epic.rows);
         let order = Entry::placed(rows().map(|row| (row.global, &row.facts.key)));
         let mut entries = vec![Entry::Table(head), Entry::Order(order)];
         for epic in table.epics {
             let rows = Entry::placed(epic.rows.iter().map(|row| (row.place, &row.facts.key)));
-            entries.push(Entry::Epic(StreamEpic {
+            let (last, more) = tasks.remove(&epic.facts.id).unzip();
+            let task = epic.facts.id.clone();
+            entries.extend(last.map(|last| Entry::Last(TaskLast { task, last })));
+            entries.push(Entry::Epic(Box::new(StreamEpic {
+                more,
                 facts: epic.facts,
                 rows,
-            }));
-            entries.extend(
-                epic.rows
-                    .into_iter()
-                    .map(|TableRow { facts, .. }| Entry::Row(Box::new(facts))),
-            );
+            })));
+            for TableRow { facts, .. } in epic.rows {
+                let more = more_of.remove(&facts.key);
+                entries.push(Entry::Row(Box::new(StreamRow { facts, more })));
+            }
         }
         entries
     }
@@ -229,6 +421,7 @@ impl Entry {
 pub struct Streams {
     sources: Vec<Arc<dyn Source>>,
     room: Arc<Room>,
+    clock: Arc<dyn Clock + Send + Sync>,
     started: At,
     state: Mutex<State>,
     waiting: AtomicUsize,
@@ -325,13 +518,21 @@ impl State {
 
     /// Works out what `source` tells, whose moves are `moved`. Where that fails, what is held of it stays and is called
     /// unread.
-    fn read(&mut self, source: &dyn Source, moved: Moved) {
+    fn read(&mut self, source: &dyn Source, moved: Moved, clock: &dyn Clock) {
         let topic = source.topic();
         let began = Instant::now();
-        let read = source.entries();
+        let read = source.tell();
         let ended = Instant::now();
-        let failed = read.is_err();
-        let entries = read.unwrap_or_else(|error| {
+        let rests = ended + StreamRoute::PACE.max((ended - began) * RESTS);
+        let again = match &read {
+            Ok(told) => told.next.and_then(|next| {
+                let until = Timestamp::from(next).duration_since(clock.now());
+                let at = ended.checked_add(until.try_into().unwrap_or_default())?;
+                Some(at.max(rests))
+            }),
+            Err(_) => Some(ended + AGAIN),
+        };
+        let entries = read.map(|told| told.entries).unwrap_or_else(|error| {
             let kept = self.topics.entry(topic).or_default();
             if !kept.entries.contains_key(&Key::Unread(topic)) {
                 tracing::warn!(?topic, %error, "page.stream: a topic does not read");
@@ -342,11 +543,7 @@ impl State {
                 .collect()
         });
         self.take(topic, entries);
-        self.topics.entry(topic).or_default().read = Some(Read {
-            moved,
-            rests: ended + StreamRoute::PACE.max((ended - began) * RESTS),
-            again: failed.then(|| ended + AGAIN),
-        });
+        self.topics.entry(topic).or_default().read = Some(Read { moved, rests, again });
     }
 
     /// What a caller that asks for the topics of `held` and holds `known` lacks; none where it lacks nothing.
@@ -402,12 +599,13 @@ enum Found {
 }
 
 impl Streams {
-    /// The state of what `sources` tell, whose changes `room` tells of, in a daemon that started at `started`.
-    pub fn of(sources: Vec<Arc<dyn Source>>, room: Arc<Room>, started: At) -> Streams {
+    /// The state of what `sources` tell, whose changes `room` tells of, in a daemon that starts now by `clock`.
+    pub fn of(sources: Vec<Arc<dyn Source>>, room: Arc<Room>, clock: Arc<dyn Clock + Send + Sync>) -> Streams {
         Streams {
             sources,
             room,
-            started,
+            started: clock.now().into(),
+            clock,
             state: Mutex::default(),
             waiting: AtomicUsize::new(0),
         }
@@ -440,7 +638,7 @@ impl Streams {
             match read.map(|read| read.next(moved)) {
                 Some(None) => {}
                 Some(Some(at)) if at > Instant::now() => next = next.into_iter().chain([at]).min(),
-                Some(Some(_)) | None => state.read(*source, moved.clone()),
+                Some(Some(_)) | None => state.read(*source, moved.clone(), &*self.clock),
             }
         }
         let held = Held {

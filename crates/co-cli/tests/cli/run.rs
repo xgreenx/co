@@ -11,11 +11,11 @@ use std::time::Duration;
 use co_cli::cmd::run::order::OrderArgs;
 use co_cli::cmd::run::start::QUEUED;
 use co_core::company::OWNER;
-use co_core::{At, Home, RunRef};
+use co_core::{At, Home, PrOutside, RunRef};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::renamed::Renamed;
-use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::tasks::{TaskFolder, pull, session};
 use co_github::Seen;
 use co_messages::envelope::MessageId;
 use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
@@ -152,6 +152,11 @@ impl Case {
                     | Brakes: its part | ada (took; was free (developer)) |  | 1 |  | open |\n\
                     | Wheels: its part | ada |  | 1 |  | open |\n\
                     | Lights: its part | grace |  | 1 |  | open |\n";
+        self.planned(plan);
+    }
+
+    /// The task's plan is `plan`.
+    fn planned(&self, plan: &str) {
         let store = self.folder.store();
         let write = |write: &mut Write<'_>| {
             write.replace(
@@ -672,6 +677,36 @@ fn a_run_of_a_member_with_a_row_that_goes_on_runs() {
     assert_eq!(case.journal(), "cargo test\ncargo check\ncargo test brakes\n");
 }
 
+/// Breaks: hold the run that the review of a request from outside needs; or let one go for a row that changes files.
+#[test]
+fn a_run_for_the_review_of_a_request_from_outside_goes_under_a_stop() {
+    let case = Case::new();
+    let theirs = "https://github.com/ada/engine/pull/1";
+    let plan = format!(
+        "| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
+         | Brakes: its part | grace |  |  | 1 |  | open |\n\
+         | Theirs: the review of {theirs} | ada | ada/engine: none, a review |  | 1 |  | open |\n\
+         | Mends: what {theirs} lacks | ada | ada/engine: a.rs |  | 1 |  | open |\n"
+    );
+    case.planned(&plan);
+    let outside = PrOutside {
+        url: pull(theirs),
+        author: "hedy".to_owned(),
+    };
+    let lead = session("local_lead");
+    case.folder
+        .append(&case.task, &lead, outside.into(), None)
+        .expect("a write");
+    case.holds_but(&["Brakes"]);
+    let add = |row: &'static str| ["add", "--task", &case.task, "--row", row, "--", "cargo", "test"].map(str::to_owned);
+    let [theirs, mends] = ["Theirs", "Mends"].map(add);
+    case.passes("ada", &theirs.each_ref().map(String::as_str));
+    case.ended(1);
+    let refused = case.refused("ada", &mends.each_ref().map(String::as_str));
+    assert!(refused.contains("not queued: held by"), "{refused}");
+    assert_eq!(case.journal(), "cargo test\n");
+}
+
 #[test]
 fn a_reviewer_s_run_goes_for_a_task_with_a_row_that_goes_on_and_no_other() {
     let case = Case::new();
@@ -1054,7 +1089,8 @@ fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
 }
 
 /// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; hold up a test
-/// called by its name; or search what git ignores, which no push sends.
+/// called by its name; search what git ignores, which no push sends; or refuse what the public `main` holds already, or
+/// pass over a change of it.
 #[test]
 fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     let (company, case) = Case::copied("true");
@@ -1082,7 +1118,22 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
         let added = case.run_in(folder, "ada", command);
         assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
     }
-    for id in 1..=3 {
+
+    let merged = case.path("merged");
+    public.copy_to(&merged);
+    merged.run(&["add", "notes.md"]);
+    merged.run(&["commit", "-q", "-m", "Notes"]);
+    merged.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let added = case.run_in(&merged, "ada", &whole);
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    fs::write(merged.join("notes.md"), "Lovelace said more.\n").expect("a change");
+    let refused = case.run_in(&merged, "ada", &whole);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains("notes.md:1: Lovelace"),
+        "{said}"
+    );
+    for id in 1..=4 {
         case.ended(id);
     }
 }

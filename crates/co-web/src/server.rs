@@ -339,7 +339,7 @@ impl<D: Daemon + Sync> Doorway<'_, D> {
         let Some(question) = Question::named(name) else {
             return Ok(Answer::NotFound);
         };
-        let gzip = question.packs() && head.takes_gzip()?;
+        let gzip = question.packs(query) && head.takes_gzip()?;
         let answer = question.ask(query, &self.server.daemon, &self.server.shared);
         // A wait for a change is long enough for the browser's sign-in to end meanwhile.
         if question.waits()

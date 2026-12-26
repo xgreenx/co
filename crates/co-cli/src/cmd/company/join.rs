@@ -9,6 +9,7 @@ use std::time::Duration;
 use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
 use co_core::{Env, PullRequestRef, Refusal};
+use co_github::crowd::FromBranch;
 use co_github::{FetchesMain as _, GitHub as _, GitHubError, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
@@ -119,6 +120,7 @@ impl Command for JoinArgs {
         ))?;
         let piece = Piece {
             own: own.as_ref(),
+            branch: &branch,
             joined: &joined,
         };
         // Merged or closed while this ran, it takes in no commit any more, and the own request has to stay.
@@ -321,6 +323,8 @@ impl Tree<'_> {
 struct Piece<'a> {
     /// The request it had.
     own: Option<&'a OpenPull>,
+    /// Its branch.
+    branch: &'a str,
     joined: &'a Joined,
 }
 
@@ -342,18 +346,13 @@ impl Piece<'_> {
     /// `body` with the piece in its list of what was joined, which stands at its end.
     fn listed(&self, body: &str) -> String {
         let mut text = body.trim_end().to_owned();
-        let line = match self.own {
-            Some(own) => format!("- {}, from {}", own.title, own.pr),
-            None => self
-                .joined
-                .subjects
-                .last()
-                .map_or_else(String::new, |first| format!("- {first}")),
+        let first = self.joined.subjects.last().map_or("Its commits", String::as_str);
+        let (what, from) = match self.own {
+            Some(own) => (own.title.as_str(), format!(", from {}", own.pr)),
+            None => (first, FromBranch(self.branch).to_string()),
         };
         // An earlier join that broke off may have written it.
-        let from = self.own.map(|own| format!(", from {}", own.pr));
-        let written = |had: &str| had == line || from.as_ref().is_some_and(|from| had.ends_with(from));
-        if text.lines().any(written) {
+        if text.lines().any(|had| had.ends_with(&from)) {
             return text;
         }
         if !text.contains(JOINED) {
@@ -362,7 +361,7 @@ impl Piece<'_> {
             text.push('\n');
         }
         text.push('\n');
-        text.push_str(&line);
+        text.push_str(&format!("- {what}{from}"));
         text.push('\n');
         text
     }

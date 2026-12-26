@@ -9,7 +9,6 @@ use co_core::{Build, KeptBack, PrLinked, Released, StaffLimits};
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{URL, session};
 use co_page::tasks::OpenTasks;
-use co_page::written::Written;
 use co_reader::SlackLevel;
 use co_watch::unnamed::StoreScreens;
 
@@ -31,7 +30,7 @@ impl Office {
             questions: now.room.clone(),
             screens: Arc::new(screens),
             build,
-            written: Written::default(),
+            written: Arc::default(),
         }))
     }
 }

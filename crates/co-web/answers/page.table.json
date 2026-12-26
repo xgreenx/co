@@ -48,7 +48,7 @@
           "after": [],
           "stage": "in_review",
           "last_known": false,
-          "next": "waits for the approval of architect",
+          "next": "waits for the approval of an architect",
           "waits": null,
           "steps": {
             "done": 3,
@@ -230,7 +230,7 @@
           "after": [],
           "stage": "stopped",
           "last_known": false,
-          "next": "goes on once the owner lifts the stop; it stood at: working: is being written",
+          "next": "Stopped by you. Before that: is being written",
           "waits": null,
           "steps": null,
           "moved": null,

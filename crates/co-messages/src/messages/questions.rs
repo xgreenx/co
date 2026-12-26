@@ -290,11 +290,13 @@ pub struct Questions {
     asked_on: BTreeMap<u32, QuestionId>,
     undecided: BTreeMap<QuestionId, Undecided>,
     last: Option<QuestionId>,
+    changes: u64,
 }
 
 impl Questions {
     pub(crate) fn asked(&mut self, asked: &Asked) {
         let Asked { question, to, ask } = asked;
+        self.changes += 1;
         self.last = self.last.max(Some(question.id));
         self.open.insert(
             question.id,
@@ -321,6 +323,7 @@ impl Questions {
             by: passed.by.clone(),
             words: passed.advice.clone(),
         });
+        self.changes += 1;
         Some(before)
     }
 
@@ -334,6 +337,7 @@ impl Questions {
             by: put.by.clone(),
             words: put.advice.clone(),
         });
+        self.changes += 1;
         Some(open.ask)
     }
 
@@ -355,6 +359,7 @@ impl Questions {
     /// Folds `ended` in; the ask that carried the question until then.
     pub(crate) fn end(&mut self, ended: &Ended) -> Option<MessageId> {
         let open = self.open.remove(&ended.id)?;
+        self.changes += 1;
         let raised = Raised {
             stands: Stands::Ended(ended.at),
             ..Raised::from(&open)
@@ -399,7 +404,11 @@ impl Questions {
     /// Folds in that item `n` left the owner's list: what ended with it waits no more.
     pub(crate) fn item_left(&mut self, n: u32) {
         let Questions { on_items, past, .. } = self;
+        let before = on_items.len();
         on_items.retain(|id, _| past.get(id).is_none_or(|past| past.ended.item != Some(n)));
+        if on_items.len() != before {
+            self.changes += 1;
+        }
     }
 
     /// How `past` was answered: one that ended with an item, as the question of that item was.
@@ -430,6 +439,11 @@ impl Questions {
     /// Whoever waits for this to rise looks at what the answers let go on.
     pub fn ends(&self) -> usize {
         self.past.len() - self.on_items.len()
+    }
+
+    /// How often what [`Questions::of`] tells of some task changed.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// The questions of `tasks`, the ended ones too, in the order asked. One that ended with an item is open while that

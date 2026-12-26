@@ -917,7 +917,7 @@ impl Cli {
                 | Area::Page(_)
                 | Area::Update(_)
                 | Area::Version(_)
-                | Area::Run(_)
+                | Area::Run(RunCommand::Turn(_) | RunCommand::Call | RunCommand::Again(_) | RunCommand::Stop(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Watch(WatchArgs::Webhook)
