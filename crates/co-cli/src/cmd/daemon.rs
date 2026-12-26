@@ -539,9 +539,6 @@ impl Daemon {
         }
         System::tell_ended(Used::ended);
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        for unmoved in self.copies().take_over() {
-            tracing::warn!(%unmoved, "co daemon: a folder of copies stays where it is");
-        }
         let room = Arc::new(Room::opening());
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.store.reading())).calling(called.clone()));

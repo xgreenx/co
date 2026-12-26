@@ -96,6 +96,7 @@ impl Page {
             known: known.cloned(),
             topics: topics.iter().copied().collect(),
             poll,
+            anew: false,
         });
         answer.map_err(|refusal| refusal.to_string())
     }
@@ -544,6 +545,7 @@ fn a_held_state_reads_back_as_it_was_written() {
         }),
         topics: [Topic::Table, Topic::Staff].into(),
         poll: Duration::ZERO,
+        anew: true,
     };
     let text = serde_json::to_string(&ask).expect("JSON");
     assert_eq!(serde_json::from_str::<Stream>(&text).expect("an ask"), ask);
@@ -676,6 +678,32 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
         held = next.held;
     }
     assert_eq!(seen, [Key::Staff, member("di")], "the changes come as one");
+}
+
+/// Whoever pressed a button may see nothing from before the press. Breaks: have such an ask wait until the topic has
+/// rested, or look only where something moved; or work out a topic that it does not name.
+#[test]
+fn an_ask_for_a_new_look_waits_for_no_rest() {
+    let company = Company::of(&["ada"]);
+    let first = company.page.since(None);
+    let anew = |topic| {
+        let answer = company.page.streams.serve(Stream {
+            known: None,
+            topics: [topic].into(),
+            poll: Duration::ZERO,
+            anew: true,
+        });
+        keys(&answer.expect("the state"))
+    };
+    company.staff.is(Ok(crew(&["ada", "bo"])));
+    assert!(!anew(Topic::Mail).contains(&member("bo")));
+    let old = company.page.ask(Some(&first.held), Duration::ZERO).expect("no change");
+    assert_eq!(keys(&old), [], "nobody told of a move");
+    assert!(anew(Topic::Staff).contains(&member("bo")));
+
+    company.staff.is(Ok(crew(&["ada", "cy"])));
+    company.moved(Part::Staff);
+    assert!(anew(Topic::Staff).contains(&member("cy")), "it rests now");
 }
 
 type Change<T> = fn(&mut T);

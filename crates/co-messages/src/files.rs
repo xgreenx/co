@@ -1,6 +1,8 @@
 //! The files that go with the owner's words and with the answers to them, as this machine keeps them: each once, under
 //! the sum of its bytes.
 
+mod handed;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -14,6 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use self::handed::{Handing, Laid, LaidName, NotALaidName};
 use crate::door::Random as _;
 
 /// The most bytes one file has.
