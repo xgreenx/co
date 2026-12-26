@@ -1292,7 +1292,17 @@ impl Daemon {
             };
             running.start(&duties, over).map_err(started)?;
             let room = Arc::clone(room);
-            running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
+            running
+                .start(
+                    &duties,
+                    RunEnds {
+                        runs,
+                        staff,
+                        room,
+                        due: None,
+                    },
+                )
+                .map_err(started)?;
         }
         running.start(&duties, starts).map_err(started)?;
         running
