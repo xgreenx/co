@@ -66,6 +66,8 @@ jobs:
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
               python3 -I changes/changes.py > /dev/null
+              # What gives `co` its next number, with a stand-in for GitHub.
+              python3 -I changes/number_test.py
           - name: Tests on Linux
             id: tests
             os: ubuntu-24.04-arm

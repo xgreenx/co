@@ -350,7 +350,7 @@ python3 -I changes/changes.py             # prints the next version's part
 python3 -I changes/changes.py cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
 ```
 
-The daemon of the company that `co` is made in opens the request of the next number once a day, where `numbers` stands under `next` in its `version.toml`. A note that ends with `.do.md` grows the middle number, any other the last one.
+`python3 -I changes/number.py` gives `co` its next number: it opens a draft from the newest state of `main` that served, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. The script's own text names the steps after it.
 
 ## Layout
 

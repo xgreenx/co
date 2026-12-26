@@ -21,7 +21,6 @@ pub use moving::MoveOn;
 pub(crate) use send::Sent;
 pub use send::{BodyFile, Send};
 pub use taken::Take;
-pub(crate) use wait::ANSWER_MARGIN;
 pub use wait::{Timeout, Wait};
 
 use crate::Company;

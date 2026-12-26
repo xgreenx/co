@@ -4,11 +4,10 @@
 //! pull request stays held until its holder or a manager lets it go.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use std::{fs, thread};
 
 use crate::traffic::Screened;
 use co_core::daemon::{Caller, Handler, Reply, Route};
@@ -20,10 +19,7 @@ use co_fixtures::member_name;
 use co_fixtures::settings::settings;
 use co_github::{MergeMethod, Seen, WaitsOn};
 use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::awaited::{
-    Add, AddRoute, BlockerRef, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Link, ListRoute,
-    OwnersBlocker,
-};
+use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Link, ListRoute};
 use co_messages::button::Act;
 use co_messages::doubles::{NoSecret, Unasked};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
@@ -35,7 +31,6 @@ use co_messages::messages::record::{
 };
 use co_messages::messages::room::Room;
 use co_messages::msg::answer_files::AnswerFiles;
-use co_messages::msg::awaited::{Blockers, Following};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::resolve::Resolving;
@@ -218,29 +213,6 @@ trait OwnersList {
 
     /// The numbers on the list, as `who` reads it.
     fn listed(&self, who: &'static str) -> Vec<u32>;
-
-    /// What `who`, holding the list as of `known`, is answered by a poll of `poll`.
-    fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed;
-}
-
-/// The blockers to the owner a test raised.
-struct Raised(Vec<OwnersBlocker>);
-
-impl Blockers for Raised {
-    fn to_owner(&self, _: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
-        Ok(self.0.clone())
-    }
-}
-
-impl Desk {
-    /// What `who` is answered by the poll `follow` while `raised` are open.
-    fn poll(&self, who: &'static str, follow: &Follow, raised: Vec<OwnersBlocker>) -> Followed {
-        let following = Following {
-            sending: self.sending.clone(),
-            blockers: Arc::new(Raised(raised)),
-        };
-        Desk::ask::<FollowRoute, _>(following, who, follow).expect("a poll")
-    }
 }
 
 impl OwnersList for Desk {
@@ -263,15 +235,6 @@ impl OwnersList for Desk {
     fn listed(&self, who: &'static str) -> Vec<u32> {
         let items = Desk::ask::<ListRoute, _>(self.sending.clone(), who, &()).expect("the list");
         items.iter().map(|item| item.n).collect()
-    }
-
-    fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed {
-        let follow = Follow {
-            known,
-            blockers: None,
-            poll,
-        };
-        self.poll(who, &follow, Vec::new())
     }
 }
 
@@ -823,78 +786,6 @@ fn an_item_added_before_its_run_waits_ends_with_the_approval() {
             (vec![], vec![(text, Wake::Ride)])
         );
     }
-}
-
-/// Break: answer a poll by the list's length, and an item taken off as another came shows no change.
-#[test]
-fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
-    let desk = Desk::new();
-    let Followed::List { changes, items, .. } = desk.follow(BOSS, None, Duration::ZERO) else {
-        panic!("the first poll answers the list, empty or not");
-    };
-    assert_eq!(items, []);
-    assert_eq!(desk.follow(BOSS, Some(changes), Duration::ZERO), Followed::Unchanged);
-
-    // A minute's poll answered at once: the add woke it.
-    let (parked, found) = thread::scope(|scope| {
-        let poll = scope.spawn(|| desk.follow(BOSS, Some(changes), FollowRoute::POLL));
-        let added = desk.add(BOSS, "Pick a name.", None);
-        (added, poll.join().expect("the poll"))
-    });
-    assert_eq!(parked, Ok(1));
-    let Followed::List {
-        changes: later, items, ..
-    } = found
-    else {
-        panic!("the add answers the poll: {found:?}");
-    };
-    assert_ne!(later, changes);
-    assert_eq!(items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
-}
-
-/// Break: compare the items alone, and a blocker to the owner shows only at the next item; or count a caller that holds
-/// no blockers as one that holds another set, and its polls never wait.
-#[test]
-fn a_blocker_raised_or_resolved_is_a_change_for_a_caller_that_reads_blockers() {
-    let desk = Desk::new();
-    let blocker = OwnersBlocker {
-        blocker: BlockerRef {
-            task: "T-0001".parse().expect("a task"),
-            id: "B1".to_owned(),
-        },
-        what: Some("Which menu?".to_owned()),
-        recommend: "the first".to_owned(),
-        since: desk.at(),
-        details: None,
-    };
-    let raised = || vec![blocker.clone()];
-    let Followed::List { changes, .. } = desk.follow(BOSS, None, Duration::ZERO) else {
-        panic!("the first poll answers the list");
-    };
-    let holding = |blockers| Follow {
-        known: Some(changes),
-        blockers,
-        poll: Duration::ZERO,
-    };
-    let found = desk.poll(BOSS, &holding(Some(Vec::new())), raised());
-    let list = |blockers| Followed::List {
-        changes,
-        items: Vec::new(),
-        blockers,
-    };
-    assert_eq!(found, list(raised()));
-    let held = holding(Some(vec![blocker.blocker.clone()]));
-    assert_eq!(desk.poll(BOSS, &held, raised()), Followed::Unchanged);
-    assert_eq!(desk.poll(BOSS, &held, Vec::new()), list(Vec::new()));
-    assert_eq!(desk.poll(BOSS, &holding(None), raised()), Followed::Unchanged);
-}
-
-/// Break: answer the list to whoever asks, and the mark stands in every session.
-#[test]
-fn a_member_that_is_no_manager_follows_nothing() {
-    let desk = Desk::new();
-    assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
-    assert_eq!(desk.follow(ME, None, FollowRoute::POLL), Followed::NotManager);
 }
 
 impl Desk {

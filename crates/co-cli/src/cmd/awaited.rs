@@ -1,31 +1,29 @@
 //! `co wait`: the owner's list, asked of the store's daemon. A manager puts an item on it, writes it anew and takes it
 //! off, every member reads it, and a manager's session follows it.
 
-use std::env;
 use std::fmt;
 use std::io::Write;
-use std::os::unix::process::CommandExt as _;
-use std::process::{self, ExitCode};
+use std::process::ExitCode;
 use std::str::FromStr;
 
 use clap::{Args, Subcommand};
 use co_command::ghapp::AppConfig;
-use co_core::daemon::{Daemon, Unanswered, ask};
+use co_core::daemon::{Daemon, ask};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
 use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
 use co_ledger::decisions::RowName;
 use co_messages::awaited::{
-    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Join, JoinRoute,
-    Line, Link, ListRoute, NotListed, OwnersBlocker,
+    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Item, Join, JoinRoute, Line, Link, ListRoute, NotListed,
+    OwnersBlocker,
 };
 use co_messages::question::{About, AboutError};
 use co_messages::queue::QueueCheck;
 
 use self::button::{Acts, ButtonArgs, Now};
 use self::hint::Hint;
-use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
+use super::msg::{ANSWER, Print as _};
 use super::question::{AlikeArgs, Joined};
-use crate::{Checked, Command, Context, NO};
+use crate::{Checked, Command, Context};
 use co_store::called::called;
 
 pub mod button;
@@ -92,10 +90,6 @@ pub struct WaitList {
     /// The list as one JSON line.
     #[arg(long)]
     pub json: bool,
-    /// The JSON line now and again at each change, until stopped; in a session that is no manager's, exit code 3 and no
-    /// line.
-    #[arg(long)]
-    pub follow: bool,
 }
 
 /// `co wait edit`.
@@ -228,11 +222,6 @@ impl Command for WaitCommand {
 }
 
 impl WaitCommand {
-    /// Whether it prints for as long as somebody reads.
-    pub(crate) fn follows(&self) -> bool {
-        matches!(self, WaitCommand::List(WaitList { follow: true, .. }))
-    }
-
     /// Asks `daemon` and prints what it answers on `out`, in the company `build` holds the settings of. `acts` reads what
     /// a button does.
     pub fn answer(
@@ -268,10 +257,7 @@ impl WaitCommand {
                 let item = ask::<DoneRoute>(daemon, &n, ANSWER)?;
                 out.print(format_args!("off the owner's list: {}\n", Shown(&item)))?;
             }
-            WaitCommand::List(WaitList { follow: true, .. }) => {
-                return daemon.follow(|line| out.print(line.to_json()?));
-            }
-            WaitCommand::List(WaitList { json: as_json, .. }) => {
+            WaitCommand::List(WaitList { json: as_json }) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
                 let blockers = ask::<BlockersRoute>(daemon, &(), ANSWER)?;
                 match as_json {
@@ -384,60 +370,6 @@ impl WaitEdit {
             button,
             no_button: self.no_button,
         })
-    }
-}
-
-/// The owner's list, followed.
-trait Follows {
-    /// Hands `print` the owner's list as its JSON line now and at each change, one poll of the daemon after another. It
-    /// ends only when the session is no manager's, or the daemon or `print` refuses. A poll answered late is asked
-    /// again: it changes nothing. One refused after an update started another daemon runs the binary that update built,
-    /// in this one's place.
-    fn follow(&self, print: impl FnMut(Line) -> Result<(), Refusal>) -> Result<ExitCode, Refusal>;
-}
-
-impl Follows for dyn Daemon + '_ {
-    fn follow(&self, mut print: impl FnMut(Line) -> Result<(), Refusal>) -> Result<ExitCode, Refusal> {
-        let mut known = None;
-        let mut held = Vec::new();
-        loop {
-            let poll = FollowRoute::POLL;
-            let follow = Follow {
-                known,
-                blockers: Some(held.clone()),
-                poll,
-            };
-            match ask::<FollowRoute>(self, &follow, poll + ANSWER_MARGIN) {
-                Ok(Followed::List {
-                    changes,
-                    items,
-                    blockers,
-                }) => {
-                    known = Some(changes);
-                    held = blockers.iter().map(|blocker| blocker.blocker.clone()).collect();
-                    print(Line::of(items, blockers))?;
-                }
-                Ok(Followed::Unchanged) => {}
-                Ok(Followed::NotManager) => return Ok(ExitCode::from(NO)),
-                Err(Unanswered::Late(after)) => {
-                    tracing::warn!(
-                        ?after,
-                        "co wait list: the daemon answered no poll in time; asking again"
-                    );
-                }
-                Err(Unanswered::Refused(reason)) => {
-                    let Some(current) = Wait::rebuilt() else {
-                        return Err(Refusal::new(reason));
-                    };
-                    let failed = process::Command::new(&current).args(env::args_os().skip(1)).exec();
-                    return Err(Refusal::new(format!(
-                        "{reason}; and {} did not start: {failed}",
-                        current.display()
-                    )));
-                }
-                Err(unanswered) => return Err(unanswered.into()),
-            }
-        }
     }
 }
 

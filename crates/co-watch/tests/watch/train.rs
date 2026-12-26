@@ -29,11 +29,6 @@ impl Drives for Did {
         self.0.lock().whole().push(opened.pr.to_string());
         Ok(())
     }
-
-    fn number(&self, opened: &Opened) -> Result<(), Refusal> {
-        self.0.lock().whole().push(format!("number {}", opened.pr));
-        Ok(())
-    }
 }
 
 fn repo(name: &str) -> Repo {
@@ -148,25 +143,6 @@ fn the_file_that_the_duty_follows_is_there_before_the_first_call() {
     let (_, bell) = TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
     Train::of(line.did.clone(), line.file.clone(), bell).expect("the duty anew");
     assert_eq!(fs::read(&line.file).expect("the last call"), last);
-}
-
-/// Breaks: offer a number as a version; wait for news before the way goes on.
-#[test]
-fn a_number_is_offered_and_the_way_goes_on() {
-    let mut line = Line::open();
-    line.pass();
-    let link = "https://github.com/acme/co/pull/8";
-    let opened = Opened {
-        pr: link.parse().expect("a request"),
-        head: "a".repeat(40).parse().expect("a commit"),
-        passed: Vec::new(),
-        laid: Vec::new(),
-    };
-
-    assert_eq!(
-        line.after(End::Numbered(opened)).0,
-        [format!("number {link}"), "start".to_owned()]
-    );
 }
 
 /// Break: offer a request at each pass.
