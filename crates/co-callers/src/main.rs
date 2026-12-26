@@ -97,7 +97,7 @@ fn scripts(commit: &str, settings: &str) -> Result<(), Refusal> {
         commit: &commit,
         runner: &System::default(),
     };
-    let project = Project::of(&files).map_err(|error| Refusal::new(error.to_string()))?;
+    let project = Project::of(&files)?;
     let refused = |error: io::Error| Refusal::new(format!("{settings}: {error}"));
     let text = serde_json::to_vec(&project).map_err(|error| refused(error.into()))?;
     fs::write(settings, text).map_err(refused)
