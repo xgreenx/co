@@ -464,7 +464,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
             .keep(&post.indexed(commit, &scip()).expect("an index"))
             .expect("kept");
     }
-    let folder = state.path().join("callers/a/post");
+    let folder = state.path().join("indexes/a/post");
     let file = |commit: &Sha| {
         let path = folder.join(format!("{commit}.1.gz"));
         std::fs::File::options().write(true).open(path).expect("it is kept")
