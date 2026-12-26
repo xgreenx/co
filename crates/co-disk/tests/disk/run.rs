@@ -37,6 +37,7 @@ use co_docker::{
     GaveBack,
     UNHURRIED,
 };
+use co_sys::LSOF;
 use rustix::fs::{
     FlockOperation,
     flock,
@@ -308,7 +309,7 @@ struct Lsof<'a>(Option<i32>, &'a str);
 impl CommandRunner for Lsof<'_> {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let stdout = match command.argv()[0].as_str() {
-            "lsof" => self.1,
+            LSOF => self.1,
             _ => "",
         };
         Ok(Done {
@@ -328,6 +329,21 @@ fn a_list_of_open_files_that_was_cut_off_is_none() {
     assert!(matches!(now(None), Err(UsersError::CutOff)));
     assert!(matches!(now(Some(2)), Err(UsersError::CutOff)));
     assert_eq!(now(Some(0)).expect("a list").open.len(), 1);
+}
+
+/// Break: start `lsof` by its name alone: launchd's search path has no `/usr/sbin`, and everything stays.
+#[cfg(target_os = "macos")]
+#[test]
+fn lsof_is_started_without_a_search_path() {
+    let there = std::path::Path::new(LSOF);
+    assert!(there.is_absolute() && there.exists(), "{LSOF}");
+    assert_eq!(
+        Users::now(&Lsof(Some(0), "p1\ncinit\nn/\n"), None)
+            .expect("a list")
+            .open
+            .len(),
+        1
+    );
 }
 
 /// A machine whose Docker is off, where `lsof` prints this.

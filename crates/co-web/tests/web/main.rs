@@ -2445,6 +2445,7 @@ fn each_ask_of_the_disk_reaches_the_daemon() {
             failed: None,
             free: 7,
             docker_off: false,
+            users_unknown: None,
             by_settings: false,
             freeing: None,
             run: None,
