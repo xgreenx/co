@@ -3,8 +3,6 @@
 #[cfg(target_os = "macos")]
 use std::ffi::OsString;
 #[cfg(target_os = "linux")]
-use std::io;
-#[cfg(target_os = "linux")]
 use std::os::fd::{
     AsRawFd as _,
     BorrowedFd,
@@ -13,7 +11,13 @@ use std::os::fd::{
 };
 #[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStringExt;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::MetadataExt as _;
+#[cfg(target_os = "macos")]
+use std::ptr;
 use std::{
+    ffi::CStr,
+    io,
     path::PathBuf,
     time::Duration,
 };
@@ -41,6 +45,29 @@ struct UniqueIds {
     idversion: i32,
     orig_parent_idversion: i32,
     reserved: [u64; 2],
+}
+
+/// `SANDBOX_FILTER_GLOBAL_NAME` of libsystem_sandbox: the question is of a service's name.
+#[cfg(target_os = "macos")]
+const GLOBAL_NAME: libc::c_int = 2;
+
+/// `PROC_UID_ONLY`, `proc_listpids`'s kind that answers the processes of one user.
+#[cfg(target_os = "macos")]
+const OF_USER: u32 = 4;
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    /// The flag by which a question is not written to the system's log.
+    static SANDBOX_CHECK_NO_REPORT: libc::c_int;
+
+    /// Asks the kernel whether the sandbox of `pid` allows `operation`: 0 where it does or where it has none, 1 where it
+    /// does not, -1 where there is no answer. libsystem_sandbox, which every program is linked with, holds it.
+    fn sandbox_check(
+        pid: libc::c_int,
+        operation: *const libc::c_char,
+        filter: libc::c_int,
+        ...
+    ) -> libc::c_int;
 }
 
 /// The program that tells the open files and ports of each process. macOS keeps it where the search path of a program that
@@ -97,6 +124,72 @@ fn peer_option<T: Copy>(socket: BorrowedFd<'_>, option: libc::c_int) -> io::Resu
 }
 
 impl Process {
+    /// Each process of this user.
+    #[cfg(target_os = "macos")]
+    pub fn of_user() -> io::Result<Vec<Process>> {
+        // SAFETY: getuid takes nothing and cannot fail.
+        let user = unsafe { libc::getuid() };
+        // SAFETY: without a buffer the call writes nothing and answers how many bytes the pids take.
+        let bytes = unsafe { libc::proc_listpids(OF_USER, user, ptr::null_mut(), 0) };
+        let size = size_of::<libc::pid_t>();
+        // Room for those that start meanwhile.
+        let mut pids =
+            vec![0 as libc::pid_t; usize::try_from(bytes).unwrap_or(0) / size + 256];
+        let room = libc::c_int::try_from(pids.len() * size).map_err(io::Error::other)?;
+        // SAFETY: `pids` has `room` bytes and outlives the call, which writes at most those and answers how many it wrote.
+        let written =
+            unsafe { libc::proc_listpids(OF_USER, user, pids.as_mut_ptr().cast(), room) };
+        if written <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        pids.truncate(usize::try_from(written).unwrap_or(0) / size);
+        Ok(pids
+            .into_iter()
+            .filter(|pid| *pid > 0)
+            .map(Process)
+            .collect())
+    }
+
+    /// Each process of this user: the folders of `/proc` that are theirs.
+    #[cfg(target_os = "linux")]
+    pub fn of_user() -> io::Result<Vec<Process>> {
+        let user = rustix::process::getuid().as_raw();
+        let entries = std::fs::read_dir("/proc")?.flatten();
+        Ok(entries
+            .filter(|entry| entry.metadata().is_ok_and(|held| held.uid() == user))
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok().map(Process))
+            .collect())
+    }
+
+    /// Whether its sandbox lets it look up the service `name`; true too where it runs in none. None where no process runs
+    /// at this pid.
+    #[cfg(target_os = "macos")]
+    pub fn may_look_up(self, name: &CStr) -> Option<bool> {
+        // SAFETY: the library sets it once, before any code of the program runs.
+        let quiet = unsafe { SANDBOX_CHECK_NO_REPORT };
+        // SAFETY: both texts end with a zero byte and outlive the call, which reads them alone; the filter says that one
+        // text follows.
+        let answer = unsafe {
+            sandbox_check(
+                self.0,
+                c"mach-lookup".as_ptr(),
+                GLOBAL_NAME | quiet,
+                name.as_ptr(),
+            )
+        };
+        match answer {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether its sandbox lets it look up the service `name`: Linux has neither, so nothing forbids it.
+    #[cfg(target_os = "linux")]
+    pub fn may_look_up(self, _name: &CStr) -> Option<bool> {
+        self.entry().map(|_| true)
+    }
+
     /// The pid version of the process at this pid now, as its audit token names it; none when no process runs at
     /// it or it is another user's.
     #[cfg(target_os = "macos")]

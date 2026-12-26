@@ -19,6 +19,7 @@ mod change;
 mod commands;
 mod compiled;
 mod doors;
+mod fence;
 mod graph;
 mod index;
 mod join;
@@ -43,6 +44,11 @@ pub use compiled::{
     Build,
     CompileError,
     Compiled,
+    Whose,
+};
+pub use fence::{
+    Bounds,
+    FenceError,
 };
 pub use index::Index;
 pub use names::NameKind;

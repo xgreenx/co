@@ -156,9 +156,15 @@ impl Index {
             .map(String::as_str)
             .filter(|file| file.ends_with(".rs") || *file == RULES);
         let texts = files.texts(code)?;
-        let rules = match texts.get(RULES) {
-            Some(rules) => toml::from_str(rules)?,
+        let mut unruled = None;
+        let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
             None => Rules::default(),
+            // The error quotes the file.
+            Some(Err(_)) if compiled.others => {
+                unruled = Some(format!("Its {RULES} does not read."));
+                Rules::default()
+            }
+            Some(rules) => rules?,
         };
         let crates = compiled.lists.iter().map(|(target, lists)| {
             let lists = lists.iter().filter_map(|list| List::read(list));
@@ -187,7 +193,11 @@ impl Index {
         index.gaps.extend(unread.map(|(folder, why)| {
             format!("The code below `{folder}` was not read: {why}.")
         }));
-        Ok(index)
+        index.gaps.extend(unruled);
+        Ok(match compiled.others {
+            true => index.cut(),
+            false => index,
+        })
     }
 
     fn build(

@@ -2,11 +2,14 @@
 //! such as rust-analyzer wrote of it.
 //!
 //! `co-callers compile <folder> <commit> <index>`: makes it out of the calls that the compiler lists. The folder keeps the
-//! build for the next commit. As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
+//! build for the next commit. `co-callers compile --others …` does the same with code of other people, in a fence of macOS.
+//! As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
 
 use co_callers::{
+    Bounds,
     Build,
     Index,
+    Whose,
     lists::{
         Compile,
         FOLDER,
@@ -35,10 +38,15 @@ fn main() -> ExitCode {
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [scip, commit, index] => make(scip, commit, index),
         [word, folder, commit, index] if word == "compile" => {
-            compiled(folder, commit, index)
+            compiled(Whose::Ours, folder, commit, index)
+        }
+        [word, others, folder, commit, index]
+            if word == "compile" && others == "--others" =>
+        {
+            compiled(Whose::Others(Bounds::default()), folder, commit, index)
         }
         _ => Err(Refusal::new(
-            "co-callers <scip> <commit> <index>, or co-callers compile <folder> <commit> <index>",
+            "co-callers <scip> <commit> <index>, or co-callers compile [--others] <folder> <commit> <index>",
         )),
     };
     match made {
@@ -80,7 +88,12 @@ fn make(scip: &str, commit: &str, index: &str) -> Result<(), Refusal> {
 }
 
 /// Writes the index of `commit`, compiled in `folder`, to `index`.
-fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
+fn compiled(
+    whose: Whose,
+    folder: &str,
+    commit: &str,
+    index: &str,
+) -> Result<(), Refusal> {
     let refused = |error| Refusal::new(format!("{folder}: {error}"));
     fs::create_dir_all(folder).map_err(refused)?;
     let commit: Sha = commit
@@ -90,6 +103,7 @@ fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
         clone: Path::new("."),
         folder: &Path::new(folder).canonicalize().map_err(refused)?,
         program: &env::current_exe().map_err(refused)?,
+        whose,
     };
     let runner = System::default();
     let compiled = build.run(&commit, &runner)?;
