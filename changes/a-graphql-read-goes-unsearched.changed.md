@@ -1,0 +1,1 @@
+- **A `gh api graphql` call that only reads is not held back** when its variables name what may not be public: it shows its words to nobody. One that says `mutation` anywhere is searched as before.
