@@ -85,6 +85,8 @@ pub enum FromMail {
     Nothing,
     /// The owner's list.
     List,
+    /// The questions of the tasks.
+    Questions,
     /// Any message.
     All,
 }
@@ -220,6 +222,7 @@ impl Moved {
         let mail = match mail {
             FromMail::Nothing => None,
             FromMail::List => Some(mailroom.list_changes()),
+            FromMail::Questions => Some(mailroom.questions().changes()),
             FromMail::All => Some(mailroom.seq().0),
         };
         Moved(parts.iter().map(|part| room.moves(*part)).chain(mail).collect())
@@ -300,9 +303,9 @@ where
         Topic::Table
     }
 
-    /// The questions a row waits for stand in the messages.
+    /// The questions a row waits for are all that it takes from the messages.
     fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
-        Moved::of(room, mailroom, Self::PARTS, FromMail::All)
+        Moved::of(room, mailroom, Self::PARTS, FromMail::Questions)
     }
 
     fn tell(&self) -> Result<Told, Refusal> {

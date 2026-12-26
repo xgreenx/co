@@ -12,7 +12,7 @@ use co_disk::KindName;
 use co_fixtures::clock::Hands;
 use co_ledger::stages::Stages;
 use co_messages::button::Mark;
-use co_messages::messages::record::Record;
+use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Part;
 use co_messages::word::Word;
 use co_page::disk::{DiskFacts, DiskRoute, DiskStands, ShownKind};
@@ -808,10 +808,9 @@ fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
 /// one that is off the list.
 #[test]
 fn each_part_the_waiting_list_comes_from_ends_a_wait_and_the_item_comes_alone() {
-    let list = Waits::open();
     let holds = |items: &[(u32, &str)]| {
         let records = items.iter().map(|(n, what)| item(*n, what).into()).collect();
-        Ok(list.waits_with(records, None))
+        Ok(Waits::open().waits_with(records, None))
     };
     for part in [Part::Store, Part::Buttons, Part::Conflicts, Part::Answers] {
         let company = Company::of(&[]);
@@ -846,8 +845,7 @@ fn an_item_added_to_the_list_ends_a_wait() {
 /// Break: wait for a move alone, and an item whose time has come stays among those put off.
 #[test]
 fn an_item_put_off_comes_back_though_nothing_moves() {
-    let list = Waits::open();
-    let holds = |records: Vec<Record>| Ok(list.waits_with(records, None));
+    let holds = |records: Vec<Record>| Ok(Waits::open().waits_with(records, None));
     let company = Company::of(&[]);
     company
         .waits
@@ -895,4 +893,20 @@ fn a_look_at_the_disk_sends_the_kinds_that_changed() {
         (keys(&looked), looked.gone),
         (vec![Key::DiskKind(KindName::Builds)], vec![])
     );
+}
+
+/// Break: go by every message, and the table is worked out anew for each.
+#[test]
+fn a_message_that_is_no_question_leaves_the_table_as_it_is() {
+    let company = Company::of(&[]);
+    let first = company.page.since(None);
+    let room = &company.page.desk.said.mail.room;
+    room.add(vec![Record::Awaited(question())]).expect("an item");
+    let still = company.page.asks(Some(&first.held), &[Topic::Table], Duration::ZERO);
+    assert!(still.expect("an answer").whole, "another caller's topics");
+    assert_eq!((company.table.asked(), company.open.asked()), (1, 1));
+
+    company.page.desk.said.asks(Awaited { n: 2, ..question() });
+    company.page.since(Some(&first.held));
+    assert_eq!((company.table.asked(), company.open.asked()), (2, 2));
 }
