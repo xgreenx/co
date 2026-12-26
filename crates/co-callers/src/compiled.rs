@@ -222,6 +222,8 @@ impl Build<'_> {
             // An incremental build looks at changed functions alone, and the others would be in no list.
             ("CARGO_INCREMENTAL", "0".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
+            // The first error is found by how its line begins.
+            ("CARGO_TERM_COLOR", "never".into()),
         ] {
             env.0.insert(name.into(), value);
         }

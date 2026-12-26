@@ -393,7 +393,9 @@ impl Program {
             .arg(self.kept.path())
             .arg(commit)
             .arg(self.index())
-            .current_dir(self.clone.path());
+            .current_dir(self.clone.path())
+            // As GitHub's machines have it.
+            .env("CARGO_TERM_COLOR", "always");
         compile
     }
 
