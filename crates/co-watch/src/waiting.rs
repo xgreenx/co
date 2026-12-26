@@ -22,13 +22,15 @@ use jiff::Timestamp;
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
-use crate::standings::{OpenRequests, PERIOD};
+use crate::standings::{OpenRequests, PERIOD, Standing, Told};
 
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(10);
 /// The shortest time between two rounds of the searches: GitHub's index follows an event by some seconds, and it takes
 /// thirty searches a minute.
 const SEARCHES: Duration = Duration::from_secs(60);
+/// How long the last whole look answers. One is due every [`PERIOD`], so an older one means that GitHub fails.
+const ANSWERS: Duration = Duration::from_secs(10 * 60);
 
 /// What GitHub said of one thing.
 #[derive(Clone, Debug, Default)]
@@ -62,7 +64,7 @@ struct Known {
 }
 
 /// What was read of GitHub.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Memory {
     /// The searches, and when they were made.
     searches: Option<(Searches, Timestamp)>,
@@ -84,7 +86,11 @@ struct Moved {
 pub struct Waiting {
     room: Arc<Room>,
     requests: Arc<OpenRequests>,
+    /// What the looks read, some of it taken out to be read again.
     memory: Mutex<Memory>,
+    /// The memory as the last look that ended well left it, and when that look began: a call answers from it, so it
+    /// never lacks what a look is still reading.
+    whole: Mutex<Option<(Arc<Memory>, Timestamp)>>,
     moved: Mutex<Moved>,
     /// How many events came.
     heard: AtomicU64,
@@ -122,19 +128,26 @@ impl Waiting {
             room,
             requests,
             memory: Mutex::default(),
+            whole: Mutex::default(),
             moved: Mutex::default(),
             heard: AtomicU64::default(),
         }
     }
 
-    /// What waits on the owner by the tasks in `store`, from memory alone. Refused until GitHub told a first time.
+    /// What waits on the owner by the tasks in `store`, from memory alone. Refused until GitHub told a first time, and
+    /// once no look ended well for [`ANSWERS`].
     pub fn needs(&self, store: &ReadStore) -> Result<Needs, NeedsError> {
+        let now = store.now();
+        let (memory, read) = self.whole.lock().whole().clone().ok_or(NeedsError::Untold)?;
+        if now.duration_since(read).unsigned_abs() >= ANSWERS {
+            return Err(NeedsError::Behind(read.into()));
+        }
         let look = Look {
             kept: self,
-            asks: None,
-            now: store.now(),
+            source: Source::Memory(memory),
+            now,
         };
-        Needs::of(&Reads { store, github: &look }, store.now().into())
+        Needs::of(&Reads { store, github: &look }, now.into())
     }
 
     /// Reads GitHub by `sources` from now on, on a thread of its own.
@@ -149,13 +162,14 @@ impl Waiting {
                     github: &*sources.github,
                     accounts: sources.accounts,
                 };
-                match panic::catch_unwind(AssertUnwindSafe(|| self.look(outside))) {
+                let looked = panic::catch_unwind(AssertUnwindSafe(|| self.look(outside)));
+                match &looked {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::waiting: the look failed"),
                     Err(_) => tracing::error!("co_watch::waiting: the look panicked"),
                 }
                 self.room.wait(began + REST, |_| None::<()>);
-                let owed = self.moved.lock().whole().found;
+                let owed = !matches!(looked, Ok(Ok(()))) || self.moved.lock().whole().found;
                 let until = if owed { SEARCHES } else { PERIOD };
                 self.room
                     .wait(began + until, |_| (self.changes() != seen).then_some(()));
@@ -170,14 +184,17 @@ impl Waiting {
         self.forget(now);
         let look = Look {
             kept: self,
-            asks: Some(outside),
+            source: Source::GitHub(outside),
             now,
         };
         let reads = Reads {
             store: outside.store,
             github: &look,
         };
-        Needs::of(&reads, now.into()).map(drop)
+        Needs::of(&reads, now.into())?;
+        let memory = Arc::new(self.memory().clone());
+        *self.whole.lock().whole() = Some((memory, now));
+        Ok(())
     }
 
     /// Takes out what an event moved and what is older than [`PERIOD`] at `now`.
@@ -231,14 +248,54 @@ impl Hears for Waiting {
     }
 }
 
-/// One reading of what is kept. With `asks` it reads from GitHub what is missing, and keeps it.
+/// Where a [`Look`] finds what GitHub says.
+enum Source<'w> {
+    /// In what the last whole look left, alone.
+    Memory(Arc<Memory>),
+    /// In what the looks keep; what is missing there is asked of GitHub and kept.
+    GitHub(Outside<'w>),
+}
+
+/// One reading of what is kept.
 struct Look<'w> {
     kept: &'w Waiting,
-    asks: Option<Outside<'w>>,
+    source: Source<'w>,
     now: Timestamp,
 }
 
 impl Look<'_> {
+    /// What it asks, where it asks.
+    fn asks(&self) -> Option<Outside<'_>> {
+        match &self.source {
+            Source::Memory(_) => None,
+            Source::GitHub(outside) => Some(*outside),
+        }
+    }
+
+    /// What `read` takes from the memory it reads.
+    fn remembers<T>(&self, read: impl FnOnce(&Memory) -> T) -> T {
+        match &self.source {
+            Source::Memory(memory) => read(memory),
+            Source::GitHub(_) => read(&self.kept.memory()),
+        }
+    }
+
+    /// What `held` finds of `pr` in `requests`: while it is fresh, or where nothing else is known of `pr` and GitHub is
+    /// not asked.
+    fn standing<'t, T>(
+        &self,
+        requests: &'t Told,
+        pr: &PullRequestRef,
+        known: &Heard<T>,
+        held: impl FnOnce((&'t MergeState, &'t Activity)) -> T,
+    ) -> Option<T> {
+        let standing = match (self.asks(), known) {
+            (None, Heard::Unasked) => requests.of(pr),
+            _ => requests.fresh(pr, self.now).map(|(standing, _)| standing),
+        };
+        standing.and_then(Standing::told).map(held)
+    }
+
     /// What `held` finds for each of `prs`, and where this look asks, what `read` tells of the others, kept by `keep`.
     fn each<T: Clone>(
         &self,
@@ -250,20 +307,20 @@ impl Look<'_> {
         let mut told = ByPr::default();
         let mut unread = Unread::default();
         let mut missing = Vec::new();
-        {
-            let memory = self.kept.memory();
+        let asks = self.asks();
+        self.remembers(|memory| {
             for pr in prs {
                 match held(pr, memory.requests.get(pr)) {
                     Heard::Said(one) => drop(told.insert(pr.clone(), one)),
                     Heard::Nothing => {}
-                    Heard::Unread(error) if self.asks.is_none() => {
+                    Heard::Unread(error) if asks.is_none() => {
                         unread.extend(Unread::all(slice::from_ref(pr), GitHubError::Kept(error)));
                     }
                     Heard::Unread(_) | Heard::Unasked => missing.push(pr.clone()),
                 }
             }
-        }
-        if let Some(outside) = self.asks.filter(|_| !missing.is_empty()) {
+        });
+        if let Some(outside) = asks.filter(|_| !missing.is_empty()) {
             let (news, lacking) = Answers::past_limit(read(outside.github, &missing), &missing)?.apart();
             for pr in &missing {
                 let one = match lacking.why(pr) {
@@ -290,8 +347,8 @@ impl Look<'_> {
 
 impl Tells for Look<'_> {
     fn searches(&self) -> Result<Searches, NeedsError> {
-        let held = self.kept.memory().searches.clone();
-        let Some(outside) = self.asks else {
+        let held = self.remembers(|memory| memory.searches.clone());
+        let Some(outside) = self.asks() else {
             return held.map(|(searches, _)| searches).ok_or(NeedsError::Untold);
         };
         let young = |read: &Timestamp| self.now.duration_since(*read).unsigned_abs() < PERIOD;
@@ -307,12 +364,12 @@ impl Tells for Look<'_> {
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
-            let there = requests.fresh(pr, self.now).and_then(|(standing, _)| standing.told());
-            if let Some((state, _)) = there {
-                return Heard::Said(state.clone());
+            let known = known.map(|known| known.state.clone()).unwrap_or_default();
+            if let Some(state) = self.standing(&requests, pr, &known, |(state, _)| state.clone()) {
+                return Heard::Said(state);
             }
-            match known.map(|known| known.state.clone()).unwrap_or_default() {
-                Heard::Said(state) if self.asks.is_some() && state.status == MergeStatus::Unknown => Heard::Unasked,
+            match known {
+                Heard::Said(state) if self.asks().is_some() && state.status == MergeStatus::Unknown => Heard::Unasked,
                 state => state,
             }
         };
@@ -327,11 +384,9 @@ impl Tells for Look<'_> {
     fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
-            let there = requests.fresh(pr, self.now).and_then(|(standing, _)| standing.told());
-            match there {
-                Some((_, activity)) => Heard::Said(activity.clone()),
-                None => known.map(|known| known.activity.clone()).unwrap_or_default(),
-            }
+            let known = known.map(|known| known.activity.clone()).unwrap_or_default();
+            let there = self.standing(&requests, pr, &known, |(_, activity)| activity.clone());
+            there.map_or(known, Heard::Said)
         };
         self.each(
             prs,
@@ -354,11 +409,11 @@ impl Tells for Look<'_> {
 
     /// From memory a request whose merger nobody worked out yet is not the owner's: the next look, seconds away, tells.
     fn owner_merges(&self, pr: &PullRequestRef, said: &Said) -> Result<bool, GitHubError> {
-        let held = self.kept.memory().requests.get(pr).and_then(|known| {
-            let of = known.owners.iter().find(|(by, _)| by == said);
-            of.map(|(_, owners)| owners.clone())
+        let held = self.remembers(|memory| {
+            let mut owners = memory.requests.get(pr)?.owners.iter();
+            owners.find(|(by, _)| by == said).map(|(_, owners)| owners.clone())
         });
-        let outside = match (self.asks, held) {
+        let outside = match (self.asks(), held) {
             (_, Some(Ok(owners))) => return Ok(owners),
             (None, held) => return held.unwrap_or(Ok(false)).map_err(GitHubError::Kept),
             (Some(outside), _) => outside,

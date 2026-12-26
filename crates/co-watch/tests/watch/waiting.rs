@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use co_core::company::APP_LOGIN;
 use co_core::{Build, Config, PrState};
-use co_fixtures::github::{ALL_METHODS, FakeGitHub};
+use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, TaskFolder, commit_id, pull};
 use co_github::github::pull_request::Account;
@@ -60,15 +60,18 @@ impl Case {
         }
     }
 
-    /// The calls of one look, by the read's name.
-    fn look(&self) -> BTreeMap<&'static str, usize> {
-        let outside = Outside {
+    fn tries(&self) -> Result<(), NeedsError> {
+        self.waiting.look(Outside {
             store: self.folder.store().reading(),
             merge: &self.config.approvals.merge,
             github: &self.github,
             accounts: &["acme-labs"],
-        };
-        self.waiting.look(outside).expect("a look");
+        })
+    }
+
+    /// The calls of one look, by the read's name.
+    fn look(&self) -> BTreeMap<&'static str, usize> {
+        self.tries().expect("a look");
         self.calls()
     }
 
@@ -93,6 +96,20 @@ impl Case {
 
     fn passes(&self, seconds: i64) {
         self.folder.clock().pass(SignedDuration::from_secs(seconds));
+    }
+}
+
+/// An open, approved request that merges as `status` says.
+fn told(status: MergeStatus) -> MergeState {
+    MergeState {
+        state: PrState::Open,
+        status,
+        decision: Some(ReviewDecision::Approved),
+        rebaseable: true,
+        stacked_on: None,
+        into_default: true,
+        methods: ALL_METHODS,
+        by_itself: false,
     }
 }
 
@@ -140,16 +157,6 @@ fn an_event_has_what_it_moved_read_again() {
 #[test]
 fn a_merge_state_still_worked_out_is_asked_for_at_the_next_look() {
     let mut case = Case::new();
-    let told = |status| MergeState {
-        state: PrState::Open,
-        status,
-        decision: Some(ReviewDecision::Approved),
-        rebaseable: true,
-        stacked_on: None,
-        into_default: true,
-        methods: ALL_METHODS,
-        by_itself: false,
-    };
     case.github
         .merge_state
         .insert(APPROVED.to_owned(), told(MergeStatus::Unknown));
@@ -190,4 +197,30 @@ fn what_a_used_up_limit_left_unread_is_named_and_asked_for_again() {
     assert_eq!(case.look(), BTreeMap::from([("activity", 1), ("merge_states", 1)]));
     assert_eq!(board(&case).unread, [].into());
     assert_eq!(case.to_merge().expect("the board"), [APPROVED]);
+}
+
+/// Breaks: answer without what a look took out to read again, and did not get; or pass the last board off as the present
+/// one while GitHub fails for ten minutes.
+#[test]
+fn a_failed_look_leaves_the_last_board_for_ten_minutes() {
+    let mut case = Case::new();
+    let conflicted = told(MergeStatus::Dirty);
+    case.github.merge_state.insert(APPROVED.to_owned(), conflicted);
+    case.look();
+    let merge = |case: &Case| {
+        let needs = case.waiting.needs(case.folder.store().reading());
+        needs.map(|needs| needs.merge)
+    };
+    let before = merge(&case).expect("the board");
+
+    case.github.failing.insert(Batch::MergeStates);
+    case.passes(599);
+    assert!(case.tries().is_err());
+    assert_eq!(merge(&case).expect("the board"), before);
+    case.passes(1);
+    assert!(matches!(merge(&case), Err(NeedsError::Behind(_))));
+
+    case.github.failing.clear();
+    case.look();
+    assert_eq!(merge(&case).expect("the board"), before);
 }

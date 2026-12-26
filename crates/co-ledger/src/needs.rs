@@ -55,6 +55,9 @@ pub enum NeedsError {
     /// Nobody asked GitHub yet.
     #[error("GitHub has not told yet what is open: ask again in a minute")]
     Untold,
+    /// GitHub was last read whole at this time, too long ago to pass for the present.
+    #[error("GitHub was last read whole at {0}, and each read since failed: the daemon's log says why")]
+    Behind(At),
     /// The store could not be read.
     #[error(transparent)]
     Store(#[from] StoreError),
