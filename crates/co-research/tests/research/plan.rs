@@ -100,7 +100,7 @@ impl Desk {
     /// All that the plan lacks.
     fn lacks(&self) -> Vec<Lack> {
         match self.plan() {
-            Err(ResearchError::NotReady { lacks, .. }) => lacks.all().to_vec(),
+            Err(ResearchError::NotReady { lacks, .. }) => lacks.0,
             other => panic!("{other:?}"),
         }
     }

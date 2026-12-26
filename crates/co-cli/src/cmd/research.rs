@@ -100,7 +100,7 @@ pub enum ResearchCommand {
         #[arg(long, value_delimiter = ',')]
         cases: Vec<Name>,
     },
-    /// Prints what the next round of a research asks at once and costs, or all that its plan lacks.
+    /// Prints the table of the rounds so far, then what the next one asks at once and costs, or all that the plan lacks.
     Show {
         /// Its name.
         name: Name,
@@ -226,6 +226,11 @@ impl Command for ResearchCommand {
                     within: within.saturating_sub(began.elapsed()),
                     each_step,
                 };
+                // The agents of a round after them have the rest of the time.
+                let first = match ready {
+                    Some(_) => ROUND.saturating_sub(WITHIN),
+                    None => ROUND,
+                };
                 let mut spent = Vec::new();
                 for Left {
                     folder,
@@ -233,8 +238,7 @@ impl Command for ResearchCommand {
                     answers,
                 } in &mut left
                 {
-                    // The agents of the round after them have the rest of the time.
-                    let judges = start(ROUND.saturating_sub(WITHIN), shares.judge);
+                    let judges = start(first, shares.judge);
                     let judged = folder.judge(&plan, drawn, &judges)?;
                     let scored = *answers - judged.missed.len();
                     let folder = folder.path().display();
@@ -243,7 +247,6 @@ impl Command for ResearchCommand {
                     ))?;
                     spent.extend(judged.spent);
                 }
-                let mut round = left.pop().map(|left| left.folder);
                 if let Some(ready) = ready {
                     let mut ran = ready.run(&research, &start(WITHIN, shares.step))?;
                     let judges = start(ROUND, shares.judge);
@@ -252,7 +255,6 @@ impl Command for ResearchCommand {
                     let (ran, judged) = (&ran, &judged);
                     ctx.out.print(Told { ran, judged, took })?;
                     spent.extend(ran.spent.iter().chain(&judged.spent).cloned());
-                    round = Some(ran.folder.clone());
                 }
                 for spent in spent {
                     if let Err(error) = ctx.company.add_job(&spent.job(ctx.company.now()))
@@ -260,8 +262,8 @@ impl Command for ResearchCommand {
                         tracing::warn!(%error, "co research: `co usage` does not count a step");
                     }
                 }
-                if let Some(folder) = round {
-                    ctx.out.print(research.table(&plan, &folder)?)?;
+                if let Some(table) = research.table(&plan)? {
+                    ctx.out.print(table)?;
                 }
             }
             ResearchCommand::Show { name } => {
@@ -280,6 +282,9 @@ impl Command for ResearchCommand {
                     ahead: Budget::of(build)?.ahead(home, ctx.company.now()),
                     ordinary,
                 };
+                if let Some(table) = research.table(&plan)? {
+                    ctx.out.print(format_args!("{table}\n"))?;
+                }
                 ctx.out.print(next.told(&settings)?)?;
             }
         }
@@ -323,6 +328,9 @@ impl Next<'_> {
                 let yes = Yes::to(&price, settings, ahead);
                 let yes = yes.map(|yes| format!("{yes}\n"));
                 return Ok(first + &yes.unwrap_or_default());
+            }
+            Err(done @ NoRound::AllAsked) => {
+                return Ok(format!("Nothing is left to ask: {done}\n"));
             }
             round => round.map_err(ResearchError::from)?,
         };
@@ -451,6 +459,7 @@ impl fmt::Display for Told<'_> {
                 Ended::Over => {
                     writeln!(f, "- {} was cut off: its money was spent", run.number)?
                 }
+                Ended::Killed => writeln!(f, "- {} never ended", run.number)?,
             }
         }
         write!(f, "{judged}")

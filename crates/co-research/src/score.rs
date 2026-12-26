@@ -222,7 +222,7 @@ fn marked((drawn, judged): &Marked) -> Vec<MarkedRun<'_>> {
             arm: &run.arm,
             case: &run.case,
             asked: &run.asked,
-            answered: run.ended == Ended::Answered,
+            ended: &run.ended,
             judged: judged.as_ref(),
             seconds: run.seconds,
             cents: run.cents,
@@ -231,19 +231,17 @@ fn marked((drawn, judged): &Marked) -> Vec<MarkedRun<'_>> {
 }
 
 impl Research {
-    /// The table of `plan` after round `last`, over the runs of each of its rounds that ended, by the judges' words
-    /// kept so far.
-    pub fn table(
-        &self,
-        plan: &Plan,
-        last: &RoundFolder,
-    ) -> Result<RoundTable, RoundError> {
-        let mut earlier = Vec::new();
-        for round in self.rounds()?.iter().filter(|round| *round != last) {
-            earlier.extend(round.marked()?);
+    /// The table of `plan` over the runs of each of its rounds, by the judges' words kept so far; none before the first
+    /// round.
+    pub fn table(&self, plan: &Plan) -> Result<Option<RoundTable>, RoundError> {
+        let mut rounds = Vec::new();
+        for round in self.rounds()? {
+            rounds.extend(round.marked()?);
         }
-        let last = last.marked()?.unwrap_or_default();
-        let before: Vec<MarkedRun<'_>> = earlier.iter().flat_map(marked).collect();
-        Ok(RoundTable::of(plan, &before, &marked(&last)))
+        let Some((last, earlier)) = rounds.split_last() else {
+            return Ok(None);
+        };
+        let earlier: Vec<MarkedRun<'_>> = earlier.iter().flat_map(marked).collect();
+        Ok(Some(RoundTable::of(plan, &earlier, &marked(last))))
     }
 }

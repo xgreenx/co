@@ -465,7 +465,7 @@ fn every_answer_has_a_judge_who_hears_the_key_and_no_arm() -> Outcome {
     Ok(())
 }
 
-/// Breaks: judge an answer again that has its score; forget what a judge cost that was cut off; or leave an answer without
+/// Breaks: judge an answer again that has its score; forget what a judge cost that was cut off; start one without any time; or leave an answer without
 /// a score for good.
 #[test]
 fn what_the_judges_of_a_round_leave_is_judged_later_and_once() -> Outcome {
@@ -490,6 +490,12 @@ fn what_the_judges_of_a_round_leave_is_judged_later_and_once() -> Outcome {
         let late = run.case.to_string() == "ledger";
         assert_eq!(run.cents - before.cents, if late { 50 } else { 2 });
     }
+    // Without any time no judge starts, and nothing is spent.
+    let known = ran.drawn.clone();
+    let judged = desk.starts(Duration::ZERO, Cents(50), |start| {
+        ran.folder.judge(&plan, &mut ran.drawn, start)
+    })?;
+    assert_eq!((judged.missed.len(), &ran.drawn), (4, &known));
     let mut left = research.left(&plan)?;
     let [
         Left {
@@ -543,6 +549,7 @@ fn what_a_round_may_cost_is_written_down_before_anybody_starts() -> Outcome {
     assert!(!agents.is_empty());
     for drawn in &agents {
         assert_eq!(drawn.matches("\"number\"").count(), 8, "{drawn}");
+        assert!(drawn.contains("\"killed\""), "{drawn}");
     }
 
     let before: u32 = ran.drawn.runs.iter().map(|run| run.cents).sum();

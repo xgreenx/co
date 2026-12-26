@@ -222,7 +222,8 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
 
     let shown = show()??;
     let first = "`co research run` first gives 20 earlier answers their judges.\n";
-    assert_eq!(shown, first);
+    assert!(shown.starts_with("| arm | runs |"), "{shown}");
+    assert!(shown.ends_with(first), "{shown}");
     fs::remove_file(home.join("odd"))?;
     let told = run()??;
     assert!(
@@ -232,6 +233,14 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     assert!(told.contains("| new-way | 10 | 2 | 10 | 0 | 0 |"), "{told}");
     assert!(!desk.wallet().join("round-2").exists());
     assert!(run()?.is_err(), "nothing is left");
+    let table = told
+        .find("| arm |")
+        .map(|at| &told[at..])
+        .ok_or("no table")?;
+    let shown = show()??;
+    let (again, left) = shown.split_at(table.len());
+    assert_eq!(again, table);
+    assert!(left.starts_with("\nNothing is left to ask: "), "{left}");
     Ok(())
 }
 

@@ -156,7 +156,7 @@ fn a_case_that_is_kept_back_serves_one_round_with_todays_questions() {
     assert_eq!(plan.asked(&third, &before), served);
 }
 
-/// Break: leave the bar, the goals, the key or an arm's questions out of the seal; or seal a case that no agent was asked about.
+/// Break: leave the bar, the goals, the key, what was accepted or an arm's questions out of the seal; or seal a case that no agent was asked about.
 #[test]
 fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
     let desk = Desk::ready();
@@ -181,7 +181,9 @@ fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
     desk.edits("hits_percent = 40", "hits_percent = 30");
     assert_eq!(broken(), Some(Broken::Bar));
     desk.edits("hits_percent = 30", "hits_percent = 40");
-    for text in ["goals.md", "key.md"].map(|text| format!("cases/{}/{text}", SEEN[0])) {
+    for text in ["goals.md", "key.md", "accepted.md"]
+        .map(|text| format!("cases/{}/{text}", SEEN[0]))
+    {
         desk.writes(&text, "what the answers say");
         assert_eq!(broken(), Some(Broken::Case(name(SEEN[0]))), "{text}");
         desk.writes(&text, &text);
@@ -202,6 +204,32 @@ fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
         "name = \"kept\"\ngoals = \"cases/right-as-it-is/goals.md\"",
     );
     assert_eq!(broken(), None);
+}
+
+/// Break: let a case be kept back, or no more, once its answers are known.
+#[test]
+fn a_case_that_was_asked_about_stays_kept_back_or_not() {
+    let kept = part(&[], &["kept"]);
+    for (first, then, part, past) in [
+        ("false", "true", Part::default(), Past::default()),
+        ("true", "false", kept, past(&FIRST)),
+    ] {
+        let desk = Desk::ready();
+        desk.adds(&MORE.replace("decides = true", &format!("decides = {first}")));
+        let plan = desk.plan().unwrap();
+        desk.research.begin(&plan, &part, &past).unwrap();
+
+        desk.edits(
+            &format!("\ndecides = {first}"),
+            &format!("\ndecides = {then}"),
+        );
+
+        let broken = desk.plan().unwrap_err();
+        assert!(
+            matches!(&broken, ResearchError::Broken(Broken::Case(case)) if *case == name("kept")),
+            "{broken}"
+        );
+    }
 }
 
 /// Breaks: count the steps of a run that was broken off; count a run that gave no answer as asked, and nobody asks it again; or let a round that was broken off keep every
@@ -225,12 +253,13 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
         run("today", 120, Ended::Answered),
         run("new-way", 80, Ended::Over),
         run("new-way", 100, Ended::Late),
+        run("new-way", 100, Ended::Killed),
     ];
     first.tell(&Drawn { runs }).unwrap();
     desk.research.next_round().unwrap();
     let past = Past::of(&desk.research, &plan).unwrap();
     assert_eq!(past.asked, self::past(&[("today", SEEN[0])]).asked);
-    assert_eq!((past.steps, past.dollars), ((1, 1.2), 3.0));
+    assert_eq!((past.steps, past.dollars), ((1, 1.2), 4.0));
 }
 
 /// Breaks: let a round cost more than the manager agreed to, or than what is left of the research; or count a yes to less

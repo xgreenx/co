@@ -10,6 +10,7 @@ use std::{
 use co_research::{
     AnswerMark,
     Arm,
+    ArmLine,
     ArmScore,
     ArmStands,
     Asks,
@@ -101,7 +102,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
         asked: "a",
         arm,
         case,
-        answered: judged.is_some(),
+        ended: judged.map_or(&Ended::Late, |_| &Ended::Answered),
         judged,
         seconds: 60,
         cents: 10,
@@ -159,7 +160,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
         "| two-steps | 4 | 2 | 2 | 0 | 1 | 4 | 0.40 | better than today's |",
         "| few | 2 | 2 | 2 | 0 | 0 | 2 | 0.20 | no result yet |",
         "On the cases kept back",
-        "The round cost 1.50 USD.",
+        "The last round cost 1.50 USD.",
         "`two-steps` cleared the bar",
     ] {
         assert!(shown.contains(part), "{part}:\n{shown}");
@@ -215,7 +216,7 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
     assert_eq!(numbers, [3]);
 
     round.tell(&drawn)?;
-    let table = research.table(&plan, &round)?;
+    let table = research.table(&plan)?.ok_or("no table")?;
 
     assert_eq!(
         table.lines[0].score,
@@ -306,7 +307,7 @@ fn no_arm_stands_while_an_answer_has_no_score() -> Outcome {
     }
     round.tell(&drawn)?;
 
-    let table = research.table(&plan, &round)?;
+    let table = research.table(&plan)?.ok_or("no table")?;
 
     assert_eq!(table.lines[1].standing, ArmStands::NoResultYet);
     assert_eq!(table.lines[0].score.unscored, 4);
@@ -335,13 +336,83 @@ fn an_arm_added_later_is_held_against_today_s_earlier_runs() -> Outcome {
     let second = Drawn {
         runs: runs(11, "two-steps", &cases),
     };
-    let last = research.answered(&second, Some(KeyMark::Hit))?;
+    research.answered(&second, Some(KeyMark::Hit))?;
 
-    let table = research.table(&plan(&["today", "two-steps"])?, &last)?;
+    let table = research
+        .table(&plan(&["today", "two-steps"])?)?
+        .ok_or("no table")?;
 
     assert_eq!(table.lines[0].score.runs, 4);
     assert_eq!(table.lines[1].standing, ArmStands::Better);
     assert_eq!(table.cents, 40);
+    Ok(())
+}
+
+/// A run that was killed or that claude failed, and one of a case that the plan has no more, take nothing from an arm: the
+/// table is that of the full round after them. Break: count one of them as a run without a hit.
+#[test]
+fn a_run_that_tells_nothing_of_its_arm_is_in_no_score() -> Outcome {
+    let failed = Ended::Failed("signed out".to_owned());
+    let cases = ["wallet", "guard", "wallet", "guard"];
+    let gone = ["gone"; 4];
+    for (ended, of) in [
+        (Ended::Killed, &cases),
+        (failed, &cases),
+        (Ended::Answered, &gone),
+    ] {
+        let root = tempfile::tempdir()?;
+        let research = Research::at(root.path(), &name("guard"));
+        research.create()?;
+        let both = |first, of: &[&str]| -> Vec<Run> {
+            [runs(first, "today", of), runs(first + 4, "two-steps", of)].concat()
+        };
+        let mut before = Drawn { runs: both(1, of) };
+        for run in &mut before.runs {
+            run.ended = ended.clone();
+        }
+        research.next_round()?.tell(&before)?;
+        let plan = plan(&["today", "two-steps"])?;
+        let table = research.table(&plan)?.ok_or("no table")?;
+        assert_eq!(table.lines[1].standing, ArmStands::NoResultYet);
+        assert_eq!(table.unscored(), 0);
+
+        let after = Drawn {
+            runs: both(11, &cases),
+        };
+        research.answered(&after, Some(KeyMark::Hit))?;
+
+        let table = research.table(&plan)?.ok_or("no table")?;
+        for ArmLine { arm, score, .. } in &table.lines {
+            assert_eq!((score.runs, score.hits), (4, 4), "{ended:?}, {arm}");
+        }
+    }
+    Ok(())
+}
+
+/// Break: call an arm better than a today whose runs claude failed.
+#[test]
+fn no_arm_is_better_than_a_today_that_never_answered() -> Outcome {
+    let root = tempfile::tempdir()?;
+    let research = Research::at(root.path(), &name("guard"));
+    research.create()?;
+    assert!(research.table(&plan(&["today"])?)?.is_none());
+    let cases = ["wallet", "guard", "wallet", "guard"];
+    let mut drawn = Drawn {
+        runs: runs(1, "two-steps", &cases),
+    };
+    let round = research.answered(&drawn, Some(KeyMark::Hit))?;
+    drawn.runs.extend(runs(11, "today", &cases));
+    for run in &mut drawn.runs[4..] {
+        run.ended = Ended::Failed("signed out".to_owned());
+    }
+    round.tell(&drawn)?;
+
+    let table = research
+        .table(&plan(&["today", "two-steps"])?)?
+        .ok_or("no table")?;
+
+    assert_eq!(table.lines[1].score.hits, 4);
+    assert_eq!(table.lines[1].standing, ArmStands::NoResultYet);
     Ok(())
 }
 
@@ -362,9 +433,11 @@ fn today_s_runs_under_older_words_are_left_out() -> Outcome {
     for run in &mut newer.runs {
         run.asked = "b".to_owned();
     }
-    let last = research.answered(&newer, Some(KeyMark::Hit))?;
+    research.answered(&newer, Some(KeyMark::Hit))?;
 
-    let table = research.table(&plan(&["today", "two-steps"])?, &last)?;
+    let table = research
+        .table(&plan(&["today", "two-steps"])?)?
+        .ok_or("no table")?;
 
     let today = &table.lines[0].score;
     assert_eq!((today.runs, today.hits), (4, 4));

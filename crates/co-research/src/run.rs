@@ -203,7 +203,7 @@ impl Ready<'_> {
         }
         let until = Instant::now() + start.within;
         let folder = research.next_round()?;
-        // Each counts as cut off with all it may spend until it ends, whatever ends this process before.
+        // Each counts as killed, with all it may spend, until it ends.
         let mut runs: Vec<Run> = agents.iter().map(|agent| agent.cut(start)).collect();
         runs.sort_by_key(|run| run.number);
         let mut ran = Ran {
@@ -254,7 +254,7 @@ impl Agent<'_> {
             run: self.run,
             seconds: 0,
             cents: self.most(start),
-            ended: Ended::Late,
+            ended: Ended::Killed,
         }
     }
 

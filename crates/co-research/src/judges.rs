@@ -37,6 +37,9 @@ use crate::{
 const SYSTEM: &str = "You judge one answer by what you are told counts. The code is in the current folder: read it before \
 you call a change false. You can read nothing else.";
 
+/// Why an answer has no judge.
+const NO_TIME: &str = "no time was left for its judge";
+
 /// What the judges of a round came to.
 #[derive(Debug, Default)]
 pub struct Judged {
@@ -99,7 +102,7 @@ pub struct Left {
 
 impl RoundFolder {
     /// Starts a judge for each answer of `drawn` that has no score yet, keeps each score as it comes, and adds what its
-    /// judge cost to its run. It ends with the last of them, or once their time is over.
+    /// judge cost to its run. It ends with the last of them, or once their time is over; without any time none starts.
     pub fn judge(
         &self,
         plan: &Plan,
@@ -107,6 +110,13 @@ impl RoundFolder {
         start: &Start<'_>,
     ) -> Result<Judged, RoundError> {
         let unscored = self.unscored(plan, drawn)?;
+        if start.within.is_zero() {
+            let missed = unscored.iter().map(|one| (one.number, NO_TIME.to_owned()));
+            return Ok(Judged {
+                missed: missed.collect(),
+                ..Judged::default()
+            });
+        }
         let mut room = Room::open()?;
         let mut codes: HashMap<&Name, Code> = HashMap::new();
         let mut jobs = Vec::new();

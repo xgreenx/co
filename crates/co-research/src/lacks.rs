@@ -119,14 +119,7 @@ impl fmt::Display for Lack {
 
 /// All that a plan lacks, at least one thing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lacks(pub(crate) Vec<Lack>);
-
-impl Lacks {
-    /// Each of them.
-    pub fn all(&self) -> &[Lack] {
-        &self.0
-    }
-}
+pub struct Lacks(pub Vec<Lack>);
 
 impl fmt::Display for Lacks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -12,6 +12,7 @@ use std::{
 use crate::{
     AnswerMark,
     Asks,
+    Ended,
     KeyMark,
     Name,
     Plan,
@@ -29,8 +30,8 @@ pub struct MarkedRun<'r> {
     pub case: &'r Name,
     /// The hash of what it was asked.
     pub asked: &'r str,
-    /// Whether it gave an answer for a judge.
-    pub answered: bool,
+    /// How it ended.
+    pub ended: &'r Ended,
     /// The judge's word; none for a run without an answer, or an answer no judge scored yet.
     pub judged: Option<&'r AnswerMark>,
     /// How long it ran.
@@ -42,7 +43,7 @@ pub struct MarkedRun<'r> {
 /// What an arm reached over some cases.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ArmScore {
-    /// The runs started.
+    /// The runs that tell something of it.
     pub runs: usize,
     /// The runs whose answer the judge counted as a hit.
     pub hits: usize,
@@ -105,7 +106,7 @@ impl ArmScore {
             score.seconds += run.seconds;
             score.cents += u64::from(run.cents);
             let Some(judged) = run.judged else {
-                score.unscored += usize::from(run.answered);
+                score.unscored += usize::from(run.ended == &Ended::Answered);
                 continue;
             };
             match judged.mark {
@@ -133,7 +134,8 @@ impl ArmScore {
 }
 
 impl RoundTable {
-    /// The table of `plan` over the runs of all its rounds, `earlier` and `last`; the cost is the last round's.
+    /// The table of `plan` over the runs of all its rounds, in their order: `earlier`, and `last`, the newest one, whose cost it
+    /// tells. A case that the plan has no more counts for nothing.
     pub fn of(
         plan: &Plan,
         earlier: &[MarkedRun<'_>],
@@ -146,7 +148,12 @@ impl RoundTable {
             .map(|case| &case.name)
             .collect();
         let today = plan.arms.iter().find(|arm| arm.asks == Asks::Today);
-        let all = || earlier.iter().chain(last);
+        let all = || {
+            let runs = earlier.iter().chain(last);
+            runs.filter(|run| {
+                run.ended.tells() && plan.cases.iter().any(|case| &case.name == run.case)
+            })
+        };
         // What co asked last about each case. A run of an older text is none of today's.
         let newest: HashMap<&Name, &str> = all()
             .filter(|run| today.is_some_and(|today| run.arm == &today.name))
@@ -271,7 +278,7 @@ impl fmt::Display for RoundTable {
         }
         writeln!(
             f,
-            "\nThe round cost {}.{:02} USD.",
+            "\nThe last round cost {}.{:02} USD.",
             self.cents / 100,
             self.cents % 100
         )?;

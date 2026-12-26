@@ -76,6 +76,18 @@ pub enum Ended {
     Late,
     /// Its money was spent.
     Over,
+    /// Nobody let it end: it stands so from its start until it does.
+    Killed,
+}
+
+impl Ended {
+    /// Whether it says something of what was asked: one that claude failed or that was killed says nothing.
+    pub fn tells(&self) -> bool {
+        match self {
+            Ended::Answered | Ended::Late | Ended::Over => true,
+            Ended::Failed(_) | Ended::Killed => false,
+        }
+    }
 }
 
 /// One agent's run on one case.
@@ -102,7 +114,7 @@ pub struct Run {
 /// Whose each answer of a round is. No judge sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Drawn {
-    /// Each run that started, by its number; one that has not ended counts as cut off with all it may spend.
+    /// Each run that started, by its number; one that has not ended is [`Ended::Killed`], with all it may spend.
     pub runs: Vec<Run>,
 }
 

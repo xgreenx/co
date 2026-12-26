@@ -1,6 +1,6 @@
 [package]
 name = "co-research"
-description = "A research on which text makes an agent do better: its plan, held only once each question about it is answered, and the answers its first round asks for."
+description = "A research on which text makes an agent do better: its plan, its rounds of agents, a judge for each answer, and the table of what each text reached."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

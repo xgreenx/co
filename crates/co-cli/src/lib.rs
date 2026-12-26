@@ -799,7 +799,8 @@ pub enum Area {
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
-    /// A research on which text makes an agent do better: its plan, and what it lacks before a round may start.
+    /// A research on which text makes an agent do better: its plan, its rounds
+    /// of agents with a judge for each answer, and the table of what each text reached.
     #[command(subcommand)]
     Research(ResearchCommand),
     /// `memory`: the notes members write for each other.

@@ -27,8 +27,9 @@ use crate::{
     },
 };
 
-/// The hashes of the bar, of the goals, the key and the code of each case that a round asked about, and of what each arm asked. A
-/// bar or a key that is written after the answers fits them, and an arm under other words adds up two questions.
+/// The hashes of the bar, of what each case that a round asked about says (its goals, its key, what its owner accepted and whether it is kept back),
+/// of its code, and of what each arm asked. A bar or a key that is written after the answers fits them, and an arm under
+/// other words adds up two questions.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Seal {
@@ -52,7 +53,7 @@ pub enum Broken {
     Bar,
     /// What a case is held against.
     #[error(
-        "the goals, the key or the code of case {0} changed after its first answers: put them back, or make it a new case"
+        "the goals, the key, what its owner accepted, `decides` or the code of case {0} changed after its first answers: put it back, or make it a new case"
     )]
     Case(Name),
     /// What an arm asks.
@@ -140,9 +141,12 @@ impl Case {
             Design::Good => ([0], ""),
         };
         hash.update(kind);
-        // With its length, or words that move from the goals to the key leave the hash as it was.
-        hash.update((self.goals.len() as u64).to_le_bytes());
-        hash.update(self.goals.as_bytes());
+        hash.update([u8::from(self.decides)]);
+        // Each with its length, or words that move from one to the next leave the hash as it was.
+        for text in [&self.goals, &self.accepted] {
+            hash.update((text.len() as u64).to_le_bytes());
+            hash.update(text.as_bytes());
+        }
         hash.update(key.as_bytes());
         hex::encode(hash.finalize())
     }
