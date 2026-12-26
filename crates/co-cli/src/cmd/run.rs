@@ -192,6 +192,10 @@ pub struct AddArgs {
     /// A clone in the work folder of a member of another harness than Claude Code has this by itself.
     #[arg(long, value_name = "WHY", conflicts_with = "mac")]
     server: Option<String>,
+    /// Everybody may read its files while it runs: for a test that starts a sandbox, which GitHub's Mac runs from a public
+    /// branch, on files that GitHub does not show yet.
+    #[arg(long, conflicts_with = "mac")]
+    public: bool,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -810,6 +814,7 @@ impl AddArgs {
             alone: front.is_some_and(|front| front.alone),
             mac: self.mac,
             server,
+            public: self.public,
             part: front
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
@@ -1100,6 +1105,7 @@ impl HoldArgs {
             alone: true,
             mac: None,
             server: None,
+            public: false,
             part: self.span.or(longest),
         })?;
         Ok(format!(

@@ -99,22 +99,22 @@ impl Hosted {
         Ok(picks.then_some(tests))
     }
 
-    /// The commit of the run's files `on`, with the list of `tests` beside them. Refused where they change what GitHub's
-    /// machines do since `main`: a push of that has reviews of its own.
+    /// The commit of the run's files `on`, with the list of `tests` beside them. Refused where what they have GitHub's
+    /// machines do is not what `main` has: a change of that has reviews of its own, and an older copy may lack a mend.
     pub(crate) fn commit(
         git: &Git<'_>,
         main: &Sha,
         on: &Sha,
         tests: &NamedTests,
     ) -> Result<Sha, Stays> {
-        let base = git.read(&["merge-base", main.as_str(), on.as_str()])?;
-        let changed = git.changed(&Git::id(&base)?, on)?;
+        let changed = git.changed(main, on)?;
         if let Some(change) = changed
             .iter()
             .find(|change| change.path.starts_with(WORKFLOWS))
         {
             return Err(Stays::Amiss(format!(
-                "it changes {}, which GitHub's machines would act on at once: leave that out of these files",
+                "its {} is not that of main, and GitHub's machines would act on it at once: merge main, and leave a \
+                 change of it out",
                 change.path
             )));
         }

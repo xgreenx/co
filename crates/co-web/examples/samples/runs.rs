@@ -138,6 +138,7 @@ impl Queue {
                 alone: false,
                 mac: None,
                 server: None,
+                public: false,
                 part: None,
             },
             added: at(added)?,

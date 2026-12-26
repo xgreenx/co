@@ -323,6 +323,7 @@ impl Machine {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
         }
     }

@@ -292,7 +292,12 @@ impl Away<'_> {
         if let Some(tests) = hosted {
             let pushed = || {
                 let files = files()?;
-                let (goes, _) = self.leaving(repo, &files)?;
+                let (goes, shows) = self.leaving(repo, &files)?;
+                if !shows && !what.public {
+                    return Err(Stays::here(
+                        "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
+                    ));
+                }
                 Hosted::commit(&git, &files.shown.main, &goes, &tests)
             };
             return Ok(Job {

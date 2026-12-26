@@ -261,6 +261,7 @@ impl Bench {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
         })
     }
@@ -1253,6 +1254,7 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
             &format!("{MAC}#[test]\nfn a_lid_closes() {{}}\n"),
         ),
     ])?;
+    bench.push("main")?;
     Ok(bench)
 }
 
@@ -1286,8 +1288,8 @@ fn a_test_that_starts_a_sandbox_goes_to_github_s_mac_by_its_file() -> Outcome {
     Ok(())
 }
 
-/// The commit of such a run holds its files, those not pushed yet too, and the tests that its words pick. Breaks: leave the
-/// list out; push the clone's commit alone.
+/// The commit of such a run holds its files, those not pushed yet too once their owner says so, and the tests that its
+/// words pick. Breaks: leave the list out; push the clone's commit alone; ask nobody.
 #[test]
 fn what_is_pushed_for_github_s_mac_is_the_run_s_files_and_its_tests() -> Outcome {
     let bench = sandboxes()?;
@@ -1295,6 +1297,14 @@ fn what_is_pushed_for_github_s_mac_is_the_run_s_files_and_its_tests() -> Outcome
     let what = What {
         tree: Some(tree),
         ..bench.run(&["cargo", "test", "--test", "cli", "boxed", "lid"])?
+    };
+    let Goes::Not(why) = bench.goes(&what)? else {
+        return Err("nobody said that they may be public".into());
+    };
+    assert!(why.contains("`--public` lets everybody read them"), "{why}");
+    let what = What {
+        public: true,
+        ..what
     };
     let job = bench.job(&what)?;
     let show = |file: &str| bench.git(&["show", &format!("{}:{file}", job.commit)]);
@@ -1304,13 +1314,22 @@ fn what_is_pushed_for_github_s_mac_is_the_run_s_files_and_its_tests() -> Outcome
 }
 
 /// Nothing that strangers may not read goes to a public branch, nothing that changes what GitHub's machines do, and whoever
-/// adds the run hears who can run it. Breaks: run it here all the same; leave out the look at `.github/`.
+/// adds the run hears who can run it. Breaks: run it here all the same; leave out the look at `.github/`; compare it with the commit
+/// that main and the run share.
 #[test]
 fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome {
     let bench = sandboxes()?;
     let words = ["cargo", "test", "--test", "cli", "boxed"];
     bench.git(&["switch", "-q", "-c", "private-door"])?;
-    let private = bench.goes(&bench.run(&words)?)?;
+    bench.commit(&[("src/lib.rs", "fn door() {}\n")])?;
+    let added = |public| -> Outcome<What> {
+        Ok(What {
+            public,
+            ..bench.run(&words)?
+        })
+    };
+    // The word of whoever adds the run opens no hidden branch.
+    let private = bench.goes(&added(true)?)?;
     let Goes::Not(why) = private else {
         return Err(format!("{private:?}").into());
     };
@@ -1328,8 +1347,16 @@ fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome
     bench.push("known")?;
     let changed = bench.goes(&bench.run(&words)?)?;
     assert!(
-        matches!(&changed, Goes::Not(why) if why.contains("it changes .github/workflows/ci.yml")),
+        matches!(&changed, Goes::Not(why) if why.contains("its .github/workflows/ci.yml is not that of main")),
         "{changed:?}"
+    );
+    // Nor does an older copy than that of main.
+    bench.push("main")?;
+    bench.git(&["switch", "-q", "-c", "older", "HEAD~1"])?;
+    let older = bench.goes(&bench.run(&words)?)?;
+    assert!(
+        matches!(&older, Goes::Not(why) if why.contains("is not that of main")),
+        "{older:?}"
     );
     Ok(())
 }
