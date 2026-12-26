@@ -220,7 +220,7 @@ impl Looks for NoLooks {
         _: &Member,
         _: Option<&Looker>,
     ) -> Result<Looker, Refusal> {
-        Ok(())
+        Err(Refusal::new("nobody is at rest here"))
     }
 
     fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
