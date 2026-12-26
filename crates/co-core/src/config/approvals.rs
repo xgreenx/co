@@ -107,6 +107,9 @@ struct Gates {
     push: GateRow,
 }
 
+/// The most bytes that name a credential before its value, as `secret_access_key=` does.
+const LONGEST_NAME: usize = 64;
+
 /// The shapes of a credential that a table of approvals.toml refuses.
 #[derive(Deserialize)]
 pub struct CredentialShapes {
@@ -145,7 +148,11 @@ impl CredentialShapes {
                     .name("mixed")
                     .filter(|value| !CredentialShapes::mixed(value.as_str()))
                 {
-                    Some(word) => from = word.start().max(next),
+                    // A later start inside the word ends where it ends, no more mixed; what counts has its name near there.
+                    Some(word) => {
+                        let name = text.floor_char_boundary(word.end().saturating_sub(LONGEST_NAME));
+                        from = name.max(word.start()).max(next);
+                    }
                     None => {
                         from = whole.end().max(next);
                         return Some(whole);
