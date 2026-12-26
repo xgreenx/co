@@ -210,7 +210,7 @@ impl MainCheckout for Path {
             fs::create_dir_all(made)?;
         }
         fs::write(self.join(".git").join("HEAD"), "ref: refs/heads/main\n")?;
-        for table in ["approvals.toml", "roles.toml", "routing.toml"] {
+        for table in ["approvals.toml", "limits.toml", "roles.toml", "routing.toml"] {
             fs::copy(Build::compiled().path().join(table), build.join(table))?;
         }
         Ok(Build::at(build))
@@ -222,6 +222,7 @@ impl MainCheckout for Path {
 fn a_daemon_reads_every_table_from_the_build_folder_it_was_given() -> Result<(), Box<dyn Error>> {
     let folder = TempDir::new()?;
     let build = folder.path().join("main").company()?;
+    fs::remove_file(build.path().join("limits.toml"))?;
     let lab = Lab::open();
     let tasks = Some(lab.store.root().to_owned());
     let refused = Daemon::over(&build, Home::at(lab.home.path()), tasks)
