@@ -371,7 +371,8 @@ impl StopInput {
         }
         // Someone else's request waits for the review: it goes before a piece of its own.
         let review = ask::<HearRoute>(daemon, &(), DEADLINE)
-            .inspect_err(|error| tracing::warn!(%error, "co hook stop: no open review was told"))
+            // A daemon of a version before this route refuses it.
+            .inspect_err(|error| tracing::debug!(%error, "co hook stop: no open review was told"))
             .ok()
             .flatten();
         if review.is_some() {

@@ -244,6 +244,15 @@ struct Given {
     alone: bool,
 }
 
+/// How a seat stands after a pass.
+struct Seated {
+    call: Call,
+    /// What the board shows of it.
+    shows: OpenSeat,
+    /// Who hears of it.
+    tells: Vec<Tell>,
+}
+
 /// Who can fill a seat.
 struct Sitters {
     /// Those who may take it: neither its author, nor one who works on it, nor one whose limits keep them from it.
@@ -606,22 +615,21 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         })
     }
 
-    /// How the seat `vacant` stands from now on, `last` being its call so far, and what it shows. Whom it has to tell joins
-    /// `tells`. `busy` read another seat of the request.
-    fn call(
+    /// How the seat `vacant` stands from `now` on, `last` being its call so far. `busy` read another seat of the request.
+    fn seat(
         &mut self,
         round: &Round<'_>,
         vacant: &Vacant,
         (last, busy): (Option<&Call>, &BTreeSet<String>),
-        tells: &mut Vec<Tell>,
         now: Timestamp,
-    ) -> (Call, OpenSeat) {
+    ) -> Seated {
         let (pr, group) = (&round.open.pr, &vacant.group);
         let words = Words::of(round, vacant);
         let sitters = self.sitters(round, vacant, busy);
         let given = self.given(round, vacant, &sitters);
         let reading = self.reading(round, vacant, &words, last);
         let went = reading.is_some();
+        let mut tells = Vec::new();
         let mut call = Call {
             group: group.clone(),
             to: None,
@@ -672,7 +680,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             words,
         };
-        (call, shows)
+        Seated { call, shows, tells }
     }
 
     /// The call of who has the seat `vacant`: by an open ask, or by `last`, whose ask was closed without a verdict.
@@ -795,10 +803,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             for seat in seats {
                 let last = before.iter().find(|call| call.group == seat.group && !seat.ended(call));
                 let busy: BTreeSet<String> = out.iter().filter_map(|call| call.to.clone()).collect();
-                let (call, shows) = self.call(&round, seat, (last, &busy), &mut tells, now);
-                stand.insert(call.text.clone());
-                out.push(call);
-                seen.push(shows);
+                let seated = self.seat(&round, seat, (last, &busy), now);
+                stand.insert(seated.call.text.clone());
+                out.push(seated.call);
+                seen.push(seated.shows);
+                tells.extend(seated.tells);
             }
             shown.insert(
                 one.pr.clone(),

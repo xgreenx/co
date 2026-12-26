@@ -13,6 +13,7 @@ use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
 use co_github::{Act, ActError, Acting, AskAgain, Before, HeldBack, MergeMethod, Seen};
 use co_messages::doubles::{OpenPrs, Password, Unasked};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{
     ByItself, MergeLine, PrHold, Record, SelfMergeOff, SelfMergeStarted, Sent, Switch, Wake,
 };
@@ -659,7 +660,6 @@ fn what_nobody_started_turns_it_off_and_a_refusal_does_not() {
     let cases = [
         ("merged otherwise", not_done(), Some(PrState::Merged), false),
         ("nobody can tell", unknown(false), Some(PrState::Open), false),
-        ("refused", not_done(), Some(PrState::Open), true),
         ("closed", not_done(), Some(PrState::Closed), true),
     ];
     for (case, seen, state, stays) in cases {
@@ -685,6 +685,45 @@ fn what_nobody_started_turns_it_off_and_a_refusal_does_not() {
         );
         assert_eq!(desk.open_merges(), 0, "{case}");
     }
+}
+
+/// Breaks: leave the merge to a person at the first refusal; start it a third time; start it anew though the second look
+/// finds something; or keep the second refusal from the line's sender.
+#[test]
+fn a_refused_merge_starts_once_more_where_nothing_is_missing() {
+    let mut desk = Desk::open();
+    desk.shows(not_done(), not_done());
+    desk.passes(0);
+    assert_eq!((desk.started().len(), desk.open_merges()), (1, 0));
+    assert_eq!(desk.notices(), [], "the next look may merge it");
+    desk.shows(done(), done());
+    desk.passes(1);
+    assert_eq!(desk.started(), [URL, URL]);
+    assert_eq!(desk.notices(), []);
+
+    let mut desk = Desk::open();
+    desk.shows(not_done(), not_done());
+    for _ in 0..3 {
+        desk.passes(1);
+    }
+    assert_eq!(desk.started(), [URL, URL]);
+    let told = |member: &str| {
+        let unread = |mailroom: &Mailroom| mailroom.inbox(member).unread().cloned().collect::<Vec<Sent>>();
+        desk.room.read(unread)
+    };
+    for member in [MANAGER, AUTHOR] {
+        let told = told(member);
+        assert_eq!(told.len(), 1, "{member}: {told:?}");
+        assert!(told[0].text.contains("did not: GitHub refused it"), "{}", told[0].text);
+    }
+    assert!(desk.is_on());
+
+    let mut desk = Desk::open();
+    desk.shows(not_done(), not_done());
+    desk.passes(0);
+    desk.says(URL, left("it conflicts with main"));
+    assert_eq!(desk.passes(1).len(), 1, "its sender hears what is in the way");
+    assert_eq!(desk.started(), [URL]);
 }
 
 /// Breaks: turn it off at the first read that fails; or never.

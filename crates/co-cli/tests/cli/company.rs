@@ -54,6 +54,7 @@ use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
+use co_watch::calls::HearRoute;
 use co_watch::duty::{Duty, Tell};
 use co_watch::event::ApprovedRoute;
 use co_watch::resolved::{Resolved as OpenRows, ResolvedTold};
@@ -115,6 +116,8 @@ struct Queue {
     rest: Option<GivenRest>,
     /// The news of the tasks the caller runs.
     news: Option<GivenNews>,
+    /// The open review that the caller hears of.
+    review: Option<String>,
 }
 
 /// The line of a next piece.
@@ -320,6 +323,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
@@ -941,6 +945,20 @@ fn a_turn_that_a_next_piece_kept_going_ends() {
         ran.out.contains(PIECE)
     };
     assert_eq!((named(false), named(true)), (true, false));
+}
+
+/// Break: name a piece of the member's own in front of it, and somebody else's request goes on waiting.
+#[test]
+fn a_turn_s_end_names_an_open_review_before_a_piece() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let review = "A request waits for a review";
+    post.1.lock().expect("the queue").review = Some(review.to_owned());
+    let input = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+    let ran = case.co("dev-9", &["hook", "stop"], input);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(ran.out.contains(review) && !ran.out.contains(PIECE), "{}", ran.out);
 }
 
 /// Break: leave the news out of the turn's end, and the lead ends it without telling the owner.
