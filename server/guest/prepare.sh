@@ -4,9 +4,12 @@
 # hold for it and for each job; root installs the packages of Ubuntu that it writes into ~/packages; <name>.root.sh, where
 # there is one, runs then as root; <name>.job.sh as `dev` in each
 # job, after its files came in, with the job's command as its words.
+# With a commit as $2 it is the machine of a repository without files of its own: any.sh prepares it at that commit, and
+# nothing of the repository runs while there is a network.
 set -euo pipefail
 cd /root/build
 own=repositories/$1
+[ -z "${2:-}" ] || own=any
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -q
@@ -28,7 +31,7 @@ PATH=/home/dev/.cargo/bin:/home/dev/bin:/usr/local/bin:/usr/bin:/bin
 CARGO_TERM_COLOR=never
 CARGO_INCREMENTAL=0
 END
-cat "$own.env" >> /etc/build-environment
+[ ! -e "$own.env" ] || cat "$own.env" >> /etc/build-environment
 
 install -m 0644 "$own.sh" /home/dev/prepare.sh
 install -m 0644 tools.sh /home/dev/tools.sh
@@ -36,19 +39,29 @@ as_dev() { env -i $(cat /etc/build-environment) setpriv --reuid=dev --regid=dev 
 cd /home/dev
 as_dev git config --global user.name Build
 as_dev git config --global user.email build@localhost
-as_dev git clone -q --recurse-submodules "https://github.com/$1" checkout
-cd checkout
+if [ -z "${2:-}" ]; then
+  as_dev git clone -q --recurse-submodules "https://github.com/$1" checkout
+  cd checkout
+else
+  as_dev git init -q checkout
+  cd checkout
+  as_dev env GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch -q --depth 1 --no-recurse-submodules "https://github.com/$1" "$2"
+  as_dev git -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+fi
 as_dev bash -euo pipefail -c '. ../tools.sh; . ../prepare.sh'
 # Names alone, each from Ubuntu's own archive: no option, no path, and none that ends in the sign for "remove".
 [ ! -e ../packages ] || grep -xE '[a-z0-9]([a-z0-9+.-]*[a-z0-9+])?' ../packages |
   xargs apt-get install -yq --no-install-recommends --no-remove
 [ ! -e "/root/build/$own.root.sh" ] || bash -euo pipefail "/root/build/$own.root.sh"
 [ ! -e "/root/build/$own.job.sh" ] || install -m 0644 "/root/build/$own.job.sh" /usr/local/lib/build-job.sh
+# What any.sh says of the toolchain, as it read it: a name of rustup's own.
+[ ! -e ../environment ] || grep -xE 'RUSTUP_TOOLCHAIN=[a-z0-9.-]+' ../environment >> /etc/build-environment
 # A job has no network.
 echo 'CARGO_NET_OFFLINE=true' >> /etc/build-environment
 
 cd /root/build
 install -m 0644 runner.py /usr/local/lib/build-runner.py
+install -m 0644 locks.py /usr/local/lib/build-locks.py
 install -m 0644 build-runner.service /etc/systemd/system/
 systemctl enable -q build-runner.service
 # Nothing of its own starts in a job's machine or waits for a network there.

@@ -6,8 +6,8 @@ ListenStream=/run/build-job.sock
 SocketGroup=job
 SocketMode=0660
 Accept=yes
-# door.py lets ten in; the unit of a job that has just ended still counts here.
-MaxConnections=15
+# door.py lets twelve in; the unit of a job that has just ended still counts here.
+MaxConnections=17
 
 [Install]
 WantedBy=sockets.target
