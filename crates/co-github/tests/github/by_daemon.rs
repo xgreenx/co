@@ -362,6 +362,23 @@ fn a_closed_login_and_no_daemon_refuse_in_one_line() {
     assert_eq!(gh.tokens(), Vec::<String>::new());
 }
 
+/// Who asks takes an answered no for GitHub's own word, such as that a verdict does not count. Break: say so of a read
+/// that nobody made.
+#[test]
+fn a_read_that_nobody_made_is_no_answer_of_githubs() {
+    let gh = ScriptedGh::new(&[Answer::failed("asked")]);
+    let reads = Down.closed(&gh);
+    let alone = reads
+        .contains(&repo("acme/r"), &sha(OLDER), HEAD)
+        .expect_err("a closed login");
+    let asked = reads.reviews(&pr()).expect_err("no daemon");
+    for error in [alone, asked, GitHubError::OwnersLogin, GitHubError::Unasked] {
+        assert!(!error.answered(), "{error:?}");
+        assert!(!Cause::from(&error).answered, "{error:?}");
+    }
+    assert_eq!(gh.tokens(), Vec::<String>::new());
+}
+
 /// Break: go to the daemon first, or stop at what the App is not shown.
 #[test]
 fn the_app_reads_what_it_sees_and_the_daemon_the_rest() {

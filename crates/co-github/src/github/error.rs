@@ -191,8 +191,8 @@ pub enum GitHubError {
 }
 
 impl GitHubError {
-    /// Whether GitHub answered, so asking again brings the same: anything but a call that failed or timed out, and a
-    /// call it refused because it holds no such commit, PR, repo or log, or no longer.
+    /// Whether GitHub answered, so asking again brings the same: anything but a call that failed, timed out or was not
+    /// made, and a call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
             Self::Failed { .. } | Self::Refused { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
@@ -202,7 +202,9 @@ impl GitHubError {
             | Self::Connection { .. }
             | Self::Limited { .. }
             | Self::Paused { .. }
-            | Self::Untold(_) => false,
+            | Self::Untold(_)
+            | Self::OwnersLogin
+            | Self::Unasked => false,
             _ => true,
         }
     }
