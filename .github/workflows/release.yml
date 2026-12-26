@@ -76,10 +76,10 @@ jobs:
   # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
   # on no output. A state of main is tried once. A version is tried twelve times, one after the other. No newer push stops
   # a build that goes on; of the states of main that wait for it the newest alone stays. A try that had a machine is the
-  # last, whatever its result. The build starts beside `ci`, and `publish` waits for both.
+  # last, whatever its result. The build waits for `ci`: in queues of their own the two would keep different states.
   build:
     name: Build
-    needs: number
+    needs: [ci, number]
     if: needs.number.outputs.build == 'yes'
     concurrency:
       group: release-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
