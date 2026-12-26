@@ -93,6 +93,7 @@ use crate::{
         First,
         PlaceLine,
         Places,
+        Taken,
         Tip,
     },
     prs::Hears,
@@ -484,7 +485,15 @@ impl<G: GitHub> Crowd<G> {
         let open = self.pulls.at(&ask.repo, now)?;
         self.let_go(&ask.repo, &open)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
-        let tested = self.tested(&open, now);
+        // GitHub is asked for the checks only where the ask is refused: a place that is free needs none.
+        let free = self.staff.read(|index, roster| {
+            let look = Look::of((index, roster), &self.board, &open, now);
+            self.taken(&look, ask, few.most, now).leave_one(few.most)
+        })?;
+        let tested = match free {
+            true => BTreeMap::new(),
+            false => self.tested(&open, now),
+        };
         let change = own.map_or(
             Change {
                 own: None,
@@ -498,14 +507,7 @@ impl<G: GitHub> Crowd<G> {
                 Look::of((index, roster), &self.board, &open, now).with_tested(tested);
             let others = || look.done.iter().copied().filter(|one| Some(&one.pr) != ask.own.as_ref());
             let (repo, most) = (&ask.repo, few.most);
-            let places = Places {
-                repo,
-                most,
-                done: &look.done,
-                now,
-            };
-            let branch = ask.tip.as_ref().map(|tip| tip.branch.as_str());
-            let taken = self.line.taken(&places, ask.own.as_ref(), branch);
+            let taken = self.taken(&look, ask, most, now);
             if taken.leave_one(most) {
                 return None;
             }
@@ -605,6 +607,24 @@ impl<G: GitHub> Crowd<G> {
                 ))
             }
         })
+    }
+
+    /// What takes the `most` places of its repository before the change of `ask`.
+    fn taken(
+        &self,
+        look: &Look<'_>,
+        ask: &CrowdAsk,
+        most: usize,
+        now: Timestamp,
+    ) -> Taken {
+        let places = Places {
+            repo: &ask.repo,
+            most,
+            done: &look.done,
+            now,
+        };
+        let branch = ask.tip.as_ref().map(|tip| tip.branch.as_str());
+        self.line.taken(&places, ask.own.as_ref(), branch)
     }
 
     /// How far the checks of those of `open` are that take a place; none where GitHub does not tell.

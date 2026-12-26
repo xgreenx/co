@@ -1498,7 +1498,8 @@ fn a_join_names_no_commit_that_the_base_brought() {
     assert!(body.ends_with(&line), "{body}");
 }
 
-/// Breaks: push to a request that merges within minutes; leave out what starts anew; or refuse with `--anew` too.
+/// Breaks: push to a request that merges within minutes; leave out what starts anew; refuse with `--anew` too; or refuse
+/// a join whose commits stand there already, which starts nothing.
 #[test]
 fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
     let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
@@ -1530,7 +1531,12 @@ fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
     assert_eq!(joining.theirs(), before);
     let ran = joining.joins_with(&["--row", "Bread", "--anew"]);
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert_ne!(joining.theirs(), before);
+    let after = joining.theirs();
+    assert_ne!(after, before);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(ran.out.starts_with("nothing new put onto"), "{}", ran.out);
+    assert_eq!(joining.theirs(), after);
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;

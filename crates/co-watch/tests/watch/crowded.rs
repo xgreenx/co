@@ -1291,6 +1291,22 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
     assert!(!why.contains("co pr join"), "{why}");
 }
 
+/// Breaks: ask GitHub for the checks though a place is free; or name a request without them where none is.
+#[test]
+fn the_checks_are_read_only_where_no_place_is_free() {
+    for (requests, refused) in [
+        (vec![open(5, "a.rs")], false),
+        (vec![open(5, "a.rs"), open(12, "b.rs")], true),
+    ] {
+        let crowding = Crowding::new(requests);
+        crowding.github.take_calls();
+        let why = crowding.judge.refused(None, &["a.rs"], "");
+        assert_eq!(why.is_some(), refused, "{why:?}");
+        let calls = crowding.github.take_calls();
+        assert_eq!(calls.contains_key("checks"), refused, "{calls:?}");
+    }
+}
+
 /// Break: tell the author of a request too many to join one whose tests are nearly done, which `co pr join` then refuses.
 #[test]
 fn the_duty_names_no_request_that_a_join_refuses() {
