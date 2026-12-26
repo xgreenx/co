@@ -672,8 +672,8 @@ impl Around<'_> {
         if spec.features().is_empty() {
             return Ok(None);
         }
-        let text = |id: &str| self.store.plan(id);
-        let building = Building::of(&BTreeSet::from([task.id.as_str()]), &listing.tasks, text)?;
+        let plan = |id: &str| self.store.plan(id);
+        let building = Building::of(&BTreeSet::from([task.id.as_str()]), &listing.tasks, plan)?;
         let features: Vec<String> = building
             .missing(&task.id, &spec)
             .map(|feature| feature.name.clone())

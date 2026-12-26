@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use co_core::{FileStamp, MANAGER, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
-
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Step, Task, TaskFile, Tasks as _};

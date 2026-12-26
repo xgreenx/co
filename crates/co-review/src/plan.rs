@@ -267,7 +267,11 @@ impl Rewrite<'_> {
     /// Why the plan is not written over `held`: a row it adds or changes says what only `co` may, or not how much work it
     /// is, each told with the line as it should read. `plans` reads the plan of another task; a fault of that read ends
     /// the check.
-    pub(crate) fn typed<E>(&self, held: &str, plans: impl Fn(&str) -> Result<Plan, E>) -> Result<Option<Refusal>, E> {
+    pub(crate) fn typed<E>(
+        &self,
+        held: &str,
+        plans: impl Fn(&str) -> Result<Arc<Plan>, E>,
+    ) -> Result<Option<Refusal>, E> {
         if self.file != HandFile::Plan {
             return Ok(None);
         }

@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use co_core::{DecisionId, OneLine as _, Refusal, Refuses, Repo, TaskId};
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::Tasks;
 use co_store::{Plan, Row};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -153,7 +153,7 @@ pub struct Moment<'t, T: Tasks + ?Sized> {
 struct State {
     open: bool,
     /// Its plan's, read when a decision first ends with them; none for a plan that cannot be read.
-    rows: OnceCell<Option<Arc<[Row]>>>,
+    plan: OnceCell<Option<Arc<Plan>>>,
 }
 
 impl Reach {
@@ -343,11 +343,11 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         }
     }
 
-    /// The moment with `task` open and its plan's `rows` as its caller keeps them, read from no file.
-    pub fn open(self, task: &TaskId, rows: Arc<[Row]>) -> Moment<'t, T> {
+    /// The moment with `task` open and its `plan` as its caller keeps it, read from no file.
+    pub fn open(self, task: &TaskId, plan: Arc<Plan>) -> Moment<'t, T> {
         let state = State {
             open: true,
-            rows: OnceCell::from(Some(rows)),
+            plan: OnceCell::from(Some(plan)),
         };
         self.read
             .borrow_mut()
@@ -358,8 +358,8 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
     /// The moment with each of `tasks`, by its id, open or not as its caller keeps it, read from no log.
     pub fn knowing(self, tasks: impl IntoIterator<Item = (String, bool)>) -> Moment<'t, T> {
         let known = tasks.into_iter().map(|(task, open)| {
-            let rows = OnceCell::new();
-            (task, Some(Rc::new(State { open, rows })))
+            let plan = OnceCell::new();
+            (task, Some(Rc::new(State { open, plan })))
         });
         self.read.borrow_mut().extend(known);
         self
@@ -391,7 +391,7 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         let state = match self.tasks.load(task.as_str()) {
             Ok(read) => Some(Rc::new(State {
                 open: read.open(),
-                rows: OnceCell::new(),
+                plan: OnceCell::new(),
             })),
             Err(error) => {
                 tracing::warn!(%task, %error, "the task cannot be read: its decisions hold on");
@@ -405,12 +405,12 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
     /// The rows of the task's plan, read at the first ask; none for a plan that cannot be read.
     fn rows<'s>(&self, task: &TaskId, state: &'s State) -> Option<&'s [Row]> {
         let read = || {
-            let text = self.tasks.text(task.as_str(), TaskFile::Plan);
-            let text = text.inspect_err(
+            let plan = self.tasks.plan(task.as_str());
+            let plan = plan.inspect_err(
                 |error| tracing::warn!(%task, %error, "the plan cannot be read: what ends with its rows holds on"),
             );
-            Some(Plan::from(text.ok()?.as_str()).rows().into())
+            plan.ok()
         };
-        state.rows.get_or_init(read).as_deref()
+        state.plan.get_or_init(read).as_ref().map(|plan| plan.every())
     }
 }

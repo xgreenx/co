@@ -10,7 +10,6 @@ use co_core::{
     At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses, RoleKey,
     SECURITY_AUDITOR, Scope, Sha, Subject, System, TEAM_LEAD, Tags, TaskId, Verdict, Work,
 };
-
 use co_store::called::{Called, called};
 use co_store::store::{ReadStore, Write};
 use co_store::task::{SinceSize, Task, Tasks};

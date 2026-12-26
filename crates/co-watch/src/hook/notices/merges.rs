@@ -12,7 +12,6 @@ use co_github::{GitHub, Settlement};
 use co_messages::members::Staff as _;
 use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
-
 use co_store::task::{Judge, MergedAlready, Said, Task, Tasks as _};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

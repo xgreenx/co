@@ -28,7 +28,6 @@ use co_review::holds::Untold;
 use co_review::new_features::{Named, NewFeatures, Touches};
 use co_review::plan::Planned;
 use co_review::split::SplitAnswer;
-
 use co_store::log::LogRow as _;
 use co_store::roster::Roster;
 use co_store::spec::FeatureName;
