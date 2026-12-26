@@ -174,19 +174,12 @@ fn the_one_asked_to_fold_hears_nothing_of_its_own_changes() {
 /// test_a_changes_verdict_on_a_fired_authors_pr_messages_the_team_lead. Break: send to the author's member id
 /// whatever the staff says, and a fired developer gets the findings.
 #[test]
-fn a_changes_on_a_fired_authors_pr_goes_to_the_team_lead_once_it_ruled() {
+fn a_changes_on_a_fired_authors_pr_goes_to_the_team_lead() {
     let desk = Desk::new();
     desk.fire("developer");
     desk.approve(&["peer", "security-auditor", "team-lead"]);
     desk.judge("architect", &["changes", "--note", "lock order"]);
-    assert_eq!(
-        desk.inbox("team-lead"),
-        Vec::<String>::new(),
-        "the architect's changes after the lead's approve are its call"
-    );
-    let out = desk.judge("team-lead", &["changes", "--note", "it stands"]);
-    assert!(out.contains("sent M-0001 to local_team-lead: dry-team-lead"), "{out}");
-    assert_eq!(desk.inbox("team-lead").len(), 1);
+    assert_eq!(desk.inbox("team-lead"), [desk.fold("architect (dry-architect)")]);
 }
 
 /// test_with_the_author_and_the_team_lead_fired_the_manager_hears and test_a_manager_completing_the_head_for_another
@@ -199,29 +192,56 @@ fn with_the_author_and_the_team_lead_fired_the_manager_hears_the_changes() {
     desk.fire("developer");
     desk.fire("team-lead");
     desk.judge("peer", &["changes", "--note", "a race"]);
-    assert_eq!(
-        desk.inbox("manager"),
-        Vec::<String>::new(),
-        "the lead has not ruled on the peer's changes"
-    );
+    assert_eq!(desk.inbox("manager"), [desk.fold("developer (dry-peer)")]);
     desk.judge("manager", &["changes", "--for", "team-lead"]);
     assert_eq!(desk.inbox("manager"), [desk.fold("developer (dry-peer), team-lead")]);
     assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
 }
 
-/// test_a_changes_after_the_team_leads_approve_waits_for_its_call. Break: drop both the `unanswered` and the
-/// lead's approve checks from `send_back`, and the developer is told to fold before the lead decides.
+/// The team lead's approve rules on the changes given before it alone. Break: let any approve of the lead at the head keep
+/// the message back, and the author waits with nobody telling it of the auditor's findings.
 #[test]
-fn a_changes_after_the_team_leads_approve_waits_for_its_call() {
+fn a_changes_after_the_team_leads_approve_reaches_the_developer() {
     let desk = Desk::new();
     desk.approve(&["developer", "peer", "security-auditor", "team-lead", "architect"]);
-    desk.inbox("team-lead");
+    desk.judge("security-auditor", &["changes", "--note", "lock order"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        [desk.fold("security-auditor (dry-security-auditor)")]
+    );
+    desk.approve(&["team-lead", "peer"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        Vec::<String>::new(),
+        "the lead approved over it"
+    );
+}
+
+/// Break: name each member that objects, and the developer is told to fold what the lead dropped.
+#[test]
+fn a_changes_after_the_team_leads_approve_names_none_that_it_approved_over() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "architect"]);
+    desk.judge("security-auditor", &["changes", "--note", "lock order"]);
+    desk.approve(&["team-lead"]);
+    desk.judge("peer", &["changes", "--note", "a race"]);
+    assert_eq!(desk.inbox("developer"), [desk.fold("developer (dry-peer)")]);
+}
+
+/// Break: look at the lead's approve only on a `changes`, and one given while a seat was silent is told to nobody.
+#[test]
+fn a_changes_after_the_team_leads_approve_waits_for_the_last_seat() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "architect", "team-lead"]);
     desk.judge("security-auditor", &["changes", "--note", "lock order"]);
     assert_eq!(
         desk.inbox("developer"),
         Vec::<String>::new(),
-        "the lead has not ruled on the auditor's changes"
+        "the peer has not answered the head"
     );
-    desk.judge("team-lead", &["changes", "--note", "it stands"]);
-    assert_eq!(desk.inbox("developer").len(), 1);
+    desk.approve(&["peer"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        [desk.fold("security-auditor (dry-security-auditor)")]
+    );
 }

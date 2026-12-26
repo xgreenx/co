@@ -1092,8 +1092,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     }
 
     /// The seats a PR's author waits on at its latest head before it pushes again: the silent ones, and the
-    /// team lead's while it has no verdict there or a `changes` given after its approve awaits its call, since its call
-    /// on the others' findings is part of the round.
+    /// team lead's while it has no verdict there, since its call on the others' findings is part of the round.
     pub fn unanswered(&mut self, pr: &PullRequestRef) -> Result<Vec<Group>, C::Error> {
         let task = self.task;
         let entries = task.thread(&pr.into());
@@ -1103,14 +1102,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let sha = Task::head(&entries);
         let ballots = self.reviews(pr, sha)?;
         let required = task.required_at(&pr.into(), &entries, sha);
-        let deciding = match ballots.get(task.judge(pr)).copied() {
-            None => true,
-            Some(lead) if lead.decision == Decision::Approve => {
-                let objectors = self.objectors(pr, sha, None)?;
-                !self.fresh(pr, sha, lead, &objectors)?.is_empty()
-            }
-            Some(_) => false,
-        };
+        let deciding = !ballots.contains_key(task.judge(pr));
         let mut groups = Cast(ballots.values().copied().collect()).silent(&required);
         if deciding {
             groups.extend(required.into_iter().filter(|g| g.iter().any(|r| r == TEAM_LEAD)));
