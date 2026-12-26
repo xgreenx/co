@@ -122,6 +122,7 @@ impl Desk {
     fn duty<O: Offering>(&self, offers: O) -> Resolved<O> {
         Resolved {
             store: Arc::clone(self.store.reading()),
+            staff: Arc::clone(&self.staff),
             room: Arc::clone(&self.room),
             offers,
         }

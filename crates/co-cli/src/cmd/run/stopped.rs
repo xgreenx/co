@@ -5,7 +5,7 @@
 use co_core::company::OWNER;
 use co_core::{At, Refusal, TaskId};
 use co_run::{Out, What};
-use co_store::roster::{Hold, Roster};
+use co_store::roster::Hold;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 
@@ -20,16 +20,31 @@ impl Stopped {
     /// The stop as it stands for the runs of `owner`. None while no hold stands, and while one stops every turn: the
     /// queue waits that one out.
     pub(crate) fn of(store: &ReadStore, owner: &str) -> Result<Option<Stopped>, Refusal> {
-        match Roster::of(store)?.hold {
+        match store.roster()?.hold.clone() {
             Some(hold) if !hold.of_every_turn() => Stopped::with(store, owner, hold).map(Some),
             _ => Ok(None),
         }
     }
 
+    /// Why the stop holds `what`, reading the tasks and plans only when `what` is not already excepted by name.
+    pub(crate) fn why_for(store: &ReadStore, owner: &str, what: &What) -> Result<Option<String>, Refusal> {
+        let Some(hold) = store.roster()?.hold.clone().filter(|hold| !hold.of_every_turn()) else {
+            return Ok(None);
+        };
+        if let (Some(task), Some(row)) = (&what.task, &what.row)
+            && !hold.holds(task.as_str(), row)
+        {
+            return Ok(None);
+        }
+        Ok(Stopped::with(store, owner, hold)?.why(what.task.as_ref(), what.row.as_deref(), &what.command))
+    }
+
     /// The stop as it stands for the work of `owner`, a stop of every turn too; none while no hold stands.
     pub(crate) fn standing(store: &ReadStore, owner: &str) -> Result<Option<Stopped>, Refusal> {
-        Roster::of(store)?
+        store
+            .roster()?
             .hold
+            .clone()
             .map(|hold| Stopped::with(store, owner, hold))
             .transpose()
     }

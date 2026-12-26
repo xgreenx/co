@@ -7,6 +7,7 @@ use crate::{Plan, Row, RowState};
 use co_core::{Body, EveryLine as _};
 
 use crate::called::{self, called};
+use crate::index::Index;
 use crate::order::{OrderError, Orders};
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
@@ -106,15 +107,17 @@ pub enum PageError {
 }
 
 impl Page {
-    /// The page of `task` in `store`, from its files alone. Without `questions` or `stages` it says that they are not
-    /// known.
+    /// The page of `task` in `store`, using the tasks kept in `index`. Without `questions` or `stages` it says that
+    /// they are not known.
     pub fn of(
         store: &ReadStore,
+        index: &Index,
         task: &Task,
         questions: Option<&TaskQuestions>,
         stages: Option<&RowStages>,
     ) -> Result<Page, PageError> {
-        let directory = Directory::load(store)?;
+        let roster = store.roster().map_err(DirectoryError::from)?;
+        let directory = Directory::of(index.tasks(), &roster);
         let plan = store.plan(&task.id)?;
         let orders = Orders::of(store)?;
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
@@ -208,7 +211,7 @@ impl Page {
         let features = spec.features().len();
         if features > 0 {
             let plan = |id: &str| store.plan(id);
-            let building = Building::of(&BTreeSet::from([own]), &store.tasks()?.tasks, plan)?;
+            let building = Building::of(&BTreeSet::from([own]), &index.shared(), plan)?;
             let missing: Vec<&str> = building
                 .missing(own, &spec)
                 .map(|feature| feature.name.as_str())
