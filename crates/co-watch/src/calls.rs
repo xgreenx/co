@@ -1,8 +1,8 @@
 //! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role; a design
 //! opens those of the roles that write it while it is one. Of its members who are free, or at work while none is
-//! free, as many hear of it as `calls_at_once` says, and the next ones where nobody took it within [`NEXT`]: first
-//! who judged the request before, then whoever has the shortest conversation, and last who had the seat and gave no
-//! verdict. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
+//! free, as many hear of it as `calls_at_once` says, and the next ones where nobody took it within [`NEXT`]. Of the
+//! free ones, who judged the request before hears first, then whoever has the shortest conversation; those at work are
+//! drawn at random. Who had the seat and gave no verdict hears last. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
 //! without a take, while free. An ask without a verdict goes back to the role after [`READ`]. It ends with the
 //! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
 
@@ -13,6 +13,11 @@ use std::{
         BTreeMap,
         BTreeSet,
         HashMap,
+        hash_map::DefaultHasher,
+    },
+    hash::{
+        Hash as _,
+        Hasher as _,
     },
     io,
     slice,
@@ -183,6 +188,8 @@ pub struct Calls<G, A> {
     pub drafts: Arc<DraftBox>,
     /// How long the members' conversations are.
     pub sizes: Arc<dyn KnowsSizes>,
+    /// The number that the draws among the members at work start from, another one in each process.
+    pub seed: u64,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -1171,11 +1178,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             if !(waits && may_take) {
                 // A turn can last for hours, and the seat would wait for its end.
                 let rides = sitters.free.is_empty();
-                let left = match rides {
-                    true => &(&sitters.working - &call.heard) - &call.rode,
-                    false => &sitters.free - &call.heard,
+                let mut next = if rides {
+                    let left = &(&sitters.working - &call.heard) - &call.rode;
+                    self.drawn(left, pr, &late, now)
+                } else {
+                    self.in_order(&sitters.free - &call.heard, vacant, &late)
                 };
-                let mut next = self.in_order(left, vacant, &late);
                 next.truncate(self.settings.now().config.routing.calls_at_once.get());
                 let wake = if rides { Wake::Ride } else { Wake::Now };
                 tells.extend(
@@ -1220,7 +1228,29 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         Seated { call, shows, tells }
     }
 
-    /// `members` in the order in which they hear of the open seat `vacant`: those who are not `late`, those who heard
+    /// `members`, who are at work, in the order in which they hear at `now` of an open seat of `pr`: those who are not
+    /// `late`, those who heard of no other in this pass, then as the draw has it.
+    fn drawn(
+        &self,
+        members: BTreeSet<String>,
+        pr: &PullRequestRef,
+        late: &BTreeSet<String>,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let mut members: Vec<String> = members.into_iter().collect();
+        members.sort_by_cached_key(|member| {
+            let mut draw = DefaultHasher::new();
+            (self.seed, now, pr, member).hash(&mut draw);
+            (
+                late.contains(member),
+                self.looked.rung.contains(member),
+                draw.finish(),
+            )
+        });
+        members
+    }
+
+    /// `members`, who are free, in the order in which they hear of the open seat `vacant`: those who are not `late`, those who heard
     /// of no other in this pass, who judged the request before, the last one first, then by how long their
     /// conversations are, one not known last.
     fn in_order(
