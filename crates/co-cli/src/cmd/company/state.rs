@@ -65,7 +65,7 @@ impl Command for StateArgs {
                 None => ctx.out.print(kept)?,
             },
             Ok(None) | Err(_) => {
-                let mut co = place.reviewing(&github)?;
+                let mut co = place.showing()?;
                 match co.stands(&github, url) {
                     Err(CompanyError::Moved { pr, heads }) => {
                         let Some(head) = Self::newer(&here, &heads) else {

@@ -39,7 +39,7 @@ use clap::Subcommand;
 use co_command::ghapp::handed::ByDaemon;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{AsksDaemon, Carry, Gh, Git, GitHub, Known, Lent, MainRow, SecondLook};
+use co_github::{Carry, Gh, Git, Lent, MainRow};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
@@ -203,10 +203,10 @@ impl crate::Company<'_> {
         })
     }
 
-    /// [`crate::Company::acting`] with the verdicts that count read from `github`.
-    pub(crate) fn judging<'s>(&'s self, store: &'s Store, github: &'s Gh) -> Result<Company<'s>, Refusal> {
+    /// [`crate::Company::acting`] with the verdicts that count, for a record that a merge judges again.
+    pub(crate) fn judging<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
         Ok(Company {
-            carry: Box::new(self.carry(github)?),
+            carry: Box::new(self.carry()?.map(Lent::lenient)),
             ..self.acting(store)?
         })
     }
@@ -216,10 +216,19 @@ impl crate::Company<'_> {
         self.over(&**self.reader()?)
     }
 
-    /// [`crate::Company::looking`] with the verdicts that count read from `github`.
-    pub(crate) fn reviewing<'s>(&'s self, github: &'s Gh) -> Result<Company<'s, ReadStore>, Refusal> {
+    /// [`crate::Company::looking`] for a look that decides nothing: without the daemon's answer it is shown all the same,
+    /// under a line that says which earlier verdicts are not known.
+    pub(crate) fn showing(&self) -> Result<Company<'_, ReadStore>, Refusal> {
         Ok(Company {
-            carry: Box::new(self.carry(github)?),
+            carry: Box::new(self.carry()?.map(Lent::lenient)),
+            ..self.looking()?
+        })
+    }
+
+    /// [`crate::Company::looking`] with the verdicts that count.
+    pub(crate) fn reviewing(&self) -> Result<Company<'_, ReadStore>, Refusal> {
+        Ok(Company {
+            carry: Box::new(self.carry()?),
             ..self.looking()?
         })
     }
@@ -288,25 +297,13 @@ impl crate::Company<'_> {
         }
     }
 
-    /// Which earlier verdicts count at a PR's commit for the turns and notices: those a merge of its base
-    /// carried, as `github` tells them and the gate counts them; none on a `CO_STORE` folder.
-    pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Option<Carry<'g>>, Refusal> {
+    /// Which earlier verdicts count at a PR's commit, as the daemon tells it; none on a `CO_STORE` folder, whose PRs
+    /// GitHub does not hold.
+    pub(crate) fn carry(&self) -> Result<Option<Lent<'_>>, Refusal> {
         Ok(match self.copy_folder() {
             Some(_) => None,
-            None => {
-                let daemon = AsksDaemon::at(self.socket()?.clone());
-                let known = Known::home(self.home()?).compared_by(Arc::new(daemon));
-                let carry = Carry::new(github, known, Carry::monotonic());
-                Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
-            }
+            None => Some(Lent::new(self.daemon()?, Carry::monotonic())),
         })
-    }
-
-    /// The same, as the daemon knows it: `github` is asked only for what the daemon doesn't answer. For a record whose
-    /// weight a merge judges again by itself.
-    pub(crate) fn lent_carry<'g>(&'g self, github: &'g impl GitHub) -> Result<Option<Lent<'g>>, Refusal> {
-        let daemon = self.daemon().ok();
-        Ok(self.carry(github)?.map(|own| Lent::new(daemon, own)))
     }
 }
 
