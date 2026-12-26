@@ -7,7 +7,7 @@ use crate::cmd::daemon::gaps::LockGaps;
 
 impl Starting<'_> {
     /// Starts [`LockGaps`].
-    pub fn lock_gaps(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn lock_gaps(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         self.start(LockGaps {
             build: daemon.main.join(BUILD),

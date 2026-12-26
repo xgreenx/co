@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::fs;
+use std::{fs, slice};
 
 use crate::msg::Scripted;
 use co_cli::cmd::hook::lines::Lines;
@@ -63,7 +63,17 @@ impl Desk {
 
     /// The look at `reply`, by a member that has asked `mine`.
     fn judged(&self, reply: &str, mine: &[Mine]) -> Result<Result<Outcome, Unjudged>, Box<dyn Error>> {
-        let daemon = Scripted::new().then(&Vec::<Item>::new()).then(&mine);
+        self.judged_over(&[], reply, mine)
+    }
+
+    /// The same over the owner's list `items`.
+    fn judged_over(
+        &self,
+        items: &[Item],
+        reply: &str,
+        mine: &[Mine],
+    ) -> Result<Result<Outcome, Unjudged>, Box<dyn Error>> {
+        let daemon = Scripted::new().then(&items).then(&mine);
         let path = format!("{}:/bin:/usr/bin", self.root.path().display());
         let env = Env(BTreeMap::from([
             ("HOME".into(), self.root.path().into()),
@@ -137,7 +147,9 @@ fn a_lead_is_told_to_ask_and_what_it_asked_counts_as_listed() -> Result<(), Box<
     let desk = Desk::of(TEAM_LEAD)?;
     let held = desk.ends(ASKED, &format!("ASK: {ASKED}"))?;
     let unlisted = desk.unlisted(ASKED)?.ok_or("a lead is held")?;
-    let told = unlisted.goes_on(held.went, &held.sentences).ok_or("the turn goes on")?;
+    let told = unlisted
+        .goes_on(held.went, &held.sentences, &held.listed)
+        .ok_or("the turn goes on")?;
     assert!(told.contains(&format!("> {ASKED}\n")), "{told}");
     assert!(
         told.contains("`co ask <task>") && !told.contains("co wait add"),
@@ -155,6 +167,43 @@ fn a_lead_is_told_to_ask_and_what_it_asked_counts_as_listed() -> Result<(), Box<
     assert_eq!(desk.judged("I asked it.", &[asked])??.went, Went::Ended);
     let read = fs::read_to_string(desk.root.path().join("stdin"))?;
     assert!(read.contains(&format!("<list>\nQ-0007: {ASKED}\n</list>")), "{read}");
+    Ok(())
+}
+
+/// Breaks: hand the judge an item's title alone; hold the turn for what an item covers; or tell its member of that
+/// without its number.
+#[test]
+fn a_question_that_an_item_asks_already_holds_nobody_and_is_named() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::of(MANAGER)?;
+    let item: Item = serde_json::from_str(
+        r#"{"n":201,"what":"Order the queue","recommend":"yes","since":"2026-12-17T10:00:00+00:00","details":{
+            "task":"T-0001","step":"The first ten are live.","why":"Ten wait.","act":["Say which row starts next"],
+            "because":"It is short.","choices":[],"takes":"a minute","undo":"by a word"}}"#,
+    )?;
+    let print = |answer: &str| {
+        let printed = format!(r#"{{"type":"result","is_error":false,"result":"{answer}","total_cost_usd":0.01}}"#);
+        fs::write(desk.root.path().join("printed"), printed)
+    };
+    let next = "Nothing starts until you say so.";
+    print(&format!("ON 201: {next}"))?;
+    let ended = desk.judged_over(slice::from_ref(&item), next, &[])??;
+    let listed = vec![("201".to_owned(), next.to_owned())];
+    assert_eq!((ended.went, &ended.listed), (Went::Ended, &listed));
+    let read = fs::read_to_string(desk.root.path().join("stdin"))?;
+    let line = "201: Order the queue | task: T-0001 | stands: The first ten are live. | the owner does: Say which row starts next\n";
+    assert!(read.contains(line), "{read}");
+
+    let both = format!("{next} {ASKED}");
+    print(&format!("ON 201: {next}\\nASK: {ASKED}"))?;
+    let held = desk.judged_over(&[item], &both, &[])??;
+    let unlisted = desk.unlisted(&both)?.ok_or("a manager is held")?;
+    let told = unlisted
+        .goes_on(held.went, &held.sentences, &held.listed)
+        .ok_or("the turn goes on")?;
+    assert!(
+        told.contains(&format!("Not this, which item 201 asks already: {next}\n")),
+        "{told}"
+    );
     Ok(())
 }
 

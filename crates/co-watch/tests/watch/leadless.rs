@@ -40,7 +40,7 @@ impl Desk {
     }
 
     /// The duty, reading this desk.
-    fn leadless(&self) -> Leadless {
+    pub(crate) fn leadless(&self) -> Leadless {
         Leadless {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),

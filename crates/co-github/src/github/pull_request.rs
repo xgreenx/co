@@ -738,6 +738,12 @@ impl Ci {
         }
     }
 
+    /// Whether each check that the rules of the base branch require passed, however the others stand; no where they
+    /// require none.
+    pub fn passes_the_rules(&self) -> bool {
+        !self.required.is_empty() && self.required_checks() == RequiredChecks::Passed
+    }
+
     /// Whether the company opened the PR.
     pub fn ours(&self) -> bool {
         self.opener.opened_by_us()

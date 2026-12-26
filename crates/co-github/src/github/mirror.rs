@@ -527,12 +527,13 @@ impl Mirror<'_> {
         }
     }
 
-    /// What `git grep` with `how` prints of the files under `folder` at `commit`, which [`Mirror::hold`] holds, a
+    /// What `git grep` with `how` prints of the files that `paths` name at `commit`, which [`Mirror::hold`] holds, a
     /// line each without the commit's name; none where nothing matches.
-    pub fn grep(&self, commit: &Sha, folder: &str, how: &[&str]) -> Result<Vec<String>> {
+    pub fn grep(&self, commit: &Sha, paths: &[&str], how: &[&str]) -> Result<Vec<String>> {
         let mut args = vec!["grep", "--no-color", "-I"];
         args.extend(how);
-        args.extend(["--end-of-options", commit.as_str(), "--", folder]);
+        args.extend(["--end-of-options", commit.as_str(), "--"]);
+        args.extend(paths);
         let failed = |source| GitHubError::Run {
             command: format!("git {}", args.join(" ")),
             source,

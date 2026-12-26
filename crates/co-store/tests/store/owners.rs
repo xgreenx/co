@@ -932,7 +932,7 @@ fn a_pr_whose_earlier_verdicts_github_does_not_tell_of_holds_the_task() {
     bodies.push((AUDIT, earlier.into()));
     bodies.extend(reviewed(&[]));
     let github = FakeGitHub {
-        failing: [Batch::Bases].into(),
+        failing: [Batch::Tips].into(),
         ..FakeGitHub::new()
     };
     let suite = Suite::open().expect("a folder");

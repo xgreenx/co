@@ -5,8 +5,10 @@ use std::path::Path;
 
 use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
+use co_fixtures::cost::{Cost, FEW, Line, MANY};
 use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
+use co_github::RollupState;
 use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
@@ -364,6 +366,21 @@ impl Case {
         self.github.patches.insert("src/net.rs".to_owned(), patch);
         let key = (REPO.to_owned(), "src/net.rs".to_owned(), head.to_owned());
         self.github.texts.insert(key, lines.join("\n"));
+    }
+
+    /// The change at `head` adds `count` files of one line.
+    fn push_files(&mut self, head: &str, count: usize) {
+        self.head = commit_id(head);
+        let names: Vec<String> = (0..count).map(|n| format!("src/part{n}.rs")).collect();
+        self.github
+            .add(URL, head, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        for name in names {
+            let key = (REPO.to_owned(), name.clone(), head.to_owned());
+            self.github.texts.insert(key, "struct Part;".to_owned());
+            self.github
+                .patches
+                .insert(name, "@@ -0,0 +1,1 @@\n+struct Part;\n".to_owned());
+        }
     }
 
     /// What `co pr link` prints for `key`, once `answers` are recorded.
@@ -827,7 +844,8 @@ fn an_answer_names_its_commit_by_the_first_digits() -> Outcome {
 
 /// A merge of the approves alone waits for the judgement, at a head nobody was asked at too.
 ///
-/// Break: read only heads the log holds.
+/// Breaks: read only heads the log holds; or don't ask where a check failed, which holds no merge by itself where no rule
+/// requires it.
 #[test]
 fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     let mut case = Case::open("held")?;
@@ -854,6 +872,17 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
         matches!(&stopped[..], [why] if why.contains("wait for the author's answers")),
         "{stopped:?}"
     );
+    let ci = case.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+    let passed = ci.clone();
+    ci.state = Some(RollupState::Failure);
+    ci.failing = vec!["Index".to_owned()];
+    ci.last_owed = Some(LATER.parse()?);
+    let stopped = stops(&case)?;
+    assert!(
+        matches!(&stopped[..], [failed, why] if failed.contains("Index") && why.contains("wait for the author's answers")),
+        "{stopped:?}"
+    );
+    case.github.ci.insert(URL.to_owned(), passed);
     case.link("developer", Some(&ANSWERS))?;
     assert_eq!(case.refused(&HELD)?, "");
     assert_eq!(stops(&case)?, Vec::<String>::new());
@@ -1330,6 +1359,25 @@ fn the_halves_of_a_lot_count_the_requests_a_review_asked_for_changes_in_a_day() 
          it, 0 that no question fits\n  a review asked for changes within 24 hours of the first one: 0 of the first \
          1\n"
     );
+    Ok(())
+}
+
+/// What `co pr link` asks GitHub for a change of ten and of three hundred files, and then once more at the same head.
+///
+/// Break: read each file twice, or read a file again once the head's questions stand in the record.
+#[test]
+fn a_link_reads_the_files_of_the_head_once() -> Outcome {
+    let turns = |files: usize| -> Outcome<[Cost; 2]> {
+        let mut case = Case::open("told")?;
+        case.push_files(HEAD, files);
+        let link = || case.link("developer", None);
+        let (first, cost) = Cost::of(&case.github, link);
+        first?;
+        let (again, next) = Cost::of(&case.github, link);
+        again?;
+        Ok([cost, next])
+    };
+    Line::of("pr link").holds(&turns(FEW)?, &turns(MANY)?);
     Ok(())
 }
 

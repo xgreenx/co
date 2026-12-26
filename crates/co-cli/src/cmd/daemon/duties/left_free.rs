@@ -5,7 +5,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts what [`Daemon::left_free`] gives.
-    pub fn left_free(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn left_free(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, room, staff, ..
         } = self.common;

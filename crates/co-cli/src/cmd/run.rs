@@ -59,7 +59,8 @@ pub enum RunCommand {
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
     /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
-    /// deployment, a run started by hand, or one whose workflows read who started it or call another repository's.
+    /// deployment, a run started by hand, or one with a workflow, action or script that names who started the run, a
+    /// workflow or action that hands on the whole context, or a workflow that calls another repository's.
     Again(OrderArgs),
     /// End a GitHub workflow run that has not ended (manager), by the login that merges: never for a fork, a run that
     /// waits for an approval, or a deployment.
@@ -146,10 +147,7 @@ struct Caller {
 impl Caller {
     fn of(company: &Company<'_>) -> Result<Caller, Refusal> {
         let store = company.reader()?;
-        let directory = Directory::load(store)?;
-        let manages = directory
-            .member(company.session()?)
-            .is_some_and(|member| directory.is_manager(member));
+        let manages = Directory::managed_by(store, company.session()?)?;
         let leads = company
             .staff_member(store)
             .is_some_and(|member| member.role == TEAM_LEAD);

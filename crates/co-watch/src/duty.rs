@@ -28,6 +28,7 @@ use co_store::store::{ReadStore, StoreError};
 use co_store::task::LoadError;
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
+use co_sys::Used;
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -401,7 +402,17 @@ impl Duties {
     /// duty's thread goes on. A failed turn is logged; one that has failed for an hour is told to a team lead, and what
     /// the pass tried of its own to that thing's address.
     pub fn turn<D: Duty>(&self, duty: &mut D) -> Passed {
+        let before = Used::so_far();
         let passed = panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty))).unwrap_or(Err(TurnError::Panicked));
+        let used = Used::so_far() - before;
+        tracing::debug!(
+            duty = D::NAME,
+            programs = used.programs,
+            files = used.files,
+            bytes = used.bytes,
+            looks = used.looks,
+            "duties: what a turn asked of the system"
+        );
         let whole = |failed| Tried {
             what: format!("the daemon's duty `{}`", D::NAME),
             to: TEAM_LEAD.to_owned(),
@@ -532,6 +543,7 @@ impl Running {
             Err(error) => tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME),
         }
         self.bells.push(bell);
+        tracing::debug!(duty = D::NAME, "duties: one starts");
         let thread = thread::Builder::new()
             .name(format!("co duty {}", D::NAME))
             .spawn(move || {
