@@ -1547,7 +1547,7 @@ fn a_wait_with_no_daemon_refuses() {
 #[test]
 fn a_second_wait_says_so_and_ends_well() {
     let member = Member::with(Scripted::new().then_unanswered(Unanswered::NotRunning));
-    let mut first = process::Command::new("sleep").arg("60").spawn().expect("a process");
+    let mut first = Command::new("sleep").arg("60").spawn().expect("a process");
     let started = Pid(first.id().cast_signed()).read().expect("it runs").start();
     let record = member
         .home
