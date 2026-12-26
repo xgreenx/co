@@ -45,16 +45,17 @@ fn a_command_asks_the_daemon_and_github_only_where_none_tells() {
     ]);
     for (case, answer) in cases {
         let (home, tasks) = (short_home(), TempDir::new().expect("a store"));
+        let questions = Arc::new(AtomicUsize::new(0));
         if let Some(answer) = answer {
-            let mut answer = Some(answer);
             let stand_in = StandIn {
                 home: home.path(),
                 tasks: tasks.path(),
             };
-            let (base, head) = (base.clone(), head.clone());
+            let (base, head, questions) = (base.clone(), head.clone(), Arc::clone(&questions));
             stand_in.serve(move |asked: Request<Between>| {
                 assert_eq!((&asked.ask.base, &asked.ask.head), (&base, &head));
-                answer.take().expect("one question")
+                questions.fetch_add(1, Ordering::Relaxed);
+                answer.clone()
             });
         }
         let at = Home::at(home.path());
