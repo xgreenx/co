@@ -110,6 +110,16 @@ impl CommandRunner for Echo {
     }
 }
 
+/// A gh to which every repository is public.
+struct Open;
+
+impl CommandRunner for Open {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let stdout = b"public".to_vec();
+        Echo.run(command).map(|done| Done { stdout, ..done })
+    }
+}
+
 /// A gh that does not start.
 struct NoGh;
 
@@ -340,10 +350,10 @@ fn a_read_of_cos_own_has_the_same_bounds() {
     assert!(why.contains("the installed co alone"), "{why}");
 }
 
-/// Breaks: ask GitHub for a compare that the copy is asked for; or give one of a repository that the caller may not read.
+/// Breaks: ask GitHub for a compare that the copy is asked for; or copy a repository of another account, a public one too.
 #[test]
-fn a_compare_comes_from_the_copy_within_the_same_bounds() {
-    let desk = Desk::new();
+fn a_compare_comes_from_the_copy_of_a_repository_of_ours() {
+    let desk = Desk::over(Open);
     let compared = |repo: &str| {
         let [base, head] =
             ["a", "b"].map(|one| one.repeat(40).parse().expect("a commit"));
@@ -355,8 +365,10 @@ fn a_compare_comes_from_the_copy_within_the_same_bounds() {
         panic!("{own:?}");
     };
     assert!(answer.get().contains(&"a".repeat(40)), "{answer}");
-    let outside = compared("eve/secret").expect_err("a refusal");
-    assert!(outside.contains("eve/secret"), "{outside}");
+    let read = desk.own(process::id(), &trunk("eve/open"));
+    assert!(matches!(read, Ok(Told::Read(_))), "{read:?}");
+    let outside = compared("eve/open").expect_err("a refusal");
+    assert!(outside.contains("not on the account eve"), "{outside}");
 }
 
 /// A look at a new version takes a warning for its fault. Breaks: warn of a read that the member may not make, by either

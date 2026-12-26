@@ -132,8 +132,17 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         let Asker { name, member, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
         let repos = read.repos();
-        let allowed = Part::member(&member)
-            .does(|| gh.allow(&repos, |account| accounts.contains_key(account)));
+        let installed = |account: &str| accounts.contains_key(account);
+        // A copy holds a repository's whole history, so only those of the App's accounts are copied.
+        let copies = match read {
+            Read::Copied { repo, .. } => Some(repo.owner()),
+            _ => None,
+        };
+        let allowed =
+            Part::member(&member).does(|| match copies.filter(|&of| !installed(of)) {
+                Some(outside) => Err(ReadError::Outside(outside.to_owned())),
+                None => gh.allow(&repos, installed),
+            });
         let running = match allowed {
             Ok(running) => running,
             Err(ReadError::AtOnce) => return Ok(Told::Full),
