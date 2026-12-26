@@ -251,7 +251,7 @@ pub(super) const TYPED: &[Typed] = &[
         "git tells what the change does and who uses its names",
     )]),
     typed("developer", "commands"),
-    typed("developer", "free-functions").given("[]"),
+    typed("developer", "free-functions").given("{\"files\":[]}"),
     typed("developer", "settings acts ."),
     // It ends with 3: the sample's settings ask nothing about the ways to a change.
     typed("developer", "settings project || [ $? = 3 ]").then(&[grows(
