@@ -268,18 +268,24 @@ impl RunsOut {
             minutes => format!("runs out in {} minutes", minutes.max(1)),
         };
         let largest = self.calls.parts().into_iter().next();
-        let largest = largest.map_or_else(
-            || "The daemon asked nothing of it.".to_owned(),
+        let cause = largest.map_or_else(
+            || {
+                "The daemon asked nothing of it: others on this login did, and `co github` does not show their calls. \
+                 Find who asks so often and mend that."
+                    .to_owned()
+            },
             |(part, routes)| {
                 format!(
-                    "Of the daemon's {} calls the largest caller is {part}: {routes}.",
+                    "Of the daemon's {} calls the largest caller is {part}: {routes}. What these do not account for went \
+                     to others on this login, whose calls `co github` does not show. Find why the largest asks so often \
+                     and mend that; `co github` shows the daemon's hour.",
                     self.calls.calls()
                 )
             },
         );
         format!(
             "**GitHub's limit of {key} {lasts}:** {used} of {limit} are used, and it begins anew at {}. In the last {} \
-             minutes {} went. {largest} Find why it asks so often and mend that; `co github` shows the hour.",
+             minutes {} went. {cause}",
             self.again.strftime("%H:%M UTC"),
             self.span.as_mins(),
             self.used,
