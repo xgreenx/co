@@ -330,7 +330,9 @@ impl<G: GitHub> Crowd<G> {
             let nearest = look.nearest(&change, others()).filter(|_| !change.alone());
             let to_do = match nearest {
                 None if change.alone() => {
-                    "Yours says why it stands alone, so it joins none of them, and it needs a place like any other".to_owned()
+                    "Yours says why it stands alone, so it joins none of them, and it needs a place like any \
+                     other"
+                        .to_owned()
                 }
                 Some(nearest) => format!(
                     "Yours goes into another: nearest is {nearest}. `co pr join {}`, from the folder of your branch, puts \
@@ -379,8 +381,8 @@ impl<G: GitHub> Crowd<G> {
                     told: None,
                 });
                 Some(format!(
-                    "{text}. Until it is joined or has a place it waits in line for a place, {before} before it: it counts as no work of \
-                     yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",
+                    "{text}. Until it is joined or has a place it waits in line for a place, {before} before it: it counts as \
+                     no work of yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",
                     tip.branch
                 ))
             }

@@ -563,7 +563,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What `request`, which stands as `state` has it, leaves to a person at the head it names, where `mains`
-    /// names the checks on each default branch and `ahead` holds what was read before; and its merge, none where its repository allows none of the kind.
+    /// names the checks on each default branch and `ahead` holds what was read before; and its merge, none where its
+    /// repository allows none of the kind.
     fn judged(
         &self,
         github: &impl GitHub,
