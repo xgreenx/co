@@ -1,16 +1,18 @@
 //! What a merge line gives the owner to press: a merge that waits for nothing but the owner's word, and nothing else.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::details::{Details, His};
-use co_core::{MergesWithoutOwner, PrRow, PrState, PullRequestRef};
+use co_core::{MergesWithoutOwner, PrRow, PrState, PullRequestRef, Refusal};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, commit_id};
 use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
 use co_messages::button::Buttons;
 use co_messages::messages::record::{ByItself, MergeLine, What};
 use co_messages::msg::merge::{Offer, Whose};
+use co_review::merge::{Files, HeadFiles, MergeRequest};
 use co_store::roster::Change;
 
 use crate::fixture::{Desk, Outcome, Told};
@@ -70,9 +72,14 @@ impl Desk {
     }
 
     fn whose(&self, github: &FakeGitHub, line: &MergeLine) -> Outcome<Whose> {
+        self.whose_checked(github, &Checks::telling(Ok(Files::Pass(None))), line)
+    }
+
+    /// [`Desk::whose`], with the files of its merge checked by `files`.
+    fn whose_checked(&self, github: &FakeGitHub, files: &dyn HeadFiles, line: &MergeLine) -> Outcome<Whose> {
         let mut co = self.co("manager");
         let buttons = Buttons::of(co.build)?;
-        Ok(co.whose(github, &buttons, line)?)
+        Ok(co.whose(github, &buttons, files, line)?)
     }
 
     /// What the owner gets for the line.
@@ -316,5 +323,69 @@ fn a_merge_without_its_reviews_or_with_a_hold_is_not_offered() -> Outcome {
     let desk = Desk::asking()?;
     *desk.holds.0.borrow_mut() = Some(vec![Told::hold()?]);
     assert_eq!(desk.whose(&github, &line()?)?, Whose::NotYet);
+    Ok(())
+}
+
+/// A check of a merge's files that tells what it holds, and counts how often it was asked.
+struct Checks {
+    tells: Result<Files, String>,
+    asked: Cell<usize>,
+}
+
+impl Checks {
+    fn telling(tells: Result<Files, String>) -> Checks {
+        Checks {
+            tells,
+            asked: Cell::new(0),
+        }
+    }
+}
+
+impl HeadFiles for Checks {
+    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
+        self.asked.set(self.asked.get() + 1);
+        self.tells.clone().map_err(Refusal::new)
+    }
+}
+
+/// The owner's list gets no merge whose files have a fault that main lacks, and one with main's own faults tells them
+/// beside the press, below the link; a check that can't be made is tried again. Breaks: offer a faulty merge; leave
+/// main's faults out of what the owner reads; or count a check not made as passed.
+#[test]
+fn the_files_of_a_merge_are_checked_before_it_is_offered() -> Outcome {
+    let desk = Desk::asking()?;
+    let github = titled(github())?;
+    let fault = "`co settings check` finds at the merge: a brief names a stale command.";
+    let faulty = Checks::telling(Ok(Files::Faulty(fault.to_owned())));
+    assert_eq!(
+        desk.whose_checked(&github, &faulty, &line()?)?,
+        Whose::Faulty(fault.to_owned())
+    );
+    let mains = "`co settings check` finds at main 0123abc, and nothing more at the merge:\n- a stale command";
+    let passes = Checks::telling(Ok(Files::Pass(Some(mains.to_owned()))));
+    let Whose::Owner(offer) = desk.whose_checked(&github, &passes, &line()?)? else {
+        return Err("a merge with main's faults alone is not offered".into());
+    };
+    let why = &offer.details.why;
+    assert!(why.ends_with(&format!("Its checks: passed. {URL}\n\n{mains}")), "{why}");
+    let unchecked = Checks::telling(Err("the fetch failed".to_owned()));
+    assert_eq!(desk.whose_checked(&github, &unchecked, &line()?)?, Whose::Untold);
+    Ok(())
+}
+
+/// The files are checked last, as the check fetches and lays a tree. Break: check them before the stops.
+#[test]
+fn a_merge_kept_off_the_list_for_another_reason_lays_no_tree() -> Outcome {
+    let desk = Desk::asking()?;
+    let github = titled(github())?;
+    let checks = Checks::telling(Ok(Files::Pass(None)));
+    let unnamed = MergeLine {
+        unnamed: Some(vec!["cargo test".to_owned()]),
+        ..line()?
+    };
+    assert_eq!(desk.whose_checked(&github, &checks, &unnamed)?, Whose::NotYet);
+    let unsaid = MergeLine { what: None, ..line()? };
+    assert_eq!(desk.whose_checked(&github, &checks, &unsaid)?, Whose::Unsaid);
+    assert_eq!(checks.asked.get(), 0);
     Ok(())
 }
