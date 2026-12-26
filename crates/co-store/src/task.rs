@@ -42,6 +42,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    PushCounts,
     Refusal,
     Refuses,
     ReleaseRef,
@@ -409,6 +410,8 @@ pub struct Task {
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The merged PR that each linked PR mends.
     pub mends: IndexMap<PullRequestRef, PullRequestRef>,
+    /// The push whose verdicts at one commit count on each linked PR.
+    pub pushed: BTreeMap<PullRequestRef, PushCounts>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -654,6 +657,32 @@ impl Task {
             Body::PrMends(mend) => {
                 self.mends.insert(mend.url.clone(), mend.mends.clone());
             }
+            Body::PushCounts(counts) => {
+                let subject = Subject::Push(counts.push.clone());
+                let given: Vec<usize> = self
+                    .threads
+                    .get(&subject)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&at| {
+                        self.events
+                            .get(at)
+                            .and_then(Entry::of)
+                            .is_some_and(|entry| {
+                                entry.verdict().is_some()
+                                    && entry.sha() == Some(&counts.sha)
+                                    && Some(self.member_id(&entry.event.session))
+                                        != self.requester(&subject)
+                            })
+                    })
+                    .collect();
+                self.threads
+                    .entry((&counts.url).into())
+                    .or_default()
+                    .extend(given);
+                self.pushed.insert(counts.url.clone(), (**counts).clone());
+            }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
             }
@@ -784,6 +813,7 @@ impl Task {
             | Body::ReviewsJudged(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::PushLetGo(_)
             | Body::PlanSplit(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_)

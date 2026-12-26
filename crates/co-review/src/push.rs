@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 
 use co_core::{
     ARCHITECT,
+    Body,
     Decision,
     DecisionId,
     GateName,
     PushAsked,
+    PushCounts,
+    PushLetGo,
     PushRef,
     Refusal,
     RoleKey,
@@ -16,6 +19,11 @@ use co_core::{
     Sha,
     Subject,
     Verdict,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+    PullRequest,
 };
 use co_store::{
     called::called,
@@ -227,6 +235,92 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             settles,
             missing,
         })
+    }
+}
+
+impl Company<'_> {
+    /// Writes that `push` of `sha`, whose change was shown from `base`, may go: a request opened from its branch at that
+    /// commit counts its verdicts.
+    pub fn push_let_go(
+        &mut self,
+        push: &PushRef,
+        sha: &Sha,
+        base: &Sha,
+    ) -> Result<(), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let subject = Subject::Push(push.clone());
+            let listing = write.tasks()?;
+            let Some(task) = listing.task_of(&subject).map(|task| task.id.clone()) else {
+                return Err(Refusal::new(format!(
+                    "no task holds a verdict on {subject}."
+                ))
+                .into());
+            };
+            let gone = PushLetGo {
+                push: push.clone(),
+                sha: sha.clone(),
+                base: base.clone(),
+            };
+            self.append(write, &task, gone.into(), None)?;
+            Ok(())
+        })
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The push that brought the head of `pr`, which changes `files`, where the verdicts on it in `task_id` count on
+    /// `pr`: its reviewers read the same change, and the base branch changed none of `files` since.
+    pub fn read_on_push(
+        &self,
+        github: &impl GitHub,
+        task_id: &str,
+        pr: &PullRequest,
+        files: &[String],
+    ) -> Result<Option<PushCounts>, CompanyError> {
+        if pr.outside() {
+            return Ok(None);
+        }
+        let repo = &pr.reference.repo;
+        let sha = &pr.head_sha;
+        let task = self.store.as_ref().load(task_id)?;
+        let gone = task
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::PushLetGo(gone)
+                    if gone.push.repo == *repo
+                        && gone.push.branch == pr.head_branch
+                        && gone.sha == *sha =>
+                {
+                    Some(gone)
+                }
+                _ => None,
+            });
+        let Some(gone) = gone else {
+            return Ok(None);
+        };
+        let base = gone.base.to_string();
+        if github.merge_base(repo, &pr.base, &sha.to_string())? != gone.base {
+            return Ok(None);
+        }
+        let since = match github.compare(repo, &base, &pr.base) {
+            Ok(since) => since,
+            // What a list cut short leaves out may be one of them.
+            Err(GitHubError::Capped { .. }) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let changed = since.paths();
+        if files.iter().any(|file| changed.contains(file.as_str())) {
+            return Ok(None);
+        }
+        Ok(Some(PushCounts {
+            url: pr.reference.clone(),
+            push: gone.push.clone(),
+            sha: sha.clone(),
+            base: gone.base.clone(),
+        }))
     }
 }
 

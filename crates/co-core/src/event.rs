@@ -636,6 +636,30 @@ pub struct PrLinked {
     pub author: String,
 }
 
+/// A reviewed push that nothing stopped any more, written ahead of it: the change that its reviews let go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushLetGo {
+    /// The branch it lands on.
+    pub push: PushRef,
+    /// The commit it lands.
+    pub sha: Sha,
+    /// The commit the change was shown from.
+    pub base: Sha,
+}
+
+/// The verdicts on a push at one commit count on the PR opened from its branch at that commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushCounts {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The push.
+    pub push: PushRef,
+    /// The commit.
+    pub sha: Sha,
+    /// The commit its reviewers read the change from.
+    pub base: Sha,
+}
+
 /// The plan rows a linked PR is for, in place of those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
@@ -840,6 +864,14 @@ impl Verdict {
         match self.beside {
             Some(_) => ", beside the seats",
             None => "",
+        }
+    }
+
+    /// What stands behind it among the verdicts on a PR: the push it was given on, where it was not given on the PR.
+    pub fn given_on(&self) -> String {
+        match &self.subject {
+            Subject::Push(push) => format!(", given on {push}"),
+            _ => String::new(),
         }
     }
 
@@ -1219,6 +1251,8 @@ bodies! {
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
     PrMends => "pr-mends",
+    PushLetGo => "push-let-go",
+    PushCounts => "push-counts",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",

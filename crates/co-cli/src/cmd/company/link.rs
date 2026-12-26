@@ -8,8 +8,10 @@ use std::{
 use clap::Args;
 use co_core::{
     PullRequestRef,
+    PushCounts,
     Refusal,
     Sha,
+    ShortSha as _,
     TaskId,
 };
 use co_github::{
@@ -175,16 +177,25 @@ impl Command for LinkArgs {
         } else {
             None
         };
+        let files = github.changed_files(&pr)?;
+        let pushed = co.read_on_push(&github, id.as_str(), &pr, &files)?;
         let linked = Link {
-            files: github.changed_files(&pr)?,
+            files,
             default,
             pr,
             from,
+            pushed: pushed.clone(),
         };
         let sha = linked.pr.head_sha.clone();
         let pr = linked.pr.clone();
         let linked = co.link(id.as_str(), &linked)?;
         let task = &linked.task;
+        if let Some(PushCounts { push, sha, .. }) = &pushed {
+            post.out.print(format_args!(
+                "The verdicts on {push} at {} count on {url}, whose change is the same.\n",
+                sha.short_sha()
+            ))?;
+        }
         if linked.routed {
             let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
             post.routed(task, &url, linker)?;

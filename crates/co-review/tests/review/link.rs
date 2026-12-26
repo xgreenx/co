@@ -18,8 +18,10 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    PushRef,
     ReposAdded,
     Scope,
+    Subject,
     TaskId,
     Verdict,
     WATCHER,
@@ -30,9 +32,13 @@ use co_core::{
     },
 };
 use co_fixtures::{
-    github::opened,
+    github::{
+        FakeGitHub,
+        opened,
+    },
     pr,
     tasks::{
+        BASE_TIP,
         HEAD,
         REPO,
         URL,
@@ -43,7 +49,11 @@ use co_fixtures::{
         verdict_of,
     },
 };
-use co_github::Login;
+use co_github::{
+    Compare,
+    FileDiff,
+    Login,
+};
 use co_review::{
     company::CompanyError,
     link::{
@@ -108,6 +118,7 @@ impl Pr {
             pr,
             files: files.iter().map(|file| (*file).to_owned()).collect(),
             default: None,
+            pushed: None,
             from: LinkedFrom {
                 branch: Some(branch.to_owned()),
                 head: Some(commit_id(HEAD)),
@@ -1124,5 +1135,144 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
         desk.store().load(&desk.task)?.events.len(),
         after.events.len()
     );
+    Ok(())
+}
+
+/// The commit that `feature` left `main` at.
+const LEFT: &str = BASE_TIP;
+
+/// A push of `feature` at [`HEAD`], shown from [`LEFT`] and let go, with the verdict of its author and what `given`
+/// says there: each a position and its decision.
+fn let_go(given: &[(&str, Decision)]) -> Outcome<Desk> {
+    let desk = Desk::open()?;
+    let push = PushRef {
+        repo: REPO.parse()?,
+        branch: "feature".to_owned(),
+    };
+    for (role, decision) in [("developer", Decision::Approve)].iter().chain(given) {
+        let verdict = Verdict {
+            subject: Subject::Push(push.clone()),
+            base_sha: None,
+            ..verdict_of(role, *decision)
+        };
+        desk.write_as(role, verdict)?;
+    }
+    desk.co("manager")
+        .push_let_go(&push, &commit_id(HEAD), &commit_id(LEFT))?;
+    Ok(desk)
+}
+
+/// GitHub where a branch at [`HEAD`] left `main` at `fork`, and `main` changed `since` after [`LEFT`].
+fn github(fork: &str, since: &[&str]) -> FakeGitHub {
+    let mut github = FakeGitHub::new();
+    let compare = |merge_base: &str, files: &[&str]| Compare {
+        files: files
+            .iter()
+            .map(|file| FileDiff {
+                filename: (*file).to_owned(),
+                status: "modified".to_owned(),
+                previous_filename: None,
+                blob: None,
+                patch: None,
+                changes: 1,
+            })
+            .collect(),
+        merge_base: merge_base.to_owned(),
+    };
+    let pair = |base: &str, head: &str| (base.to_owned(), head.to_owned());
+    github
+        .compares
+        .insert(pair("main", HEAD), compare(fork, &[]));
+    github
+        .compares
+        .insert(pair(LEFT, "main"), compare(LEFT, since));
+    github
+}
+
+impl Desk {
+    /// The task once its developer linked `link` as `co pr link` does, with what `github` tells of its push.
+    fn linked_after(&self, link: Link, github: &FakeGitHub) -> Outcome<Task> {
+        let mut co = self.co("developer");
+        let pushed = co.read_on_push(github, &self.task, &link.pr, &link.files)?;
+        Ok(co.link(&self.task, &Link { pushed, ..link })?.task)
+    }
+}
+
+/// The file the push changes.
+const WORKFLOW: &str = ".github/workflows/ci.yml";
+
+/// Breaks: leave the push's verdicts off the request; count its author's as the request's self-review; or carry them to
+/// a commit nobody read on the push.
+#[test]
+fn a_push_s_reviews_count_on_the_request_of_its_branch_at_that_commit() -> Outcome {
+    let desk = let_go(&[
+        ("security-auditor", Decision::Approve),
+        ("team-lead", Decision::Approve),
+    ])?;
+    let link = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+    let task = desk.linked_after(link, &github(LEFT, &["src/lib.rs"]))?;
+    assert_eq!(task.reviewed(), ["security-auditor", "team-lead"]);
+    assert!(!task.self_reviewed(&pull(OTHER)));
+    let next = commit_id(&"c".repeat(40));
+    let Ok(later) = task.turns(&mut NoCarry).reviews(&pull(OTHER), Some(&next));
+    assert!(later.is_empty(), "{later:?}");
+    let thread = task.thread(&pull(OTHER).into());
+    let heading = task.heading(thread.last().ok_or("a verdict")?);
+    assert!(
+        heading.ends_with(&format!("given on push:{REPO}@feature")),
+        "{heading}"
+    );
+    Ok(())
+}
+
+/// Break: count its approves alone, and the request goes past what a reviewer asked to change.
+#[test]
+fn a_changes_on_the_push_stands_on_the_request() -> Outcome {
+    let desk = let_go(&[("team-lead", Decision::Changes)])?;
+    let link = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+    let task = desk.linked_after(link, &github(LEFT, &[]))?;
+    let Ok(objectors) =
+        task.turns(&mut NoCarry)
+            .objectors(&pull(OTHER), Some(&commit_id(HEAD)), None);
+    assert_eq!(objectors.len(), 1);
+    Ok(())
+}
+
+/// Breaks: drop the look at the branch, the commit, the commit the change was shown from, the files `main` changed
+/// since, or who opened the request.
+#[test]
+fn a_push_s_reviews_count_on_no_other_change() -> Outcome {
+    let same = || Pr::on(OTHER, "feature", &[WORKFLOW]);
+    let mut moved = same()?;
+    moved.pr.head_sha = commit_id(&"c".repeat(40));
+    let cases = [
+        (
+            "another branch",
+            Pr::on(OTHER, "other", &[WORKFLOW])?,
+            github(LEFT, &[]),
+        ),
+        ("another commit", moved, github(LEFT, &[])),
+        (
+            "shown from elsewhere",
+            same()?,
+            github(&"d".repeat(40), &[]),
+        ),
+        ("main changed the file", same()?, github(LEFT, &[WORKFLOW])),
+        (
+            "from outside",
+            Pr::by(OTHER, "grace", "main")?,
+            github(LEFT, &[]),
+        ),
+    ];
+    for (why, link, github) in cases {
+        let desk = let_go(&[("team-lead", Decision::Approve)])?;
+        let pushed = desk.co("developer").read_on_push(
+            &github,
+            &desk.task,
+            &link.pr,
+            &link.files,
+        )?;
+        assert_eq!(pushed, None, "{why}");
+    }
     Ok(())
 }

@@ -136,6 +136,7 @@ impl Command for PushArgs {
             }
             Next::Push => {}
         }
+        place.reviewing()?.push_let_go(&push, &sha, &shown.base)?;
         git.push(&push.branch, &sha)?;
         ctx.out.print(format!(
             "Pushed {sha} of {} onto {push}.\n",

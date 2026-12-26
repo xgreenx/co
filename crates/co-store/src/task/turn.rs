@@ -348,7 +348,8 @@ pub struct Round {
 }
 
 impl Task {
-    /// The messages and verdicts on a PR, in the order written.
+    /// The messages and verdicts on a PR, in the order written. The verdicts of the push it was opened from stand among
+    /// them where they count ([`Task::pushed`]), but for those of a member who wrote a part of the PR.
     pub fn thread(&self, on: &Subject) -> Vec<Entry<'_>> {
         let mut author = None;
         let mut thread = Vec::new();
@@ -356,10 +357,16 @@ impl Task {
         for event in on_it.filter_map(|&index| self.events.get(index)) {
             let member = self.member_id(&event.session);
             match Entry::of(event) {
-                Some(entry) => thread.push(Entry {
+                Some(entry) if entry.subject() == on => thread.push(Entry {
                     own: author == Some(member),
                     ..entry
                 }),
+                Some(entry) => {
+                    let wrote = |pr| self.has_written(pr, member);
+                    if !on.pull_request().is_some_and(wrote) {
+                        thread.push(entry);
+                    }
+                }
                 None => author = Some(member),
             }
         }
@@ -494,10 +501,11 @@ impl Task {
             .verdict()
             .map(|v| {
                 format!(
-                    " · {}{}{}",
+                    " · {}{}{}{}",
                     v.decision,
                     Verdict::claims(&v.checks),
-                    v.place()
+                    v.place(),
+                    v.given_on()
                 )
             })
             .unwrap_or_default();
@@ -869,9 +877,23 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 && linked.is_some()
                 && !held.is_disjoint(&at);
             let asks = linked.filter(|_| verdict.decision == Decision::Approve);
-            let stands = at.contains(&verdict.sha.as_ref())
+            // One given on a push counts at its commit alone, on the base that its change was shown from.
+            let pushed = linked
+                .filter(|_| entry.subject() != subject)
+                .and_then(|pr| task.pushed.get(pr));
+            let shown = pushed.map(|pushed| Verdict {
+                base_sha: Some(pushed.base.clone()),
+                ..verdict.clone()
+            });
+            let there = match pushed {
+                Some(pushed) => sha == Some(&pushed.sha),
+                None => at.contains(&verdict.sha.as_ref()),
+            };
+            let stands = there
                 && match asks {
-                    Some(pr) => self.carry.on_base(pr, verdict)?,
+                    Some(pr) => {
+                        self.carry.on_base(pr, shown.as_ref().unwrap_or(verdict))?
+                    }
                     None => true,
                 };
             let step = measured.iter().find(|(given, _)| ptr::eq(*given, verdict));
