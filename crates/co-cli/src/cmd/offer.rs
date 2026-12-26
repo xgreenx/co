@@ -240,9 +240,8 @@ impl LiveOffers {
         // Whoever let the row go is named first, while they can go on with it. It is no offer for one who gave it back,
         // nor for one who had it and did not let it go: that one lost it to a lead, who meant it for somebody else.
         let left = one.task.row_lefts.get(one.row.id());
-        let (back, left): (Vec<_>, Vec<_>) = left.into_iter().partition(|left| left.back.is_some());
-        let [back, left] = [back, left].map(|one| one.first().map(|left| left.name.as_str()));
-        let lost = one.had.filter(|had| left != Some(*had)).or(back);
+        let left = left.filter(|left| left.back.is_none()).map(|left| left.name.as_str());
+        let lost = one.had.filter(|had| left != Some(*had));
         let others: Vec<&Member> = takers
             .iter()
             .filter(|member| Some(member.name.as_str()) != lost)
