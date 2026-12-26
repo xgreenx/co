@@ -1,9 +1,11 @@
 //! What the page's state is about: each topic with what it comes from and the entries it is made of.
 
 use std::{
+    collections::BTreeMap,
     str::FromStr,
     sync::Arc,
     thread,
+    time::Duration,
 };
 
 use co_core::{
@@ -26,6 +28,7 @@ use co_messages::{
         },
     },
     traffic::{
+        Moves,
         Start,
         TrafficRoute,
     },
@@ -40,9 +43,18 @@ use serde::{
 };
 
 use crate::{
+    day::{
+        Ask as DayAsk,
+        Day,
+        DayRoute,
+    },
     disk::{
         DiskRoute,
         DiskStands,
+    },
+    gripes::{
+        Griped,
+        GripesRoute,
     },
     mail::MailRoute,
     members::{
@@ -53,24 +65,47 @@ use crate::{
         Merges,
         MergesRoute,
     },
+    notes::{
+        Learned,
+        NotesRoute,
+    },
+    roles::{
+        RolesRoute,
+        Setups,
+    },
     runs::{
         RunsRoute,
         TestRuns,
         TestedRequest,
     },
     stream::{
+        DayEvent,
+        DayHead,
         Entry,
         MergesHead,
+        MessagesHead,
+        NotesHead,
         OffUntil,
+        RolesHead,
         RunsHead,
         TestsRead,
         WaitsHead,
+        WishKey,
+        WishesHead,
+    },
+    switches::{
+        Switches,
+        SwitchesRoute,
     },
     table::TableRoute,
     tasks::TasksRoute,
     waits::{
         OnOwner,
         WaitsRoute,
+    },
+    wishes::{
+        Wishes,
+        WishesRoute,
     },
 };
 
@@ -92,6 +127,20 @@ pub enum Topic {
     Waits,
     /// The machine's disk, as the last look found it.
     Disk,
+    /// Whether all work is stopped, and whether this machine builds quietly.
+    Switches,
+    /// The notes in force.
+    Notes,
+    /// What cost the members time.
+    Gripes,
+    /// The owner's wishes.
+    Wishes,
+    /// How the roles are set up.
+    Roles,
+    /// The messages between members of the last [`Lately::WINDOW`].
+    Messages,
+    /// The tasks' events of the last [`RecentDay::WINDOW`].
+    Day,
 }
 
 impl Topic {
@@ -99,9 +148,18 @@ impl Topic {
     pub fn grants(self) -> bool {
         match self {
             Topic::Waits | Topic::Disk => true,
-            Topic::Table | Topic::Staff | Topic::Runs | Topic::Merges | Topic::Mail => {
-                false
-            }
+            Topic::Table
+            | Topic::Staff
+            | Topic::Runs
+            | Topic::Merges
+            | Topic::Mail
+            | Topic::Switches
+            | Topic::Notes
+            | Topic::Gripes
+            | Topic::Wishes
+            | Topic::Roles
+            | Topic::Messages
+            | Topic::Day => false,
         }
     }
 }
@@ -279,6 +337,92 @@ impl Topical for DiskRoute {
     }
 }
 
+impl Topical for SwitchesRoute {
+    const TOPIC: Topic = Topic::Switches;
+    /// The owner's stop stands in the store; the quiet builds in a file of their own.
+    const PARTS: &'static [Part] = &[Part::Store, Part::Quiet];
+    const MAIL: FromMail = FromMail::Nothing;
+
+    fn entries(switches: Switches) -> Vec<Entry> {
+        vec![Entry::Switches(switches)]
+    }
+}
+
+impl Topical for NotesRoute {
+    const TOPIC: Topic = Topic::Notes;
+    /// A note's `shown` comes from the log of showings, which no part tells of: a new showing comes with the store's
+    /// next move.
+    const PARTS: &'static [Part] = &[Part::Store];
+    const MAIL: FromMail = FromMail::Nothing;
+
+    fn entries(learned: Learned) -> Vec<Entry> {
+        let head = NotesHead {
+            notes: learned.notes.iter().map(|note| note.id).collect(),
+            waiting: learned.waiting,
+            unread: learned.unread,
+        };
+        let notes = learned.notes.into_iter();
+        [Entry::Notes(head)]
+            .into_iter()
+            .chain(notes.map(|note| Entry::Note(Box::new(note))))
+            .collect()
+    }
+}
+
+impl Topical for GripesRoute {
+    const TOPIC: Topic = Topic::Gripes;
+    const PARTS: &'static [Part] = &[Part::Store];
+    const MAIL: FromMail = FromMail::Nothing;
+
+    fn entries(Griped { gripes }: Griped) -> Vec<Entry> {
+        let order = Entry::Gripes(gripes.iter().map(|gripe| gripe.id).collect());
+        let gripes = gripes.into_iter();
+        [order]
+            .into_iter()
+            .chain(gripes.map(|gripe| Entry::Gripe(Box::new(gripe))))
+            .collect()
+    }
+}
+
+impl Topical for WishesRoute {
+    const TOPIC: Topic = Topic::Wishes;
+    /// A wish's state comes from the plans of its rows.
+    const PARTS: &'static [Part] = &[Part::Store];
+    const MAIL: FromMail = FromMail::Nothing;
+
+    fn entries(Wishes { wishes, unread }: Wishes) -> Vec<Entry> {
+        let head = WishesHead {
+            wishes: wishes.iter().map(WishKey::of).collect(),
+            unread,
+        };
+        let wishes = wishes.into_iter();
+        [Entry::Wishes(head)]
+            .into_iter()
+            .chain(wishes.map(|wish| Entry::Wish(Box::new(wish))))
+            .collect()
+    }
+}
+
+impl Topical for RolesRoute {
+    const TOPIC: Topic = Topic::Roles;
+    /// Who holds a role comes from the sessions. A role's prompt comes from `main` and its effort from the settings, of
+    /// which no part tells: a change of them comes with the sessions' next move.
+    const PARTS: &'static [Part] = &[Part::Staff];
+    const MAIL: FromMail = FromMail::Nothing;
+
+    fn entries(Setups { roles, unread }: Setups) -> Vec<Entry> {
+        let head = RolesHead {
+            roles: roles.iter().map(|role| role.id.clone()).collect(),
+            unread,
+        };
+        let roles = roles.into_iter();
+        [Entry::Roles(head)]
+            .into_iter()
+            .chain(roles.map(|role| Entry::Role(Box::new(role))))
+            .collect()
+    }
+}
+
 /// How often each thing moved that a topic comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved(Vec<u64>);
@@ -434,6 +578,115 @@ where
         Ok(Told {
             entries: unread.chain(asks.into_iter().map(Entry::Ask)).collect(),
             next: None,
+        })
+    }
+}
+
+/// How long the oldest entry of a window stays in the answer once the window passed it: `since` and the entries'
+/// moments are to the second, and an entry at `since` is in.
+const LAST_SECOND: Duration = Duration::from_secs(1);
+
+/// Tells [`Topic::Messages`]: the messages between members of the last [`Lately::WINDOW`], each once.
+pub struct Lately<M> {
+    /// The handler of the messages between members.
+    pub messages: Arc<M>,
+    /// The time.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+impl<M> Lately<M> {
+    /// How far back the messages go.
+    pub const WINDOW: Duration = Duration::from_secs(30 * 60);
+}
+
+impl<M> Source for Lately<M>
+where
+    M: Serves<Route = TrafficRoute, Error = Refusal>,
+{
+    fn topic(&self) -> Topic {
+        Topic::Messages
+    }
+
+    fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
+        Moved::of(room, mailroom, &[], FromMail::All)
+    }
+
+    /// Again once the oldest is out of the window.
+    fn tell(&self) -> Result<Told, Refusal> {
+        let since = At::from(self.clock.now()) - Self::WINDOW;
+        let Moves { messages, more, .. } =
+            self.messages.serve(Start::MessagesSince(since))?;
+        let next = messages
+            .first()
+            .map(|oldest| oldest.at + Self::WINDOW + LAST_SECOND);
+        let head = Entry::Messages(MessagesHead { more });
+        let messages = messages
+            .into_iter()
+            .map(|message| Entry::Message(Box::new(message)));
+        Ok(Told {
+            entries: [head].into_iter().chain(messages).collect(),
+            next,
+        })
+    }
+}
+
+/// Tells [`Topic::Day`]: the tasks' events of the last [`RecentDay::WINDOW`], each once.
+pub struct RecentDay<D> {
+    /// The handler of the tasks' events.
+    pub days: Arc<D>,
+    /// The time.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+impl<D> RecentDay<D> {
+    /// How far back the events go.
+    pub const WINDOW: Duration = Duration::from_secs(60);
+}
+
+impl<D> Source for RecentDay<D>
+where
+    D: Serves<Route = DayRoute, Error = Refusal>,
+{
+    fn topic(&self) -> Topic {
+        Topic::Day
+    }
+
+    fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
+        Moved::of(room, mailroom, &[Part::Store], FromMail::Nothing)
+    }
+
+    /// Again once the oldest is out of the window.
+    fn tell(&self) -> Result<Told, Refusal> {
+        let since = At::from(self.clock.now()) - Self::WINDOW;
+        let Day {
+            events,
+            titles,
+            next,
+            unread,
+        } = self.days.serve(DayAsk {
+            task: None,
+            since: Some(since),
+        })?;
+        let again = events
+            .first()
+            .map(|oldest| oldest.at + Self::WINDOW + LAST_SECOND);
+        let head = Entry::Day(DayHead {
+            titles,
+            more: next.is_some(),
+            unread,
+        });
+        let mut seen = BTreeMap::new();
+        let events = events.into_iter().map(|happened| {
+            let n = seen
+                .entry((happened.task.clone(), happened.at))
+                .or_insert(0);
+            let event = DayEvent { n: *n, happened };
+            *n += 1;
+            Entry::Happened(Box::new(event))
+        });
+        Ok(Told {
+            entries: [head].into_iter().chain(events).collect(),
+            next: again,
         })
     }
 }
