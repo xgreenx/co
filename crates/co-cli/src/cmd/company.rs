@@ -25,7 +25,7 @@ mod unassign;
 mod unhold;
 mod verdict;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::io::{self, Write};
@@ -39,22 +39,24 @@ use clap::Subcommand;
 use co_command::ghapp::handed::ByDaemon;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{AsksDaemon, Carry, Gh, Git, GitHub, Known, Lent, MainRow, SecondLook};
+use co_github::{Carry, Gh, Git, Lent, MainRow};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
 use co_messages::queue::{HeldPr, HoldsRoute, Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk};
-use co_review::company::{Assignment, Company, Took};
+use co_review::company::{Assignment, Company, CompanyError, Took};
+use co_review::finish::Closed;
 use co_review::holds::{Holds, TellsStages};
+use co_review::last_row::{AfterEnded, LastRow};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned};
-use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
+use co_review::pr_row::{Mended, OpenRow, RowLine, RowOfPr};
 use co_review::split::Needs;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{Directory, Roster};
+use co_store::roster::{Directory, Roster, Session};
 use co_store::spec::Spec;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -201,10 +203,10 @@ impl crate::Company<'_> {
         })
     }
 
-    /// [`crate::Company::acting`] with the verdicts that count read from `github`.
-    pub(crate) fn judging<'s>(&'s self, store: &'s Store, github: &'s Gh) -> Result<Company<'s>, Refusal> {
+    /// [`crate::Company::acting`] with the verdicts that count, for a record that a merge judges again.
+    pub(crate) fn judging<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
         Ok(Company {
-            carry: Box::new(self.carry(github)?),
+            carry: Box::new(self.carry()?.map(Lent::lenient)),
             ..self.acting(store)?
         })
     }
@@ -214,10 +216,19 @@ impl crate::Company<'_> {
         self.over(&**self.reader()?)
     }
 
-    /// [`crate::Company::looking`] with the verdicts that count read from `github`.
-    pub(crate) fn reviewing<'s>(&'s self, github: &'s Gh) -> Result<Company<'s, ReadStore>, Refusal> {
+    /// [`crate::Company::looking`] for a look that decides nothing: without the daemon's answer it is shown all the same,
+    /// under a line that says which earlier verdicts are not known.
+    pub(crate) fn showing(&self) -> Result<Company<'_, ReadStore>, Refusal> {
         Ok(Company {
-            carry: Box::new(self.carry(github)?),
+            carry: Box::new(self.carry()?.map(Lent::lenient)),
+            ..self.looking()?
+        })
+    }
+
+    /// [`crate::Company::looking`] with the verdicts that count.
+    pub(crate) fn reviewing(&self) -> Result<Company<'_, ReadStore>, Refusal> {
+        Ok(Company {
+            carry: Box::new(self.carry()?),
             ..self.looking()?
         })
     }
@@ -286,25 +297,13 @@ impl crate::Company<'_> {
         }
     }
 
-    /// Which earlier verdicts count at a PR's commit for the turns and notices: those a merge of its base
-    /// carried, as `github` tells them and the gate counts them; none on a `CO_STORE` folder.
-    pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Option<Carry<'g>>, Refusal> {
+    /// Which earlier verdicts count at a PR's commit, as the daemon tells it; none on a `CO_STORE` folder, whose PRs
+    /// GitHub does not hold.
+    pub(crate) fn carry(&self) -> Result<Option<Lent<'_>>, Refusal> {
         Ok(match self.copy_folder() {
             Some(_) => None,
-            None => {
-                let daemon = AsksDaemon::at(self.socket()?.clone());
-                let known = Known::home(self.home()?).compared_by(Arc::new(daemon));
-                let carry = Carry::new(github, known, Carry::monotonic());
-                Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
-            }
+            None => Some(Lent::new(self.daemon()?, Carry::monotonic())),
         })
-    }
-
-    /// The same, as the daemon knows it: `github` is asked only for what the daemon doesn't answer. For a record whose
-    /// weight a merge judges again by itself.
-    pub(crate) fn lent_carry<'g>(&'g self, github: &'g impl GitHub) -> Result<Option<Lent<'g>>, Refusal> {
-        let daemon = self.daemon().ok();
-        Ok(self.carry(github)?.map(|own| Lent::new(daemon, own)))
     }
 }
 
@@ -491,16 +490,16 @@ impl Post<'_, '_> {
     fn taken(&mut self, co: &Company<'_>, took: &Took, taker: &str) -> Result<(), Refusal> {
         let Took { task, row, .. } = took;
         let directory = Directory::load(co.store)?;
+        let staff = co.store.roster()?;
         let with = took
             .with()
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
         let text = format!("{}: {} took row {}{with}.", task.id, directory.label(taker), row.id());
-        let above = Post::above(task, &directory, taker);
+        let above = Post::above(task, &staff, taker);
         for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
         }
-        let staff = Roster::of(co.store)?;
         let was = row.taken_from().and_then(|name| staff.member(name));
         let named = was.map(|member| member.session.as_str());
         if let Some(member) = named.filter(|member| *member != taker && !above.contains(member)) {
@@ -510,12 +509,12 @@ impl Post<'_, '_> {
     }
 
     /// The team leads of `task` but `writer`, else its managers, without those who have left.
-    fn above<'t>(task: &'t Task, directory: &Directory, writer: &str) -> Vec<&'t str> {
+    fn above<'t>(task: &'t Task, roster: &Roster, writer: &str) -> Vec<&'t str> {
         let holding = |role: &str| -> Vec<&'t str> {
             let members = task
                 .members
                 .iter()
-                .filter(|(member, held)| *held == role && *member != writer && !directory.former.contains_key(*member));
+                .filter(|(member, held)| *held == role && *member != writer && roster.left(member).is_none());
             members.map(|(member, _)| member.as_str()).collect()
         };
         let leads = holding(TEAM_LEAD);
@@ -544,9 +543,8 @@ impl Post<'_, '_> {
         ended: &[String],
     ) -> Result<(), Refusal> {
         let task = co.store.load(id.as_str())?;
-        let writer = task.member_of(&co.session).unwrap_or(&co.session.id).to_owned();
-        let leads = matches!(task.members.get(&writer).map(String::as_str), Some(TEAM_LEAD | MANAGER));
-        if leads && writer == member {
+        let writer = Writer::of(&task, &co.session);
+        if writer.leads && writer.session == member {
             return Ok(());
         }
         let Some(last) = co.last_row(id, member, ended)? else {
@@ -556,11 +554,23 @@ impl Post<'_, '_> {
         if ended.is_empty() {
             self.tell_free(co, member, format!("{id}: no other row of yours is left to work on."))?;
         }
-        let text = format!("{id}: {last}");
-        if leads {
+        let roster = co.store.roster()?;
+        self.notify_last_row(&task, &roster, &writer, &last)
+    }
+
+    /// Prints `last` for a writer who leads `task`, else notifies its leads or managers.
+    fn notify_last_row(
+        &mut self,
+        task: &Task,
+        roster: &Roster,
+        writer: &Writer,
+        last: &LastRow,
+    ) -> Result<(), Refusal> {
+        let text = format!("{}: {last}", task.id);
+        if writer.leads {
             return self.out.print(format_args!("{text}\n"));
         }
-        for lead in Post::above(&task, &Directory::load(co.store)?, &writer) {
+        for lead in Post::above(task, roster, &writer.session) {
             self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())
@@ -570,7 +580,7 @@ impl Post<'_, '_> {
     /// wakes it; the writer reads it as a line of this
     /// command's output.
     fn tell_free(&mut self, co: &Company<'_>, member: &str, first: String) -> Result<(), Refusal> {
-        let roster = Roster::of(co.store)?;
+        let roster = co.store.roster()?;
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
         };
@@ -603,6 +613,29 @@ impl Post<'_, '_> {
         named
             .into_iter()
             .try_for_each(|row| self.row_of(co, task, pr, Some(row)))
+    }
+
+    /// Records that `pr` repairs `mended`, says for which rows it is so, and tells the author of the merged one. The link
+    /// has landed, so a message that fails is only said.
+    fn mends(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        mended: &Mended,
+    ) -> Result<(), Refusal> {
+        let new = co.mends(task, pr, mended)?;
+        let (merged, rows) = (&mended.pr, mended.rows.join(", "));
+        self.out
+            .print(format_args!("{pr} mends {merged}, and is for {rows} as that was.\n"))?;
+        if new && mended.author != co.session.id {
+            let text = format!("{pr} mends your {merged}, for {rows} of {task}.");
+            Post::landed(
+                self.tell(&mended.author, text, Kind::Notice),
+                format!("the notice to {}", mended.author),
+            );
+        }
+        Ok(())
     }
 
     /// Records which row of `task`'s plan `pr` is for, `named` or the linker's only open one, and says it, or asks for it.
@@ -770,23 +803,61 @@ impl Post<'_, '_> {
     /// Asks each owner of a row the write ended as done for a note and its clean-up, in a notice, or in a line of this
     /// command's output for the writer. One with no row to work on now hears the free ones too ([`Post::tell_free`]), and
     /// the leads of one left without a row hear it.
-    fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
-        let roster = Roster::of(co.store)?;
-        let ended = planned.ended(&roster);
+    fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, closed: &Closed) -> Result<(), Refusal> {
+        let roster = co.store.roster()?;
+        let ended = closed.planned.ended(&roster);
         if ended.is_empty() {
             return Ok(());
         }
-        let busy = co.busy(&roster)?;
+        let task = &closed.task;
+        let writer = Writer::of(task, &co.session);
+        let skip_last = writer.leads.then_some(writer.session.as_str());
+        let after = co
+            .after_ended(id, &ended, skip_last, closed.questions.clone())
+            .or_else(|error| {
+                let what = format!("the word to the leads of {id} that a member has no row left");
+                Post::landed(Err(error.into()), what);
+                let busy = co.busy(&roster)?;
+                Ok::<_, CompanyError>(AfterEnded {
+                    busy,
+                    last: BTreeMap::new(),
+                })
+            })?;
         for ended in ended {
             let text = format!("{id} {ended}");
-            match (busy.contains_key(&ended.member), ended.member == co.session.id) {
+            match (after.busy.contains_key(&ended.member), ended.member == co.session.id) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,
                 (true, true) => self.out.print(format_args!("{text}\n"))?,
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
             }
-            self.last_row(co, id, &ended.member, &ended.rows);
+            if let Some(last) = after.last.get(&ended.member) {
+                let told = self.notify_last_row(task, &roster, &writer, last);
+                Post::landed(
+                    told,
+                    format!("the word to the leads of {id} that {} has no row left", ended.member),
+                );
+            }
         }
         Ok(())
+    }
+}
+
+/// The member of a task that a command writes for.
+struct Writer {
+    /// Its session as the task names it, else its own.
+    session: String,
+    /// Whether it leads or manages the task.
+    leads: bool,
+}
+
+impl Writer {
+    fn of(task: &Task, session: &Session) -> Writer {
+        let session = task.member_of(session).unwrap_or(&session.id);
+        let role = task.members.get(session).map(String::as_str);
+        Writer {
+            session: session.to_owned(),
+            leads: matches!(role, Some(TEAM_LEAD | MANAGER)),
+        }
     }
 }
 

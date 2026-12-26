@@ -16,13 +16,14 @@ mod cli;
 mod closed;
 mod command;
 mod company;
-mod compares;
 mod context;
+mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
 mod daemon;
 mod deciding;
 mod desk;
+mod docker;
 mod done;
 mod duties;
 mod git;
@@ -78,7 +79,6 @@ mod taking;
 mod task;
 mod ten_rows;
 mod tokens;
-#[cfg(target_os = "macos")]
 mod trial;
 mod triggers;
 mod unlisted;

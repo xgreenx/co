@@ -9,7 +9,7 @@ use crate::provenance::Provenance;
 
 impl Starting<'_> {
     /// Starts [`Costs`].
-    pub fn costs(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn costs(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
             program,

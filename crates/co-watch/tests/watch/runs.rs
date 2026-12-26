@@ -982,6 +982,22 @@ mod held {
         }
     }
 
+    /// Break: read `stops` as `[[watch]]` rows, or keep a name's case.
+    #[test]
+    fn the_file_names_where_a_stop_ends_a_run() {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let build = Build::at(folder.path());
+        assert_eq!(Watched::stops(&build).expect("no file"), BTreeSet::new());
+        fs::write(
+            build.path().join("runs.toml"),
+            format!("stops = [\"{}\"]\n", SITE.to_uppercase()),
+        )
+        .expect("the file writes");
+        let site: Repo = SITE.parse().expect("a repository");
+        assert_eq!(Watched::stops(&build).expect("the list"), BTreeSet::from([site]));
+        assert_eq!(Watched::all(&build).expect("no rows").len(), 0);
+    }
+
     /// Break: compare alerts with their digits.
     #[test]
     fn an_alert_held_over_hours_tells_once() {

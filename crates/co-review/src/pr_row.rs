@@ -2,9 +2,9 @@
 
 use std::fmt;
 
-use co_core::{PrRow, PullRequestRef, Refusal, TaskId};
+use co_core::{PrMends, PrRow, PrSettled, PrState, PullRequestRef, Refusal, TaskId};
 use co_store::roster::Roster;
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Recorded, Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Plan, Row, Waits};
 
 use crate::company::{Company, CompanyError, Took};
@@ -122,6 +122,17 @@ impl fmt::Display for RowLine<'_> {
     }
 }
 
+/// A merged request that another repairs.
+#[derive(Clone, Debug)]
+pub struct Mended {
+    /// Its link.
+    pub pr: PullRequestRef,
+    /// The rows it was for, ended ones too.
+    pub rows: Vec<String>,
+    /// The session of the member that linked it.
+    pub author: String,
+}
+
 /// Whose rows go along with a change that another request took in.
 #[derive(Clone, Copy, Debug)]
 pub enum JoinedRows<'a> {
@@ -148,6 +159,44 @@ impl Company<'_> {
         Ok(OpenRow {
             id: named.to_owned(),
             beside: Vec::new(),
+        })
+    }
+
+    /// `pr`, a merged request of `task_id` for its rows, whose repair this session links: whoever wrote it, and whether its
+    /// rows ended or not. Refused where the task links no such request of a row that merged.
+    pub fn mended(&self, task_id: &TaskId, pr: &PullRequestRef) -> Result<Mended, CompanyError> {
+        Ok(self.store.load(task_id.as_str())?.mended(pr)?)
+    }
+
+    /// Records that `pr`, linked by this session's member, mends `mended`, and is for its rows too: whether it is
+    /// new. What is recorded already is written no second time.
+    pub fn mends(&mut self, task_id: &TaskId, pr: &PullRequestRef, mended: &Mended) -> Result<bool, CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let member = task.member_id(&self.session.id);
+            if task.prs.get(pr).is_none_or(|by| by != member) {
+                return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
+            }
+            let held = task.rows_of(pr);
+            let mut rows = mended.rows.iter().filter(|row| !held.contains(row)).cloned();
+            if let Some(row) = rows.next() {
+                let named = PrRow {
+                    url: pr.clone(),
+                    row,
+                    beside: held.iter().cloned().chain(rows).collect(),
+                };
+                self.append(write, task_id.as_str(), named.into(), None)?;
+            }
+            let new = task.mends.get(pr) != Some(&mended.pr);
+            if new {
+                let mend = PrMends {
+                    url: pr.clone(),
+                    mends: mended.pr.clone(),
+                };
+                self.append(write, task_id.as_str(), mend.into(), None)?;
+            }
+            Ok(new)
         })
     }
 
@@ -355,6 +404,40 @@ impl Company<'_> {
                 rows.push(row.clone());
             }
             Ok(begun.row(row, rows))
+        })
+    }
+}
+
+/// A task's merged requests, as a repair of one asks for them.
+trait Mendable {
+    /// `pr`, which merged and is for a row.
+    fn mended(&self, pr: &PullRequestRef) -> Result<Mended, Refusal>;
+}
+
+impl Mendable for Task {
+    fn mended(&self, pr: &PullRequestRef) -> Result<Mended, Refusal> {
+        let id = &self.id;
+        let Some(author) = self.prs.get(pr) else {
+            return Err(Refusal::new(format!(
+                "{id} links no {pr}, so its repair is for no row there."
+            )));
+        };
+        let merged = |settled: &Recorded<PrSettled>| settled.body.state == PrState::Merged;
+        if !self.settled.get(pr).is_some_and(merged) {
+            return Err(Refusal::new(format!(
+                "{pr} is not merged: its author mends it on its own branch."
+            )));
+        }
+        let rows = self.rows_of(pr).to_vec();
+        if rows.is_empty() {
+            return Err(Refusal::new(format!(
+                "{pr} is for no row of {id}, so its repair is for none."
+            )));
+        }
+        Ok(Mended {
+            pr: pr.clone(),
+            rows,
+            author: author.clone(),
         })
     }
 }

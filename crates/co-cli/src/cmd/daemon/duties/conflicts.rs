@@ -9,7 +9,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Conflicts`].
-    pub fn conflicts(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn conflicts(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
             room,

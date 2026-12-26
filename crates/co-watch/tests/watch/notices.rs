@@ -365,7 +365,7 @@ impl Worker {
             }),
             mains: on.mains.clone(),
         };
-        let known = Known::home(&on.home);
+        let known = Known::new(on.home.path().join("known"));
         let carry = KeptCarry::new(on.github.clone(), known, Carry::monotonic());
         let config = Config {
             routing: routing.clone(),
@@ -1911,7 +1911,7 @@ fn a_push_whose_carry_was_not_read_is_told_at_the_next_event() {
     let watched = Watched::with(github, false, judged);
 
     watched.event(Kind::PullRequest, Some(9));
-    watched.fail_next(Batch::Bases);
+    watched.fail_next(Batch::Tips);
     watched.a_minute_on(3);
     watched.event(Kind::PullRequestReview, Some(9));
 
@@ -3476,7 +3476,7 @@ fn what_is_left_is_told_at_the_next_event_after_a_read_of_it_failed() {
         folder.approve(&task.id, "local_developer", BEFORE);
         decided(folder, &task.id, LEAD, Decision::Approve);
     });
-    watched.fail_next(Batch::Bases);
+    watched.fail_next(Batch::Tips);
     watched.event(Kind::CheckSuite, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), complete(&watched));

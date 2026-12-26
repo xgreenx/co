@@ -169,6 +169,39 @@ pub struct Remembered {
     pub text: String,
     /// When GitHub told the oldest part of it.
     pub at: At,
+    /// The head it is told at, and the branch; none from a daemon that does not say.
+    #[serde(default)]
+    pub head: Option<Head>,
+}
+
+/// The head of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Head {
+    /// Its commit.
+    pub sha: Sha,
+    /// Its branch.
+    pub branch: String,
+}
+
+/// An open pull request whose head was pushed so lately that GitHub, or the daemon, tells only of the one before.
+#[derive(Clone, Debug)]
+pub struct JustPushed {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Its new head.
+    pub head: Sha,
+}
+
+impl fmt::Display for JustPushed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let JustPushed { pr, head } = self;
+        writeln!(f, "{pr}: open")?;
+        writeln!(f, "head: {head}, pushed just now")?;
+        writeln!(
+            f,
+            "not told yet at this head: whether it merges, its checks and its reviews; ask again in a minute"
+        )
+    }
 }
 
 impl fmt::Display for Remembered {
@@ -294,16 +327,17 @@ impl Standing {
     /// `pr` as `github` answers it now, with where its two ends stood in that answer. Its checks and all else are asked
     /// together, so a push can fall between the two answers: where they name two heads both are asked once more, and
     /// refused if they still do.
-    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Standing, Tips), Refusal> {
+    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Standing, Tips), CompanyError> {
         let (mut ci, mut look) = Self::ask(github, pr)?;
         if ci.head != look.tips.head {
             (ci, look) = Self::ask(github, pr)?;
         }
         let Look { merge, activity, tips } = look;
         if ci.head != tips.head {
-            return Err(Refusal::new(format!(
-                "The head of {pr} moved while GitHub was asked. Run it again."
-            )));
+            return Err(CompanyError::Moved {
+                pr: pr.clone(),
+                heads: [ci.head, tips.head],
+            });
         }
         let standing = Standing {
             pr: pr.clone(),
@@ -622,6 +656,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             allowed: false,
         };
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
+    }
+
+    /// What the approves of `pr` at `head` lack for its merge, in words; none where every review it needs is in.
+    pub fn lacks_at(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<Option<String>, CompanyError> {
+        let listing = self.store.as_ref().tasks()?;
+        let approved = Approved::read(&listing, self.config, github, self.carry.as_mut(), (pr, head))?;
+        Ok(approved.lacks())
     }
 
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task

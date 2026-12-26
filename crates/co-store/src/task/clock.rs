@@ -127,7 +127,9 @@ impl Task {
                     .settled
                     .iter()
                     .filter(|(pr, _)| self.merged(pr) && self.rows_of(pr).contains(&finished.row));
-                let merged = requests.map(|(_, settled)| Timestamp::from(settled.at)).max()?;
+                let merges = requests.map(|(_, settled)| Timestamp::from(settled.at));
+                // A repair of the row merges after its end and is none of its time.
+                let merged = merges.filter(|merged| *merged <= event.at.into()).max()?;
                 Some(Ended {
                     row: &finished.row,
                     took: self.first_take(&finished.row).filter(|took| *took < merged)?,

@@ -5,6 +5,7 @@ use std::slice;
 use std::sync::Arc;
 
 use co_core::{Finished, Moved, Orbit, Paused, PrLinked, PrSettled, PrState, Refusal, Resumed, RowMoved, RunOver};
+use co_fixtures::orders::Orders as _;
 use co_fixtures::pr;
 use co_fixtures::tasks::{pull, session, step};
 use co_messages::messages::record::Wake;
@@ -411,18 +412,8 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
         word: None,
     };
     desk.tasks.append(TASK, &session(MANAGER), moved.into(), None).unwrap();
-    let folder = desk.store.root().join("order");
-    fs::create_dir_all(&folder).unwrap();
-    let line = |kind: &str, keys: &str| {
-        format!(r#"{{"v":1,"kind":{kind},"at":"2026-12-18T10:00:00+00:00","by":"{MANAGER}","base":0,"keys":[{keys}]}}"#)
-            + "\n"
-    };
-    let board = line(r#""tasks""#, &format!(r#""{second}","{TASK}""#));
-    let rows = line(
-        &format!(r#""subtasks","of":"{TASK}""#),
-        &format!(r#""{TASK}/Second","{TASK}/First""#),
-    );
-    fs::write(folder.join("events.jsonl"), board + &rows).unwrap();
+    desk.store.order_tasks(&[&second, TASK]);
+    desk.store.order_rows(TASK, &["Second", "First"]);
     desk.after(&[
         "| First | free (developer) | | open |",
         "| Second | free (developer) | | open |",

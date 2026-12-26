@@ -12,6 +12,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::{Activity, Carries, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState, Tips};
 use co_messages::queue::HeldPr;
+use co_review::company::CompanyError;
 use co_review::state::Kept;
 use co_store::task::NoCarry;
 
@@ -486,6 +487,7 @@ fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
     assert_eq!(asked, [2, 2]);
 
     let (printed, asked) = looked(&[OLDER, OLDER, HEAD])?;
+    assert!(matches!(&printed, Err(CompanyError::Moved { heads, .. }) if *heads == [HEAD, OLDER].map(commit_id)));
     assert_eq!(
         printed.refused(),
         format!("The head of {URL} moved while GitHub was asked. Run it again.")

@@ -174,7 +174,11 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         }
         self.judge.unstopped(complete)?;
         match self.sending.starts_self_merge(complete, before.clone()) {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some(checked) = &complete.checked {
+                    tracing::info!(pr = %line.pr, head = %act.head(), "co_watch::selfmerge: {checked}");
+                }
+            }
             // Each is a change of the log since the line was judged, and brings the next judgement.
             Err(NotStarted::Off | NotStarted::Moved | NotStarted::Held | NotStarted::Before | NotStarted::Busy) => {
                 return Ok(Standing::Waits);

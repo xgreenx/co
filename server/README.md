@@ -44,7 +44,7 @@ The queue calls `ssh job@<server>` and sends one line of JSON, then the commit's
 
 ## Setting it up
 
-Copy this folder to the server with two more things beside it: the queue's public key as `job.pub`, and `guest/repositories/` with the repositories it builds. Then run `sudo bash setup.sh`. A server takes no job until `systemctl enable --now build-job.socket`, also after a restart; `disable --now` closes it again.
+Copy this folder to the server with two more things beside it: the queue's public key as `job.pub`, and `guest/repositories/` with the repositories it builds. Then run `sudo bash setup.sh`. A third file, `commits`, may say which commits these files are from: the last step keeps it as `/usr/local/lib/build-server/commits`. The file is missing there after a setup that broke off among the server's files. A server takes no job until `systemctl enable --now build-job.socket`, also after a restart; `disable --now` closes it again.
 
 ## Repositories
 
