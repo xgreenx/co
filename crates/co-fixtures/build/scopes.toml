@@ -1,3 +1,6 @@
+# What a change touches, such as SQL, a lock or a stored shape: each scope names its files and the added or removed
+# lines that tell it.
+
 # What a change touches, told by the lines it adds or removes.
 skip = ['(^|/)tests/']
 comment = '^\s*//'

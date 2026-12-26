@@ -1,3 +1,10 @@
+# The members whose Bash commands are put right where zsh would misread them, or without a list every standing member
+# and the manager, and whether a command that names a path `.claude/settings.json` closes is refused, and with
+# `refuse_crashed = true` one whose check crashes.
+# Without the file, none of it happens.
+# `[lock]` names the folders that macOS itself keeps members' commands out of, and `co settings lay --lock` writes its
+# files.
+
 # `co hook write` puts a Bash command right that zsh would misread, for the members named here by their names; without
 # the list, for every standing member and the manager. One word, `on = false`, ends it for all of them from the next
 # command on.
