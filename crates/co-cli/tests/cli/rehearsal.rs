@@ -269,13 +269,7 @@ fn first_turns(size: usize) -> Cost {
         turned.len(),
         "the daemon ended before each duty had its turn"
     );
-    let used = turned.into_values().fold(Used::default(), |all, one| Used {
-        programs: all.programs + one.programs,
-        files: all.files + one.files,
-        bytes: all.bytes + one.bytes,
-        looks: all.looks + one.looks,
-        ..Used::default()
-    });
+    let used = turned.into_values().fold(Used::default(), |all, one| all + one);
     Cost {
         calls: BTreeMap::new(),
         used,

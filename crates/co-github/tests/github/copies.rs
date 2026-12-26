@@ -133,8 +133,8 @@ fn a_copy_tells_each_kind_of_change() {
     assert!(file("a new\nplace.txt").moved().is_some());
     assert_eq!(told("both.txt"), ("renamed", Some("moved and edited.txt"), 2, true));
     assert_eq!(told("picture.png"), ("modified", None, 0, false));
-    assert_eq!(told("run.sh"), ("changed", None, 0, false));
-    assert_eq!(told("link"), ("changed", None, 0, false));
+    assert_eq!(told("run.sh"), ("changed to 100755", None, 0, false));
+    assert_eq!(told("link"), ("changed to 120000", None, 0, false));
     assert_eq!(told("hidden.txt"), ("modified", None, 2, true));
     assert!(
         file("hidden.txt")
@@ -180,6 +180,44 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     fs::write(shelf.copy().join("objects/info/alternates"), "/elsewhere/objects\n").expect("a line");
     let borrowed = shelf.compared(&base, &head).expect_err("it borrows");
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
+}
+
+/// Whether the base holds the one that an approve was given on. A no counts nothing, and a commit that comes later is
+/// fetched for it.
+///
+/// Breaks: ask GitHub for it again in each look; or take the copy's word where a merge is judged.
+#[test]
+fn a_look_asks_the_copy_whether_the_base_holds_a_commit_and_a_merge_asks_github() {
+    let shelf = Shelf::open();
+    let at = shelf.origin();
+    shelf.write("README.md", "one\n");
+    let tip = shelf.commit("start");
+    shelf.write("README.md", "two\n");
+    let moved = shelf.commit("main moved");
+    at.run(&["checkout", "-q", "-b", "feature", tip.as_str()]);
+    shelf.write("a.txt", "one\n");
+    let head = shelf.commit("the change");
+    let mut github = FakeGitHub::cloned(&at);
+    github.add(URL, head.as_str(), &["a.txt"]);
+    github.prs.get_mut(URL).expect("the request").base_sha = Some(moved.clone());
+    // GitHub says of both the contrary, which tells whose answer it is.
+    let of = |base: &Sha| (REPO.to_owned(), base.to_string(), moved.to_string());
+    github.lacks.insert(of(&tip));
+    github.holds.insert(of(&head));
+    let cache = TempDir::new().expect("a folder");
+    let look = Known::new(cache.path()).compared_by(Arc::new(shelf.copies()));
+    for (known, by_copy) in [(look.clone(), true), (look.for_merges(), false)] {
+        let mut carry = Carry::new(&github, known, Carry::monotonic());
+        for (base, held) in [(&tip, true), (&head, false)] {
+            let approve = Verdict {
+                sha: Some(head.clone()),
+                base_sha: Some(base.clone()),
+                ..verdict_of("reviewer", Decision::Approve)
+            };
+            let on_base = carry.on_base(&pull(URL), &approve).expect("an answer");
+            assert_eq!(on_base, held == by_copy, "{base}, by the copy: {by_copy}");
+        }
+    }
 }
 
 /// An approve on a request of more files than GitHub lists counts at the merge of the base after it, and at none that
@@ -279,5 +317,86 @@ fn the_kept_compares_hold_so_many_bytes_at_most() {
             }
         }
         assert_eq!(long.1.load(Ordering::Relaxed), asked, "{bytes} bytes a compare");
+    }
+}
+
+/// What stands at a path: a plain file, a program or a link, each with the same content.
+#[derive(Clone, Copy, Debug)]
+enum Stands {
+    Plain,
+    Program,
+    Link,
+}
+
+impl Shelf {
+    fn stands(&self, path: &str, as_what: Stands) -> Sha {
+        let at = self.origin().join(path);
+        fs::remove_file(&at).ok();
+        match as_what {
+            Stands::Link => symlink("target", &at).expect("a link"),
+            Stands::Plain | Stands::Program => {
+                self.write(path, "target");
+                let mode = if matches!(as_what, Stands::Program) {
+                    0o755
+                } else {
+                    0o644
+                };
+                fs::set_permissions(&at, Permissions::from_mode(mode)).expect("its mode");
+            }
+        }
+        self.commit(&format!("{as_what:?}"))
+    }
+}
+
+/// A change of a file's kind calls its reviewers again. Break: name each change of kind alike, and the file that was approved
+/// as one kind and stands as another is in no step; or count one whose kind first changes later as new, and the paths that
+/// call a reviewer back for what it read miss it.
+#[test]
+fn a_file_approved_as_one_kind_is_read_again_as_another() {
+    use Stands::{Link, Plain, Program};
+    for [start, approved, now] in [
+        [Plain, Program, Link],
+        [Link, Plain, Program],
+        [Program, Plain, Link],
+        [Program, Link, Plain],
+    ] {
+        let shelf = Shelf::open();
+        shelf.stands("later", Plain);
+        let tip = shelf.stands("run", start);
+        shelf.origin().run(&["checkout", "-q", "-b", "feature"]);
+        let read = shelf.stands("run", approved);
+        shelf.write("beside.txt", "more\n");
+        let kept = shelf.commit("beside it");
+        shelf.stands("later", Program);
+        let head = shelf.stands("run", now);
+        let approve = Verdict {
+            sha: Some(read),
+            base_sha: Some(tip.clone()),
+            ..verdict_of("reviewer", Decision::Approve)
+        };
+        let brought = |sha: &Sha| {
+            let mut github = FakeGitHub::cloned(shelf.origin());
+            github.add(URL, sha.as_str(), &["run"]);
+            github.prs.get_mut(URL).expect("the request").base_sha = Some(tip.clone());
+            let cache = TempDir::new().expect("a folder");
+            let known = Known::new(cache.path()).compared_by(Arc::new(shelf.copies()));
+            let mut carry = Carry::new(&github, known, Carry::monotonic());
+            let step = carry
+                .step(&pull(URL), sha, &approve)
+                .expect("an answer")
+                .expect("a step");
+            (step.changed, step.new)
+        };
+        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        assert_eq!(
+            brought(&kept),
+            (names(&[]), names(&["beside.txt"])),
+            "{approved:?} stays"
+        );
+        assert_eq!(
+            brought(&head),
+            (names(&["later", "run"]), names(&["beside.txt"])),
+            "{approved:?}, then {now:?}"
+        );
     }
 }
