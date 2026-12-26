@@ -406,6 +406,13 @@ impl Workspace {
     }
 }
 
+/// GitHub runs these tests on every pull request by the name of this module, and a name that no test has passes there.
+/// Break: name the module otherwise.
+#[test]
+fn github_finds_these_tests_by_the_name_of_their_module() {
+    assert_eq!(module_path!(), "lints::layers");
+}
+
 #[test]
 fn every_crate_names_its_layer() -> Result<(), Box<dyn Error>> {
     let unplaced: Vec<String> = Workspace::read()?

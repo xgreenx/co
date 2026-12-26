@@ -19,7 +19,8 @@ fn blob(id: &str, data: &str) -> GitObject {
 /// object, and the next one's line is not found.
 #[test]
 fn each_name_gets_its_own_object_or_none() {
-    let mut read = GitObjects::of(b"aa blob 4\na\nb\n\nHEAD:gone missing\nbb blob 0\n\n");
+    let mut read =
+        GitObjects::of(b"aa blob 4\na\nb\n\nHEAD:gone from here missing\nbb blob 0\n\n");
     assert_eq!(read.read(), Ok(Some(blob("aa", "a\nb\n"))));
     assert_eq!(read.read(), Ok(None));
     assert_eq!(read.read(), Ok(Some(blob("bb", ""))));

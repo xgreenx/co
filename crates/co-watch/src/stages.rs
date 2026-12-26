@@ -25,6 +25,7 @@ use co_core::{
     At,
     Build,
     Clock,
+    OneLine as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -42,10 +43,10 @@ use co_github::{
 use co_ledger::{
     stages::{
         Ask,
+        LateAnswer,
         Stages,
         StagesRoute,
         Standing,
-        TimeParts,
         TimeUsed,
     },
     times::Times,
@@ -269,7 +270,8 @@ impl Moved for Task {
             let thread = self.thread(&(*pr).into());
             let said = thread.last().map(|entry| entry.event.at);
             let settled = self.settled.get(*pr).map(|settled| settled.at);
-            [said, settled, self.linked_at(pr)]
+            let joined = self.join_of(pr, row.id()).map(|join| join.at);
+            [said, settled, self.linked_at(pr).max(joined)]
         });
         of_requests.flatten().chain(taken).max()
     }
@@ -283,8 +285,12 @@ struct OpenRow<'t> {
 }
 
 impl OpenRow<'_> {
-    /// Whether `pr` is the request of another member, who has a row of their own in it and took this one's change in.
+    /// Whether `pr` is the request of another task or member, who has a row of their own in it and took this one's change
+    /// in.
     fn is_taken_in(&self, pr: &PullRequestRef) -> bool {
+        if !self.task.prs.contains_key(pr) {
+            return true;
+        }
         let taker =
             |row: &str| self.task.row_takes.get(row).map(|take| take.name.as_str());
         let author = self.task.self_reviewer(pr);
@@ -314,15 +320,10 @@ impl OpenRow<'_> {
         });
         let merges: Option<Vec<Timestamp>> = merges.collect();
         let last = merges.and_then(|merges| merges.into_iter().max());
+        // A row taken again after its merge counts nothing until a new request opens.
         let until = last.map_or(now, |last| last.max(since));
-        let clock = taken.clock(self.row, rests, Vec::new(), until);
-        let since_merge = last.map(|last| now.duration_since(last).into());
-        let parts = TimeParts::of(&clock, since_merge);
-        Some(TimeUsed {
-            given,
-            used: clock.used().into(),
-            parts: Some(parts),
-        })
+        let turned = taken.turned(self.row, rests, Vec::new(), until);
+        Some(TimeUsed::of(given, &turned, last, until))
     }
 }
 
@@ -597,7 +598,14 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
-            let standing = Standing::of(&stood, &requests, steps, used);
+            let mut standing = Standing::of(&stood, &requests, steps, used);
+            standing.late = task.late_answer(row.id()).and_then(|note| {
+                Some(LateAnswer {
+                    part: note.told.late.as_ref()?.part,
+                    text: note.told.text.one_line(),
+                    at: note.at,
+                })
+            });
             rows_told.insert(key, standing.with_look(task, row.id()));
         }
         Ok(Stages {

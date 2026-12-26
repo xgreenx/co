@@ -143,7 +143,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(other) => return Err(other),
         };
         let mut step = None;
-        if since && let Some(Reviewer { task, member, role }) = &reviewer {
+        if since
+            && let Some(Reviewer {
+                task, member, role, ..
+            }) = &reviewer
+        {
             let read = Since {
                 pr: &pr.reference,
                 member,
@@ -178,7 +182,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => (files, diff),
         };
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
-        if let Some(Reviewer { task, member, role }) = &reviewer {
+        if let Some(Reviewer {
+            task, member, role, ..
+        }) = &reviewer
+        {
             let before = task.prior(&pr.reference, member, role);
             if !before.is_empty() {
                 lines.push(String::new());
@@ -205,7 +212,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The findings by which other members of the reviewer's role ask for changes, which it may judge in their place: those of
     /// a commit before `head`, which a read of the whole change ends. None for the author, and for the manager, whose `changes` its giver alone ends.
     fn others(reviewer: &Reviewer, pr: &PullRequestRef, head: &Sha) -> Vec<String> {
-        let Reviewer { task, member, role } = reviewer;
+        let Reviewer {
+            task, member, role, ..
+        } = reviewer;
         let mut lines = Vec::new();
         if task.self_reviewer(pr) == Some(member.as_str()) || *role == *MANAGER {
             return lines;

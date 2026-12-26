@@ -37,6 +37,7 @@ part = "20m"
 run = "build/run.sh"
 away = "build/away.sh"
 ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnings"] }
+beside = [{ with = "cargo clippy", run = "cargo test --test lints" }]
 "#;
 
 fn lanes() -> Lanes {
@@ -186,6 +187,22 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
     ] {
         assert_eq!(Lane::of(&words(line)), Lane::Main, "{line}");
     }
+}
+
+/// Breaks: go by the program alone, or put the run beside those of every repository.
+#[test]
+fn a_run_stands_beside_those_of_its_repository_that_begin_alike() {
+    let lanes = lanes();
+    let beside = |repo: &str, line: &str| {
+        lanes.beside(&repo.parse().expect("a repository"), &words(line))
+    };
+    let lints = "cargo clippy --workspace";
+    assert_eq!(
+        beside("ada/engine", lints),
+        [words("cargo test --test lints")]
+    );
+    assert_eq!(beside("ada/engine", "cargo test").len(), 0);
+    assert_eq!(beside("ada/other", lints).len(), 0);
 }
 
 #[test]

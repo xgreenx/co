@@ -91,7 +91,7 @@ impl Reader {
         let Directory { names, former, .. } = &*self.directory;
         names
             .get(session)
-            .or_else(|| former.get(session))?
+            .or_else(|| Some(&former.get(session)?.name))?
             .parse()
             .ok()
     }
@@ -99,7 +99,9 @@ impl Reader {
     /// The member that a record names `name`, or by the session of one.
     pub(crate) fn named(&self, name: &str) -> Option<MemberName> {
         let Directory { names, former, .. } = &*self.directory;
-        let mut known = names.values().chain(former.values());
+        let mut known = names
+            .values()
+            .chain(former.values().map(|former| &former.name));
         known
             .find(|known| *known == name)
             .and_then(|name| name.parse().ok())
@@ -167,7 +169,10 @@ impl Links for Task {
 
     fn merges(&self) -> Vec<(PullRequestRef, At)> {
         let settled = self.settled.values();
-        let merged = settled.filter(|settled| settled.body.state == PrState::Merged);
+        let merged = settled.filter(|settled| {
+            settled.body.state == PrState::Merged
+                && self.prs.contains_key(&settled.body.url)
+        });
         merged
             .map(|settled| (settled.body.url.clone(), settled.at))
             .collect()

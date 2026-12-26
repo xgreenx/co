@@ -116,13 +116,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 }
 
 impl Company<'_> {
-    /// Whether the task links `pr`, whoever did it.
+    /// Whether the task links or joined `pr`, whoever did it.
     pub fn links(
         &self,
         task_id: &TaskId,
         pr: &PullRequestRef,
     ) -> Result<bool, CompanyError> {
-        Ok(self.store.load(task_id.as_str())?.prs.contains_key(pr))
+        let task = self.store.load(task_id.as_str())?;
+        Ok(task.prs.contains_key(pr) || task.joined().any(|joined| joined == pr))
     }
 
     /// Records `words` as how to see one of the rows of `pr` live: the one `named`, or its only one. Whoever builds the row
@@ -162,7 +163,7 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             if write.load(task_id.as_str())?.looks.get(&look.row) != Some(&look) {
-                self.append(write, task_id.as_str(), look.into(), None)?;
+                self.append(write, task_id.as_str(), look.clone().into(), None)?;
             }
             Ok(())
         })

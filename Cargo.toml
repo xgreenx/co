@@ -9,7 +9,7 @@ license = "FSL-1.1-ALv2"
 publish = false
 
 # A crate's `[package.metadata.co] layer` is its place in the layer table: it and its tests depend only on crates of a
-# lower layer, and its tests also on a crate marked `harness` (`co-cli/tests/cli/layers.rs`). Every crate takes the
+# lower layer, and its tests also on a crate marked `harness` (`co-lints/tests/lints/layers.rs`). Every crate takes the
 # workspace's lints but the one marked `unsafe_allowed`. A crate's source has at most the `lines` it names, if any.
 [workspace.dependencies]
 co-adapters = { path = "crates/co-adapters" }

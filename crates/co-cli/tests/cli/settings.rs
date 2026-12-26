@@ -73,7 +73,14 @@ use co_fixtures::{
     Program as _,
     github::Repo,
     staff::hired,
-    store::GitStore,
+    store::{
+        GitStore,
+        git,
+    },
+};
+use co_github::{
+    Mirror,
+    Mirrors,
 };
 use co_review::merge::{
     Files,
@@ -2569,6 +2576,55 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
             .contains("are not asked: no company's staff is here"),
         "{unread}"
     );
+    Ok(())
+}
+
+/// A file that `routing.toml` names and its repository no longer has is told and refuses nothing. Breaks: tell none; or tell a
+/// path with a `*`, a file that is there, or one of a repository without a copy; or pass that repository over
+/// without a word.
+#[test]
+fn a_review_path_without_its_file_is_told() -> Outcome {
+    let checkout = Checkout::open()?;
+    let (root, copies) = (checkout.0.path(), checkout.1.path().join("names"));
+    let routing = root.join("build/routing.toml");
+    let kinds = "[review.importance]\n";
+    let rules = r#"security = [["developer"]]
+
+[[review.path]]
+repo = "lin/tool"
+globs = ["src/kept.rs", "src/moved.rs", "src/gone/**"]
+importance = "security"
+
+[[review.path]]
+repo = "lin/unseen"
+globs = ["src/any.rs"]
+importance = "security"
+"#;
+    let text = fs::read_to_string(&routing)?;
+    fs::write(
+        &routing,
+        text.replacen(kinds, &format!("{kinds}{rules}"), 1),
+    )?;
+    let tool = Mirrors::git_dir(&copies, &"lin/tool".parse()?);
+    fs::create_dir_all(&tool)?;
+    let from = checkout.1.path().join("tool");
+    fs::create_dir_all(from.join("src"))?;
+    fs::write(from.join("src/kept.rs"), "")?;
+    git(&from, &["init", "-q"]);
+    git(&from, &["add", "."]);
+    git(&from, &["commit", "-q", "-m", "a file"]);
+    git(&tool, &["init", "-q", "--bare"]);
+    let into = format!("HEAD:{}", Mirror::NEWEST);
+    git(&from, &["push", "-q", &tool.display().to_string(), &into]);
+
+    let home = Home::at(checkout.1.path());
+    let mut found = Found::at(root, &home, &Env::current(), &StaffRoll::Unread)?;
+    let (wrong, before) = (found.wrong().to_vec(), found.to_string());
+    found.paths(&copies);
+    let told = "Nothing wrong: build/routing.toml: src/moved.rs is no file on the main of lin/tool, so nobody is asked to review it\n\
+                Nothing wrong: build/routing.toml: the paths of lin/unseen are not looked at: the daemon has no copy of it\n";
+    assert_eq!(found.to_string(), format!("{before}{told}"));
+    assert_eq!(found.wrong(), wrong, "none of it is wrong");
     Ok(())
 }
 

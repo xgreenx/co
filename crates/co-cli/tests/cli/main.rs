@@ -1,5 +1,5 @@
-//! co-cli's suite: each command as `co` takes it on its command line, on the binary or through the crate's company, and
-//! the crates' layers. `update` is a program of its own, beside this folder: it runs a binary it has just written, which
+//! co-cli's suite: each command as `co` takes it on its command line, on the binary or through the crate's company.
+//! `update` is a program of its own, beside this folder: it runs a binary it has just written, which
 //! Linux refuses while a child another test started still holds it open.
 
 mod agent;
@@ -34,14 +34,14 @@ mod held_rows;
 mod hold;
 mod hook;
 mod hook_notes;
+mod idlelints;
 mod judged;
 mod knowledge;
-// `.github/workflows/ci.yml` runs it by this name on every pull request.
-mod layers;
 mod ledger;
 mod lines;
 mod lints;
 mod listening;
+mod live;
 mod long_run;
 mod member;
 mod merged;
@@ -91,3 +91,4 @@ mod watch;
 mod whole_task;
 mod word;
 mod write;
+mod writes;

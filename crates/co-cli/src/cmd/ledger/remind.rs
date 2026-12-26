@@ -115,7 +115,7 @@ impl RemindCommand {
                 line,
                 kind,
                 reminded,
-            } = match self {
+            } = match self.clone() {
                 RemindCommand::Add(add) => {
                     if let Some(row) = &add.row
                         && Mend::of(write, row)? == Mend::Dropped

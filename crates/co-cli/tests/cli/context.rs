@@ -236,7 +236,7 @@ impl CliCommand for Logs {
         let line = r#"{"v": 1, "kind": "forged"}"#.to_owned();
         ctx.company
             .store(&checked)?
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .map_err(|e| Refusal::new(e.to_string()))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -521,7 +521,7 @@ impl CliCommand for Opens {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
-        let writer = Writer {
+        let mut writer = Writer {
             session: &session("local_x"),
             routing: &company.config()?.routing,
             carry: &mut NoCarry,
@@ -536,7 +536,7 @@ impl CliCommand for Opens {
                         differs: None,
                     },
                     "",
-                    writer,
+                    writer.again(),
                     company.build(),
                 )
             })

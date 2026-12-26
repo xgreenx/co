@@ -378,7 +378,7 @@ impl Desk {
     /// A new task `title` on the company's repo, which the manager opens; its id.
     pub(crate) fn open_task(&self, title: &str) -> Outcome<String> {
         let manager = member("manager");
-        let writer = Writer {
+        let mut writer = Writer {
             session: &manager,
             routing: &self.config.routing,
             carry: &mut NoCarry,
@@ -393,7 +393,7 @@ impl Desk {
                         differs: None,
                     },
                     "",
-                    writer,
+                    writer.again(),
                     &self.build,
                 )
             })?
@@ -418,8 +418,12 @@ impl Desk {
             routing: &self.config.routing,
             carry: &mut NoCarry,
         };
-        self.store()
-            .append(task_id, |_| Ok::<_, LoadError>(body), writer, None)?;
+        self.store().append(
+            task_id,
+            |_| Ok::<_, LoadError>(body.clone()),
+            writer,
+            None,
+        )?;
         Ok(())
     }
 
@@ -629,7 +633,7 @@ impl Desk {
     pub(crate) fn staff(&self, change: Change) -> Outcome {
         let line = change.line()?;
         self.store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
         Ok(())
     }
 

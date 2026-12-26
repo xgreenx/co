@@ -166,6 +166,18 @@ struct RepoRun {
     ci: Option<Ci>,
     /// The toolchain of rustup that formats its code, such as `nightly-2026-08-10`; without it the one that builds it.
     format: Option<String>,
+    /// The runs that are added beside others, on the same files.
+    #[serde(default)]
+    beside: Vec<Beside>,
+}
+
+/// A run that is added beside each one that begins with the words of `with`: a quick test that a member would find red only
+/// after the push.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Beside {
+    with: Program,
+    run: Program,
 }
 
 /// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
@@ -645,6 +657,14 @@ impl Lanes {
     /// The toolchain that formats the code of `repo`; none where the one that builds it does.
     pub fn formatter(&self, repo: &Repo) -> Option<&str> {
         self.repo.get(repo)?.format.as_deref()
+    }
+
+    /// The commands that run beside `command` of `repo`, on the same files.
+    pub fn beside(&self, repo: &Repo, command: &[String]) -> Vec<Vec<String>> {
+        let rows = self.repo.get(repo).into_iter().flat_map(|row| &row.beside);
+        rows.filter(|row| row.with.starts(command))
+            .map(|row| row.run.0.clone())
+            .collect()
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

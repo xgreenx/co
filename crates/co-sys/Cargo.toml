@@ -9,7 +9,7 @@ publish.workspace = true
 
 [package.metadata.co]
 layer = 0
-# The one crate that leaves the workspace's `unsafe_code = "forbid"`: `co-cli/tests/cli/layers.rs` refuses any other, and
+# The one crate that leaves the workspace's `unsafe_code = "forbid"`: `co-lints/tests/lints/layers.rs` refuses any other, and
 # holds its lints to the workspace's but that one, plus the two below.
 unsafe_allowed = true
 

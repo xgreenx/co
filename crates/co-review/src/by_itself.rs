@@ -43,7 +43,7 @@ use co_messages::{
     },
 };
 use co_store::task::{
-    Task,
+    Listing,
     Tasks as _,
 };
 use thiserror::Error;
@@ -524,7 +524,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if line.joint {
             leaves.push(Leaves::Joint);
         }
-        leaves.extend(self.all_stopped(task, pr)?);
+        leaves.extend(self.all_stopped(&listing, pr)?);
         let Ok(sha) = line.sha.parse::<Sha>() else {
             leaves.push(Leaves::NoCommit(line.sha.clone()));
             return Ok(Found::short(Some(line), leaves));
@@ -582,8 +582,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             });
         }
         let listing = self.store.as_ref().tasks()?;
-        if let Some(task) = listing.task_of(&pr.into()) {
-            leaves.extend(self.all_stopped(task, pr)?);
+        if listing.task_of(&pr.into()).is_some() {
+            leaves.extend(self.all_stopped(&listing, pr)?);
         }
         let state = self.state_ahead(github, by.ahead, pr)?;
         let request = MergeRequest {
@@ -604,15 +604,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Found::short(None, leaves))
     }
 
-    /// The owner's stop, while it holds the merge of `pr`, a pull request of `task`.
+    /// The owner's stop, while it holds the merge of `pr`, by the tasks of `listing`.
     fn all_stopped(
         &self,
-        task: &Task,
+        listing: &Listing,
         pr: &PullRequestRef,
     ) -> Result<Option<Leaves>, CompanyError> {
         let staff = self.staff()?;
         Ok(staff
-            .hold_of_merge(task, pr)
+            .hold_of_merge(listing.iter(), pr)
             .map(|hold| Leaves::Work(hold.to_string())))
     }
 
@@ -625,9 +625,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<(), CompanyError> {
         let Complete { line, act, .. } = complete;
         let listing = self.store.as_ref().tasks()?;
-        if let Some(why) =
-            self.all_stopped(self.linking(&listing, &line.pr)?, &line.pr)?
-        {
+        self.linking(&listing, &line.pr)?;
+        if let Some(why) = self.all_stopped(&listing, &line.pr)? {
             return Err(Refusal::new(format!("{} is not merged, {why}.", line.pr)).into());
         }
         self.unstopped_since(github, &Self::request(line, act.head().clone()))

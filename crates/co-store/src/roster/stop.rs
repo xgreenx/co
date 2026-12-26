@@ -26,6 +26,7 @@ use super::{
 use crate::{
     plan::Row,
     task::{
+        Named as _,
         Task,
         Tasks,
     },
@@ -252,12 +253,18 @@ impl Roster {
         self.hold.as_ref().filter(|hold| hold.of_every_turn())
     }
 
-    /// The hold that stops the merge of `pr`, a pull request of `task`, while one stands ([`Hold::holds_request`]).
-    pub fn hold_of_merge(&self, task: &Task, pr: &PullRequestRef) -> Option<&Hold> {
-        let rows = task.pr_rows.get(pr).map_or(&[][..], Vec::as_slice);
-        self.hold
-            .as_ref()
-            .filter(|hold| hold.holds_request(&task.id, rows))
+    /// The hold that stops the merge of `pr`, while one stands: where it holds the request for the rows of any of `tasks`
+    /// ([`Hold::holds_request`]), or no open one of them has it.
+    pub fn hold_of_merge<'t>(
+        &self,
+        tasks: impl IntoIterator<Item = &'t Task>,
+        pr: &PullRequestRef,
+    ) -> Option<&Hold> {
+        let hold = self.hold.as_ref()?;
+        let mut named = tasks.rows_for(pr).peekable();
+        let held = named.peek().is_none()
+            || named.any(|(task, rows)| hold.holds_request(&task.id, rows));
+        held.then_some(hold)
     }
 
     /// Refused where a stop holds one of `dropped`, rows of `task` that `pr` is for: without it the request could merge

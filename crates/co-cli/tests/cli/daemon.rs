@@ -37,6 +37,7 @@ use std::{
         ExitStatus,
         Stdio,
     },
+    slice,
     sync::{
         LazyLock,
         mpsc::{
@@ -1130,7 +1131,7 @@ fn a_file_told_to_the_owner_is_the_daemon_s_and_nothing_stays_of_the_member_s()
     let (store, build) = (lab.store.store(), Build::compiled());
     let routing = Config::load(&build)?.routing;
     let author = session("local_dev");
-    let opens = Writer {
+    let mut opens = Writer {
         session: &author,
         routing: &routing,
         carry: &mut NoCarry,
@@ -1144,7 +1145,7 @@ fn a_file_told_to_the_owner_is_the_daemon_s_and_nothing_stays_of_the_member_s()
                     differs: None,
                 },
                 "",
-                opens,
+                opens.again(),
                 &build,
             )
         })?
@@ -2391,7 +2392,7 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
     let (store, build) = (lab.store.store(), Build::compiled());
     let routing = Config::load(&build)?.routing;
     let author = session("local_dev");
-    let opens = Writer {
+    let mut opens = Writer {
         session: &author,
         routing: &routing,
         carry: &mut NoCarry,
@@ -2405,7 +2406,7 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
                     differs: None,
                 },
                 "",
-                opens,
+                opens.again(),
                 &build,
             )
         })?
@@ -2424,7 +2425,7 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
             routing: &routing,
             carry: &mut NoCarry,
         };
-        store.append(&task, |_| Ok::<_, LoadError>(body), writes, None)?;
+        store.append(&task, |_| Ok::<_, LoadError>(body.clone()), writes, None)?;
     }
     let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
                 | Oven. bake it | free (developer) | docs/flow.md | any | open | 1 |\n";
@@ -2701,7 +2702,7 @@ impl Lab {
         Ok(self
             .store
             .store()
-            .write(|write| write.add_rows(&[change], "staff"))?)
+            .write(|write| write.add_rows(slice::from_ref(&change), "staff"))?)
     }
 
     /// dev-2 ends the row `Cart` of a task of its own; the task.
@@ -2709,7 +2710,7 @@ impl Lab {
         let (store, build) = (self.store.store(), Build::compiled());
         let routing = Config::load(&build)?.routing;
         let peer = session("local_peer");
-        let opens = Writer {
+        let mut opens = Writer {
             session: &peer,
             routing: &routing,
             carry: &mut NoCarry,
@@ -2723,7 +2724,7 @@ impl Lab {
                         differs: None,
                     },
                     "",
-                    opens,
+                    opens.again(),
                     &build,
                 )
             })?
@@ -2741,7 +2742,12 @@ impl Lab {
             parts: Vec::new(),
             met: Vec::new(),
         };
-        store.append(&task, |_| Ok::<_, LoadError>(finished.into()), ends, None)?;
+        store.append(
+            &task,
+            |_| Ok::<_, LoadError>(finished.clone().into()),
+            ends,
+            None,
+        )?;
         Ok(task)
     }
 }

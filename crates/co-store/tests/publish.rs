@@ -313,7 +313,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
         main.home.join("publish.log"),
     ));
     let session = session("local_m");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &session,
         routing: &ROUTING,
         carry: &mut NoCarry,
@@ -326,7 +326,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
                 differs: None,
             },
             "",
-            writer,
+            writer.again(),
             &Build::compiled(),
         )
     });
@@ -342,7 +342,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
         };
         let written = store.append(
             &task.id,
-            |_| Ok::<_, LoadError>(titled.into()),
+            |_| Ok::<_, LoadError>(titled.clone().into()),
             writer,
             None,
         );
@@ -377,7 +377,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
     };
     let written = store.append(
         &task.id,
-        |_| Ok::<_, LoadError>(titled.into()),
+        |_| Ok::<_, LoadError>(titled.clone().into()),
         writer,
         None,
     );
@@ -397,7 +397,7 @@ fn a_task_s_status_is_left_once_before_the_push() {
 fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
     let main = Main::open();
     let session = session("local_m");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &session,
         routing: &ROUTING,
         carry: &mut NoCarry,
@@ -414,7 +414,7 @@ fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
                 differs: None,
             },
             "",
-            writer,
+            writer.again(),
             &Build::compiled(),
         )
     });

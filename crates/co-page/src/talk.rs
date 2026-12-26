@@ -13,6 +13,7 @@ use co_core::{
     Build,
     Clock,
     DecisionId,
+    Late,
     MemberName,
     Presence,
     PullRequestRef,
@@ -21,6 +22,7 @@ use co_core::{
     StaffRoute,
     StaffRow,
     TaskId,
+    TimePart,
     Told,
     WordId,
     daemon::{
@@ -184,6 +186,10 @@ pub enum What {
         text: Option<Passage>,
         /// The files it carries.
         files: Vec<Attached>,
+        /// The row whose time ran out that it answers for, and the part of that time; none where the page may not show
+        /// the row's name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        late: Option<LateRow>,
     },
     /// A question of the task that waits on the owner. It leaves the talk once it ends.
     Question {
@@ -199,6 +205,15 @@ pub enum What {
         /// The pull requests, in the order merged.
         prs: Vec<PullRequestRef>,
     },
+}
+
+/// The row whose time ran out that a note answers for, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateRow {
+    /// The row's short name.
+    pub row: Line,
+    /// The part of its time that the note is about.
+    pub part: TimePart,
 }
 
 /// A decision that stands on what the owner said.
@@ -589,7 +604,16 @@ impl Judge<'_> {
             by: self.reader.member(by),
             files: self.files(text.as_ref(), &told.files),
             text,
+            late: told.late.as_ref().and_then(|late| self.late(late)),
         }
+    }
+
+    /// `late` as the page shows it; none where the row's name may not be shown.
+    fn late(&self, late: &Late) -> Option<LateRow> {
+        Some(LateRow {
+            row: self.reader.line(&late.row, self.repos)?,
+            part: late.part,
+        })
     }
 
     /// Those of `files` whose names the page may show; none beside a text that is not shown.

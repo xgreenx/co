@@ -1,4 +1,4 @@
-//! What the lint says of a pull request: the daemon's answer for a member's, the reviewer's own read for one from
+//! What the lints say of a pull request: the daemon's answer for a member's, the reviewer's own read for one from
 //! outside the company, and the process in which either reads the files.
 
 use std::{
@@ -18,6 +18,8 @@ use co_core::{
 };
 use co_github::github::pull_request::PullRequest;
 use co_lints::{
+    LintRules,
+    Linted,
     Program,
     Reader,
     Sides,
@@ -26,7 +28,6 @@ use co_review::diff::Whole;
 use co_watch::lints::{
     LintAsk,
     LintRoute,
-    Linted,
     Linter,
 };
 
@@ -42,28 +43,36 @@ use crate::{
 const JUDGED: Duration = Duration::from_secs(60);
 
 impl Company<'_> {
-    /// What the lint says of `pr`; none where it says nothing, or doesn't read it.
+    /// What the lints say of `pr`; none where they don't read it.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
-        match LintAsk::of(pr) {
-            Some(change) => Ok(ask::<LintRoute>(self.daemon()?, &change, JUDGED)?),
-            None => Ok(None),
-        }
+        LintAsk::of(pr)
+            .map(|change| self.linted_at(&change))
+            .transpose()
+    }
+
+    /// What they say of `change`, which nobody outside the company wrote.
+    pub(crate) fn linted_at(&self, change: &LintAsk) -> Result<Linted, Refusal> {
+        Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
+    }
+
+    /// What each lint does here.
+    pub(crate) fn lint_rules(&self) -> Result<LintRules, Refusal> {
+        LintRules::of(self.build()).map_err(Refusal::of)
     }
 }
 
 /// The lint over a request by a person outside the company, which the daemon does not parse: its reviewer's command
 /// reads it from the reviewer's clone.
 pub(crate) trait LintsHere {
-    /// The lines for the end of `co pr diff`: each free function that the change adds and that belongs on a type, and
-    /// each file that did not read; nothing for a change without Rust. A process of its own parses the files, with a time limit, so a text that ends it
+    /// The lines for the end of `co pr diff`: each place that a lint which asks or refuses by `rules` finds, and
+    /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a time limit, so a text that ends it
     /// stops nothing; nothing of the change is built or run.
-    fn linted_here(&self, clone: &Path) -> String;
+    fn linted_here(&self, clone: &Path, rules: &LintRules) -> String;
 }
 
 impl LintsHere for Whole {
-    fn linted_here(&self, clone: &Path) -> String {
-        // The lint reads Rust alone, so of a request without it it says nothing.
-        if !self.paths().any(|path| path.ends_with(".rs")) {
+    fn linted_here(&self, clone: &Path, rules: &LintRules) -> String {
+        if !self.paths().any(|path| rules.read(path)) {
             return String::new();
         }
         let read = (|| {
@@ -73,18 +82,17 @@ impl LintsHere for Whole {
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            Linter::read(&reader, clone, (&start, &head), sides)
+            Linter::read(&reader, rules, clone, (&start, &head), sides)
                 .map_err(|e| e.to_string())
         })();
-        match read.map(|added| added.to_string()) {
+        match read.map(|linted| linted.held(rules).to_string()) {
             Ok(says) if says.is_empty() => {
-                "the lint finds no free function in the Rust this request adds\n"
-                    .to_owned()
+                "the lints find nothing in what this request adds\n".to_owned()
             }
             Ok(says) => format!(
-                "what the lint finds in the Rust this request adds, to post with your review:\n{says}"
+                "what the lints find in what this request adds, to post with your review:\n{says}"
             ),
-            Err(why) => format!("the lint did not read this request: {why}\n"),
+            Err(why) => format!("the lints did not read this request: {why}\n"),
         }
     }
 }

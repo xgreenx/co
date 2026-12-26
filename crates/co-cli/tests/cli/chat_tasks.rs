@@ -207,7 +207,7 @@ impl Office {
         let line = hired.line()?;
         self.company
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
         Ok(())
     }
 

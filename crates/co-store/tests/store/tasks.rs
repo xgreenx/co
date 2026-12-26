@@ -142,7 +142,7 @@ fn past_the_last_number_no_task_is_opened() {
     let manager = session("local_m");
     let first = folder.create("One", &manager);
     folder.copy_as(&first, &format!("T-{}", u64::MAX));
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: folder.routing(),
         carry: &mut NoCarry,
@@ -155,7 +155,7 @@ fn past_the_last_number_no_task_is_opened() {
                 differs: None,
             },
             "",
-            writer,
+            writer.again(),
             &Build::compiled(),
         )
     });
@@ -175,7 +175,7 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
     folder.create("One", &manager);
     let log = folder.file("T-0001", CURRENT);
     fs::set_permissions(folder.root(), Permissions::from_mode(0o300)).expect("unlisted");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: folder.routing(),
         carry: &mut NoCarry,
@@ -190,7 +190,7 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
                     differs: None,
                 },
                 "",
-                writer,
+                writer.again(),
                 &Build::compiled(),
             )
         })
@@ -227,7 +227,7 @@ fn a_template_takes_its_values_and_keeps_other_dollars() {
         "$id ${title}: $repos, $$5 ${id}x $nothing ${ open $ $id2 ${} $_id",
     )
     .expect("a template");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &session("local_m"),
         routing: folder.routing(),
         carry: &mut NoCarry,
@@ -243,8 +243,8 @@ fn a_template_takes_its_values_and_keeps_other_dollars() {
                     differs: None,
                 },
                 "",
-                writer,
-                &Build::at(build),
+                writer.again(),
+                &Build::at(build.clone()),
             )
         })
         .expect("a new task");
@@ -646,7 +646,7 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
     let store = fixture.store().with_clock(Stopped);
     let config = Config::load(&Build::compiled()).expect("the build's config");
     let manager = session("local_m");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: &config.routing,
         carry: &mut NoCarry,
@@ -660,12 +660,12 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
                     differs: None,
                 },
                 "",
-                writer,
+                writer.again(),
                 &Build::compiled(),
             )
         })
         .expect("a new task");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: &config.routing,
         carry: &mut NoCarry,
@@ -681,7 +681,7 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
                 |_| Ok::<_, LoadError>("a plan\n".to_owned()),
                 "plan.md",
             )?;
-            write.advance(&task.id, triage, writer)
+            write.advance(&task.id, triage, writer.again())
         })
         .expect("one write");
     assert_eq!(advanced.step(), Step::Triage);
@@ -778,7 +778,7 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
         };
         folder
             .store()
-            .append(&task.id, |_| Ok::<_, LoadError>(body), writer, None)
+            .append(&task.id, |_| Ok::<_, LoadError>(body.clone()), writer, None)
             .expect("a write");
         asked.0
     };
@@ -811,7 +811,7 @@ fn a_verdict_lands_with_its_turn_unknown_where_the_carry_fails() {
     let body = verdict("developer", Decision::Approve);
     let task = folder
         .store()
-        .append(&task.id, |_| Ok::<_, LoadError>(body), writer, None)
+        .append(&task.id, |_| Ok::<_, LoadError>(body.clone()), writer, None)
         .expect("a write");
     let landed = task.verdicts().next_back().expect("the verdict");
     assert_eq!(landed.session, "local_developer");
@@ -829,7 +829,7 @@ fn a_task_lands_in_one_commit_on_the_branch() {
     let store = fixture.store().with_clock(Stopped);
     let config = Config::load(&Build::compiled()).expect("the build's config");
     let manager = session("local_m");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: &config.routing,
         carry: &mut NoCarry,
@@ -843,7 +843,7 @@ fn a_task_lands_in_one_commit_on_the_branch() {
                     differs: None,
                 },
                 "",
-                writer,
+                writer.again(),
                 &Build::compiled(),
             )
         })

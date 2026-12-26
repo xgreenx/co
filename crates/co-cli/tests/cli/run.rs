@@ -203,7 +203,7 @@ impl Case {
         let line = change.line().expect("a line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("a write");
     }
 
@@ -596,6 +596,36 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     let said = case.refused("ada", &strange);
     assert!(
         said.contains("it runs on another machine alone (an outsider's code)"),
+        "{said}"
+    );
+}
+
+/// A test that starts a sandbox is for GitHub's macOS machines alone, though its adder named no machine: words that no
+/// other machine takes are refused, not run here. Break: leave the run without that word, and it is queued for this one.
+#[test]
+fn a_test_that_starts_a_sandbox_is_for_another_machine_alone() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let of = "[repo.\"ada/engine\"]";
+    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+    fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
+        .expect("the settings");
+    let clone = case.path("clone");
+    fs::create_dir(clone.join("tests")).expect("a folder");
+    let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
+    fs::write(clone.join("tests/door.rs"), test).expect("a file");
+    clone.commit_paths(&["tests/door.rs"], "a door");
+
+    let words = ["add", "--", "cargo", "test", "stays_shut", "--", "$name"];
+    let said = case.refused("ada", &words);
+    assert!(
+        said.contains("not queued: the other machine takes plain words alone"),
+        "{said}"
+    );
+    assert!(
+        said.contains("it runs on another machine alone (a test of it starts a sandbox"),
         "{said}"
     );
 }
@@ -1467,6 +1497,34 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
         .map_err(|refusal| refusal.to_string());
     assert_eq!(stopped, Err("not done: the run goes on".to_owned()));
     assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
+}
+
+/// Breaks: leave out the run that the settings put beside this one; put it beside each run; or refuse the one that was
+/// asked for where the other may not start.
+#[test]
+fn a_run_brings_the_one_that_the_settings_put_beside_it() {
+    let beside =
+        |run: &str| format!("beside = [{{ with = \"cargo check\", run = \"{run}\" }}]");
+    let (_company, case) = Case::scripted(&beside("cargo test layers"));
+    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
+    assert!(said.contains("run 1 waits"), "{said}");
+    let (_, other) = said
+        .split_once("beside it `cargo test layers`: ")
+        .expect("the other one is named");
+    assert!(other.contains("run 2 waits"), "{said}");
+    let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+    assert!(
+        said.contains("run 3 waits") && !said.contains("beside it"),
+        "{said}"
+    );
+
+    let (_company, case) = Case::scripted(&beside("make layers"));
+    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
+    assert!(
+        said.contains("run 1 waits")
+            && said.contains("beside it `make layers` does not run: "),
+        "{said}"
+    );
 }
 
 /// `co cargo fmt` starts the toolchain that the repository's settings name for the format, a stand-in's call too; one that

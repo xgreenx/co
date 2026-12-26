@@ -70,7 +70,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         else {
             return Ok(Whose::NotYet);
         };
-        let held = self.staff()?.hold_of_merge(task, pr).is_some();
+        let held = self.staff()?.hold_of_merge(listing.iter(), pr).is_some();
         let task: TaskId = task
             .id
             .parse()

@@ -175,7 +175,7 @@ impl Case {
         let build = Build::compiled();
         let routing = Config::load(&build).expect("the build's config").routing;
         let manager = session("manager");
-        let writer = Writer {
+        let mut writer = Writer {
             session: &manager,
             routing: &routing,
             carry: &mut NoCarry,
@@ -189,7 +189,7 @@ impl Case {
                         differs: None,
                     },
                     "",
-                    writer,
+                    writer.again(),
                     &build,
                 )
             })
@@ -239,7 +239,12 @@ impl Case {
         };
         let body = body.into();
         self.store
-            .append(&self.task, |_| Ok::<_, LoadError>(body), writer, None)
+            .append(
+                &self.task,
+                |_| Ok::<_, LoadError>(body.clone()),
+                writer,
+                None,
+            )
             .expect("a write");
         self
     }

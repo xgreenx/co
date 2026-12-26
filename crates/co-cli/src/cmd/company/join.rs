@@ -36,10 +36,7 @@ use co_messages::{
     envelope::Kind,
     queue::QueueCheck,
 };
-use co_review::{
-    company::Company,
-    pr_row::JoinedRows,
-};
+use co_review::company::Company;
 
 use co_watch::crowded::ThroughRoute;
 
@@ -145,9 +142,14 @@ impl Command for JoinArgs {
             .into_iter()
             .find(|one| !one.fork && one.branch == branch);
         // Before anything is pushed: whoever has several rows there has to name one.
-        let rows = match &own {
+        let along = match &own {
             Some(own) if !row.is_empty() => {
-                let brings = match co.rows_of(&own.pr)?.as_slice() {
+                let rows: Vec<String> = co
+                    .rows_of(&own.pr)?
+                    .into_iter()
+                    .flat_map(|one| one.rows)
+                    .collect();
+                let brings = match rows.as_slice() {
                     [] => "it is for none yet, `co pr link` names one".to_owned(),
                     rows => format!("it brings {}", rows.join(", ")),
                 };
@@ -156,9 +158,10 @@ impl Command for JoinArgs {
                     own.pr
                 )));
             }
-            Some(_) => Vec::new(),
-            None => co.rows_to_join(&url, &row)?,
+            Some(own) => co.rows_of(&own.pr)?,
+            None => co.rows_to_join(&url, &row)?.into_iter().collect(),
         };
+        co.may_go_along(own.as_ref().map(|own| &own.pr), &along, &url)?;
         let goes_on = own.is_some() || !row.is_empty();
         // It saves time alone: where the daemon does not tell, the join goes on.
         let starts_anew = || {
@@ -210,10 +213,7 @@ impl Command for JoinArgs {
                 format!("the notice to the author of {url}"),
             );
         }
-        let along = own.as_ref().map_or(JoinedRows::Named(&rows), |own| {
-            JoinedRows::OfRequest(&own.pr)
-        });
-        match co.rows_go_along(along, &url) {
+        match co.rows_go_along(&along, (&url, state)) {
             Ok(rows) if rows.is_empty() => {}
             Ok(rows) => post
                 .out
@@ -246,11 +246,8 @@ impl JoinArgs {
                 "{url} merged, so it takes in no commit. Where it brought work of yours: `co pr join {url} --row <row>`"
             )));
         }
-        let rows = co.rows_to_join(url, named)?;
-        if rows.is_empty() {
-            return Err(Refusal::new(format!("no open task of yours links {url}")));
-        }
-        Ok(co.rows_go_along(JoinedRows::Named(&rows), url)?)
+        let joined = Vec::from_iter(co.rows_to_join(url, named)?);
+        Ok(co.rows_go_along(&joined, (url, PrState::Merged))?)
     }
 }
 
