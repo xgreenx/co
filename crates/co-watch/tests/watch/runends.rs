@@ -314,6 +314,28 @@ fn a_failed_run_names_its_tests() {
     );
 }
 
+/// Breaks: leave the last line out, and its owner looks for where it hung; or quote one whose output may be private.
+#[test]
+fn a_run_that_fell_silent_is_told_with_its_last_line() {
+    let case = Case::new();
+    let output = "running 1 test\n\u{1b}[1mtest turns::waits\u{1b}[0m has been running for over 60 seconds\n\n";
+    let silent = || End::Silent(SignedDuration::from_mins(10));
+    let command = Case::what(ADA, &["cargo", "test"]);
+    assert_eq!(
+        case.told_of(command, output, silent()),
+        format!(
+            "**Run 1 ended: it said nothing for 10m:** `cargo test`; its last line: test turns::waits has been running for \
+             over 60 seconds; its output: {}",
+            case.runs.log(1).display()
+        )
+    );
+    let private = What {
+        front: Some("logs".to_owned()),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    assert!(!case.told_of(private, output, silent()).contains("turns::waits"));
+}
+
 /// Break: leave out a count of nothing, and a name that no test has reads as a pass.
 #[test]
 fn a_passed_run_says_how_many_tests_ran() {
