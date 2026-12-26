@@ -415,3 +415,20 @@ fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
     assert!(matches!(read, Record::DecisionsShown(shown) if shown.member == "local_developer"));
     Ok(())
 }
+
+/// Decisions for which only the stopped rows left no room come as a message. Break: count them as shown with the text that
+/// leaves them out.
+#[test]
+fn decisions_without_room_beside_the_stopped_rows_come_as_a_message() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.decide("the page is blue", &["A"])?;
+    company.hold(&[format!("{}/A", company.task)])?;
+    let daemon = company.daemon()?;
+    let stopped = format!("{}\nStopped, so do no work on them: {}/B.", *WORDS_DECIDE, company.task);
+    let mut room = HookRoom::hook();
+    assert!(room.take(&"x".repeat(HookRoom::KEPT - stopped.encode_utf16().count())));
+    assert_eq!(daemon.in_force(room)?, Some(stopped));
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    Ok(())
+}

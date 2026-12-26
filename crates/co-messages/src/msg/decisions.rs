@@ -311,12 +311,14 @@ impl Decisions for StoreDecisions {
             .then(|| format!("Stopped, so do no work on them: {}.", look.stopped))
             .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)));
         let decided = list.within(room);
+        // Decisions that found no room beside the stopped rows come as a message.
+        let all_told = held.is_empty() || decided.is_some();
         let text = match (decided, stopped) {
             (Some(decided), Some(stopped)) => Some(format!("{decided}\n{stopped}")),
             (None, Some(stopped)) => Some(format!("{}\n{stopped}", *WORDS_DECIDE)),
             (decided, None) => decided,
         };
-        if text.is_some() {
+        if text.is_some() && all_told {
             self.record(look.shown, look.last.as_ref(), Vec::new())?;
         }
         Ok(text)
