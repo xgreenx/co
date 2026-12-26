@@ -78,5 +78,12 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
          of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThe manager says \
          yes first: that is above the $25.00 of one round.\n"
     );
+
+    let agreed = desk.co(&["agree", "wallet", "--dollars", "30"])?;
+    assert_eq!(agreed.status.code(), Some(1), "{agreed:?}");
+    assert!(
+        !desk.wallet().join("agreed.json").exists(),
+        "no manager typed it"
+    );
     Ok(())
 }

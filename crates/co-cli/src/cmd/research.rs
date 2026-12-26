@@ -20,6 +20,7 @@ use co_research::{
     Research,
     ResearchToml,
 };
+use co_store::roster::Directory;
 use co_watch::pace::{
     Ahead,
     Budget,
@@ -43,6 +44,14 @@ pub enum ResearchCommand {
     New {
         /// Its name: lowercase letters, digits and dashes.
         name: Name,
+    },
+    /// Says yes to the next round of a research, above a limit too, up to a price (manager).
+    Agree {
+        /// Its name.
+        name: Name,
+        /// The most the round may cost, in dollars at list price.
+        #[arg(long)]
+        dollars: f64,
     },
     /// Prints what the next round of a research asks at once and costs, or all that its plan lacks.
     Show {
@@ -80,6 +89,21 @@ impl Command for ResearchCommand {
                      it still lacks.\n",
                     research.folder().display(),
                     Research::FILE
+                ))?;
+            }
+            ResearchCommand::Agree { name, dollars } => {
+                let research = Research::at(&researches, &name);
+                research.plan(&build.roles()?)?;
+                let directory = Directory::load(ctx.company.reader()?)?;
+                if !directory.manages(ctx.company.session()?) {
+                    return Err(Refusal::new(
+                        "co research: the manager alone says yes to what a round costs",
+                    ));
+                }
+                let agreed = research.agree(dollars)?;
+                ctx.out.print(format_args!(
+                    "Round {} of {name} may cost ${dollars:.2}.\n",
+                    agreed.round
                 ))?;
             }
             ResearchCommand::Show { name } => {

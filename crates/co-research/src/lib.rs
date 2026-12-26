@@ -14,6 +14,7 @@
     clippy::unwrap_used
 )]
 
+mod agreed;
 mod config;
 mod drawn;
 mod folder;
@@ -23,6 +24,7 @@ mod plan;
 mod round;
 mod seal;
 
+pub use agreed::Agreed;
 pub use config::ResearchToml;
 pub use drawn::{
     Drawn,
