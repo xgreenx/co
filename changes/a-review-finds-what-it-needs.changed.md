@@ -1,4 +1,4 @@
 - **A review no longer stops at a commit that the clone lacks:** `co pr diff` and `co verdict` read it in a repository of their own beside the clone, which `co` fills from GitHub. `co verdict` measures a read since the last verdict in the current directory where nobody names a `--clone`.
 - **A verdict that is refused because the change moved on,** or has to be read whole again, prints what is unread above the refusal.
-- **A command whose reader closes its output early,** as `head` does, still does all of its work, and says nothing of it.
+- **A command whose reader closes its output early,** as `head` does, still does all of its work, and says nothing of it. A message printed to it stays unread.
 - **An answer to `co pr link` names the commit it led to by its first seven digits or more,** among the commits of that pull request.
