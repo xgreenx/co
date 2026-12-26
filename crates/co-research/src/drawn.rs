@@ -14,6 +14,7 @@ use co_core::{
     Refuses,
     Replace as _,
 };
+use co_staff::agent::AgentError;
 use serde::{
     Deserialize,
     Serialize,
@@ -40,6 +41,17 @@ pub enum RoundError {
         /// Why.
         source: serde_json::Error,
     },
+    /// Today's arm has a role that is asked nothing today.
+    #[error(
+        "the settings ask the role {0} nothing about the code of a case, so its arm can't ask what co asks today"
+    )]
+    Unasked(String),
+    /// An arm has a role without a card.
+    #[error("the role {0} has no card")]
+    Cardless(String),
+    /// An agent can't be given the code of a case.
+    #[error(transparent)]
+    Agent(#[from] AgentError),
 }
 
 impl Refuses for RoundError {}

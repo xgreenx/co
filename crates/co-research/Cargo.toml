@@ -15,12 +15,16 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+co-review.workspace = true
+co-staff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
 
 [lints]

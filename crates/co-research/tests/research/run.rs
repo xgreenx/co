@@ -1,0 +1,389 @@
+//! A round over an `sh` script that stands in for claude: who is started, with what, and what is there at its end.
+
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    error::Error,
+    ffi::OsString,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
+
+use co_core::{
+    Build,
+    Env,
+    Home,
+    System,
+};
+use co_fixtures::Program as _;
+use co_research::{
+    Drawn,
+    Ended,
+    Plan,
+    Ran,
+    Research,
+    RoundError,
+    RoundFolder,
+    Start,
+};
+use co_review::sets::Questions;
+use co_staff::agent::Cents;
+use tempfile::TempDir;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Two arms on two cases, each answered twice.
+const PLAN: &str = r#"
+question = "Which question finds the missing guard?"
+[bar]
+hits_percent = 50
+false_alarms_percent = 0
+[[arm]]
+name = "today"
+asks = "today"
+role = "developer"
+runs = 2
+[[arm]]
+name = "two-steps"
+asks = ["asks/first.md", "asks/second.md"]
+role = "architect"
+runs = 2
+[[case]]
+name = "wallet"
+goals = "goals.md"
+accepted = "accepted.md"
+key = "key.md"
+code = "wallet"
+[[case]]
+name = "ledger"
+goals = "goals.md"
+accepted = "accepted.md"
+good = true
+code = "ledger"
+"#;
+/// What the company asks a developer today.
+const QUESTIONS: &str = r#"
+author = "Show each."
+reviewer = "Before your verdict."
+asked_at_once = { small = 3, large = 4, lines = 10, review = 3, first = 2 }
+[[set]]
+name = "own-first"
+role = "developer"
+any = true
+question = [{ name = "caller", text = "Who calls it?", card = "cards/developer.md:1" }]
+"#;
+/// A claude that keeps what it was given in a folder of its own under the home's `seen`, then does what the home's `does`
+/// says.
+const CLAUDE: &str = r#"#!/bin/sh
+seen="$HOME/seen/$$"
+mkdir -p "$seen"
+cat > "$seen/stdin"
+printf '%s\n' "$@" > "$seen/argv"
+pwd -P > "$seen/cwd"
+ls -A > "$seen/files"
+: > "$seen/whole"
+. "$HOME/does"
+"#;
+
+/// An answer that cost `dollars`.
+fn answers(text: &str, dollars: f64) -> String {
+    format!(
+        r#"printf '%s' '{{"type":"result","is_error":false,"result":"{text}","modelUsage":{{}},"total_cost_usd":{dollars}}}'"#
+    )
+}
+
+/// A research with its plan written, and a home with the stand-in.
+struct Desk {
+    root: TempDir,
+}
+
+/// What one start of claude was given.
+struct Seen {
+    stdin: String,
+    argv: String,
+    cwd: String,
+    files: String,
+}
+
+impl Desk {
+    fn new(does: &str) -> Outcome<Desk> {
+        let desk = Desk {
+            root: tempfile::tempdir()?,
+        };
+        for folder in [
+            "home/seen",
+            "bin",
+            "guard/wallet/.git",
+            "guard/ledger",
+            "guard/asks",
+            "build",
+        ] {
+            fs::create_dir_all(desk.path(folder))?;
+        }
+        for (file, text) in [
+            ("guard/research.toml", PLAN),
+            ("guard/goals.md", "Money leaves to its owner alone."),
+            ("guard/accepted.md", "One relayer."),
+            ("guard/key.md", "The answer names the guard."),
+            ("guard/asks/first.md", "Which design is there?"),
+            ("guard/asks/second.md", "Which is better?"),
+            ("guard/wallet/wallet.sol", "contract Wallet {}\n"),
+            ("guard/wallet/.git/HEAD", "ref: refs/heads/policies\n"),
+            ("guard/ledger/ledger.rs", "struct Ledger;\n"),
+            ("build/questions.toml", QUESTIONS),
+            ("home/does", does),
+        ] {
+            fs::write(desk.path(file), text)?;
+        }
+        desk.path("bin/claude").script(CLAUDE)?;
+        Ok(desk)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn research(&self) -> Outcome<Research> {
+        Ok(Research::at(self.root.path(), &"guard".parse()?))
+    }
+
+    fn plan(&self) -> Outcome<Plan> {
+        Ok(self.research()?.plan(&Build::compiled().roles()?)?)
+    }
+
+    /// Its next round, each agent with `within` and at most `each_step` for a step.
+    fn round(&self, within: Duration, each_step: Cents) -> Outcome<(RoundFolder, Ran)> {
+        let questions = Questions::of(&Build::at(self.path("build")))?;
+        let folder = self.research()?.next_round()?;
+        let ran = self.ran(&folder, questions.as_ref(), within, each_step)?;
+        Ok((folder, ran))
+    }
+
+    fn ran(
+        &self,
+        folder: &RoundFolder,
+        questions: Option<&Questions>,
+        within: Duration,
+        each_step: Cents,
+    ) -> Result<Ran, RoundError> {
+        let path = format!("{}:/bin:/usr/bin", self.path("bin").display());
+        let env = [
+            ("HOME", self.path("home").into_os_string()),
+            ("PATH", path.into()),
+        ];
+        let env = env.map(|(name, value): (&str, OsString)| (name.into(), value));
+        let cards = ["developer", "architect"]
+            .map(|role| (role.to_owned(), format!("You are the {role}.")));
+        let start = Start {
+            runner: &System::default(),
+            home: &Home::at(self.path("home")),
+            env: &Env(BTreeMap::from(env)),
+            cards: &HashMap::from(cards),
+            questions,
+            within,
+            each_step,
+        };
+        self.plan()
+            .expect("the plan")
+            .first_round()
+            .run(folder, &start)
+    }
+
+    /// What each start of claude was given.
+    fn seen(&self) -> Outcome<Vec<Seen>> {
+        let starts = fs::read_dir(self.path("home/seen"))?;
+        starts
+            .map(|start| {
+                let start = start?.path();
+                let read = |name: &str| fs::read_to_string(start.join(name));
+                Ok(Seen {
+                    stdin: read("stdin")?,
+                    argv: read("argv")?,
+                    cwd: read("cwd")?,
+                    files: read("files")?,
+                })
+            })
+            .collect()
+    }
+}
+
+/// How many runs each arm had on each case.
+fn runs(drawn: &Drawn) -> BTreeMap<(String, String), usize> {
+    let mut runs = BTreeMap::new();
+    for run in &drawn.runs {
+        *runs
+            .entry((run.arm.to_string(), run.case.to_string()))
+            .or_default() += 1;
+    }
+    runs
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// Breaks: start the agents one after the other. Each waits until all eight are there.
+#[test]
+fn every_agent_of_a_round_runs_at_the_same_time() -> Outcome {
+    let all = r#"while [ "$(ls "$HOME"/seen/*/whole | wc -l)" -lt 8 ]; do sleep 0.02; done
+"#;
+    let desk = Desk::new(&format!("{all}{}", answers("a guard", 0.01)))?;
+
+    let (folder, ran) = desk.round(MINUTE, Cents(100))?;
+
+    let each: Vec<usize> = runs(&ran.drawn).into_values().collect();
+    assert_eq!(each, [2, 2, 2, 2]);
+    assert!(
+        ran.drawn
+            .runs
+            .iter()
+            .all(|run| run.ended == Ended::Answered)
+    );
+    let numbers: BTreeSet<usize> = ran.drawn.runs.iter().map(|run| run.number).collect();
+    assert_eq!(numbers, (1..=8).collect());
+    for number in numbers {
+        assert_eq!(fs::read_to_string(folder.answer(number))?, "a guard");
+    }
+    assert_eq!(folder.drawn()?, ran.drawn);
+    Ok(())
+}
+
+/// Breaks: leave the history in the copy; name the folder after the case; give an arm's name to its agent.
+#[test]
+fn an_agent_sees_the_code_and_nothing_of_the_research() -> Outcome {
+    let desk = Desk::new(&answers("a guard", 0.01))?;
+
+    desk.round(MINUTE, Cents(100))?;
+
+    for Seen {
+        stdin,
+        argv,
+        cwd,
+        files,
+    } in desk.seen()?
+    {
+        assert!(
+            ["wallet.sol\n", "ledger.rs\n"].contains(&files.as_str()),
+            "{files}"
+        );
+        assert!(!Path::new(cwd.trim()).starts_with(desk.root.path().canonicalize()?));
+        for told in [&stdin, &argv, &cwd] {
+            for name in ["guard/", "two-steps", "today", "wallet", "ledger"] {
+                assert!(!told.contains(name), "{name}: {told}");
+            }
+        }
+        assert!(
+            stdin.contains("Money leaves to its owner alone."),
+            "{stdin}"
+        );
+        assert!(stdin.contains("One relayer."), "{stdin}");
+        assert!(!stdin.contains("names the guard"), "{stdin}");
+    }
+    Ok(())
+}
+
+/// Breaks: ask today's arm by a text of the research; leave out what a step before answered.
+#[test]
+fn today_s_arm_is_asked_what_co_asks_and_a_step_gets_the_answer_before_it() -> Outcome {
+    let desk = Desk::new(&answers("one contract", 0.01))?;
+
+    desk.round(MINUTE, Cents(100))?;
+
+    let seen = desk.seen()?;
+    let of = |card: &str, words: &[&str]| {
+        let fits = |one: &&Seen| {
+            one.argv.contains(card) && words.iter().all(|word| one.stdin.contains(word))
+        };
+        seen.iter().filter(fits).count()
+    };
+    assert_eq!(
+        of(
+            "You are the developer.",
+            &["Before your verdict.", "- caller: Who calls it?"]
+        ),
+        4
+    );
+    assert_eq!(of("You are the architect.", &["Which design is there?"]), 4);
+    assert_eq!(
+        of(
+            "You are the architect.",
+            &["one contract", "Which is better?"]
+        ),
+        4
+    );
+    assert_eq!(seen.len(), 12);
+    Ok(())
+}
+
+/// Breaks: wait for the last agent; drop the answers of the others.
+#[test]
+fn a_round_ends_in_time_with_what_is_there() -> Outcome {
+    let stuck = format!(
+        r#"grep -q "Who calls it" "$seen/stdin" && exec sleep 60
+{}"#,
+        answers("a guard", 0.01)
+    );
+    let desk = Desk::new(&stuck)?;
+
+    let (folder, ran) = desk.round(Duration::from_secs(3), Cents(100))?;
+
+    for run in &ran.drawn.runs {
+        let late = run.arm.to_string() == "today";
+        assert_eq!(run.ended, if late { Ended::Late } else { Ended::Answered });
+        assert_eq!(run.cents, if late { None } else { Some(2) });
+        assert_eq!(folder.answer(run.number).exists(), !late);
+    }
+    assert_eq!(ran.drawn.runs.len(), 8);
+    assert_eq!(ran.spent.len(), 8);
+    Ok(())
+}
+
+/// Breaks: give each step the whole of the agent's money.
+#[test]
+fn an_agent_whose_money_is_spent_starts_no_further_step() -> Outcome {
+    let desk = Desk::new(&answers("one contract", 0.3))?;
+
+    let (_, ran) = desk.round(MINUTE, Cents(15))?;
+
+    for run in &ran.drawn.runs {
+        let steps = run.arm.to_string() == "two-steps";
+        assert_eq!(run.ended, if steps { Ended::Over } else { Ended::Answered });
+        assert_eq!(run.cents, Some(30));
+    }
+    assert_eq!(desk.seen()?.len(), 8);
+    Ok(())
+}
+
+#[test]
+fn a_claude_that_fails_says_why_and_leaves_no_answer() -> Outcome {
+    let desk = Desk::new("echo 'signed out' >&2; exit 1")?;
+
+    let (folder, ran) = desk.round(MINUTE, Cents(100))?;
+
+    for run in &ran.drawn.runs {
+        assert!(
+            matches!(&run.ended, Ended::Failed(why) if why.contains("signed out")),
+            "{run:?}"
+        );
+        assert!(!folder.answer(run.number).exists());
+    }
+    Ok(())
+}
+
+/// Breaks: start the other arms, whose numbers mean nothing without today's.
+#[test]
+fn a_round_whose_role_is_asked_nothing_today_starts_no_agent() -> Outcome {
+    let desk = Desk::new(&answers("a guard", 0.01))?;
+    let folder = desk.research()?.next_round()?;
+
+    let refused = desk.ran(&folder, None, MINUTE, Cents(100));
+
+    assert!(matches!(refused, Err(RoundError::Unasked(role)) if role == "developer"));
+    assert!(desk.seen()?.is_empty());
+    Ok(())
+}

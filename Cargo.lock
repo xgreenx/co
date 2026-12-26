@@ -773,6 +773,9 @@ name = "co-research"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-fixtures",
+ "co-review",
+ "co-staff",
  "serde",
  "serde_json",
  "tempfile",
