@@ -1,5 +1,6 @@
 //! The entry points that a program shows by itself: what it hands to a server or starts beside itself, what an attribute
-//! or an `extern` opens to other programs, the methods of a remote interface, and a library's public functions.
+//! or an `extern` opens to other programs, the options that it builds, the methods of a remote interface, and a library's
+//! public functions.
 
 use crate::{
     Kind,
@@ -8,7 +9,10 @@ use crate::{
         is_public,
     },
     arguments::Arguments,
-    build::Items,
+    build::{
+        Items,
+        program,
+    },
     scip::Occurrence,
     texts::Texts,
 };
@@ -21,6 +25,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     ops::RangeInclusive,
     sync::LazyLock,
 };
@@ -65,6 +70,41 @@ const REGISTERS: &[&str] = &[
     "register_method",
     "register_subscription",
 ];
+/// The words by which an entry point is known, each once.
+pub(crate) struct Words<'w>(Vec<&'w str>);
+
+impl<'w> Words<'w> {
+    /// How many of them are told; the others are counted.
+    const TOLD: usize = 3;
+
+    pub(crate) fn of(all: impl IntoIterator<Item = &'w str>) -> Words<'w> {
+        let mut words = Vec::new();
+        for word in all {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        Words(words)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Display for Words<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (told, more) = self.0.split_at(self.0.len().min(Words::TOLD));
+        f.write_str(&told.join(", "))?;
+        match more.len() {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
+/// The packages that hold clap's builder.
+const CLAP: [&str; 2] = ["clap", "clap_builder"];
 /// The traits by which a library hands on a message, an event or a request.
 const HANDLERS: [&str; 4] = ["EventHandler", "Handler", "MessageHandler", "Service"];
 /// Traits that nearly every type has. Whoever holds the type is told, and that says more than the library that calls them.
@@ -201,6 +241,7 @@ impl<'s> Doors<'_, '_, 's> {
     pub(crate) fn all(&self) -> Vec<Door> {
         let mut doors = self.opened();
         doors.extend(self.handed());
+        doors.extend(self.built());
         doors.extend(self.offered());
         doors
     }
@@ -330,6 +371,61 @@ impl<'s> Doors<'_, '_, 's> {
             doors.extend(found);
         }
         doors
+    }
+
+    /// The functions that build options with clap's `Arg::new`, each by its program and the first of its options.
+    fn built(&self) -> Vec<Door> {
+        let mut options: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+        for document in &self.items.code.documents {
+            let Some(text) = self.items.code.texts.get(document.file) else {
+                continue;
+            };
+            let arguments = Arguments::of(text);
+            for name in document.names.iter().filter(|name| name.defines.is_none()) {
+                let symbol = self.items.code.symbols.get(name.symbol);
+                let builds = symbol.is_some_and(|symbol| {
+                    CLAP.contains(&symbol.package)
+                        && symbol.name() == "new"
+                        && symbol.implements().is_some_and(|(of, _)| of == "Arg")
+                });
+                if !builds {
+                    continue;
+                }
+                let Some(item) = self.items.around(document.file, name.line) else {
+                    continue;
+                };
+                let told = arguments
+                    .named(name.line, name.column, "new")
+                    .into_iter()
+                    .filter_map(|at| {
+                        arguments.string(&arguments.after(at + "new".len())?)
+                    });
+                options.entry(item).or_default().extend(told);
+            }
+        }
+        let doors = options.into_iter().filter_map(|(number, options)| {
+            let item = self
+                .items
+                .items
+                .get(number as usize)
+                .filter(|item| !item.test)?;
+            let program = program(&item.at.file, self.items.symbol(number)?.package);
+            let words = Words::of(options.iter().copied());
+            Some(Door {
+                item: number,
+                kind: Kind::Command,
+                // A program may name each by a constant.
+                name: match words.is_empty() {
+                    true => format!("{program} with options"),
+                    false => format!("{program} with {words}"),
+                },
+                tested: self.items.is_tested(number)
+                    || options
+                        .iter()
+                        .any(|option| self.speaks(&format!("--{option}"))),
+            })
+        });
+        doors.collect()
     }
 
     /// The public functions of the packages that no program of the repository uses: their callers are elsewhere.

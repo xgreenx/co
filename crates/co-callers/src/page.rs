@@ -7,7 +7,10 @@ use crate::{
     Kind,
     arguments::Arguments,
     build::Items,
-    doors::Door,
+    doors::{
+        Door,
+        Words,
+    },
     scip::{
         Document,
         Occurrence,
@@ -28,8 +31,6 @@ use std::{
 
 /// What the browser calls to have a listener called.
 const LISTENS: &str = "addEventListener";
-/// How many buttons the name of one entry point tells.
-const NAMED: usize = 3;
 
 /// A function that hands one of its arguments on as a listener.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -309,21 +310,13 @@ impl Heard<'_> {
 
     /// The words on its buttons; without any the events, and the name `own` of what hears them.
     fn name(&self, own: &str) -> String {
-        let mut words: Vec<&str> = Vec::new();
-        for one in &self.words {
-            if !words.contains(&one.as_str()) {
-                words.push(one);
-            }
-        }
-        let more = words.len().saturating_sub(NAMED);
-        words.truncate(NAMED);
-        match (words.is_empty(), more) {
-            (true, _) => {
+        let words = Words::of(self.words.iter().map(String::as_str));
+        match words.is_empty() {
+            true => {
                 let events: Vec<&str> = self.events.iter().copied().collect();
                 format!("{} in {own}", events.join(", "))
             }
-            (false, 0) => words.join(", "),
-            (false, more) => format!("{} and {more} more", words.join(", ")),
+            false => words.to_string(),
         }
     }
 }
