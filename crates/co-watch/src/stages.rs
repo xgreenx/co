@@ -346,7 +346,7 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         learned?;
         match unread.is_empty() {
             true => Ok(()),
-            false => Err(Refusal::new(unread.to_string())),
+            false => Err(Refusal::new(format!("not every merge was read: {unread}"))),
         }
     }
 }
