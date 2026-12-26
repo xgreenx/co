@@ -1341,21 +1341,17 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     assert_ne!(standings.changes(), before);
     assert!(look());
 
-    let asks = || {
-        github
-            .batched(Batch::MergeStates)
-            .iter()
-            .filter(|pr| **pr == ASIDE)
-            .count()
-    };
-    let asked = asks();
-    assert!(look());
-    assert_eq!(asks(), asked, "nothing moved");
     let before = standings.changes();
     standings.ask(&pull(ASIDE));
     assert!(standings.changes() != before && !standings.hears());
+    standings.hear(&event(Kind::Push));
     assert!(look());
-    assert_eq!(asks(), asked + 1);
+    assert_eq!(github.batched(Batch::MergeStates).len(), 2, "the repository moved");
+    standings.ask(&pull(ASIDE));
+    for _ in 0..2 {
+        assert!(look());
+        assert_eq!(github.batched(Batch::MergeStates), [ASIDE], "that one alone, once");
+    }
 
     let gone = AwaitedDone {
         n: 1,
