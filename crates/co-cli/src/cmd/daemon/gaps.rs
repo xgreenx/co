@@ -28,10 +28,8 @@ use sha2::{
 };
 
 use crate::cmd::{
-    hook::{
-        closed::Walked,
-        shelltoml::ShellToml,
-    },
+    daemon::closedplaces::Walked,
+    hook::shelltoml::ShellToml,
     lock::Ways,
 };
 

@@ -37,10 +37,7 @@ use co_roles::roles::{
 };
 
 use super::expected::FILE;
-use crate::cmd::hook::{
-    closed::Closed,
-    triggers::Table,
-};
+use crate::cmd::hook::triggers::Table;
 
 /// The task pin a brief names here; a line writes `{pin}`.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -48,8 +45,8 @@ const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const PERSONALITY: &str = "ffffffffffffffffffffffffffffffffffffffff";
 /// The pull request a review brief is for; `{pr}`.
 const PR: &str = "https://github.com/ada/company/pull/5";
-/// The home a closed line is read in; `{home}`.
-pub(crate) const HOME: &str = "/Users/someone";
+/// A made-up home; `{home}`.
+const HOME: &str = "/Users/someone";
 /// The letters and digits that `{36}` stands for, repeated.
 const LETTERS: &str = "a1B2c3D4e5F6";
 
@@ -101,7 +98,6 @@ pub(crate) struct Checkout {
     pub(crate) catalog: Catalog,
     pub(crate) config: Config,
     pub(crate) limits: StaffLimits,
-    pub(crate) closed: Closed,
     pub(crate) table: Table,
     pub(crate) names: Names,
 }
@@ -120,7 +116,6 @@ impl Checkout {
             table: Table::of(&build).map_err(|e| refused("triggers.toml", &e))?,
             names: Names::of(&build, home, env.clone())
                 .map_err(|e| refused("the names", &e))?,
-            closed: Closed::of(root, Path::new(HOME))?,
             root: root.to_owned(),
             build,
         })

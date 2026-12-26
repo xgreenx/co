@@ -371,7 +371,7 @@ fn a_command_that_picks_tests_says_which() {
     }
 }
 
-/// Breaks: leave out the list, the free programs or the words after `--`.
+/// Breaks: leave out the free programs or the words after `--`.
 #[test]
 fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
     let read = |settings: &str| {
@@ -379,10 +379,6 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         fs::write(folder.path().join("lanes.toml"), settings).expect("the settings");
         Lanes::of(&Build::at(folder.path())).expect("they read")
     };
-    assert!(
-        !lanes().queued_only(&words("cargo test")),
-        "no list, no refusal"
-    );
     let some = read(&format!("by_hand = [\"cargo check\"]\n{SETTINGS}"));
     for (line, queued) in [
         ("cargo test --workspace", true),
@@ -396,7 +392,7 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         ("git status", false),
         ("cargo run -p engine", false),
     ] {
-        assert_eq!(some.queued_only(&words(line)), queued, "{line}");
+        assert_eq!(some.queues(&words(line)), queued, "{line}");
     }
     let builds =
         "by_hand = [\"cargo fmt\"]\nprograms = [\"cargo build\", \"cargo fmt\"]\n";
@@ -406,7 +402,7 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         ("cargo run --help", false),
         ("cargo run -p engine --example turns -- 3", true),
     ] {
-        assert_eq!(read(builds).queued_only(&words(line)), queued, "{line}");
+        assert_eq!(read(builds).queues(&words(line)), queued, "{line}");
     }
     for (line, build, start) in [
         (

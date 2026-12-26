@@ -1,6 +1,9 @@
-//! The list of the places that the settings close at any depth: a walk makes it anew each hour, and once the settings
-//! change. The list that a daemon left serves the next one until then. A walk opens the folders that changed since the
+//! The list of the places that the lock closes at any depth, for the look for second names of them: a walk makes it anew
+//! each hour, and once the lock's table changes. The list that a daemon left serves the next one until then. A walk opens the folders that changed since the
 //! last one alone.
+
+mod folders;
+mod places;
 
 use std::{
     fs,
@@ -16,6 +19,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Home,
     Refusal,
 };
@@ -27,20 +31,23 @@ use co_watch::duty::{
 };
 use jiff::Timestamp;
 
-use crate::cmd::hook::closed::{
-    Closed,
-    Places,
-    SETTINGS,
+use crate::cmd::hook::shelltoml::{
+    FILE,
+    ShellToml,
 };
+
+pub use folders::Walk;
+pub use places::Places;
+pub(crate) use places::Walked;
 
 /// How long after a walk began the next one does.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// The duty that keeps the list.
 pub struct ClosedPlaces {
-    /// The company's checkout, whose settings name the closed paths.
-    pub main: PathBuf,
-    /// The home that their paths are under.
+    /// The `build` folder of the company's checkout, whose table names the places.
+    pub build: PathBuf,
+    /// The home that they are under.
     pub home: Home,
     /// The daemon's folder, which the list lies in.
     pub state: PathBuf,
@@ -52,26 +59,25 @@ pub struct ClosedPlaces {
 impl ClosedPlaces {
     /// How long the list in place still serves at `now`; none where the next walk is due.
     fn serves(&self, now: Timestamp) -> Option<Duration> {
-        let settings = fs::metadata(self.main.join(SETTINGS)).ok()?;
-        let age = Places::read(&self.state, now)?.age(&settings, now)?;
+        let table = fs::metadata(self.build.join(FILE)).ok()?;
+        let age = Places::read(&self.state, now)?.age(&table, now)?;
         EVERY.checked_sub(age).filter(|left| !left.is_zero())
     }
 
-    /// Walks, and puts the list in place whole; once more where the settings changed meanwhile.
-    fn list(main: &Path, home: &Home, state: &Path) -> Result<(), Refusal> {
+    /// Walks, and puts the list in place whole; once more where the table changed meanwhile.
+    fn list(build: &Path, home: &Home, state: &Path) -> Result<(), Refusal> {
         if let Err(error) = ThisThread::background() {
             tracing::warn!(%error, "the walk for the closed places goes at the daemon's own priority");
         }
-        let settings = || fs::read(main.join(SETTINGS)).map_err(Refusal::of);
+        let table = || ShellToml::of(&Build::at(build.to_owned())).map_err(Refusal::of);
         loop {
-            let (began, read) = (Timestamp::now(), settings()?);
-            let closed = Closed::of(main, home.path())?
-                .listed_in(Some(state.to_owned()), Timestamp::now());
-            let mut walk = closed.places(began)?;
+            let (began, read) = (Timestamp::now(), table()?);
+            let places = read.lock.as_ref().map_or(&[][..], |lock| &lock.places);
+            let mut walk = Walk::of(places, home.path(), state, began)?;
             walk.save(state)?;
             let (folders, opened) = walk.counts();
             tracing::info!(took = %Timestamp::now().duration_since(began), folders, opened, "the closed places are listed");
-            if settings()? == read {
+            if table()? == read {
                 return Ok(());
             }
         }
@@ -89,7 +95,7 @@ impl Duty for ClosedPlaces {
     }
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.main.join(SETTINGS)]
+        vec![ShellToml::followed(&self.build)]
     }
 
     /// Starts the next walk, unless one goes on still or the list serves, and says how the last one failed.
@@ -106,11 +112,13 @@ impl Duty for ClosedPlaces {
         if self.serves(now).is_some() {
             return last.map(|()| Vec::new());
         }
-        let (main, home, state) =
-            (self.main.clone(), self.home.clone(), self.state.clone());
+        let (build, home, state) =
+            (self.build.clone(), self.home.clone(), self.state.clone());
         let walk = thread::Builder::new()
             .name("co closed places".to_owned())
-            .spawn(move || Part::here().does(|| ClosedPlaces::list(&main, &home, &state)))
+            .spawn(move || {
+                Part::here().does(|| ClosedPlaces::list(&build, &home, &state))
+            })
             .map_err(|e| Refusal::new(format!("the walk for the closed places: {e}")))?;
         self.walk = Some(walk);
         last.map(|()| Vec::new())

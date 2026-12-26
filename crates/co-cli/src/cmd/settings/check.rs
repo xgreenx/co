@@ -68,9 +68,9 @@ use crate::{
     Cli,
     cmd::{
         hook::{
-            closed::SETTINGS,
             settings::{
                 Printed,
+                SETTINGS,
                 Standings,
             },
             shelltoml::{

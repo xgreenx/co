@@ -2,6 +2,7 @@ use co_core::Refusal;
 
 use super::Starting;
 use crate::cmd::daemon::{
+    BUILD,
     closedplaces::ClosedPlaces,
     common::Common,
 };
@@ -11,7 +12,7 @@ impl Starting<'_> {
     pub(crate) fn closed_places(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         let closed = ClosedPlaces {
-            main: daemon.main.clone(),
+            build: daemon.main.join(BUILD),
             home: daemon.home.clone(),
             state: daemon.home.state_dir(&daemon.id),
             walk: None,

@@ -673,7 +673,6 @@ impl Setting {
     fn switches(self) -> &'static [&'static str] {
         match self {
             Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
-            Setting::Shell => &["closed"],
             _ => &[],
         }
     }

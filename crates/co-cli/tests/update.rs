@@ -2768,15 +2768,12 @@ fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
     let build = Build::at(sample.0.path());
     let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
-    let slips = [
-        (
-            Setting::Routing,
-            "asks_split = false",
-            "ask_split = true",
-            "asks_split",
-        ),
-        (Setting::Shell, "closed = false", "close = true", "closed"),
-    ];
+    let slips = [(
+        Setting::Routing,
+        "asks_split = false",
+        "ask_split = true",
+        "asks_split",
+    )];
     for (setting, line, slip, switch) in slips {
         assert_eq!(unsaid(setting), Vec::<&str>::new(), "{setting}");
         let file = sample.0.path().join(setting.file());

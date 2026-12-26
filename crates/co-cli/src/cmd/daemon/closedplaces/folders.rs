@@ -47,8 +47,8 @@ const CALM: SignedDuration = SignedDuration::from_secs(2);
 /// What a walk went by: one that goes by something else finds other places in the same folders.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Course {
-    /// What the rules close at any depth.
-    pub(crate) rules: Vec<Deep>,
+    /// What it looked for.
+    pub(crate) sought: Vec<Deep>,
     /// The folders closed with all that is in them.
     pub(crate) shut: Vec<String>,
     /// The names of the folders that it passed.
