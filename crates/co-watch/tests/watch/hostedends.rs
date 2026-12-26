@@ -166,7 +166,11 @@ fn a_run_whose_answer_does_not_read_keeps_no_other_waiting() {
         let mut case = Case::new();
         for (id, commit) in (7..).zip(&commits) {
             case.commit = commit.clone();
-            case.run(id, RunEvent::Other, &[(FIRST, 1, Some(Conclusion::Failure))]);
+            case.run(
+                id,
+                RunEvent::Other,
+                &[(FIRST, 1, Some(Conclusion::Failure))],
+            );
             if *commit == commits[readable] {
                 case.log(id, LOG);
             }
