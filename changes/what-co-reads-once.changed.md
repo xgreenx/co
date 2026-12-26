@@ -4,5 +4,5 @@
   under two seconds instead of 25.
 - **The task store's commits go to GitHub together:** the next push waits until 30 seconds after the one before and takes
   along what was written meanwhile. git's upkeep of the store runs once in 20 pushes, and a write starts no publisher while
-  one is at work. `co task
-  list` names commits that wait once the oldest waited a minute.
+  one is at work.
+- **`co task list` names commits that wait** only once the oldest waited a minute.
