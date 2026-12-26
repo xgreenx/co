@@ -5,7 +5,10 @@ use std::{
     sync::Arc,
 };
 
-use co_core::Clock;
+use co_core::{
+    Clock,
+    daemon::Handler,
+};
 use co_ledger::{
     Projects,
     notes::Showings,
@@ -24,6 +27,11 @@ use co_page::{
     roles::{
         Commits,
         RoleSetups,
+    },
+    stream::{
+        Lately,
+        RecentDay,
+        Source,
     },
     stumble::Stumbles,
     switches::Switched,
@@ -50,15 +58,6 @@ impl Common<'_> {
         let Daemon {
             home, store, id, ..
         } = self.daemon;
-        let setups = RoleSetups {
-            main: self.daemon.main.clone(),
-            settings: self.daemon.settings.clone(),
-            build: self.daemon.build.clone(),
-            skills: home.claude_skills(),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-            commits: Commits::default(),
-        };
         let build = self.daemon.build.clone();
         let boards = Boards {
             store: Arc::clone(store.reading()),
@@ -80,26 +79,11 @@ impl Common<'_> {
             settings: self.daemon.settings.clone(),
         };
         let standings = self.daemon.standings(&self.room);
-        let gripes = GripeList {
-            store: Arc::clone(store.reading()),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-        };
-        let learned = LiveNotes {
-            store: Arc::clone(store.reading()),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-            shown: Showings::log(&self.daemon.home),
-        };
         let decisions = EveryDecision {
             ledger: Arc::clone(&self.ledger),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
-        };
-        let days = Days {
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
         };
         let looks = Looks {
             build: self.daemon.build.clone(),
@@ -115,23 +99,77 @@ impl Common<'_> {
             &home.state_dir(id),
         );
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
-        let switched = Switched {
-            staff: self.staff.clone(),
-            quiet: self.daemon.quiet_file(),
-        };
         vec![
-            Arc::new(setups),
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),
-            Arc::new(gripes),
-            Arc::new(learned),
             Arc::new(decisions),
-            Arc::new(days),
             Arc::new(looks),
             Arc::new(stumbles),
             Arc::new(follows),
-            Arc::new(switched),
         ]
+    }
+
+    /// The handlers whose answers the page's stream tells too: the switches, the notes, the gripes, the wishes, the
+    /// roles and the day, each one handler for its route and its topic; and the messages between members.
+    pub fn streamed(&self) -> Streamed {
+        let Daemon { home, store, .. } = self.daemon;
+        let mut streamed = Streamed::default();
+        streamed.add(Switched {
+            staff: self.staff.clone(),
+            quiet: self.daemon.quiet_file(),
+        });
+        streamed.add(LiveNotes {
+            store: Arc::clone(store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            shown: Showings::log(home),
+        });
+        streamed.add(GripeList {
+            store: Arc::clone(store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        });
+        streamed.add(self.wishes());
+        streamed.add(RoleSetups {
+            main: self.daemon.main.clone(),
+            settings: self.daemon.settings.clone(),
+            build: self.daemon.build.clone(),
+            skills: home.claude_skills(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            commits: Commits::default(),
+        });
+        let days = Arc::new(Days {
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        });
+        streamed.handlers.push(days.clone());
+        streamed.sources.push(Arc::new(RecentDay {
+            days,
+            clock: self.clock.clone(),
+        }));
+        streamed.sources.push(Arc::new(Lately {
+            messages: Arc::clone(&self.carried),
+            clock: self.clock.clone(),
+        }));
+        streamed
+    }
+}
+
+/// Handlers that serve a route of their own and tell a topic of the page's stream.
+#[derive(Default)]
+pub struct Streamed {
+    /// Each as the handler of its route.
+    pub handlers: Handlers,
+    /// Each as the source of its topic.
+    pub sources: Vec<Arc<dyn Source>>,
+}
+
+impl Streamed {
+    fn add<H: Handler + Source + 'static>(&mut self, handler: H) {
+        let handler = Arc::new(handler);
+        self.handlers.push(handler.clone());
+        self.sources.push(handler);
     }
 }

@@ -29,6 +29,7 @@ use co_core::{
     At,
     Clock,
     MemberName,
+    NoteId,
     Refusal,
     TaskId,
     Whole as _,
@@ -38,6 +39,7 @@ use co_core::{
     },
 };
 use co_disk::KindName;
+use co_ledger::gripes::GripeId;
 use co_messages::{
     messages::{
         mailroom::Mailroom,
@@ -47,7 +49,10 @@ use co_messages::{
             Room,
         },
     },
-    traffic::OpenAsk,
+    traffic::{
+        Moved as Message,
+        OpenAsk,
+    },
 };
 use co_shown::Line;
 use co_store::order::Subtask;
@@ -58,8 +63,10 @@ use serde::{
 };
 
 pub use topics::{
+    Lately,
     OpenMail,
     OpenWork,
+    RecentDay,
     Source,
     Told,
     Topic,
@@ -67,6 +74,7 @@ pub use topics::{
 };
 
 use crate::{
+    day::Happened,
     disk::{
         DiskFacts,
         ShownKind,
@@ -75,6 +83,7 @@ use crate::{
         DEAF,
         Waiting,
     },
+    gripes::ShownGripe,
     link::PrLink,
     mail::TaskMail,
     members::Member,
@@ -83,11 +92,14 @@ use crate::{
         MergedRequest,
         Switched,
     },
+    notes::LiveNote,
+    roles::RoleSetup,
     runs::{
         QueuedRun,
         Tested,
     },
     stream::topics::Moved,
+    switches::Switches,
     table::{
         EpicFacts,
         RowFacts,
@@ -109,6 +121,7 @@ use crate::{
         WaitingList,
         WaitingRef,
     },
+    wishes::Wish,
 };
 
 /// How many entries that went are remembered. Whoever was away for more gets the whole.
@@ -240,6 +253,32 @@ pub enum Entry {
     Disk(Box<DiskFacts>),
     /// What could go from the disk, of one kind.
     DiskKind(Box<ShownKind>),
+    /// Whether all work is stopped, and whether this machine builds quietly.
+    Switches(Switches),
+    /// What holds for all notes.
+    Notes(NotesHead),
+    /// A note in force.
+    Note(Box<LiveNote>),
+    /// The gripes, in their order.
+    Gripes(Vec<GripeId>),
+    /// A gripe.
+    Gripe(Box<ShownGripe>),
+    /// What holds for all the owner's wishes.
+    Wishes(WishesHead),
+    /// A wish of the owner.
+    Wish(Box<Wish>),
+    /// What holds for all roles.
+    Roles(RolesHead),
+    /// A role's setup.
+    Role(Box<RoleSetup>),
+    /// What holds for the messages of the last [`Lately::WINDOW`].
+    Messages(MessagesHead),
+    /// A message that went from a member to others.
+    Message(Box<Message>),
+    /// What holds for the tasks' events of the last [`RecentDay::WINDOW`].
+    Day(DayHead),
+    /// An event of a task.
+    Happened(Box<DayEvent>),
     /// This topic could not be read: what else is held of it is old, or missing.
     Unread(Topic),
 }
@@ -296,6 +335,32 @@ pub enum Key {
     Disk,
     /// The [`Entry::DiskKind`] of this kind.
     DiskKind(KindName),
+    /// [`Entry::Switches`].
+    Switches,
+    /// [`Entry::Notes`].
+    Notes,
+    /// The [`Entry::Note`] of this id.
+    Note(NoteId),
+    /// [`Entry::Gripes`].
+    Gripes,
+    /// The [`Entry::Gripe`] of this id.
+    Gripe(GripeId),
+    /// [`Entry::Wishes`].
+    Wishes,
+    /// The [`Entry::Wish`] so named.
+    Wish(WishKey),
+    /// [`Entry::Roles`].
+    Roles,
+    /// The [`Entry::Role`] of this key.
+    Role(Line),
+    /// [`Entry::Messages`].
+    Messages,
+    /// The [`Entry::Message`] of this id.
+    Message(MessageId),
+    /// [`Entry::Day`].
+    Day,
+    /// The [`Entry::Happened`] of this task at this moment, by its place among those of the moment.
+    Happened(TaskId, At, usize),
     /// The [`Entry::Unread`] of this topic.
     Unread(Topic),
 }
@@ -317,6 +382,13 @@ impl Key {
             Key::Mail(_) | Key::Ask(..) => Topic::Mail,
             Key::Waits | Key::Item(_) | Key::Blocker(_) | Key::Pressed(_) => Topic::Waits,
             Key::Disk | Key::DiskKind(_) => Topic::Disk,
+            Key::Switches => Topic::Switches,
+            Key::Notes | Key::Note(_) => Topic::Notes,
+            Key::Gripes | Key::Gripe(_) => Topic::Gripes,
+            Key::Wishes | Key::Wish(_) => Topic::Wishes,
+            Key::Roles | Key::Role(_) => Topic::Roles,
+            Key::Messages | Key::Message(_) => Topic::Messages,
+            Key::Day | Key::Happened(..) => Topic::Day,
             Key::Unread(topic) => *topic,
         }
     }
@@ -450,6 +522,85 @@ pub struct OffUntil {
     pub until: At,
 }
 
+/// What holds for all notes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesHead {
+    /// The live notes, in their order.
+    pub notes: Vec<NoteId>,
+    /// How many wait for a reader, and are shown to no one.
+    pub waiting: usize,
+    /// How many lines of the notes and of their showings do not read, so that something is missing here.
+    pub unread: usize,
+}
+
+/// What holds for all the owner's wishes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WishesHead {
+    /// The wishes, in the list's order.
+    pub wishes: Vec<WishKey>,
+    /// How many plans a wish names cannot be read.
+    pub unread: usize,
+}
+
+/// What names a wish: where it stands in the list, and its words.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct WishKey {
+    /// The heading its table stands under.
+    pub section: Option<Line>,
+    /// Its number in its table.
+    pub number: Option<u32>,
+    /// It, in the list's words.
+    pub wish: Line,
+}
+
+impl WishKey {
+    /// That of `wish`.
+    pub(crate) fn of(wish: &Wish) -> WishKey {
+        WishKey {
+            section: wish.section.clone(),
+            number: wish.number,
+            wish: wish.wish.clone(),
+        }
+    }
+}
+
+/// What holds for the messages of the last [`Lately::WINDOW`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessagesHead {
+    /// Whether more were logged than an answer of `msg.traffic` holds, so that the newest are missing.
+    pub more: bool,
+}
+
+/// What holds for the tasks' events of the last [`RecentDay::WINDOW`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayHead {
+    /// The title of each task they name; a title the page may not show is missing.
+    pub titles: BTreeMap<TaskId, Line>,
+    /// Whether more happened than an answer of `page.day` holds, so that the newest are missing.
+    pub more: bool,
+    /// How many of the tasks have a log that cannot be read, whose events are missing here.
+    pub unread: usize,
+}
+
+/// An event of a task, by its place among those of its task at its moment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayEvent {
+    /// Its place, the first 0.
+    pub n: usize,
+    /// It.
+    #[serde(flatten)]
+    pub happened: Happened,
+}
+
+/// What holds for all roles.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolesHead {
+    /// The roles by their keys, in their order.
+    pub roles: Vec<Line>,
+    /// How many roles are missing as `main` holds no prompt for them.
+    pub unread: usize,
+}
+
 impl Entry {
     /// What names it.
     pub fn key(&self) -> Key {
@@ -478,6 +629,21 @@ impl Entry {
             Entry::Pressed(list) => Key::Pressed(list.list),
             Entry::Disk(_) => Key::Disk,
             Entry::DiskKind(kind) => Key::DiskKind(kind.kind),
+            Entry::Switches(_) => Key::Switches,
+            Entry::Notes(_) => Key::Notes,
+            Entry::Note(note) => Key::Note(note.id),
+            Entry::Gripes(_) => Key::Gripes,
+            Entry::Gripe(gripe) => Key::Gripe(gripe.id),
+            Entry::Wishes(_) => Key::Wishes,
+            Entry::Wish(wish) => Key::Wish(WishKey::of(wish)),
+            Entry::Roles(_) => Key::Roles,
+            Entry::Role(role) => Key::Role(role.id.clone()),
+            Entry::Messages(_) => Key::Messages,
+            Entry::Message(message) => Key::Message(message.id),
+            Entry::Day(_) => Key::Day,
+            Entry::Happened(event) => {
+                Key::Happened(event.happened.task.clone(), event.happened.at, event.n)
+            }
             Entry::Unread(topic) => Key::Unread(*topic),
         }
     }
