@@ -296,7 +296,7 @@ impl Hall {
         let line = change.line()?;
         self.folder
             .store()
-            .write(|write| write.add_lines(FOLDER, &[line.clone()], kind))?;
+            .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), kind))?;
         Ok(())
     }
 }
