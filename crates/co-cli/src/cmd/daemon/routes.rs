@@ -86,7 +86,7 @@ use co_staff::staff::Standings;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::roster::Callers;
-use co_watch::calls::CalledSends;
+use co_watch::calls::{CalledSends, HearRoute, SeatTakes, TakeRoute};
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
@@ -456,6 +456,15 @@ impl Common<'_> {
             sending: sending.clone(),
             board: self.board.clone(),
         };
+        let takes = SeatTakes {
+            board: self.board.clone(),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: Arc::<KeptStaff>::clone(&self.staff),
+                clock: self.clock.clone(),
+                limits: self.limits.clone(),
+            },
+        };
         let givens = Givens {
             records: Records::of(home, id),
             mirrors: self.daemon.mirrors(MIRRORS),
@@ -471,6 +480,8 @@ impl Common<'_> {
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
+            Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
+            Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),

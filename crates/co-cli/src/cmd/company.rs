@@ -66,7 +66,7 @@ use co_store::spec::Spec;
 use co_store::steps::RowLists;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Step, Task, TaskFile, Tasks, Who};
-use co_watch::calls::CallsRoute;
+use co_watch::calls::{CallsRoute, TakeRoute};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
@@ -1159,6 +1159,13 @@ pub enum PrArgs {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
     },
+    /// Take a review: the seat of this PR that is open to your role, or without a link the one that has waited longest.
+    /// It prints what the ask says that you get for it, and your verdict ends that ask. A second time, for a review of
+    /// yours that takes longer, it keeps the seat for as long again.
+    Take {
+        /// https://github.com/<owner>/<repo>/pull/<n>
+        url: Option<PullRequestRef>,
+    },
     /// How many pull requests stand in each half of the lot of build/questions.toml, and how many of each a review
     /// asked for changes, once both halves are full.
     Halves,
@@ -1509,7 +1516,7 @@ impl Command for PrArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             // It records which questions it put, and waits on nothing.
-            PrArgs::Diff(_) => QueueCheck::Resolve,
+            PrArgs::Diff(_) | PrArgs::Take { .. } => QueueCheck::Resolve,
             PrArgs::State { .. } | PrArgs::Halves => QueueCheck::Read,
             PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } | PrArgs::Unhold { .. } => QueueCheck::Forward,
             PrArgs::Hold { .. } => QueueCheck::Stop(Stop::Hold),
@@ -1530,7 +1537,7 @@ impl Command for PrArgs {
             ),
             PrArgs::Link { url, row, .. } => Some(About::requests([url]).rows(row)),
             PrArgs::Tag { url, .. } | PrArgs::Unhold { url } => Some(About::requests([url])),
-            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves | PrArgs::Hold { .. } => None,
+            PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Take { .. } | PrArgs::Halves | PrArgs::Hold { .. } => None,
         }
     }
 
@@ -1600,6 +1607,10 @@ impl PrArgs {
                 for seat in seats.unwrap_or_default() {
                     post.out.print(format_args!("{seat}\n"))?;
                 }
+            }
+            PrArgs::Take { url } => {
+                let ask = ask::<TakeRoute>(post.place.daemon()?, &url, ANSWER)?;
+                post.out.print(format_args!("yours: {ask}\n"))?;
             }
             PrArgs::Halves => post.out.print(post.place.looking()?.halves()?)?,
             PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
