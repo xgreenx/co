@@ -140,9 +140,14 @@ impl Complete {
 
     /// `desk`, where requests of the company's repo may merge by themselves.
     fn on(desk: Desk) -> Outcome<Desk> {
+        Complete::on_with(desk, "")
+    }
+
+    /// `desk`, where requests of the company's repo may merge by themselves, with `more` rows of the merge gate.
+    fn on_with(desk: Desk, more: &str) -> Outcome<Desk> {
         desk.with_merge_table(&format!(
             "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n\
-             [[gate.merge.self.after_merge]]\nrepo = {REPO:?}\njobs = [\"The page\"]\npaths = [\"web/**\"]\n"
+             [[gate.merge.self.after_merge]]\nrepo = {REPO:?}\njobs = [\"The page\"]\npaths = [\"web/**\"]\n{more}"
         ))
     }
 
@@ -275,7 +280,8 @@ fn a_line_sent_before_its_reviews_waits_in_silence() -> Outcome {
 
 /// Breaks: count a line that merges by itself as one for a person; put a line whose checks still run among the ready;
 /// leave out of a ready line why a person merges it; keep a line from the ready ones for a branch nobody watches or for a
-/// red one whose row lets a merge by hand through; or count red as a person's where its row stops merges.
+/// red one whose row lets a merge by hand through; count red as a person's where its row stops merges; or count a
+/// missing review or an unnamed test run as a person's.
 #[test]
 fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome {
     let by_hand = |request: &Complete| request.found().map(|found| found.by_hand(&request.mains));
@@ -307,6 +313,16 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     let [red_why] = red("Tests on macOS", 7);
     let missing = Some(Hand::Missing(format!("{red_why} (a run that passes there clears it)")));
     assert_eq!(by_hand(&red_trunk)?, missing);
+    let mut unreviewed = Complete::open()?;
+    unreviewed.desk = Complete::on(Desk::open()?)?;
+    unreviewed.line()?.by_itself = None;
+    assert!(matches!(by_hand(&unreviewed)?, Some(Hand::Missing(_))), "{:?}", by_hand(&unreviewed)?);
+    let mut unnamed = Complete::open()?;
+    let tested = format!("[[gate.merge.tested]]\nrepo = {REPO:?}\nglobs = [\"web/**\"]\nrun = \"cargo test -p page\"\n");
+    unnamed.desk = Complete::on_with(Desk::open()?.approved(URL)?, &tested)?;
+    unnamed.changes("web/page.rs");
+    unnamed.line()?.by_itself = None;
+    assert!(matches!(by_hand(&unnamed)?, Some(Hand::Missing(_))), "{:?}", by_hand(&unnamed)?);
     unworded.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
     assert_eq!(
         by_hand(&unworded)?,

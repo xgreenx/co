@@ -175,7 +175,7 @@ impl Leaves {
             | Leaves::Unchecked
             | Leaves::Unwatched(_)
             | Leaves::Unsaid { .. } => true,
-            Leaves::Stop(stop) => !stop.kind.stands(),
+            Leaves::Stop(stop) => stop.kind == StopKind::ToRead,
             Leaves::Red { branch, .. } => !mains
                 .iter()
                 .any(|row| row.stops_merges && row.repo == *repo && row.branch == *branch),
