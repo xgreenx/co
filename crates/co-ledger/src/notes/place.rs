@@ -103,6 +103,16 @@ impl Source {
         }
     }
 
+    /// Where a person finds it: a link, or the id of a decision or a ruling. None for a message or a session, which
+    /// only the members read.
+    pub fn found_at(&self) -> Option<String> {
+        match self {
+            Source::File { repository, path, .. } => Some(format!("https://github.com/{repository}/blob/HEAD/{path}")),
+            Source::Ruling { id } => Some(id.clone()),
+            Source::Decision { .. } | Source::Pull { .. } | Source::Message { .. } | Source::Session(_) => self.link(),
+        }
+    }
+
     /// Its texts, each of which it needs.
     pub(crate) fn texts(&self) -> Vec<&str> {
         match self {
