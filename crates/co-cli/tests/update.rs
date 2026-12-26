@@ -4406,14 +4406,13 @@ fn a_version_that_comes_out_during_the_look_is_tried_then() {
     versions.merged(1);
     let folder = versions.checkout._folder.path().join("co-update/versions");
     let known = folder.join("known.json");
-    // Until this goes, what is out does not read.
-    fs::write(&known, "no table").expect("a file");
+    // The first look for a newer version reads this, and stops at it.
+    assert!(Command::new("mkfifo").arg(&known).status().expect("mkfifo").success());
 
     thread::scope(|scope| {
         let first = scope.spawn(|| versions.go("next").map_err(|e| e.to_string()));
-        // Nothing announces that it waits; one that waits later finds the version at its first look.
-        thread::sleep(Duration::from_secs(3));
-        fs::remove_file(&known).expect("the file");
+        fs::write(&known, "no table").expect("the look reads it");
+        fs::remove_file(&known).expect("the pipe");
         versions.go("next").expect("it knocks");
         first.join().expect("the first one").expect("live");
     });
