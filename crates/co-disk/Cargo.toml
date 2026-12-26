@@ -24,6 +24,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
 rustix.workspace = true
 tempfile.workspace = true
 

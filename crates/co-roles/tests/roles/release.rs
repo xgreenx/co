@@ -6,9 +6,10 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use co_core::{MemberName, RoleNames, Sha};
+use co_fixtures::AnySystem;
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{commit_id, session, step};
-use co_roles::roles::{Members, WorkError};
+use co_roles::roles::{Folders, Members, WorkError};
 use co_store::task::Step;
 
 use super::fixture::Outcome;
@@ -58,7 +59,11 @@ impl Held {
             called: RoleNames::default(),
         };
         let name = name.map(|name| name.parse::<MemberName>().expect("a member's name"));
-        members.release(&self.company.root, task, name.as_ref(), &self.work())
+        let folders = Folders {
+            work: self.work(),
+            runner: &AnySystem,
+        };
+        members.release(&self.company.root, task, name.as_ref(), &folders)
     }
 
     /// Why the release is refused.
