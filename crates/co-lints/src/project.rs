@@ -78,7 +78,9 @@ impl Script<'_> {
                     // A file that a text names is taken whole: a worker's, a test's double, one that is asked for late.
                     let named = self.quoted(node);
                     if !Script::is_source(node)
-                        && (named.starts_with('.') || Script::is_at(named))
+                        && (named.starts_with('.')
+                            || Script::is_at(named)
+                            || Project::aliased(named).is_some())
                     {
                         module.taken.push(Taken {
                             from: named.to_owned(),
@@ -286,6 +288,9 @@ impl Constant {
 pub struct Project {
     /// What each file says, shared by the two sides of a change where it doesn't touch the file.
     modules: BTreeMap<String, Arc<Module>>,
+    /// The files by each way to name them from a folder above them, without the ending: `ui/button` and `button` for
+    /// `src/ui/button.tsx`; `ui` too for `src/ui/index.ts`.
+    tails: HashMap<String, Vec<String>>,
 }
 
 impl Project {
@@ -297,9 +302,35 @@ impl Project {
             let script = Script::of(path, text).ok()?;
             Some((path.to_owned(), Arc::new(script.module())))
         });
-        Project {
-            modules: modules.collect(),
+        Project::new(modules.collect())
+    }
+
+    /// The project of `modules`, with the ways to name each.
+    fn new(modules: BTreeMap<String, Arc<Module>>) -> Project {
+        let mut tails: HashMap<String, Vec<String>> = HashMap::new();
+        for path in modules.keys() {
+            let stem = path
+                .rsplit_once('.')
+                .map_or(path.as_str(), |(stem, _)| stem);
+            let folder = stem.strip_suffix("/index");
+            for stem in iter::once(stem).chain(folder) {
+                let starts =
+                    iter::once(0).chain(stem.match_indices('/').map(|(at, _)| at + 1));
+                for start in starts {
+                    let tail = stem.get(start..).unwrap_or_default().to_owned();
+                    tails.entry(tail).or_default().push(path.clone());
+                }
+            }
         }
+        Project { modules, tails }
+    }
+
+    /// What `from` names below the folder that an alias stands for, as `@/` or `~/` do; none where it names no alias.
+    fn aliased(from: &str) -> Option<&str> {
+        ["@/", "~/"]
+            .iter()
+            .find_map(|alias| from.strip_prefix(alias))
+            .filter(|rest| !rest.is_empty())
     }
 
     /// The project as it was before the change that touches the files `changed`.
@@ -312,15 +343,35 @@ impl Project {
             modules.remove(file.path);
         }
         modules.extend(Project::of(stood).modules);
-        Project { modules }
+        Project::new(modules)
     }
 
-    /// The file that `from`, a text in the file `path`, names: by a way from there, or by the name of one beside it.
-    fn named(&self, path: &str, from: &str) -> Option<&str> {
-        let from = from
-            .split(['?', '#'])
-            .next()
-            .filter(|from| from.starts_with('.') || Script::is_at(from))?;
+    /// The files that `from`, a text in the file `path`, names: by a way from there, by the name of one beside it, or by an
+    /// alias of a folder. Which folder an alias stands for is set where no lint reads, so it names each file that the rest
+    /// of the way fits.
+    fn named(&self, path: &str, from: &str) -> Vec<&str> {
+        let from = from.split(['?', '#']).next().unwrap_or_default();
+        match Project::aliased(from) {
+            Some(rest) => self.tailed(rest),
+            None => self.beside(path, from).into_iter().collect(),
+        }
+    }
+
+    /// The files that end in `rest`, with the ending it has once built, its own or none.
+    fn tailed(&self, rest: &str) -> Vec<&str> {
+        let endings = [".js", ".mjs", ".cjs", ".jsx"].iter().chain(Script::READS);
+        let stem = endings
+            .filter_map(|ending| rest.strip_suffix(ending))
+            .min_by_key(|stem| stem.len())
+            .unwrap_or(rest);
+        let paths = self.tails.get(stem).into_iter().flatten();
+        paths.map(String::as_str).collect()
+    }
+
+    /// The file that `from`, a text in the file `path`, names by a way from there, or by the name of one beside it.
+    fn beside(&self, path: &str, from: &str) -> Option<&str> {
+        let from =
+            Some(from).filter(|from| from.starts_with('.') || Script::is_at(from))?;
         let mut place: Vec<&str> = path.split('/').collect();
         place.pop();
         for step in from.split('/') {
@@ -357,7 +408,7 @@ impl Project {
         while let Some(path) = left.pop() {
             let module = self.modules.get(path);
             let taken = module.iter().flat_map(|module| &module.taken);
-            let next = taken.filter_map(|taken| self.named(path, &taken.from));
+            let next = taken.flat_map(|taken| self.named(path, &taken.from));
             for next in next.collect::<Vec<_>>() {
                 if reached.insert(next) {
                     left.push(next);
@@ -377,13 +428,16 @@ impl Project {
         let mut anywhere: HashSet<&str> = HashSet::new();
         for (path, module) in &self.modules {
             for taken in &module.taken {
-                match (self.named(path, &taken.from), &taken.names) {
-                    (Some(from), None) => drop(whole.insert(from)),
-                    (Some(from), Some(names)) => {
-                        one.extend(names.iter().map(|name| (from, name.as_str())));
-                    }
-                    (None, names) => {
-                        anywhere.extend(names.iter().flatten().map(String::as_str));
+                let named = self.named(path, &taken.from);
+                if named.is_empty() {
+                    anywhere.extend(taken.names.iter().flatten().map(String::as_str));
+                }
+                for from in named {
+                    match &taken.names {
+                        None => drop(whole.insert(from)),
+                        Some(names) => {
+                            one.extend(names.iter().map(|name| (from, name.as_str())));
+                        }
                     }
                 }
             }
