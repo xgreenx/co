@@ -48,6 +48,8 @@ impl Joined {
             format!("Calls may be missing: nobody has tried how the compiler {compiler} writes them.")
         }));
         let mut held = Vec::new();
+        // What a build script writes stands in no file of the repository.
+        let mut nowhere = BTreeSet::new();
         for (number, (_, lists)) in crates.iter().enumerate() {
             let bodies: BTreeSet<&Body<'_>> = lists.iter().flat_map(|list| &list.bodies).collect();
             let mut inner = Vec::new();
@@ -63,7 +65,7 @@ impl Joined {
             }
             for body in inner {
                 // A closure or constant in what a package's macro adds belongs to the function around it.
-                let mut around = iter::successors(outer(body.name), |name| outer(name));
+                let mut around = iter::successors(code.around(number, body.name), |name| code.around(number, name));
                 let holder = around.find_map(|name| named.get(name).cloned());
                 match holder.or_else(|| code.of_macro(body)) {
                     Some(holder) => {
@@ -71,13 +73,18 @@ impl Joined {
                         held.push((number, holder, body));
                     }
                     None if body.calls.is_empty() && body.types.is_empty() => {}
-                    None => joined.gaps.push(format!(
-                        "The calls of `{}` are missing: its place is in no item.",
-                        body.name
-                    )),
+                    None => {
+                        nowhere.insert(body.name);
+                    }
                 }
             }
         }
+        joined.gaps.extend(nowhere.first().map(|name| match nowhere.len() {
+            1 => format!("The calls of `{name}` are missing: its place is in no item."),
+            count => {
+                format!("The calls of {count} functions are missing, such as `{name}`: their places are in no item.")
+            }
+        }));
         // A macro has made names above, so what was looked up before them may be wrong.
         code.known.take();
         let lowered: HashSet<&str> = held.iter().map(|(_, holder, _)| holder.symbol.as_str()).collect();
@@ -734,6 +741,15 @@ impl Crates<'_> {
         let mut sources = self.sources.iter();
         let own = sources.find_map(|source| innermost(source, body.at, |item| item.symbol.ends_with('!')))?;
         Some(own.into())
+    }
+
+    /// The function that the code `name` of the crate `number` stands in. A module may have the name of a function
+    /// beside it, and what it holds is not the function's.
+    fn around<'n>(&self, number: usize, name: &'n str) -> Option<&'n str> {
+        let around = outer(name)?;
+        let unnamed = name.get(around.len()..).is_some_and(|rest| rest.starts_with("::{"));
+        let source = self.sources.get(number)?;
+        (unnamed || !source.modules.contains_key(&segments(around))).then_some(around)
     }
 
     /// The item that `body` of the crate `number` belongs to.

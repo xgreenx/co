@@ -47,7 +47,7 @@ impl Index {
             (Change::read(&since).only_with(&own), Change::whole(&since))
         };
         let new = change
-            .0
+            .files
             .iter()
             .filter(|(_, hunks)| hunks.parts.iter().any(|hunk| !hunk.added.is_empty()));
         let head = Files {
@@ -280,17 +280,18 @@ impl Graph<'_> {
 impl<'d> Change<'d> {
     /// Itself as the lines after it tell it: for an index that knows them.
     fn after(mut self) -> Change<'d> {
-        for hunk in self.0.values_mut().flat_map(|hunks| &mut hunks.parts) {
+        for hunk in self.files.values_mut().flat_map(|hunks| &mut hunks.parts) {
             hunk.old = hunk.new.clone();
         }
         self
     }
 
     /// Its hunks whose new lines `own` changes too.
-    fn only_with(mut self, own: &Change<'_>) -> Change<'d> {
-        self.0.retain(|file, _| own.0.contains_key(file));
-        for (file, hunks) in &mut self.0 {
-            let own = own.0.get(file).map_or(&[][..], |own| &own.parts);
+    fn only_with(mut self, own: &Change<'d>) -> Change<'d> {
+        self.gone.clone_from(&own.gone);
+        self.files.retain(|file, _| own.files.contains_key(file));
+        for (file, hunks) in &mut self.files {
+            let own = own.files.get(file).map_or(&[][..], |own| &own.parts);
             for hunk in &mut hunks.parts {
                 let meets = own
                     .iter()

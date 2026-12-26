@@ -362,12 +362,17 @@ impl Program {
         for (file, text) in FILES {
             program.write(file, text)?;
         }
+        program.lock()?;
+        Ok(program)
+    }
+
+    fn lock(&self) -> Outcome {
         let made = Command::new(env!("CARGO"))
             .args(["generate-lockfile", "--offline"])
-            .current_dir(program.clone.path())
+            .current_dir(self.clone.path())
             .output()?;
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-        Ok(program)
+        Ok(())
     }
 
     fn write(&self, file: &str, text: &str) -> Outcome {
@@ -422,14 +427,14 @@ static INDEX: LazyLock<Vec<u8>> = LazyLock::new(|| {
 
 /// What the program's index answers where `old` becomes `new` in `file`.
 fn reaches(file: &str, old: &str, new: &str) -> Outcome<Reaches> {
-    since(&[], (file, old, new))
+    since(&[], &[(file, old, new)])
 }
 
 /// A text of a file that another one takes the place of.
 type Edit<'e> = (&'e str, &'e str, &'e str);
 
 /// The same where the base has `others` since the index was made. A file whose text becomes empty goes.
-fn since(others: &[Edit<'_>], own: Edit<'_>) -> Outcome<Reaches> {
+fn since(others: &[Edit<'_>], own: &[Edit<'_>]) -> Outcome<Reaches> {
     let clone = tempfile::tempdir()?;
     let write = |file: &str, text: &str| -> Outcome {
         let path = clone.path().join(file);
@@ -441,7 +446,7 @@ fn since(others: &[Edit<'_>], own: Edit<'_>) -> Outcome<Reaches> {
         write(file, text)?;
     }
     let base = clone.path().commit_all("the program");
-    let edit = |(file, old, new): Edit<'_>, what: &str| -> Outcome<String> {
+    let edit = |(file, old, new): Edit<'_>| -> Outcome {
         let path = clone.path().join(file);
         let text = fs::read_to_string(&path)?;
         assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
@@ -449,13 +454,17 @@ fn since(others: &[Edit<'_>], own: Edit<'_>) -> Outcome<Reaches> {
             text if text.is_empty() => fs::remove_file(path)?,
             text => fs::write(path, text)?,
         }
-        Ok(clone.path().commit_all(what))
+        Ok(())
     };
     let mut commit = base.clone();
     for other in others {
-        commit = edit(*other, "another change")?;
+        edit(*other)?;
+        commit = clone.path().commit_all("another change");
     }
-    let head = edit(own, "a change")?;
+    for edited in own {
+        edit(*edited)?;
+    }
+    let head = clone.path().commit_all("a change");
     // The commits here have other times than those of the index: it is asked as that of this base.
     let index = String::from_utf8(INDEX.clone())?;
     let own = Index::read(&INDEX)?.commit().to_string();
@@ -678,7 +687,7 @@ fn tests_that_do_not_compile_are_told_as_missing() -> Outcome {
     )?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
     assert!(
-        index.contains("The tests did not compile, so none of them was read."),
+        index.contains("None of the tests was read: error[E0308]: mismatched types, at shop/tests/plain.rs:3:"),
         "{index}"
     );
     Ok(())
@@ -749,6 +758,48 @@ fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
     Ok(())
 }
 
+/// Break: ask cargo for the libraries of a repository that has none.
+#[test]
+fn programs_without_a_library_have_their_tests_read() -> Outcome {
+    let program = Program::new()?;
+    program.write("Cargo.toml", "[workspace]\nmembers = [\"solo\"]\nresolver = \"3\"\n")?;
+    program.write(
+        "solo/Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    program.write(
+        "solo/src/main.rs",
+        "fn main() {\n    plain();\n}\n\nfn plain() {}\n\n#[test]\nfn a_test() {\n    plain();\n}\n",
+    )?;
+    program.lock()?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains("\"gaps\":[]"), "{index}");
+    Ok(())
+}
+
+/// Break: tell each function that a build script writes by itself; or take those of a module for a part of the function
+/// that has its name.
+#[test]
+fn written_code_is_told_as_missing_in_one_sentence() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "shop/build.rs",
+        "fn main() {
+    let made = |n| format!(\"pub fn made_{n}() {{ crate::plain(); }}\\n\");
+    let to = std::path::Path::new(&std::env::var(\"OUT_DIR\").unwrap()).join(\"made.rs\");
+    std::fs::write(to, (0..5).map(made).collect::<String>()).unwrap();
+}
+",
+    )?;
+    let made = "pub mod made {\n    include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n}\n";
+    program.write("shop/src/lib.rs", &format!("{SHOP}\n{made}"))?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    let gap = "The calls of 5 functions are missing, such as `made::made_0`: their places are in no item.";
+    assert!(index.contains(gap), "{index}");
+    assert_eq!(index.matches("in no item").count(), 1);
+    Ok(())
+}
+
 /// Break: expect a list of each crate that lies in the repository.
 #[test]
 fn a_crate_outside_the_workspace_is_told_as_missing() -> Outcome {
@@ -812,7 +863,7 @@ type Lines = Vec<(String, u32)>;
 
 /// The line at which each caller of the one changed name calls it, and what is missing.
 fn lines(others: &[Edit<'_>]) -> Outcome<(Lines, Vec<String>)> {
-    let reaches = since(others, SIP)?;
+    let reaches = since(others, &[SIP])?;
     let callers = reaches.changed.iter().flat_map(|one| &one.callers);
     let callers = callers.map(|caller| (caller.step.name.clone(), caller.step.at.line));
     Ok((callers.collect(), reaches.gaps))
@@ -822,6 +873,16 @@ fn lines(others: &[Edit<'_>]) -> Outcome<(Lines, Vec<String>)> {
 fn sip_line() -> u32 {
     let before = SHOP.split("cup.sip()").next().unwrap_or_default();
     u32::try_from(before.lines().count()).unwrap_or_default()
+}
+
+/// Break: tell what the change itself takes away as missing from the index.
+#[test]
+fn a_file_that_the_change_takes_away_is_no_gap() -> Outcome {
+    let own = [SIP, ("shop/src/lib.rs", SHOP, "")];
+    assert_eq!(since(&[], &own)?.gaps, Vec::<String>::new());
+    let other = ("lend/src/lib.rs", LEND, &*format!("// One.\n{LEND}"));
+    assert_eq!(since(&[other], &own)?.gaps, Vec::<String>::new());
+    Ok(())
 }
 
 /// Break: move a line by the own change alone.

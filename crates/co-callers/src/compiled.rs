@@ -16,7 +16,9 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 /// How long git, or the compiler asked for its version, may take.
 const ASK: Duration = Duration::from_secs(60);
 /// What is compiled where all of it compiles. `--tests` alone leaves out a program whose own tests are off.
-const TARGETS: [&str; 3] = ["--lib", "--bins", "--tests"];
+const TARGETS: [&str; 2] = ["--bins", "--tests"];
+/// The same of a library. Cargo refuses it where no package has one.
+const LIBRARY: &str = "--lib";
 
 /// Why a repository gave no lists.
 #[derive(Debug, thiserror::Error)]
@@ -59,10 +61,24 @@ struct Built {
     src_path: PathBuf,
 }
 
+impl Built {
+    fn is_library(&self) -> bool {
+        self.kind
+            .iter()
+            .any(|kind| kind.ends_with("lib") || kind == "proc-macro")
+    }
+}
+
 /// What `cargo metadata` says of the checkout.
 #[derive(Debug, Deserialize)]
 struct Metadata {
+    packages: Vec<Package>,
     workspace_members: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Package {
+    targets: Vec<Built>,
 }
 
 /// The checkout as cargo takes it.
@@ -71,6 +87,8 @@ struct Workspace {
     code: PathBuf,
     /// The packages whose crates cargo has the program compile, each by its id.
     members: Vec<String>,
+    /// Whether one of them has a library.
+    library: bool,
 }
 
 impl Workspace {
@@ -89,8 +107,8 @@ pub struct Compiled {
     pub(crate) packages: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, so their crates have no list.
     pub(crate) outside: BTreeSet<String>,
-    /// Whether the tests compiled too.
-    pub(crate) tests: bool,
+    /// Why no test was read; none where they compiled too.
+    pub(crate) no_tests: Option<String>,
 }
 
 /// A clone and the folder that its build is kept in, beside a checkout of its own: the clone stays as it is, with its
@@ -113,15 +131,17 @@ impl Build<'_> {
         fs::create_dir_all(&lists).map_err(io_at(&lists))?;
         self.check_out(commit, runner)?;
         let env = self.env(&lists, runner)?;
-        let (said, tests) = match self.check(&TARGETS, &env, runner) {
-            Ok(said) => (said, true),
-            Err(_) => (self.check(&[], &env, runner)?, false),
+        let workspace = self.workspace(&env, runner)?;
+        let mut targets = TARGETS.to_vec();
+        targets.extend(workspace.library.then_some(LIBRARY));
+        let (said, no_tests) = match self.check(&targets, &env, runner) {
+            Ok(said) => (said, None),
+            Err(refused) => (self.check(&[], &env, runner)?, Some(first_error(&refused))),
         };
         let mut compiled = Compiled {
-            tests,
+            no_tests,
             ..Compiled::default()
         };
-        let workspace = self.workspace(&env, runner)?;
         for message in said
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
@@ -173,10 +193,7 @@ impl Build<'_> {
             package,
             name,
             root: root.to_owned(),
-            library: built
-                .kind
-                .iter()
-                .any(|kind| kind.ends_with("lib") || kind == "proc-macro"),
+            library: built.is_library(),
         };
         into.lists.entry(target).or_default().push(text);
         Ok(())
@@ -219,6 +236,11 @@ impl Build<'_> {
         Ok(Workspace {
             code: self.code().canonicalize().map_err(io_at(&self.code()))?,
             members: told.workspace_members,
+            library: told
+                .packages
+                .iter()
+                .flat_map(|package| &package.targets)
+                .any(Built::is_library),
         })
     }
 
@@ -265,6 +287,21 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
     move |source| CompileError::Io {
         path: path.to_owned(),
         source,
+    }
+}
+
+/// The first error that the compiler or cargo wrote, with its place in the code; else why there was no answer.
+fn first_error(refused: &RunError) -> String {
+    let RunError::Failed { stderr, .. } = refused else {
+        return refused.to_string();
+    };
+    let mut lines = stderr.lines().skip_while(|line| !line.starts_with("error"));
+    let Some(error) = lines.next() else {
+        return refused.to_string();
+    };
+    match lines.next().and_then(|line| line.trim_start().strip_prefix("--> ")) {
+        Some(place) => format!("{error}, at {place}"),
+        None => error.to_owned(),
     }
 }
 

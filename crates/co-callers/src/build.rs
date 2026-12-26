@@ -110,11 +110,10 @@ impl Index {
         index.gaps.extend(
             outside.map(|package| format!("The code of `{package}` was not read: it is no member of the workspace.")),
         );
-        if !compiled.tests {
-            index
-                .gaps
-                .push("The tests did not compile, so none of them was read.".to_owned());
-        }
+        let no_tests = compiled.no_tests.iter();
+        index
+            .gaps
+            .extend(no_tests.map(|why| format!("None of the tests was read: {why}.")));
         Ok(index)
     }
 

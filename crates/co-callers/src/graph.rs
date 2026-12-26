@@ -58,7 +58,7 @@ impl<'i> Graph<'i> {
     ) -> Graph<'i> {
         let mut touched = Touched::new();
         for (number, item) in (0..).zip(&index.items) {
-            if change.0.contains_key(item.at.file.as_str()) {
+            if change.files.contains_key(item.at.file.as_str()) {
                 touched.entry(&item.at.file).or_default().push((number, item));
             }
         }
@@ -125,7 +125,7 @@ impl<'i> Graph<'i> {
     /// Whether the change adds the item: all its lines are new ones.
     pub(crate) fn is_new(&self, number: u32) -> bool {
         let (place, body) = (self.place(number), self.body(number));
-        let hunks = self.change.0.get(place.file.as_str());
+        let hunks = self.change.files.get(place.file.as_str());
         self.added(number).is_some()
             || hunks.is_some_and(|hunks| {
                 let whole = |hunk: &Hunk<'_>| hunk.new.start <= place.line && body.end <= hunk.new.end;
@@ -176,7 +176,7 @@ impl<'i> Graph<'i> {
 
     /// Where the line `line` of `file` in the index stands at the head.
     fn line(&self, file: &str, line: u32) -> u32 {
-        self.moves.0.get(file).map_or(line, |hunks| hunks.moved(line))
+        self.moves.files.get(file).map_or(line, |hunks| hunks.moved(line))
     }
 
     /// What the item is to a person or a program, and whether a test starts there.
@@ -222,7 +222,7 @@ impl<'i> Graph<'i> {
     /// Where the call of `item` on the line `line` of `file` stands at the head; none where it is gone. A line that never
     /// named it, as `.into()` names no `from`, says nothing of that.
     fn call_line(&self, item: &Item, line: u32, file: &str) -> Option<u32> {
-        let Some(hunks) = self.moves.0.get(file) else {
+        let Some(hunks) = self.moves.files.get(file) else {
             return Some(line);
         };
         if hunks.gone {
@@ -244,9 +244,12 @@ impl<'i> Graph<'i> {
 
     /// Whether the change itself takes out the line `line` of `file`.
     fn takes_out(&self, file: &str, line: u32) -> bool {
-        let hunks = self.change.0.get(file);
+        if self.change.gone.contains(file) {
+            return true;
+        }
+        let hunks = self.change.files.get(file);
         let hunk = hunks.and_then(|hunks| hunks.parts.iter().find(|hunk| hunk.old.contains(&line)));
-        // Of another change's lines it holds no text. A file that is gone may be gone by either.
+        // Of another change's lines it holds no text.
         hunk.is_some_and(|hunk| !hunk.removed.is_empty())
     }
 
@@ -257,7 +260,7 @@ impl<'i> Graph<'i> {
         // Those whose first line goes though the rest stays, as when another function takes over what they held.
         let mut beheaded: Vec<(&str, u32)> = Vec::new();
         let mut new: Vec<(&str, &str, u32)> = Vec::new();
-        for (file, hunks) in &self.change.0 {
+        for (file, hunks) in &self.change.files {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
             for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code()) {
                 let mut here: BTreeSet<&str> = BTreeSet::new();
@@ -309,7 +312,7 @@ impl<'i> Graph<'i> {
 
     /// Finds who names an item on a new line: one that stays as it is too, since what changed may lie below it.
     fn join_new_lines(&mut self, touched: &Touched<'i>) {
-        let new = self.change.0.values().flat_map(|hunks| &hunks.parts);
+        let new = self.change.files.values().flat_map(|hunks| &hunks.parts);
         let said: HashSet<&str> = new
             .flat_map(|hunk| &hunk.added)
             .flat_map(|text| text.words())
@@ -345,7 +348,7 @@ impl<'i> Graph<'i> {
             }
         }
         let mut found = Vec::new();
-        for (file, hunks) in self.change.0.iter().filter(|(file, _)| !self.tests.is_file(file)) {
+        for (file, hunks) in self.change.files.iter().filter(|(file, _)| !self.tests.is_file(file)) {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
             for hunk in &hunks.parts {
                 let code = (hunk.new.start..)
