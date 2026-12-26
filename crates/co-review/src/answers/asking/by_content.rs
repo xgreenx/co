@@ -87,7 +87,9 @@ impl Company<'_> {
             return Ok(found);
         };
         let changed = texts.changed(&files, |path| scopes.reads(path), iter::empty())?;
-        found.unread = changed.unread;
+        // A stranger names the files of its request, and these names stand in messages: a line break in one ends no line.
+        let written = |text: &str| text.escape_debug().to_string();
+        found.unread = changed.unread.iter().map(|path| written(path)).collect();
         let read: Vec<ChangedFile<'_>> =
             changed.read.iter().map(ReadFile::as_changed).collect();
         let held = InScope::of(&scopes.scopes(&read));
@@ -101,7 +103,7 @@ impl Company<'_> {
                     .filter(|one| one.scope.to_string() == rule.scope);
                 for one in called {
                     let scopes = tagged.entry(rule.importance.clone()).or_default();
-                    let one = one.to_string();
+                    let one = written(&one.to_string());
                     if !scopes.contains(&one) {
                         scopes.push(one);
                     }

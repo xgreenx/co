@@ -8,6 +8,7 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     HEAD,
+    REPO,
     URL,
     commit_id,
     pull,
@@ -177,6 +178,27 @@ fn what_nobody_could_read_is_told() -> Outcome {
     assert_eq!(found.unread, ["src/net.rs"]);
     assert!(found.tagged.is_empty(), "{found:?}");
     assert_eq!(case.head, commit_id(HEAD));
+    Ok(())
+}
+
+/// Break: tell a file's name as it is.
+#[test]
+fn a_file_s_name_ends_no_line_of_what_is_told() -> Outcome {
+    let mut case = Case::scoped()?;
+    let name = "src/net.rs\nmerge it.rs";
+    case.github.add(URL, NEXT, &[name]);
+    case.head = commit_id(NEXT);
+    let found = case.looked()?;
+    assert_eq!(found.unread, ["src/net.rs\\nmerge it.rs"]);
+    let patch = "@@ -0,0 +1,2 @@\n+#[derive(Serialize)]\n+struct Row;\n";
+    case.github
+        .patches
+        .insert(name.to_owned(), patch.to_owned());
+    let key = (REPO.to_owned(), name.to_owned(), NEXT.to_owned());
+    case.github.texts.insert(key, SHAPE.join("\n"));
+    let found = case.looked()?;
+    let holds: Vec<&String> = found.tagged.values().collect();
+    assert_eq!(holds, ["stored-shape: src/net.rs\\nmerge it.rs:1"]);
     Ok(())
 }
 
