@@ -410,6 +410,36 @@ fn github_is_asked_by_its_address_s_scheme_alone() -> Outcome {
     Ok(())
 }
 
+/// Break: name each head that GitHub shows to git, and a clone that fetches what it lacks fetches them one after another.
+#[test]
+fn a_clone_that_fetches_on_demand_fetches_no_head_it_lacks() -> Outcome {
+    let bench = Bench::open()?;
+    let github = bench.shown();
+    for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+        Bench::git_in(&github, &["config", key, "true"])?;
+    }
+    let from = format!("file://{}", github.display());
+    Bench::git_in(
+        bench.folder.path(),
+        &["clone", "-q", "--filter=blob:none", &from, "partial"],
+    )?;
+    let theirs = bench.commit(&[("theirs.txt", "of another branch\n")])?;
+    bench.push("theirs")?;
+    let partial = Bench {
+        clone: bench.folder.path().join("partial"),
+        ..bench
+    };
+    assert_eq!(partial.job(&partial.run(&TEST)?)?.commit, partial.head()?);
+    let holds = Command::new("git")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .arg("-C")
+        .arg(&partial.clone)
+        .args(["cat-file", "-e", theirs.as_str()])
+        .output()?;
+    assert!(!holds.status.success(), "it fetched {theirs}");
+    Ok(())
+}
+
 /// Break: leave out the fetch, and the clone's newest commit of `main` counts as the run's own change.
 #[test]
 fn a_clone_behind_main_still_sends_its_run_from_the_main_it_has() -> Outcome {

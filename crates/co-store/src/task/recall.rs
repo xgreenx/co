@@ -13,7 +13,7 @@ use super::{BackFiles, Carries, Entry, Turns};
 /// Why a reviewer whose approve was given at an earlier commit reads the request again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recall {
-    /// Its approve names no file: it was not asked.
+    /// Its approve names no file: it was not asked, or co had none to offer.
     Unasked,
     /// This file changed, which every reviewer reads.
     AllRead(String),

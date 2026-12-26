@@ -1,6 +1,5 @@
 //! One take of rows of a plan: the time it has, and what each of its rows used of it.
 
-use std::fmt;
 use std::ops::Range;
 
 use co_ledger::gripes::Minutes;
@@ -9,7 +8,6 @@ use co_store::Row;
 use co_store::roster::Roster;
 use co_store::task::{Beside, Clock, Take, Task};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 
 /// The rows that one member took together: they have one time.
 pub(crate) struct Taken<'t> {
@@ -42,25 +40,5 @@ impl<'t> Taken<'t> {
         let held = roster.held_times(&self.task.id, row.id());
         let since = self.take.at.into()..until;
         self.task.clock(row.id(), &since, &Beside { turns, held })
-    }
-}
-
-/// The time a row has and what it used of it. It reads as `40 min of 55 min used, 15 min left`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TimeUsed {
-    /// The time that it has together with the rows taken with it.
-    pub given: Minutes,
-    /// What it used.
-    pub used: Minutes,
-}
-
-impl fmt::Display for TimeUsed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let TimeUsed { given, used } = self;
-        write!(f, "{used} of {given} used, ")?;
-        match given.0.checked_sub(used.0) {
-            Some(left) => write!(f, "{} left", Minutes(left)),
-            None => write!(f, "{} over", Minutes(used.0.abs_diff(given.0))),
-        }
     }
 }

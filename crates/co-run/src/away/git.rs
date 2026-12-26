@@ -1,6 +1,7 @@
 //! What a clone's git holds, read as the commits have it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -35,11 +36,10 @@ pub(crate) struct Change {
 }
 
 impl Git<'_> {
-    fn run(&self, words: &[&str], input: &str, index: Option<&Path>) -> Result<Done, Stays> {
+    /// Runs git with `more` in its environment.
+    fn run(&self, words: &[&str], input: &str, more: Option<(&str, &OsStr)>) -> Result<Done, Stays> {
         let mut env = Env::current().real().for_repo();
-        if let Some(index) = index {
-            env.0.insert("GIT_INDEX_FILE".into(), index.into());
-        }
+        env.0.extend(more.map(|(name, value)| (name.into(), value.into())));
         let argv = [
             "git",
             "--no-replace-objects",
@@ -136,17 +136,24 @@ impl Git<'_> {
         Ok(!self.or_none(&["rev-parse", "--quiet", "--verify", &name])?.is_empty())
     }
 
-    /// `commit` and those before it that none of `heads` holds. A head that the clone never fetched is left out: what it
-    /// alone holds counts as held by none.
+    /// `commit` and those before it that none of `heads` holds. A head that the clone lacks is left out: what it alone
+    /// holds counts as held by none.
     pub(crate) fn beyond(&self, commit: &Sha, heads: &BTreeSet<Sha>) -> Result<BTreeSet<Sha>, Stays> {
-        let asked = Git::but_for(commit.as_str(), heads);
-        let held = self.told(&["rev-list", "--ignore-missing", "--stdin"], &asked)?;
+        let asked = self.but_for(commit.as_str(), heads)?;
+        let held = self.told(&["rev-list", "--stdin"], &asked)?;
         held.lines().map(Git::id).collect()
     }
 
-    fn but_for(name: &str, heads: &BTreeSet<Sha>) -> String {
-        let heads: String = heads.iter().map(|head| format!("^{head}\n")).collect();
-        format!("{name}\n{heads}")
+    /// What asks `rev-list` for `name` without what those of `heads` hold that the clone has. A clone that fetches on
+    /// demand would fetch each other one by itself.
+    fn but_for(&self, name: &str, heads: &BTreeSet<Sha>) -> Result<String, Stays> {
+        let asked: String = heads.iter().map(|head| format!("{head}\n")).collect();
+        let here = Some(("GIT_NO_LAZY_FETCH", OsStr::new("1")));
+        let told = Git::text(self.run(&["cat-file", "--batch-check=%(objectname)"], &asked, here)?)?;
+        // Of one that it lacks it says `<id> missing`.
+        let held = told.lines().filter(|line| !line.contains(' '));
+        let held: String = held.map(|head| format!("^{head}\n")).collect();
+        Ok(format!("{name}\n{held}"))
     }
 
     /// The commits right below all of `own`.
@@ -215,8 +222,8 @@ impl Git<'_> {
 
     /// The ids of the commits, folders and files of `branches` that none of `heads` holds.
     pub(crate) fn objects(&self, branches: &[&str], heads: &BTreeSet<Sha>) -> Result<BTreeSet<String>, Stays> {
-        let asked = Git::but_for(&branches.join("\n"), heads);
-        let held = self.told(&["rev-list", "--objects", "--ignore-missing", "--stdin"], &asked)?;
+        let asked = self.but_for(&branches.join("\n"), heads)?;
+        let held = self.told(&["rev-list", "--objects", "--stdin"], &asked)?;
         let ids = held.lines().filter_map(|line| line.split(' ').next());
         Ok(ids.map(str::to_owned).collect())
     }
@@ -295,9 +302,10 @@ impl Git<'_> {
             return Ok(tree.clone());
         }
         let folder = tempfile::tempdir().map_err(|error| Stays::Here(format!("no index for the files: {error}")))?;
-        let index = Some(folder.path().join("index"));
+        let index = folder.path().join("index");
+        let index = Some(("GIT_INDEX_FILE", index.as_os_str()));
         let paths: String = left.iter().map(|path| format!("{path}\0")).collect();
-        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index.as_deref())?);
+        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index)?);
         on(&["read-tree", tree.as_str()], "")?;
         on(&["update-index", "--force-remove", "-z", "--stdin"], &paths)?;
         Git::id(&on(&["write-tree"], "")?)
