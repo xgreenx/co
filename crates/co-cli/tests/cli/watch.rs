@@ -1,25 +1,68 @@
 //! `co next` on the command line, over co-fixtures' staffed task in a `CO_STORE` folder: the caller's moves as the
 //! owner watch reads them and the asks its daemon names, with no GitHub read; and `co github`.
 
-use std::process::Command;
-use std::sync::Arc;
+use std::{
+    process::Command,
+    sync::Arc,
+};
 
-use co_core::daemon::{Request, StoreId};
-use co_core::{At, Decision, Home, Verdict};
-use co_fixtures::github::{Answer as Says, ScriptedGh};
-use co_fixtures::member_name;
-use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
-use co_github::{Counts, GitHub as _, Part};
-use co_messages::envelope::MessageId;
-use co_messages::queue::Item;
-use co_watch::duty::{Duty as _, Records};
-use co_watch::githubcalls::{CallLog, GitHubCalls, RanOut};
+use co_core::{
+    At,
+    Decision,
+    Home,
+    Verdict,
+    daemon::{
+        Request,
+        StoreId,
+    },
+};
+use co_fixtures::{
+    github::{
+        Answer as Says,
+        ScriptedGh,
+    },
+    member_name,
+    tasks::{
+        TaskFolder,
+        URL,
+        session,
+        verdict_of,
+    },
+};
+use co_github::{
+    Counts,
+    GitHub as _,
+    Part,
+};
+use co_messages::{
+    envelope::MessageId,
+    queue::Item,
+};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Records,
+    },
+    githubcalls::{
+        CallLog,
+        GitHubCalls,
+        RanOut,
+    },
+};
 use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
-use crate::ran::{Ran, short_home};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    ran::{
+        Ran,
+        short_home,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// co-fixtures' staffed task and a home short enough for a socket.
 struct Case {
@@ -70,7 +113,11 @@ impl Case {
 fn next_prints_the_callers_moves_and_asks() {
     let case = Case::new();
     let own = Verdict {
-        required: vec![vec!["security-auditor".to_owned()], vec!["team-lead".to_owned()]].into(),
+        required: vec![
+            vec!["security-auditor".to_owned()],
+            vec!["team-lead".to_owned()],
+        ]
+        .into(),
         ..verdict_of("developer", Decision::Approve)
     };
     case.folder
@@ -117,14 +164,20 @@ fn github_prints_what_the_store_s_daemon_wrote_down() {
     let none = case.runs(&["github"], "developer");
     assert_eq!(
         (none.code, none.out.as_str()),
-        (Some(0), "The daemon asked GitHub nothing in the last hour.\n"),
+        (
+            Some(0),
+            "The daemon asked GitHub nothing in the last hour.\n"
+        ),
         "{}",
         none.err
     );
 
     let id = StoreId::of(case.folder.root()).expect("the store's id");
     let log = CallLog::of(&Records::of(&Home::at(case.home.path()), &id));
-    let script = ScriptedGh::new(&[Says::ok(r#"{"default_branch": "main"}"#), Says::failed("gh: no answer")]);
+    let script = ScriptedGh::new(&[
+        Says::ok(r#"{"default_branch": "main"}"#),
+        Says::failed("gh: no answer"),
+    ]);
     let counts = Counts::default();
     let github = Arc::new(script.gh().counted_in(counts.clone()));
     let mut duty = GitHubCalls::new(counts, Arc::clone(&github), log);
@@ -132,7 +185,8 @@ fn github_prints_what_the_store_s_daemon_wrote_down() {
     Part::route("next")
         .does(|| github.repo_default_branch(&repo))
         .expect("a branch");
-    duty.pass(&mut RanOut::default(), Timestamp::now()).expect("a pass");
+    duty.pass(&mut RanOut::default(), Timestamp::now())
+        .expect("a pass");
 
     let hour = case.runs(&["github"], "developer");
     assert_eq!(
@@ -141,7 +195,8 @@ fn github_prints_what_the_store_s_daemon_wrote_down() {
     );
     let day = case.runs(&["github", "--day"], "developer");
     assert!(
-        day.out.contains("the last day: 1 calls") && day.out.contains("by the hour, UTC: "),
+        day.out.contains("the last day: 1 calls")
+            && day.out.contains("by the hour, UTC: "),
         "{}",
         day.out
     );

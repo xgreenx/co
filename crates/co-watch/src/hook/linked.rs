@@ -1,8 +1,16 @@
 //! Who hears of a pull request an open task links, and since when.
 
-use co_core::{At, MANAGER, PullRequestRef, StaffLimits, TEAM_LEAD};
-use co_store::roster::Roster;
-use co_store::task::Task;
+use co_core::{
+    At,
+    MANAGER,
+    PullRequestRef,
+    StaffLimits,
+    TEAM_LEAD,
+};
+use co_store::{
+    roster::Roster,
+    task::Task,
+};
 use std::iter;
 
 /// The staff as one read found it, what its members never take, and whom a look at the machine finds a session for.
@@ -16,7 +24,11 @@ impl Present<'_> {
     /// The standing managers' sessions, those fired or off aside.
     pub(crate) fn managers(&self) -> Vec<String> {
         let gone = self.roster.gone(self.limits);
-        let managers = self.roster.members().iter().filter(|member| member.role == MANAGER);
+        let managers = self
+            .roster
+            .members()
+            .iter()
+            .filter(|member| member.role == MANAGER);
         managers
             .map(|member| member.session.clone())
             .filter(|session| !gone.contains(session))

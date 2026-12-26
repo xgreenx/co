@@ -2,15 +2,26 @@
 
 use std::hash::Hash;
 
-use co_core::{At, Conclusion};
+use co_core::{
+    At,
+    Conclusion,
+};
 use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+};
 
-use crate::github::actions::RunStatus;
-use crate::github::graphql::Nodes;
-use crate::github::pull_request::{CheckStands, Outcome};
-use crate::github::stamp::Stamp;
-use crate::github::state::RollupState;
+use crate::github::{
+    actions::RunStatus,
+    graphql::Nodes,
+    pull_request::{
+        CheckStands,
+        Outcome,
+    },
+    stamp::Stamp,
+    state::RollupState,
+};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Rollup {
@@ -19,13 +30,17 @@ pub(crate) struct Rollup {
 }
 
 /// A check's conclusion in GraphQL's spelling, uppercase; none for a check that runs.
-fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, D::Error> {
+fn uppercase<'de, D: Deserializer<'de>>(
+    found: D,
+) -> Result<Option<Conclusion>, D::Error> {
     let text = Option::<String>::deserialize(found)?;
     Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
 }
 
 /// How far a check run got, in the same spelling.
-pub(crate) fn status<'de, D: Deserializer<'de>>(found: D) -> Result<Option<RunStatus>, D::Error> {
+pub(crate) fn status<'de, D: Deserializer<'de>>(
+    found: D,
+) -> Result<Option<RunStatus>, D::Error> {
     let text = Option::<String>::deserialize(found)?;
     Ok(text.map(|text| RunStatus::from(text.to_lowercase())))
 }
@@ -36,10 +51,13 @@ impl Rollup {
     /// also one the new run has not come to: GitHub lists a job that waits for others only when it may start.
     pub(crate) fn newest(&self) -> Vec<&Context> {
         let listed = || self.contexts.iter().flat_map(|contexts| &contexts.nodes);
-        let runs = Self::newest_by(listed(), |context| context.suite().map(Suite::source));
+        let runs =
+            Self::newest_by(listed(), |context| context.suite().map(Suite::source));
         let current = listed().filter(|context| {
             let suite = context.suite();
-            suite.is_none_or(|suite| runs.get(&Some(suite.source())).and_then(|run| run.suite()) == Some(suite))
+            suite.is_none_or(|suite| {
+                runs.get(&Some(suite.source())).and_then(|run| run.suite()) == Some(suite)
+            })
         });
         let checks = Self::newest_by(current, |context| {
             (context.name(), context.suite().map(|suite| &suite.id))
@@ -66,7 +84,10 @@ impl Rollup {
     /// holds only while there are none.
     pub(crate) fn state(&self) -> Option<RollupState> {
         let newest = self.newest();
-        let listed = self.contexts.as_ref().map_or(0, |contexts| contexts.nodes.len());
+        let listed = self
+            .contexts
+            .as_ref()
+            .map_or(0, |contexts| contexts.nodes.len());
         if newest.len() == listed {
             return self.state;
         }
@@ -185,14 +206,21 @@ impl Context {
     fn outcome(&self) -> Option<Outcome> {
         match self {
             _ if self.failed() => Some(Outcome::Failed),
-            Self::CheckRun { conclusion, .. } => (*conclusion == Some(Conclusion::Success)).then_some(Outcome::Passed),
+            Self::CheckRun { conclusion, .. } => {
+                (*conclusion == Some(Conclusion::Success)).then_some(Outcome::Passed)
+            }
             Self::StatusContext { .. } => self.passed().then_some(Outcome::Passed),
         }
     }
 
     /// How it stands, and since when. GitHub sets `startedAt` of a check run that waits to when its wait began.
     pub(crate) fn stands(&self) -> CheckStands {
-        let (Self::CheckRun { started_at: set, .. } | Self::StatusContext { created_at: set, .. }) = self;
+        let (Self::CheckRun {
+            started_at: set, ..
+        }
+        | Self::StatusContext {
+            created_at: set, ..
+        }) = self;
         let since = set.map(|stamp| stamp.0);
         match self {
             _ if self.passed() || self.failed() => CheckStands::Ended {
@@ -222,15 +250,21 @@ impl Context {
     pub(crate) fn owed(&self) -> Option<At> {
         match self {
             _ if self.passed() => None,
-            Self::CheckRun { started_at, .. } if !self.failed() => started_at.map(|stamp| stamp.0),
+            Self::CheckRun { started_at, .. } if !self.failed() => {
+                started_at.map(|stamp| stamp.0)
+            }
             _ => self.ended(),
         }
     }
 
     pub(crate) fn failed(&self) -> bool {
         match self {
-            Self::CheckRun { conclusion, .. } => conclusion.as_ref().is_some_and(Conclusion::failed),
-            Self::StatusContext { state, .. } => matches!(state, RollupState::Failure | RollupState::Error),
+            Self::CheckRun { conclusion, .. } => {
+                conclusion.as_ref().is_some_and(Conclusion::failed)
+            }
+            Self::StatusContext { state, .. } => {
+                matches!(state, RollupState::Failure | RollupState::Error)
+            }
         }
     }
 
@@ -247,7 +281,9 @@ impl Context {
 
     pub(crate) fn passed(&self) -> bool {
         match self {
-            Self::CheckRun { conclusion, .. } => conclusion.as_ref().is_some_and(Conclusion::passed),
+            Self::CheckRun { conclusion, .. } => {
+                conclusion.as_ref().is_some_and(Conclusion::passed)
+            }
             Self::StatusContext { state, .. } => *state == RollupState::Success,
         }
     }

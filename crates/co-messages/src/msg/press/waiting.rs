@@ -1,22 +1,69 @@
 //! The presses that wait for what can pass.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::{fs, io, iter, thread};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    thread,
+};
 
-use co_core::{At, IfThere as _, Refusal, Replace as _, Sha, Whole as _};
-use co_github::{Act, HeldBack, Part, Seen};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    IfThere as _,
+    Refusal,
+    Replace as _,
+    Sha,
+    Whole as _,
+};
+use co_github::{
+    Act,
+    HeldBack,
+    Part,
+    Seen,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::button::Stand;
-use crate::door::Browser;
-use crate::messages::mailroom::Mailroom;
-use crate::messages::presses::PressedAct;
-use crate::messages::record::{Pressed, Record};
-use crate::msg::press::{Begun, Held, NotPressed, Pressing, Step};
-use crate::msg::requests::Stood;
+use crate::{
+    button::Stand,
+    door::Browser,
+    messages::{
+        mailroom::Mailroom,
+        presses::PressedAct,
+        record::{
+            Pressed,
+            Record,
+        },
+    },
+    msg::{
+        press::{
+            Begun,
+            Held,
+            NotPressed,
+            Pressing,
+            Step,
+        },
+        requests::Stood,
+    },
+};
 
 /// How long a press waits at most.
 const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
@@ -101,7 +148,10 @@ impl Waiting {
     /// The press whose last step is `logged` in the log: the same item, step, commit and moment.
     fn of(&self, logged: &Pressed) -> Option<WaitingPress> {
         let presses = self.0.presses.lock().whole();
-        presses.get(&logged.n).filter(|press| press.step == *logged).cloned()
+        presses
+            .get(&logged.n)
+            .filter(|press| press.step == *logged)
+            .cloned()
     }
 
     /// Keeps `press`. Where the file can't be written, it ends with the daemon.
@@ -144,8 +194,15 @@ impl WaitingPress {
 
     /// Why it ends now though nothing of GitHub's ended it; none while it may go on, which it does no longer than its
     /// browser is `signed_in`.
-    fn ends(&self, pressing: &Pressing, signed_in: &SignedIn<'_>) -> Result<Option<&'static str>, Refusal> {
-        let waited = pressing.clock.now().duration_since(Timestamp::from(self.since));
+    fn ends(
+        &self,
+        pressing: &Pressing,
+        signed_in: &SignedIn<'_>,
+    ) -> Result<Option<&'static str>, Refusal> {
+        let waited = pressing
+            .clock
+            .now()
+            .duration_since(Timestamp::from(self.since));
         if waited >= LONGEST {
             return Ok(Some(
                 "It couldn't merge for seven days, so we stopped trying. Press again.",
@@ -172,13 +229,17 @@ impl Pressing {
         signed_in: &SignedIn<'_>,
     ) {
         let n = press.step.n;
-        let not_done = |why: &str| Seen::NotDone { why: why.to_owned() };
+        let not_done = |why: &str| Seen::NotDone {
+            why: why.to_owned(),
+        };
         let is_done = || match self.acting.seen(act, &press.step.before, None) {
             done @ Seen::Done { .. } => Some(done),
             _ => None,
         };
         let Some(waiting) = self.waiting.of(&press.step) else {
-            let ended = is_done().unwrap_or_else(|| not_done("`co` was restarted while it waited. Press again."));
+            let ended = is_done().unwrap_or_else(|| {
+                not_done("`co` was restarted while it waited. Press again.")
+            });
             return self.tell(n, ended);
         };
         match waiting.ends(self, signed_in) {
@@ -199,7 +260,10 @@ impl Pressing {
         }
         self.asked.note(n, stood);
         let back = self.acting.waits(act, &waiting.step.before);
-        if let Some(back) = back.as_ref().filter(|back| !back.may_pass(waiting.tried.as_ref())) {
+        if let Some(back) = back
+            .as_ref()
+            .filter(|back| !back.may_pass(waiting.tried.as_ref()))
+        {
             if let Err(why) = stays() {
                 return self.tell(n, not_done(&why.to_string()));
             }
@@ -224,7 +288,9 @@ impl Pressing {
         match self.again(WaitingPress { tried, ..waiting }, nth, act, held) {
             Ok(begun) => {
                 let run = thread::Builder::new().name("press".to_owned());
-                if let Err(error) = run.spawn(move || Part::here().does(|| begun.finish())) {
+                if let Err(error) =
+                    run.spawn(move || Part::here().does(|| begun.finish()))
+                {
                     tracing::error!(item = n, %error, "a press that waited was written down and not started");
                 }
             }
@@ -237,12 +303,19 @@ impl Pressing {
     pub fn take_back(&self, n: u32) -> Result<Stand, NotPressed> {
         let waiting = |mailroom: &Mailroom| {
             let press = mailroom.press(n).filter(|press| press.waits());
-            press.map(PressedAct::taken_back).ok_or(NotPressed::WaitsNot(n))
+            press
+                .map(PressedAct::taken_back)
+                .ok_or(NotPressed::WaitsNot(n))
         };
         self.room.read(waiting)?;
         let held = self.busy.wait(n);
         let why = self.room.read(waiting)?;
-        self.tell(n, Seen::NotDone { why: why.to_owned() });
+        self.tell(
+            n,
+            Seen::NotDone {
+                why: why.to_owned(),
+            },
+        );
         self.waiting.remove(n);
         let stand = self
             .room
@@ -252,7 +325,13 @@ impl Pressing {
     }
 
     /// Writes down that `waiting` starts anew with `act`, its step `nth`, and what stands on GitHub now.
-    fn again(&self, waiting: WaitingPress, nth: usize, act: Act, held: Held) -> Result<Begun, NotPressed> {
+    fn again(
+        &self,
+        waiting: WaitingPress,
+        nth: usize,
+        act: Act,
+        held: Held,
+    ) -> Result<Begun, NotPressed> {
         let WaitingPress {
             step: Pressed { n, button, .. },
             browser,

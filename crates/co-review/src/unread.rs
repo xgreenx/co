@@ -1,16 +1,35 @@
 //! The merged pull requests that nobody has read since, for a member with no row to work on.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+};
 
-use co_core::{At, PrState, PullRequestRef, Sha, Work};
-use co_store::roster::Member;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    Sha,
+    Work,
+};
+use co_store::{
+    roster::Member,
+    store::ReadStore,
+    task::Tasks as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::company::{Company, CompanyError};
+use crate::company::{
+    Company,
+    CompanyError,
+};
 
 /// How long after its merge a pull request is offered to a reader.
 const OFFERED: SignedDuration = SignedDuration::from_hours(7 * 24);
@@ -88,7 +107,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut merged: BTreeMap<&PullRequestRef, Merged<'_>> = BTreeMap::new();
         for task in &tasks {
             for (pr, settled) in &task.settled {
-                if settled.body.state != PrState::Merged || Timestamp::from(settled.at) < from {
+                if settled.body.state != PrState::Merged
+                    || Timestamp::from(settled.at) < from
+                {
                     continue;
                 }
                 let one = merged.entry(pr).or_insert_with(|| Merged {
@@ -104,18 +125,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         for task in &tasks {
             for given in task.verdicts() {
-                let Some(one) = given.body.subject.pull_request().and_then(|pr| merged.get_mut(pr)) else {
+                let Some(one) = given
+                    .body
+                    .subject
+                    .pull_request()
+                    .and_then(|pr| merged.get_mut(pr))
+                else {
                     continue;
                 };
-                let (reader, name) = (task.member_id(given.session), given.body.name.as_str());
+                let (reader, name) =
+                    (task.member_id(given.session), given.body.name.as_str());
                 if given.at > one.at {
                     one.since.push((reader, name));
                     continue;
                 }
-                one.knew
-                    .extend([reader, name].into_iter().filter(|called| !called.is_empty()));
+                one.knew.extend(
+                    [reader, name]
+                        .into_iter()
+                        .filter(|called| !called.is_empty()),
+                );
                 if one.last.is_none_or(|(at, ..)| at <= given.at) {
-                    one.last = Some((given.at, given.body.sha.as_ref(), given.body.required.len()));
+                    one.last = Some((
+                        given.at,
+                        given.body.sha.as_ref(),
+                        given.body.required.len(),
+                    ));
                 }
             }
         }

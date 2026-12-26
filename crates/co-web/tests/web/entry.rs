@@ -1,23 +1,52 @@
 //! Who gets in at the page, asked of the server itself and of an address that a double of `curl` answers.
 
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::unix::net::UnixListener;
-use std::sync::Mutex;
-use std::thread;
+use std::{
+    io::{
+        BufRead as _,
+        BufReader,
+        Write as _,
+    },
+    os::unix::net::UnixListener,
+    sync::Mutex,
+    thread,
+};
 
-use co_core::{Command, CommandRunner, Done, RunError, Way};
-use co_shown::{ProxyHeaders, Site};
-use co_web::{PageAddress, PageSocket, Tried};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    Way,
+};
+use co_shown::{
+    ProxyHeaders,
+    Site,
+};
+use co_web::{
+    PageAddress,
+    PageSocket,
+    Tried,
+};
 
-use super::web_page::Laid;
-use super::{Company, Page};
+use super::{
+    Company,
+    Page,
+    web_page::Laid,
+};
 
 /// The proxy's headers, spelt as [`Page::site`] reads them.
 fn proxy() -> ProxyHeaders {
     let Site {
-        asked, login, outside, ..
+        asked,
+        login,
+        outside,
+        ..
     } = Page::site();
-    ProxyHeaders { asked, login, outside }
+    ProxyHeaders {
+        asked,
+        login,
+        outside,
+    }
 }
 
 /// What each gets by `way` of a server whose settings are `served`.
@@ -58,7 +87,10 @@ fn only_the_owner_gets_in_and_a_header_spelt_wrongly_shows() {
         asked: "Host".parse().expect("a header"),
         ..Page::site()
     };
-    assert_eq!(wrong(&entries(Way::Inside, of_the_socket)), ["WRONG  the owner: 403"]);
+    assert_eq!(
+        wrong(&entries(Way::Inside, of_the_socket)),
+        ["WRONG  the owner: 403"]
+    );
 }
 
 /// Over the internet nobody gets the data without signing in. A page without an address there is not asked. Break: ask
@@ -81,7 +113,10 @@ fn nobody_gets_the_data_over_the_internet() {
 fn a_page_that_lets_everybody_in_is_wrong_for_all_but_the_owner() {
     let (all, paths) = of_an_open_page(Way::Inside, 6);
     assert_eq!(all.len(), 5, "{all:?}");
-    assert_eq!(all[0], "WRONG  the owner's data, for a browser not let in: 200");
+    assert_eq!(
+        all[0],
+        "WRONG  the owner's data, for a browser not let in: 200"
+    );
     assert_eq!(paths[1], "GET /answers/page.tasks HTTP/1.1");
 
     let (all, paths) = of_an_open_page(Way::Internet, 3);
@@ -99,7 +134,9 @@ fn of_an_open_page(way: Way, requests: usize) -> (Vec<String>, Vec<String>) {
         let mut paths = Vec::new();
         for stream in listener.incoming().take(requests) {
             let mut stream = stream.expect("a caller");
-            let lines = BufReader::new(&stream).lines().map(|line| line.expect("a line"));
+            let lines = BufReader::new(&stream)
+                .lines()
+                .map(|line| line.expect("a line"));
             let head: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
             paths.push(head[0].clone());
             stream
@@ -116,10 +153,17 @@ fn of_an_open_page(way: Way, requests: usize) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_page_that_does_not_answer_is_wrong_for_all() {
     let folder = tempfile::tempdir().expect("a folder");
-    let tried = PageSocket(folder.path().join("page.sock")).entries(Way::Inside, &Page::site(), &proxy());
+    let tried = PageSocket(folder.path().join("page.sock")).entries(
+        Way::Inside,
+        &Page::site(),
+        &proxy(),
+    );
     let wrong = wrong(&tried);
     assert_eq!(wrong.len(), 6);
-    assert!(wrong[0].starts_with("WRONG  the owner: no answer ("), "{wrong:?}");
+    assert!(
+        wrong[0].starts_with("WRONG  the owner: no answer ("),
+        "{wrong:?}"
+    );
 }
 
 /// `curl` as the proxy answers it: `status` for each call, or an exit of 7 without one.
@@ -130,7 +174,10 @@ struct Curl {
 
 impl CommandRunner for Curl {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
-        self.ran.lock().expect("the calls").push(command.argv().to_vec());
+        self.ran
+            .lock()
+            .expect("the calls")
+            .push(command.argv().to_vec());
         Ok(Done {
             program: "curl".to_owned(),
             code: Some(if self.status.is_some() { 0 } else { 7 }),
@@ -151,7 +198,12 @@ fn the_address_lets_the_owner_in_whatever_a_program_writes() {
     let (site, proxy) = (Page::site(), proxy());
     let ask = |runner: &Curl| {
         let (site, proxy) = (&site, &proxy);
-        PageAddress { site, proxy, runner }.entries()
+        PageAddress {
+            site,
+            proxy,
+            runner,
+        }
+        .entries()
     };
     let through = curl(Some("200"));
     let tried = ask(&through);
@@ -176,7 +228,10 @@ fn the_address_lets_the_owner_in_whatever_a_program_writes() {
         ]
     );
     let url = "https://page.test/";
-    assert!(ran.iter().all(|argv| argv.last().is_some_and(|last| last == url)));
+    assert!(
+        ran.iter()
+            .all(|argv| argv.last().is_some_and(|last| last == url))
+    );
 
     assert_eq!(wrong(&ask(&curl(Some("403")))).len(), 4);
     let gone = wrong(&ask(&curl(None)));

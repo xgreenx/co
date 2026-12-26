@@ -1,18 +1,44 @@
 //! Where a name is used that a change takes away or alters, by the name alone: in the scripts, the workflows and the texts
 //! of this repository and of those beside it, and in their settings.
 
-use std::collections::{BTreeSet, VecDeque};
-use std::fmt;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeSet,
+        VecDeque,
+    },
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::{Command, CommandRunner, Env, Globs, Repo, RunError, Sha};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    Globs,
+    Repo,
+    RunError,
+    Sha,
+    company::PUBLIC_REPOSITORIES,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::Place;
-use crate::names::{Name, NameKind, Names, TooMany};
-use crate::texts::Files;
+use crate::{
+    Place,
+    names::{
+        Name,
+        NameKind,
+        Names,
+        TooMany,
+    },
+    texts::Files,
+};
 
 /// How long one git may take.
 const GIT: Duration = Duration::from_secs(30);
@@ -196,27 +222,33 @@ impl Uses<'_> {
         let (old, new) = (names(self.base)?, names(self.head)?);
         let newcomers = new.newcomers(&old);
         // A type that moved to another file has the same names there.
-        let altered = old
-            .names
-            .iter()
-            .filter_map(|(name, before)| match new.same(name, &newcomers) {
+        let altered = old.names.iter().filter_map(|(name, before)| {
+            match new.same(name, &newcomers) {
                 None => Some((name, true, &before.at)),
-                Some(after) if after.read_as != before.read_as => Some((name, false, &after.at)),
+                Some(after) if after.read_as != before.read_as => {
+                    Some((name, false, &after.at))
+                }
                 Some(_) => None,
-            });
+            }
+        });
         let altered: Vec<_> = altered.collect();
         let of_commands = |kind| matches!(kind, NameKind::Command | NameKind::Option);
         let (mut before, mut after) = (Names::default(), Names::default());
         if altered.iter().any(|(name, ..)| of_commands(name.kind)) {
             let files = self.with_commands(own)?;
             for (commit, names) in [(self.base, &mut before), (self.head, &mut after)] {
-                let of_commit = |file| str::strip_prefix(file, commit.as_str())?.strip_prefix(':');
-                for (file, text) in at(commit).texts(files.split('\0').filter_map(of_commit))? {
+                let of_commit =
+                    |file| str::strip_prefix(file, commit.as_str())?.strip_prefix(':');
+                for (file, text) in
+                    at(commit).texts(files.split('\0').filter_map(of_commit))?
+                {
                     names.read(&file, &text);
                 }
             }
         }
-        let (commands, plain): (Vec<_>, Vec<_>) = altered.into_iter().partition(|(name, ..)| of_commands(name.kind));
+        let (commands, plain): (Vec<_>, Vec<_>) = altered
+            .into_iter()
+            .partition(|(name, ..)| of_commands(name.kind));
         let plain = plain.into_iter().filter(|(name, ..)| name.has_words());
         let plain = plain.map(|(name, gone, at)| Sought {
             name,
@@ -231,7 +263,11 @@ impl Uses<'_> {
         if plain.iter().map(Sought::takes).sum::<usize>() > SOUGHT {
             return Ok(Found::NONE);
         }
-        let mut sought: Vec<_> = commands.unwrap_or_default().into_iter().chain(plain).collect();
+        let mut sought: Vec<_> = commands
+            .unwrap_or_default()
+            .into_iter()
+            .chain(plain)
+            .collect();
         sought.sort_by_key(|one| one.name);
         let used = self.search(&sought, runner)?;
         Ok(used.map_or(Found::NONE, |used| Found { used, too_many }))
@@ -240,14 +276,26 @@ impl Uses<'_> {
     /// The files of code that the change touches, tests aside.
     fn changed(&self, own: Repository<'_>) -> Result<Vec<String>, RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
-        let args = ["diff", "--name-only", "--no-renames", "-z", base, head, "--", "*.rs"];
+        let args = [
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            base,
+            head,
+            "--",
+            "*.rs",
+        ];
         let told = own.git(&args)?;
         let files = told.split('\0').filter(|file| !file.is_empty());
         let of_tests = |file: &str| {
             file.split('/')
                 .any(|part| matches!(part, "tests" | "benches" | "examples"))
         };
-        Ok(files.filter(|file| !of_tests(file)).map(str::to_owned).collect())
+        Ok(files
+            .filter(|file| !of_tests(file))
+            .map(str::to_owned)
+            .collect())
     }
 
     /// The files of both commits that may declare a command or its arguments, each `<commit>:<file>` and a zero byte.
@@ -258,15 +306,31 @@ impl Uses<'_> {
     }
 
     /// Looks for all of `sought` with one git a repository; none where that is too much.
-    fn search(&self, sought: &[Sought<'_>], runner: &dyn CommandRunner) -> Result<Option<Vec<Used>>, RunError> {
-        let words: usize = sought.iter().map(|one| one.writes.len() + one.with.len()).sum();
+    fn search(
+        &self,
+        sought: &[Sought<'_>],
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Vec<Used>>, RunError> {
+        let words: usize = sought
+            .iter()
+            .map(|one| one.writes.len() + one.with.len())
+            .sum();
         let (mut compared, mut lines) = (COMPARED, LINES);
         let mut uses: Vec<Vec<Use>> = sought.iter().map(|_| Vec::new()).collect();
         let own = (None, self.clone, self.head.as_str());
         let beside = self.beside.iter();
-        let beside = beside.map(|one| (Some(&one.repo), one.git_dir.as_path(), one.commit.as_str()));
-        let writes: BTreeSet<&str> = sought.iter().flat_map(|one| &one.writes).map(String::as_str).collect();
-        for (repo, folder, commit) in [own].into_iter().chain(beside).filter(|_| !writes.is_empty()) {
+        let beside = beside
+            .map(|one| (Some(&one.repo), one.git_dir.as_path(), one.commit.as_str()));
+        let writes: BTreeSet<&str> = sought
+            .iter()
+            .flat_map(|one| &one.writes)
+            .map(String::as_str)
+            .collect();
+        for (repo, folder, commit) in [own]
+            .into_iter()
+            .chain(beside)
+            .filter(|_| !writes.is_empty())
+        {
             let mut args = vec!["grep", "-nIFz"];
             let context = format!("-B{ABOVE}");
             if sought.iter().any(|one| !one.with.is_empty()) {
@@ -286,7 +350,8 @@ impl Uses<'_> {
                     .next()
                     .and_then(|named| named.strip_prefix(commit)?.strip_prefix(':'));
                 let number = told.next().and_then(|number| number.parse::<u32>().ok());
-                let (Some(file), Some(number), Some(text)) = (file, number, told.next()) else {
+                let (Some(file), Some(number), Some(text)) = (file, number, told.next())
+                else {
                     continue;
                 };
                 if self.past.holds(file) {
@@ -318,7 +383,10 @@ impl Uses<'_> {
                         });
                     }
                 }
-                next = text.trim_end().ends_with('\\').then_some((file, number + 1));
+                next = text
+                    .trim_end()
+                    .ends_with('\\')
+                    .then_some((file, number + 1));
             }
         }
         let all = sought.iter().zip(uses).filter(|(_, uses)| !uses.is_empty());
@@ -346,16 +414,22 @@ impl<'n> Sought<'n> {
         let (mut left, mut looks) = (SOUGHT, LOOKS);
         let mut sought = Vec::new();
         for &(name, gone, at) in altered {
-            looks = looks.checked_sub(before.looks(name, &after)).ok_or(TooMany)?;
+            looks = looks
+                .checked_sub(before.looks(name, &after))
+                .ok_or(TooMany)?;
             // The code of a command that moved to another type is the same command.
             let after = gone.then_some(&after);
             let found = match name.kind {
-                NameKind::Command => before.commands(name, after).map(|writes| (writes, BTreeSet::new())),
+                NameKind::Command => before
+                    .commands(name, after)
+                    .map(|writes| (writes, BTreeSet::new())),
                 _ => before
                     .option(name, after)
                     .map(|with| (BTreeSet::from([name.text.clone()]), with)),
             };
-            let Some((writes, with)) = found else { continue };
+            let Some((writes, with)) = found else {
+                continue
+            };
             let one = Sought {
                 name,
                 gone,
@@ -378,7 +452,11 @@ impl<'n> Sought<'n> {
     /// Whether the line `text` uses it; `call` holds that line and those above that it goes on from.
     fn stands_in(&self, text: &str, call: &VecDeque<&str>) -> bool {
         self.writes.iter().any(|name| holds(text, name))
-            && (self.with.is_empty() || self.with.iter().any(|word| call.iter().any(|line| holds(line, word))))
+            && (self.with.is_empty()
+                || self
+                    .with
+                    .iter()
+                    .any(|word| call.iter().any(|line| holds(line, word))))
     }
 }
 

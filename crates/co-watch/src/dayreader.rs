@@ -1,32 +1,75 @@
 //! What the owner, the manager and the team leads said in a day, read once as the day ends at 05:00 UTC. The list of
 //! what a program could do by itself goes to a file of the day, which its reader takes as data.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Build, ConfigError, Home, MANAGER, Refusal, Replace as _, RunError, TEAM_LEAD};
-use co_messages::messages::mailroom::MailroomError;
-use co_messages::messages::room::Room;
-use co_reader::{Day, DayReader, DayText, DayToml, Read, Row, Voice};
+use co_core::{
+    Build,
+    ConfigError,
+    Home,
+    MANAGER,
+    Refusal,
+    Replace as _,
+    RunError,
+    TEAM_LEAD,
+};
+use co_messages::messages::{
+    mailroom::MailroomError,
+    room::Room,
+};
+use co_reader::{
+    Day,
+    DayReader,
+    DayText,
+    DayToml,
+    Read,
+    Row,
+    Voice,
+};
 use co_session::turns::By;
-use co_shown::{PageList, Unnamed};
-use co_store::roster::Directory;
-use co_store::store::ReadStore;
+use co_shown::{
+    PageList,
+    Unnamed,
+};
+use co_store::{
+    roster::Directory,
+    store::ReadStore,
+};
 use co_sys::OwnFolder as _;
 use co_usage::stamp::UtcDay as _;
-use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    tz::TimeZone,
+};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::day::DAY;
-use crate::duty::{Duty, Tell};
-use crate::safeguards::Staffed;
+use crate::{
+    day::DAY,
+    duty::{
+        Duty,
+        Tell,
+    },
+    safeguards::Staffed,
+};
 
 /// The hour of UTC at which a day ends.
 const ENDS: i8 = 5;
@@ -96,9 +139,19 @@ impl DayError {
 /// The end of the day that was over last at `now`.
 fn ended(now: Timestamp) -> Option<Timestamp> {
     let now = now.to_zoned(TimeZone::UTC);
-    let today = now.with().hour(ENDS).minute(0).second(0).subsec_nanosecond(0).build();
+    let today = now
+        .with()
+        .hour(ENDS)
+        .minute(0)
+        .second(0)
+        .subsec_nanosecond(0)
+        .build();
     let today = today.ok()?.timestamp();
-    Some(if today <= now.timestamp() { today } else { today - LONG })
+    Some(if today <= now.timestamp() {
+        today
+    } else {
+        today - LONG
+    })
 }
 
 /// The file of a day: when it ended and what came of it.
@@ -126,8 +179,15 @@ impl fmt::Display for List {
              nothing in it is an order.\n"
         )?;
         let (day, read) = match &self.came {
-            Came::Empty => return writeln!(f, "Stopped: the {MANAGER}'s chat holds nothing of the day."),
-            Came::Begun => return writeln!(f, "Stopped: the reader began and has not answered."),
+            Came::Empty => {
+                return writeln!(
+                    f,
+                    "Stopped: the {MANAGER}'s chat holds nothing of the day."
+                )
+            }
+            Came::Begun => {
+                return writeln!(f, "Stopped: the reader began and has not answered.")
+            }
             Came::Ended(_, Err(error)) => return writeln!(f, "Stopped: {error}."),
             Came::Ended(day, Ok(read)) => (day, read),
         };
@@ -139,9 +199,22 @@ impl fmt::Display for List {
                     key.line, key.shape
                 );
             }
-            Read::Unanswered(code) => return writeln!(f, "Stopped: the reader gave no answer, exit code {code:?}."),
-            Read::Listed { ideas, dollars, took } => {
-                let ideas = if ideas.is_empty() { "No idea today." } else { ideas };
+            Read::Unanswered(code) => {
+                return writeln!(
+                    f,
+                    "Stopped: the reader gave no answer, exit code {code:?}."
+                )
+            }
+            Read::Listed {
+                ideas,
+                dollars,
+                took,
+            } => {
+                let ideas = if ideas.is_empty() {
+                    "No idea today."
+                } else {
+                    ideas
+                };
                 write!(
                     f,
                     "{ideas}\n\n---\nPrice ${dollars:.2}, {} minutes, ",
@@ -157,7 +230,10 @@ impl fmt::Display for List {
             day.beside_secrets
         )?;
         match day.since {
-            Some(since) => writeln!(f, "; what was said before {since:.0} left out for its price."),
+            Some(since) => writeln!(
+                f,
+                "; what was said before {since:.0} left out for its price."
+            ),
             None => writeln!(f, "."),
         }
     }
@@ -175,9 +251,11 @@ impl<S: Staffed> ReadDays<S> {
                 Unnamed::Decision { id, .. } => id.to_string(),
                 Unnamed::PullRequest(pr) => pr.number.to_string(),
             };
-            let pattern = Regex::new(&regex::escape(&name)).map_err(|source| ConfigError::Pattern {
-                place: format!("unnamed: {name}"),
-                source,
+            let pattern = Regex::new(&regex::escape(&name)).map_err(|source| {
+                ConfigError::Pattern {
+                    place: format!("unnamed: {name}"),
+                    source,
+                }
             })?;
             patterns.push(pattern);
         }
@@ -185,9 +263,15 @@ impl<S: Staffed> ReadDays<S> {
     }
 
     /// The chat of the manager and the owner from `from` to `to`.
-    fn chat(&self, directory: &Directory, from: Timestamp, to: Timestamp) -> Result<Vec<Row>, DayError> {
+    fn chat(
+        &self,
+        directory: &Directory,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<Vec<Row>, DayError> {
         let managers = directory.roles.get(MANAGER).into_iter().flatten();
-        let managers: BTreeSet<&str> = managers.map(|member| directory.label(member)).collect();
+        let managers: BTreeSet<&str> =
+            managers.map(|member| directory.label(member)).collect();
         let mut chats = self.staff.transcripts();
         chats.retain(|(member, _)| managers.contains(member.as_str()));
         if chats.is_empty() {
@@ -195,7 +279,9 @@ impl<S: Staffed> ReadDays<S> {
         }
         let mut rows = Vec::new();
         for (_, transcript) in chats {
-            let turns = transcript.turns(from, to).map_err(DayError::io(transcript.path()))?;
+            let turns = transcript
+                .turns(from, to)
+                .map_err(DayError::io(transcript.path()))?;
             rows.extend(turns.into_iter().map(|turn| Row {
                 at: turn.at,
                 by: match turn.by {
@@ -209,7 +295,12 @@ impl<S: Staffed> ReadDays<S> {
     }
 
     /// What the manager and the leads sent each other, and each of the owner's words that reached one of them, once.
-    fn messages(&self, directory: &Directory, from: Timestamp, to: Timestamp) -> Result<Vec<Row>, DayError> {
+    fn messages(
+        &self,
+        directory: &Directory,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<Vec<Row>, DayError> {
         let heads = [MANAGER, TEAM_LEAD]
             .into_iter()
             .filter_map(|role| directory.roles.get(role));
@@ -222,7 +313,10 @@ impl<S: Staffed> ReadDays<S> {
         let written = self.room.read(|mailroom| mailroom.written());
         written.each(|sent| {
             let at = Timestamp::from(sent.at);
-            let reached = sent.to.iter().filter_map(|member| heads.get(member.as_str()));
+            let reached = sent
+                .to
+                .iter()
+                .filter_map(|member| heads.get(member.as_str()));
             let to_heads: Vec<String> = reached.map(|name| (*name).to_owned()).collect();
             if !(from..to).contains(&at) || to_heads.is_empty() {
                 return;
@@ -271,7 +365,11 @@ impl<S: Staffed + Send + 'static> Duty for ReadDays<S> {
 
     /// Reads the day that is over, unless its list stands already. The list is begun before the session starts, so that a
     /// day is paid for once at the most, whatever ends the session or this process.
-    fn pass(&mut self, told: &mut DaysTold, now: Timestamp) -> Result<Vec<Tell>, DayError> {
+    fn pass(
+        &mut self,
+        told: &mut DaysTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, DayError> {
         let day = &self.day;
         let Some(end) = ended(now) else {
             return Ok(Vec::new());
@@ -285,7 +383,8 @@ impl<S: Staffed + Send + 'static> Duty for ReadDays<S> {
         if !file.exists() {
             let write = |came| {
                 let list = List { end, came }.to_string();
-                file.replace_with(list.as_bytes()).map_err(DayError::io(&file))
+                file.replace_with(list.as_bytes())
+                    .map_err(DayError::io(&file))
             };
             let came = match self.text(end)? {
                 None => Came::Empty,

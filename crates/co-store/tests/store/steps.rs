@@ -1,12 +1,36 @@
 //! The steps of a plan's rows, as `steps.jsonl` holds them.
 
-use std::{fs, slice};
+use std::{
+    fs,
+    slice,
+};
 
-use co_core::{Body, Finished, PrRow, PrSettled, PrState};
-use co_fixtures::pr;
-use co_fixtures::tasks::{TaskFolder, linked, pull, session};
-use co_store::steps::{GivenSteps, RowSteps, StepRow, StepsError};
-use co_store::{Next, Requested};
+use co_core::{
+    Body,
+    Finished,
+    PrRow,
+    PrSettled,
+    PrState,
+};
+use co_fixtures::{
+    pr,
+    tasks::{
+        TaskFolder,
+        linked,
+        pull,
+        session,
+    },
+};
+use co_store::{
+    Next,
+    Requested,
+    steps::{
+        GivenSteps,
+        RowSteps,
+        StepRow,
+        StepsError,
+    },
+};
 use jiff::SignedDuration;
 
 use crate::stage::requests;
@@ -25,12 +49,21 @@ fn the_steps_of_a_row_are_its_last_list_with_the_marks_of_the_steps_that_stayed(
     let task = folder.create("Menu", &session("local_manager")).id;
     let file = folder.root().join(&task).join("steps.jsonl");
     let lines = [
-        line("Menu", r#""kind":"written","steps":["draw it","print it","see it"]"#),
+        line(
+            "Menu",
+            r#""kind":"written","steps":["draw it","print it","see it"]"#,
+        ),
         line("Menu", r#""kind":"done","step":"draw it""#),
         line("Menu", r#""kind":"done","step":"print it""#),
-        line("Fee", &format!(r#""kind":"written","steps":["{}"]"#, "x".repeat(201))),
+        line(
+            "Fee",
+            &format!(r#""kind":"written","steps":["{}"]"#, "x".repeat(201)),
+        ),
         line("Menu", r#""kind":"of_a_later_co","weight":3"#),
-        line("Menu", r#""kind":"written","steps":["price it","draw it","see it"]"#),
+        line(
+            "Menu",
+            r#""kind":"written","steps":["price it","draw it","see it"]"#,
+        ),
     ];
     fs::write(&file, format!("{}\n{{\"at\":", lines.join("\n"))).expect("the steps");
 
@@ -43,26 +76,43 @@ fn the_steps_of_a_row_are_its_last_list_with_the_marks_of_the_steps_that_stayed(
     let step = |text: &str, done| (text.to_owned(), done);
     assert_eq!(
         stand,
-        [step("price it", false), step("draw it", true), step("see it", false)]
+        [
+            step("price it", false),
+            step("draw it", true),
+            step("see it", false)
+        ]
     );
-    assert_eq!((menu.to_string().as_str(), menu.done(), menu.all()), ("1 of 3", 1, 3));
-    assert_eq!(rows.of_row("Fee").map(ToString::to_string).as_deref(), Some("0 of 1"));
+    assert_eq!(
+        (menu.to_string().as_str(), menu.done(), menu.all()),
+        ("1 of 3", 1, 3)
+    );
+    assert_eq!(
+        rows.of_row("Fee").map(ToString::to_string).as_deref(),
+        Some("0 of 1")
+    );
     assert_eq!(rows.of_row("Till"), None);
 
     fs::write(&file, "no row\n").expect("the steps");
-    let error = RowSteps::of(folder.store().reading().as_ref(), &task).expect_err("no row");
-    assert!(matches!(error, StepsError::Unread { line: 1, .. }), "{error}");
+    let error =
+        RowSteps::of(folder.store().reading().as_ref(), &task).expect_err("no row");
+    assert!(
+        matches!(error, StepsError::Unread { line: 1, .. }),
+        "{error}"
+    );
 }
 
 /// Breaks: take two steps with one text, or a step of any length.
 #[test]
 fn a_list_has_a_step_for_each_line_and_each_once() {
-    let GivenSteps::List(list) = "- draw it\n\n  print it\n".parse().expect("a list") else {
+    let GivenSteps::List(list) = "- draw it\n\n  print it\n".parse().expect("a list")
+    else {
         panic!("a list");
     };
     let steps: Vec<String> = list.iter().map(ToString::to_string).collect();
     assert_eq!(steps, ["draw it", "print it"]);
-    let twice = "draw it\n- draw it".parse::<GivenSteps>().expect_err("one step twice");
+    let twice = "draw it\n- draw it"
+        .parse::<GivenSteps>()
+        .expect_err("one step twice");
     assert_eq!(twice.to_string(), "two steps say the same: draw it");
     assert!("x".repeat(200).parse::<GivenSteps>().is_ok());
     assert!("x".repeat(201).parse::<GivenSteps>().is_err());
@@ -77,13 +127,17 @@ fn a_draft_is_written_until_the_steps_before_its_merge_are_done() {
     let file = folder.root().join(&task).join("steps.jsonl");
     let draft = requests(&[Requested::Draft]);
     let writes = |steps: &str, done: &[&str]| {
-        let mut lines = vec![line("Menu", &format!(r#""kind":"written","steps":[{steps}]"#))];
+        let mut lines = vec![line(
+            "Menu",
+            &format!(r#""kind":"written","steps":[{steps}]"#),
+        )];
         lines.extend(
             done.iter()
                 .map(|step| line("Menu", &format!(r#""kind":"done","step":"{step}""#))),
         );
         fs::write(&file, format!("{}\n", lines.join("\n"))).expect("the steps");
-        let rows = RowSteps::of(folder.store().reading().as_ref(), &task).expect("they read");
+        let rows =
+            RowSteps::of(folder.store().reading().as_ref(), &task).expect("they read");
         Next::Finish.writes(&draft, rows.of_row("Menu"))
     };
     let whole = r#""draw it","request: the page","merged: the page","print it","live: a guest pays""#;
@@ -119,14 +173,17 @@ impl Seen {
     /// The steps once `body` is written: `x` for a done one, `.` for an open one.
     #[track_caller]
     fn after(&self, body: impl Into<Body>) -> String {
-        let written = self.folder.append(&self.task, &session("local_a"), body.into(), None);
+        let written =
+            self.folder
+                .append(&self.task, &session("local_a"), body.into(), None);
         written.expect("an event");
         self.stand()
     }
 
     #[track_caller]
     fn stand(&self) -> String {
-        let rows = RowSteps::of(self.folder.store().reading().as_ref(), &self.task).expect("they read");
+        let rows = RowSteps::of(self.folder.store().reading().as_ref(), &self.task)
+            .expect("they read");
         let menu = rows.of_row("Menu").expect("its steps");
         let mark = |done| if done { 'x' } else { '.' };
         menu.iter().map(|step| mark(step.mark.is_some())).collect()
@@ -145,7 +202,10 @@ impl Seen {
 
     #[track_caller]
     fn settles(&self, url: &str, state: PrState) -> String {
-        self.after(PrSettled { url: pull(url), state })
+        self.after(PrSettled {
+            url: pull(url),
+            state,
+        })
     }
 
     #[track_caller]
@@ -189,7 +249,9 @@ fn a_request_that_was_over_before_the_first_list_marks_no_step() {
     }
     seen.links(pr!(9), "Menu");
     let list = |at: &str, steps: &str| {
-        format!(r#"{{"at":"{at}","session":"local_a","row":"Menu","kind":"written","steps":[{steps}]}}"#)
+        format!(
+            r#"{{"at":"{at}","session":"local_a","row":"Menu","kind":"written","steps":[{steps}]}}"#
+        )
     };
     let steps = r#""merged: the page","merged: the reader","merged: the bill","live: a guest pays""#;
     let first = list("2026-12-17T11:00:00+00:00", steps);
@@ -229,7 +291,10 @@ fn a_live_step_that_was_opened_again_waits_for_a_later_look() {
     let seen = Seen::new();
     assert_eq!(seen.ends(Some("the page: it opens")), "xxxxxxx");
     let written = r#""kind":"written","steps":["draw it","live: a guest reads it"]"#;
-    let opened = line("Menu", r#""kind":"reopened","step":"live: a guest reads it""#);
+    let opened = line(
+        "Menu",
+        r#""kind":"reopened","step":"live: a guest reads it""#,
+    );
     let opened = opened.replace(AT, "2026-12-17T12:00:00+00:00");
     let list = [line("Menu", written), opened, line("Menu", written)];
     seen.write(&list);
@@ -239,7 +304,8 @@ fn a_live_step_that_was_opened_again_waits_for_a_later_look() {
     let store = seen.folder.store();
     let held = RowSteps::of(store.reading().as_ref(), &seen.task).expect("they read");
     let menu = held.of_row("Menu").expect("steps");
-    let moved = StepRow::moved(AT.parse().expect("a time"), "local_b", "Card", &from, menu);
+    let moved =
+        StepRow::moved(AT.parse().expect("a time"), "local_b", "Card", &from, menu);
     store
         .write(|write| write.add_task_rows(&seen.task, &moved, "steps"))
         .expect("a write");
@@ -269,7 +335,8 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     store
         .write(|write| write.add_task_rows(&seen.task, &[mark], "steps"))
         .expect("a mark");
-    let held = RowSteps::written(store.reading().as_ref(), &seen.task).expect("they read");
+    let held =
+        RowSteps::written(store.reading().as_ref(), &seen.task).expect("they read");
     let lines = StepRow::moved(
         AT.parse().expect("a time"),
         "local_b",
@@ -293,7 +360,9 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     };
     assert_eq!(card(), "xxx....");
     let rows = RowSteps::of(store.reading().as_ref(), &other).expect("they read");
-    let drawn = rows.of_row("Card").and_then(|steps| steps.numbered(1)?.mark.clone());
+    let drawn = rows
+        .of_row("Card")
+        .and_then(|steps| steps.numbered(1)?.mark.clone());
     assert_eq!(drawn.map(|mark| mark.session).as_deref(), Some("local_c"));
 
     for body in [
@@ -310,13 +379,19 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
             .expect("an event");
     }
     assert_eq!(card(), "xxx....");
-    let GivenSteps::List(anew) = "request: the page\nmerged: the page\nlive: a guest pays"
-        .parse()
-        .expect("a list")
+    let GivenSteps::List(anew) =
+        "request: the page\nmerged: the page\nlive: a guest pays"
+            .parse()
+            .expect("a list")
     else {
         panic!("a list");
     };
-    write(&[StepRow::written(AT.parse().expect("a time"), "local_b", "Card", anew)]);
+    write(&[StepRow::written(
+        AT.parse().expect("a time"),
+        "local_b",
+        "Card",
+        anew,
+    )]);
     assert_eq!(card(), "xx.");
 }
 
@@ -326,7 +401,10 @@ fn a_row_from_a_task_that_does_not_load_keeps_its_steps() {
     let folder = TaskFolder::open();
     let task = folder.create("Menu", &session("local_manager")).id;
     let lines = [
-        line("Menu", r#""kind":"written","steps":["draw it"],"was":["T-0999/Page"]"#),
+        line(
+            "Menu",
+            r#""kind":"written","steps":["draw it"],"was":["T-0999/Page"]"#,
+        ),
         line("Menu", r#""kind":"done","step":"draw it""#),
         line("Fee", r#""kind":"written","steps":["count it"]"#),
     ];

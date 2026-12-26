@@ -38,18 +38,41 @@ impl Rows {
 #[test]
 fn a_row_s_owner_writes_its_steps_and_marks_them() {
     let desk = Rows::new();
-    let written = desk.writes("developer", "Page", "- draw it\n- print it\n- see it live\n");
-    let open = "0 of 3 steps done\n1. open: draw it\n2. open: print it\n3. open: see it live\n";
+    let written = desk.writes(
+        "developer",
+        "Page",
+        "- draw it\n- print it\n- see it live\n",
+    );
+    let open =
+        "0 of 3 steps done\n1. open: draw it\n2. open: print it\n3. open: see it live\n";
     assert_eq!(written.as_deref(), Ok(open));
-    let one = "1 of 3 steps done\n1. open: draw it\n2. done: print it\n3. open: see it live\n";
-    assert_eq!(desk.steps("developer", "Page", &["--done", "2"]).as_deref(), Ok(one));
-    let two = "2 of 3 steps done\n1. done: draw it\n2. done: print it\n3. open: see it live\n";
-    assert_eq!(desk.steps("team-lead", "Page", &["--done", "1"]).as_deref(), Ok(two));
+    let one =
+        "1 of 3 steps done\n1. open: draw it\n2. done: print it\n3. open: see it live\n";
+    assert_eq!(
+        desk.steps("developer", "Page", &["--done", "2"]).as_deref(),
+        Ok(one)
+    );
+    let two =
+        "2 of 3 steps done\n1. done: draw it\n2. done: print it\n3. open: see it live\n";
+    assert_eq!(
+        desk.steps("team-lead", "Page", &["--done", "1"]).as_deref(),
+        Ok(two)
+    );
     assert_eq!(desk.steps("reviewer", "Page", &[]).as_deref(), Ok(two));
-    assert_eq!(desk.steps("developer", "Page", &["--open", "1"]).as_deref(), Ok(one));
-    assert_eq!(desk.steps("developer", "Page", &["--done", "1"]).as_deref(), Ok(two));
+    assert_eq!(
+        desk.steps("developer", "Page", &["--open", "1"]).as_deref(),
+        Ok(one)
+    );
+    assert_eq!(
+        desk.steps("developer", "Page", &["--done", "1"]).as_deref(),
+        Ok(two)
+    );
 
-    let anew = desk.writes("team-lead", "Page", "draw it\nprint it in colour\nsee it live\n");
+    let anew = desk.writes(
+        "team-lead",
+        "Page",
+        "draw it\nprint it in colour\nsee it live\n",
+    );
     let left = "1 of 3 steps done\n1. done: draw it\n2. open: print it in colour\n3. open: see it live\n\
                 no longer a step, and its mark went with it: print it\n";
     assert_eq!(anew.as_deref(), Ok(left));
@@ -77,7 +100,9 @@ fn steps_that_a_row_cannot_have_are_refused_and_change_nothing() {
         let why = desk.writes(key, row, text).expect_err("a refusal");
         assert!(why.contains(told), "{row}: {why}");
     }
-    let unwritten = desk.steps("developer", "Page", &["--done", "1"]).expect_err("no steps");
+    let unwritten = desk
+        .steps("developer", "Page", &["--done", "1"])
+        .expect_err("no steps");
     assert!(unwritten.contains("has no steps yet"), "{unwritten}");
     assert_eq!(
         desk.steps("developer", "Page", &[]).as_deref(),
@@ -85,13 +110,19 @@ fn steps_that_a_row_cannot_have_are_refused_and_change_nothing() {
     );
 
     let one = "0 of 1 steps done\n1. open: read it live\n";
-    assert_eq!(desk.writes("developer", "Sign", "read it live").as_deref(), Ok(one));
+    assert_eq!(
+        desk.writes("developer", "Sign", "read it live").as_deref(),
+        Ok(one)
+    );
     let own = "draw it\nmerged: the page\nlive: a guest reads it";
     desk.writes("developer", "Page", own).expect("steps");
     let why = desk
         .steps("developer", "Page", &["--done", "2"])
         .expect_err("a refusal");
-    assert!(why.contains("`co` marks `merged: the page` by itself"), "{why}");
+    assert!(
+        why.contains("`co` marks `merged: the page` by itself"),
+        "{why}"
+    );
     for number in ["0", "2"] {
         let why = desk
             .steps("developer", "Sign", &["--done", number])
@@ -105,7 +136,10 @@ impl Rows {
     /// `co plan` with `text` as the whole plan and `args` behind it, by the team lead: what it printed, or why it is
     /// refused.
     fn plans(&self, text: &str, args: &[&str]) -> Result<String, String> {
-        let (body, base) = (self.0.saved("body.md", text), self.0.saved("base.md", &self.0.plan()));
+        let (body, base) = (
+            self.0.saved("body.md", text),
+            self.0.saved("base.md", &self.0.plan()),
+        );
         let whole = [
             "plan",
             self.0.task(),
@@ -116,7 +150,9 @@ impl Rows {
             &base,
         ];
         let line = [&whole[..], args].concat();
-        self.0.runs("team-lead", &line).map_err(|why| why.to_string())
+        self.0
+            .runs("team-lead", &line)
+            .map_err(|why| why.to_string())
     }
 }
 
@@ -142,7 +178,9 @@ fn a_new_row_comes_with_its_steps() {
             "points=2",
         ];
         let line = [&["plan", "row", &row][..], &said, &["--steps-file", &file]].concat();
-        desk.0.runs("team-lead", &line).map_err(|why| why.to_string())
+        desk.0
+            .runs("team-lead", &line)
+            .map_err(|why| why.to_string())
     };
     let before = desk.0.plan();
     let why = new("cut it\nsee it stand").expect_err("too few steps");
@@ -151,7 +189,8 @@ fn a_new_row_comes_with_its_steps() {
 
     new("cut it\nscrew it\nsee it stand").expect("the row with its steps");
     assert!(desk.0.plan().contains("Shelf"));
-    let steps = "0 of 3 steps done\n1. open: cut it\n2. open: screw it\n3. open: see it stand\n";
+    let steps =
+        "0 of 3 steps done\n1. open: cut it\n2. open: screw it\n3. open: see it stand\n";
     assert_eq!(desk.steps("developer", "Shelf", &[]).as_deref(), Ok(steps));
 }
 
@@ -169,7 +208,9 @@ fn a_whole_plan_comes_with_the_steps_of_its_rows() {
         ("Lamp\n- see it\nLamp\n- see it shine\n", "given twice"),
     ] {
         let file = desk.0.saved("steps.md", steps);
-        let why = desk.plans(&text, &["--steps-file", &file]).expect_err("a refusal");
+        let why = desk
+            .plans(&text, &["--steps-file", &file])
+            .expect_err("a refusal");
         assert!(why.contains(told), "{steps}: {why}");
         assert_eq!(desk.0.plan(), before);
     }
@@ -179,17 +220,24 @@ fn a_whole_plan_comes_with_the_steps_of_its_rows() {
     desk.plans(&text, &["--steps-file", &file])
         .expect("the plan with its steps");
     assert_eq!(desk.0.plan(), text);
-    let shelf = "0 of 3 steps done\n1. open: cut it\n2. open: screw it\n3. open: see it stand\n";
+    let shelf =
+        "0 of 3 steps done\n1. open: cut it\n2. open: screw it\n3. open: see it stand\n";
     assert_eq!(desk.steps("developer", "Shelf", &[]).as_deref(), Ok(shelf));
     let lamp = "0 of 1 steps done\n1. open: see it shine\n";
     assert_eq!(desk.steps("developer", "Lamp", &[]).as_deref(), Ok(lamp));
 
-    desk.steps("team-lead", "Lamp", &["--done", "1"]).expect("a mark");
+    desk.steps("team-lead", "Lamp", &["--done", "1"])
+        .expect("a mark");
     let file = desk.0.saved("steps.md", "Lamp\n- see it shine at night\n");
-    let told = desk.plans(&text.replace("a light", "one light"), &["--steps-file", &file]);
+    let told = desk.plans(
+        &text.replace("a light", "one light"),
+        &["--steps-file", &file],
+    );
     let told = told.expect("the plan with other steps");
     assert!(
-        told.contains("no longer a step of Lamp, and its mark went with it: see it shine\n"),
+        told.contains(
+            "no longer a step of Lamp, and its mark went with it: see it shine\n"
+        ),
         "{told}"
     );
 }
@@ -200,13 +248,16 @@ fn a_row_that_gets_another_name_tells_which_steps_it_leaves() {
     let desk = Rows::new();
     desk.writes("developer", "Page", "draw it\nprint it\nsee it live")
         .expect("steps");
-    desk.steps("developer", "Page", &["--done", "1"]).expect("a mark");
+    desk.steps("developer", "Page", &["--done", "1"])
+        .expect("a mark");
 
     let kept = desk
         .plans(&PLAN.replace("its part", "its own part"), &[])
         .expect("a plan");
     assert!(!kept.contains("stay behind"), "{kept}");
-    let told = desk.plans(&PLAN.replace("Page:", "Sheet:"), &[]).expect("a plan");
+    let told = desk
+        .plans(&PLAN.replace("Page:", "Sheet:"), &[])
+        .expect("a plan");
     assert!(told.contains("row Page goes on no more"), "{told}");
     assert!(told.contains("1 of 3 done"), "{told}");
     assert!(
@@ -235,7 +286,11 @@ fn steps_go_with_the_plan_alone() {
         "--steps-file",
         &steps,
     ];
-    let why = desk.0.runs("team-lead", &line).expect_err("a refusal").to_string();
+    let why = desk
+        .0
+        .runs("team-lead", &line)
+        .expect_err("a refusal")
+        .to_string();
     assert!(why.contains("steps go with plan.md"), "{why}");
 }
 
@@ -247,13 +302,21 @@ fn a_step_with_a_credential_is_refused_and_kept_nowhere() {
     let why = desk
         .writes("developer", "Sign", &format!("sign in with {secret}"))
         .expect_err("a refusal");
-    assert!(why.contains("a credential") && !why.contains(&secret), "{why}");
-    let file = desk.0.saved("steps.md", &format!("Lamp\n- sign in with {secret}\n"));
+    assert!(
+        why.contains("a credential") && !why.contains(&secret),
+        "{why}"
+    );
+    let file = desk
+        .0
+        .saved("steps.md", &format!("Lamp\n- sign in with {secret}\n"));
     let before = desk.0.plan();
     let why = desk
         .plans(&[PLAN, LAMP].concat(), &["--steps-file", &file])
         .expect_err("a refusal");
-    assert!(why.contains("a credential") && !why.contains(&secret), "{why}");
+    assert!(
+        why.contains("a credential") && !why.contains(&secret),
+        "{why}"
+    );
     assert_eq!(desk.0.plan(), before);
     assert_eq!(
         desk.steps("developer", "Sign", &[]).as_deref(),
@@ -270,7 +333,10 @@ fn a_dropped_row_tells_which_steps_it_leaves() {
     let page = "| Page: its part | dry-developer |  | 2 | open |";
     let dropped = PLAN.replace(page, &page.replace("open", "dropped"));
     let told = desk.plans(&dropped, &[]).expect("a plan");
-    assert!(told.ends_with("- draw it\n- print it\n- see it live\n"), "{told}");
+    assert!(
+        told.ends_with("- draw it\n- print it\n- see it live\n"),
+        "{told}"
+    );
 }
 
 /// Breaks: lose the marks of a row that gets another name; say that its steps stayed behind though they went along; or
@@ -280,11 +346,14 @@ fn a_row_that_gets_another_name_takes_its_steps_along() {
     let desk = Rows::new();
     desk.writes("developer", "Page", "draw it\nprint it\nsee it live")
         .expect("steps");
-    desk.steps("developer", "Page", &["--done", "1"]).expect("a mark");
+    desk.steps("developer", "Page", &["--done", "1"])
+        .expect("a mark");
     let renamed = PLAN.replace("Page:", "Sheet:");
     let given = |from: &str| {
-        desk.0
-            .saved("steps.md", &format!("Sheet:\n- from {}/{from}\n", desk.0.task()))
+        desk.0.saved(
+            "steps.md",
+            &format!("Sheet:\n- from {}/{from}\n", desk.0.task()),
+        )
     };
     let why = desk
         .plans(&renamed, &["--steps-file", &given("Fee")])
@@ -292,9 +361,12 @@ fn a_row_that_gets_another_name_takes_its_steps_along() {
     assert!(why.contains("/Fee has no steps that "), "{why}");
     assert_eq!(desk.0.plan(), PLAN);
 
-    let told = desk.plans(&renamed, &["--steps-file", &given("Page")]).expect("a plan");
+    let told = desk
+        .plans(&renamed, &["--steps-file", &given("Page")])
+        .expect("a plan");
     assert!(!told.contains("stay behind"), "{told}");
-    let steps = "1 of 3 steps done\n1. done: draw it\n2. open: print it\n3. open: see it live\n";
+    let steps =
+        "1 of 3 steps done\n1. done: draw it\n2. open: print it\n3. open: see it live\n";
     assert_eq!(desk.steps("developer", "Sheet", &[]).as_deref(), Ok(steps));
 }
 
@@ -314,7 +386,8 @@ fn a_member_marks_what_was_merged_before_the_list() {
     let done = |number| desk.steps("developer", "Page", &["--done", number]);
     let one = done("1").expect("a mark");
     assert!(
-        one.starts_with("1 of 5 steps done\n") && one.contains("\n1 request merged before"),
+        one.starts_with("1 of 5 steps done\n")
+            && one.contains("\n1 request merged before"),
         "{one}"
     );
     let two = done("2").expect("a mark");
@@ -324,9 +397,14 @@ fn a_member_marks_what_was_merged_before_the_list() {
     );
     for number in ["4", "5"] {
         let why = done(number).expect_err("a refusal");
-        assert!(why.contains("by itself") && why.contains("none is left"), "{why}");
+        assert!(
+            why.contains("by itself") && why.contains("none is left"),
+            "{why}"
+        );
     }
-    let open = desk.steps("developer", "Page", &["--open", "2"]).expect("a mark");
+    let open = desk
+        .steps("developer", "Page", &["--open", "2"])
+        .expect("a mark");
     assert!(open.starts_with("1 of 5 steps done\n"), "{open}");
 
     let named = format!("draw it\nmerged: the page {}\nlive: a guest pays", pr!(21));
@@ -334,7 +412,10 @@ fn a_member_marks_what_was_merged_before_the_list() {
     let why = desk
         .steps("developer", "Page", &["--open", "1"])
         .expect_err("a refusal");
-    let saw = format!("`co` saw `merged: the page {}`, so `draw it` is done", pr!(21));
+    let saw = format!(
+        "`co` saw `merged: the page {}`, so `draw it` is done",
+        pr!(21)
+    );
     assert!(why.contains(&saw), "{why}");
 }
 
@@ -359,9 +440,9 @@ fn a_row_ended_too_early_is_opened_again_with_its_live_step() {
     ];
     desk.0.runs("developer", &end).expect("an end");
     let state = |state: &str| {
-        desk.0
-            .plan()
-            .contains(&format!("| Sign: a word | dry-developer |  | 1 | {state} |"))
+        desk.0.plan().contains(&format!(
+            "| Sign: a word | dry-developer |  | 1 | {state} |"
+        ))
     };
     assert!(state("done"), "{}", desk.0.plan());
 
@@ -370,7 +451,9 @@ fn a_row_ended_too_early_is_opened_again_with_its_live_step() {
         .expect_err("another member's row");
     assert!(why.contains("by its owner"), "{why}");
     assert!(state("done"));
-    let told = desk.steps("developer", "Sign", &["--open", "1"]).expect("a mark");
+    let told = desk
+        .steps("developer", "Sign", &["--open", "1"])
+        .expect("a mark");
     assert_eq!(
         told,
         format!(
@@ -386,10 +469,13 @@ fn a_row_ended_too_early_is_opened_again_with_its_live_step() {
 #[test]
 fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
     let desk = Rows::new();
-    desk.plans(&[PLAN, LAMP].concat(), &[]).expect("no steps are asked for");
+    desk.plans(&[PLAN, LAMP].concat(), &[])
+        .expect("no steps are asked for");
     desk.0.routes("asks_steps = false", "asks_steps = true");
     let held = desk.0.plan();
-    let why = desk.plans(&[&held, SHELF].concat(), &[]).expect_err("a refusal");
+    let why = desk
+        .plans(&[&held, SHELF].concat(), &[])
+        .expect_err("a refusal");
     let three = "`Shelf` came without: write them into a file and add `--steps-file <the file>`. `Shelf` takes 3 to 7, \
                  a line each:\n- <what is done first>\n- merged: ";
     assert!(why.contains(three), "{why}");
@@ -410,19 +496,34 @@ fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
             "--set",
         ];
         let line = [&said[..], &["owner=free (developer)"], more].concat();
-        desk.0.runs("team-lead", &line).map_err(|why| why.to_string())
+        desk.0
+            .runs("team-lead", &line)
+            .map_err(|why| why.to_string())
     };
     let why = new(&[]).expect_err("a refusal");
-    assert!(why.contains("`Bulb` takes 1 to 7, a line each:\n- live: "), "{why}");
+    assert!(
+        why.contains("`Bulb` takes 1 to 7, a line each:\n- live: "),
+        "{why}"
+    );
     let steps = desk.0.saved("steps.md", "- live: it shines\n");
     new(&["--steps-file", &steps]).expect("the row with its step");
 
-    let changed = desk.0.plan().replace("a light on it", "a light on all of it");
+    let changed = desk
+        .0
+        .plan()
+        .replace("a light on it", "a light on all of it");
     desk.plans(&changed, &[]).expect("a row that was there");
-    let renamed = desk.0.plan().replace("| Bulb: it shines", "| Torch: it is bright");
+    let renamed = desk
+        .0
+        .plan()
+        .replace("| Bulb: it shines", "| Torch: it is bright");
     let why = desk.plans(&renamed, &[]).expect_err("a refusal");
     let along = format!("`- from {}/<the name before>` alone", desk.0.task());
-    assert!(why.contains("`Torch` came without") && why.contains(&along), "{why}");
+    assert!(
+        why.contains("`Torch` came without") && why.contains(&along),
+        "{why}"
+    );
     let from = desk.0.saved("from.md", &format!("Torch:\n- from {row}\n"));
-    desk.plans(&renamed, &["--steps-file", &from]).expect("a renamed row");
+    desk.plans(&renamed, &["--steps-file", &from])
+        .expect("a renamed row");
 }

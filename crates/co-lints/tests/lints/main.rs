@@ -4,7 +4,10 @@ mod apart;
 mod change;
 mod standing;
 
-use co_lints::{Free, NotRust};
+use co_lints::{
+    Free,
+    NotRust,
+};
 
 /// The functions that `text` holds and that belong on a type, each as `name on Type`.
 fn named(text: &str) -> Vec<String> {
@@ -30,7 +33,12 @@ fn a_free_function_that_takes_an_object_is_named_and_a_method_is_not() {
     ";
     assert_eq!(
         named(text),
-        ["waits on Table", "holds on Cell", "inner on Row", "get on PgPool"]
+        [
+            "waits on Table",
+            "holds on Cell",
+            "inner on Row",
+            "get on PgPool"
+        ]
     );
 }
 
@@ -57,7 +65,11 @@ fn plain_data_a_list_and_what_a_trait_stands_for_are_no_object() {
         "end: fn(&Row)",
     ];
     for first in plain {
-        assert_eq!(named(&format!("fn f<T: Row>({first}) {{}}")), [""; 0], "{first}");
+        assert_eq!(
+            named(&format!("fn f<T: Row>({first}) {{}}")),
+            [""; 0],
+            "{first}"
+        );
     }
     for first in [
         "row: &Row",
@@ -66,7 +78,11 @@ fn plain_data_a_list_and_what_a_trait_stands_for_are_no_object() {
         "row: &'a crate::plan::Row",
         "row: Row<'_>",
     ] {
-        assert_eq!(named(&format!("fn f<'a>({first}) {{}}")), ["f on Row"], "{first}");
+        assert_eq!(
+            named(&format!("fn f<'a>({first}) {{}}")),
+            ["f on Row"],
+            "{first}"
+        );
     }
 }
 
@@ -100,8 +116,15 @@ fn a_name_that_ours_may_have_too_is_plain_data_by_its_crate() {
 #[test]
 fn a_function_that_a_macro_gets_by_name_stays_free() {
     let functions = "fn process(row: &Row) {} fn other(row: &Row) {}";
-    for given in ["sdk::entrypoint!(process);", "group!(benches, crate::process,);"] {
-        assert_eq!(named(&format!("{functions} {given}")), ["other on Row"], "{given}");
+    for given in [
+        "sdk::entrypoint!(process);",
+        "group!(benches, crate::process,);",
+    ] {
+        assert_eq!(
+            named(&format!("{functions} {given}")),
+            ["other on Row"],
+            "{given}"
+        );
     }
     for given in [
         "table!(process: other);",
@@ -146,7 +169,11 @@ fn a_function_that_makes_a_value_of_another_is_a_constructor() {
         "-> Vec<String>",
         "-> Result<(), Refusal>",
     ] {
-        assert_eq!(named(&format!("fn f(kind: Kind) {told} {{}}")), ["f on Kind"], "{told}");
+        assert_eq!(
+            named(&format!("fn f(kind: Kind) {told} {{}}")),
+            ["f on Kind"],
+            "{told}"
+        );
     }
 }
 
@@ -168,7 +195,8 @@ fn what_a_framework_or_another_signature_asks_for_stays_free() {
 /// Break: give the line of the attribute or of the comment above.
 #[test]
 fn a_function_is_shown_with_its_line() {
-    let free = Free::of("/// Says it.\n#[inline]\npub(crate) fn told(way: &Way) {}\n").expect("the text is Rust");
+    let free = Free::of("/// Says it.\n#[inline]\npub(crate) fn told(way: &Way) {}\n")
+        .expect("the text is Rust");
     assert_eq!(
         (free[0].line, free[0].to_string()),
         (3, "fn told belongs on Way".to_owned())
@@ -178,6 +206,7 @@ fn a_function_is_shown_with_its_line() {
 /// Break: read a file with a fault as one without functions.
 #[test]
 fn a_file_that_is_no_rust_says_where() {
-    let error: NotRust = Free::of("fn a() {}\nfn {}\n").expect_err("the second line has no name");
+    let error: NotRust =
+        Free::of("fn a() {}\nfn {}\n").expect_err("the second line has no name");
     assert!(error.to_string().starts_with("line 2: "), "{error}");
 }

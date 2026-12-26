@@ -1,28 +1,71 @@
 //! `co finish`: a member ends a plan row with what it leaves, or its lead gives the row up.
 
-use std::collections::BTreeSet;
-use std::convert::Infallible;
-use std::fmt;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    convert::Infallible,
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    sync::Arc,
+};
 
-use co_core::{At, Body, DecisionId, Finished, MANAGER, PartEnd, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
+use co_core::{
+    At,
+    Body,
+    DecisionId,
+    Finished,
+    MANAGER,
+    PartEnd,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    TEAM_LEAD,
+    TaskId,
+};
 use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
-use co_store::called::called;
-use co_store::order::Subtask;
-use co_store::raised::TaskQuestions;
-use co_store::roster::Roster;
-use co_store::store::Write;
-use co_store::task::{Task, Tasks};
-use co_store::{LastPlanned, Plan, Row, Wait, Waits};
+use co_store::{
+    LastPlanned,
+    Plan,
+    Row,
+    Wait,
+    Waits,
+    called::called,
+    order::Subtask,
+    raised::TaskQuestions,
+    roster::Roster,
+    store::Write,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 use jiff::Timestamp;
 
-use crate::company::{Company, CompanyError, not_one};
-use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, What, Work};
-use crate::plan::{HandFile, Planned};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+        not_one,
+    },
+    hindsight::{
+        Met,
+        RedRun,
+        RowRuns,
+        RunsOf,
+        TellsRuns,
+        What,
+        Work,
+    },
+    plan::{
+        HandFile,
+        Planned,
+    },
+};
 
 pub(crate) mod fault;
 pub(crate) mod met;
@@ -30,9 +73,18 @@ mod seen;
 mod whole;
 use fault::Speaker;
 use met::Asked;
-pub use met::{MetAnswer, MetAnswerError};
-pub use seen::{LiveLook, LiveLookError};
-pub use whole::{Part, PartError};
+pub use met::{
+    MetAnswer,
+    MetAnswerError,
+};
+pub use seen::{
+    LiveLook,
+    LiveLookError,
+};
+pub use whole::{
+    Part,
+    PartError,
+};
 
 /// What a row leaves, by which its end is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,7 +238,11 @@ impl fmt::Display for Closed {
             }
             return Ok(());
         }
-        writeln!(f, "{task}: row {row} is done. It leaves {}.", self.results.join(", "))?;
+        writeln!(
+            f,
+            "{task}: row {row} is done. It leaves {}.",
+            self.results.join(", ")
+        )?;
         for PartEnd { says, row } in &self.parts {
             if let Some(row) = row {
                 writeln!(f, "Row {row} has now: {says}")?;
@@ -212,7 +268,10 @@ impl fmt::Display for Closed {
                 "Its text names {pr}, open and linked by nobody in {task}: link it if it is yours."
             )?;
         }
-        writeln!(f, "What was bad or slow? co gripe \"<one line>\" --lost 40m")
+        writeln!(
+            f,
+            "What was bad or slow? co gripe \"<one line>\" --lost 40m"
+        )
     }
 }
 
@@ -246,7 +305,10 @@ impl Kept<'_> {
             .tasks()
             .flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)));
         rows.filter(|(_, row)| row.unfinished())
-            .filter(|(task, row)| names(task, row) && matches!(self.before.wait(task, row), Some(Wait::For(_))))
+            .filter(|(task, row)| {
+                names(task, row)
+                    && matches!(self.before.wait(task, row), Some(Wait::For(_)))
+            })
             .filter(|(task, row)| now(task, row))
             .map(|(task, row)| (task.to_owned(), row.clone()))
             .collect()
@@ -285,15 +347,22 @@ impl<'t> Requests<'t> {
     /// this row's.
     fn merged(&self, states: &States) -> Vec<PullRequestRef> {
         let since = self.task.take_of(self.row).map(|take| take.at);
-        let named: BTreeSet<PullRequestRef> = PullRequestRef::linked(&self.row.line).collect();
-        let ends = self.task.events.iter().filter_map(|event| match &event.body {
-            Body::Finished(finished) => Some(finished),
-            _ => None,
-        });
+        let named: BTreeSet<PullRequestRef> =
+            PullRequestRef::linked(&self.row.line).collect();
+        let ends = self
+            .task
+            .events
+            .iter()
+            .filter_map(|event| match &event.body {
+                Body::Finished(finished) => Some(finished),
+                _ => None,
+            });
         let left: BTreeSet<(&str, bool)> = ends
             .flat_map(|end| {
                 let this = end.row == self.row.id();
-                end.results.iter().map(move |result| (result.as_str(), this))
+                end.results
+                    .iter()
+                    .map(move |result| (result.as_str(), this))
             })
             .collect();
         let mut found: Vec<PullRequestRef> = Vec::new();
@@ -302,10 +371,11 @@ impl<'t> Requests<'t> {
                 continue;
             };
             let pr = &linked.url;
-            let taken = || since.is_some_and(|since| event.at >= since) || named.contains(pr);
+            let taken =
+                || since.is_some_and(|since| event.at >= since) || named.contains(pr);
             let (own, link) = (self.own(pr), pr.to_string());
-            let earlier =
-                left.contains(&(link.as_str(), true)) || own.is_none() && left.contains(&(link.as_str(), false));
+            let earlier = left.contains(&(link.as_str(), true))
+                || own.is_none() && left.contains(&(link.as_str(), false));
             let own = own.unwrap_or_else(taken) && !earlier;
             if own && states.of(pr) == Some(PrState::Merged) && !found.contains(pr) {
                 found.push(pr.clone());
@@ -345,7 +415,10 @@ impl States {
     }
 
     fn of(&self, pr: &PullRequestRef) -> Option<PrState> {
-        self.settled.iter().find(|(one, _)| one == pr).map(|(_, state)| *state)
+        self.settled
+            .iter()
+            .find(|(one, _)| one == pr)
+            .map(|(_, state)| *state)
     }
 
     fn is_open(&self, pr: &PullRequestRef) -> bool {
@@ -388,7 +461,8 @@ impl Ending<'_> {
     /// row, but where `named` says what the row leaves and they may belong to another row.
     fn open(&self, requests: &Requests<'_>, named: bool) -> Vec<PullRequestRef> {
         let mut open: Vec<PullRequestRef> = Vec::new();
-        let in_state = PullRequestRef::linked(self.row.state.as_deref().unwrap_or_default());
+        let in_state =
+            PullRequestRef::linked(self.row.state.as_deref().unwrap_or_default());
         let theirs = requests.open(!named || !self.another()).cloned();
         for pr in in_state.chain(theirs) {
             if self.states.is_open(&pr) && !open.contains(&pr) {
@@ -446,7 +520,9 @@ impl Ending<'_> {
         };
         let mut shared: BTreeSet<&str> = BTreeSet::new();
         for (pr, rows) in &self.task.pr_rows {
-            if rows.iter().any(|row| row == self.row.id()) && self.states.of(pr) == Some(PrState::Merged) {
+            if rows.iter().any(|row| row == self.row.id())
+                && self.states.of(pr) == Some(PrState::Merged)
+            {
                 shared.extend(rows.iter().map(String::as_str));
             }
         }
@@ -460,7 +536,14 @@ impl Ending<'_> {
                 && self.plans.wait(&self.task.id, other).is_none()
         });
         others
-            .filter(|other| Ending { row: other, ..*self }.results(&[]).is_ok())
+            .filter(|other| {
+                Ending {
+                    row: other,
+                    ..*self
+                }
+                .results(&[])
+                .is_ok()
+            })
             .cloned()
             .collect()
     }
@@ -506,12 +589,19 @@ impl Company<'_> {
         let asked = linked.chain(PullRequestRef::linked(&row.line)).chain(given);
         // A row given up is asked for no proof, so it ends while GitHub is silent too.
         let (states, told) = match row.closed() {
-            true => (States { settled: Vec::new() }, TaskQuestions::default()),
+            true => (
+                States {
+                    settled: Vec::new(),
+                },
+                TaskQuestions::default(),
+            ),
             false => {
                 let tasks = store.tasks()?.tasks;
                 let states = match how {
                     How::Done(_) => States::read(&tasks, github, asked)?,
-                    How::Dropped(_) => States { settled: Vec::new() },
+                    How::Dropped(_) => States {
+                        settled: Vec::new(),
+                    },
                 };
                 (states, self.questions_of(&tasks)?)
             }
@@ -671,7 +761,12 @@ impl Company<'_> {
     }
 
     /// The runs of this session's member for `row` of `task` since it was taken; none where nobody took it.
-    fn runs(&self, task: &Task, row: &Row, done: Done<'_>) -> Result<RowRuns, CompanyError> {
+    fn runs(
+        &self,
+        task: &Task,
+        row: &Row,
+        done: Done<'_>,
+    ) -> Result<RowRuns, CompanyError> {
         let (Some(runs), Some(take)) = (done.runs, task.take_of(row)) else {
             return Ok(RowRuns::default());
         };
@@ -679,7 +774,8 @@ impl Company<'_> {
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
         let since = Timestamp::from(take.at);
         let last = task.events.iter().rev().find(|event| {
-            matches!(&event.body, Body::Finished(end) if end.row != row.id()) && task.member_id(&event.session) == own
+            matches!(&event.body, Body::Finished(end) if end.row != row.id())
+                && task.member_id(&event.session) == own
         });
         Ok(runs.runs(RunsOf {
             owner: task.name_of(own, &staff),
@@ -692,12 +788,24 @@ impl Company<'_> {
 
     /// What went wrong on the way to `results`, by the reviews and the `red` runs. Nothing where another than the row's
     /// owner ends it, who can't say why.
-    fn met(&self, ending: &Ending<'_>, results: &[String], red: &[RedRun], now: Timestamp) -> Vec<Met> {
-        let own = ending.task.member_of(&self.session).unwrap_or(&self.session.id);
+    fn met(
+        &self,
+        ending: &Ending<'_>,
+        results: &[String],
+        red: &[RedRun],
+        now: Timestamp,
+    ) -> Vec<Met> {
+        let own = ending
+            .task
+            .member_of(&self.session)
+            .unwrap_or(&self.session.id);
         if ending.owner.is_none_or(|owner| owner.id != own) {
             return Vec::new();
         }
-        let prs: Vec<PullRequestRef> = results.iter().filter_map(|result| result.parse().ok()).collect();
+        let prs: Vec<PullRequestRef> = results
+            .iter()
+            .filter_map(|result| result.parse().ok())
+            .collect();
         // The command goes into the task's log, which is pushed.
         let secret = |command: &str| self.config.approvals.secret(command).is_some();
         let work = Work {
@@ -719,7 +827,11 @@ impl Company<'_> {
     }
 
     /// The one row of `plan` that `words` name.
-    pub(crate) fn one_row(task_id: &TaskId, plan: &Plan, words: &[&str]) -> Result<Row, Refusal> {
+    pub(crate) fn one_row(
+        task_id: &TaskId,
+        plan: &Plan,
+        words: &[&str],
+    ) -> Result<Row, Refusal> {
         <[Row; 1]>::try_from(plan.named(words))
             .map(|[row]| row)
             .map_err(|found| not_one(task_id, words, &found))
@@ -735,7 +847,11 @@ impl Company<'_> {
         how: How<'_>,
     ) -> Result<Option<Owner<'t>>, CompanyError> {
         if !task.open() {
-            return Err(Refusal::new(format!("{} is closed; its rows stay as they are.", task.id)).into());
+            return Err(Refusal::new(format!(
+                "{} is closed; its rows stay as they are.",
+                task.id
+            ))
+            .into());
         }
         let in_task = task.names.iter().map(|(id, name)| Owner { id, name });
         let on_staff = staff.members().iter().map(|member| Owner {
@@ -775,11 +891,17 @@ impl Company<'_> {
         let refused = match proof {
             Proof::Request(pr) => match states.of(pr) {
                 Some(PrState::Merged) => return Ok(()),
-                Some(PrState::Closed) => format!("{pr} was closed without a merge: name what came in its place."),
+                Some(PrState::Closed) => format!(
+                    "{pr} was closed without a merge: name what came in its place."
+                ),
                 Some(PrState::Open) => format!("{pr} is not merged."),
-                None => format!("GitHub does not say how {pr} stands, so it shows nothing yet."),
+                None => format!(
+                    "GitHub does not say how {pr} stands, so it shows nothing yet."
+                ),
             },
-            Proof::File(file) if !file.is_file() => format!("no file stands at {}.", file.display()),
+            Proof::File(file) if !file.is_file() => {
+                format!("no file stands at {}.", file.display())
+            }
             Proof::Decision(id) => {
                 if Ledger::of(self.store.as_ref())?.recorded(*id).is_some() {
                     return Ok(());

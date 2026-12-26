@@ -16,8 +16,14 @@ fn a_later_version_s_line_leaves_the_orders_before_it() {
         orders.map(|orders| orders.tasks.base.to_string())
     };
     let known = line(1, "tasks", r#"["T-0001"]"#);
-    let later = [line(2, "tasks", r#"{"first":"T-0002"}"#), line(1, "ranks", "[3]")];
-    assert_eq!(read(&[known.clone(), known.clone()]).expect("the orders"), "2");
+    let later = [
+        line(2, "tasks", r#"{"first":"T-0002"}"#),
+        line(1, "ranks", "[3]"),
+    ];
+    assert_eq!(
+        read(&[known.clone(), known.clone()]).expect("the orders"),
+        "2"
+    );
     for later in later {
         assert_eq!(read(&[known.clone(), later]).expect("the orders"), "1");
     }

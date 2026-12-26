@@ -1,11 +1,15 @@
 //! What a package's manifest says of the size of its build.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+};
 
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
 /// A `Cargo.toml`, read as far as the queue needs it.
 #[derive(Debug, Default, Deserialize)]
@@ -40,7 +44,13 @@ struct Needs {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum Need {
-    Version(#[expect(dead_code, reason = "a version alone says that it comes from the registry")] String),
+    Version(
+        #[expect(
+            dead_code,
+            reason = "a version alone says that it comes from the registry"
+        )]
+        String,
+    ),
     Detailed {
         path: Option<IgnoredAny>,
         git: Option<IgnoredAny>,
@@ -56,16 +66,29 @@ impl Manifest {
     /// Whether it is one package that takes no code but its own and the registry's.
     pub(crate) fn alone(&self) -> bool {
         let workspace = self.workspace.iter();
-        let members = workspace.clone().any(|workspace| !workspace.members.is_empty());
+        let members = workspace
+            .clone()
+            .any(|workspace| !workspace.members.is_empty());
         let shared = workspace.flat_map(|workspace| workspace.dependencies.values());
-        let needs = self.target.values().chain([&self.needs]).flat_map(Needs::all);
-        self.package.is_some() && !members && self.patch.is_none() && shared.chain(needs).all(Need::published)
+        let needs = self
+            .target
+            .values()
+            .chain([&self.needs])
+            .flat_map(Needs::all);
+        self.package.is_some()
+            && !members
+            && self.patch.is_none()
+            && shared.chain(needs).all(Need::published)
     }
 }
 
 impl Needs {
     fn all(&self) -> impl Iterator<Item = &Need> {
-        let tables = [&self.dependencies, &self.dev_dependencies, &self.build_dependencies];
+        let tables = [
+            &self.dependencies,
+            &self.dev_dependencies,
+            &self.build_dependencies,
+        ];
         tables.into_iter().flat_map(BTreeMap::values)
     }
 }

@@ -2,29 +2,72 @@
 //! reads the App's real key. The minting answers are `co-command`'s `tests/ghapp.rs`, with a key each test makes.
 //! `co shims`, the SessionStart line that puts a checkout's bin/shims first on PATH.
 
-use co_cli::cmd::env_file::EnvFile;
-use co_cli::cmd::shims::OPENS;
-use co_command::git::GitSettings;
-use co_command::reads::{Answered, ReadRoute, Shown};
-use co_command::shim::{MOST_NESTED, NESTED};
-use co_core::company::CHECKOUT;
-use co_core::daemon::{Request, Route as _};
-use co_core::{Build, Home, Pid as ProcessId, Proc};
-use co_fixtures::Program;
-use co_fixtures::github::Repo as _;
-use co_fixtures::tasks::TaskFolder;
-use rustix::process::{Pid, Signal, kill_process};
-use std::collections::BTreeMap;
-use std::env;
-use std::error::Error;
-use std::fs;
-use std::io::{BufRead as _, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use co_cli::cmd::{
+    env_file::EnvFile,
+    shims::OPENS,
+};
+use co_command::{
+    git::GitSettings,
+    reads::{
+        Answered,
+        ReadRoute,
+        Shown,
+    },
+    shim::{
+        MOST_NESTED,
+        NESTED,
+    },
+};
+use co_core::{
+    Build,
+    Home,
+    Pid as ProcessId,
+    Proc,
+    company::CHECKOUT,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    Program,
+    github::Repo as _,
+    tasks::TaskFolder,
+};
+use rustix::process::{
+    Pid,
+    Signal,
+    kill_process,
+};
+use std::{
+    collections::BTreeMap,
+    env,
+    error::Error,
+    fs,
+    io::{
+        BufRead as _,
+        BufReader,
+        Write,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Output,
+        Stdio,
+    },
+};
 
-use crate::ran::short_home;
-use crate::settings::settings;
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    ran::short_home,
+    settings::settings,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 const ENV_FILE: &str = EnvFile::VAR;
 
@@ -48,7 +91,8 @@ fn gh_app(args: &[&str], input: &str) -> Result<Output, Box<dyn Error>> {
 /// TestCredential.test_another_host_gets_nothing_and_a_missing_path_is_refused, through the binary: exit 0 with no
 /// answer, and 1 with `gh-app: <why>` for a request with no path.
 #[test]
-fn another_host_gets_nothing_and_a_missing_path_is_refused() -> Result<(), Box<dyn Error>> {
+fn another_host_gets_nothing_and_a_missing_path_is_refused() -> Result<(), Box<dyn Error>>
+{
     for request in [
         "protocol=https\nhost=gitlab.com\npath=a/b.git\n",
         "protocol=http\nhost=github.com\npath=a/b.git\n",
@@ -61,11 +105,15 @@ fn another_host_gets_nothing_and_a_missing_path_is_refused() -> Result<(), Box<d
             "{request}"
         );
     }
-    let out = gh_app(&["git-credential", "get"], "protocol=https\nhost=github.com\n")?;
+    let out = gh_app(
+        &["git-credential", "get"],
+        "protocol=https\nhost=github.com\n",
+    )?;
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        said.starts_with("gh-app: ") && said.contains("git config credential.https://github.com.useHttpPath true"),
+        said.starts_with("gh-app: ")
+            && said.contains("git config credential.https://github.com.useHttpPath true"),
         "{said}"
     );
     Ok(())
@@ -77,7 +125,10 @@ fn a_call_with_no_operation_exits_2() -> Result<(), Box<dyn Error>> {
     for args in [&[][..], &["git-credential"][..]] {
         let out = gh_app(args, "")?;
         assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert!(String::from_utf8(out.stderr)?.contains("Usage: co gh-app"), "{args:?}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("Usage: co gh-app"),
+            "{args:?}"
+        );
     }
     Ok(())
 }
@@ -105,7 +156,10 @@ impl Copied {
             .args(["hook", "clones"])
             .output()?;
         fs::create_dir(checkout.join("build/git-hooks"))?;
-        fs::write(checkout.join("build/git-hooks/public.config"), clones.stdout)?;
+        fs::write(
+            checkout.join("build/git-hooks/public.config"),
+            clones.stdout,
+        )?;
         Ok(Copied {
             checkout,
             _folder: folder,
@@ -116,7 +170,10 @@ impl Copied {
     fn asks(&self) -> Result<(), Box<dyn Error>> {
         let build = self.checkout.join("build");
         let whole = Build::compiled().path().join(".");
-        let copied = Command::new("cp").arg("-R").args([whole, build.clone()]).status()?;
+        let copied = Command::new("cp")
+            .arg("-R")
+            .args([whole, build.clone()])
+            .status()?;
         assert!(copied.success(), "the settings are not copied");
         let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n\
                          [[set]]\nname = \"any\"\nany = true\n[[set.question]]\nname = \"why\"\ntext = \"Why?\"\ncard = \"cards/developer.md:5\"\n";
@@ -131,10 +188,16 @@ impl Copied {
     }
 
     /// `co shims` from the copy, in a session given `git` and no other git variable.
-    fn shims_with(&self, env_file: Option<&Path>, git: BTreeMap<String, String>) -> Result<Output, Box<dyn Error>> {
+    fn shims_with(
+        &self,
+        env_file: Option<&Path>,
+        git: BTreeMap<String, String>,
+    ) -> Result<Output, Box<dyn Error>> {
         let mut command = Command::new(self.checkout.join("bin/co-test"));
         command.arg("shims").env_remove(ENV_FILE);
-        for (name, _) in env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+        for (name, _) in
+            env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_"))
+        {
             command.env_remove(name);
         }
         command.envs(git);
@@ -150,14 +213,20 @@ impl Copied {
 /// Break: write the path unquoted; the shell splits it at the space.
 /// Break: append a line the file holds; the second start repeats it.
 #[test]
-fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<dyn Error>> {
+fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<dyn Error>>
+{
     let sourced = tempfile::tempdir()?;
     let env_file = sourced.path().join("env.sh");
     fs::write(&env_file, "export EARLIER=1\n")?;
     let copied = Copied::new()?;
     for _ in 0..2 {
         let out = copied.shims(Some(&env_file))?;
-        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert_eq!(out.stdout, b"");
     }
     let shims = copied.checkout.join("bin/shims");
@@ -180,18 +249,28 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
 /// A checkout with `bin/builds`, the stand-ins of cargo and forge, puts it on PATH beside `bin/shims`, so that a member's
 /// cargo meets the stand-in. Break: export `bin/shims` alone.
 #[test]
-fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<dyn Error>> {
+fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<dyn Error>>
+{
     let copied = Copied::new()?;
     let builds = copied.checkout.join("bin/builds");
     fs::create_dir(&builds)?;
     let env_file = copied.checkout.join("env");
     let out = copied.shims(Some(&env_file))?;
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let quoted = |folder: &Path| folder.display().to_string().replace('\'', "'\\''");
     let shims = copied.checkout.join("bin/shims");
     assert_eq!(
         fs::read_to_string(&env_file)?,
-        format!("export PATH='{}':'{}':\"$PATH\"\n", quoted(&shims), quoted(&builds))
+        format!(
+            "export PATH='{}':'{}':\"$PATH\"\n",
+            quoted(&shims),
+            quoted(&builds)
+        )
     );
     Ok(())
 }
@@ -200,7 +279,12 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
 #[test]
 fn shims_with_no_env_file_writes_nothing() -> Result<(), Box<dyn Error>> {
     let out = Copied::new()?.shims(None)?;
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(out.stdout, b"");
     assert_eq!(out.stderr, b"");
     Ok(())
@@ -209,14 +293,22 @@ fn shims_with_no_env_file_writes_nothing() -> Result<(), Box<dyn Error>> {
 /// A session given git settings other than co's hears the first variable that differs and the settings entry that
 /// fixes it, and its PATH line is written all the same. Break: drop the check; nothing is printed.
 #[test]
-fn a_session_given_other_git_settings_hears_the_first_difference() -> Result<(), Box<dyn Error>> {
+fn a_session_given_other_git_settings_hears_the_first_difference()
+-> Result<(), Box<dyn Error>> {
     let copied = Copied::new()?;
     let said = |git: BTreeMap<String, String>| -> Result<String, Box<dyn Error>> {
         let out = copied.shims_with(None, git)?;
-        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         Ok(String::from_utf8(out.stdout)?)
     };
-    let heard = |at: &str| format!("co shims: the session's git settings differ from co's at {at}\n");
+    let heard = |at: &str| {
+        format!("co shims: the session's git settings differ from co's at {at}\n")
+    };
     let mut own = GitSettings::SESSION.env();
     own.insert("GIT_CONFIG_VALUE_1".to_owned(), "!own-helper".to_owned());
     let helper = format!(r#""!\"$HOME/{CHECKOUT}/bin/gh-app\" git-credential""#);
@@ -227,7 +319,10 @@ fn a_session_given_other_git_settings_hears_the_first_difference() -> Result<(),
         ))
     );
     let mut extra = GitSettings::SESSION.env();
-    extra.insert("GIT_CONFIG_KEY_9".to_owned(), "credential.helper".to_owned());
+    extra.insert(
+        "GIT_CONFIG_KEY_9".to_owned(),
+        "credential.helper".to_owned(),
+    );
     assert_eq!(
         said(extra)?,
         heard("GIT_CONFIG_KEY_9: remove it from .claude/settings.json's env")
@@ -241,15 +336,18 @@ fn a_session_given_other_git_settings_hears_the_first_difference() -> Result<(),
 
 /// git passes over an included file that is missing, so only this tells. Break: take a missing file for the right one.
 #[test]
-fn a_session_hears_that_the_public_clones_have_no_settings() -> Result<(), Box<dyn Error>> {
+fn a_session_hears_that_the_public_clones_have_no_settings() -> Result<(), Box<dyn Error>>
+{
     let copied = Copied::new()?;
     let file = copied.checkout.join("build/git-hooks/public.config");
     fs::write(&file, "# none\n")?;
-    let said =
-        |copied: &Copied| -> Result<String, Box<dyn Error>> { Ok(String::from_utf8(copied.shims(None)?.stdout)?) };
+    let said = |copied: &Copied| -> Result<String, Box<dyn Error>> {
+        Ok(String::from_utf8(copied.shims(None)?.stdout)?)
+    };
     let line = said(&copied)?;
     assert!(
-        line.starts_with("co shims: ") && line.contains("public.config is not what `co hook clones` prints"),
+        line.starts_with("co shims: ")
+            && line.contains("public.config is not what `co hook clones` prints"),
         "{line}"
     );
     fs::remove_file(&file)?;
@@ -312,14 +410,19 @@ impl GhLoop {
 /// until about 6,200 processes stood. The shim now stops at [`MOST_NESTED`], once the wrapper ran that many times.
 /// Break: drop the bound; the wrapper stops itself at its 21st call and exits 99.
 #[test]
-fn a_gh_wrapper_that_calls_gh_back_stops_at_the_shim_s_bound() -> Result<(), Box<dyn Error>> {
+fn a_gh_wrapper_that_calls_gh_back_stops_at_the_shim_s_bound()
+-> Result<(), Box<dyn Error>> {
     let gh = GhLoop::new()?;
     let done = gh.gh(&["pr", "view", "9"])?;
     let stderr = String::from_utf8_lossy(&done.stderr);
     assert_eq!(done.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("calls gh back"), "{stderr}");
     let calls = fs::read_to_string(gh.calls())?;
-    assert_eq!(calls.lines().count(), usize::try_from(MOST_NESTED)?, "{calls}");
+    assert_eq!(
+        calls.lines().count(),
+        usize::try_from(MOST_NESTED)?,
+        "{calls}"
+    );
     assert!(calls.lines().all(|call| call == "pr view 9"), "{calls}");
     Ok(())
 }
@@ -328,7 +431,10 @@ fn a_gh_wrapper_that_calls_gh_back_stops_at_the_shim_s_bound() -> Result<(), Box
 #[test]
 fn gh_runs_with_the_user_s_own_home() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
-    folder.path().join("gh").script("#!/bin/sh\necho \"$HOME\"\n")?;
+    folder
+        .path()
+        .join("gh")
+        .script("#!/bin/sh\necho \"$HOME\"\n")?;
     let done = Command::new(env!("CARGO_BIN_EXE_co"))
         .args(["gh-app", "gh", "pr", "view", "9", "-R", "someone/x"])
         .env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()))
@@ -372,14 +478,18 @@ fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Er
         ),
         "{stderr}"
     );
-    assert!(said.get(1).is_some_and(|line| line.contains("not someone")), "{stderr}");
+    assert!(
+        said.get(1).is_some_and(|line| line.contains("not someone")),
+        "{stderr}"
+    );
     assert_eq!(done.status.code(), Some(1));
     Ok(())
 }
 
 /// Break: end at the daemon's word that all the member's places are taken.
 #[test]
-fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dyn Error>> {
+fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dyn Error>>
+{
     let folder = TaskFolder::open();
     fs::create_dir_all(folder.root().join("T-0001"))?;
     let company = Copied::new()?;
@@ -391,7 +501,9 @@ fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dy
     };
     let mut full = 2;
     stand_in.serve(move |request: Request<Vec<String>>| {
-        if request.route != ReadRoute::NAME || request.ask != ["pr", "view", "--repo=o/r", "--", "9"] {
+        if request.route != ReadRoute::NAME
+            || request.ask != ["pr", "view", "--repo=o/r", "--", "9"]
+        {
             return Answer::refused(&request.route);
         }
         if full > 0 {
@@ -405,7 +517,9 @@ fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dy
         }))
     });
     let bin = tempfile::tempdir()?;
-    bin.path().join("gh").script("#!/bin/sh\necho its own gh\n")?;
+    bin.path()
+        .join("gh")
+        .script("#!/bin/sh\necho its own gh\n")?;
     let done = Command::new(company.checkout.join("bin/co-test"))
         .args(["gh-app", "gh", "pr", "view", "9", "-R", "o/r"])
         .env_clear()
@@ -433,7 +547,9 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     clone.path().init("main");
     fs::write(clone.path().join("a.txt"), "one\n")?;
     clone.path().commit_paths(&["a.txt"], "a.txt");
-    clone.path().run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    clone
+        .path()
+        .run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let bin = tempfile::tempdir()?;
     let none_open = r#"{"data":{"repository":{"pullRequests":{"nodes":[]}}}}"#;
     bin.path()
@@ -457,7 +573,10 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     let held = "gh-app: nothing is opened: a pull request starts as a draft";
     let said = open(&["pr", "create"])?;
     assert!(said.starts_with(held), "{said}");
-    assert!(said.contains(&format!("co pr link {} <link>", task.id)), "{said}");
+    assert!(
+        said.contains(&format!("co pr link {} <link>", task.id)),
+        "{said}"
+    );
     let said = open(&["pr", "create", "--draft"])?;
     assert!(
         !said.contains(held) && !said.contains("questions were not looked at"),
@@ -465,7 +584,10 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     );
     let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
     let said = open(&["api", "graphql", "-f", ready])?;
-    assert!(said.starts_with("gh-app: nothing is sent: a pull request"), "{said}");
+    assert!(
+        said.starts_with("gh-app: nothing is sent: a pull request"),
+        "{said}"
+    );
     Ok(())
 }
 
@@ -487,10 +609,16 @@ fn a_command_runs_under_a_time_limit() -> Result<(), Box<dyn Error>> {
         (Some(3), "-k --help\n")
     );
     let out = timeout(&["-k", "5", "-s", "INT", "0.2s", "sleep", "60"])?;
-    assert_eq!((out.status.code(), out.stderr.as_slice()), (Some(124), &b""[..]));
+    assert_eq!(
+        (out.status.code(), out.stderr.as_slice()),
+        (Some(124), &b""[..])
+    );
     let out = timeout(&["20", "/no/such/command"])?;
     assert_eq!(out.status.code(), Some(127));
-    assert!(String::from_utf8(out.stderr)?.starts_with("timeout: /no/such/command did not start"));
+    assert!(
+        String::from_utf8(out.stderr)?
+            .starts_with("timeout: /no/such/command did not start")
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_co"))
         .args(["timeout", "20", "sh", "-c", "echo \"[$CO_CHECKOUT]\""])
         .env("CO_CHECKOUT", "/w")
@@ -512,16 +640,22 @@ fn a_signal_to_co_timeout_reaches_the_command() -> Result<(), Box<dyn Error>> {
         // Between two short sleeps the shell runs its trap whenever the signal came; one that comes as `wait` begins
         // is heard only at the end of what it waits for. The shell's word on each sleep the signal ends is dropped, and
         // the shell ends by itself where no signal reaches it.
-        let script =
-            format!("exec 2>/dev/null; trap 'exit 9' {name}; echo up; for n in $(seq 200); do sleep 0.1; done");
+        let script = format!(
+            "exec 2>/dev/null; trap 'exit 9' {name}; echo up; for n in $(seq 200); do sleep 0.1; done"
+        );
         let mut co = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["timeout", "20", "sh", "-c", &script])
             .stdout(Stdio::piped())
             .spawn()?;
         let mut up = String::new();
-        BufReader::new(co.stdout.take().ok_or("no standard output")?).read_line(&mut up)?;
+        BufReader::new(co.stdout.take().ok_or("no standard output")?)
+            .read_line(&mut up)?;
         kill_process(Pid::from_child(&co), signal)?;
-        assert_eq!((up.as_str(), co.wait()?.code()), ("up\n", Some(9)), "{name}");
+        assert_eq!(
+            (up.as_str(), co.wait()?.code()),
+            ("up\n", Some(9)),
+            "{name}"
+        );
     }
     Ok(())
 }
@@ -529,7 +663,8 @@ fn a_signal_to_co_timeout_reaches_the_command() -> Result<(), Box<dyn Error>> {
 /// A checkout without `bin/shims` leaves PATH as it is and says what belongs there. Break: export the folder anyway,
 /// and PATH starts with a folder nobody has.
 #[test]
-fn a_checkout_without_shims_leaves_path_and_says_what_belongs_there() -> Result<(), Box<dyn Error>> {
+fn a_checkout_without_shims_leaves_path_and_says_what_belongs_there()
+-> Result<(), Box<dyn Error>> {
     let copied = Copied::new()?;
     let shims = copied.checkout.join("bin/shims");
     fs::remove_dir(&shims)?;

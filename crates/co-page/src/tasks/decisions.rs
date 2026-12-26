@@ -3,13 +3,20 @@
 use std::cmp::Reverse;
 
 use co_core::DecisionId;
-use co_ledger::Day;
-use co_ledger::decisions::Decision;
+use co_ledger::{
+    Day,
+    decisions::Decision,
+};
 use co_shown::Line;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::decisions::Places;
-use crate::reader::Reader;
+use crate::{
+    decisions::Places,
+    reader::Reader,
+};
 
 /// One of the owner's decisions that stands in a task: recorded in it, or holding for it or some of its rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +32,11 @@ pub struct Decided {
 impl Reader {
     /// `standing`, the decisions of a task, the last said first. One with any text that names what the page never shows
     /// is missing.
-    pub(crate) fn decided(&self, standing: &[&Decision], places: &Places) -> Vec<Decided> {
+    pub(crate) fn decided(
+        &self,
+        standing: &[&Decision],
+        places: &Places,
+    ) -> Vec<Decided> {
         let shown = standing
             .iter()
             .filter_map(|decision| Some((decision, self.repos_of(decision, places)?)));

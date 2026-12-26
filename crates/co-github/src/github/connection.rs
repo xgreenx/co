@@ -1,28 +1,69 @@
 //! Connections to GitHub's API that stay open from one read to the next. They carry reads alone, so a read may be asked
 //! again.
 
-use std::ffi::OsStr;
-use std::fmt;
-use std::io::{self, BufRead as _, BufReader, ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    ffi::OsStr,
+    fmt,
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        ErrorKind,
+        Read,
+        Write,
+    },
+    net::{
+        SocketAddr,
+        TcpStream,
+        ToSocketAddrs as _,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            RecvTimeoutError,
+            sync_channel,
+        },
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Env, Whole as _};
-use jiff::{SignedDuration, Timestamp};
-use rustls::crypto::ring;
-use rustls::pki_types::{InvalidDnsNameError, ServerName};
-use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use co_core::{
+    Env,
+    Whole as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use rustls::{
+    ClientConfig,
+    ClientConnection,
+    RootCertStore,
+    StreamOwned,
+    crypto::ring,
+    pki_types::{
+        InvalidDnsNameError,
+        ServerName,
+    },
+};
 use rustls_native_certs::load_native_certs;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::github::Result;
-use crate::github::asks::Asks;
-use crate::github::error::GitHubError;
-use crate::github::process::DEADLINE;
-use crate::github::rate::Rate;
+use crate::github::{
+    Result,
+    asks::Asks,
+    error::GitHubError,
+    process::DEADLINE,
+    rate::Rate,
+};
 
 /// How long one address has to take a connection.
 const CONNECT: Duration = Duration::from_secs(5);
@@ -81,23 +122,32 @@ impl Reach {
 
     /// The path that `url` names here; none where it leads elsewhere, since the read carries a token.
     fn path<'a>(&self, url: &'a str) -> Option<&'a str> {
-        let rest = url.strip_prefix("https://")?.strip_prefix(self.host.as_str())?;
+        let rest = url
+            .strip_prefix("https://")?
+            .strip_prefix(self.host.as_str())?;
         let port = format!(":{}", self.port);
-        rest.strip_prefix(port.as_str()).unwrap_or(rest).strip_prefix('/')
+        rest.strip_prefix(port.as_str())
+            .unwrap_or(rest)
+            .strip_prefix('/')
     }
 
     /// The addresses of the machine, looked up on a thread of its own: the system sets that no deadline.
     fn addresses(&self, until: Until) -> io::Result<Vec<SocketAddr>> {
         let named = (self.host.clone(), self.port);
         let (tells, told) = sync_channel(1);
-        thread::Builder::new().name("co address".to_owned()).spawn(move || {
-            // Nobody hears one that comes too late.
-            tells.send(named.to_socket_addrs().map(Vec::from_iter)).ok();
-        })?;
-        told.recv_timeout(until.left()?).unwrap_or_else(|error| match error {
-            RecvTimeoutError::Timeout => Err(ErrorKind::TimedOut.into()),
-            RecvTimeoutError::Disconnected => Err(io::Error::other("the look-up of the address ended")),
-        })
+        thread::Builder::new()
+            .name("co address".to_owned())
+            .spawn(move || {
+                // Nobody hears one that comes too late.
+                tells.send(named.to_socket_addrs().map(Vec::from_iter)).ok();
+            })?;
+        told.recv_timeout(until.left()?)
+            .unwrap_or_else(|error| match error {
+                RecvTimeoutError::Timeout => Err(ErrorKind::TimedOut.into()),
+                RecvTimeoutError::Disconnected => {
+                    Err(io::Error::other("the look-up of the address ended"))
+                }
+            })
     }
 }
 
@@ -229,7 +279,11 @@ impl Head {
         };
         let chunked = match header("transfer-encoding") {
             None => false,
-            Some(coding) if coding.eq_ignore_ascii_case("chunked") && length.is_none() => true,
+            Some(coding)
+                if coding.eq_ignore_ascii_case("chunked") && length.is_none() =>
+            {
+                true
+            }
             Some(_) => return Err(ConnectionError::Length),
         };
         Ok(Head {
@@ -237,7 +291,8 @@ impl Head {
             length,
             chunked,
             closes: response.version != Some(1)
-                || header("connection").is_some_and(|value| value.eq_ignore_ascii_case("close")),
+                || header("connection")
+                    .is_some_and(|value| value.eq_ignore_ascii_case("close")),
             location: header("location").map(str::to_owned),
             link: header("link").map(str::to_owned),
             rate: Rate::of(header),
@@ -247,7 +302,9 @@ impl Head {
     /// A length of digits alone.
     fn number(text: &str, radix: u32) -> Result<usize, ConnectionError> {
         match text.chars().all(|c| c.is_digit(radix)) {
-            true => usize::from_str_radix(text, radix).map_err(|_| ConnectionError::Length),
+            true => {
+                usize::from_str_radix(text, radix).map_err(|_| ConnectionError::Length)
+            }
             false => Err(ConnectionError::Length),
         }
     }
@@ -255,7 +312,11 @@ impl Head {
     /// The next page's address.
     fn next(&self) -> Option<&str> {
         // An address may hold a comma itself: each link goes from one `<` to the next.
-        let mut links = self.link.as_deref()?.split('<').filter_map(|link| link.split_once('>'));
+        let mut links = self
+            .link
+            .as_deref()?
+            .split('<')
+            .filter_map(|link| link.split_once('>'));
         let (address, _) = links.find(|(_, about)| about.contains("rel=\"next\""))?;
         Some(address)
     }
@@ -284,7 +345,11 @@ impl Connection {
     }
 
     /// The next `length` bytes, added to `body`.
-    fn takes(&mut self, length: usize, body: &mut Vec<u8>) -> Result<(), ConnectionError> {
+    fn takes(
+        &mut self,
+        length: usize,
+        body: &mut Vec<u8>,
+    ) -> Result<(), ConnectionError> {
         if length > BODY.saturating_sub(body.len()) {
             return Err(ConnectionError::TooLong);
         }
@@ -307,13 +372,19 @@ impl Connection {
         };
         let mut body = Vec::new();
         match head {
-            Head { status: 204 | 304, .. } => {}
+            Head {
+                status: 204 | 304, ..
+            } => {}
             Head { chunked: true, .. } => self.chunks(&mut body)?,
             Head {
-                length: Some(length), ..
+                length: Some(length),
+                ..
             } => self.takes(length, &mut body)?,
             Head { length: None, .. } => {
-                self.wire.by_ref().take(BODY as u64 + 1).read_to_end(&mut body)?;
+                self.wire
+                    .by_ref()
+                    .take(BODY as u64 + 1)
+                    .read_to_end(&mut body)?;
                 if body.len() > BODY {
                     return Err(ConnectionError::TooLong);
                 }
@@ -328,7 +399,8 @@ impl Connection {
             let mut size = Vec::new();
             self.line(&mut size)?;
             let size = str::from_utf8(&size).map_err(|_| ConnectionError::CutShort)?;
-            let size = Head::number(size.split(';').next().unwrap_or_default().trim(), 16)?;
+            let size =
+                Head::number(size.split(';').next().unwrap_or_default().trim(), 16)?;
             if size == 0 {
                 while self.line(&mut Vec::new())? > "\r\n".len() {}
                 return Ok(());
@@ -366,7 +438,10 @@ struct Query<'a> {
 struct Vars<'a>(&'a [(&'a str, &'a str)]);
 
 impl Serialize for Vars<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
         serializer.collect_map(self.0.iter().copied())
     }
 }
@@ -432,7 +507,8 @@ impl Connections {
         let (mut text, mut pages, mut redirects) = (String::new(), 1, 0);
         loop {
             let request = self.request(&route, sent.as_deref(), token);
-            let (head, body) = self.exchange(request.as_bytes(), until).map_err(failed)?;
+            let (head, body) =
+                self.exchange(request.as_bytes(), until).map_err(failed)?;
             let body = String::from_utf8_lossy(&body);
             let leads = |url: Option<&str>| {
                 let path = url.and_then(|url| self.reach.path(url));
@@ -448,8 +524,13 @@ impl Connections {
                 }
                 300..=399 => return Err(failed(ConnectionError::Elsewhere)),
                 status => {
-                    let said = serde_json::from_str(&body).map(|Refusal { message }| message);
-                    return Err(head.rate.refuses(asks.to_string(), status, said.unwrap_or_default()));
+                    let said =
+                        serde_json::from_str(&body).map(|Refusal { message }| message);
+                    return Err(head.rate.refuses(
+                        asks.to_string(),
+                        status,
+                        said.unwrap_or_default(),
+                    ));
                 }
             }
             if body.len() > BODY.saturating_sub(text.len()) {
@@ -481,7 +562,12 @@ impl Connections {
         let method = if sent.is_some() { "POST" } else { "GET" };
         let route = Target(route);
         let (token, host) = (Target(token), &self.reach.host);
-        let length = sent.map(|sent| format!("Content-Type: application/json\r\nContent-Length: {}\r\n", sent.len()));
+        let length = sent.map(|sent| {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                sent.len()
+            )
+        });
         format!(
             "{method} /{route} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: co\r\nAccept: application/vnd.github+json\r\n\
              X-GitHub-Api-Version: 2022-11-28\r\nAuthorization: Bearer {token}\r\n{}\r\n{}",
@@ -492,12 +578,18 @@ impl Connections {
 
     /// The answer to `request`, on a kept connection or a new one. GitHub ends a kept one when it likes, so a request
     /// that got no byte of an answer there goes out once more on a new one.
-    fn exchange(&self, request: &[u8], until: Until) -> Result<(Head, Vec<u8>), ConnectionError> {
-        let kept = self.kept().and_then(|mut kept| match kept.asks(request, until) {
-            Ok(()) => Some(Ok(kept)),
-            Err(error) if error.kind() == ErrorKind::TimedOut => Some(Err(error)),
-            Err(_) => None,
-        });
+    fn exchange(
+        &self,
+        request: &[u8],
+        until: Until,
+    ) -> Result<(Head, Vec<u8>), ConnectionError> {
+        let kept = self
+            .kept()
+            .and_then(|mut kept| match kept.asks(request, until) {
+                Ok(()) => Some(Ok(kept)),
+                Err(error) if error.kind() == ErrorKind::TimedOut => Some(Err(error)),
+                Err(_) => None,
+            });
         let mut connection = match kept {
             Some(kept) => kept?,
             None => {
@@ -507,7 +599,10 @@ impl Connections {
             }
         };
         let (head, body) = connection.answer()?;
-        let ends = head.closes || (head.length.is_none() && !head.chunked && !matches!(head.status, 204 | 304));
+        let ends = head.closes
+            || (head.length.is_none()
+                && !head.chunked
+                && !matches!(head.status, 204 | 304));
         if !ends && connection.wire.buffer().is_empty() {
             connection.since = Timestamp::now();
             self.keep(connection);
@@ -540,7 +635,10 @@ impl Connections {
                     let name = ServerName::try_from(self.reach.host.clone())?;
                     let tls = ClientConnection::new(self.tls.clone(), name)?;
                     return Ok(Connection {
-                        wire: BufReader::new(StreamOwned::new(tls, Timed { stream, until })),
+                        wire: BufReader::new(StreamOwned::new(
+                            tls,
+                            Timed { stream, until },
+                        )),
                         since: Timestamp::now(),
                     });
                 }

@@ -5,7 +5,8 @@ use std::fs;
 use crate::held_but::Case;
 
 /// The head of a plan's rows.
-const HEAD: &str = "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n";
+const HEAD: &str =
+    "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n";
 
 /// A free row `key` of `points`.
 fn row(key: &str, points: &str) -> String {
@@ -56,10 +57,16 @@ fn a_new_or_changed_row_needs_its_points_and_an_old_one_does_not() {
         "{why}"
     );
     let with = old + &row("Menu", "3");
-    case.co("team-lead", &case.planning(&with).each_ref().map(String::as_str));
+    case.co(
+        "team-lead",
+        &case.planning(&with).each_ref().map(String::as_str),
+    );
 
     let changed = with.replace("Fee: its part", "Fee: its other part");
-    let why = case.refused("team-lead", &case.planning(&changed).each_ref().map(String::as_str));
+    let why = case.refused(
+        "team-lead",
+        &case.planning(&changed).each_ref().map(String::as_str),
+    );
     assert!(why.contains("Fee") && !why.contains("Menu"), "{why}");
 }
 
@@ -71,8 +78,11 @@ fn a_new_row_says_in_plain_words_what_it_does() {
     let head = HEAD
         .replace("feature |", "feature | what | why | gives |")
         .replace("---|\n", "---|---|---|---|\n");
-    let row =
-        |key: &str, what: &str| format!("| {key}: its part | free (developer) |  | 1 |  | {what} |  |  | open |\n");
+    let row = |key: &str, what: &str| {
+        format!(
+            "| {key}: its part | free (developer) |  | 1 |  | {what} |  |  | open |\n"
+        )
+    };
     let path = case.folder.root().join(&case.task).join("plan.md");
     let old = row("Fee", "");
     fs::write(&path, format!("{head}{old}")).expect("a plan");
@@ -90,17 +100,23 @@ fn a_new_row_says_in_plain_words_what_it_does() {
         ]
         .map(str::to_owned)
     };
-    let refused = |text| case.refused("team-lead", &plan(text).each_ref().map(String::as_str));
+    let refused =
+        |text| case.refused("team-lead", &plan(text).each_ref().map(String::as_str));
 
     let why = refused(format!("{head}{old}{}", row("Menu", "")));
     assert!(
         why.contains("Menu") && why.contains("`what` is empty") && !why.contains("Fee"),
         "{why}"
     );
-    let why = refused(format!("{HEAD}| Fee: its part | free (developer) |  | 1 |  | open |\n"));
+    let why = refused(format!(
+        "{HEAD}| Fee: its part | free (developer) |  | 1 |  | open |\n"
+    ));
     assert!(why.contains("loses its column `what`"), "{why}");
     let changed = old.replace("its part", "its other part");
-    let whole = plan(format!("{head}{changed}{}", row("Menu", "You see what we sell.")));
+    let whole = plan(format!(
+        "{head}{changed}{}",
+        row("Menu", "You see what we sell.")
+    ));
     case.co("team-lead", &whole.each_ref().map(String::as_str));
 }
 
@@ -113,8 +129,13 @@ fn a_task_s_screen_sums_the_points_of_its_rows() {
         fs::write(path, format!("{HEAD}{rows}")).expect("a plan");
         case.co("manager", &["task", "show", &case.task])
     };
-    let done = |key: &str, points: &str, state: &str| row(key, points).replace("| open |", &format!("| {state} |"));
-    let rows = row("Fee", "3") + &row("Page", "3") + &done("Docs", "8", "done") + &done("Till", "5", "dropped");
+    let done = |key: &str, points: &str, state: &str| {
+        row(key, points).replace("| open |", &format!("| {state} |"))
+    };
+    let rows = row("Fee", "3")
+        + &row("Page", "3")
+        + &done("Docs", "8", "done")
+        + &done("Till", "5", "dropped");
     let shown = screen(&rows);
     let line = "\nsubtasks, 2 open with 6 points, 1 done with 8 points\n";
     assert!(shown.contains(line), "{shown}");

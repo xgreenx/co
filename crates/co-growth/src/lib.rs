@@ -58,7 +58,14 @@ mod line;
 #[cfg(feature = "sqlx")]
 mod queries;
 
-pub use counter::{Counter, Counts};
-pub use line::{Grows, Line, Sizes};
+pub use counter::{
+    Counter,
+    Counts,
+};
+pub use line::{
+    Grows,
+    Line,
+    Sizes,
+};
 #[cfg(feature = "sqlx")]
 pub use queries::Counting;

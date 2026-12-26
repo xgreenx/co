@@ -1,13 +1,17 @@
 //! The tools a session has, as its transcript lists them: Claude Code writes an entry whenever some come or go.
 
-use std::fs::File;
-use std::io;
+use std::{
+    fs::File,
+    io,
+};
 
 use co_core::IfThere as _;
 use serde::Deserialize;
 
-use crate::backwards::Backwards;
-use crate::transcript::Transcript;
+use crate::{
+    backwards::Backwards,
+    transcript::Transcript,
+};
 
 /// The kind of an entry that lists tools.
 const LISTED: &[u8] = br#""deferred_tools_delta""#;
@@ -46,7 +50,10 @@ impl Delta {
     fn has(&self, prefix: &str) -> Option<bool> {
         let named = |names: &[String]| names.iter().any(|name| name.starts_with(prefix));
         let whole = self.loaded_before_summary_names.as_deref();
-        if named(&self.added_names) || named(&self.readded_names) || whole.is_some_and(named) {
+        if named(&self.added_names)
+            || named(&self.readded_names)
+            || whole.is_some_and(named)
+        {
             return Some(true);
         }
         (named(&self.removed_names) || whole.is_some()).then_some(false)

@@ -1,11 +1,24 @@
 //! A text that may leave the company: one that its check has read, with the places that prove it beside it.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    sync::LazyLock,
+};
 
-use co_core::{Approvals, AsSeen, PullRequestRef, Repo, Sha, UrlPath, pattern};
-use regex::{Match, Regex};
+use co_core::{
+    Approvals,
+    AsSeen,
+    PullRequestRef,
+    Repo,
+    Sha,
+    UrlPath,
+    pattern,
+};
+use regex::{
+    Match,
+    Regex,
+};
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -27,10 +40,12 @@ static NAMES: [LazyLock<Regex>; 6] = [
 ];
 /// A host, and with it the path behind it, which on many sites names somebody. A line's number behind a file's name is
 /// none.
-static HOST: LazyLock<Regex> =
-    pattern!(r#"((?:[\w\p{Extended_Pictographic}-]+\.)+\p{L}[\w-]+)(?:(?::\d+)?[/?#][^\s<>()\[\]"`|]*)?"#);
+static HOST: LazyLock<Regex> = pattern!(
+    r#"((?:[\w\p{Extended_Pictographic}-]+\.)+\p{L}[\w-]+)(?:(?::\d+)?[/?#][^\s<>()\[\]"`|]*)?"#
+);
 /// A letter of a script that writes no spaces between words, or joins its endings to a foreign one.
-static JOINED: LazyLock<Regex> = pattern!(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}\x{30FC}]");
+static JOINED: LazyLock<Regex> =
+    pattern!(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}\x{30FC}]");
 /// A link of the text's own.
 static LINK: LazyLock<Regex> = pattern!(r"(?i)[a-z][a-z0-9+.-]*://|\bwww\.");
 
@@ -58,8 +73,17 @@ impl fmt::Display for Proof {
     /// Its link, or a page's name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Proof::File { repo, at, path, line } => {
-                write!(f, "https://github.com/{repo}/blob/{at}/{}#L{line}", UrlPath(path))
+            Proof::File {
+                repo,
+                at,
+                path,
+                line,
+            } => {
+                write!(
+                    f,
+                    "https://github.com/{repo}/blob/{at}/{}#L{line}",
+                    UrlPath(path)
+                )
             }
             Proof::Request(request) => write!(f, "{request}"),
             Proof::Page(name) => f.write_str(name),
@@ -81,7 +105,9 @@ fn folded(text: &str) -> String {
             plain.push(' ');
         }
         let ends = |after: char| joined(after) || after.is_whitespace();
-        let dot = c == '\u{3002}' && !joined(before) && rest.peek().is_some_and(|&after| !ends(after));
+        let dot = c == '\u{3002}'
+            && !joined(before)
+            && rest.peek().is_some_and(|&after| !ends(after));
         plain.push(if dot { '.' } else { c });
         before = c;
     }
@@ -101,7 +127,9 @@ pub enum Stays {
     #[error("the text holds a link")]
     Link,
     /// It names an address, a host, a handle, a key or a hash that no look-up showed.
-    #[error("the text names an address, a host, a handle, a key or a hash that no look-up showed")]
+    #[error(
+        "the text names an address, a host, a handle, a key or a hash that no look-up showed"
+    )]
     Unshown,
 }
 
@@ -128,7 +156,10 @@ impl Leaving {
             return Err(Stays::Length);
         }
         let plain = folded(text);
-        if [text, &plain].iter().any(|text| approvals.note_secret(text).is_some()) {
+        if [text, &plain]
+            .iter()
+            .any(|text| approvals.note_secret(text).is_some())
+        {
             return Err(Stays::Secret);
         }
         if LINK.is_match(&plain) {
@@ -151,8 +182,12 @@ impl Leaving {
     /// where it holds a digit and a letter.
     fn named(text: &str) -> BTreeSet<String> {
         let word = |name: &&str| {
-            let (digit, letter) = (|c: char| c.is_ascii_digit(), |c: char| c.is_ascii_alphabetic());
-            !name.chars().all(|c| digit(c) || letter(c)) || name.contains(digit) && name.contains(letter)
+            let (digit, letter) = (
+                |c: char| c.is_ascii_digit(),
+                |c: char| c.is_ascii_alphabetic(),
+            );
+            !name.chars().all(|c| digit(c) || letter(c))
+                || name.contains(digit) && name.contains(letter)
         };
         let hosts = HOST
             .captures_iter(text)
@@ -176,7 +211,8 @@ impl Leaving {
             .trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '*', '~', '/']);
         let inner = whole.trim_start_matches('_');
         let ahead = &text[..name.start()];
-        let opening = ahead.len() - ahead.trim_end_matches('_').len() + whole.len() - inner.len();
+        let opening =
+            ahead.len() - ahead.trim_end_matches('_').len() + whole.len() - inner.len();
         let closing = inner.len() - inner.trim_end_matches('_').len();
         match opening.min(closing) {
             0 => whole,

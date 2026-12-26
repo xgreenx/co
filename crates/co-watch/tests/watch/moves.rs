@@ -1,17 +1,49 @@
 //! Which changes on disk and of processes count as a move of which part.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+    },
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Pid, SessionRecord, SessionRecords};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::{Part, Room};
-use co_watch::moves::{Moves, Sources};
+use co_core::{
+    Pid,
+    SessionRecord,
+    SessionRecords,
+};
+use co_messages::messages::{
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    room::{
+        Part,
+        Room,
+    },
+};
+use co_watch::moves::{
+    Moves,
+    Sources,
+};
 use tempfile::TempDir;
 
 /// How long a change may take to be counted.
@@ -78,7 +110,10 @@ impl Company {
 
     /// A write of `task` lands in the store.
     fn write(&self, task: &str) {
-        let journal = OpenOptions::new().create(true).append(true).open(self.journal());
+        let journal = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.journal());
         writeln!(journal.expect("the journal"), "{task}").expect("a line");
     }
 
@@ -94,7 +129,8 @@ impl Company {
             ..SessionRecord::default()
         };
         let text = serde_json::to_vec(&record).expect("a record");
-        fs::write(self.home.path().join(format!("sessions/{pid}.json")), text).expect("a record");
+        fs::write(self.home.path().join(format!("sessions/{pid}.json")), text)
+            .expect("a record");
     }
 
     /// Waits until `part` moved past `before`.
@@ -193,7 +229,10 @@ fn a_session_whose_record_is_seen_before_it_is_written_moves_the_staff() {
     let company = Company::open();
     let moves = company.follow();
     let session = process();
-    let record = company.home.path().join(format!("sessions/{}.json", session.id()));
+    let record = company
+        .home
+        .path()
+        .join(format!("sessions/{}.json", session.id()));
     fs::write(record, "").expect("an empty record");
     company.write("T-0002");
     company.moved(Part::Store, 0);
@@ -211,7 +250,10 @@ fn a_record_emptied_to_be_written_anew_moves_nothing() {
     let session = process();
     company.record(&session, "busy", 1);
     let moves = company.follow();
-    let record = company.home.path().join(format!("sessions/{}.json", session.id()));
+    let record = company
+        .home
+        .path()
+        .join(format!("sessions/{}.json", session.id()));
     fs::write(record, "").expect("an empty record");
     company.write("T-0002");
     company.moved(Part::Store, 0);

@@ -1,7 +1,9 @@
 //! Asking GitHub again for what it doesn't tell yet.
 
-use std::thread;
-use std::time::Duration;
+use std::{
+    thread,
+    time::Duration,
+};
 
 /// How often, and how far apart, GitHub is asked again: whether a pull request merges, while it works that out, or for a
 /// run it has just made.

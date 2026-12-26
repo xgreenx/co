@@ -2,19 +2,42 @@
 //! and the program passes on nothing else. In the two free texts it refuses links, addresses, handles, code and long
 //! copies.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::PathBuf,
+    sync::{
+        Arc,
+        LazyLock,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, RunError, pattern};
-use co_usage::{Headless, SignedIn as _};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    RunError,
+    pattern,
+};
+use co_usage::{
+    Headless,
+    SignedIn as _,
+};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::session::{Answered as _, Bounds, bare, cut, input};
+use crate::session::{
+    Answered as _,
+    Bounds,
+    bare,
+    cut,
+    input,
+};
 
 /// The session's whole system prompt.
 const PROMPT: &str = include_str!("report.md");
@@ -47,10 +70,12 @@ pub struct FieldList {
 }
 
 /// What a report may name somebody by: a handle after its `@`, a mail address, and the last part of a link.
-static NAMES: LazyLock<Regex> = pattern!(r"@([\w.-]+)|([\w.+-]+)@|\w\.\w+/(?:[\w.-]+/)*([\w.-]+)");
+static NAMES: LazyLock<Regex> =
+    pattern!(r"@([\w.-]+)|([\w.+-]+)@|\w\.\w+/(?:[\w.-]+/)*([\w.-]+)");
 
 /// The part of a shortened word that is nobody's name: all of "don't", and the end of "it's" or "we'll".
-static SHORTENED: LazyLock<Regex> = pattern!(r"(?i)\w+n['\x{2019}]t\b|\b['\x{2019}](?:s|d|m|ll|re|ve)\b");
+static SHORTENED: LazyLock<Regex> =
+    pattern!(r"(?i)\w+n['\x{2019}]t\b|\b['\x{2019}](?:s|d|m|ll|re|ve)\b");
 
 /// A report as its page holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -121,11 +146,14 @@ impl Told {
     /// of the report.
     fn plain(&self, text: &str, lists: &[FieldList]) -> Option<String> {
         let text = text.trim();
-        let allowed = |c: char| c.is_ascii_alphanumeric() || " .,;'\"()%!?-\u{2019}".contains(c);
+        let allowed =
+            |c: char| c.is_ascii_alphanumeric() || " .,;'\"()%!?-\u{2019}".contains(c);
         if text.is_empty() || text.chars().count() > TEXT || !text.chars().all(allowed) {
             return None;
         }
-        let flag = text.split(' ').any(|word| word.len() > 1 && word.starts_with('-'));
+        let flag = text
+            .split(' ')
+            .any(|word| word.len() > 1 && word.starts_with('-'));
         let digit = |c: char| c.is_ascii_digit();
         let plain = |word: &str| {
             let digits = word.matches(digit).count();
@@ -136,13 +164,21 @@ impl Told {
                 && !(letters && word.contains('.'))
                 && word.matches('.').count() < 2
         };
-        let words: Vec<&str> = text.split(' ').map(bare_word).filter(|word| !word.is_empty()).collect();
+        let words: Vec<&str> = text
+            .split(' ')
+            .map(bare_word)
+            .filter(|word| !word.is_empty())
+            .collect();
         // A card or a phone number may come in groups.
         let grouped = words
             .windows(2)
             .any(|pair| pair.iter().all(|word| word.contains(digit)));
-        (!flag && !grouped && words.into_iter().all(plain) && !self.names(text, lists) && !self.holds(text))
-            .then(|| text.to_owned())
+        (!flag
+            && !grouped
+            && words.into_iter().all(plain)
+            && !self.names(text, lists)
+            && !self.holds(text))
+        .then(|| text.to_owned())
     }
 }
 
@@ -160,7 +196,11 @@ fn parts_of(text: &str) -> Vec<&str> {
 
 /// Whether both are the same words, in capitals or not.
 fn same(some: &[&str], others: &[&str]) -> bool {
-    some.len() == others.len() && some.iter().zip(others).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    some.len() == others.len()
+        && some
+            .iter()
+            .zip(others)
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
 /// A report's fields: each listed one with a value of its list, and two short texts in the session's own words.
@@ -175,8 +215,16 @@ pub struct Summary {
 
 impl Summary {
     /// The fields `answer` gives, against `lists`; an answer with another field, or another value, is none.
-    fn of(mut answer: BTreeMap<String, String>, lists: &[FieldList], told: &Told) -> Result<Summary, ReportError> {
-        let mut take = |name: &str| answer.remove(name).ok_or_else(|| ReportError::Shape(name.to_owned()));
+    fn of(
+        mut answer: BTreeMap<String, String>,
+        lists: &[FieldList],
+        told: &Told,
+    ) -> Result<Summary, ReportError> {
+        let mut take = |name: &str| {
+            answer
+                .remove(name)
+                .ok_or_else(|| ReportError::Shape(name.to_owned()))
+        };
         let listed = lists
             .iter()
             .map(|list| {

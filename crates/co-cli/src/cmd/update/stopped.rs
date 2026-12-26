@@ -1,18 +1,51 @@
 //! The way back: the step that stopped an update, what the managers are told of it, and their daemon's answer.
 
-use std::fmt;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fmt,
+    io::{
+        self,
+        Write,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::{NoSocket, Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Refusal, Sha};
-use co_web::{PageSocket, Served};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Refusal,
+    Sha,
+    daemon::{
+        NoSocket,
+        Route,
+        Socket,
+        StoreId,
+        StoreKind,
+        ask,
+    },
+};
+use co_web::{
+    PageSocket,
+    Served,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::pin::PIN;
-use super::web::{Page, WEB};
-use super::{ANSWER, CURRENT, Job, Tree, Update};
+use super::{
+    ANSWER,
+    CURRENT,
+    Job,
+    Tree,
+    Update,
+    pin::PIN,
+    web::{
+        Page,
+        WEB,
+    },
+};
 
 /// The step of an update that stopped it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +145,10 @@ impl fmt::Display for Failed {
                 "co update: a file of build/ does not read with {tree}, so no service was restarted; those running \
                  keep the settings they started with"
             ),
-            Step::Page => write!(f, "co update: the page that {WEB} names was not laid beside {tree}"),
+            Step::Page => write!(
+                f,
+                "co update: the page that {WEB} names was not laid beside {tree}"
+            ),
             Step::PutBack => {
                 return write!(
                     f,
@@ -189,7 +225,11 @@ pub(crate) struct Stop {
 
 impl Stop {
     /// `step` stopped the update of `tree` for `reason`.
-    pub(crate) fn new(tree: Option<&Tree>, step: Step, reason: impl Into<String>) -> Stop {
+    pub(crate) fn new(
+        tree: Option<&Tree>,
+        step: Step,
+        reason: impl Into<String>,
+    ) -> Stop {
         Stop {
             failed: Failed {
                 tree: tree.cloned(),
@@ -200,7 +240,10 @@ impl Stop {
     }
 
     /// The update of `tree` stopped where the file at `path` was not read or written.
-    pub(crate) fn file<'a>(tree: Option<&'a Tree>, path: &'a Path) -> impl Fn(io::Error) -> Stop + Copy + 'a {
+    pub(crate) fn file<'a>(
+        tree: Option<&'a Tree>,
+        path: &'a Path,
+    ) -> impl Fn(io::Error) -> Stop + Copy + 'a {
         move |e| Stop::new(tree, Step::Other, format!("{}: {e}", path.display()))
     }
 }
@@ -217,7 +260,12 @@ impl Update<'_> {
 impl Update<'_> {
     /// Has the daemon take the settings that stand as it runs: whether it did. One that does not answer, or whose program
     /// knows no such ask, starts anew instead. Settings that it refuses stop the update: a start would end at them too.
-    pub(crate) fn taken(&self, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) -> Result<bool, Stop> {
+    pub(crate) fn taken(
+        &self,
+        tree: &Tree,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Result<bool, Stop> {
         match self.tell.take() {
             Ok(Took::These(files)) => {
                 writeln!(

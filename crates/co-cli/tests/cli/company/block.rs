@@ -7,7 +7,11 @@ use super::*;
 fn a_blocker_is_a_question_that_holds_its_task() {
     let case = Case::new();
     let args = ["block", &case.task, "stuck", "--why", "The oven is cold."];
-    let ran = case.co("developer", &[&args[..], &["--option", "wait"]].concat(), "");
+    let ran = case.co(
+        "developer",
+        &[&args[..], &["--option", "wait"]].concat(),
+        "",
+    );
     assert_eq!(ran.code, Some(2));
     assert!(
         ran.err.contains("--choice \"yes: ") && ran.err.contains("--why"),
@@ -55,13 +59,24 @@ fn the_answer_to_a_blocker_runs_with_no_daemon() {
         details: None,
     };
     case.folder
-        .append(&case.task, &session("local_developer"), blocker.into(), None)
+        .append(
+            &case.task,
+            &session("local_developer"),
+            blocker.into(),
+            None,
+        )
         .expect("a blocker");
     let ran = case.co("team-lead", &["resolve", &case.task, "B1", "go"], "");
-    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""));
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (Some(0), "", "")
+    );
     let task = case.folder.store().load(&case.task).expect("the task");
     assert_eq!(task.resolutions.len(), 1);
     let ran = case.co("team-lead", &["resolve", &case.task, "B1", "again"], "");
     assert_eq!(ran.code, Some(1));
-    assert_eq!(ran.err, format!("co: no open blocker B1 in {}.\n", case.task));
+    assert_eq!(
+        ran.err,
+        format!("co: no open blocker B1 in {}.\n", case.task)
+    );
 }

@@ -1,29 +1,88 @@
 //! The sign-in at the owner's page as the daemon serves it: each step of a browser, each act of a manager on the owner's
 //! list, and what the managers hear of both.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::marker::PhantomData;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    marker::PhantomData,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::{Handler, Route, Serves};
-use co_core::{At, Clock, ProviderId, Refusal, Way, Whole as _};
+use co_core::{
+    At,
+    Clock,
+    ProviderId,
+    Refusal,
+    Way,
+    Whole as _,
+    company::OWNER,
+    daemon::{
+        Handler,
+        Route,
+        Serves,
+    },
+};
 use co_shown::Line;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::answer::{Answer, Asking, Identify, Served};
-use crate::door::{
-    AnswersRoute, BrowserLabel, Closed, Encoded, Ended, Enrolled, EntryCode, Errand, Holds, Joined, Joins, Knock,
-    Leaves, Listed, Look, LookRoute, Made, NewProof, Pass, ProofKind, Proven, ProviderError, Providers, Purpose,
-    Returns, SignInError, SignIns, Signed, SignedIn, Stood, Through,
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+        Identify,
+        Served,
+    },
+    door::{
+        AnswersRoute,
+        BrowserLabel,
+        Closed,
+        Encoded,
+        Ended,
+        Enrolled,
+        EntryCode,
+        Errand,
+        Holds,
+        Joined,
+        Joins,
+        Knock,
+        Leaves,
+        Listed,
+        Look,
+        LookRoute,
+        Made,
+        NewProof,
+        Pass,
+        ProofKind,
+        Proven,
+        ProviderError,
+        Providers,
+        Purpose,
+        Returns,
+        SignInError,
+        SignIns,
+        Signed,
+        SignedIn,
+        Stood,
+        Through,
+    },
+    members::Staff,
+    messages::{
+        WatcherNotice,
+        record::Wake,
+        room::Room,
+    },
 };
-use crate::members::Staff;
-use crate::messages::WatcherNotice;
-use crate::messages::record::Wake;
-use crate::messages::room::Room;
 
 /// How many browsers that stopped after too few proofs the managers hear of in [`TOLD_WITHIN`]. Whoever has one of the
 /// owner's accounts can come as often as they like.
@@ -285,7 +344,8 @@ impl DoorNews {
     fn tell(&self, text: String, wake: Wake) {
         let sent = self.staff.reach().and_then(|reach| {
             let at = self.clock.now().into();
-            let notice = WatcherNotice::to_managers(&reach.directory, text.clone(), at, wake)?;
+            let notice =
+                WatcherNotice::to_managers(&reach.directory, text.clone(), at, wake)?;
             let sent = notice.post(&self.room, &reach.directory);
             sent.map_err(Refusal::from)
         });
@@ -332,11 +392,26 @@ impl SignInDesk {
             Arc::new(ForBrowsers::<BringRoute>::of(&desk)),
             Arc::new(ForBrowsers::<JoinsRoute>::of(&desk)),
             Arc::new(ForBrowsers::<SignOutRoute>::of(&desk)),
-            Arc::new(Served::<TakeNewRoute, _>::of(Arc::clone(&desk), Arc::clone(identify))),
-            Arc::new(Served::<EnrollRoute, _>::of(Arc::clone(&desk), Arc::clone(identify))),
-            Arc::new(Served::<TakeOffRoute, _>::of(Arc::clone(&desk), Arc::clone(identify))),
-            Arc::new(Served::<CloseRoute, _>::of(Arc::clone(&desk), Arc::clone(identify))),
-            Arc::new(Served::<ReopenRoute, _>::of(Arc::clone(&desk), Arc::clone(identify))),
+            Arc::new(Served::<TakeNewRoute, _>::of(
+                Arc::clone(&desk),
+                Arc::clone(identify),
+            )),
+            Arc::new(Served::<EnrollRoute, _>::of(
+                Arc::clone(&desk),
+                Arc::clone(identify),
+            )),
+            Arc::new(Served::<TakeOffRoute, _>::of(
+                Arc::clone(&desk),
+                Arc::clone(identify),
+            )),
+            Arc::new(Served::<CloseRoute, _>::of(
+                Arc::clone(&desk),
+                Arc::clone(identify),
+            )),
+            Arc::new(Served::<ReopenRoute, _>::of(
+                Arc::clone(&desk),
+                Arc::clone(identify),
+            )),
             Arc::new(Served::<SignedInRoute, _>::of(desk, Arc::clone(identify))),
         ]
     }
@@ -348,7 +423,9 @@ impl SignInDesk {
         let mut told = self.told.lock().whole();
         told.retain(|at| now.duration_since(*at) < TOLD_WITHIN);
         if told.len() >= TOLD {
-            return tracing::warn!("co daemon: one more browser showed too few proofs; the managers heard of enough");
+            return tracing::warn!(
+                "co daemon: one more browser showed too few proofs; the managers heard of enough"
+            );
         }
         told.push(now);
         drop(told);
@@ -373,7 +450,9 @@ impl SignInDesk {
     /// Tells the managers of what ended and is not in the file.
     fn unkept(&self, kept: &Result<(), SignInError>) {
         if let Err(why) = kept {
-            let text = format!("The owner's page: what ended just now is not written. {why}. Tell {OWNER}.");
+            let text = format!(
+                "The owner's page: what ended just now is not written. {why}. Tell {OWNER}."
+            );
             self.news.tell(text, Wake::Now);
         }
     }
@@ -387,7 +466,11 @@ impl SignInDesk {
 
 impl fmt::Display for Knock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "a browser that says it is {} at {}", self.browser, self.device)
+        write!(
+            f,
+            "a browser that says it is {} at {}",
+            self.browser, self.device
+        )
     }
 }
 
@@ -410,7 +493,11 @@ trait Step: Route<Ask = Through<<Self as Step>::Does>> {
     type Does;
 
     /// The answer to a browser that came by `way`, where the page answers.
-    fn step(desk: &SignInDesk, way: Way, does: Self::Does) -> Result<Self::Answer, NoSignIn>;
+    fn step(
+        desk: &SignInDesk,
+        way: Way,
+        does: Self::Does,
+    ) -> Result<Self::Answer, NoSignIn>;
 }
 
 /// The desk as it answers `R` for a browser.
@@ -433,7 +520,10 @@ impl<R: Step> Serves for ForBrowsers<R> {
     type Error = NoSignIn;
 
     /// Before each step it looks whether the page answers there at all.
-    fn serve(&self, Through { way, ask }: Through<R::Does>) -> Result<R::Answer, NoSignIn> {
+    fn serve(
+        &self,
+        Through { way, ask }: Through<R::Does>,
+    ) -> Result<R::Answer, NoSignIn> {
         self.desk.page.answers(way)?;
         R::step(&self.desk, way, ask)
     }
@@ -450,15 +540,26 @@ impl Step for AnswersRoute {
 impl Step for LookRoute {
     type Does = Look;
 
-    fn step(desk: &SignInDesk, way: Way, Look { pass, uses }: Look) -> Result<Option<BrowserLabel>, NoSignIn> {
-        Ok(desk.page.look(way, &pass, uses)?.map(|browser| browser.name))
+    fn step(
+        desk: &SignInDesk,
+        way: Way,
+        Look { pass, uses }: Look,
+    ) -> Result<Option<BrowserLabel>, NoSignIn> {
+        Ok(desk
+            .page
+            .look(way, &pass, uses)?
+            .map(|browser| browser.name))
     }
 }
 
 impl Step for StartRoute {
     type Does = Errand;
 
-    fn step(desk: &SignInDesk, way: Way, errand: Errand) -> Result<SignInStart, NoSignIn> {
+    fn step(
+        desk: &SignInDesk,
+        way: Way,
+        errand: Errand,
+    ) -> Result<SignInStart, NoSignIn> {
         let purpose = match errand {
             Errand::SignIn => Purpose::SignIn,
             Errand::Join => Purpose::Join,
@@ -479,7 +580,11 @@ impl Step for StartRoute {
 impl Step for LeaveRoute {
     type Does = Leaving;
 
-    fn step(desk: &SignInDesk, way: Way, Leaving { provider, errand }: Leaving) -> Result<Leaves, NoSignIn> {
+    fn step(
+        desk: &SignInDesk,
+        way: Way,
+        Leaving { provider, errand }: Leaving,
+    ) -> Result<Leaves, NoSignIn> {
         if errand == Errand::Join {
             desk.page.takes_new(way)?;
         }
@@ -491,14 +596,22 @@ impl Step for ProveRoute {
     type Does = Proves;
 
     /// Asks the account's provider before anything is locked: it may take seconds.
-    fn step(desk: &SignInDesk, way: Way, Proves { knock, holds, with }: Proves) -> Result<Stood, NoSignIn> {
+    fn step(
+        desk: &SignInDesk,
+        way: Way,
+        Proves { knock, holds, with }: Proves,
+    ) -> Result<Stood, NoSignIn> {
         let proven = match with {
-            ProvenWith::Account(back) => Proven::Account(desk.providers.account(way, knock.device, &back)?),
+            ProvenWith::Account(back) => {
+                Proven::Account(desk.providers.account(way, knock.device, &back)?)
+            }
             ProvenWith::Passkey(signed) => Proven::Passkey(signed),
         };
         let stood = desk.page.sign_in(way, knock.clone(), &holds, proven)?;
         match &stood {
-            Stood::OneMore { shown, until, .. } => desk.stopped(way, &knock, shown, *until),
+            Stood::OneMore { shown, until, .. } => {
+                desk.stopped(way, &knock, shown, *until)
+            }
             Stood::In { shown, .. } => {
                 let text = format!(
                     "The owner's page: {knock} signed in with {}. Tell {OWNER}, with the time of this message.",
@@ -514,10 +627,16 @@ impl Step for ProveRoute {
 impl Step for BringRoute {
     type Does = Brings;
 
-    fn step(desk: &SignInDesk, way: Way, Brings { knock, pass, with }: Brings) -> Result<Joined, NoSignIn> {
+    fn step(
+        desk: &SignInDesk,
+        way: Way,
+        Brings { knock, pass, with }: Brings,
+    ) -> Result<Joined, NoSignIn> {
         desk.page.takes_new(way)?;
         let new = match with {
-            BroughtBy::Account(back) => NewProof::Account(desk.providers.account(way, knock.device, &back)?),
+            BroughtBy::Account(back) => {
+                NewProof::Account(desk.providers.account(way, knock.device, &back)?)
+            }
             BroughtBy::Passkey(made) => NewProof::Passkey(made),
         };
         Ok(desk.page.join(way, knock, pass.as_ref(), new)?)
@@ -535,7 +654,11 @@ impl Step for JoinsRoute {
 impl Step for SignOutRoute {
     type Does = SignOut;
 
-    fn step(desk: &SignInDesk, way: Way, SignOut { pass, ends }: SignOut) -> Result<SignedOut, NoSignIn> {
+    fn step(
+        desk: &SignInDesk,
+        way: Way,
+        SignOut { pass, ends }: SignOut,
+    ) -> Result<SignedOut, NoSignIn> {
         let SignInDesk { page, news, .. } = desk;
         let Some(browser) = page.look(way, &pass, false)? else {
             return Ok(SignedOut::Nothing);
@@ -558,7 +681,10 @@ impl Step for SignOutRoute {
             }
             SignsOut::Page => {
                 let ended = page.close()?;
-                desk.closed(&format_args!("{}, signed in there,", browser.name), &ended.what);
+                desk.closed(
+                    &format_args!("{}, signed in there,", browser.name),
+                    &ended.what,
+                );
                 desk.unkept(&ended.kept);
                 SignedOut::from(&ended)
             }
@@ -569,7 +695,10 @@ impl Step for SignOutRoute {
 impl Answer<TakeNewRoute> for Arc<SignInDesk> {
     fn answer(&self, asking: &Asking, (): ()) -> Result<At, Refusal> {
         let until = self.page.take_new(asking)?;
-        self.did(asking, &format_args!("opened the page for new proofs until {until}"));
+        self.did(
+            asking,
+            &format_args!("opened the page for new proofs until {until}"),
+        );
         Ok(until)
     }
 }
@@ -578,7 +707,11 @@ impl Answer<EnrollRoute> for Arc<SignInDesk> {
     /// The log keeps the numbers and the kinds; what an account is called stands in the answer alone.
     fn answer(&self, asking: &Asking, code: EntryCode) -> Result<Enrolled, Refusal> {
         let enrolled = self.page.enroll(asking, &code)?;
-        let added: Vec<String> = enrolled.added.iter().map(|(listed, _)| listed.to_string()).collect();
+        let added: Vec<String> = enrolled
+            .added
+            .iter()
+            .map(|(listed, _)| listed.to_string())
+            .collect();
         let added = if added.is_empty() {
             "nothing new".to_owned()
         } else {
@@ -622,7 +755,10 @@ impl Answer<CloseRoute> for Arc<SignInDesk> {
 impl Answer<ReopenRoute> for Arc<SignInDesk> {
     fn answer(&self, asking: &Asking, (): ()) -> Result<(), Refusal> {
         self.page.reopen(asking)?;
-        self.did(asking, &"opened it to the internet again, on the code the owner typed");
+        self.did(
+            asking,
+            &"opened it to the internet again, on the code the owner typed",
+        );
         Ok(())
     }
 }

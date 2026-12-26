@@ -42,12 +42,17 @@ impl InWork {
 
     /// It without `row` of `task`.
     pub(crate) fn without(mut self, task: &str, row: &Row) -> InWork {
-        self.rows.retain(|one| one.task != task || one.row.id() != row.id());
+        self.rows
+            .retain(|one| one.task != task || one.row.id() != row.id());
         self
     }
 
     /// It with `rows` of `task` too.
-    pub(crate) fn with<'r>(mut self, task: &str, rows: impl IntoIterator<Item = &'r Row>) -> InWork {
+    pub(crate) fn with<'r>(
+        mut self,
+        task: &str,
+        rows: impl IntoIterator<Item = &'r Row>,
+    ) -> InWork {
         self.rows.extend(rows.into_iter().map(|row| FreeRow {
             task: task.to_owned(),
             row: row.clone(),

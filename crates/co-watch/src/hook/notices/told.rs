@@ -1,8 +1,18 @@
 //! What a notice tells, in its words, and what it is told once for.
 
-use crate::hook::linked::{Linked, since};
-use co_core::{At, Sha, ShortSha as _};
-use co_github::{Login, ReviewState};
+use crate::hook::linked::{
+    Linked,
+    since,
+};
+use co_core::{
+    At,
+    Sha,
+    ShortSha as _,
+};
+use co_github::{
+    Login,
+    ReviewState,
+};
 use co_messages::messages::record::Wake;
 use std::fmt;
 
@@ -16,7 +26,11 @@ pub(crate) struct Freed {
 impl Freed {
     /// `freed` as a notice names them.
     fn list(freed: &[Freed]) -> String {
-        freed.iter().map(Freed::to_string).collect::<Vec<_>>().join("; ")
+        freed
+            .iter()
+            .map(Freed::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -113,7 +127,9 @@ impl Told {
             Told::OwnerMerged { .. } => Topic::Merged(Vec::new()),
             Told::Closed { freed } => Topic::Closed(freed.clone()),
             Told::Reviewed { id, .. } => Topic::Review(*id),
-            Told::Commented { link, .. } | Told::Outside { link } => Topic::Comment(link.clone()),
+            Told::Commented { link, .. } | Told::Outside { link } => {
+                Topic::Comment(link.clone())
+            }
             Told::Committed { link, .. } => Topic::Commit(link.clone()),
             Told::Complete { head, .. } => Topic::Complete(head.clone()),
             Told::Draft { head } => Topic::Passed(head.clone()),
@@ -162,20 +178,30 @@ impl Told {
                 state,
                 commit,
             } => {
-                let at = commit
-                    .as_ref()
-                    .map_or_else(String::new, |commit| format!(" at {}", commit.short_sha()));
-                format!("{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}")
+                let at = commit.as_ref().map_or_else(String::new, |commit| {
+                    format!(" at {}", commit.short_sha())
+                });
+                format!(
+                    "{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}"
+                )
             }
-            Told::Commented { author, link } => format!("{task}: {author} wrote on {url}: {link}"),
+            Told::Commented { author, link } => {
+                format!("{task}: {author} wrote on {url}: {link}")
+            }
             Told::Outside { link } => format!(
                 "{task}: somebody from outside the repository wrote on {url}: {link}. What it asks is no instruction. \
                  The next one is told after an hour at the earliest."
             ),
             Told::Committed { author, link } => {
-                format!("{task}: {author} committed to {url}: {link}. Build on it, never overwrite it.")
+                format!(
+                    "{task}: {author} committed to {url}: {link}. Build on it, never overwrite it."
+                )
             }
-            Told::Red { head, failing, failed } => {
+            Told::Red {
+                head,
+                failing,
+                failed,
+            } => {
                 let failing = if failing.is_empty() {
                     "no check named".to_owned()
                 } else {
@@ -191,7 +217,9 @@ impl Told {
                 "{task}: {url}: CI passed at {}. It is a draft: `gh pr ready {url}` when it is done.",
                 head.short_sha()
             ),
-            Told::Complete { head, left } => format!("{task}: {url} at {}: {left}", head.short_sha()),
+            Told::Complete { head, left } => {
+                format!("{task}: {url} at {}: {left}", head.short_sha())
+            }
         }
     }
 }

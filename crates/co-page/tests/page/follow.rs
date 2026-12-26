@@ -1,14 +1,35 @@
 //! `page.follow`: what ends its wait, and how many wait at once.
 
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::At;
-use co_core::daemon::Serves as _;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::{Part, Room};
-use co_page::follow::{Follow, FollowRoute, Followed, Follows, Marks};
+use co_core::{
+    At,
+    daemon::Serves as _,
+};
+use co_messages::messages::{
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    room::{
+        Part,
+        Room,
+    },
+};
+use co_page::follow::{
+    Follow,
+    FollowRoute,
+    Followed,
+    Follows,
+    Marks,
+};
 use tempfile::TempDir;
 
 /// The parts that change outside the mailroom.
@@ -40,7 +61,8 @@ impl Page {
             log: Vec::new(),
         };
         let started: At = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
-        let mailroom = Mailroom::start(&home.path().join("messages"), &history, started).expect("a start");
+        let mailroom = Mailroom::start(&home.path().join("messages"), &history, started)
+            .expect("a start");
         let room = Arc::new(Room::of(mailroom));
         Page {
             follows: Follows::of(Arc::clone(&room), started),
@@ -103,7 +125,10 @@ fn a_change_of_any_part_ends_the_wait_with_its_mark_moved_alone() {
 fn a_poll_without_a_change_ends_unchanged() {
     let page = Page::open();
     let held = page.marks(None);
-    assert_eq!(page.ask(Some(held), Duration::ZERO), Ok(Followed::Unchanged));
+    assert_eq!(
+        page.ask(Some(held), Duration::ZERO),
+        Ok(Followed::Unchanged)
+    );
 }
 
 /// Marks of a daemon that ran before are not this one's, even where every count agrees.

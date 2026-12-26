@@ -1,18 +1,39 @@
 //! `co agent` on the binary: a job run by an `sh` script standing in for claude, and what `co usage` then counts for
 //! the session that ran it.
 
-use std::error::Error;
-use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::Arc;
+use std::{
+    error::Error,
+    fs,
+    io::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Output,
+        Stdio,
+    },
+    sync::Arc,
+};
 
-use co_core::daemon::StoreId;
-use co_core::{Build, Home, Presence, StaffRow};
+use co_core::{
+    Build,
+    Home,
+    Presence,
+    StaffRow,
+    daemon::StoreId,
+};
 use co_fixtures::Program as _;
 use co_store::store::ReadStore;
-use co_usage::{Ask, Document, JobSpend, Places, Tally, Tokens};
+use co_usage::{
+    Ask,
+    Document,
+    JobSpend,
+    Places,
+    Tally,
+    Tokens,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -65,7 +86,10 @@ impl Desk {
             .env_clear()
             .env("CO_STORE", self.folder("tasks"))
             .env("HOME", self.folder("home"))
-            .env("PATH", format!("{}:/bin:/usr/bin", self.folder("bin").display()))
+            .env(
+                "PATH",
+                format!("{}:/bin:/usr/bin", self.folder("bin").display()),
+            )
             .envs(session.map(|session| ("CLAUDE_CODE_HOST_SESSION_ID", session)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -81,7 +105,10 @@ impl Desk {
 
     /// The places the store's daemon reads.
     fn places(&self) -> Outcome<Places> {
-        let (home, id) = (Home::at(self.folder("home")), StoreId::of(&self.folder("tasks"))?);
+        let (home, id) = (
+            Home::at(self.folder("home")),
+            StoreId::of(&self.folder("tasks"))?,
+        );
         let places = Places::of(
             &home,
             Path::new("/nonexistent"),
@@ -97,7 +124,10 @@ impl Desk {
 
     /// What `co usage` counts for the session, on the staff as dev-1, from the folders the store's daemon reads.
     fn usage(&self) -> Outcome<Document> {
-        let tally = Tally::new(self.places()?, Arc::new(ReadStore::folder(self.folder("tasks"))));
+        let tally = Tally::new(
+            self.places()?,
+            Arc::new(ReadStore::folder(self.folder("tasks"))),
+        );
         tally.first_pass();
         let staff = StaffRow {
             session: SESSION.to_owned(),
@@ -170,7 +200,8 @@ fn a_job_run_from_no_session_answers_and_says_it_is_not_counted() -> Outcome {
 }
 
 #[test]
-fn a_job_whose_log_cannot_be_written_still_answers_and_says_it_is_not_counted() -> Outcome {
+fn a_job_whose_log_cannot_be_written_still_answers_and_says_it_is_not_counted() -> Outcome
+{
     let desk = Desk::open()?;
     let log = desk.places()?.jobs.log(SESSION);
     let folder = log.parent().ok_or("no folder")?;

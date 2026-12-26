@@ -1,15 +1,25 @@
 //! What asks the owner whether a task is still needed.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
-use co_core::{Build, QuestionId, Refusal};
-use co_messages::members::KeptStaff;
-use co_messages::msg::question::Questioning;
-use co_messages::question::Asking;
+use co_core::{
+    Build,
+    QuestionId,
+    Refusal,
+};
+use co_messages::{
+    members::KeptStaff,
+    msg::question::Questioning,
+    question::Asking,
+};
 use co_page::hidden_tasks;
-use co_watch::stillneeded::Owner;
-use co_watch::unnamed::StoreScreens;
+use co_watch::{
+    stillneeded::Owner,
+    unnamed::StoreScreens,
+};
 
 /// The daemon's questions and the page's list of what is never shown.
 pub struct Needing {

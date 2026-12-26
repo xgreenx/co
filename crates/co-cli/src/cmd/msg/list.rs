@@ -1,17 +1,39 @@
 //! `co msg list`: the caller's own messages, a line each, found by member, time or word.
 
-use super::{ANSWER, Mail, Print as _};
+use super::{
+    ANSWER,
+    Mail,
+    Print as _,
+};
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{Beginning as _, EveryLine as _, Fold as _, MemberName, Minute, Refusal};
-use co_messages::envelope::{FindAsk, FindRoute, FoundMail, Received};
-use co_messages::queue::QueueCheck;
-use jiff::Timestamp;
-use jiff::civil::Date;
-use jiff::tz::TimeZone;
-use std::fmt;
-use std::process::ExitCode;
-use std::str::FromStr;
+use co_core::{
+    Beginning as _,
+    EveryLine as _,
+    Fold as _,
+    MemberName,
+    Minute,
+    Refusal,
+    daemon::ask,
+};
+use co_messages::{
+    envelope::{
+        FindAsk,
+        FindRoute,
+        FoundMail,
+        Received,
+    },
+    queue::QueueCheck,
+};
+use jiff::{
+    Timestamp,
+    civil::Date,
+    tz::TimeZone,
+};
+use std::{
+    fmt,
+    process::ExitCode,
+    str::FromStr,
+};
 use thiserror::Error;
 
 /// How many messages a list prints, the newest.
@@ -62,7 +84,13 @@ impl List {
         let words: Vec<String> = asked.words.iter().map(|word| word.fold()).collect();
         let mut shown: String = newest
             .iter()
-            .map(|message| Line { message, words: &words }.to_string())
+            .map(|message| {
+                Line {
+                    message,
+                    words: &words,
+                }
+                .to_string()
+            })
             .collect();
         shown.push_str(&match (newest.len(), more) {
             (listed, true) => {
@@ -86,7 +114,10 @@ struct Line<'a> {
 impl fmt::Display for Line<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Received {
-            at, message, labels, ..
+            at,
+            message,
+            labels,
+            ..
         } = self.message;
         let mut lines = message
             .text
@@ -94,7 +125,8 @@ impl fmt::Display for Line<'_> {
             .into_iter()
             .filter(|line| !line.trim().is_empty());
         let first = lines.clone().next();
-        let holds = |line: &&str| self.words.iter().any(|word| line.fold().contains(word));
+        let holds =
+            |line: &&str| self.words.iter().any(|word| line.fold().contains(word));
         let line = lines.find(holds).or(first).unwrap_or_default().trim();
         write!(
             f,

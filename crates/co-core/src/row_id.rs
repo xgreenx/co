@@ -1,14 +1,21 @@
 //! The id of a row in a ledger log: its letter and how many rows of that log were ever added when it was.
 
-use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::str::FromStr;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    fmt,
+    str::FromStr,
+};
 use thiserror::Error;
 
 /// A ledger row's id: the letter `KIND`, a dash and, in four or more digits, the count of the log's rows ever added
 /// with it, so an id is never given twice, a closed row's included. Only the form co writes reads back, so each id
 /// writes back as it was read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct RowId<const KIND: char>(u32);
 

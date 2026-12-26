@@ -1,6 +1,9 @@
 //! Which row of a plan a name stands for where one of its rows is written.
 
-use co_store::{Plan, RowError};
+use co_store::{
+    Plan,
+    RowError,
+};
 
 /// Breaks: take the first of two rows with one name, or the finished one before the open one.
 #[test]

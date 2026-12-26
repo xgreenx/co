@@ -1,19 +1,52 @@
 //! The live notes `co hook post` and `co hook failed` add at their event: once a conversation, to the roles and
 //! in the repositories a note names, each showing written down.
 
-use std::error::Error;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::{
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    process::{
+        Command,
+        Stdio,
+    },
+};
 
 use co_cli::cmd::hook::lines::Lines;
-use co_core::{Approvals, Build, Config, Home};
-use co_ledger::Signature;
-use co_ledger::notes::{
-    AnyOf, Event, Form, Line, Move, Moving, Needed, Notes, On, Showing, Showings, Shown, Source, Without,
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+    Home,
 };
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
+use co_ledger::{
+    Signature,
+    notes::{
+        AnyOf,
+        Event,
+        Form,
+        Line,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        On,
+        Showing,
+        Showings,
+        Shown,
+        Source,
+        Without,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+};
 use tempfile::TempDir;
 
 /// The conversation the calls belong to.
@@ -87,7 +120,12 @@ impl Desk {
     fn waiting(&self, form: Form) -> Result<String, Box<dyn Error>> {
         let checked = form.checked(&self.approvals()?)?;
         let notes: Notes = self.log()?.parse()?;
-        let (standing, line) = notes.add(checked, "dry-writer", None, "2026-12-22T08:30:00+00:00".parse()?)?;
+        let (standing, line) = notes.add(
+            checked,
+            "dry-writer",
+            None,
+            "2026-12-22T08:30:00+00:00".parse()?,
+        )?;
         self.append(Line::FOLDER, &line.line()?)?;
         Ok(standing.note.id.to_string())
     }
@@ -108,7 +146,12 @@ impl Desk {
     }
 
     /// What `co hook <hook>` adds for `input` in the session of the member `local_<role>`; none when it says nothing.
-    fn hook(&self, hook: &str, role: &str, input: &str) -> Result<Option<String>, Box<dyn Error>> {
+    fn hook(
+        &self,
+        hook: &str,
+        role: &str,
+        input: &str,
+    ) -> Result<Option<String>, Box<dyn Error>> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["hook", hook])
             .env("HOME", self.home.path())
@@ -131,7 +174,11 @@ impl Desk {
     }
 
     /// What the member reads beside a push GitHub refused.
-    fn refused_push(&self, role: &str, conversation: &str) -> Result<Option<String>, Box<dyn Error>> {
+    fn refused_push(
+        &self,
+        role: &str,
+        conversation: &str,
+    ) -> Result<Option<String>, Box<dyn Error>> {
         self.hook("failed", role, &push(conversation, "/work/company"))
     }
 
@@ -139,7 +186,10 @@ impl Desk {
     fn shown(&self) -> Result<Vec<Showing>, Box<dyn Error>> {
         let path = Showings::log(&Home::at(self.home.path()));
         let log = fs::read_to_string(path)?;
-        Ok(log.lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
+        Ok(log
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<_, _>>()?)
     }
 }
 
@@ -180,7 +230,9 @@ fn note(text: &str, on: On, has: &[&str]) -> Result<Form, Box<dyn Error>> {
         }),
         program: None,
         without: Without::Unshown { why: why() },
-        source: Source::Ruling { id: "D-001".to_owned() },
+        source: Source::Ruling {
+            id: "D-001".to_owned(),
+        },
         touches: Vec::new(),
         roles: Vec::new(),
         repositories: Vec::new(),
@@ -207,9 +259,15 @@ Wrong or out of date? `co note recheck N-0001 --because \"<what is wrong>\"`: no
 fn a_live_note_speaks_at_its_event_once_a_conversation_and_is_written_down() -> Outcome {
     let desk = Desk::open()?;
     desk.live(workflow()?)?;
-    assert_eq!(desk.refused_push("developer", CONVERSATION)?.as_deref(), Some(SHOWN));
+    assert_eq!(
+        desk.refused_push("developer", CONVERSATION)?.as_deref(),
+        Some(SHOWN)
+    );
     assert_eq!(desk.refused_push("developer", CONVERSATION)?, None, "once");
-    assert_eq!(desk.refused_push("team-lead", "other")?.as_deref(), Some(SHOWN));
+    assert_eq!(
+        desk.refused_push("team-lead", "other")?.as_deref(),
+        Some(SHOWN)
+    );
     Lines::of(&Home::at(desk.home.path())).renew(CONVERSATION, None)?;
     assert_eq!(
         desk.refused_push("developer", CONVERSATION)?.as_deref(),
@@ -229,8 +287,18 @@ fn a_live_note_speaks_at_its_event_once_a_conversation_and_is_written_down() -> 
             )
         })
         .collect();
-    let first = ("N-0001".to_owned(), "dry-developer", CONVERSATION, Some("toolu_1"));
-    let other = ("N-0001".to_owned(), "dry-team-lead", "other", Some("toolu_1"));
+    let first = (
+        "N-0001".to_owned(),
+        "dry-developer",
+        CONVERSATION,
+        Some("toolu_1"),
+    );
+    let other = (
+        "N-0001".to_owned(),
+        "dry-team-lead",
+        "other",
+        Some("toolu_1"),
+    );
     assert_eq!(of, [first.clone(), other, first]);
     Ok(())
 }
@@ -253,7 +321,10 @@ fn a_note_speaks_to_the_roles_it_names_and_to_no_session_off_the_staff() -> Outc
     desk.live(form)?;
     assert_eq!(desk.refused_push("developer", CONVERSATION)?, None);
     assert_eq!(desk.refused_push("stranger", CONVERSATION)?, None);
-    assert_eq!(desk.refused_push("team-lead", CONVERSATION)?.as_deref(), Some(SHOWN));
+    assert_eq!(
+        desk.refused_push("team-lead", CONVERSATION)?.as_deref(),
+        Some(SHOWN)
+    );
     Ok(())
 }
 
@@ -283,12 +354,15 @@ fn a_clone_is_known_by_its_origin_whatever_its_folder_is_called() -> Outcome {
     let mut form = workflow()?;
     form.repositories = vec!["ada/company".to_owned()];
     desk.live(form)?;
-    for (folder, origin, speaks) in [("company", "parser", false), ("lc129", "company", true)] {
+    for (folder, origin, speaks) in
+        [("company", "parser", false), ("lc129", "company", true)]
+    {
         let clone = desk.home.path().join(folder);
         let git = clone.join(".git");
         fs::create_dir_all(&git)?;
         fs::write(git.join("HEAD"), "ref: refs/heads/main\n")?;
-        let config = format!("[remote \"origin\"]\n\turl = https://github.com/ada/{origin}.git\n");
+        let config =
+            format!("[remote \"origin\"]\n\turl = https://github.com/ada/{origin}.git\n");
         fs::write(git.join("config"), config)?;
         let command = format!("cd {} && git push", clone.display());
         let input = push(folder, "/").replace("git push", &command);
@@ -302,13 +376,21 @@ fn a_clone_is_known_by_its_origin_whatever_its_folder_is_called() -> Outcome {
 #[test]
 fn the_next_hook_brings_the_note_of_a_refused_call() -> Outcome {
     let desk = Desk::open()?;
-    desk.live(note("Read it with the Read tool.", On::Answer, &["has been denied"])?)?;
+    desk.live(note(
+        "Read it with the Read tool.",
+        On::Answer,
+        &["has been denied"],
+    )?)?;
     let transcript = desk.home.path().join("5f1c-a7.jsonl");
     let input = format!(
         r#"{{"session_id":"{CONVERSATION}","transcript_path":"{}","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{{"command":"ls"}},"tool_response":{{"stdout":""}}}}"#,
         transcript.display()
     );
-    assert_eq!(desk.hook("post", "developer", &input)?, None, "nothing refused");
+    assert_eq!(
+        desk.hook("post", "developer", &input)?,
+        None,
+        "nothing refused"
+    );
     let refusal = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Permission to use Bash with command rm -rf x has been denied.","is_error":true,"tool_use_id":"toolu_01"}]}}"#;
     fs::write(&transcript, format!("{refusal}\n"))?;
     let read = desk.hook("post", "developer", &input)?;
@@ -327,7 +409,10 @@ fn a_line_that_does_not_read_costs_itself_alone() -> Outcome {
     for line in sound.log()?.lines() {
         desk.append(Line::FOLDER, line)?;
     }
-    assert_eq!(desk.refused_push("developer", CONVERSATION)?.as_deref(), Some(SHOWN));
+    assert_eq!(
+        desk.refused_push("developer", CONVERSATION)?.as_deref(),
+        Some(SHOWN)
+    );
     Ok(())
 }
 
@@ -335,7 +420,11 @@ fn a_line_that_does_not_read_costs_itself_alone() -> Outcome {
 #[test]
 fn a_prompt_brings_the_note_of_a_message() -> Outcome {
     let desk = Desk::open()?;
-    desk.live(note("Ask the owner first.", On::Message, &["release Acme.example"])?)?;
+    desk.live(note(
+        "Ask the owner first.",
+        On::Message,
+        &["release Acme.example"],
+    )?)?;
     let prompt = format!(
         r#"{{"session_id":"{CONVERSATION}","hook_event_name":"UserPromptSubmit","prompt":"Please release  acme.example now"}}"#
     );
@@ -343,8 +432,15 @@ fn a_prompt_brings_the_note_of_a_message() -> Outcome {
         desk.hook("post", "developer", &prompt)?
             .as_deref()
             .and_then(|shown| shown.lines().next()),
-        Some("Note N-0001, from dry-writer (a tip, no permission): \"Ask the owner first.\"")
+        Some(
+            "Note N-0001, from dry-writer (a tip, no permission): \"Ask the owner first.\""
+        )
     );
-    assert_eq!(desk.shown()?.first().and_then(|showing| showing.call.clone()), None);
+    assert_eq!(
+        desk.shown()?
+            .first()
+            .and_then(|showing| showing.call.clone()),
+        None
+    );
     Ok(())
 }

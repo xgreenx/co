@@ -46,9 +46,14 @@ impl FilesAt {
     /// The query for `count` files.
     pub(crate) fn query(count: usize) -> String {
         let names = || (0..count).map(FilesAt::name);
-        let variables: String = names().map(|name| format!(", ${name}: String!")).collect();
+        let variables: String =
+            names().map(|name| format!(", ${name}: String!")).collect();
         let files: String = names()
-            .map(|name| format!(" {name}: object(expression: ${name}) {{ ... on Blob {{ text }} }}"))
+            .map(|name| {
+                format!(
+                    " {name}: object(expression: ${name}) {{ ... on Blob {{ text }} }}"
+                )
+            })
             .collect();
         format!(
             "query Files($owner: String!, $name: String!, $ref: String!{variables}) {{ repository(owner: $owner, name: $name) \

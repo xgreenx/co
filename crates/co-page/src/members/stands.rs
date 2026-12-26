@@ -1,22 +1,55 @@
 //! Why a member that does not work stands still, by what is kept already: its rows, requests and questions, its test
 //! runs and its messages.
 
-use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{
+        HashMap,
+        HashSet,
+    },
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::{At, MemberName, Presence, PullRequestRef, StaffRow, TaskId};
-use co_messages::traffic::{self, OpenAsk};
+use co_core::{
+    At,
+    MemberName,
+    Presence,
+    PullRequestRef,
+    StaffRow,
+    TaskId,
+    company::OWNER_WORD,
+};
+use co_messages::traffic::{
+    self,
+    OpenAsk,
+};
 use co_shown::Line;
-use co_store::raised::{self, TaskQuestions};
-use co_store::task::{NoCarry, Task, Who};
-use co_store::{OwnerCell, Plan};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    OwnerCell,
+    Plan,
+    raised::{
+        self,
+        TaskQuestions,
+    },
+    task::{
+        NoCarry,
+        Task,
+        Who,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::link::PrLink;
-use crate::members::AtLimit;
-use crate::reader::{Links as _, Reader};
-use crate::runs::TestRuns;
+use crate::{
+    link::PrLink,
+    members::AtLimit,
+    reader::{
+        Links as _,
+        Reader,
+    },
+    runs::TestRuns,
+};
 
 /// Why a member stands still.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,7 +114,9 @@ impl Unable {
     pub(crate) fn of(row: &StaffRow, limits: &dyn AtLimit) -> Option<Unable> {
         match row.state {
             Presence::Working => None,
-            Presence::Idle | Presence::Headless => limits.limited(row).then_some(Unable::Limit),
+            Presence::Idle | Presence::Headless => {
+                limits.limited(row).then_some(Unable::Limit)
+            }
             Presence::Stuck => Some(Unable::Question),
             Presence::Down => Some(Unable::Down),
             Presence::Off => Some(Unable::Off),
@@ -145,7 +180,12 @@ impl Reasons {
 
     /// Counts the open runs of `tests` in this machine's queue.
     pub(crate) fn queued(&mut self, tests: &TestRuns) {
-        for run in tests.here.iter().flatten().filter(|run| run.ended.is_none()) {
+        for run in tests
+            .here
+            .iter()
+            .flatten()
+            .filter(|run| run.ended.is_none())
+        {
             let Some(owner) = &run.owner else { continue };
             if run.what.as_ref().is_some_and(|what| what.holds) {
                 continue;
@@ -162,7 +202,10 @@ impl Reasons {
 
     /// Counts the open asks of members to others.
     pub(crate) fn asked(&mut self, asks: Vec<OpenAsk>) {
-        for ask in asks.into_iter().filter(|ask| ask.state != traffic::Waits::Old) {
+        for ask in asks
+            .into_iter()
+            .filter(|ask| ask.state != traffic::Waits::Old)
+        {
             self.others.entry(ask.from).or_default().take(Some(Wait {
                 what: Some(WaitsFor::Answer),
                 task: ask.task,
@@ -185,11 +228,19 @@ impl Reasons {
 
     /// Counts the open requests of `task`, whose checks stand as `tests` has them, and its open blockers and
     /// `questions`.
-    pub(crate) fn task(&mut self, task: &Task, questions: &TaskQuestions, tests: &TestRuns, reader: &Reader) {
+    pub(crate) fn task(
+        &mut self,
+        task: &Task,
+        questions: &TaskQuestions,
+        tests: &TestRuns,
+        reader: &Reader,
+    ) {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         for (pr, by) in task.unsettled_links() {
-            let Some(name) = reader.member(by) else { continue };
+            let Some(name) = reader.member(by) else {
+                continue
+            };
             let rows = task.rows_of(pr);
             let shown = |what, since, whom| {
                 let link = pr.to_string();
@@ -209,7 +260,10 @@ impl Reasons {
             let wait = match turn.who {
                 Who::Reviewers => {
                     // Where nobody is there to review, the turn names the author.
-                    let whom = turn.notify.iter().filter_map(|session| reader.member(session));
+                    let whom = turn
+                        .notify
+                        .iter()
+                        .filter_map(|session| reader.member(session));
                     shown(
                         WaitsFor::Review,
                         turn.since,
@@ -222,15 +276,27 @@ impl Reasons {
             self.others.entry(name).or_default().take(wait);
         }
         for raised in questions.raised(task) {
-            let raised::Stands::Open { asker, what, beside } = &raised.stands else {
+            let raised::Stands::Open {
+                asker,
+                what,
+                beside,
+            } = &raised.stands
+            else {
                 continue;
             };
-            let Some(name) = reader.member(asker) else { continue };
+            let Some(name) = reader.member(asker) else {
+                continue
+            };
             let id = raised.id.to_string();
             let mut texts = vec![id.as_str(), what, &raised.to];
             texts.extend(beside.iter().map(String::as_str));
             let whom = reader.answers(task, &raised.to, &name);
-            let wait = reader.wait(task, None, &texts, Wait::of(WaitsFor::Answer, raised.since, whom));
+            let wait = reader.wait(
+                task,
+                None,
+                &texts,
+                Wait::of(WaitsFor::Answer, raised.since, whom),
+            );
             self.others.entry(name).or_default().take(wait);
         }
     }
@@ -251,8 +317,15 @@ impl TestRuns {
     /// Since when checks of `pr` that its base branch requires go on or wait; none where none does.
     fn checking(&self, pr: &PullRequestRef) -> Option<At> {
         let pr = PrLink::from(pr.clone());
-        let request = self.requests.iter().find(|request| request.tested.pr == pr)?;
-        let open = request.tested.checks.iter().filter(|check| check.ended.is_none());
+        let request = self
+            .requests
+            .iter()
+            .find(|request| request.tested.pr == pr)?;
+        let open = request
+            .tested
+            .checks
+            .iter()
+            .filter(|check| check.ended.is_none());
         let since = open.map(|check| check.since.unwrap_or(request.read)).min();
         since.filter(|_| !request.tested.through)
     }
@@ -260,11 +333,20 @@ impl TestRuns {
 
 impl Reader {
     /// `wait` with its task and `row`; none where one of them, a name or one of `texts` is what the page never shows.
-    fn wait(&self, task: &Task, row: Option<&str>, texts: &[&str], wait: Wait) -> Option<Wait> {
+    fn wait(
+        &self,
+        task: &Task,
+        row: Option<&str>,
+        texts: &[&str],
+        wait: Wait,
+    ) -> Option<Wait> {
         let repos = task.repos();
         let own = [task.id.as_str(), &task.title].into_iter().chain(row);
         let names = wait.whom.iter().map(MemberName::as_str);
-        if self.screen.names(own.chain(names).chain(texts.iter().copied()), &repos) {
+        if self
+            .screen
+            .names(own.chain(names).chain(texts.iter().copied()), &repos)
+        {
             return None;
         }
         Some(Wait {
@@ -288,7 +370,9 @@ impl Reader {
         if sessions.is_empty() {
             sessions = self.directory.holders(to);
         }
-        let named = sessions.into_iter().filter_map(|session| self.member(session));
+        let named = sessions
+            .into_iter()
+            .filter_map(|session| self.member(session));
         named.filter(|name| name != asker).collect()
     }
 }

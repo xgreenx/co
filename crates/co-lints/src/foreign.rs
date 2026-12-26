@@ -1,11 +1,19 @@
 //! Plain data of a common crate under a name that a type of ours may have too.
 
 use std::collections::BTreeSet;
-use syn::visit::Visit;
-use syn::{ItemUse, Path, UseTree};
+use syn::{
+    ItemUse,
+    Path,
+    UseTree,
+    visit::Visit,
+};
 
 /// The crate and the type. It counts by the path it is written with, or by the `use` that brings it in.
-const TYPES: [(&str, &str); 3] = [("serde_json", "Value"), ("toml", "Table"), ("toml", "Value")];
+const TYPES: [(&str, &str); 3] = [
+    ("serde_json", "Value"),
+    ("toml", "Table"),
+    ("toml", "Value"),
+];
 
 /// The names that stand for one of [`TYPES`] in a file.
 #[derive(Default)]
@@ -14,7 +22,8 @@ pub(crate) struct Foreign(BTreeSet<String>);
 impl Foreign {
     /// Whether `path` is one of them.
     pub(crate) fn holds(&self, path: &Path) -> bool {
-        let (Some(first), Some(last)) = (path.segments.first(), path.segments.last()) else {
+        let (Some(first), Some(last)) = (path.segments.first(), path.segments.last())
+        else {
             return false;
         };
         match path.segments.len() {
@@ -29,7 +38,9 @@ impl Foreign {
     fn bring(&mut self, from: &str, tree: &UseTree) {
         let (name, called) = match tree {
             UseTree::Path(path) => return self.bring(from, &path.tree),
-            UseTree::Group(group) => return group.items.iter().for_each(|tree| self.bring(from, tree)),
+            UseTree::Group(group) => {
+                return group.items.iter().for_each(|tree| self.bring(from, tree))
+            }
             UseTree::Name(name) => (&name.ident, &name.ident),
             UseTree::Rename(rename) => (&rename.ident, &rename.rename),
             UseTree::Glob(_) => return,

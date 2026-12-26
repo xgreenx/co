@@ -1,10 +1,19 @@
 //! What names a message and its writer in a chat with people outside the company's tool.
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 mod slack;
 
-pub use slack::{SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
+pub use slack::{
+    SlackConversation,
+    SlackIdError,
+    SlackPerson,
+    SlackTime,
+    SlackWorkspace,
+};
 
 /// A message, by what names it in its chat. The same event heard twice names the same message.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

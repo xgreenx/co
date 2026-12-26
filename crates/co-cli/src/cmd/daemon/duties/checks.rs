@@ -1,18 +1,34 @@
 use std::sync::Arc;
 
-use co_core::{Build, Env, Refusal, System};
-use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
+use co_core::{
+    Build,
+    Env,
+    Refusal,
+    System,
+};
+use co_watch::checks::{
+    Checks,
+    OwnChecks,
+    OwnCosts,
+    TestsOf,
+};
 
 use super::Starting;
-use crate::cmd::daemon::BUILD;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::{
+    daemon::{
+        BUILD,
+        common::Common,
+    },
+    hook::repaired::ShellToml,
+};
 
 impl Starting<'_> {
     /// Starts [`Checks`], where the settings name one.
     pub(crate) fn checks(&mut self) -> Result<(), Refusal> {
         let Common {
-            daemon, docker_heard, ..
+            daemon,
+            docker_heard,
+            ..
         } = self.common;
         let build = Build::at(daemon.main.join(BUILD));
         if !daemon.parts.checks.is_empty() {

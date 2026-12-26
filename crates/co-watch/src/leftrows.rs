@@ -1,23 +1,46 @@
 //! The rows that a closed task's plan left open, which its lead hears of.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::MANAGER;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
-use co_store::Row;
-use co_store::roster::Roster;
-use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+};
+use co_store::{
+    Row,
+    roster::Roster,
+    store::ReadStore,
+    task::{
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::day::{DAY, NextDay as _};
-use crate::duty::{Duty, PassError, RETRY, Tell};
-use crate::tried::Tried;
+use crate::{
+    day::{
+        DAY,
+        NextDay as _,
+    },
+    duty::{
+        Duty,
+        PassError,
+        RETRY,
+        Tell,
+    },
+    tried::Tried,
+};
 
 /// The duty: one pass as each UTC day starts, over the plan of each task that closed since the last one.
 pub struct LeftRows {
@@ -91,7 +114,11 @@ impl Duty for LeftRows {
         retry.into_iter().chain(now.next_day()).min()
     }
 
-    fn pass(&mut self, told: &mut LeftTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut LeftTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let tasks: Vec<Planned> = self.staff.read(|index, roster| {
             let closed = index.tasks().filter_map(|task| Planned::of(task, roster));
             closed.collect()
@@ -106,7 +133,11 @@ impl Duty for LeftRows {
             }
             let plan = self.store.plan(&task.id);
             tried.push(Tried {
-                what: format!("the read of {}'s {}, for its open rows", task.id, TaskFile::Plan),
+                what: format!(
+                    "the read of {}'s {}, for its open rows",
+                    task.id,
+                    TaskFile::Plan
+                ),
                 to: task.lead.clone(),
                 failed: plan.as_ref().err().map(ToString::to_string),
             });

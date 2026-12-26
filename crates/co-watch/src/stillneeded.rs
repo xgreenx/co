@@ -2,32 +2,90 @@
 //! nature, for the owner or for a day: its lead says that it is needed, and it rests for [`REST`]. Without an answer in
 //! [`ANSWER`], or where the lead can't say, the owner is asked, for at most [`MOST`] tasks at a time.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
-use std::{fmt, fs, io};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    fs,
+    io,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::details::Draft;
-use co_core::{Body, IfThere as _, LastChange as _, MANAGER, Needed, Orbit, QuestionId, Refusal, TaskId, WATCHER};
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_messages::question::{About, Asking as Question};
-use co_store::goal::Goal;
-use co_store::raised::{Answer, TellsQuestions as _};
-use co_store::roster::{EndedHold, Hold, Roster, RosterError, Session};
-use co_store::settings::Settings;
-use co_store::store::{Store, StoreError, Writer};
-use co_store::task::{LoadError, NoCarry, Task, TaskFile, Tasks as _, Telling};
-use co_store::{Label, Plan};
+use co_core::{
+    Body,
+    IfThere as _,
+    LastChange as _,
+    MANAGER,
+    Needed,
+    Orbit,
+    QuestionId,
+    Refusal,
+    TaskId,
+    WATCHER,
+    company::OWNER,
+    details::Draft,
+};
+use co_messages::{
+    messages::record::Wake,
+    msg::notices::{
+        NoticeError,
+        WatcherSends,
+    },
+    question::{
+        About,
+        Asking as Question,
+    },
+};
+use co_store::{
+    Label,
+    Plan,
+    goal::Goal,
+    raised::{
+        Answer,
+        TellsQuestions as _,
+    },
+    roster::{
+        EndedHold,
+        Hold,
+        Roster,
+        RosterError,
+        Session,
+    },
+    settings::Settings,
+    store::{
+        Store,
+        StoreError,
+        Writer,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        Task,
+        TaskFile,
+        Tasks as _,
+        Telling,
+    },
+};
 use co_usage::stamp::UtcDay as _;
-use jiff::civil::Date;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    Tell,
+};
 
 /// How long an open task stays without a move before its lead is asked whether it is still needed. The hours of a stop
 /// that held all of it don't count.
@@ -69,7 +127,8 @@ impl Stops<'_> {
     /// How long `task` could move between `last` and `now`.
     fn free(&self, task: &str, last: Timestamp, now: Timestamp) -> SignedDuration {
         let ended = self.ended.iter().filter(|stop| stop.holds_all(task));
-        let ended = ended.map(|stop| (Timestamp::from(stop.began), Timestamp::from(stop.ended)));
+        let ended =
+            ended.map(|stop| (Timestamp::from(stop.began), Timestamp::from(stop.ended)));
         let stands = self.stands.filter(|stop| stop.holds_all(task));
         let stands = stands.map(|stop| (Timestamp::from(stop.at), now));
         ended
@@ -172,7 +231,8 @@ impl Kept<'_> {
         match stops.free(&self.task.id, last, now) >= QUIET {
             true => Asking::Due {
                 last,
-                unsure: said.is_some_and(|(at, needed)| at >= last && needed.because.is_none()),
+                unsure: said
+                    .is_some_and(|(at, needed)| at >= last && needed.because.is_none()),
             },
             false => Asking::Moving { last },
         }
@@ -188,14 +248,22 @@ impl Kept<'_> {
 
     /// The last word on whether it is needed.
     fn said(&self) -> Option<(Timestamp, &Needed)> {
-        self.task.events.iter().rev().find_map(|event| match &event.body {
-            Body::Needed(needed) => Some((event.at.into(), &**needed)),
-            _ => None,
-        })
+        self.task
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Needed(needed) => Some((event.at.into(), &**needed)),
+                _ => None,
+            })
     }
 
     /// Why it is not asked about; none where nothing spares it.
-    fn spared(&self, said: Option<(Timestamp, &Needed)>, now: Timestamp) -> Option<Spared> {
+    fn spared(
+        &self,
+        said: Option<(Timestamp, &Needed)>,
+        now: Timestamp,
+    ) -> Option<Spared> {
         let task = self.task;
         if task.standing {
             return Some(Spared::Standing);
@@ -209,7 +277,9 @@ impl Kept<'_> {
         if task.moved.is_some_and(|place| place.orbit == Orbit::Later) {
             return Some(Spared::Later);
         }
-        let needed = said.filter(|(at, needed)| needed.because.is_some() && now.duration_since(*at) < REST);
+        let needed = said.filter(|(at, needed)| {
+            needed.because.is_some() && now.duration_since(*at) < REST
+        });
         if let Some((at, _)) = needed {
             return Some(Spared::Needed((at + REST).utc_day()));
         }
@@ -218,9 +288,16 @@ impl Kept<'_> {
 
     /// The question to the owner, for `id`, whose `intake` says what it is for; `last` moved it, and `unsure` says
     /// whether its lead can't say.
-    fn question(&self, id: TaskId, intake: &str, last: Timestamp, unsure: bool) -> Question {
+    fn question(
+        &self,
+        id: TaskId,
+        intake: &str,
+        last: Timestamp,
+        unsure: bool,
+    ) -> Question {
         let day = last.utc_day();
-        let goal = Goal::of(intake).map(|goal| format!("What it is for: {} ", goal.sentence));
+        let goal =
+            Goal::of(intake).map(|goal| format!("What it is for: {} ", goal.sentence));
         // A lead that is down says nothing of the task, so silence recommends no end.
         let (lead, recommend, because) = match unsure {
             true => (
@@ -242,7 +319,9 @@ impl Kept<'_> {
             .collect();
         let left = match rows.len() {
             0 => "No open piece is left in its plan.".to_owned(),
-            all if all > NAMED => format!("Left: {}, and {} more.", names.join(", "), all - NAMED),
+            all if all > NAMED => {
+                format!("Left: {}, and {} more.", names.join(", "), all - NAMED)
+            }
             _ => format!("Left: {}.", names.join(", ")),
         };
         Question {
@@ -270,7 +349,10 @@ impl Kept<'_> {
             })),
             unlike: Vec::new(),
             blocks: true,
-            about: About { task: id, row: None },
+            about: About {
+                task: id,
+                row: None,
+            },
         }
     }
 }
@@ -353,7 +435,11 @@ struct Doubted<'t> {
 
 impl<O: Owner> StillNeeded<O> {
     /// Moves on what the owner answered since the last pass: a yes is written to the task's log.
-    fn answered(&self, told: &mut StillNeededTold, now: Timestamp) -> Result<(), StillNeededError> {
+    fn answered(
+        &self,
+        told: &mut StillNeededTold,
+        now: Timestamp,
+    ) -> Result<(), StillNeededError> {
         for (task, question) in told.put.clone() {
             let open = self
                 .sends
@@ -374,7 +460,8 @@ impl<O: Owner> StillNeeded<O> {
                     carry: &mut NoCarry,
                 };
                 let because = Some(format!("{OWNER} answered {question}"));
-                let needed = |_: &Task| Ok::<_, StillNeededError>(Needed { because }.into());
+                let needed =
+                    |_: &Task| Ok::<_, StillNeededError>(Needed { because }.into());
                 self.store.append(&task, needed, writer, None)?;
             } else {
                 told.ended.insert(task.clone(), now);
@@ -399,7 +486,11 @@ impl<O: Owner> StillNeeded<O> {
     }
 
     /// Asks the owner about the first of `doubted` that nobody was asked about, as many as [`MOST`] allows.
-    fn put(&self, mut doubted: Vec<Doubted<'_>>, told: &mut StillNeededTold) -> Result<Vec<Tell>, StillNeededError> {
+    fn put(
+        &self,
+        mut doubted: Vec<Doubted<'_>>,
+        told: &mut StillNeededTold,
+    ) -> Result<Vec<Tell>, StillNeededError> {
         if doubted.is_empty() {
             return Ok(Vec::new());
         }
@@ -431,7 +522,10 @@ impl<O: Owner> StillNeeded<O> {
                 continue;
             }
             let intake = self.store.text(&task.id, TaskFile::Intake)?;
-            match self.owner.ask(kept.question(plan_of, &intake, last, unsure)) {
+            match self
+                .owner
+                .ask(kept.question(plan_of, &intake, last, unsure))
+            {
                 Ok(question) => {
                     told.put.insert(task.id.clone(), question);
                 }
@@ -450,12 +544,18 @@ impl<O: Owner> Duty for StillNeeded<O> {
     type Told = StillNeededTold;
     type Error = StillNeededError;
 
-    fn pass(&mut self, told: &mut StillNeededTold, now: Timestamp) -> Result<Vec<Tell>, StillNeededError> {
+    fn pass(
+        &mut self,
+        told: &mut StillNeededTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, StillNeededError> {
         self.answered(told, now)?;
         let roster = self.store.roster()?;
         let stops = Stops::from(&*roster);
         let listed: BTreeSet<String> = self.sends.room.read(|mailroom| {
-            let details = mailroom.awaited_items().filter_map(|item| item.details.as_ref());
+            let details = mailroom
+                .awaited_items()
+                .filter_map(|item| item.details.as_ref());
             details
                 .filter_map(|details| Some(details.task.as_ref()?.to_string()))
                 .collect()
@@ -465,8 +565,11 @@ impl<O: Owner> Duty for StillNeeded<O> {
         for task in tasks.iter().filter(|task| task.open()) {
             plans.push((task, self.store.plan(&task.id)?));
         }
-        let with_owner =
-            |task: &String| listed.contains(task) || told.put.contains_key(task) || told.ended.contains_key(task);
+        let with_owner = |task: &String| {
+            listed.contains(task)
+                || told.put.contains_key(task)
+                || told.ended.contains_key(task)
+        };
         let listed: BTreeSet<&String> = tasks
             .iter()
             .map(|task| &task.id)
@@ -517,7 +620,11 @@ impl<O: Owner> Duty for StillNeeded<O> {
         let over: Vec<String> = told
             .asked
             .keys()
-            .filter(|task| !due.contains(*task) || unsaid.contains(*task) || told.put.contains_key(*task))
+            .filter(|task| {
+                !due.contains(*task)
+                    || unsaid.contains(*task)
+                    || told.put.contains_key(*task)
+            })
             .cloned()
             .collect();
         for task in over {

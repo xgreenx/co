@@ -1,19 +1,48 @@
 //! A member of a made-up company: what a call of it runs under, as the program and as the hook on a tool call.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::ffi::{OsStr, OsString};
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::Path,
+    process::{
+        Command,
+        ExitCode,
+    },
+};
 
-use co_cli::cmd::hook::write::WriteHook;
-use co_cli::{Company, Context};
-use co_core::{Build, Clock, Env, SystemClock, TakeSaid, Taken};
-use co_fixtures::tasks::{TaskFolder, session};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
+use co_cli::{
+    Company,
+    Context,
+    cmd::hook::write::WriteHook,
+};
+use co_core::{
+    Build,
+    Clock,
+    Env,
+    SystemClock,
+    TakeSaid,
+    Taken,
+};
+use co_fixtures::tasks::{
+    TaskFolder,
+    session,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+};
 
 use crate::ran::Ran;
 
@@ -27,11 +56,22 @@ pub(crate) struct Member<'a> {
 impl Member<'_> {
     /// `co <args>` run by it in the Claude session `claude`, `input` on its standard input.
     pub(crate) fn co(&self, claude: &str, args: &[&str], input: &str) -> Ran {
-        self.co_on(&std::env::var_os("PATH").unwrap_or_default(), claude, args, input)
+        self.co_on(
+            &std::env::var_os("PATH").unwrap_or_default(),
+            claude,
+            args,
+            input,
+        )
     }
 
     /// The same, with the programs of `path`.
-    pub(crate) fn co_on(&self, path: &OsStr, claude: &str, args: &[&str], input: &str) -> Ran {
+    pub(crate) fn co_on(
+        &self,
+        path: &OsStr,
+        claude: &str,
+        args: &[&str],
+        input: &str,
+    ) -> Ran {
         Ran::given(
             Command::new(env!("CARGO_BIN_EXE_co"))
                 .args(args)
@@ -51,7 +91,12 @@ impl Member<'_> {
     }
 
     /// The same, its time told by `clock`.
-    pub(crate) fn hook_by(&self, build: &Path, input: &str, clock: impl Clock + Send + Sync + 'static) -> Vec<u8> {
+    pub(crate) fn hook_by(
+        &self,
+        build: &Path,
+        input: &str,
+        clock: impl Clock + Send + Sync + 'static,
+    ) -> Vec<u8> {
         let env = Env(BTreeMap::from(
             [
                 ("HOME", self.home.as_os_str()),
@@ -96,11 +141,21 @@ impl Member<'_> {
 /// The rows that a developer takes in a folder of tasks.
 pub(crate) trait Takes {
     /// Gives `name` the one row, whose state is `state`, of a new task `title`; the task.
-    fn takes(&self, name: &str, title: &str, state: &str) -> Result<String, Box<dyn Error>>;
+    fn takes(
+        &self,
+        name: &str,
+        title: &str,
+        state: &str,
+    ) -> Result<String, Box<dyn Error>>;
 }
 
 impl Takes for TaskFolder {
-    fn takes(&self, name: &str, title: &str, state: &str) -> Result<String, Box<dyn Error>> {
+    fn takes(
+        &self,
+        name: &str,
+        title: &str,
+        state: &str,
+    ) -> Result<String, Box<dyn Error>> {
         let task = self.create(title, &session("local_manager")).id;
         let taken = Taken {
             role: "developer".to_owned(),

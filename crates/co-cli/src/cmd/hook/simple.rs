@@ -176,7 +176,9 @@ impl<'l> Reader<'l> {
                 }
                 // A function's `name()`, process substitution `=(…)`, or a pattern's brackets.
                 '(' => self.nested()?,
-                _ if c.is_whitespace() || ENDS.contains(c) || c == '<' || c == '>' => break,
+                _ if c.is_whitespace() || ENDS.contains(c) || c == '<' || c == '>' => {
+                    break
+                }
                 '\\' => self.escaped()?,
                 '\'' => {
                     self.at += 1;
@@ -314,7 +316,8 @@ impl<'l> Reader<'l> {
             self.at += 1;
         }
         self.taken(|c| c == ' ' || c == '\t');
-        let word = self.taken(|c| !c.is_whitespace() && !ENDS.contains(c) && c != '<' && c != '>');
+        let word = self
+            .taken(|c| !c.is_whitespace() && !ENDS.contains(c) && c != '<' && c != '>');
         let end = word.replace(['\'', '"', '\\'], "");
         if end.is_empty() || end.contains(['$', '`']) {
             return None;

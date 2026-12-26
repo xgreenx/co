@@ -2,7 +2,10 @@
 
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Where a PR stands: open, merged or closed. It is written in lowercase and read in any case: GitHub answers in
 /// capitals.

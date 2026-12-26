@@ -1,11 +1,16 @@
 //! Which callers of the daemon run the installed `co`, and who they are for its log.
 
-use std::path::Path;
-use std::process;
-use std::sync::Arc;
+use std::{
+    path::Path,
+    process,
+    sync::Arc,
+};
 
-use co_core::daemon::Caller;
-use co_core::{Pid, Refusal};
+use co_core::{
+    Pid,
+    Refusal,
+    daemon::Caller,
+};
 use co_messages::answer::Identify;
 use co_sys::Process;
 

@@ -1,12 +1,23 @@
 //! The open tasks released for the chat, as the application may tell of them to somebody who gives tasks.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Refusal, TaskId};
-use co_page::tasks::{OpenTask, OpenTasks};
-use co_reader::{Page, SlackLevel};
+use co_core::{
+    Refusal,
+    TaskId,
+    daemon::Serves as _,
+};
+use co_page::tasks::{
+    OpenTask,
+    OpenTasks,
+};
+use co_reader::{
+    Page,
+    SlackLevel,
+};
 use co_shown::Line;
 use co_store::task::Telling;
 
@@ -22,13 +33,20 @@ impl Pages for ReleasedTasks {
         let standing = self.0.serve(())?;
         // Read after the rest, so that a task kept back meanwhile is gone.
         let released: BTreeSet<TaskId> = self.0.staff.read(|index, _| {
-            let released = index.tasks().filter(|task| task.telling == Some(Telling::Released));
+            let released = index
+                .tasks()
+                .filter(|task| task.telling == Some(Telling::Released));
             released.filter_map(|task| task.id.parse().ok()).collect()
         })?;
         // Whoever reads `t-0007` knows which task is meant.
-        let tells =
-            |text: &&Line| TaskId::named_in(&text.as_str().to_ascii_uppercase()).all(|id| released.contains(&id));
-        let told = standing.tasks.iter().filter(|task| released.contains(&task.id));
+        let tells = |text: &&Line| {
+            TaskId::named_in(&text.as_str().to_ascii_uppercase())
+                .all(|id| released.contains(&id))
+        };
+        let told = standing
+            .tasks
+            .iter()
+            .filter(|task| released.contains(&task.id));
         Ok(told
             .filter_map(|task| {
                 let told = Told {
@@ -69,7 +87,10 @@ impl fmt::Display for Told<'_> {
         }
         for pr in &task.lists.prs {
             let (owner, repo, number) = (&pr.owner, &pr.repo, pr.number);
-            writeln!(f, "open change: https://github.com/{owner}/{repo}/pull/{number}")?;
+            writeln!(
+                f,
+                "open change: https://github.com/{owner}/{repo}/pull/{number}"
+            )?;
         }
         Ok(())
     }

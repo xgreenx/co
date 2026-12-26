@@ -2,24 +2,52 @@
 //! resolves before a forward step, the asks it owes an answer, which it resolves before its turn ends, and how it
 //! resolves an ask.
 
-use std::convert::Infallible;
-use std::fmt;
-use std::path::PathBuf;
-use std::str::FromStr;
+use std::{
+    convert::Infallible,
+    fmt,
+    path::PathBuf,
+    str::FromStr,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
-use co_store::called::called;
-use co_store::roster::Directory;
-use jiff::civil::Date;
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    MemberName,
+    PullRequestRef,
+    Refusal,
+    TaskId,
+    daemon::Route,
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+};
+use jiff::{
+    Timestamp,
+    ToSpan as _,
+    civil::Date,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::envelope::{MessageId, SentTo};
-use crate::files::Picked;
-use crate::messages::record::{MergeLine, PrHold, Until, Wake};
-use crate::messages::self_merges::StartedMerge;
+use crate::{
+    envelope::{
+        MessageId,
+        SentTo,
+    },
+    files::Picked,
+    messages::{
+        record::{
+            MergeLine,
+            PrHold,
+            Until,
+            Wake,
+        },
+        self_merges::StartedMerge,
+    },
+};
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +106,9 @@ impl Item {
     pub fn holds_a_turn(&self) -> bool {
         match self {
             Item::Ask { .. } => true,
-            Item::Unread { wake: Wake::Ride, .. } => false,
+            Item::Unread {
+                wake: Wake::Ride, ..
+            } => false,
             Item::Unread { .. } | Item::Learned { .. } => self.holds_a_step(),
         }
     }
@@ -278,7 +308,9 @@ impl SelfMergesRoute {
 
     /// The first UTC day it goes back to at `now` when none is asked.
     pub fn first_day(now: Timestamp) -> Date {
-        now.to_zoned(TimeZone::UTC).date().saturating_sub(Self::DAYS.days())
+        now.to_zoned(TimeZone::UTC)
+            .date()
+            .saturating_sub(Self::DAYS.days())
     }
 }
 
@@ -359,7 +391,9 @@ impl FromStr for Finding {
 
     /// A message by its number, such as `M-…`; anything else is an address.
     fn from_str(text: &str) -> Result<Finding, Infallible> {
-        Ok(text.parse().map_or_else(|_| Finding::Of(text.to_owned()), Finding::In))
+        Ok(text
+            .parse()
+            .map_or_else(|_| Finding::Of(text.to_owned()), Finding::In))
     }
 }
 
@@ -428,7 +462,10 @@ impl HeldPr {
 
     /// `holds` as why the merge button of their pull request can't be pressed.
     pub fn closes(holds: &[HeldPr]) -> Vec<String> {
-        holds.iter().map(|hold| format!("On hold: {hold}")).collect()
+        holds
+            .iter()
+            .map(|hold| format!("On hold: {hold}"))
+            .collect()
     }
 }
 

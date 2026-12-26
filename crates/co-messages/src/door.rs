@@ -1,20 +1,32 @@
 //! The door of the owner's page. A browser signs in by proofs of the owner's list. From then on it proves itself with two
 //! passes, one to look and one to press, which nobody else holds.
 
-use std::io;
-use std::net::IpAddr;
-use std::path::PathBuf;
+use std::{
+    io,
+    net::IpAddr,
+    path::PathBuf,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, MANAGER, Refusal, Way};
+use co_core::{
+    At,
+    MANAGER,
+    Refusal,
+    Way,
+    daemon::Route,
+};
 use co_session::prompt::Prompted;
 use co_store::called::called;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::answer::Asking;
-use crate::members::Staff;
+use crate::{
+    answer::Asking,
+    members::Staff,
+};
 
 mod desk;
 mod pass;
@@ -24,20 +36,88 @@ mod signed_in;
 mod turns;
 
 pub use desk::{
-    BringRoute, Brings, BroughtBy, CloseRoute, DoorNews, EnrollRoute, JoinsRoute, LeaveRoute, Leaving, NoSignIn,
-    ProveRoute, ProvenWith, Proves, ProviderButton, ReopenRoute, SignInDesk, SignInStart, SignOut, SignOutRoute,
-    SignedInRoute, SignedOut, SignsOut, StartRoute, TakeNewRoute, TakeOffRoute,
+    BringRoute,
+    Brings,
+    BroughtBy,
+    CloseRoute,
+    DoorNews,
+    EnrollRoute,
+    JoinsRoute,
+    LeaveRoute,
+    Leaving,
+    NoSignIn,
+    ProveRoute,
+    ProvenWith,
+    Proves,
+    ProviderButton,
+    ReopenRoute,
+    SignInDesk,
+    SignInStart,
+    SignOut,
+    SignOutRoute,
+    SignedInRoute,
+    SignedOut,
+    SignsOut,
+    StartRoute,
+    TakeNewRoute,
+    TakeOffRoute,
 };
 pub(crate) use pass::Random;
-pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
-pub use passkey::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
+pub use pass::{
+    BrowserLabel,
+    EntryCode,
+    NotABrowserLabel,
+    NotAPass,
+    NotAnEntryCode,
+    Pass,
+    PassDigest,
+};
+pub use passkey::{
+    Encoded,
+    Made,
+    Passkey,
+    PasskeyError,
+    PasskeyKey,
+    Passkeys,
+    Purpose,
+    Signed,
+    Told,
+};
 pub use provider::{
-    BACK, Claim, Code, Errand, Leaves, NotACode, NotASecret, PageSecret, ProviderError, Providers, Returns, Trip,
+    BACK,
+    Claim,
+    Code,
+    Errand,
+    Leaves,
+    NotACode,
+    NotASecret,
+    PageSecret,
+    ProviderError,
+    Providers,
+    Returns,
+    Trip,
     Vouched,
 };
 pub use signed_in::{
-    Brought, BrowserHere, Closed, Company, Ended, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof,
-    ProofKind, Proven, SignInError, SignIns, SignedIn, Stood,
+    Brought,
+    BrowserHere,
+    Closed,
+    Company,
+    Ended,
+    Enrolled,
+    Holds,
+    Joined,
+    Joins,
+    Let,
+    Listed,
+    NewProof,
+    Proof,
+    ProofKind,
+    Proven,
+    SignInError,
+    SignIns,
+    SignedIn,
+    Stood,
 };
 pub use turns::Turns;
 
@@ -47,16 +127,28 @@ pub trait Chats: Send + Sync {
     fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal>;
 
     /// The prompt in which a person typed `code` to the member `asking`, at `since` or later.
-    fn types(&self, asking: &Asking, code: &EntryCode, since: Timestamp) -> Result<String, DoorError> {
+    fn types(
+        &self,
+        asking: &Asking,
+        code: &EntryCode,
+        since: Timestamp,
+    ) -> Result<String, DoorError> {
         let typed = self.typed(asking.member.as_str())?;
         let mut shown = typed
             .iter()
-            .filter(|prompt| prompt.person && Timestamp::try_from(prompt.at).is_ok_and(|at| at >= since))
+            .filter(|prompt| {
+                prompt.person
+                    && Timestamp::try_from(prompt.at).is_ok_and(|at| at >= since)
+            })
             .filter(|prompt| code.stands_in(&prompt.words));
         let pasted = shown.clone().next().is_some();
         let prompt = shown.find(|prompt| code.stands_in(&prompt.own()));
         prompt.map(|prompt| prompt.uuid.clone()).ok_or_else(|| {
-            let why = if pasted { DoorError::Pasted } else { DoorError::Untyped };
+            let why = if pasted {
+                DoorError::Pasted
+            } else {
+                DoorError::Untyped
+            };
             why(code.clone())
         })
     }
@@ -141,13 +233,19 @@ pub enum DoorError {
     #[error("the door of the owner's page is a {}'s", called(MANAGER))]
     NotManager,
     /// No browser shows that code now.
-    #[error("no browser waits with the code {0}: a code lasts ten minutes and lets in one browser")]
+    #[error(
+        "no browser waits with the code {0}: a code lasts ten minutes and lets in one browser"
+    )]
     NoCode(EntryCode),
     /// The owner did not type it to this manager.
-    #[error("nobody typed {0} into your session since that browser asked: a code counts only as the owner types it")]
+    #[error(
+        "nobody typed {0} into your session since that browser asked: a code counts only as the owner types it"
+    )]
     Untyped(EntryCode),
     /// It stands in what the owner sent this manager, but pasted.
-    #[error("{0} was pasted into your session: a code counts only as the owner types it, so ask them to type it")]
+    #[error(
+        "{0} was pasted into your session: a code counts only as the owner types it, so ask them to type it"
+    )]
     Pasted(EntryCode),
     /// The file of the browsers does not read, so nobody passes.
     #[error("{0}")]

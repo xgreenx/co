@@ -1,6 +1,9 @@
 //! The time a deadline leaves.
 
-use std::time::{Duration, Instant};
+use std::time::{
+    Duration,
+    Instant,
+};
 
 /// How long until a deadline.
 pub trait Deadline {

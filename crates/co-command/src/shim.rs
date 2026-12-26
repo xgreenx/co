@@ -17,25 +17,62 @@ mod timeout;
 mod upload;
 mod verbs;
 
-use std::io;
-use std::time::Duration;
+use std::{
+    io,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{Acts, ActsError, Command, CommandRunner, Done, Env, Repo, RunError, System};
+use co_core::{
+    Acts,
+    ActsError,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Repo,
+    RunError,
+    System,
+    company::OWNER,
+};
 use thiserror::Error;
 
-use crate::ghapp::AppError;
-use crate::names::NamesError;
+use crate::{
+    ghapp::AppError,
+    names::NamesError,
+};
 use co_shlex::LexError;
 
-pub use env::{NESTED, ShimEnv};
-pub use gh::{CredentialCall, Expanded, GhAlias, GhCall};
-pub use limit::{Limit, LimitError};
-pub use opening::{Opening, OpeningKind};
+pub use env::{
+    NESTED,
+    ShimEnv,
+};
+pub use gh::{
+    CredentialCall,
+    Expanded,
+    GhAlias,
+    GhCall,
+};
+pub use limit::{
+    Limit,
+    LimitError,
+};
+pub use opening::{
+    Opening,
+    OpeningKind,
+};
 pub use prose::Prose;
 pub use public::Public;
-pub use text::{Advice, Place, Source, Written};
-pub use timeout::{StopSignal, Timeout, TimeoutError};
+pub use text::{
+    Advice,
+    Place,
+    Source,
+    Written,
+};
+pub use timeout::{
+    StopSignal,
+    Timeout,
+    TimeoutError,
+};
 pub use verbs::GH_COMMANDS;
 
 /// How long each gh the shim runs has.
@@ -61,7 +98,9 @@ pub enum ShimError {
     #[error(transparent)]
     Io(#[from] io::Error),
     /// gh names no repository for the folder a gh call that writes runs in.
-    #[error("gh names no repository in {0}, so the App has no token for this call; name one with -R")]
+    #[error(
+        "gh names no repository in {0}, so the App has no token for this call; name one with -R"
+    )]
     NoFolderRepo(String),
     /// A gh call that prints, writes or drops the owner's credential: a `gh auth` form but `gh auth status` without a
     /// token flag, or a `gh config` call but `list` and `get` of a key gh documents: `set` may point gh's
@@ -69,7 +108,9 @@ pub enum ShimError {
     #[error("{} prints, writes or drops {OWNER}'s GitHub credential, so the shim refuses it; {} runs", .0.form, .0.runs)]
     Credential(CredentialCall),
     /// A flag that stands before the verb of a gh call, by its name, or an empty word there.
-    #[error("put the flags after the verb: {0:?} stands before it, and only -R, --repo, --help and --version may")]
+    #[error(
+        "put the flags after the verb: {0:?} stands before it, and only -R, --repo, --help and --version may"
+    )]
     EarlyFlag(String),
     /// The App gave no token for the repository a gh call writes to.
     #[error("no App token for this gh call: {0}")]
@@ -87,7 +128,9 @@ pub enum ShimError {
     )]
     OnlyCo(Repo),
     /// The search of a text written where strangers read it found something.
-    #[error("strangers read this repository, so its texts are searched first, and this one is not sent: {said}")]
+    #[error(
+        "strangers read this repository, so its texts are searched first, and this one is not sent: {said}"
+    )]
     Public {
         /// What it found, and what to do.
         said: String,
@@ -96,13 +139,17 @@ pub enum ShimError {
     #[error("strangers read this repository, so its texts are searched first: {0}")]
     Search(#[from] NamesError),
     /// A file that the call sends, and that no search of it can read.
-    #[error("what this call sends is searched first, and {0:?} cannot be: name a regular file, or `-`")]
+    #[error(
+        "what this call sends is searched first, and {0:?} cannot be: name a regular file, or `-`"
+    )]
     Unsearched(String),
     /// A body that GitHub reads as JSON and that is none.
     #[error("GitHub reads the body of this call as JSON, and it does not read: {0}")]
     Body(serde_json::Error),
     /// An extension, whose texts the shim cannot see, run on the repository strangers read.
-    #[error("strangers read this repository, and what the gh extension {0} writes cannot be searched")]
+    #[error(
+        "strangers read this repository, and what the gh extension {0} writes cannot be searched"
+    )]
     Extension(String),
     /// The shim runs [`MOST_NESTED`] deep inside itself: the gh it takes for the real one calls gh back.
     #[error(
@@ -135,7 +182,11 @@ pub struct Shim<'a> {
 impl Shim<'_> {
     /// `argv` run in `cwd`, or in this process's folder when None, with the shim's environment, PATH without the
     /// shims.
-    pub(crate) fn run(&self, argv: impl IntoIterator<Item = String>, cwd: Option<&str>) -> Result<Done, ShimError> {
+    pub(crate) fn run(
+        &self,
+        argv: impl IntoIterator<Item = String>,
+        cwd: Option<&str>,
+    ) -> Result<Done, ShimError> {
         let mut command = Command::new(argv, TIMEOUT).env(self.env.clone().real());
         if let Some(cwd) = cwd {
             command = command.cwd(cwd);

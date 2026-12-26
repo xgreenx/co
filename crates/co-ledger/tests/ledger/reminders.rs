@@ -2,9 +2,22 @@
 
 use std::error::Error;
 
-use co_core::{At, Refusal, ReminderId};
-use co_ledger::reminders::{Found, Line, Look};
-use co_ledger::{Day, LogError, Reminder, Reminders};
+use co_core::{
+    At,
+    Refusal,
+    ReminderId,
+};
+use co_ledger::{
+    Day,
+    LogError,
+    Reminder,
+    Reminders,
+    reminders::{
+        Found,
+        Line,
+        Look,
+    },
+};
 use co_store::log::LogRow as _;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -22,17 +35,31 @@ impl Log {
     }
 
     /// The reminder a change returns, its line appended to the log.
-    fn kept(&mut self, (reminder, line): (Reminder, Line)) -> Result<Reminder, Box<dyn Error>> {
+    fn kept(
+        &mut self,
+        (reminder, line): (Reminder, Line),
+    ) -> Result<Reminder, Box<dyn Error>> {
         self.0.push_str(&format!("{}\n", line.line()?));
         Ok(reminder)
     }
 
-    fn remind(&mut self, due: &str, text: &str, link: &str) -> Result<Reminder, Box<dyn Error>> {
-        let added = self.reminders()?.add(due.parse()?, text, Some(link), now()?)?;
+    fn remind(
+        &mut self,
+        due: &str,
+        text: &str,
+        link: &str,
+    ) -> Result<Reminder, Box<dyn Error>> {
+        let added = self
+            .reminders()?
+            .add(due.parse()?, text, Some(link), now()?)?;
         self.kept(added)
     }
 
-    fn postpone(&mut self, id: ReminderId, due: &str) -> Result<Reminder, Box<dyn Error>> {
+    fn postpone(
+        &mut self,
+        id: ReminderId,
+        due: &str,
+    ) -> Result<Reminder, Box<dyn Error>> {
         let moved = self.reminders()?.postpone(id, due.parse()?, now()?)?;
         self.kept(moved)
     }
@@ -62,7 +89,11 @@ fn a_reminder_keeps_a_line_break_of_unicode() -> Outcome {
         let mut log = Log::default();
         let kept = log.remind("2026-10-07", &format!("a{mark}b"), "")?;
         let read = log.reminders()?;
-        let texts: Vec<_> = read.by_due().into_iter().map(|r| (r.id, r.text.as_str())).collect();
+        let texts: Vec<_> = read
+            .by_due()
+            .into_iter()
+            .map(|r| (r.id, r.text.as_str()))
+            .collect();
         assert_eq!(texts, [(kept.id, format!("a{mark}b").as_str())]);
     }
     Ok(())
@@ -91,7 +122,12 @@ fn a_reminder_keeps_its_link_apart_and_counts_each_postponement() -> Outcome {
         panic!("two open reminders: {read:?}");
     };
     assert_eq!(
-        (first.text.as_str(), first.link.as_deref(), first.due, first.postponed),
+        (
+            first.text.as_str(),
+            first.link.as_deref(),
+            first.due,
+            first.postponed
+        ),
         (
             "Decide who opens",
             Some("https://github.com/acme/infra/issues/8"),
@@ -100,7 +136,11 @@ fn a_reminder_keeps_its_link_apart_and_counts_each_postponement() -> Outcome {
         )
     );
     assert_eq!(
-        (second.text.as_str(), second.link.as_deref(), second.postponed),
+        (
+            second.text.as_str(),
+            second.link.as_deref(),
+            second.postponed
+        ),
         (
             "Drop the coupons in store",
             Some("https://github.com/acme-labs/Engine/pull/16"),
@@ -118,7 +158,11 @@ fn a_reminder_keeps_its_link_apart_and_counts_each_postponement() -> Outcome {
 #[test]
 fn reminders_show_by_due_date_until_marked_done() -> Outcome {
     let mut log = Log::default();
-    let later = log.remind("2026-11-05", "Drop the @paper-shop late-night coupons in store", "")?;
+    let later = log.remind(
+        "2026-11-05",
+        "Drop the @paper-shop late-night coupons in store",
+        "",
+    )?;
     let late = log.remind("2026-10-07", "Decide who opens the shop on Monday", "")?;
     let gone = log.remind("2026-10-01", "Done already", "")?;
     log.done(gone.id)?;
@@ -142,8 +186,16 @@ fn reminders_show_by_due_date_until_marked_done() -> Outcome {
         refused(log.done(gone.id)),
         Some("R-0003 is done or unknown; open: R-0001, R-0002".to_owned())
     );
-    assert_eq!(log.remind("2026-12-01", "Next", "")?.id.to_string(), "R-0004");
-    let open: Vec<String> = log.reminders()?.by_due().iter().map(|r| r.id.to_string()).collect();
+    assert_eq!(
+        log.remind("2026-12-01", "Next", "")?.id.to_string(),
+        "R-0004"
+    );
+    let open: Vec<String> = log
+        .reminders()?
+        .by_due()
+        .iter()
+        .map(|r| r.id.to_string())
+        .collect();
     assert_eq!(open, ["R-0002", "R-0001", "R-0004"]);
     Ok(())
 }
@@ -190,7 +242,10 @@ fn a_row_of_another_version_or_kind_is_refused() {
     );
     let kind = "{\"v\": 1, \"kind\": \"snoozed\", \"at\": \"2026-12-17T10:00:00+00:00\", \"id\": \"R-0001\"}\n"
         .parse::<Reminders>();
-    assert!(matches!(kind, Err(LogError::Unread { line: 1, .. })), "{kind:?}");
+    assert!(
+        matches!(kind, Err(LogError::Unread { line: 1, .. })),
+        "{kind:?}"
+    );
 }
 
 /// Breaks: put a later look among the owner's reminders; end it without what it showed; end a reminder of the owner's with a
@@ -204,14 +259,21 @@ fn a_later_look_is_no_reminder_of_the_owner_and_ends_with_what_it_showed() -> Ou
         by: "ada".to_owned(),
         role: "developer".to_owned(),
     };
-    let added = log
-        .reminders()?
-        .add_look("2026-12-19".parse()?, "loaves a day, 40 before", look.clone(), now()?)?;
+    let added = log.reminders()?.add_look(
+        "2026-12-19".parse()?,
+        "loaves a day, 40 before",
+        look.clone(),
+        now()?,
+    )?;
     let look_id = log.kept(added)?.id;
 
     let reminders = log.reminders()?;
     assert_eq!(
-        reminders.by_due().into_iter().map(|one| one.id).collect::<Vec<_>>(),
+        reminders
+            .by_due()
+            .into_iter()
+            .map(|one| one.id)
+            .collect::<Vec<_>>(),
         [owners.id]
     );
     let looks: Vec<_> = reminders
@@ -220,7 +282,11 @@ fn a_later_look_is_no_reminder_of_the_owner_and_ends_with_what_it_showed() -> Ou
         .map(|(one, look)| (one.id, look))
         .collect();
     assert_eq!(looks, [(look_id, &look)]);
-    let end = |id, found| reminders.close(id, found, now().expect("a moment")).map(|_| ());
+    let end = |id, found| {
+        reminders
+            .close(id, found, now().expect("a moment"))
+            .map(|_| ())
+    };
     let blank = Found::Works(" ".to_owned());
     assert!(end(look_id, None).is_err_and(|why| why.reason().contains("--seen")));
     assert!(end(look_id, Some(blank)).is_err());
@@ -231,7 +297,10 @@ fn a_later_look_is_no_reminder_of_the_owner_and_ends_with_what_it_showed() -> Ou
     log.kept(closed)?;
     let reminders = log.reminders()?;
     assert_eq!(reminders.looks(), []);
-    assert_eq!(reminders.looked("T-0001").collect::<Vec<_>>(), [(&look, &found)]);
+    assert_eq!(
+        reminders.looked("T-0001").collect::<Vec<_>>(),
+        [(&look, &found)]
+    );
     assert_eq!(reminders.looked("T-0002").count(), 0);
     Ok(())
 }

@@ -2,8 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Lenient, Object, StoreJson};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Lenient,
+    Object,
+    StoreJson,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 #[derive(Serialize)]
 struct Sample {
@@ -34,7 +41,9 @@ fn a_store_s_line_has_a_space_after_each_comma_and_colon() {
         format!(r#"{{"text": "tab\t \"q\" \u00e9 \u2028 \ud83d\ude42 \u007f", {rest}"#)
     );
     assert_eq!(
-        StoreJson { ascii: false }.write(&sample).expect("it writes"),
+        StoreJson { ascii: false }
+            .write(&sample)
+            .expect("it writes"),
         format!("{{\"text\": \"tab\\t \\\"q\\\" é \u{2028} 🙂 \u{7f}\", {rest}")
     );
 }

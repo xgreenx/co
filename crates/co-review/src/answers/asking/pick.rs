@@ -2,17 +2,33 @@
 //! that is of no row: those that nobody was asked there come before those that somebody was. A question at a head that is not the newest counts as asked where
 //! the reviewer gave its verdict there.
 
-use std::collections::HashMap;
-use std::fmt;
+use std::{
+    collections::HashMap,
+    fmt,
+};
 
-use co_core::{PullRequestRef, RoleKey, Sha, Verdict};
+use co_core::{
+    PullRequestRef,
+    RoleKey,
+    Sha,
+    Verdict,
+};
 use co_store::task::Task;
 
 use super::AskedAt;
-use crate::answers::{AnswerRow, OwnAnswered, RowBody};
-use crate::outside::QuestionName;
-use crate::scope::InScope;
-use crate::sets::{OfRole, RoleQuestion};
+use crate::{
+    answers::{
+        AnswerRow,
+        OwnAnswered,
+        RowBody,
+    },
+    outside::QuestionName,
+    scope::InScope,
+    sets::{
+        OfRole,
+        RoleQuestion,
+    },
+};
 
 /// The lines of a task that a pick for one review reads.
 pub(crate) struct Past<'r> {
@@ -125,7 +141,10 @@ impl<'r> Past<'r> {
                 .any(|seen| seen.scope == scope.scope && seen.lines == scope.lines)
         };
         // Questions that the settings hold no longer make no later review of the role's first.
-        let later = of_role.all.iter().any(|question| asked.contains_key(question.name));
+        let later = of_role
+            .all
+            .iter()
+            .any(|question| asked.contains_key(question.name));
         let first = if later { 0 } else { of_role.first };
         let mut fitting = 0;
         let mut turns: Vec<(Turn, &RoleQuestion<'q>)> = Vec::new();
@@ -153,7 +172,10 @@ impl<'r> Past<'r> {
             turns.push((turn, question));
         }
         turns.sort_by_key(|(turn, _)| *turn);
-        let picked = turns.into_iter().map(|(_, question)| question).take(of_role.places);
+        let picked = turns
+            .into_iter()
+            .map(|(_, question)| question)
+            .take(of_role.places);
         let questions: Vec<Picked<'q>> = picked
             .chain(&of_role.closing)
             .map(|question| Picked::of(question, &led))
@@ -169,7 +191,9 @@ impl<'r> Past<'r> {
         let mut rows = self.rows.iter().enumerate().rev();
         rows.find_map(|(line, row)| match &row.body {
             RowBody::ReviewAsked { role, questions }
-                if role == self.role && row.session == self.session && self.at_head(row) =>
+                if role == self.role
+                    && row.session == self.session
+                    && self.at_head(row) =>
             {
                 Some((line, questions.as_slice()))
             }
@@ -191,14 +215,16 @@ impl<'r> Past<'r> {
     /// The lines that ask a reviewer in the role about a pull request that counts: at the newest head of a pull request each, at any other where the
     /// reviewer gave its verdict.
     fn asked(&self) -> Vec<AskedLine<'r>> {
-        let mut newest: HashMap<&PullRequestRef, &Sha> = self.rows.iter().map(|row| (&row.url, &row.sha)).collect();
+        let mut newest: HashMap<&PullRequestRef, &Sha> =
+            self.rows.iter().map(|row| (&row.url, &row.sha)).collect();
         newest.insert(self.at.pr, self.at.sha);
         let rows = self.rows.iter().enumerate();
         let asked = rows.filter_map(|(number, row)| match &row.body {
             RowBody::ReviewAsked { role, questions }
                 if role == self.role
                     && self.counts(&row.url)
-                    && (newest.get(&row.url) == Some(&&row.sha) || self.verdict(row).is_some()) =>
+                    && (newest.get(&row.url) == Some(&&row.sha)
+                        || self.verdict(row).is_some()) =>
             {
                 Some(AskedLine {
                     number,
@@ -263,7 +289,8 @@ impl<'r> Past<'r> {
     /// none.
     fn scopes_seen(&self, asked: &[AskedLine<'_>]) -> &'r [InScope] {
         let mut rows = asked.iter().rev().map(|line| line.row);
-        let Some(last) = rows.find(|row| row.url == *self.at.pr && !self.at_head(row)) else {
+        let Some(last) = rows.find(|row| row.url == *self.at.pr && !self.at_head(row))
+        else {
             return &[];
         };
         let at_last = self

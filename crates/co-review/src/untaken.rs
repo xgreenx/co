@@ -1,16 +1,35 @@
 //! The free rows that members heard of and nobody took.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
-use co_core::{At, Body, PieceNamed, Refusal, TaskId};
-use co_store::Row;
-use co_store::roster::Roster;
-use co_store::task::{Task, Tasks as _};
+use co_core::{
+    At,
+    Body,
+    PieceNamed,
+    Refusal,
+    TaskId,
+};
+use co_store::{
+    Row,
+    roster::Roster,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
 
-use crate::company::{Company, CompanyError, not_one};
-use crate::next_piece::OFFERED;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+        not_one,
+    },
+    next_piece::OFFERED,
+};
 
 /// A free row that somebody heard of since its last take, by its newest offer to all.
 #[derive(Clone, Debug)]
@@ -61,7 +80,9 @@ impl Untaken {
                         heard.retain(|_, (at, _)| Timestamp::from(*at) > since);
                     }
                     since.get_or_insert(Timestamp::from(event.at));
-                    let (_, why) = heard.entry(named.member.clone()).or_insert((event.at, None));
+                    let (_, why) = heard
+                        .entry(named.member.clone())
+                        .or_insert((event.at, None));
                     *why = named.why.clone().or(why.take());
                 }
                 _ => {}
@@ -71,7 +92,10 @@ impl Untaken {
             task: Arc::clone(task),
             row: row.clone(),
             since: since?,
-            heard: heard.into_iter().map(|(member, (_, why))| (member, why)).collect(),
+            heard: heard
+                .into_iter()
+                .map(|(member, (_, why))| (member, why))
+                .collect(),
         })
     }
 }
@@ -107,7 +131,12 @@ impl Company<'_> {
     }
 
     /// Records `why` the caller leaves the free row of `task` that begins with `words` to others.
-    pub fn pass(&mut self, task: &TaskId, words: &[&str], why: &str) -> Result<Row, CompanyError> {
+    pub fn pass(
+        &mut self,
+        task: &TaskId,
+        words: &[&str],
+        why: &str,
+    ) -> Result<Row, CompanyError> {
         let member = self.standing(&*self.staff()?)?.session.clone();
         let store = self.store;
         store.write(|write| {
@@ -116,7 +145,10 @@ impl Company<'_> {
                 return Err(not_one(task, words, &named).into());
             };
             if row.free_for().is_none() {
-                let refused = format!("{task} row {} is not free, so nobody asks why you leave it.", row.id());
+                let refused = format!(
+                    "{task} row {} is not free, so nobody asks why you leave it.",
+                    row.id()
+                );
                 return Err(Refusal::new(refused).into());
             }
             let named = PieceNamed {

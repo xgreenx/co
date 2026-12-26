@@ -1,23 +1,62 @@
 //! How the new binary takes over: the link turns to it, the launchd jobs restart onto it, and what no link
 //! needs any more is removed.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write,
+    },
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::company::LAUNCHD_PREFIX;
-use co_core::{Build, Command, CommandRunner as _, IfThere as _, RunError, System};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner as _,
+    IfThere as _,
+    RunError,
+    System,
+    company::LAUNCHD_PREFIX,
+};
 
-use super::{Found, Noted, Source};
+use super::{
+    Found,
+    Noted,
+    Source,
+};
 use rustix::process::getuid;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use super::{CURRENT, Failed, START, Step, Stop, Tree, Update};
-use crate::cmd::settings::{Read, Setting};
+use super::{
+    CURRENT,
+    Failed,
+    START,
+    Step,
+    Stop,
+    Tree,
+    Update,
+};
+use crate::cmd::settings::{
+    Read,
+    Setting,
+};
 
 /// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
 /// update leaves.
@@ -68,7 +107,8 @@ pub enum Job {
 impl Job {
     /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
     /// managers hear of another job's failed restart through the daemon the update started with.
-    pub(crate) const ALL: [Job; 5] = [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
+    pub(crate) const ALL: [Job; 5] =
+        [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
 
     /// Its launchd label.
     fn label(self) -> String {
@@ -117,8 +157,12 @@ impl Job {
 
     /// When this job reads a change of the file at `path`: only the daemon does so before its next start.
     fn read(self, path: &Path) -> Read {
-        let its = |setting: &Setting| path.ends_with(Path::new("build").join(setting.file()));
-        let setting = Setting::ALL.into_iter().find(its).filter(|_| self == Job::Daemon);
+        let its =
+            |setting: &Setting| path.ends_with(Path::new("build").join(setting.file()));
+        let setting = Setting::ALL
+            .into_iter()
+            .find(its)
+            .filter(|_| self == Job::Daemon);
         setting.map_or(Read::AtTheStart, Setting::when_read)
     }
 
@@ -148,10 +192,17 @@ impl Job {
                 None => Some(Why::Untold(path.clone())),
             })
         };
-        [Read::AtTheStart, Read::AsItRuns].into_iter().find_map(|read| {
-            let why = changed(read, Source::Disk, &noted.disk).or_else(|| changed(read, Source::Main, &noted.main))?;
-            Some(Unsettled { job: self, read, why })
-        })
+        [Read::AtTheStart, Read::AsItRuns]
+            .into_iter()
+            .find_map(|read| {
+                let why = changed(read, Source::Disk, &noted.disk)
+                    .or_else(|| changed(read, Source::Main, &noted.main))?;
+                Some(Unsettled {
+                    job: self,
+                    read,
+                    why,
+                })
+            })
     }
 
     /// This user's GUI domain, where launchd loads the job.
@@ -190,8 +241,14 @@ impl fmt::Display for Unsettled {
         let job = self.job;
         match &self.why {
             Why::NoNotes => write!(f, "{job} has no notes of what it read"),
-            Why::Changed(path) => write!(f, "{job} read {} as it no longer is", path.display()),
-            Why::Untold(path) => write!(f, "what {} holds now is not known, which {job} read", path.display()),
+            Why::Changed(path) => {
+                write!(f, "{job} read {} as it no longer is", path.display())
+            }
+            Why::Untold(path) => write!(
+                f,
+                "what {} holds now is not known, which {job} read",
+                path.display()
+            ),
         }
     }
 }
@@ -221,8 +278,11 @@ impl Printed {
                 .map(str::to_owned)
         };
         Printed {
-            stale: field("properties")
-                .is_some_and(|properties| properties.split(" | ").any(|property| property == "needs LWCR update")),
+            stale: field("properties").is_some_and(|properties| {
+                properties
+                    .split(" | ")
+                    .any(|property| property == "needs LWCR update")
+            }),
             plist: field("path"),
         }
     }
@@ -269,7 +329,13 @@ impl Update<'_> {
     /// Restarts each job whose marker stands and launchd has loaded, loads the one an update left unloaded, and
     /// removes the marker of each job restarted or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
     /// Answers those it restarted.
-    pub(crate) fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) -> Vec<Job> {
+    pub(crate) fn restart(
+        &self,
+        bin: &Path,
+        tree: &Tree,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Vec<Job> {
         let mut all = Vec::new();
         for job in Job::ALL {
             let marker = bin.join(job.marker());
@@ -315,7 +381,10 @@ impl Update<'_> {
     /// unloaded, so the next update loads a job that this one left unloaded.
     fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
         let launchctl = |args: &[&str]| {
-            let argv = ["launchctl"].iter().chain(args).map(|arg| (*arg).to_owned());
+            let argv = ["launchctl"]
+                .iter()
+                .chain(args)
+                .map(|arg| (*arg).to_owned());
             System::default().run(&Command::new(argv, START).env(self.env.clone()))
         };
         let target = job.target();
@@ -346,7 +415,12 @@ impl Update<'_> {
 
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
     /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to.
-    pub(crate) fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
+    pub(crate) fn prune(
+        bin: &Path,
+        tree: &Tree,
+        moved: Option<Option<&Path>>,
+        err: &mut dyn Write,
+    ) {
         let entries = match fs::read_dir(bin) {
             Ok(entries) => entries,
             Err(e) => {
@@ -380,7 +454,12 @@ impl Update<'_> {
             }
         }
         if let Err(e) = Update::prune_pages(bin) {
-            writeln!(err, "co update: an old page stays in {}: {e}", bin.display()).ok();
+            writeln!(
+                err,
+                "co update: an old page stays in {}: {e}",
+                bin.display()
+            )
+            .ok();
         }
     }
 }

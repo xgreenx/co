@@ -2,16 +2,30 @@
 
 use std::sync::Arc;
 
-use co_core::{Refusal, Repo};
+use co_core::{
+    Refusal,
+    Repo,
+};
 use co_github::Act;
-use co_shown::{Line, PageScreen, Screens};
+use co_shown::{
+    Line,
+    PageScreen,
+    Screens,
+};
 
 use super::routes::Became;
-use crate::button::list::ListItem;
-use crate::messages::mailroom::Mailroom;
-use crate::messages::room::Room;
-use crate::msg::traffic::Works;
-use crate::word::{Asked, Worded};
+use crate::{
+    button::list::ListItem,
+    messages::{
+        mailroom::Mailroom,
+        room::Room,
+    },
+    msg::traffic::Works,
+    word::{
+        Asked,
+        Worded,
+    },
+};
 
 /// What stands in place of a reason that may not leave.
 const NO_REASON: &str = "The reason is hidden on this page. The manager can see it.";
@@ -32,16 +46,23 @@ impl Judges {
     /// lets no text pass.
     pub(crate) fn now(&self, room: &Room) -> Judge {
         let judge = self.read(room);
-        let judge = judge.inspect_err(|error| tracing::error!(%error, "a press is answered without its texts"));
+        let judge = judge.inspect_err(
+            |error| tracing::error!(%error, "a press is answered without its texts"),
+        );
         Judge(judge.ok())
     }
 
     /// The judge as it stands now, with the repositories that a bare `#7` may mean.
-    pub(crate) fn read(&self, room: &Room) -> Result<(Arc<PageScreen>, Vec<Repo>), Refusal> {
+    pub(crate) fn read(
+        &self,
+        room: &Room,
+    ) -> Result<(Arc<PageScreen>, Vec<Repo>), Refusal> {
         let screen = self.screens.screen()?;
         let mut repos: Vec<Repo> = self.works.repos()?.into_values().flatten().collect();
         repos.extend(room.read(|mailroom: &Mailroom| {
-            let items = mailroom.awaited_items().filter_map(|item| item.button.as_ref());
+            let items = mailroom
+                .awaited_items()
+                .filter_map(|item| item.button.as_ref());
             let acts = items.chain(mailroom.lists().flat_map(|kept| &kept.acts));
             acts.map(Act::repo).cloned().collect::<Vec<_>>()
         }));
@@ -102,7 +123,11 @@ impl Judge {
                 sentence: self.text(sentence, NO_SENTENCE),
                 mark,
             }),
-            Worded::Said { id, sentence, undoable } => Worded::Said {
+            Worded::Said {
+                id,
+                sentence,
+                undoable,
+            } => Worded::Said {
                 id,
                 sentence: self.text(sentence, NO_SENTENCE),
                 undoable,

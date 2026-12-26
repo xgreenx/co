@@ -1,14 +1,25 @@
 //! What a read of many pull requests answers: each one read, not shown by GitHub, or not read.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    sync::Arc,
+};
 
 use co_core::PullRequestRef;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::github::error::{Cause, GitHubError};
-use crate::github::{ByPr, Result};
+use crate::github::{
+    ByPr,
+    Result,
+    error::{
+        Cause,
+        GitHubError,
+    },
+};
 
 /// An answer for each pull request asked about: what GitHub told of it, or why it was not read. GitHub does not show one
 /// that is in neither.
@@ -33,7 +44,10 @@ impl<T> Answers<T> {
     }
 
     /// What `read` answered on `asked`; none of them is read where a limit is used up. Any other failure stays one.
-    pub fn past_limit(read: Result<Answers<T>>, asked: &[PullRequestRef]) -> Result<Answers<T>> {
+    pub fn past_limit(
+        read: Result<Answers<T>>,
+        asked: &[PullRequestRef],
+    ) -> Result<Answers<T>> {
         match read {
             Err(error) if !error.limited() => Err(error),
             read => Ok(Answers::of(read, asked)),
@@ -54,7 +68,10 @@ impl<T> Answers<T> {
     }
 
     /// The same with `read` made of each answer, but for those it makes nothing of, which GitHub then does not show.
-    pub fn map<U>(self, mut read: impl FnMut(&PullRequestRef, T) -> Option<U>) -> Answers<U> {
+    pub fn map<U>(
+        self,
+        mut read: impl FnMut(&PullRequestRef, T) -> Option<U>,
+    ) -> Answers<U> {
         let told = self.told.into_iter();
         Answers {
             told: told
@@ -82,7 +99,11 @@ impl Unread {
     /// Each of `prs`, for `error`.
     pub fn all(prs: &[PullRequestRef], error: GitHubError) -> Unread {
         let error = Arc::new(error);
-        Unread(prs.iter().map(|pr| (pr.clone(), Arc::clone(&error))).collect())
+        Unread(
+            prs.iter()
+                .map(|pr| (pr.clone(), Arc::clone(&error)))
+                .collect(),
+        )
     }
 
     /// Whether everything was read.
@@ -115,7 +136,9 @@ impl Unread {
 impl From<Unread> for ByPr<Cause> {
     fn from(unread: Unread) -> Self {
         let causes = unread.0.into_iter();
-        causes.map(|(pr, error)| (pr, Cause::from(&*error))).collect()
+        causes
+            .map(|(pr, error)| (pr, Cause::from(&*error)))
+            .collect()
     }
 }
 

@@ -1,9 +1,15 @@
 //! What went wrong in a row's work, and what its owner says of each when it ends the row.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::{NoteId, Refusal, Refuses};
+use co_core::{
+    NoteId,
+    Refusal,
+    Refuses,
+};
 use co_ledger::gripes::GripeId;
 use thiserror::Error;
 
@@ -72,7 +78,8 @@ impl FromStr for MetAnswer {
         let said = said.trim();
         let words = |opening: &str| {
             let line = said.strip_prefix(opening)?;
-            let enough = line.starts_with(char::is_whitespace) && line.split_whitespace().count() >= FEWEST;
+            let enough = line.starts_with(char::is_whitespace)
+                && line.split_whitespace().count() >= FEWEST;
             enough.then(|| line.trim().to_owned())
         };
         let id = said.parse().map(Saying::Note);
@@ -102,9 +109,12 @@ pub(crate) struct Asked(Vec<(Met, Option<Saying>)>);
 impl Asked {
     /// How `answers` stand to what was `met`. Refused where one names a number that is not there, or one twice.
     pub(crate) fn of(met: Vec<Met>, answers: &[MetAnswer]) -> Result<Asked, Refusal> {
-        let mut asked: Vec<(Met, Option<Saying>)> = met.into_iter().map(|met| (met, None)).collect();
+        let mut asked: Vec<(Met, Option<Saying>)> =
+            met.into_iter().map(|met| (met, None)).collect();
         for MetAnswer { number, saying } in answers {
-            let Some((_, answer)) = number.checked_sub(1).and_then(|at| asked.get_mut(at)) else {
+            let Some((_, answer)) =
+                number.checked_sub(1).and_then(|at| asked.get_mut(at))
+            else {
                 return Err(Refusal::new(format!(
                     "--met {number}: `co` asks about no such number here."
                 )));
@@ -118,7 +128,9 @@ impl Asked {
 
     fn open(&self) -> impl Iterator<Item = (usize, &Met)> {
         let numbered = (1..).zip(&self.0);
-        numbered.filter_map(|(number, (met, saying))| saying.is_none().then_some((number, met)))
+        numbered.filter_map(|(number, (met, saying))| {
+            saying.is_none().then_some((number, met))
+        })
     }
 
     /// Whether each has its answer.
@@ -128,9 +140,9 @@ impl Asked {
 
     /// What the refused command lacks: a flag for each without an answer.
     pub(crate) fn lacks(&self) -> String {
-        let lacks = self
-            .open()
-            .map(|(number, _)| format!(" --met \"{number}=<N-…, {FAULT} what, or {ONCE} why>\""));
+        let lacks = self.open().map(|(number, _)| {
+            format!(" --met \"{number}=<N-…, {FAULT} what, or {ONCE} why>\"")
+        });
         lacks.collect()
     }
 
@@ -144,6 +156,7 @@ impl Asked {
 /// Those without an answer, by number.
 impl fmt::Display for Asked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.open().try_for_each(|(number, met)| write!(f, "\n{number}. {met}"))
+        self.open()
+            .try_for_each(|(number, met)| write!(f, "\n{number}. {met}"))
     }
 }

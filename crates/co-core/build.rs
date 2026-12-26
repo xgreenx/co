@@ -1,9 +1,11 @@
 //! Names the folder cargo puts this build into: a program without a settings file serves the sample there, and where a
 //! note beside its copy names that folder.
 
-use std::env;
-use std::ffi::OsStr;
-use std::path::Path;
+use std::{
+    env,
+    ffi::OsStr,
+    path::Path,
+};
 
 fn main() -> Result<(), &'static str> {
     println!("cargo::rerun-if-changed=build.rs");

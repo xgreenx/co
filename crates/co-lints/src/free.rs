@@ -1,13 +1,34 @@
 //! The free functions of a file whose first parameter is an object.
 
-use crate::foreign::Foreign;
-use crate::taken::Taken;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use std::fmt;
-use syn::punctuated::Punctuated;
-use syn::visit::{self, Visit};
-use syn::{Attribute, FnArg, GenericParam, ItemFn, ItemMacro, ItemMod, Pat, Path, Signature, Token};
+use crate::{
+    foreign::Foreign,
+    taken::Taken,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
+use syn::{
+    Attribute,
+    FnArg,
+    GenericParam,
+    ItemFn,
+    ItemMacro,
+    ItemMod,
+    Pat,
+    Path,
+    Signature,
+    Token,
+    punctuated::Punctuated,
+    visit::{
+        self,
+        Visit,
+    },
+};
 
 /// The attributes that the compiler and `tracing` read. Any other hands the function, or the module around it, to a
 /// framework or to a macro, which wants it free.
@@ -72,7 +93,9 @@ impl Free {
         let mut functions = Functions::default();
         functions.foreign.visit_file(&file);
         functions.visit_file(&file);
-        let Functions { mut met, handed, .. } = functions;
+        let Functions {
+            mut met, handed, ..
+        } = functions;
         met.retain(|free| !handed.contains(&free.name));
         Ok(met)
     }
@@ -87,10 +110,14 @@ impl Free {
         if !matches!(&*first.pat, Pat::Ident(_)) {
             return None;
         }
-        let generics = signature.generics.params.iter().filter_map(|param| match param {
-            GenericParam::Type(param) => Some(&param.ident),
-            _ => None,
-        });
+        let generics = signature
+            .generics
+            .params
+            .iter()
+            .filter_map(|param| match param {
+                GenericParam::Type(param) => Some(&param.ident),
+                _ => None,
+            });
         let taken = Taken::of(&first.ty, &generics.collect::<Vec<_>>(), foreign)?;
         // One that takes a value and gives another makes it from the first.
         (taken.lent || !Taken::made(&signature.output, foreign)).then(|| Free {

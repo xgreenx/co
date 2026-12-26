@@ -3,16 +3,39 @@
 
 use std::fmt;
 
-use co_core::company::OWNER_WORD;
-use co_core::{At, MANAGER, Refusal};
+use co_core::{
+    At,
+    MANAGER,
+    Refusal,
+    company::OWNER_WORD,
+};
 use co_store::called::called;
 
-use crate::answer::{Answer, Asking};
-use crate::messages::WatcherNotice;
-use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{MessageId, Sent, Wake};
-use crate::queue::{Gate, GateRoute, Gating, Listed};
-use crate::send::Sending;
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    messages::{
+        WatcherNotice,
+        mailroom::{
+            Mailroom,
+            MailroomError,
+        },
+        record::{
+            MessageId,
+            Sent,
+            Wake,
+        },
+    },
+    queue::{
+        Gate,
+        GateRoute,
+        Gating,
+        Listed,
+    },
+    send::Sending,
+};
 
 impl Answer<GateRoute> for Sending {
     /// Switches the gate for a manager, as the daemon knows the caller, never as the ask says; refused for anyone else
@@ -32,7 +55,9 @@ impl Answer<GateRoute> for Sending {
             Gate::On => {
                 let mut told = Vec::new();
                 let mut notices = Vec::new();
-                for ((to, asks), id) in mailroom.queues().into_iter().zip(mailroom.next_ids()) {
+                for ((to, asks), id) in
+                    mailroom.queues().into_iter().zip(mailroom.next_ids())
+                {
                     let older = OlderAsks {
                         since: at,
                         asks: asks
@@ -53,10 +78,9 @@ impl Answer<GateRoute> for Sending {
             }
             Gate::Off => Ok((mailroom.ungating(member, at)?, Vec::new())),
         };
-        let told = self
-            .room
-            .append(staged, |_, told| told)
-            .map_err(|e| Refusal::new(format!("the ask gate did not switch: {}", e.flat())))?;
+        let told = self.room.append(staged, |_, told| told).map_err(|e| {
+            Refusal::new(format!("the ask gate did not switch: {}", e.flat()))
+        })?;
         Ok(Gating { at, told })
     }
 }
@@ -70,7 +94,8 @@ struct OlderAsks {
 impl OlderAsks {
     /// The watcher's notice of them to `member`, logged as `id`; it rides with the member's next wake.
     fn notice(&self, member: &str, id: MessageId) -> Sent {
-        WatcherNotice::to_member(member, self.to_string(), self.since, Wake::Ride).sent(id)
+        WatcherNotice::to_member(member, self.to_string(), self.since, Wake::Ride)
+            .sent(id)
     }
 }
 

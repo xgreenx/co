@@ -6,29 +6,68 @@
 //! Changes asked for after the lead's approve are the author's to answer first: the lead is asked to decide them once
 //! they have stood for [`CALM`] with no newer commit.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io;
-use std::slice;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+        HashSet,
+    },
+    io,
+    slice,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Decision, MANAGER, PrState, PullRequestRef, Routing, Sha, ShortSha as _};
-use co_github::github::{ByPr, GitHub};
-use co_github::{Answers, Carry, CarryError, KeptCarry, Unread};
-use co_messages::members::{KeptStaff, Staff as _};
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_store::called::called;
-use co_store::index::Index;
-use co_store::raised::TaskQuestions;
-use co_store::roster::Roster;
-use co_store::settings::Settings;
-use co_store::task::Task;
+use co_core::{
+    Decision,
+    MANAGER,
+    PrState,
+    PullRequestRef,
+    Routing,
+    Sha,
+    ShortSha as _,
+};
+use co_github::{
+    Answers,
+    Carry,
+    CarryError,
+    KeptCarry,
+    Unread,
+    github::{
+        ByPr,
+        GitHub,
+    },
+};
+use co_messages::{
+    members::{
+        KeptStaff,
+        Staff as _,
+    },
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
+use co_store::{
+    called::called,
+    index::Index,
+    raised::TaskQuestions,
+    roster::Roster,
+    settings::Settings,
+    task::Task,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::news::CountNews;
-use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
+use crate::duty::{
+    Duty,
+    News,
+    PassError,
+    STORE_REST,
+    Tell,
+    news::CountNews,
+};
 
 /// How often the requests are read with no change of a task, at least: a hold ends without one.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -110,7 +149,11 @@ struct Wait {
 
 impl Wait {
     /// What `pr` of `task` waits for; none where not for its lead alone.
-    fn of(task: &Task, pr: &PullRequestRef, carry: &mut Carry<'_>) -> Result<Option<Wait>, CarryError> {
+    fn of(
+        task: &Task,
+        pr: &PullRequestRef,
+        carry: &mut Carry<'_>,
+    ) -> Result<Option<Wait>, CarryError> {
         let mut turns = task.turns(carry);
         let Some(turn) = turns.judges(pr)? else {
             return Ok(None);
@@ -147,7 +190,9 @@ impl Wait {
                 .unwrap_or(since),
             findings: contested
                 .values()
-                .flat_map(|verdict| verdict.findings.iter().filter(|finding| finding.kept()))
+                .flat_map(|verdict| {
+                    verdict.findings.iter().filter(|finding| finding.kept())
+                })
                 .map(|finding| {
                     format!(
                         "`{}`: {}",
@@ -174,7 +219,11 @@ impl Wait {
         let (what, how) = if self.decide.is_empty() {
             ("verdict", "Give it".to_owned())
         } else {
-            let positions: Vec<String> = self.decide.iter().map(|role| called(role).to_string()).collect();
+            let positions: Vec<String> = self
+                .decide
+                .iter()
+                .map(|role| called(role).to_string())
+                .collect();
             let how = format!(
                 "Changes came after your approve, from {}. Decide them",
                 positions.join(", ")
@@ -236,11 +285,16 @@ impl Open {
             let events = task.events.len();
             for (pr, author) in task.unsettled_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
-                if owner.is_none_or(|owner| owner.id != task.id) || questions.blocks(task, pr) {
+                if owner.is_none_or(|owner| owner.id != task.id)
+                    || questions.blocks(task, pr)
+                {
                     continue;
                 }
                 let author = task.member_id(author);
-                let same = looked.waits.get(pr).is_some_and(|(then, _)| *then == events);
+                let same = looked
+                    .waits
+                    .get(pr)
+                    .is_some_and(|(then, _)| *then == events);
                 open.push(Open {
                     pr: pr.clone(),
                     lead: task
@@ -249,7 +303,9 @@ impl Open {
                         .unwrap_or(MANAGER)
                         .to_owned(),
                     events,
-                    called: task.linked_at(pr).is_some_and(|at| routing.calls_reviewers(at)),
+                    called: task
+                        .linked_at(pr)
+                        .is_some_and(|at| routing.calls_reviewers(at)),
                     task: (!same).then(|| Arc::clone(task)),
                 });
             }
@@ -260,7 +316,10 @@ impl Open {
 
 impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
     /// The ask each of `open` calls for now, and those of which that is not known.
-    fn wanted(&mut self, open: Vec<Open>) -> (BTreeMap<String, (PullRequestRef, Rung)>, HashSet<String>) {
+    fn wanted(
+        &mut self,
+        open: Vec<Open>,
+    ) -> (BTreeMap<String, (PullRequestRef, Rung)>, HashSet<String>) {
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
         let moved = open.iter().filter(|one| one.task.is_some());
@@ -311,30 +370,61 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         Ok(Some(Box::new(CountNews::of_the_store(&self.sends.room))))
     }
 
-    fn pass(&mut self, told: &mut LeadLastTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut LeadLastTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
-        let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
+        let questions = self
+            .sends
+            .room
+            .read(|mailroom| mailroom.questions().of(&ids));
         let set = self.settings.now();
-        let open = self
-            .staff
-            .read(|index, roster| Open::all((index, roster), &questions, &set.config.routing, &self.looked))?;
+        let open = self.staff.read(|index, roster| {
+            Open::all(
+                (index, roster),
+                &questions,
+                &set.config.routing,
+                &self.looked,
+            )
+        })?;
         let (mut wanted, unknown) = self.wanted(open);
-        let waits = self.looked.waits.values().filter_map(|(_, wait)| wait.as_ref());
+        let waits = self
+            .looked
+            .waits
+            .values()
+            .filter_map(|(_, wait)| wait.as_ref());
         self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();
         let directory = self.staff.reach()?.directory;
-        wanted.retain(|_, (pr, _)| self.sends.room.held(&directory, slice::from_ref(pr)).is_empty());
+        wanted.retain(|_, (pr, _)| {
+            self.sends
+                .room
+                .held(&directory, slice::from_ref(pr))
+                .is_empty()
+        });
 
         // Whom an ask is out to that still stands, or of which that is not known.
         let mut stand = told.0.clone();
-        stand.retain(|url, rung| unknown.contains(url) || wanted.get(url).is_some_and(|(_, now)| now.same(rung)));
+        stand.retain(|url, rung| {
+            unknown.contains(url)
+                || wanted.get(url).is_some_and(|(_, now)| now.same(rung))
+        });
         let asked = |pr: &PullRequestRef, lead: &str| {
             let to = directory.resolve(lead).unwrap_or_default();
             let room = &self.sends.room;
-            room.read(|mailroom| to.iter().any(|member| mailroom.inbox(member).asked_about(pr)))
+            room.read(|mailroom| {
+                to.iter()
+                    .any(|member| mailroom.inbox(member).asked_about(pr))
+            })
         };
         let due = |pr: &PullRequestRef| {
-            let wait = self.looked.waits.get(pr).and_then(|(_, wait)| wait.as_ref());
+            let wait = self
+                .looked
+                .waits
+                .get(pr)
+                .and_then(|(_, wait)| wait.as_ref());
             wait.is_some_and(|wait| wait.due <= now)
         };
         // Where an older ask of the duty's own is out, only its end shows whether another one is.
@@ -344,7 +434,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
                 && !self.looked.passed.contains(&(pr.clone(), rung.sha.clone()))
                 && (told.0.contains_key(url) || !asked(pr, &rung.lead))
         });
-        let prs: Vec<PullRequestRef> = wanted.values().map(|(pr, _)| pr.clone()).collect();
+        let prs: Vec<PullRequestRef> =
+            wanted.values().map(|(pr, _)| pr.clone()).collect();
         // GitHub first: without its answer the pass leaves no record, and an ask taken back by then would count as out.
         let (heads, unread) = if prs.is_empty() {
             (ByPr::new(), Unread::default())
@@ -354,7 +445,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::leadlast: their leads are asked once they are read");
             let again = now + AGAIN;
-            self.looked.next = Some(self.looked.next.map_or(again, |next| next.min(again)));
+            self.looked.next =
+                Some(self.looked.next.map_or(again, |next| next.min(again)));
         }
         // What was told of one that was not read stands until it is.
         for url in unread.prs().map(ToString::to_string) {

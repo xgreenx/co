@@ -4,19 +4,42 @@
 //! Code asks the owner to approve. It refuses while a repository in the folder holds work no other place has. Files git
 //! ignores, files outside every repository and a build tool's caches go.
 
-use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+    time::Duration,
+};
 
 use co_core::{
-    Command, CommandRunner, Done, Env, IfThere as _, MemberName, OneLine as _, OthersClone, Realpath, System, pattern,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    IfThere as _,
+    MemberName,
+    OneLine as _,
+    OthersClone,
+    Realpath,
+    System,
+    pattern,
 };
-use co_store::roster::RosterError;
-use co_store::store::StoreError;
+use co_store::{
+    roster::RosterError,
+    store::StoreError,
+};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
@@ -30,7 +53,9 @@ const LOCAL: Duration = Duration::from_secs(3600);
 /// What a build tool's cache starts its CACHEDIR.TAG with: cargo's downloads and targets, scarb's targets.
 const CACHE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 /// What git keeps in a repository's own folder besides `modules` and `worktrees`.
-const INTERNAL: [&str; 7] = ["branches", "hooks", "info", "lfs", "logs", "objects", "refs"];
+const INTERNAL: [&str; 7] = [
+    "branches", "hooks", "info", "lfs", "logs", "objects", "refs",
+];
 /// What a clone's config holds that names no command; an unpacked tree's folder may look bare and name one.
 static PLAIN: LazyLock<Regex> = pattern!(
     r"^(?:core\.(bare|filemode|ignorecase|precomposeunicode|repositoryformatversion|symlinks)|remote\..+\.(fetch|mirror|tagopt|url)|branch\..+\.(merge|remote)|user\.(email|name))$"
@@ -105,7 +130,12 @@ pub enum WorkError {
 /// A git in exactly the repository at a folder: no variable and no parent folder names another.
 trait InRepo {
     /// git with `args`, its standard input `stdin`, ended past `deadline`; its standard output.
-    fn git_fed(&self, args: &[&str], stdin: &str, deadline: Duration) -> Result<String, WorkError>;
+    fn git_fed(
+        &self,
+        args: &[&str],
+        stdin: &str,
+        deadline: Duration,
+    ) -> Result<String, WorkError>;
 
     /// git with `args`; its standard output.
     fn git(&self, args: &[&str]) -> Result<String, WorkError> {
@@ -114,7 +144,12 @@ trait InRepo {
 }
 
 impl InRepo for Path {
-    fn git_fed(&self, args: &[&str], stdin: &str, deadline: Duration) -> Result<String, WorkError> {
+    fn git_fed(
+        &self,
+        args: &[&str],
+        stdin: &str,
+        deadline: Duration,
+    ) -> Result<String, WorkError> {
         // Reads take no lock and fetch no object; a remote that asks for a password has not answered.
         let mut env = Env::current().real().for_repo();
         let parent = self.parent().unwrap_or(self);
@@ -150,7 +185,9 @@ impl InRepo for Path {
                 .unwrap_or_default(),
             stderr: stderr.one_line(),
         };
-        let done = System::default().run(&command).map_err(|e| failed(e.to_string()))?;
+        let done = System::default()
+            .run(&command)
+            .map_err(|e| failed(e.to_string()))?;
         if !done.succeeded() {
             return Err(failed(String::from_utf8_lossy(&done.stderr).into_owned()));
         }
@@ -215,7 +252,11 @@ impl Repo {
                 });
             }
         }
-        let git_dir = Path::new(path.git(&["--git-dir=.", "rev-parse", "--absolute-git-dir"])?.trim()).realpath();
+        let git_dir = Path::new(
+            path.git(&["--git-dir=.", "rev-parse", "--absolute-git-dir"])?
+                .trim(),
+        )
+        .realpath();
         Ok(Repo {
             path: path.to_path_buf(),
             git_dir: git_dir.clone(),
@@ -224,8 +265,17 @@ impl Repo {
         })
     }
 
-    fn git_fed(&self, args: &[&str], stdin: &str, deadline: Duration) -> Result<String, WorkError> {
-        let mut all = if self.files { vec![] } else { vec!["--git-dir=."] };
+    fn git_fed(
+        &self,
+        args: &[&str],
+        stdin: &str,
+        deadline: Duration,
+    ) -> Result<String, WorkError> {
+        let mut all = if self.files {
+            vec![]
+        } else {
+            vec!["--git-dir=."]
+        };
         all.extend_from_slice(args);
         self.path.git_fed(&all, stdin, deadline)
     }
@@ -254,11 +304,13 @@ impl Repo {
             "--ignore-submodules=none",
         ];
         let done = OthersClone::at(&self.path, runner, LOCAL).git(&status);
-        let done = done.and_then(Done::checked).map_err(|error| WorkError::Git {
-            cwd: self.path.clone(),
-            command: "status".to_owned(),
-            stderr: error.to_string().one_line(),
-        })?;
+        let done = done
+            .and_then(Done::checked)
+            .map_err(|error| WorkError::Git {
+                cwd: self.path.clone(),
+                command: "status".to_owned(),
+                stderr: error.to_string().one_line(),
+            })?;
         Ok(String::from_utf8_lossy(&done.stdout)
             .lines()
             .map(str::to_owned)
@@ -305,7 +357,9 @@ impl Repo {
             .map(|name| {
                 Ok((
                     name.to_owned(),
-                    self.git(&["remote", "get-url", "--", name])?.trim().to_owned(),
+                    self.git(&["remote", "get-url", "--", name])?
+                        .trim()
+                        .to_owned(),
                 ))
             })
             .collect()
@@ -316,9 +370,13 @@ impl Repo {
         if let Some(rest) = url.strip_prefix("file://") {
             let path = rest.find('/').map_or("", |slash| &rest[slash..]);
             let path = path.split(['?', '#']).next().unwrap_or_default();
-            return Some(Path::new(&*percent_decode_str(path).decode_utf8_lossy()).realpath());
+            return Some(
+                Path::new(&*percent_decode_str(path).decode_utf8_lossy()).realpath(),
+            );
         }
-        if url.contains("://") || url.split('/').next().is_some_and(|head| head.contains(':')) {
+        if url.contains("://")
+            || url.split('/').next().is_some_and(|head| head.contains(':'))
+        {
             return None;
         }
         Some(self.path.join(url).realpath())
@@ -392,7 +450,11 @@ impl Found {
         self.visit(root, &mut around)
     }
 
-    fn visit(&mut self, path: &Path, around: &mut Vec<(PathBuf, bool)>) -> Result<(), WorkError> {
+    fn visit(
+        &mut self,
+        path: &Path,
+        around: &mut Vec<(PathBuf, bool)>,
+    ) -> Result<(), WorkError> {
         let mut listing = Listing::of(path)?;
         let depth = around.len();
         let mut gits = around.last().map(|(_, git)| *git);
@@ -416,15 +478,16 @@ impl Found {
             match Repo::in_git_dir(path, gits == Some(true)) {
                 Ok(repo) => {
                     self.git_dirs.push(repo);
-                    listing
-                        .dirs
-                        .retain(|(dir, _)| !INTERNAL.iter().any(|internal| dir == internal));
+                    listing.dirs.retain(|(dir, _)| {
+                        !INTERNAL.iter().any(|internal| dir == internal)
+                    });
                 }
                 Err(e) => self.unreadable_in(e, &mut listing),
             }
         } else if listing.has_file("CACHEDIR.TAG") {
             let tag = path.join("CACHEDIR.TAG");
-            let text = fs::read(&tag).map_err(|source| WorkError::Unreadable { path: tag, source })?;
+            let text = fs::read(&tag)
+                .map_err(|source| WorkError::Unreadable { path: tag, source })?;
             if text.starts_with(CACHE) {
                 listing.dirs.clear();
             }
@@ -493,8 +556,13 @@ impl Folder<'_> {
             if repo.linked() && !self.inside(&repo.common) {
                 // The repository drops the worktree from its list too.
                 let tree = repo.path.to_string_lossy();
-                repo.common
-                    .git(&["--git-dir=.", "worktree", "remove", "--force", &tree])?;
+                repo.common.git(&[
+                    "--git-dir=.",
+                    "worktree",
+                    "remove",
+                    "--force",
+                    &tree,
+                ])?;
             }
         }
         if self.path.exists() {
@@ -521,7 +589,10 @@ impl Folder<'_> {
                 Err(_) => repo.path.clone(),
             };
             match audit.lost(repo, first) {
-                Ok(lost) => lines.extend(lost.iter().map(|why| format!("  {}: {why}", shown.display()))),
+                Ok(lost) => lines.extend(
+                    lost.iter()
+                        .map(|why| format!("  {}: {why}", shown.display())),
+                ),
                 Err(e) => lines.push(format!("  {e}")),
             }
         }
@@ -597,13 +668,19 @@ impl Audit<'_> {
     }
 
     /// The commits of `revs` no remote has. A remote inside the folder is removed with it, so it has none.
-    fn unpushed(&mut self, repo: &Repo, revs: &[&str]) -> Result<Option<String>, WorkError> {
+    fn unpushed(
+        &mut self,
+        repo: &Repo,
+        revs: &[&str],
+    ) -> Result<Option<String>, WorkError> {
         let remotes: Vec<(String, String)> = repo
             .remotes()?
             .into_iter()
             .filter(|(_, url)| repo.local(url).is_none_or(|at| !self.folder.inside(&at)))
             .collect();
-        let mut known: Vec<String> = ["log", "--source", "--format=%h on %S"].map(str::to_owned).to_vec();
+        let mut known: Vec<String> = ["log", "--source", "--format=%h on %S"]
+            .map(str::to_owned)
+            .to_vec();
         known.extend(revs.iter().map(|rev| (*rev).to_owned()));
         if !revs.contains(&"--not") {
             known.push("--not".to_owned());
@@ -649,11 +726,18 @@ impl Audit<'_> {
     }
 
     /// The shas a remote's refs name, or none when it did not answer.
-    fn advertised(&mut self, repo: &Repo, name: &str, url: &str) -> Option<HashSet<String>> {
+    fn advertised(
+        &mut self,
+        repo: &Repo,
+        name: &str,
+        url: &str,
+    ) -> Option<HashSet<String>> {
         self.tips
             .entry(url.to_owned())
             .or_insert_with(|| {
-                let out = repo.git_fed(&["ls-remote", "--quiet", "--", name], "", REMOTE).ok()?;
+                let out = repo
+                    .git_fed(&["ls-remote", "--quiet", "--", name], "", REMOTE)
+                    .ok()?;
                 Some(
                     out.lines()
                         .filter_map(|line| line.split('\t').next())

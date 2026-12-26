@@ -1,10 +1,19 @@
 //! macOS's system-wide notifications: a program posts a name, and each process registered for it hears so.
 
-use std::ffi::{CStr, c_char, c_int};
-use std::fs::File;
-use std::io::{self, Read};
-use std::mem::ManuallyDrop;
-use std::os::fd::FromRawFd;
+use std::{
+    ffi::{
+        CStr,
+        c_char,
+        c_int,
+    },
+    fs::File,
+    io::{
+        self,
+        Read,
+    },
+    mem::ManuallyDrop,
+    os::fd::FromRawFd,
+};
 
 unsafe extern "C" {
     fn notify_register_file_descriptor(
@@ -29,7 +38,9 @@ impl Notifications {
     pub fn of(name: &CStr) -> io::Result<Notifications> {
         let (mut fd, mut token) = (-1, 0);
         // SAFETY: `name` ends in a NUL and outlives the call; the call writes one int to each of two locals of ours.
-        let status = unsafe { notify_register_file_descriptor(name.as_ptr(), &mut fd, 0, &mut token) };
+        let status = unsafe {
+            notify_register_file_descriptor(name.as_ptr(), &mut fd, 0, &mut token)
+        };
         if status != 0 {
             return Err(io::Error::other(format!(
                 "{name:?} is not heard: notify status {status}"

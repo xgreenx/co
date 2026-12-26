@@ -1,15 +1,39 @@
 //! The unjudged notes duty: which notes go to whom, how often, and when an ask is taken back.
 
-use std::error::Error;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    sync::Arc,
+};
 
-use co_core::{At, Build, Config, NoteId, Presence, Refusal, StaffRow};
-use co_ledger::Signature;
-use co_ledger::notes::{Form, Move, Moving, Needed, Notes, Place, Source, Topic, Without};
+use co_core::{
+    At,
+    Build,
+    Config,
+    NoteId,
+    Presence,
+    Refusal,
+    StaffRow,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        Form,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        Place,
+        Source,
+        Topic,
+        Without,
+    },
+};
 use co_store::roster::Change;
-use co_watch::duty::Passed;
-use co_watch::unbegun::Attendance;
-use co_watch::unjudged::Unjudged;
+use co_watch::{
+    duty::Passed,
+    unbegun::Attendance,
+    unjudged::Unjudged,
+};
 
 use crate::duties::Desk;
 
@@ -86,7 +110,8 @@ impl Case {
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
         let now: At = DAY_ONE.parse()?;
-        let (added, line) = Notes::of(&**store)?.add(form.checked(&approvals)?, by, None, now)?;
+        let (added, line) =
+            Notes::of(&**store)?.add(form.checked(&approvals)?, by, None, now)?;
         store.write(|write| write.add_rows(&[line], "note"))?;
         Ok(added.note.id)
     }
@@ -98,7 +123,15 @@ impl Case {
             by: "reader",
             at: DAY_ONE.parse()?,
         };
-        let (_, line) = Notes::of(&**store)?.move_to(id, Moving { to, because: "read" }, signature, &approvals)?;
+        let (_, line) = Notes::of(&**store)?.move_to(
+            id,
+            Moving {
+                to,
+                because: "read",
+            },
+            signature,
+            &approvals,
+        )?;
         store.write(|write| write.add_rows(&[line], "note"))?;
         Ok(())
     }
@@ -129,7 +162,9 @@ impl Case {
     /// How many asks wait in the queue of `name`.
     fn waits(&self, name: &str) -> usize {
         let session = format!("local_{name}");
-        self.desk.room.read(|mailroom| mailroom.inbox(&session).queue().count())
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(&session).queue().count())
     }
 }
 
@@ -153,7 +188,11 @@ fn the_notes_that_wait_go_to_one_member_who_wrote_none() -> Outcome {
         ("arch-a", "architect", Presence::Idle),
     ]);
     assert_eq!(case.asks(DAY_ONE)?, [], "none waits");
-    let [back, new, shown] = [case.note("dev-a")?, case.note("dev-a")?, case.note("dev-a")?];
+    let [back, new, shown] = [
+        case.note("dev-a")?,
+        case.note("dev-a")?,
+        case.note("dev-a")?,
+    ];
     for id in [back, shown] {
         case.moves(id, live())?;
     }
@@ -186,8 +225,14 @@ fn what_is_still_unread_goes_to_somebody_else_the_next_day() -> Outcome {
         ("dev-b", "developer", Presence::Idle),
     ]);
     let [a, b] = [case.note("dev-a")?, case.note("dev-b")?];
-    assert_eq!(case.asks(DAY_ONE)?, [("local_dev-a".to_owned(), vec![b.to_string()])]);
-    assert_eq!(case.asks(DAY_TWO)?, [("local_dev-b".to_owned(), vec![a.to_string()])]);
+    assert_eq!(
+        case.asks(DAY_ONE)?,
+        [("local_dev-a".to_owned(), vec![b.to_string()])]
+    );
+    assert_eq!(
+        case.asks(DAY_TWO)?,
+        [("local_dev-b".to_owned(), vec![a.to_string()])]
+    );
     assert_eq!(
         (case.waits("dev-a"), case.waits("dev-b")),
         (0, 1),

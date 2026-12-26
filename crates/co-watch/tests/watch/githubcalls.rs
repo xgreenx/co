@@ -1,14 +1,34 @@
 //! What the daemon wrote down of its calls of GitHub, what `co github` prints of it, and when a developer hears.
 
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::DEVELOPER;
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Counts, Gh, GitHub as _};
-use co_watch::duty::{Duty as _, Records, Tell};
-use co_watch::githubcalls::{CallLog, GitHubCalls, RanOut, Report};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_github::{
+    Counts,
+    Gh,
+    GitHub as _,
+};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Records,
+        Tell,
+    },
+    githubcalls::{
+        CallLog,
+        GitHubCalls,
+        RanOut,
+        Report,
+    },
+};
 use jiff::Timestamp;
 
 /// 2026-12-26T01:00:00Z.
@@ -163,12 +183,20 @@ fn an_hour_ends_after_an_hour_and_a_day_reaches_into_the_day_before() {
 /// Break: keep every day.
 #[test]
 fn a_day_older_than_a_week_goes() {
-    let mut lab = Lab::new(&[nothing(), limits(1), nothing(), limits(1), nothing(), limits(1)]);
+    let mut lab = Lab::new(&[
+        nothing(),
+        limits(1),
+        nothing(),
+        limits(1),
+        nothing(),
+        limits(1),
+    ]);
     for day in [0, 7, 8] {
         lab.heads("calls");
         lab.pass(day * 24 * 60);
     }
-    let folder = std::fs::read_dir(lab.folder.path().join("github-calls")).expect("the log's folder");
+    let folder = std::fs::read_dir(lab.folder.path().join("github-calls"))
+        .expect("the log's folder");
     let mut days: Vec<_> = folder.map(|day| day.expect("a file").file_name()).collect();
     days.sort();
     assert_eq!(days, ["2027-01-02.jsonl", "2027-01-03.jsonl"]);
@@ -179,7 +207,12 @@ fn a_day_older_than_a_week_goes() {
 fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     // 300 a minute: 6000 are used up at the 20th minute, long before the 60th.
     let answers = (2..=6).map(|minute| spent(minute * 300));
-    let mut lab = Lab::new(&[spent(300), limits(300)].into_iter().chain(answers).collect::<Vec<_>>());
+    let mut lab = Lab::new(
+        &[spent(300), limits(300)]
+            .into_iter()
+            .chain(answers)
+            .collect::<Vec<_>>(),
+    );
     let tells: Vec<Vec<Tell>> = (1..=6)
         .map(|minute| {
             lab.heads("calls");
@@ -202,7 +235,12 @@ fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
 /// Break: count the calls of the minutes before the limit began anew.
 #[test]
 fn a_developer_hears_of_the_calls_since_the_limit_began_anew() {
-    let before = [spent_until(10, 2), limits_until(10, 2), spent(300), limits(300)];
+    let before = [
+        spent_until(10, 2),
+        limits_until(10, 2),
+        spent(300),
+        limits(300),
+    ];
     let after = (2..=5).map(|minute| spent(minute * 300));
     let mut lab = Lab::new(&before.into_iter().chain(after).collect::<Vec<_>>());
     let mut tells = Vec::new();
@@ -238,7 +276,10 @@ fn github_is_asked_for_a_limit_only_where_no_answer_told_it_for_ten_minutes() {
         .collect();
     // REST is told by no answer here.
     assert_eq!(counts, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2]);
-    assert!(lab.report(false, 13).contains("GitHub counts 12 of 6000 of GraphQL"));
+    assert!(
+        lab.report(false, 13)
+            .contains("GitHub counts 12 of 6000 of GraphQL")
+    );
 }
 
 /// Break: send the developer to look in the daemon for calls that others on its login made.
@@ -257,7 +298,9 @@ fn a_developer_hears_that_others_used_a_limit_the_daemon_asked_nothing_of() {
     assert_eq!(tells.len(), 1);
     let text = &tells[0].text;
     assert!(
-        text.contains("3000 went. The daemon asked nothing of it: others on this login did"),
+        text.contains(
+            "3000 went. The daemon asked nothing of it: others on this login did"
+        ),
         "{text}"
     );
     assert!(!text.contains("the largest"), "{text}");
@@ -275,7 +318,11 @@ fn nobody_hears_of_a_limit_that_begins_anew_in_time() {
     );
     for minute in 50..56 {
         lab.heads("calls");
-        assert_eq!(lab.pass(minute), [], "at {minute}, with 25 minutes left and 5 to go");
+        assert_eq!(
+            lab.pass(minute),
+            [],
+            "at {minute}, with 25 minutes left and 5 to go"
+        );
     }
     assert_eq!(lab.duty.every(at(56)), Duration::from_secs(60));
 }

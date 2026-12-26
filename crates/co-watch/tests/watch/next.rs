@@ -1,54 +1,190 @@
 //! `co next`: a member's moves on open tasks as the owner watch reads them, the asks of its queue, its move PRs red at
 //! their head, and the PRs GitHub did not tell, on co-fixtures' staffed task, whose developer linked PR 9.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::slice;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::Serves as _;
 use co_core::{
-    At, Body, Clock as _, Config, Decision, MergesWithoutOwner, PrSettled, PrState, PullRequestRef, Refusal, Ruling,
-    Sha, StaffLimits, TaskId, Verdict,
+    At,
+    Body,
+    Clock as _,
+    Config,
+    Decision,
+    MergesWithoutOwner,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Ruling,
+    Sha,
+    StaffLimits,
+    TaskId,
+    Verdict,
+    company::OWNER,
+    daemon::Serves as _,
 };
-use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, app, ci_at};
-use co_fixtures::logs::Warnings;
-use co_fixtures::member_name;
-use co_fixtures::settings::{configured, settings};
-use co_fixtures::staff::{fired, hired};
-use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
-use co_github::carry::FRESH;
+use co_fixtures::{
+    github::{
+        ALL_METHODS,
+        Asked,
+        Batch,
+        FakeGitHub,
+        app,
+        ci_at,
+    },
+    logs::Warnings,
+    member_name,
+    settings::{
+        configured,
+        settings,
+    },
+    staff::{
+        fired,
+        hired,
+    },
+    tasks::{
+        AT,
+        HEAD,
+        Stopped,
+        TaskFolder,
+        URL,
+        commit_id,
+        pull,
+        session,
+        verdict_of,
+    },
+};
 use co_github::{
-    Act, Activity, Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState,
+    Act,
+    Activity,
+    Carry,
+    Ci,
+    Compare,
+    GitHub,
+    KeptCarry,
+    Known,
+    MergeMethods,
+    MergeState,
+    MergeStatus,
+    RollupState,
     Tips,
+    carry::FRESH,
 };
-use co_ledger::decisions::{KeptLedger, Ledger};
-use co_messages::answer::{Answer, Asking};
-use co_messages::envelope::MessageId;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record, Wake};
-use co_messages::msg::taken::{TakenBy, Takers};
-use co_messages::question::{RaisedRoute, Waiting, Waits};
-use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
-use co_store::log::LogRow as _;
-use co_store::raised::TaskQuestions;
-use co_store::roster::{Change, Except, FOLDER};
-use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said, Tasks as _};
+use co_ledger::decisions::{
+    KeptLedger,
+    Ledger,
+};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::MessageId,
+    members::KeptStaff,
+    messages::record::{
+        Awaited,
+        AwaitedDone,
+        Ending,
+        Record,
+        Wake,
+    },
+    msg::taken::{
+        TakenBy,
+        Takers,
+    },
+    question::{
+        RaisedRoute,
+        Waiting,
+        Waits,
+    },
+    queue::{
+        HeldPr,
+        HoldsRoute,
+        Item,
+        OpenRoute,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    raised::TaskQuestions,
+    roster::{
+        Change,
+        Except,
+        FOLDER,
+    },
+    task::{
+        Carries,
+        Judge,
+        KeptFiles,
+        NoCarry,
+        NoReviews,
+        Said,
+        Tasks as _,
+    },
+};
 use co_sys::Used;
-use co_watch::callersindex::{Reviewed as _, UnderReview};
-use co_watch::conflicts::{Conflict, ConflictsTold, Request};
-use co_watch::duty::Records;
-use co_watch::event::{GitHubEvent, PrChange};
-use co_watch::hook::Kind;
-use co_watch::next::{
-    Behind, Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unbuilt, Unconfirmed, Unknown, Unread, Unsaid,
+use co_watch::{
+    callersindex::{
+        Reviewed as _,
+        UnderReview,
+    },
+    conflicts::{
+        Conflict,
+        ConflictsTold,
+        Request,
+    },
+    duty::Records,
+    event::{
+        GitHubEvent,
+        PrChange,
+    },
+    hook::Kind,
+    next::{
+        Behind,
+        Halted,
+        Move,
+        Next,
+        NextError,
+        NextRoute,
+        Nexts,
+        Reads,
+        Unbuilt,
+        Unconfirmed,
+        Unknown,
+        Unread,
+        Unsaid,
+    },
+    prs::Hears as _,
+    queues::{
+        Queued,
+        Queues,
+    },
+    standings::{
+        MovedRepos,
+        OpenRequests,
+        Outside,
+        RequestSources,
+        Told,
+    },
 };
-use co_watch::prs::Hears as _;
-use co_watch::queues::{Queued, Queues};
-use co_watch::standings::{MovedRepos, OpenRequests, Outside, RequestSources, Told};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -93,7 +229,12 @@ impl Desk {
     /// `body` written to the task by `local_<key>`.
     fn write(&self, key: &str, body: impl Into<Body>) {
         self.folder
-            .append(&self.task, &session(&format!("local_{key}")), body.into(), None)
+            .append(
+                &self.task,
+                &session(&format!("local_{key}")),
+                body.into(),
+                None,
+            )
             .expect("a write");
     }
 
@@ -101,7 +242,10 @@ impl Desk {
     fn self_review(&self, sha: &str) {
         let own = Verdict {
             sha: Some(commit_id(sha)),
-            required: REQUIRED.iter().map(|group| vec![(*group).to_owned()]).collect(),
+            required: REQUIRED
+                .iter()
+                .map(|group| vec![(*group).to_owned()])
+                .collect(),
             ..verdict_of("developer", Decision::Approve)
         };
         self.write("developer", own);
@@ -120,13 +264,26 @@ impl Desk {
     }
 
     /// What waits on `local_<key>` once a look at `github` ended, counting what `carry` carries.
-    fn next(&self, key: &str, github: Option<&dyn GitHub>, carry: &mut impl Carries) -> Result<Next, NextError> {
-        let told = github.map(|github| self.look(github, carry, &Told::default(), &MovedRepos::default()));
+    fn next(
+        &self,
+        key: &str,
+        github: Option<&dyn GitHub>,
+        carry: &mut impl Carries,
+    ) -> Result<Next, NextError> {
+        let told = github.map(|github| {
+            self.look(github, carry, &Told::default(), &MovedRepos::default())
+        });
         self.answer(key, told.as_ref())
     }
 
     /// A look at `github` after `last`, with the events of `moved` since.
-    fn look(&self, github: &dyn GitHub, carry: &mut impl Carries, last: &Told, moved: &MovedRepos) -> Told {
+    fn look(
+        &self,
+        github: &dyn GitHub,
+        carry: &mut impl Carries,
+        last: &Told,
+        moved: &MovedRepos,
+    ) -> Told {
         let outside = Outside {
             store: self.folder.store(),
             merge: &self.config.approvals.merge,
@@ -267,7 +424,11 @@ struct MainMerged;
 impl Carries for MainMerged {
     type Error = Infallible;
 
-    fn heads(&mut self, _url: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Infallible> {
+    fn heads(
+        &mut self,
+        _url: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Vec<Sha>, Infallible> {
         Ok(if sha.as_str() == MERGED {
             vec![commit_id(HEAD)]
         } else {
@@ -275,15 +436,29 @@ impl Carries for MainMerged {
         })
     }
 
-    fn kept(&mut self, _url: &PullRequestRef, sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(
+        &mut self,
+        _url: &PullRequestRef,
+        sha: &Sha,
+        _verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(sha.as_str() == MERGED)
     }
 
-    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(
+        &mut self,
+        _url: &PullRequestRef,
+        _verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(
+        &mut self,
+        _url: &PullRequestRef,
+        _before: &Verdict,
+        _after: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -472,8 +647,20 @@ fn a_move_reads_and_writes_the_wire_as_one_text() {
     let moves: Vec<Move> = serde_json::from_str(line).expect("the moves read");
     let [on_pr, on_task] = every().moves.try_into().expect("two moves");
     let whole = vec!["answer the question; other".to_owned()];
-    assert_eq!(moves, [on_pr, Move { why: whole, ..on_task }]);
-    assert_eq!(serde_json::to_string(&moves).expect("the moves write"), line);
+    assert_eq!(
+        moves,
+        [
+            on_pr,
+            Move {
+                why: whole,
+                ..on_task
+            }
+        ]
+    );
+    assert_eq!(
+        serde_json::to_string(&moves).expect("the moves write"),
+        line
+    );
 }
 
 /// Break: print a question that waits too long under the moves; or print the ask that carries one as a second line.
@@ -547,7 +734,9 @@ fn a_head_that_only_merged_main_shows_no_review_move() {
         .next("security-auditor", Some(&github), &mut MainMerged)
         .expect("the moves");
     assert_eq!(carried, Next::default());
-    let merge = desk.next("manager", Some(&github), &mut MainMerged).expect("the moves");
+    let merge = desk
+        .next("manager", Some(&github), &mut MainMerged)
+        .expect("the moves");
     assert_eq!(
         merge.moves,
         [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]
@@ -581,8 +770,12 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     let lines = decision("P-0001", "unsaid") + &decision("P-0002", "nothing");
     std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
 
-    let lead = desk.next("team-lead", None, &mut NoCarry).expect("the moves");
-    let other = desk.next("developer", None, &mut NoCarry).expect("the moves");
+    let lead = desk
+        .next("team-lead", None, &mut NoCarry)
+        .expect("the moves");
+    let other = desk
+        .next("developer", None, &mut NoCarry)
+        .expect("the moves");
 
     let unbuilt = Unbuilt {
         task: desk.task.clone(),
@@ -611,16 +804,22 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
 fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
     let desk = Desk::open();
     let red = github(ci(HEAD, RollupState::Failure, &["Tests"]));
-    let next = desk.next("developer", Some(&red), &mut NoCarry).expect("the moves");
+    let next = desk
+        .next("developer", Some(&red), &mut NoCarry)
+        .expect("the moves");
     assert_eq!(next.red, [pull(URL)]);
     let passed = github(ci(HEAD, RollupState::Success, &[]));
-    let next = desk.next("developer", Some(&passed), &mut NoCarry).expect("the moves");
+    let next = desk
+        .next("developer", Some(&passed), &mut NoCarry)
+        .expect("the moves");
     assert_eq!((next.red, next.unread), (Vec::new(), Vec::new()));
     let refused = github(Ci {
         refused: vec!["Tests".into()],
         ..ci(HEAD, RollupState::Failure, &["Tests"])
     });
-    let next = desk.next("developer", Some(&refused), &mut NoCarry).expect("the moves");
+    let next = desk
+        .next("developer", Some(&refused), &mut NoCarry)
+        .expect("the moves");
     assert_eq!(next.red, []);
 }
 
@@ -633,7 +832,9 @@ fn a_pr_github_did_not_tell_is_unread() {
         failing: [Batch::Checks].into(),
         ..github(ci(HEAD, RollupState::Failure, &["Tests"]))
     };
-    let next = desk.next("developer", Some(&failing), &mut NoCarry).expect("the moves");
+    let next = desk
+        .next("developer", Some(&failing), &mut NoCarry)
+        .expect("the moves");
     let unread = Unread {
         task: desk.task.clone(),
         pr: pull(URL),
@@ -654,7 +855,9 @@ fn a_pr_github_did_not_tell_is_unread() {
         failing: [Batch::MergeStates].into(),
         ..github(ci(HEAD, RollupState::Success, &[]))
     };
-    let next = desk.next("developer", Some(&untold), &mut NoCarry).expect("the moves");
+    let next = desk
+        .next("developer", Some(&untold), &mut NoCarry)
+        .expect("the moves");
     let unread = Unread {
         task: desk.task,
         pr: pull(URL),
@@ -677,10 +880,14 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
             .map(|path| (URL.to_owned(), vec![path.to_owned()]))
             .into_iter()
             .collect();
-        desk.next(key, Some(&github), &mut NoCarry).expect("the moves")
+        desk.next(key, Some(&github), &mut NoCarry)
+            .expect("the moves")
     };
     let merge = desk.on_pr(&format!("your merge, under {OWNER}'s window"));
-    assert_eq!(next(Some("src/lib.rs"), "manager").moves, slice::from_ref(&merge));
+    assert_eq!(
+        next(Some("src/lib.rs"), "manager").moves,
+        slice::from_ref(&merge)
+    );
     assert_eq!(next(Some("build/routing.toml"), "manager"), Next::default());
     let unlisted = next(None, "manager");
     let unread = Unread {
@@ -688,7 +895,10 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
         pr: pull(URL),
         unknown: Unknown::Files,
     };
-    assert_eq!((unlisted.moves, unlisted.unread), (Vec::new(), vec![unread]));
+    assert_eq!(
+        (unlisted.moves, unlisted.unread),
+        (Vec::new(), vec![unread])
+    );
     assert_eq!(next(None, "developer"), Next::default());
     let cleared = Verdict {
         checks: vec!["not-critical".to_owned()],
@@ -716,8 +926,12 @@ fn an_untold_merge_is_unread_for_its_author_and_its_manager_alone() {
         ..github(ci(HEAD, RollupState::Success, &[]))
     };
     let unread = |key: &str| {
-        let next = desk.next(key, Some(&untold), &mut NoCarry).expect("the moves");
-        next.unread.iter().any(|unread| unread.unknown == Unknown::Merge)
+        let next = desk
+            .next(key, Some(&untold), &mut NoCarry)
+            .expect("the moves");
+        next.unread
+            .iter()
+            .any(|unread| unread.unknown == Unknown::Merge)
     };
     for key in ["developer", "manager"] {
         assert!(unread(key), "{key}");
@@ -725,7 +939,10 @@ fn an_untold_merge_is_unread_for_its_author_and_its_manager_alone() {
     for key in ["security-auditor", "team-lead"] {
         assert!(!unread(key), "{key}");
     }
-    let staff = [hired(AT, "local_developer", "dev-1", "developer"), fired(AT, "dev-1")];
+    let staff = [
+        hired(AT, "local_developer", "dev-1", "developer"),
+        fired(AT, "dev-1"),
+    ];
     let store = desk.folder.store();
     store
         .write(|write| write.add_lines(FOLDER, &staff, "staff"))
@@ -751,7 +968,9 @@ fn a_pr_whose_carry_github_did_not_tell_is_unread() {
         pr: pull(URL),
         unknown: Unknown::Carry,
     };
-    let next = desk.next("developer", Some(&github), &mut carry).expect("the moves");
+    let next = desk
+        .next("developer", Some(&github), &mut carry)
+        .expect("the moves");
     assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
     let next = desk
         .next("security-auditor", Some(&github), &mut carry)
@@ -782,7 +1001,8 @@ fn a_held_pr_is_nobodys_merge_and_its_manager_and_author_hear_who_holds_it() {
     desk.at_merge();
     let next = |desk: &Desk, key: &str| {
         let github = github(ci(HEAD, RollupState::Success, &[]));
-        desk.next(key, Some(&github), &mut NoCarry).expect("the moves")
+        desk.next(key, Some(&github), &mut NoCarry)
+            .expect("the moves")
     };
     desk.holds = Ok(vec![hold(URL)]);
     let held = Next {
@@ -798,7 +1018,10 @@ fn a_held_pr_is_nobodys_merge_and_its_manager_and_author_hear_who_holds_it() {
     assert_eq!(next(&desk, "team-lead"), Next::default());
     desk.holds = Err(Refusal::new("the daemon did not answer"));
     let unread = next(&desk, "manager");
-    assert_eq!((unread.moves, unread.unread[0].unknown), (Vec::new(), Unknown::Holds));
+    assert_eq!(
+        (unread.moves, unread.unread[0].unknown),
+        (Vec::new(), Unknown::Holds)
+    );
     desk.holds = Ok(Vec::new());
     let merge = desk.on_pr(&format!("your merge, under {OWNER}'s window"));
     assert_eq!(next(&desk, "manager").moves, [merge]);
@@ -835,7 +1058,9 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let github = Arc::new(github);
     let cache = TempDir::new().expect("a folder");
     let mut own = Carry::new(&*github, Known::new(cache.path()), Carry::monotonic());
-    let alone = desk.next("manager", Some(&*github), &mut own).expect("the moves");
+    let alone = desk
+        .next("manager", Some(&*github), &mut own)
+        .expect("the moves");
     assert_eq!(
         alone.moves,
         [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]
@@ -843,7 +1068,10 @@ fn an_ask_after_a_look_asks_github_nothing() {
 
     let compares = || {
         let asked = github.asked.lock().expect("the reads");
-        asked.iter().filter(|one| matches!(one, Asked::Compare(..))).count()
+        asked
+            .iter()
+            .filter(|one| matches!(one, Asked::Compare(..)))
+            .count()
     };
     let clock = Arc::new(Mutex::new(Duration::ZERO));
     let time = Arc::clone(&clock);
@@ -877,10 +1105,18 @@ fn an_ask_after_a_look_asks_github_nothing() {
         member: "local_manager".parse().expect("a session"),
         session: "local_manager".parse().expect("a session"),
     };
-    let next = |nexts: &Nexts| Answer::<NextRoute>::answer(nexts, &manager, ()).expect("the moves");
+    let next = |nexts: &Nexts| {
+        Answer::<NextRoute>::answer(nexts, &manager, ()).expect("the moves")
+    };
     let unlooked = next(&nexts);
-    assert_eq!((unlooked.behind, unlooked.unread), (Some(Behind::Starting), Vec::new()));
-    assert_eq!(queues.serve(()).expect("the queue").behind, Some(Behind::Starting));
+    assert_eq!(
+        (unlooked.behind, unlooked.unread),
+        (Some(Behind::Starting), Vec::new())
+    );
+    assert_eq!(
+        queues.serve(()).expect("the queue").behind,
+        Some(Behind::Starting)
+    );
 
     let before = compares();
     let reading = github.clone();
@@ -891,7 +1127,9 @@ fn an_ask_after_a_look_asks_github_nothing() {
         carry,
         checks: Box::new(move |prs| reading.checks(prs)),
     };
-    standings.look(&looks, &KeptFiles::default()).expect("a look");
+    standings
+        .look(&looks, &KeptFiles::default())
+        .expect("a look");
     assert!(compares() > before, "the look compares");
     // What the look read of GitHub is no longer fresh.
     *clock.lock().expect("no panic") = FRESH;
@@ -910,12 +1148,19 @@ fn an_ask_after_a_look_asks_github_nothing() {
         (&first.moves, first.questions.len(), first.asks.len()),
         (&alone.moves, 1, 0)
     );
-    assert_eq!((&first.taken, first.behind), (&vec![taken("M-0009", "dev-9")], None));
+    assert_eq!(
+        (&first.taken, first.behind),
+        (&vec![taken("M-0009", "dev-9")], None)
+    );
     assert_eq!(next(&nexts), first);
     assert!(github.asked.lock().expect("the reads").is_empty());
     assert!(github.batched.lock().expect("the reads").is_empty());
     let queue = queues.serve(()).expect("the queue");
-    assert_eq!(queue, Queued::default(), "nothing waits, and nothing is untold or old");
+    assert_eq!(
+        queue,
+        Queued::default(),
+        "nothing waits, and nothing is untold or old"
+    );
     assert!(github.asked.lock().expect("the reads").is_empty());
 }
 
@@ -951,11 +1196,21 @@ fn a_request_that_github_did_not_tell_of_is_logged_once() {
             store: Arc::clone(desk.folder.shared().reading()),
             settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
-            carry: Arc::new(KeptCarry::new(github, Known::new(known.path()), Carry::monotonic())),
+            carry: Arc::new(KeptCarry::new(
+                github,
+                Known::new(known.path()),
+                Carry::monotonic(),
+            )),
             checks: Box::new(move |prs| reading.checks(prs)),
         };
-        let ((), said) = Warnings::during(|| standings.look(&looks, &KeptFiles::default()).expect("a look"));
-        let said = said.lines().filter(|line| line.contains("co_watch::standings: "));
+        let ((), said) = Warnings::during(|| {
+            standings
+                .look(&looks, &KeptFiles::default())
+                .expect("a look")
+        });
+        let said = said
+            .lines()
+            .filter(|line| line.contains("co_watch::standings: "));
         said.map(str::to_owned).collect::<Vec<_>>()
     };
     let first = look(true);
@@ -963,7 +1218,8 @@ fn a_request_that_github_did_not_tell_of_is_logged_once() {
         panic!("{first:?}")
     };
     assert!(
-        starting.contains("INFO") && starting.ends_with("until GitHub told it requests=1"),
+        starting.contains("INFO")
+            && starting.ends_with("until GitHub told it requests=1"),
         "{starting}"
     );
     assert!(
@@ -971,7 +1227,8 @@ fn a_request_that_github_did_not_tell_of_is_logged_once() {
         "{untold}"
     );
     let told = standings.told();
-    let (next, said) = Warnings::during(|| desk.answer("developer", Some(&told)).expect("the moves"));
+    let (next, said) =
+        Warnings::during(|| desk.answer("developer", Some(&told)).expect("the moves"));
     assert_eq!(next.unread[0].unknown, Unknown::Carry);
     assert_eq!(said, "");
     assert_eq!(look(true), Vec::<String>::new());
@@ -1003,17 +1260,27 @@ fn a_draft_waits_for_no_role() {
             store: Arc::clone(desk.folder.shared().reading()),
             settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
-            carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
+            carry: Arc::new(KeptCarry::new(
+                github,
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
             checks: Box::new(move |prs| reading.checks(prs)),
         };
-        standings.look(&looks, &KeptFiles::default()).expect("a look");
+        standings
+            .look(&looks, &KeptFiles::default())
+            .expect("a look");
         let queues = Queues {
             store: Arc::clone(desk.folder.shared().reading()),
             standings,
             settings: settings(StaffLimits::default()),
         };
         let queue = queues.serve(()).expect("the queue").queue;
-        queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>()
+        queue
+            .lines
+            .iter()
+            .map(|line| line.waiting.len())
+            .sum::<usize>()
     };
     assert_eq!([waiting(false) > 0, waiting(true) > 0], [true, false]);
 }
@@ -1073,7 +1340,9 @@ fn a_merged_pr_drops() {
         .into(),
         ..github(ci(HEAD, RollupState::Success, &[]))
     };
-    let next = desk.next("manager", Some(&merged), &mut NoCarry).expect("the moves");
+    let next = desk
+        .next("manager", Some(&merged), &mut NoCarry)
+        .expect("the moves");
     assert_eq!(next.moves, []);
     let settled = PrSettled {
         url: pull(URL),
@@ -1106,12 +1375,19 @@ fn an_unrebaseable_pr_is_its_authors_only_where_the_repo_rebases_alone() {
         github
     };
     let rebased = unrebaseable(true);
-    let next = desk.next("developer", Some(&rebased), &mut NoCarry).expect("the moves");
+    let next = desk
+        .next("developer", Some(&rebased), &mut NoCarry)
+        .expect("the moves");
     let why = "open it again from main with its own commits: GitHub cannot rebase it";
     assert_eq!(next.moves, [desk.on_pr(why)]);
     let merged = unrebaseable(false);
-    let next = desk.next("manager", Some(&merged), &mut NoCarry).expect("the moves");
-    assert_eq!(next.moves, [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]);
+    let next = desk
+        .next("manager", Some(&merged), &mut NoCarry)
+        .expect("the moves");
+    assert_eq!(
+        next.moves,
+        [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]
+    );
 }
 
 /// The asks of the queue and the closed tasks it holds the member to print; its unread messages do not, since
@@ -1129,7 +1405,9 @@ fn only_the_queues_asks_and_owed_answers_print() {
         holds: &|_| Ok(Vec::new()),
         questions: &|_| Ok(TaskQuestions::default()),
     };
-    let learned = Item::Learned { task: task("T-0073") };
+    let learned = Item::Learned {
+        task: task("T-0073"),
+    };
     let queue = vec![item("M-0007", false), item("M-0008", true), learned];
     let next = Next::of("local_architect", &reads, queue).expect("the moves");
     assert_eq!(
@@ -1167,7 +1445,9 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
                 ..conflict.clone()
             }),
         };
-        Some(ConflictsTold([(URL.parse().expect("a link"), request)].into()))
+        Some(ConflictsTold(
+            [(URL.parse().expect("a link"), request)].into(),
+        ))
     };
     let mut desk = Desk {
         conflicts: told(false),
@@ -1178,7 +1458,10 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         assert!(!next.conflicts_unread);
         next.conflicts
     };
-    let lines: Vec<String> = shown(&desk, "developer").iter().map(ToString::to_string).collect();
+    let lines: Vec<String> = shown(&desk, "developer")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert_eq!(
         lines,
         [format!(
@@ -1194,7 +1477,9 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         (Vec::new(), Vec::new())
     );
     desk.conflicts = None;
-    let unread = desk.next("developer", None, &mut NoCarry).expect("the moves");
+    let unread = desk
+        .next("developer", None, &mut NoCarry)
+        .expect("the moves");
     assert_eq!((unread.conflicts.len(), unread.conflicts_unread), (0, true));
     assert!(
         unread
@@ -1218,7 +1503,8 @@ fn a_stranger_is_refused() {
         "session local_stranger is neither on the staff nor a member of an open task, so nothing waits on it"
     );
     assert_eq!(
-        desk.next("architect", None, &mut NoCarry).expect("the moves"),
+        desk.next("architect", None, &mut NoCarry)
+            .expect("the moves"),
         Next::default()
     );
 }
@@ -1311,7 +1597,11 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     };
     let left_out = asked(&desk, &hidden, &told, &here).1;
     assert!(
-        left_out.of(&pull(URL)).expect("the request").merge.is_none(),
+        left_out
+            .of(&pull(URL))
+            .expect("the request")
+            .merge
+            .is_none(),
         "GitHub left it out"
     );
     let mut working = clean();
@@ -1319,7 +1609,11 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
         state.status = MergeStatus::Unknown;
     }
     let (_, unknown) = asked(&desk, &working, &Told::default(), &none);
-    assert_eq!(asked(&desk, &clean(), &unknown, &none).0, 0, "it still works");
+    assert_eq!(
+        asked(&desk, &clean(), &unknown, &none).0,
+        0,
+        "it still works"
+    );
     desk.now += Duration::from_secs(15);
     assert_eq!(
         asked(&desk, &clean(), &unknown, &none).0,
@@ -1389,10 +1683,18 @@ fn checks_are_asked_again_only_where_an_event_may_have_moved_them() {
         assert_eq!(asked(&desk, &clean(), &told, &moved).0, times, "{event:?}");
     }
     desk.now += Duration::from_secs(5 * 60);
-    assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "an event may be lost");
+    assert_eq!(
+        asked(&desk, &clean(), &told, &none).0,
+        1,
+        "an event may be lost"
+    );
     desk.now = Stopped.now();
     desk.self_review(MERGED);
-    assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "verdict at another head");
+    assert_eq!(
+        asked(&desk, &clean(), &told, &none).0,
+        1,
+        "verdict at another head"
+    );
 }
 
 /// What people wrote on a request is asked again once an event names it, or five minutes later, and is told no longer than
@@ -1426,7 +1728,11 @@ fn what_was_written_on_a_request_is_told_for_five_minutes() {
 
     desk.now = began + minute;
     let (times, ran) = asked(&desk, &first, &moved(Kind::CheckSuite));
-    assert_eq!((times, since(&ran, desk.now)), (0, Some(began)), "a run ended");
+    assert_eq!(
+        (times, since(&ran, desk.now)),
+        (0, Some(began)),
+        "a run ended"
+    );
     assert_eq!(ran.rest(), 4 * minute);
     let (times, written) = asked(&desk, &ran, &moved(Kind::IssueComment));
     assert_eq!(
@@ -1452,7 +1758,12 @@ impl Carries for Counted {
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, _: &PullRequestRef, _: &Sha, _: &Verdict) -> Result<bool, Infallible> {
+    fn kept(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Sha,
+        _: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(false)
     }
 
@@ -1460,7 +1771,12 @@ impl Carries for Counted {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _: &PullRequestRef, _: &Verdict, _: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Verdict,
+        _: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -1480,7 +1796,12 @@ fn a_task_is_read_anew_only_once_it_moved() {
     desk.at_merge();
     let read = |desk: &Desk, head: &str, last: &Told, moved: &MovedRepos| {
         let mut carry = Counted::default();
-        let told = desk.look(&github(ci(head, RollupState::Success, &[])), &mut carry, last, moved);
+        let told = desk.look(
+            &github(ci(head, RollupState::Success, &[])),
+            &mut carry,
+            last,
+            moved,
+        );
         (carry.0 > 0, told)
     };
     let none = MovedRepos::default();
@@ -1492,7 +1813,10 @@ fn a_task_is_read_anew_only_once_it_moved() {
         desk.answer("manager", Some(&same)).expect("the moves"),
         desk.answer("manager", Some(&told)).expect("the moves")
     );
-    assert!(!read(&desk, HEAD, &told, &moved(Kind::CheckSuite)).0, "checks ended");
+    assert!(
+        !read(&desk, HEAD, &told, &moved(Kind::CheckSuite)).0,
+        "checks ended"
+    );
     let push = |branch: &str| GitHubEvent {
         number: None,
         branch: Some(branch.to_owned()),
@@ -1513,7 +1837,10 @@ fn a_task_is_read_anew_only_once_it_moved() {
         moved.hear(&event);
         assert_eq!(read(&desk, HEAD, &told, &moved).0, anew, "{event:?}");
     }
-    assert!(read(&desk, MERGED, &told, &moved(Kind::CheckSuite)).0, "another head");
+    assert!(
+        read(&desk, MERGED, &told, &moved(Kind::CheckSuite)).0,
+        "another head"
+    );
     desk.now += Duration::from_secs(5 * 60);
     assert!(read(&desk, HEAD, &told, &none).0, "an event may be lost");
     desk.now = Stopped.now();
@@ -1527,7 +1854,12 @@ fn a_task_is_read_anew_only_once_it_moved() {
 fn a_request_stands_since_github_first_told_it_so() {
     let mut desk = Desk::open();
     desk.named = [pull(ASIDE)].into();
-    let stood = |told: &Told| told.of(&pull(ASIDE)).expect("the request").stood().expect("all of it");
+    let stood = |told: &Told| {
+        told.of(&pull(ASIDE))
+            .expect("the request")
+            .stood()
+            .expect("all of it")
+    };
     let none = MovedRepos::default();
     let clean = github_aside(MergeStatus::Clean);
     let first = desk.look(&clean, &mut NoCarry, &Told::default(), &none);
@@ -1560,8 +1892,13 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     let room = room(cache.path());
     let standings = OpenRequests::of(room.clone());
     let mut github = github_aside(MergeStatus::Clean);
-    github.ci.entry(ASIDE.to_owned()).and_modify(|ci| ci.draft = true);
-    github.files.insert(ASIDE.to_owned(), vec!["src/lib.rs".to_owned()]);
+    github
+        .ci
+        .entry(ASIDE.to_owned())
+        .and_modify(|ci| ci.draft = true);
+    github
+        .files
+        .insert(ASIDE.to_owned(), vec!["src/lib.rs".to_owned()]);
     let github = Arc::new(github);
     let reading = github.clone();
     let looks = RequestSources {
@@ -1576,7 +1913,9 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
         checks: Box::new(move |prs| reading.checks(prs)),
     };
     let look = || {
-        standings.look(&looks, &KeptFiles::default()).expect("a look");
+        standings
+            .look(&looks, &KeptFiles::default())
+            .expect("a look");
         standings.told().of(&pull(ASIDE)).is_some()
     };
     assert!(!look());
@@ -1601,7 +1940,11 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     standings.list(&looks, &KeptFiles::default(), standings.changes());
     let told = standings.told();
     let files = told.of(&pull(ASIDE)).expect("the request").files();
-    assert_eq!(files, Some(vec!["src/lib.rs".to_owned()]), "a draft with a button");
+    assert_eq!(
+        files,
+        Some(vec!["src/lib.rs".to_owned()]),
+        "a draft with a button"
+    );
 
     let before = standings.changes();
     standings.ask(&pull(ASIDE));
@@ -1612,11 +1955,19 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     };
     standings.hear(&merged);
     assert!(look());
-    assert_eq!(github.batched(Batch::MergeStates).len(), 2, "the repository moved");
+    assert_eq!(
+        github.batched(Batch::MergeStates).len(),
+        2,
+        "the repository moved"
+    );
     standings.ask(&pull(ASIDE));
     for _ in 0..2 {
         assert!(look());
-        assert_eq!(github.batched(Batch::MergeStates), [ASIDE], "that one alone, once");
+        assert_eq!(
+            github.batched(Batch::MergeStates),
+            [ASIDE],
+            "that one alone, once"
+        );
     }
 
     let gone = AwaitedDone {
@@ -1636,14 +1987,22 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     let cache = TempDir::new().expect("a folder");
     let looks = |ci: Ci, files: &[&str]| {
         let mut github = github(ci);
-        github.files = [(URL.to_owned(), files.iter().map(|path| (*path).to_owned()).collect())].into();
+        github.files = [(
+            URL.to_owned(),
+            files.iter().map(|path| (*path).to_owned()).collect(),
+        )]
+        .into();
         let github = Arc::new(github);
         let reading = github.clone();
         RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
             settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
-            carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
+            carry: Arc::new(KeptCarry::new(
+                github,
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
             checks: Box::new(move |prs| reading.checks(prs)),
         }
     };
@@ -1697,10 +2056,16 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
             store: Arc::clone(desk.folder.shared().reading()),
             settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
-            carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
+            carry: Arc::new(KeptCarry::new(
+                github,
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
             checks: Box::new(move |prs| reading.checks(prs)),
         };
-        standings.look(&looks, &KeptFiles::default()).expect("a look");
+        standings
+            .look(&looks, &KeptFiles::default())
+            .expect("a look");
         standings.under_review(&pull(URL).repo)
     };
     assert_eq!(standings.under_review(&pull(URL).repo), None);
@@ -1723,7 +2088,10 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         opener: "stranger".into(),
         ..ready
     };
-    let theirs = UnderReview { ours: false, ..open };
+    let theirs = UnderReview {
+        ours: false,
+        ..open
+    };
     assert_eq!(look(stranger), Some(vec![theirs]));
 }
 
@@ -1789,7 +2157,8 @@ fn an_event_has_the_thread_look_again() {
     let room = room(cache.path());
     let standings = Arc::new(OpenRequests::of(room.clone()));
     let github = Arc::new(github(ci(HEAD, RollupState::Success, &[])));
-    *github.while_listing.lock().expect("a lock") = Some(Box::new(|| panic!("a listing that panics")));
+    *github.while_listing.lock().expect("a lock") =
+        Some(Box::new(|| panic!("a listing that panics")));
     let reading = github.clone();
     let looks_begun = Arc::new(AtomicUsize::new(0));
     let begun = looks_begun.clone();
@@ -1797,13 +2166,19 @@ fn an_event_has_the_thread_look_again() {
         store: Arc::clone(desk.folder.shared().reading()),
         settings: configured(desk.config.clone(), StaffLimits::default()),
         github: github.clone(),
-        carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
+        carry: Arc::new(KeptCarry::new(
+            github,
+            Known::new(cache.path()),
+            Carry::monotonic(),
+        )),
         checks: Box::new(move |prs| {
             begun.fetch_add(1, Ordering::SeqCst);
             reading.checks(prs)
         }),
     };
-    Arc::clone(&standings).follow(looks, || ()).expect("a thread");
+    Arc::clone(&standings)
+        .follow(looks, || ())
+        .expect("a thread");
     // Listing the files counts as told anew, so the looks are counted where each reads the checks.
     let looked = |times: usize| {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -1854,7 +2229,12 @@ fn a_look_tells_the_reviews_at_a_head_nobody_wrote_of() {
     let desk = Desk::open();
     desk.at_merge();
     let pushed = github(ci(MERGED, RollupState::Success, &[]));
-    let told = desk.look(&pushed, &mut NoCarry, &Told::default(), &MovedRepos::default());
+    let told = desk.look(
+        &pushed,
+        &mut NoCarry,
+        &Told::default(),
+        &MovedRepos::default(),
+    );
     let task = desk.folder.store().load(&desk.task).expect("the task");
     let (pr, head) = (pull(URL), commit_id(MERGED));
     let mut carried = told.carried();
@@ -1904,20 +2284,41 @@ fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     let passed = two_accounts(RollupState::Success);
     let first = desk.look(&passed, &mut NoCarry, &Told::default(), &none);
     let start = desk.now;
-    let red = |told: &Told, pr: &str| told.of(&pull(pr)).and_then(|one| one.ci.clone()).map(|ci| ci.red());
+    let red = |told: &Told, pr: &str| {
+        told.of(&pull(pr))
+            .and_then(|one| one.ci.clone())
+            .map(|ci| ci.red())
+    };
 
     desk.now = start + Duration::from_secs(301);
-    let part = desk.look(&one_paused(RollupState::Failure), &mut NoCarry, &first, &none);
+    let part = desk.look(
+        &one_paused(RollupState::Failure),
+        &mut NoCarry,
+        &first,
+        &none,
+    );
     assert_eq!(part.at(), Some(desk.now), "the look came through");
-    assert_eq!([URL, ELSEWHERE].map(|pr| red(&part, pr)), [Some(false), Some(true)]);
+    assert_eq!(
+        [URL, ELSEWHERE].map(|pr| red(&part, pr)),
+        [Some(false), Some(true)]
+    );
     assert!(part.fresh(&pull(ELSEWHERE), desk.now).is_some());
     assert!(
         part.fresh(&pull(URL), desk.now).is_none(),
         "it was told five minutes ago"
     );
-    assert_eq!(part.rest(), Duration::from_secs(15), "it is asked about again soon");
+    assert_eq!(
+        part.rest(),
+        Duration::from_secs(15),
+        "it is asked about again soon"
+    );
 
-    let back = desk.look(&two_accounts(RollupState::Failure), &mut NoCarry, &part, &none);
+    let back = desk.look(
+        &two_accounts(RollupState::Failure),
+        &mut NoCarry,
+        &part,
+        &none,
+    );
     assert_eq!([URL, ELSEWHERE].map(|pr| red(&back, pr)), [Some(true); 2]);
     assert!(back.fresh(&pull(URL), desk.now).is_some());
 }
@@ -1962,14 +2363,34 @@ fn moves_name_the_age_of_what_a_paused_account_does_not_tell() {
         &none,
     );
     desk.now += Duration::from_secs(420);
-    let part = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &first, &none);
+    let part = desk.look(
+        &one_paused(RollupState::Success),
+        &mut NoCarry,
+        &first,
+        &none,
+    );
     assert_eq!(Behind::of(&part, desk.now), Some(Behind::Part(7)));
 
-    let start = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &Told::default(), &none);
+    let start = desk.look(
+        &one_paused(RollupState::Success),
+        &mut NoCarry,
+        &Told::default(),
+        &none,
+    );
     assert_eq!(Behind::of(&start, desk.now), Some(Behind::Untold));
-    let later = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &start, &none);
+    let later = desk.look(
+        &one_paused(RollupState::Success),
+        &mut NoCarry,
+        &start,
+        &none,
+    );
     assert_eq!(Behind::of(&later, desk.now), Some(Behind::Untold));
-    let back = desk.look(&two_accounts(RollupState::Success), &mut NoCarry, &later, &none);
+    let back = desk.look(
+        &two_accounts(RollupState::Success),
+        &mut NoCarry,
+        &later,
+        &none,
+    );
     assert_eq!(Behind::of(&back, desk.now), None);
 }
 
@@ -1978,8 +2399,10 @@ fn moves_name_the_age_of_what_a_paused_account_does_not_tell() {
 #[test]
 fn developer_next_reads_no_plan_and_carries_the_hold() {
     let desk = Desk::open();
-    let plan = "| task | owner | state |\n|---|---|---|\n| A | free (developer) | open |\n";
-    std::fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan).expect("a plan");
+    let plan =
+        "| task | owner | state |\n|---|---|---|\n| A | free (developer) | open |\n";
+    std::fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("a plan");
     let hold = Change::Held {
         at: AT.parse().expect("a moment"),
         entry: "W-0001".to_owned(),
@@ -2008,7 +2431,11 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let before = Used::so_far();
     let dev = Next::of("local_developer", &reads, Vec::new()).expect("developer next");
     let after = Used::so_far();
-    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(
+        after.looks - before.looks,
+        0,
+        "kept staff skips stamp looks"
+    );
     assert_eq!(after.files - before.files, 0, "developer reads no plan.md");
     assert!(
         dev.hold
@@ -2021,7 +2448,11 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let before = Used::so_far();
     Next::of("local_team-lead", &reads, Vec::new()).expect("lead next");
     let after = Used::so_far();
-    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(
+        after.looks - before.looks,
+        0,
+        "kept staff skips stamp looks"
+    );
     assert_eq!(
         after.files - before.files,
         1,
@@ -2041,18 +2472,27 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     let before = Used::so_far();
     Next::of("local_developer", &reads, Vec::new()).expect("developer next");
     let after = Used::so_far();
-    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(
+        after.looks - before.looks,
+        0,
+        "kept staff skips stamp looks"
+    );
     assert_eq!(after.files - before.files, 0, "developer reads no plan.md");
 
     let before = Used::so_far();
     let lead = Next::of("local_team-lead", &reads, Vec::new()).expect("lead next");
     let after = Used::so_far();
-    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(
+        after.looks - before.looks,
+        0,
+        "kept staff skips stamp looks"
+    );
     let moves = &lead.moves;
     assert!(
-        moves
+        moves.iter().any(|m| m
+            .why
             .iter()
-            .any(|m| m.why.iter().any(|why| why.contains("close or move on plan rows"))),
+            .any(|why| why.contains("close or move on plan rows"))),
         "{moves:?}"
     );
 }

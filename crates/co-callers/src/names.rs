@@ -1,18 +1,40 @@
 //! The names in Rust code that somebody outside it writes: the commands and the options that clap reads, the fields and
 //! the words that serde reads.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    mem,
+};
 
 use heck::ToSnakeCase as _;
 use quote::ToTokens;
-use syn::ext::IdentExt as _;
-use syn::punctuated::Punctuated;
-use syn::visit::{self, Visit};
-use syn::{Attribute, Expr, ExprLit, Fields, Ident, Lit, Meta, Token};
+use syn::{
+    Attribute,
+    Expr,
+    ExprLit,
+    Fields,
+    Ident,
+    Lit,
+    Meta,
+    Token,
+    ext::IdentExt as _,
+    punctuated::Punctuated,
+    visit::{
+        self,
+        Visit,
+    },
+};
 
-use crate::Place;
-use crate::cases::{ClapCase, SerdeCase};
+use crate::{
+    Place,
+    cases::{
+        ClapCase,
+        SerdeCase,
+    },
+};
 
 /// What a name is to whoever writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,7 +114,11 @@ impl Types {
 
 impl<'a> Visit<'a> for Types {
     fn visit_path(&mut self, path: &'a syn::Path) {
-        let mut names = path.segments.iter().rev().map(|segment| segment.ident.to_string());
+        let mut names = path
+            .segments
+            .iter()
+            .rev()
+            .map(|segment| segment.ident.to_string());
         if let Some(name) = names.next() {
             let module = names.next();
             self.0.insert(Held { module, name });
@@ -153,8 +179,12 @@ impl Names {
             return;
         }
         if let Ok(file) = syn::parse_file(text) {
-            let package = path.split_once("src/").map(|(folder, _)| folder.trim_end_matches('/'));
-            let package = package.and_then(|folder| folder.rsplit('/').next()).unwrap_or_default();
+            let package = path
+                .split_once("src/")
+                .map(|(folder, _)| folder.trim_end_matches('/'));
+            let package = package
+                .and_then(|folder| folder.rsplit('/').next())
+                .unwrap_or_default();
             Reader {
                 names: self,
                 path,
@@ -167,7 +197,11 @@ impl Names {
 
     /// What `name` is here too: of the same type, or of one of its name in another file where its own file has none now. A
     /// field or a word is also one of `new`, those of the types that came, where its type went.
-    pub(crate) fn same<'n>(&'n self, name: &Name, new: &Newcomers<'n>) -> Option<&'n Declared> {
+    pub(crate) fn same<'n>(
+        &'n self,
+        name: &Name,
+        new: &Newcomers<'n>,
+    ) -> Option<&'n Declared> {
         let files = self.types.get(&name.of.name);
         let other = match files {
             Some(files) if !files.contains(&name.of.file) => self
@@ -187,7 +221,8 @@ impl Names {
         for (name, declared) in &self.names {
             let read = matches!(name.kind, NameKind::Field | NameKind::Word);
             if read && !before.types.contains_key(&name.of.name) {
-                new.entry((name.kind, name.text.as_str())).or_insert(declared);
+                new.entry((name.kind, name.text.as_str()))
+                    .or_insert(declared);
             }
         }
         Newcomers(new)
@@ -199,7 +234,11 @@ impl Names {
     }
 
     /// The names of the kind and the text of `name`, from those on that the types called `of` declare.
-    fn beginning(&self, name: &Name, of: &str) -> impl Iterator<Item = (&Name, &Declared)> {
+    fn beginning(
+        &self,
+        name: &Name,
+        of: &str,
+    ) -> impl Iterator<Item = (&Name, &Declared)> {
         // Names stand by their kind, then by their text, then by their type and its file.
         let first = Name {
             of: Type {
@@ -260,11 +299,23 @@ pub(crate) struct Commands<'n> {
 impl<'n> Commands<'n> {
     /// Takes in what stands below the type `of`, whose commands begin with `words`; `above` are the types on the way down
     /// to it, none of which is followed again.
-    fn follow(&mut self, of: &Type, words: &[String], program: &'n str, above: &mut Vec<Type>) -> Result<(), TooMany> {
+    fn follow(
+        &mut self,
+        of: &Type,
+        words: &[String],
+        program: &'n str,
+        above: &mut Vec<Type>,
+    ) -> Result<(), TooMany> {
         let takes = words.iter().map(|word| size_of::<String>() + word.len());
         let takes = size_of::<Vec<String>>() + takes.sum::<usize>();
         self.left = self.left.checked_sub(takes).ok_or(TooMany)?;
-        if above.contains(of) || !self.of.entry(of.clone()).or_default().insert(words.to_vec()) {
+        if above.contains(of)
+            || !self
+                .of
+                .entry(of.clone())
+                .or_default()
+                .insert(words.to_vec())
+        {
             return Ok(());
         }
         if above.len() == DEEPEST {
@@ -283,7 +334,11 @@ impl<'n> Commands<'n> {
             for word in named.chain(listed.words.is_empty().then_some(None)) {
                 let below: Vec<String> = words.iter().chain(word).cloned().collect();
                 self.follow(&listed.own, &below, program, above)?;
-                for inner in listed.holds.iter().flat_map(|held| names.meant(held, &of.file)) {
+                for inner in listed
+                    .holds
+                    .iter()
+                    .flat_map(|held| names.meant(held, &of.file))
+                {
                     self.follow(&inner, &below, program, above)?;
                 }
             }
@@ -305,7 +360,11 @@ impl<'n> Commands<'n> {
             .names
             .alike(name)
             .filter(|(other, _)| self.program(&other.of) == program);
-        same.any(|(other, _)| self.of.get(&other.of).is_some_and(|here| here.contains(words)))
+        same.any(|(other, _)| {
+            self.of
+                .get(&other.of)
+                .is_some_and(|here| here.contains(words))
+        })
     }
 
     /// How many looks at a type it takes to tell what is left of `name` where `after` stands beside.
@@ -317,7 +376,11 @@ impl<'n> Commands<'n> {
 
     /// How the command `name` is written, with the words before it, but where `after` still has it; none where nothing is
     /// left. Below no other one it stands after the program's name.
-    pub(crate) fn commands(&self, name: &Name, after: Option<&Commands<'_>>) -> Option<BTreeSet<String>> {
+    pub(crate) fn commands(
+        &self,
+        name: &Name,
+        after: Option<&Commands<'_>>,
+    ) -> Option<BTreeSet<String>> {
         let gone = self
             .words(&name.of)
             .filter(|words| after.is_none_or(|after| !after.has(words, name, self)));
@@ -330,13 +393,23 @@ impl<'n> Commands<'n> {
 
     /// The last word of each command that has the option `name`, but where `after` still has it: one of them stands on a
     /// line that uses it. Empty where no other type has such an option; none where nothing is left.
-    pub(crate) fn option(&self, name: &Name, after: Option<&Commands<'_>>) -> Option<BTreeSet<String>> {
+    pub(crate) fn option(
+        &self,
+        name: &Name,
+        after: Option<&Commands<'_>>,
+    ) -> Option<BTreeSet<String>> {
         let mut gone = self
             .words(&name.of)
             .filter(|words| after.is_none_or(|after| !after.has(words, name, self)));
         let known = self.words(&name.of).next().is_some();
         let program = self.program(&name.of);
-        let last = |words: &Vec<String>| words.last().map(String::as_str).or(program).map(str::to_owned);
+        let last = |words: &Vec<String>| {
+            words
+                .last()
+                .map(String::as_str)
+                .or(program)
+                .map(str::to_owned)
+        };
         let with: BTreeSet<String> = gone.by_ref().filter_map(last).collect();
         if known && with.is_empty() {
             return None;
@@ -347,7 +420,10 @@ impl<'n> Commands<'n> {
 
     /// The program that the type `of` is an argument of.
     fn program(&self, of: &Type) -> Option<&str> {
-        self.programs.get(of).copied().filter(|name| !name.is_empty())
+        self.programs
+            .get(of)
+            .copied()
+            .filter(|name| !name.is_empty())
     }
 }
 
@@ -404,7 +480,9 @@ impl<'a> Visit<'a> for Reader<'_> {
             self.begins(&of, &item.attrs);
         }
         if derives.has("Parser") || derives.has("Subcommand") || self.adds(&derives) {
-            let case = Given::of(&item.attrs, "command").clap_case().unwrap_or_default();
+            let case = Given::of(&item.attrs, "command")
+                .clap_case()
+                .unwrap_or_default();
             for variant in &item.variants {
                 self.command(&of, variant, case);
             }
@@ -546,7 +624,8 @@ impl Reader<'_> {
             let long = arg
                 .text("long")
                 .unwrap_or_else(|| case.write(&ident.unraw().to_string()));
-            let read_as = format!("{} {}", field.ty.to_token_stream(), arg.only(&WRITTEN));
+            let read_as =
+                format!("{} {}", field.ty.to_token_stream(), arg.only(&WRITTEN));
             for long in arg.aliases().into_iter().chain([long]) {
                 self.add(
                     Name::of(NameKind::Option, format!("--{long}"), of),
@@ -561,7 +640,8 @@ impl Reader<'_> {
     fn command(&mut self, of: &Type, variant: &syn::Variant, case: ClapCase) {
         let command = Given::of(&variant.attrs, "command");
         let written = || case.write(&variant.ident.unraw().to_string());
-        let word = (!command.has("flatten")).then(|| command.text("name").unwrap_or_else(written));
+        let word = (!command.has("flatten"))
+            .then(|| command.text("name").unwrap_or_else(written));
         let words: Vec<String> = word
             .map(|word| [vec![word], command.aliases()].concat())
             .unwrap_or_default();
@@ -572,7 +652,9 @@ impl Reader<'_> {
         let of_fields = command.clap_case().unwrap_or(case);
         self.arguments(&own, &variant.fields, of_fields);
         let holds = match &variant.fields {
-            Fields::Unnamed(fields) => Types::of(fields.unnamed.iter().map(|field| &field.ty)),
+            Fields::Unnamed(fields) => {
+                Types::of(fields.unnamed.iter().map(|field| &field.ty))
+            }
             _ => BTreeSet::new(),
         };
         for word in &words {
@@ -597,7 +679,12 @@ impl Reader<'_> {
     }
 
     /// Takes in the field or the word `ident` of the type `within`, with its `attributes`; `holds` is its type.
-    fn reads(&mut self, within: Within<'_>, (ident, attributes): (&Ident, &[Attribute]), holds: &impl ToTokens) {
+    fn reads(
+        &mut self,
+        within: Within<'_>,
+        (ident, attributes): (&Ident, &[Attribute]),
+        holds: &impl ToTokens,
+    ) {
         let (attribute, named) = within.style.by();
         let given = Given::of(attributes, attribute);
         if ["skip", "skip_deserializing", "flatten", "other"]
@@ -606,14 +693,20 @@ impl Reader<'_> {
         {
             return;
         }
-        let name = given.text(named).unwrap_or_else(|| within.style.write(ident));
+        let name = given
+            .text(named)
+            .unwrap_or_else(|| within.style.write(ident));
         let read_as = format!(
             "{} {}",
             holds.to_token_stream(),
             given.only(&["with", "deserialize_with"])
         );
         for name in given.aliases().into_iter().chain([name]) {
-            self.add(Name::of(within.style.kind(), name, within.of), ident, read_as.clone());
+            self.add(
+                Name::of(within.style.kind(), name, within.of),
+                ident,
+                read_as.clone(),
+            );
         }
     }
 }
@@ -624,9 +717,12 @@ struct Given(Vec<Meta>);
 impl Given {
     /// What stands in the brackets of each attribute `name`.
     fn of(attributes: &[Attribute], name: &str) -> Given {
-        let named = attributes.iter().filter(|attribute| attribute.path().is_ident(name));
+        let named = attributes
+            .iter()
+            .filter(|attribute| attribute.path().is_ident(name));
         let all = named.filter_map(|attribute| {
-            let all = attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+            let all = attribute
+                .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
             all.ok()
         });
         Given(all.flatten().collect())
@@ -638,7 +734,12 @@ impl Given {
     }
 
     fn named(&self, word: &str) -> impl Iterator<Item = &Meta> {
-        let is = move |meta: &&Meta| meta.path().segments.last().is_some_and(|last| last.ident == word);
+        let is = move |meta: &&Meta| {
+            meta.path()
+                .segments
+                .last()
+                .is_some_and(|last| last.ident == word)
+        };
         self.0.iter().filter(is)
     }
 
@@ -647,12 +748,14 @@ impl Given {
         self.named(word).find_map(|meta| match meta {
             Meta::NameValue(given) => match &given.value {
                 Expr::Lit(ExprLit {
-                    lit: Lit::Str(text), ..
+                    lit: Lit::Str(text),
+                    ..
                 }) => Some(text.value()),
                 _ => None,
             },
             Meta::List(list) => {
-                let both = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+                let both =
+                    list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
                 Given(both.ok()?.into_iter().collect()).text("deserialize")
             }
             Meta::Path(_) => None,
@@ -661,7 +764,8 @@ impl Given {
 
     /// The case that `rename_all` of clap gives.
     fn clap_case(&self) -> Option<ClapCase> {
-        self.text("rename_all").map(|case| ClapCase::from(case.as_str()))
+        self.text("rename_all")
+            .map(|case| ClapCase::from(case.as_str()))
     }
 
     /// The case that serde's `word` gives.

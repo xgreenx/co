@@ -1,14 +1,30 @@
 //! What a run's file says of it.
 
-use std::fmt;
-use std::path::PathBuf;
+use std::{
+    fmt,
+    path::PathBuf,
+};
 
-use co_core::{At, ProcessStart, Repo, Sha, TaskId};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    ProcessStart,
+    Repo,
+    Sha,
+    TaskId,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::cache::SlowServer;
-use crate::lanes::Lane;
+use crate::{
+    cache::SlowServer,
+    lanes::Lane,
+};
 
 /// The version of the file.
 pub(crate) const VERSION: u32 = 1;
@@ -55,7 +71,8 @@ pub struct What {
 impl What {
     /// Whether it builds programs to be started.
     pub(crate) fn builds(&self) -> bool {
-        self.command.starts_with(&["cargo".to_owned(), "build".to_owned()])
+        self.command
+            .starts_with(&["cargo".to_owned(), "build".to_owned()])
     }
 }
 
@@ -97,7 +114,8 @@ impl Entry {
     /// How long it took, where it is one of `what` that went its usual way to an end of its own.
     pub(crate) fn took_as(&self, what: &What) -> Option<SignedDuration> {
         let own = &self.what;
-        let same = own.command == what.command && own.lane == what.lane && own.repo == what.repo;
+        let same =
+            own.command == what.command && own.lane == what.lane && own.repo == what.repo;
         let ended = matches!(self.end, Some(End::Passed | End::Failed(_)));
         if !same || !ended || self.quiet {
             return None;
@@ -147,9 +165,13 @@ impl fmt::Display for End {
             End::Passed => f.write_str("passed"),
             End::Failed(Some(code)) => write!(f, "failed, exit code {code}"),
             End::Failed(None) => f.write_str("failed, ended by a signal"),
-            End::Moved => f.write_str("not run: the clone's files changed before its turn"),
+            End::Moved => {
+                f.write_str("not run: the clone's files changed before its turn")
+            }
             End::Unstarted(why) => write!(f, "not run: {why}"),
-            End::Refused => f.write_str("not run: its script refused, and its output says why"),
+            End::Refused => {
+                f.write_str("not run: its script refused, and its output says why")
+            }
             End::Answered(answer) => write!(f, "not run: {answer}"),
             End::Released => f.write_str("released"),
             End::Over(part) => write!(
@@ -222,7 +244,9 @@ impl fmt::Display for State {
                 write!(f, "taken out by {}: {}", out.by, out.why)?;
                 f.write_str(if *building { "; it runs on" } else { "" })
             }
-            State::Died { building: true } => f.write_str("died, and its command runs on"),
+            State::Died { building: true } => {
+                f.write_str("died, and its command runs on")
+            }
             State::Died { building: false } => f.write_str("died"),
         }
     }

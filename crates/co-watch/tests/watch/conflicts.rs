@@ -1,25 +1,81 @@
 //! The conflicts of the open requests: who hears of one, when, and what it says, over a repository git fetches from.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Body, PrLinked, PrState, PullRequestRef, Repo, Sha};
-use co_fixtures::github::{Batch, FakeGitHub, Repo as _};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, blocker, commit_id, resolved, session};
-use co_github::{Act, FetchLogin, Head, Login, MergeMethod, Mirrors, Source};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::{Awaited, Record, Wake};
-use co_messages::messages::room::Room;
+use co_core::{
+    Body,
+    PrLinked,
+    PrState,
+    PullRequestRef,
+    Repo,
+    Sha,
+    company::{
+        APP_LOGIN,
+        OWNER,
+    },
+};
+use co_fixtures::{
+    github::{
+        Batch,
+        FakeGitHub,
+        Repo as _,
+    },
+    tasks::{
+        HEAD,
+        REPO,
+        TaskFolder,
+        URL,
+        blocker,
+        commit_id,
+        resolved,
+        session,
+    },
+};
+use co_github::{
+    Act,
+    FetchLogin,
+    Head,
+    Login,
+    MergeMethod,
+    Mirrors,
+    Source,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        record::{
+            Awaited,
+            Record,
+            Wake,
+        },
+        room::Room,
+    },
+};
 use co_store::called::called;
-use co_watch::conflicts::given::Landed;
-use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsTold, Tried};
-use co_watch::duty::{Duty as _, Tell};
-use co_watch::event::GitHubEvent;
-use co_watch::hook::Kind;
-use co_watch::prs::Hears as _;
+use co_watch::{
+    conflicts::{
+        ConflictNews,
+        Conflicts,
+        ConflictsTold,
+        Tried,
+        given::Landed,
+    },
+    duty::{
+        Duty as _,
+        Tell,
+    },
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears as _,
+};
 use jiff::Timestamp;
 
 use crate::moves::room;
@@ -84,7 +140,13 @@ impl Desk {
         let mut desk = Desk {
             tasks,
             news,
-            duty: Conflicts::of(Arc::new(github), staff, mirrors.clone(), heard, Arc::clone(&room)),
+            duty: Conflicts::of(
+                Arc::new(github),
+                staff,
+                mirrors.clone(),
+                heard,
+                Arc::clone(&room),
+            ),
             told: ConflictsTold::default(),
             room,
             mirrors,
@@ -113,7 +175,8 @@ impl Desk {
     /// Commits the work tree to `main` with the first line `subject`, and GitHub tells of the push.
     fn lands(&self, subject: &str) {
         self.work().commit_paths(&["."], subject);
-        self.work().run(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        self.work()
+            .run(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
         self.news.hear(&event(Kind::Push, None, Some("main")));
     }
 
@@ -175,7 +238,9 @@ impl Desk {
 
     /// The files of the request's conflict; none where it has none.
     fn files(&self) -> Option<&[String]> {
-        self.told.of(&pull(9)).map(|conflict| conflict.files.as_slice())
+        self.told
+            .of(&pull(9))
+            .map(|conflict| conflict.files.as_slice())
     }
 }
 
@@ -206,7 +271,9 @@ fn event(kind: Kind, number: Option<u64>, branch: Option<&str>) -> GitHubEvent {
 
 /// The message of the request's conflict in [`FILE`], brought by what `since` says.
 fn conflict(since: &str) -> Tell {
-    let text = format!("T-0001: {URL} conflicts with `main` since {since}. Take `main` in and solve:\n- {FILE}");
+    let text = format!(
+        "T-0001: {URL} conflicts with `main` since {since}. Take `main` in and solve:\n- {FILE}"
+    );
     Tell::ask(AUTHOR, text, Wake::Now)
 }
 
@@ -289,9 +356,9 @@ fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
         .add(vec![item(1, approve), item(2, merge)])
         .expect("the items");
     let block = blocker("B1", &format!("{URL} waits on {OWNER}'s press."));
-    let written = desk
-        .tasks
-        .append("T-0001", &session("local_team-lead"), block.into(), None);
+    let written =
+        desk.tasks
+            .append("T-0001", &session("local_team-lead"), block.into(), None);
     written.expect("the block");
     desk.put(FILE, "the base\ntwo\n");
     desk.lands("The first line (#11)");
@@ -332,9 +399,17 @@ fn a_draft_s_author_gets_a_notice_and_the_message_once_it_is_ready() {
     assert_eq!((told[0].notice, told[0].wake), (true, Wake::Ride));
     let commit = desk.work().head();
     let ready = conflict(&format!("https://github.com/{REPO}/commit/{commit}"));
-    let draft = format!("{}\nGitHub runs no `pull_request` check on it until then.", ready.text);
+    let draft = format!(
+        "{}\nGitHub runs no `pull_request` check on it until then.",
+        ready.text
+    );
     assert_eq!(told[0].text, draft);
-    for (is_draft, told) in [(true, vec![]), (false, vec![ready]), (true, vec![]), (false, vec![])] {
+    for (is_draft, told) in [
+        (true, vec![]),
+        (false, vec![ready]),
+        (true, vec![]),
+        (false, vec![]),
+    ] {
         desk.head().draft = is_draft;
         desk.news.hear(&event(Kind::PullRequest, Some(9), None));
         assert_eq!(desk.look(), told);
@@ -349,7 +424,9 @@ fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
     let mut desk = Desk::open();
     let by = URL.replace("/9", "/11");
     let writes = |desk: &Desk, body: Body| {
-        let written = desk.tasks.append("T-0001", &session("local_team-lead"), body, None);
+        let written =
+            desk.tasks
+                .append("T-0001", &session("local_team-lead"), body, None);
         written.expect("a write");
     };
     writes(
@@ -368,11 +445,18 @@ fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
 
     writes(&desk, blocker("B2", &format!("{URL} waits again.")).into());
     assert_eq!(desk.look(), []);
-    assert!(desk.told.of(&pull(9)).is_some_and(|conflict| conflict.untold));
+    assert!(
+        desk.told
+            .of(&pull(9))
+            .is_some_and(|conflict| conflict.untold)
+    );
     writes(&desk, resolved("B2").into());
     assert_eq!(desk.look(), told, "it stands after the second wait too");
 
-    writes(&desk, blocker("B3", &format!("{URL} waits once more.")).into());
+    writes(
+        &desk,
+        blocker("B3", &format!("{URL} waits once more.")).into(),
+    );
     desk.put(FILE, "both\ntwo\n");
     desk.pushes();
     assert_eq!(desk.look(), []);
@@ -410,13 +494,19 @@ fn a_request_whose_base_is_deleted_holds_up_no_other() {
         base: "next".to_owned(),
         ..desk.head().clone()
     };
-    desk.work().run(&["push", "-q", "origin", "HEAD:refs/heads/next"]);
-    let request = desk.head().sha.clone();
     desk.work()
-        .run(&["push", "-q", "origin", &format!("{request}:refs/pull/10/head")]);
+        .run(&["push", "-q", "origin", "HEAD:refs/heads/next"]);
+    let request = desk.head().sha.clone();
+    desk.work().run(&[
+        "push",
+        "-q",
+        "origin",
+        &format!("{request}:refs/pull/10/head"),
+    ]);
     desk.links(10, stacked.clone());
     assert_eq!(desk.look(), []);
-    desk.work().run(&["push", "-q", "origin", ":refs/heads/next"]);
+    desk.work()
+        .run(&["push", "-q", "origin", ":refs/heads/next"]);
     let moved = Head {
         base: "main".to_owned(),
         ..stacked
@@ -425,7 +515,11 @@ fn a_request_whose_base_is_deleted_holds_up_no_other() {
     desk.put(FILE, "the base\ntwo\n");
     desk.lands("The first line (#11)");
     assert_eq!(desk.look().len(), 1, "the other request's conflict");
-    assert_eq!(desk.look().len(), 1, "its own, with the base that GitHub gave it");
+    assert_eq!(
+        desk.look().len(),
+        1,
+        "its own, with the base that GitHub gave it"
+    );
 }
 
 /// Breaks: count a failed look as none, and the duty turns without a pause; wait the same each time; or wait longer after
@@ -495,8 +589,15 @@ fn a_head_nobody_tried_has_no_conflict_yet() {
     desk.head().sha.clone_from(&commit_id(&head));
     desk.news.hear(&event(Kind::PullRequest, Some(9), None));
     desk.look();
-    assert!(desk.files().is_some(), "the last conflict is kept until the next try");
-    assert_eq!(desk.room.mended_by(&pull(9), &head.parse().expect("a commit")), None);
+    assert!(
+        desk.files().is_some(),
+        "the last conflict is kept until the next try"
+    );
+    assert_eq!(
+        desk.room
+            .mended_by(&pull(9), &head.parse().expect("a commit")),
+        None
+    );
 }
 
 /// Request 10 stands on request 9 and changes its line again; 11 changes the same line of the base, 12 another file.
@@ -528,11 +629,16 @@ fn a_merge_says_which_open_requests_it_gives_a_conflict() {
     assert_eq!(desk.given(9, MergeMethod::Squash), [10, 11]);
     assert_eq!(desk.given(9, MergeMethod::Merge), [11]);
     assert_eq!(desk.given(12, MergeMethod::Squash), [0; 0]);
-    desk.work().run(&["checkout", "-q", "--detach", "origin/main"]);
+    desk.work()
+        .run(&["checkout", "-q", "--detach", "origin/main"]);
     desk.put(FILE, "the request\ntwo\n");
     desk.lands("The same line (#13)");
     desk.look();
-    assert_eq!(desk.given(9, MergeMethod::Squash), [0; 0], "10 and 11 conflict already");
+    assert_eq!(
+        desk.given(9, MergeMethod::Squash),
+        [0; 0],
+        "10 and 11 conflict already"
+    );
 }
 
 /// Break: take what a pass found for told, whether or not its messages went out.
@@ -597,18 +703,26 @@ fn the_message_names_ten_files_one_line_each() {
     let told = desk.look();
     let lines: Vec<&str> = told[0].text.lines().skip(1).collect();
     assert_eq!(lines.len(), 11, "{lines:?}");
-    assert_eq!((lines[0], lines[10]), ("- 10?⟨U+202E⟩not a line", "- and 2 more"));
+    assert_eq!(
+        (lines[0], lines[10]),
+        ("- 10?⟨U+202E⟩not a line", "- and 2 more")
+    );
 }
 
 /// Break: keep every head once fetched.
 #[test]
 fn a_request_no_longer_followed_leaves_the_copy() {
     let mut desk = Desk::open();
-    let copy = desk.tasks.suite().root().join(format!("mirrors/{REPO}.git"));
+    let copy = desk
+        .tasks
+        .suite()
+        .root()
+        .join(format!("mirrors/{REPO}.git"));
     let refs = |copy: &Path| copy.run(&["for-each-ref", "--format=%(refname)"]);
     assert_eq!(refs(&copy), "refs/heads/main\nrefs/requests/9");
     desk.head().base = "next".to_owned();
-    desk.work().run(&["push", "-q", "origin", "HEAD:refs/heads/next"]);
+    desk.work()
+        .run(&["push", "-q", "origin", "HEAD:refs/heads/next"]);
     desk.news.hear(&event(Kind::PullRequest, Some(9), None));
     desk.look();
     assert_eq!(refs(&copy), "refs/heads/next\nrefs/requests/9");
@@ -635,12 +749,20 @@ fn a_paused_accounts_request_is_looked_at_once_its_limit_is_back() {
     desk.lands("The first line (#11)");
     desk.news.hear(&event(Kind::PullRequest, Some(9), None));
     desk.look();
-    assert!(desk.told.0.contains_key(&pull(9)), "it stands as it was told");
     assert!(
-        desk.told.0.contains_key(&elsewhere.parse().expect("a pull request")),
+        desk.told.0.contains_key(&pull(9)),
+        "it stands as it was told"
+    );
+    assert!(
+        desk.told
+            .0
+            .contains_key(&elsewhere.parse().expect("a pull request")),
         "the other account's request is read"
     );
-    assert_eq!(desk.duty.next(now()), Some(now() + Duration::from_secs(300)));
+    assert_eq!(
+        desk.duty.next(now()),
+        Some(now() + Duration::from_secs(300))
+    );
     let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
     github.paused.clear();
     github.head_states.get_mut(URL).expect("the request").state = PrState::Merged;

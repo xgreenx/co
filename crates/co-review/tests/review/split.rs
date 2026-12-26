@@ -4,9 +4,15 @@
 use std::fs;
 
 use co_fixtures::tasks::REPO;
-use co_review::split::{Ready, Split};
+use co_review::split::{
+    Ready,
+    Split,
+};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 /// A row of a plan: its id, its owner, its points, its file and what it waits for.
 type Line<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str);
@@ -20,7 +26,11 @@ impl Desk {
     /// Two developers and an architect, each of whom may hold five points.
     fn staffed() -> Outcome<Desk> {
         let desk = Desk::open()?.allowing(5);
-        for (key, role) in [("dev-a", "developer"), ("dev-b", "developer"), ("arch-a", "architect")] {
+        for (key, role) in [
+            ("dev-a", "developer"),
+            ("dev-b", "developer"),
+            ("arch-a", "architect"),
+        ] {
             desk.hire(key, role, "claude")?;
         }
         Ok(desk)
@@ -30,7 +40,9 @@ impl Desk {
     fn split(&self, rows: &[Line<'_>]) -> Outcome<Split> {
         let mut plan = "| row | owner | points | files | after | state |\n|---|---|---|---|---|---|\n".to_owned();
         for (id, owner, points, files, after) in rows {
-            plan += &format!("| {id}. bake | {owner} | {points} | {files} | {after} | open |\n");
+            plan += &format!(
+                "| {id}. bake | {owner} | {points} | {files} | {after} | open |\n"
+            );
         }
         let before = fs::read_to_string(self.path("plan.md")).ok();
         let split = self.co("dev-a").split_of(self.id(), &plan)?;
@@ -94,7 +106,13 @@ fn a_file_is_shared_by_rows_that_can_run_at_the_same_time() -> Outcome {
         ("Knead", FREE, "1", &knead, "Rest"),
         ("Menu", FREE, "1", &menu, "any"),
         ("Label", FREE, "1", REPO, "any"),
-        ("Page", FREE, "1", "acme/widget: `src/menu.rs`, `src/bowl.rs`", "any"),
+        (
+            "Page",
+            FREE,
+            "1",
+            "acme/widget: `src/menu.rs`, `src/bowl.rs`",
+            "any",
+        ),
     ])?;
     let shared: Vec<(&str, Vec<&str>)> = split
         .shared
@@ -144,9 +162,15 @@ fn each_count_that_says_something_has_its_line() -> Outcome {
          - Ready for the role developer: 2 (Mix, Oven), free members: 2 (dev-a, dev-b)\n"
     );
     let small = desk.split(&[("Mix", OWN, "1", "a.rs", "any")])?;
-    assert_eq!(small.to_string(), "- The longest chain holds 1 of 1 points: Mix\n");
+    assert_eq!(
+        small.to_string(),
+        "- The longest chain holds 1 of 1 points: Mix\n"
+    );
     let files = "a.rs, b.rs, c.rs, d.rs, e.rs, f.rs, g.rs";
-    let many = desk.split(&[("Mix", FREE, "1", files, "any"), ("Oven", FREE, "1", files, "any")])?;
+    let many = desk.split(&[
+        ("Mix", FREE, "1", files, "any"),
+        ("Oven", FREE, "1", files, "any"),
+    ])?;
     let many = many.to_string();
     assert!(many.contains("`e.rs` (Mix, Oven) and 2 more\n"), "{many}");
     Ok(())

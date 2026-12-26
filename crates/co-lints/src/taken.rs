@@ -1,7 +1,13 @@
 //! What a function takes first: an object, or plain data.
 
 use crate::foreign::Foreign;
-use syn::{GenericArgument, Ident, PathArguments, ReturnType, Type};
+use syn::{
+    GenericArgument,
+    Ident,
+    PathArguments,
+    ReturnType,
+    Type,
+};
 
 /// The types of the standard library and of common crates that hold plain data: a text, a number, a list, a moment.
 const PLAIN: [&str; 61] = [
@@ -94,9 +100,11 @@ impl Taken {
     /// for. `foreign` names more plain data of the file.
     pub(crate) fn of(ty: &Type, generics: &[&Ident], foreign: &Foreign) -> Option<Taken> {
         match ty {
-            Type::Reference(reference) => {
-                Taken::of(&reference.elem, generics, foreign).map(|taken| Taken { lent: true, ..taken })
-            }
+            Type::Reference(reference) => Taken::of(&reference.elem, generics, foreign)
+                .map(|taken| Taken {
+                    lent: true,
+                    ..taken
+                }),
             Type::Paren(inner) => Taken::of(&inner.elem, generics, foreign),
             Type::Group(inner) => Taken::of(&inner.elem, generics, foreign),
             Type::Path(path) if path.qself.is_none() => {
@@ -111,13 +119,17 @@ impl Taken {
                         return None;
                     };
                     return inner.args.iter().find_map(|argument| match argument {
-                        GenericArgument::Type(inner) => Taken::of(inner, generics, foreign),
+                        GenericArgument::Type(inner) => {
+                            Taken::of(inner, generics, foreign)
+                        }
                         _ => None,
                     });
                 }
-                (!is(&PLAIN) && !is(&NUMBERS) && !foreign.holds(&path.path)).then(|| Taken {
-                    name: last.ident.to_string(),
-                    lent: false,
+                (!is(&PLAIN) && !is(&NUMBERS) && !foreign.holds(&path.path)).then(|| {
+                    Taken {
+                        name: last.ident.to_string(),
+                        lent: false,
+                    }
                 })
             }
             _ => None,
@@ -145,7 +157,8 @@ impl Taken {
                     GenericArgument::Type(inner) => Some(inner),
                     _ => None,
                 });
-                Taken::of(ty, &[], foreign).is_some() || first.is_some_and(|ty| Taken::makes(ty, foreign))
+                Taken::of(ty, &[], foreign).is_some()
+                    || first.is_some_and(|ty| Taken::makes(ty, foreign))
             }),
             _ => false,
         }

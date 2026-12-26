@@ -22,9 +22,15 @@ fn a_turn_s_end_names_the_next_piece_behind_a_question_and_not_behind_a_row() {
         ran.out
     };
     let both = ends(BTreeSet::new());
-    assert!(both.contains(&format!("What you left\\n\\n{PIECE}")), "{both}");
+    assert!(
+        both.contains(&format!("What you left\\n\\n{PIECE}")),
+        "{both}"
+    );
     let row = ends(BTreeSet::from([(case.task.clone(), "A".to_owned())]));
-    assert!(row.contains("What you left") && !row.contains(PIECE), "{row}");
+    assert!(
+        row.contains("What you left") && !row.contains(PIECE),
+        "{row}"
+    );
 }
 
 /// Break: ask as one whose turn ended by itself, and a member that takes nothing goes on without end.
@@ -34,7 +40,8 @@ fn a_turn_that_a_next_piece_kept_going_ends() {
     let _post = case.daemon();
     case.hire("dev-9", "developer");
     let named = |kept_going: bool| {
-        let input = format!(r#"{{"hook_event_name": "Stop", "stop_hook_active": {kept_going}}}"#);
+        let input =
+            format!(r#"{{"hook_event_name": "Stop", "stop_hook_active": {kept_going}}}"#);
         let ran = case.co("dev-9", &["hook", "stop"], &input);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
         ran.out.contains(PIECE)
@@ -53,7 +60,11 @@ fn a_turn_s_end_names_an_open_review_before_a_piece() {
     let input = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
     let ran = case.co("dev-9", &["hook", "stop"], input);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    assert!(ran.out.contains(review) && !ran.out.contains(PIECE), "{}", ran.out);
+    assert!(
+        ran.out.contains(review) && !ran.out.contains(PIECE),
+        "{}",
+        ran.out
+    );
 }
 
 /// Break: leave the news out of the turn's end, and the lead ends it without telling the owner.
@@ -71,7 +82,8 @@ fn a_turn_s_end_names_the_news_of_the_tasks_its_member_runs() {
     let ran = case.co("team-lead", &["hook", "stop"], input);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert!(
-        ran.out.contains(&format!("{PIECE}\\n\\nNews of the tasks you run")),
+        ran.out
+            .contains(&format!("{PIECE}\\n\\nNews of the tasks you run")),
         "{}",
         ran.out
     );

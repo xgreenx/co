@@ -3,15 +3,46 @@
 
 use std::path::Path;
 
-use co_core::{Assigned, Body, ChatMessage, ChatPerson, Chatted, MANAGER, Sha};
+use co_core::{
+    Assigned,
+    Body,
+    ChatMessage,
+    ChatPerson,
+    Chatted,
+    MANAGER,
+    Sha,
+};
 use co_fixtures::github::FakeGitHub;
-use co_review::company::{CompanyError, NewTask, Pin};
-use co_review::plan::{HandFile, Rewrite};
-use co_review::split::SplitAnswer;
-use co_store::task::{Task, TaskFile, Tasks};
+use co_review::{
+    company::{
+        CompanyError,
+        NewTask,
+        Pin,
+    },
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+    split::SplitAnswer,
+};
+use co_store::task::{
+    Task,
+    TaskFile,
+    Tasks,
+};
 
-use crate::fixture::{Desk, HOLDS_TOKEN, Outcome, Refused, SECOND_REPO, member, token};
-use crate::repos::repos;
+use crate::{
+    fixture::{
+        Desk,
+        HOLDS_TOKEN,
+        Outcome,
+        Refused,
+        SECOND_REPO,
+        member,
+        token,
+    },
+    repos::repos,
+};
 
 /// A commit on origin's main.
 pub(crate) const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -23,7 +54,9 @@ const UNKNOWN: &str = "fedcba9876543210fedcba9876543210fedcba98";
 /// A clone whose origin's main holds `PIN`, and that holds `BRANCH` off main.
 fn github() -> FakeGitHub {
     FakeGitHub {
-        commits: [PIN, BRANCH].map(|sha| (sha.to_owned(), sha.to_owned())).into(),
+        commits: [PIN, BRANCH]
+            .map(|sha| (sha.to_owned(), sha.to_owned()))
+            .into(),
         main: [PIN.to_owned()].into(),
         ..FakeGitHub::default()
     }
@@ -57,7 +90,9 @@ fn a_title_that_holds_a_credential_opens_no_task() -> Outcome {
         pin: &PIN.parse::<Pin>()?,
         chatted: None,
     };
-    let opened = desk.co("manager").new_task(&new, &github(), Path::new("main"));
+    let opened = desk
+        .co("manager")
+        .new_task(&new, &github(), Path::new("main"));
     assert_eq!(opened.refused(), HOLDS_TOKEN);
     assert_eq!(desk.count()?, 1);
     Ok(())
@@ -73,8 +108,15 @@ fn the_manager_of_an_open_task_opens_one_pinned_and_managing_it() -> Outcome {
     assert_eq!(task.repos, [SECOND_REPO]);
     assert_eq!(task.pin.as_ref().map(Sha::as_str), Some(PIN));
     assert_eq!(task.role_of(&member("manager")), Some(MANAGER));
-    assert!(desk.store().text(&task.id, TaskFile::Intake)?.contains("Postcards"));
-    assert_eq!(desk.store().load(&task.id)?.pin.as_ref().map(Sha::as_str), Some(PIN));
+    assert!(
+        desk.store()
+            .text(&task.id, TaskFile::Intake)?
+            .contains("Postcards")
+    );
+    assert_eq!(
+        desk.store().load(&task.id)?.pin.as_ref().map(Sha::as_str),
+        Some(PIN)
+    );
     Ok(())
 }
 
@@ -112,11 +154,15 @@ fn a_pin_short_off_main_or_unknown_is_refused() -> Outcome {
     );
     assert_eq!(
         desk.opens("manager", BRANCH).refused(),
-        format!("{BRANCH} is not on origin's main; a pin is a merged commit, main's head at intake")
+        format!(
+            "{BRANCH} is not on origin's main; a pin is a merged commit, main's head at intake"
+        )
     );
     assert_eq!(
         desk.opens("manager", UNKNOWN).refused(),
-        format!("{UNKNOWN} is not a commit of this repository; a pin is a company commit on main")
+        format!(
+            "{UNKNOWN} is not a commit of this repository; a pin is a company commit on main"
+        )
     );
     assert_eq!(desk.count()?, 1);
     Ok(())
@@ -148,8 +194,13 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
     };
     desk.write_to(&task.id, "manager", lead)?;
     assert_eq!(
-        desk.co("team-lead").plan(&rewrite("# Intake\n\nmine")).refused(),
-        format!("this belongs to manager; this session is team-lead in {}.", task.id)
+        desk.co("team-lead")
+            .plan(&rewrite("# Intake\n\nmine"))
+            .refused(),
+        format!(
+            "this belongs to manager; this session is team-lead in {}.",
+            task.id
+        )
     );
     desk.co("manager").plan(&rewrite(intake))?;
     assert_eq!(desk.store().text(&task.id, TaskFile::Intake)?, intake);
@@ -180,18 +231,27 @@ fn a_message_of_a_chat_opens_one_task() -> Outcome {
         pin: &PIN.parse::<Pin>()?,
         chatted: Some(&chatted),
     };
-    let opened = desk.co("manager").new_task(&new, &github(), Path::new("main"))?;
+    let opened = desk
+        .co("manager")
+        .new_task(&new, &github(), Path::new("main"))?;
     let read = desk.store().load(&opened.id)?;
     assert_eq!(read.chatted.as_ref(), Some(&chatted));
     let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
     assert!(
         matches!(
             bodies[..],
-            [Body::Created(_), Body::Joined(_), Body::Chatted(_), Body::Pinned(_)]
+            [
+                Body::Created(_),
+                Body::Joined(_),
+                Body::Chatted(_),
+                Body::Pinned(_)
+            ]
         ),
         "{bodies:?}"
     );
-    let again = desk.co("manager").new_task(&new, &github(), Path::new("main"));
+    let again = desk
+        .co("manager")
+        .new_task(&new, &github(), Path::new("main"));
     assert_eq!(
         again.refused(),
         format!("{} is open for that message already.", opened.id)

@@ -2,25 +2,57 @@
 //! of that author: changes to answer, its self-review, a conflict, a failed check, or a draft to end. Who leads its task
 //! hears of it once, and decides whether another member goes on with it or it closes.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Decision, MANAGER, PrState, PullRequestRef, StaffLimits};
-use co_github::github::GitHub;
-use co_github::{Answers, Carry, CarryError, Ci, Known, MergeState, MergeStatus, ReviewDecision};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_store::index::Index;
-use co_store::raised::TaskQuestions;
-use co_store::roster::Roster;
-use co_store::settings::Settings;
-use co_store::task::{Task, Who};
+use co_core::{
+    Decision,
+    MANAGER,
+    PrState,
+    PullRequestRef,
+    StaffLimits,
+};
+use co_github::{
+    Answers,
+    Carry,
+    CarryError,
+    Ci,
+    Known,
+    MergeState,
+    MergeStatus,
+    ReviewDecision,
+    github::GitHub,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
+use co_store::{
+    index::Index,
+    raised::TaskQuestions,
+    roster::Roster,
+    settings::Settings,
+    task::{
+        Task,
+        Who,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, PassError, RETRY, Tell};
+use crate::duty::{
+    Duty,
+    PassError,
+    RETRY,
+    Tell,
+};
 
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -61,7 +93,12 @@ struct Orphan {
 
 impl Orphan {
     /// Those of `index`, each once, by the task it belongs to.
-    fn all(index: &Index, roster: &Roster, limits: &StaffLimits, questions: &TaskQuestions) -> Vec<Orphan> {
+    fn all(
+        index: &Index,
+        roster: &Roster,
+        limits: &StaffLimits,
+        questions: &TaskQuestions,
+    ) -> Vec<Orphan> {
         let gone = roster.gone(limits);
         let mut orphans = Vec::new();
         for task in index.open() {
@@ -106,7 +143,9 @@ impl Orphan {
         let mut turns = self.task.turns(carry);
         if let Some(turn) = turns.turn(&self.pr)?.filter(|turn| turn.who == Who::Author) {
             let reviews = turns.reviews(&self.pr, turn.sha.as_ref())?;
-            let changes = reviews.values().any(|verdict| verdict.decision == Decision::Changes);
+            let changes = reviews
+                .values()
+                .any(|verdict| verdict.decision == Decision::Changes);
             asks.push(match changes {
                 true => "its changes wait for an answer",
                 false => "its self-review is missing",
@@ -119,7 +158,10 @@ impl Orphan {
             MergeStatus::Draft => asks.push("it is a draft"),
             MergeStatus::Dirty => asks.push("it conflicts with its base"),
             MergeStatus::Behind => asks.push("its base has to be merged in"),
-            MergeStatus::Clean | MergeStatus::Unstable | MergeStatus::Blocked | MergeStatus::Unknown => {}
+            MergeStatus::Clean
+            | MergeStatus::Unstable
+            | MergeStatus::Blocked
+            | MergeStatus::Unknown => {}
         }
         if ci.is_some_and(Ci::red) {
             asks.push("a check failed");
@@ -138,24 +180,38 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
         self.unread.then(|| now + RETRY)
     }
 
-    fn pass(&mut self, told: &mut AuthorlessTold, _: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut AuthorlessTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         self.unread = false;
         let ids = self.staff.read(|index, _| index.ids())?;
-        let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
-        let mut orphans = self
-            .staff
-            .read(|index, roster| Orphan::all(index, roster, &self.settings.now().limits, &questions))?;
+        let questions = self
+            .sends
+            .room
+            .read(|mailroom| mailroom.questions().of(&ids));
+        let mut orphans = self.staff.read(|index, roster| {
+            Orphan::all(index, roster, &self.settings.now().limits, &questions)
+        })?;
         told.0.retain(|link, author| {
-            let still = |orphan: &Orphan| orphan.author == *author && orphan.pr.to_string() == *link;
+            let still = |orphan: &Orphan| {
+                orphan.author == *author && orphan.pr.to_string() == *link
+            };
             orphans.iter().any(still)
         });
-        orphans.retain(|orphan| !orphan.rests && !told.0.contains_key(&orphan.pr.to_string()));
+        orphans.retain(|orphan| {
+            !orphan.rests && !told.0.contains_key(&orphan.pr.to_string())
+        });
         if orphans.is_empty() {
             return Ok(Vec::new());
         }
-        let prs: Vec<PullRequestRef> = orphans.iter().map(|orphan| orphan.pr.clone()).collect();
-        let (states, unread) = Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart();
-        let (checks, unchecked) = Answers::past_limit(self.github.checks(&prs), &prs)?.apart();
+        let prs: Vec<PullRequestRef> =
+            orphans.iter().map(|orphan| orphan.pr.clone()).collect();
+        let (states, unread) =
+            Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart();
+        let (checks, unchecked) =
+            Answers::past_limit(self.github.checks(&prs), &prs)?.apart();
         self.unread = !(unread.is_empty() && unchecked.is_empty());
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());

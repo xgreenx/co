@@ -2,15 +2,39 @@
 
 use std::sync::Arc;
 
-use co_core::{At, Clock as _};
-use co_core::{Build, DecisionId, Refusal, SystemClock};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken, Wanted};
-use co_messages::msg::question::{Decides, OwnersAnswer};
-use co_messages::question::About;
+use co_core::{
+    At,
+    Build,
+    Clock as _,
+    DecisionId,
+    Refusal,
+    SystemClock,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
+    Spoken,
+    Wanted,
+};
+use co_messages::{
+    msg::question::{
+        Decides,
+        OwnersAnswer,
+    },
+    question::About,
+};
 use co_review::company::Company;
-use co_store::settings::Settings;
-use co_store::store::{Store, Write};
-use co_store::task::Tasks as _;
+use co_store::{
+    settings::Settings,
+    store::{
+        Store,
+        Write,
+    },
+    task::Tasks as _,
+};
 
 /// The ledger of the daemon's store.
 pub struct LedgerDecides {

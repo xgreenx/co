@@ -1,44 +1,76 @@
 //! A question of the page to the daemon: a route on a closed list, and its ask from the address's query.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::daemon::{self, Daemon, Route, Unanswered};
-use co_messages::envelope::Seq;
-use co_messages::traffic::TrafficRoute;
-use co_page::day::DayRoute;
-use co_page::decisions::DecisionsRoute;
-use co_page::deploys::DeploysRoute;
-use co_page::disk::{AskDisk, DiskRoute};
-use co_page::follow::{FollowRoute, Marks};
-use co_page::gripes::GripesRoute;
-use co_page::history::HistoryRoute;
-use co_page::look::LookRoute;
-use co_page::mail::MailRoute;
-use co_page::members::MembersRoute;
-use co_page::merges::{MergeTitlesRoute, MergesRoute};
-use co_page::notes::NotesRoute;
-use co_page::roles::RolesRoute;
-use co_page::rows::RowsRoute;
-use co_page::runs::RunsRoute;
-use co_page::steps::StepsRoute;
-use co_page::stream::{Held, Stream, StreamRoute, Topic};
-use co_page::switches::SwitchesRoute;
-use co_page::table::TableRoute;
-use co_page::talk::TalkRoute;
-use co_page::tasks::TasksRoute;
-use co_page::waits::WaitsRoute;
-use co_page::wishes::WishesRoute;
+use co_core::daemon::{
+    self,
+    Daemon,
+    Route,
+    Unanswered,
+};
+use co_messages::{
+    envelope::Seq,
+    traffic::TrafficRoute,
+};
+use co_page::{
+    day::DayRoute,
+    decisions::DecisionsRoute,
+    deploys::DeploysRoute,
+    disk::{
+        AskDisk,
+        DiskRoute,
+    },
+    follow::{
+        FollowRoute,
+        Marks,
+    },
+    gripes::GripesRoute,
+    history::HistoryRoute,
+    look::LookRoute,
+    mail::MailRoute,
+    members::MembersRoute,
+    merges::{
+        MergeTitlesRoute,
+        MergesRoute,
+    },
+    notes::NotesRoute,
+    roles::RolesRoute,
+    rows::RowsRoute,
+    runs::RunsRoute,
+    steps::StepsRoute,
+    stream::{
+        Held,
+        Stream,
+        StreamRoute,
+        Topic,
+    },
+    switches::SwitchesRoute,
+    table::TableRoute,
+    talk::TalkRoute,
+    tasks::TasksRoute,
+    waits::WaitsRoute,
+    wishes::WishesRoute,
+};
 use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::{
+    Serialize,
+    de::DeserializeOwned,
+};
 
-use crate::body::Body;
-use crate::copies::Copies;
-use crate::follow::Follower;
+use crate::{
+    body::Body,
+    copies::Copies,
+    follow::Follower,
+};
 
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
@@ -117,18 +149,45 @@ pub(crate) struct Question {
 
 /// Every one a page may ask.
 pub(crate) const QUESTIONS: [Question; 26] = [
-    Question::whole::<TasksRoute>(Holds::Nothing, include_str!("../answers/page.tasks.json")),
-    Question::whole::<TableRoute>(Holds::Nothing, include_str!("../answers/page.table.json")),
+    Question::whole::<TasksRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.tasks.json"),
+    ),
+    Question::whole::<TableRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.table.json"),
+    ),
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
-    Question::whole::<WaitsRoute>(Holds::Secret, include_str!("../answers/page.waits.json")),
-    Question::whole::<MembersRoute>(Holds::Nothing, include_str!("../answers/page.members.json")),
-    Question::whole::<MergesRoute>(Holds::Nothing, include_str!("../answers/page.merges.json")),
-    Question::whole::<MergeTitlesRoute>(Holds::Nothing, include_str!("../answers/page.merge_titles.json")),
-    Question::whole::<RunsRoute>(Holds::Nothing, include_str!("../answers/page.runs.json")),
+    Question::whole::<WaitsRoute>(
+        Holds::Secret,
+        include_str!("../answers/page.waits.json"),
+    ),
+    Question::whole::<MembersRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.members.json"),
+    ),
+    Question::whole::<MergesRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.merges.json"),
+    ),
+    Question::whole::<MergeTitlesRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.merge_titles.json"),
+    ),
+    Question::whole::<RunsRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.runs.json"),
+    ),
     Question::of::<DayRoute>(Holds::Nothing, include_str!("../answers/page.day.json")),
     // Ids, names, kinds and moments: a field with a mark, a pass or a message's words would make this `Holds::Secret`.
-    Question::of::<TrafficRoute>(Holds::Nothing, include_str!("../answers/msg.traffic.json")),
-    Question::whole::<SwitchesRoute>(Holds::Nothing, include_str!("../answers/page.switches.json")),
+    Question::of::<TrafficRoute>(
+        Holds::Nothing,
+        include_str!("../answers/msg.traffic.json"),
+    ),
+    Question::whole::<SwitchesRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.switches.json"),
+    ),
     Question {
         name: DiskRoute::NAME,
         sample: include_str!("../answers/disk.look.json"),
@@ -136,17 +195,50 @@ pub(crate) const QUESTIONS: [Question; 26] = [
         read: |fields, daemon, _| answer::<DiskRoute>(&fields.disk()?, daemon),
     },
     Question::of::<TalkRoute>(Holds::Nothing, include_str!("../answers/page.talk.json")),
-    Question::whole::<MailRoute>(Holds::Nothing, include_str!("../answers/page.mail.json")),
-    Question::of::<HistoryRoute>(Holds::Nothing, include_str!("../answers/page.history.json")),
-    Question::whole::<GripesRoute>(Holds::Nothing, include_str!("../answers/page.gripes.json")),
-    Question::whole::<NotesRoute>(Holds::Nothing, include_str!("../answers/page.notes.json")),
-    Question::of::<DecisionsRoute>(Holds::Nothing, include_str!("../answers/page.decisions.json")),
-    Question::whole::<RolesRoute>(Holds::Nothing, include_str!("../answers/page.roles.json")),
-    Question::of::<DeploysRoute>(Holds::Nothing, include_str!("../answers/page.deploys.json")),
-    Question::of::<StepsRoute>(Holds::Nothing, include_str!("../answers/page.steps.json")),
-    Question::whole::<VersionsRoute>(Holds::Nothing, include_str!("../answers/versions.read.json")),
-    Question::whole::<LookRoute>(Holds::Nothing, include_str!("../answers/page.look.json")),
-    Question::whole::<WishesRoute>(Holds::Nothing, include_str!("../answers/page.wishes.json")),
+    Question::whole::<MailRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.mail.json"),
+    ),
+    Question::of::<HistoryRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.history.json"),
+    ),
+    Question::whole::<GripesRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.gripes.json"),
+    ),
+    Question::whole::<NotesRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.notes.json"),
+    ),
+    Question::of::<DecisionsRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.decisions.json"),
+    ),
+    Question::whole::<RolesRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.roles.json"),
+    ),
+    Question::of::<DeploysRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.deploys.json"),
+    ),
+    Question::of::<StepsRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.steps.json"),
+    ),
+    Question::whole::<VersionsRoute>(
+        Holds::Nothing,
+        include_str!("../answers/versions.read.json"),
+    ),
+    Question::whole::<LookRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.look.json"),
+    ),
+    Question::whole::<WishesRoute>(
+        Holds::Nothing,
+        include_str!("../answers/page.wishes.json"),
+    ),
     Question {
         name: FollowRoute::NAME,
         sample: include_str!("../answers/page.follow.json"),
@@ -159,7 +251,11 @@ pub(crate) const QUESTIONS: [Question; 26] = [
         holds: Holds::ByTopic,
         read: |fields, daemon, _| {
             let ask = fields.stream()?;
-            answer_within::<StreamRoute>(&ask, daemon, StreamRoute::POLL.saturating_add(DEADLINE))
+            answer_within::<StreamRoute>(
+                &ask,
+                daemon,
+                StreamRoute::POLL.saturating_add(DEADLINE),
+            )
         },
     },
 ];
@@ -177,7 +273,9 @@ impl Question {
             name: R::NAME,
             sample,
             holds,
-            read: |fields, daemon, _| fields.none().and_then(|ask| answer::<R>(&ask, daemon)),
+            read: |fields, daemon, _| {
+                fields.none().and_then(|ask| answer::<R>(&ask, daemon))
+            },
         }
     }
 
@@ -187,7 +285,9 @@ impl Question {
             name: R::NAME,
             sample,
             holds,
-            read: |fields, daemon, _| fields.ask().and_then(|ask| answer::<R>(&ask, daemon)),
+            read: |fields, daemon, _| {
+                fields.ask().and_then(|ask| answer::<R>(&ask, daemon))
+            },
         }
     }
 
@@ -197,15 +297,22 @@ impl Question {
     }
 
     /// The daemon's answer as JSON to the ask that `query` holds, the text behind the address's `?`.
-    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<Arc<Body>, NoAnswer> {
+    pub(crate) fn ask(
+        self,
+        query: &str,
+        daemon: &dyn Daemon,
+        shared: &Shared,
+    ) -> Result<Arc<Body>, NoAnswer> {
         let read = || {
             let json = (self.read)(Fields::read(query)?, daemon, &shared.follower)?;
             Ok(Arc::new(Body::from(json.into_bytes())))
         };
         match self.shares() {
-            true => shared
-                .copies
-                .outcome((self.name, query.to_owned()), &shared.follower, read),
+            true => shared.copies.outcome(
+                (self.name, query.to_owned()),
+                &shared.follower,
+                read,
+            ),
             false => read(),
         }
     }
@@ -254,9 +361,16 @@ fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswe
 }
 
 /// The answer of a route that only reads, which has until the `deadline`.
-fn answer_within<R: Route>(ask: &R::Ask, daemon: &dyn Daemon, deadline: Duration) -> Result<String, NoAnswer> {
+fn answer_within<R: Route>(
+    ask: &R::Ask,
+    daemon: &dyn Daemon,
+    deadline: Duration,
+) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    json(&daemon::ask::<R>(daemon, ask, deadline).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+    json(
+        &daemon::ask::<R>(daemon, ask, deadline)
+            .map_err(|unanswered| NoAnswer::from(&unanswered))?,
+    )
 }
 
 /// What a browser reads.
@@ -273,7 +387,10 @@ impl Fields {
         let mut fields = BTreeMap::new();
         for pair in query.split('&').filter(|pair| !pair.is_empty()) {
             let (name, value) = pair.split_once('=').ok_or(NoAnswer::Unfit)?;
-            if fields.insert(Fields::text(name)?, Fields::text(value)?).is_some() {
+            if fields
+                .insert(Fields::text(name)?, Fields::text(value)?)
+                .is_some()
+            {
                 return Err(NoAnswer::Unfit);
             }
         }
@@ -331,7 +448,11 @@ impl Fields {
         self.none().map(|()| Stream {
             known,
             topics,
-            poll: if anew { Duration::ZERO } else { StreamRoute::POLL },
+            poll: if anew {
+                Duration::ZERO
+            } else {
+                StreamRoute::POLL
+            },
             anew,
             by_topic,
         })
@@ -344,7 +465,9 @@ impl Fields {
         }
         let listed: String = self.take(name)?;
         let topics = listed.split(',').map(str::parse);
-        topics.collect::<Result<_, _>>().map_err(|_| NoAnswer::Unfit)
+        topics
+            .collect::<Result<_, _>>()
+            .map_err(|_| NoAnswer::Unfit)
     }
 
     /// What a page asks of the disk: the last look, unless it asks for another.

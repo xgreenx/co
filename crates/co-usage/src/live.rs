@@ -1,21 +1,41 @@
 //! What runs now: a harness launcher's turn, a session's subagents not finished.
 
-use std::collections::HashMap;
-use std::fs;
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Read as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{LastChange as _, LauncherRecord};
+use co_core::{
+    LastChange as _,
+    LauncherRecord,
+};
 use co_sys::PlainFile as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::document::RunningAgent;
-use crate::json::{Given, Raw, object};
-use crate::ledger::{Member, Tasks};
-use crate::refs::refs;
-use crate::spend::SPENDS;
+use crate::{
+    document::RunningAgent,
+    json::{
+        Given,
+        Raw,
+        object,
+    },
+    ledger::{
+        Member,
+        Tasks,
+    },
+    refs::refs,
+    spend::SPENDS,
+};
 
 /// The bytes of a launcher's `record.json` read: its last usage read is the longest field, a few kilobytes.
 const RECORD_READ: u64 = 1024 * 1024;
@@ -47,7 +67,10 @@ impl Launcher {
 
     /// Kimi Code's sessions under its member's sandbox.
     pub(crate) fn sessions(&self) -> PathBuf {
-        self.folder.join("state").join(".kimi-code").join("sessions")
+        self.folder
+            .join("state")
+            .join(".kimi-code")
+            .join("sessions")
     }
 
     /// Whether `path` lies in it.
@@ -99,7 +122,8 @@ impl Meta {
     /// Whether it or its transcript changed within the last 15 minutes before `now`: a subagent quiet longer is not
     /// running, whatever its meta says.
     pub(crate) fn fresh(&self, now: Timestamp) -> bool {
-        self.changed.is_some_and(|changed| now.duration_since(changed) < STALE)
+        self.changed
+            .is_some_and(|changed| now.duration_since(changed) < STALE)
     }
 
     /// The subagent as it runs, unless its meta says it finished: what it was launched for, and its tasks, those the

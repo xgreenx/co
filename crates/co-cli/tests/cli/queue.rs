@@ -3,9 +3,23 @@
 
 use std::process::Command;
 
-use co_core::{Decision, Verdict};
-use co_fixtures::tasks::{AT, TaskFolder, URL, pull, session, verdict_of};
-use co_store::queue::{Line, Queue, Wait};
+use co_core::{
+    Decision,
+    Verdict,
+};
+use co_fixtures::tasks::{
+    AT,
+    TaskFolder,
+    URL,
+    pull,
+    session,
+    verdict_of,
+};
+use co_store::queue::{
+    Line,
+    Queue,
+    Wait,
+};
 use tempfile::TempDir;
 
 use crate::ran::Ran;
@@ -44,8 +58,9 @@ fn waiting() -> TaskFolder {
 fn co_queue_prints_each_seat_type_and_its_waiting_prs() {
     let ran = queue(&waiting(), &[]);
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let printed =
-        format!("security-auditor: 1 waiting, the oldest since {AT} ({URL}), 0 with no holder\n  {URL}  since {AT}\n");
+    let printed = format!(
+        "security-auditor: 1 waiting, the oldest since {AT} ({URL}), 0 with no holder\n  {URL}  since {AT}\n"
+    );
     assert_eq!(ran.out, printed);
 }
 

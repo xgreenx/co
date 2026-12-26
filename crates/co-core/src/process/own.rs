@@ -1,12 +1,27 @@
 //! A process a session started, recorded by its pid and start time, so the session stops that process and no other.
 
-use rustix::process::{Pid as RawPid, Signal, kill_process};
-use std::fs::{self, File};
-use std::io;
-use std::path::PathBuf;
+use rustix::process::{
+    Pid as RawPid,
+    Signal,
+    kill_process,
+};
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    io,
+    path::PathBuf,
+};
 
-use super::{Pid, ProcessStart};
-use crate::{IfThere as _, Replace as _};
+use super::{
+    Pid,
+    ProcessStart,
+};
+use crate::{
+    IfThere as _,
+    Replace as _,
+};
 
 /// The record of a process a session started, at `path`: every session runs as one system user, so a name or
 /// pattern matches every session's processes. A pid the kernel gave to a later process has another start time and
@@ -44,10 +59,9 @@ impl Own {
     /// process recorded already, as after an exec that kept its pid, holds it again. A record that does not read is an
     /// error: the process it named may still run.
     pub fn hold(&self) -> Result<Owned, HoldError> {
-        let me = Pid::own()
-            .read()
-            .map(|proc| proc.start())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "this process reads as not running"))?;
+        let me = Pid::own().read().map(|proc| proc.start()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "this process reads as not running")
+        })?;
         let lock = self.lock()?;
         if let Some(running) = self.running()?
             && running != me.pid
@@ -57,7 +71,10 @@ impl Own {
         self.0
             .replace_with(&serde_json::to_vec(&me).map_err(io::Error::from)?)?;
         drop(lock);
-        Ok(Owned { own: self.clone(), me })
+        Ok(Owned {
+            own: self.clone(),
+            me,
+        })
     }
 
     /// Sends SIGTERM to the recorded process while it is still the one recorded: its pid, or none when none runs.
@@ -69,7 +86,8 @@ impl Own {
         drop(lock);
         if let Some(pid) = pid {
             // The pid runs with the start time recorded.
-            let target = RawPid::from_raw(pid.0).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+            let target = RawPid::from_raw(pid.0)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
             kill_process(target, Signal::TERM)?;
         }
         Ok(pid)
@@ -109,7 +127,9 @@ impl Own {
         let Some(record) = fs::read(&self.0).if_there().map_err(unread)? else {
             return Ok(None);
         };
-        serde_json::from_slice(&record).map(Some).map_err(|e| unread(e.into()))
+        serde_json::from_slice(&record)
+            .map(Some)
+            .map_err(|e| unread(e.into()))
     }
 }
 
@@ -123,7 +143,9 @@ impl Drop for Owned {
             }
         };
         let removed = match self.own.recorded() {
-            Ok(recorded) if recorded.as_ref() == Some(&self.me) => fs::remove_file(&self.own.0).if_there().map(drop),
+            Ok(recorded) if recorded.as_ref() == Some(&self.me) => {
+                fs::remove_file(&self.own.0).if_there().map(drop)
+            }
             Ok(_) => Ok(()),
             Err(e) => Err(e),
         };

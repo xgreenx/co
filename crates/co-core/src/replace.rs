@@ -1,9 +1,18 @@
 //! A file replaced whole.
 
-use std::fs::{File, Permissions};
-use std::io::{self, ErrorKind, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::{
+    fs::{
+        File,
+        Permissions,
+    },
+    io::{
+        self,
+        ErrorKind,
+        Write as _,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+};
 
 use tempfile::NamedTempFile;
 
@@ -22,13 +31,20 @@ pub const SPARE: &str = ".tmp";
 
 /// A new file with `bytes` in the folder of `path`, and that folder. It has `mode` whatever the umask, and its name
 /// begins with `name`, by which one that a kill leaves behind is known.
-pub fn beside<'p>(path: &'p Path, name: &str, bytes: &[u8], mode: u32) -> io::Result<(NamedTempFile, &'p Path)> {
-    let folder = path
-        .parent()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "a file needs a folder"))?;
+pub fn beside<'p>(
+    path: &'p Path,
+    name: &str,
+    bytes: &[u8],
+    mode: u32,
+) -> io::Result<(NamedTempFile, &'p Path)> {
+    let folder = path.parent().ok_or_else(|| {
+        io::Error::new(ErrorKind::InvalidInput, "a file needs a folder")
+    })?;
     let mut spare = tempfile::Builder::new().prefix(name).tempfile_in(folder)?;
     spare.write_all(bytes)?;
-    spare.as_file().set_permissions(Permissions::from_mode(mode))?;
+    spare
+        .as_file()
+        .set_permissions(Permissions::from_mode(mode))?;
     Ok((spare, folder))
 }
 

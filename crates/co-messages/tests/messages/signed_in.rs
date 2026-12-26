@@ -1,24 +1,68 @@
 //! Who is signed in at the owner's page, and on which proofs.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Clock as _, EachWay, Refusal, Way};
+use co_core::{
+    Clock as _,
+    EachWay,
+    Refusal,
+    Way,
+};
 use co_fixtures::clock::Hands;
 use co_messages::door::{
-    Browser, Chats, Company, DoorError, EntryCode, Errand, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass,
-    Passkeys, ProofKind, Proven, Purpose, SignInError, SignIns, Stood,
+    Browser,
+    Chats,
+    Company,
+    DoorError,
+    EntryCode,
+    Errand,
+    Holds,
+    Joined,
+    Joins,
+    Knock,
+    Let,
+    Made,
+    NewProof,
+    Pass,
+    Passkeys,
+    ProofKind,
+    Proven,
+    Purpose,
+    SignInError,
+    SignIns,
+    Stood,
 };
 use co_session::prompt::Prompted;
-use co_shown::{SignIn, SiteName};
+use co_shown::{
+    SignIn,
+    SiteName,
+};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
-use crate::door::{BOSS, DEV, Office, asking, label};
-use crate::passkey::{AWAY, PAGE, Phone};
-use crate::provider::vouched;
+use crate::{
+    door::{
+        BOSS,
+        DEV,
+        Office,
+        asking,
+        label,
+    },
+    passkey::{
+        AWAY,
+        PAGE,
+        Phone,
+    },
+    provider::vouched,
+};
 
 pub(crate) struct Desk {
     folder: TempDir,
@@ -43,7 +87,12 @@ pub(crate) fn safari() -> Knock {
     }
 }
 
-fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>, chats: Arc<dyn Chats>) -> Arc<SignIns> {
+fn page(
+    file: PathBuf,
+    clock: &Arc<Hands>,
+    office: &Arc<Office>,
+    chats: Arc<dyn Chats>,
+) -> Arc<SignIns> {
     let hosts = EachWay {
         inside: PAGE.parse::<SiteName>().expect("a host"),
         internet: Some(AWAY.parse().expect("a host")),
@@ -68,10 +117,16 @@ fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>, chats: Arc<dyn 
 impl Desk {
     fn new() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
-        let clock = Arc::new(Hands::at("2026-12-18T12:00:00Z".parse().expect("a moment")));
+        let clock =
+            Arc::new(Hands::at("2026-12-18T12:00:00Z".parse().expect("a moment")));
         let office = Arc::new(Office::default());
         Desk {
-            page: page(folder.path().join(SignIns::FILE), &clock, &office, office.clone()),
+            page: page(
+                folder.path().join(SignIns::FILE),
+                &clock,
+                &office,
+                office.clone(),
+            ),
             folder,
             clock,
             office,
@@ -85,8 +140,12 @@ impl Desk {
         let first = desk.brings(None, mail());
         let both = desk.brings(Some(&first.pass), desk.made());
         desk.types(&both.code);
-        desk.page.enroll(&asking(BOSS), &both.code).expect("on the list");
-        let Joins::In { passes } = desk.page.joins(Way::Inside, &both.pass).expect("an answer") else {
+        desk.page
+            .enroll(&asking(BOSS), &both.code)
+            .expect("on the list");
+        let Joins::In { passes } =
+            desk.page.joins(Way::Inside, &both.pass).expect("an answer")
+        else {
             panic!("its code was typed");
         };
         (desk, passes)
@@ -121,7 +180,9 @@ impl Desk {
     }
 
     fn brings(&self, pass: Option<&Pass>, new: NewProof) -> Joined {
-        self.page.join(Way::Inside, safari(), pass, new).expect("it is taken")
+        self.page
+            .join(Way::Inside, safari(), pass, new)
+            .expect("it is taken")
     }
 
     /// The passkey of [`Phone`], just made.
@@ -129,7 +190,12 @@ impl Desk {
         let phone = Phone::making();
         NewProof::Passkey(Made {
             passkey: phone.passkey(),
-            told: phone.told(&self.page.challenge(Way::Inside, &Purpose::Join).expect("a challenge")),
+            told: phone.told(
+                &self
+                    .page
+                    .challenge(Way::Inside, &Purpose::Join)
+                    .expect("a challenge"),
+            ),
         })
     }
 
@@ -148,7 +214,10 @@ impl Desk {
     }
 
     fn passkey_at(&self, way: Way) -> Proven {
-        let challenge = self.page.challenge(way, &Purpose::SignIn).expect("a challenge");
+        let challenge = self
+            .page
+            .challenge(way, &Purpose::SignIn)
+            .expect("a challenge");
         Proven::Passkey(Phone::at(way).signs(&challenge))
     }
 
@@ -163,7 +232,8 @@ impl Desk {
             browser: label(name),
             ..safari()
         };
-        let sign_in = |holds: Holds, shown| self.page.sign_in(way, knock.clone(), &holds, shown);
+        let sign_in =
+            |holds: Holds, shown| self.page.sign_in(way, knock.clone(), &holds, shown);
         let first = sign_in(Holds::default(), self.mail()).expect("it is on the list");
         let Stood::OneMore { halfway, .. } = first else {
             panic!("one kind is not enough");
@@ -172,14 +242,19 @@ impl Desk {
             halfway: Some(halfway),
             known: None,
         };
-        let Stood::In { passes, .. } = sign_in(holds, self.passkey_at(way)).expect("it is on the list") else {
+        let Stood::In { passes, .. } =
+            sign_in(holds, self.passkey_at(way)).expect("it is on the list")
+        else {
             panic!("two kinds are enough");
         };
         passes
     }
 
     fn looks(&self, pass: &Pass, uses: bool) -> bool {
-        self.page.look(Way::Inside, pass, uses).expect("an answer").is_some()
+        self.page
+            .look(Way::Inside, pass, uses)
+            .expect("an answer")
+            .is_some()
     }
 }
 
@@ -203,12 +278,18 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
         .expect("an answer")
         .expect("it is in");
     assert_eq!(presser.name, label("Safari, iPhone"));
-    assert!(desk.page.press(Way::Inside, &first.look).expect("an answer").is_none());
+    assert!(
+        desk.page
+            .press(Way::Inside, &first.look)
+            .expect("an answer")
+            .is_none()
+    );
     desk.restart();
 
     let mut holds = Holds::default();
     for _ in 0..2 {
-        let Stood::OneMore { halfway, shown, .. } = desk.shows(&holds, desk.mail()) else {
+        let Stood::OneMore { halfway, shown, .. } = desk.shows(&holds, desk.mail())
+        else {
             panic!("one kind is not enough");
         };
         assert_eq!(shown, BTreeSet::from([kind("mail")]));
@@ -219,11 +300,15 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
     };
     assert!(desk.looks(&passes.look, true) && desk.looks(&first.look, true));
 
-    let Stood::In { passes: again, .. } = desk.shows(&knows(&passes.known), desk.mail()) else {
+    let Stood::In { passes: again, .. } = desk.shows(&knows(&passes.known), desk.mail())
+    else {
         panic!("a known one shows one");
     };
     assert!(desk.looks(&again.look, true));
-    assert!(!desk.looks(&passes.look, true), "a new sign-in ends the one before");
+    assert!(
+        !desk.looks(&passes.look, true),
+        "a new sign-in ends the one before"
+    );
     assert!(matches!(
         desk.shows(&knows(&passes.known), desk.mail()),
         Stood::OneMore { .. }
@@ -236,19 +321,35 @@ fn a_proof_on_no_list_gets_no_further() {
     let (desk, _) = Desk::with_two();
     for (provider, number) in [("mail", "eve-1"), ("chat", "ada-1")] {
         let brought = Proven::Account(vouched(provider, number, Errand::SignIn));
-        let refused = desk.page.sign_in(Way::Inside, safari(), &Holds::default(), brought);
+        let refused =
+            desk.page
+                .sign_in(Way::Inside, safari(), &Holds::default(), brought);
         assert!(matches!(refused, Err(SignInError::Unlisted)), "{refused:?}");
     }
     let Proven::Passkey(mut signed) = desk.passkey() else {
         panic!("a passkey");
     };
-    signed.told = Phone::new().told(&desk.page.challenge(Way::Inside, &Purpose::SignIn).expect("a challenge"));
-    let refused = desk
-        .page
-        .sign_in(Way::Inside, safari(), &Holds::default(), Proven::Passkey(signed));
-    assert!(matches!(refused, Err(SignInError::Passkey(_))), "{refused:?}");
+    signed.told = Phone::new().told(
+        &desk
+            .page
+            .challenge(Way::Inside, &Purpose::SignIn)
+            .expect("a challenge"),
+    );
+    let refused = desk.page.sign_in(
+        Way::Inside,
+        safari(),
+        &Holds::default(),
+        Proven::Passkey(signed),
+    );
+    assert!(
+        matches!(refused, Err(SignInError::Passkey(_))),
+        "{refused:?}"
+    );
     let told = refused.map_err(|error| error.to_string());
-    assert_eq!(told.err().as_deref(), Some("your passkey wasn't accepted. Try again"));
+    assert_eq!(
+        told.err().as_deref(),
+        Some("your passkey wasn't accepted. Try again")
+    );
 }
 
 /// Breaks, each in turn: let a proof join the code that stands already, and what somebody adds while the owner types is
@@ -272,10 +373,16 @@ fn a_proof_joins_on_the_code_the_owner_typed_for_exactly_it() {
         .iter()
         .map(|brought| (&brought.kind, brought.called.is_some()))
         .collect();
-    assert_eq!(brought, [(&kind("mail"), true), (&ProofKind::Passkey, false)]);
+    assert_eq!(
+        brought,
+        [(&kind("mail"), true), (&ProofKind::Passkey, false)]
+    );
     desk.types(&first.code);
     let old = desk.page.enroll(&asking(BOSS), &first.code);
-    assert!(matches!(old, Err(SignInError::Door(DoorError::NoCode(_)))), "{old:?}");
+    assert!(
+        matches!(old, Err(SignInError::Door(DoorError::NoCode(_)))),
+        "{old:?}"
+    );
     let untyped = desk.page.enroll(&asking(BOSS), &both.code);
     assert!(
         matches!(untyped, Err(SignInError::Door(DoorError::Untyped(_)))),
@@ -292,9 +399,16 @@ fn a_proof_joins_on_the_code_the_owner_typed_for_exactly_it() {
         matches!(member, Err(SignInError::Door(DoorError::NotManager))),
         "{member:?}"
     );
-    let enrolled = desk.page.enroll(&asking(BOSS), &both.code).expect("on the list");
+    let enrolled = desk
+        .page
+        .enroll(&asking(BOSS), &both.code)
+        .expect("on the list");
     assert_eq!(
-        enrolled.added.iter().map(|(listed, _)| listed.n).collect::<Vec<_>>(),
+        enrolled
+            .added
+            .iter()
+            .map(|(listed, _)| listed.n)
+            .collect::<Vec<_>>(),
         [1, 2]
     );
     assert!(matches!(
@@ -329,7 +443,10 @@ fn a_device_that_brings_proofs_again_and_again_pushes_out_no_other() {
             .join(Way::Inside, elsewhere.clone(), None, mail())
             .expect("it is taken");
     }
-    let waits = desk.page.joins(Way::Inside, &owner.pass).expect("an answer");
+    let waits = desk
+        .page
+        .joins(Way::Inside, &owner.pass)
+        .expect("an answer");
     assert!(matches!(waits, Joins::Waits { .. }), "{waits:?}");
 }
 
@@ -382,9 +499,14 @@ fn an_ended_browser_and_one_whose_proof_is_off_the_list_are_known_no_more() {
         .expect("an answer")
         .expect("it is in");
     assert!(desk.page.holds(&browser).expect("an answer"));
-    desk.page.end(&browser).expect("ended").kept.expect("written");
+    desk.page
+        .end(&browser)
+        .expect("ended")
+        .kept
+        .expect("written");
     assert!(!desk.page.holds(&browser).expect("an answer"));
-    let Stood::OneMore { halfway, .. } = desk.shows(&knows(&first.known), desk.passkey()) else {
+    let Stood::OneMore { halfway, .. } = desk.shows(&knows(&first.known), desk.passkey())
+    else {
         panic!("it is known no more");
     };
     let holds = Holds {
@@ -397,10 +519,18 @@ fn an_ended_browser_and_one_whose_proof_is_off_the_list_are_known_no_more() {
     let off = desk.page.take_off(&asking(BOSS), 1).expect("off");
     assert_eq!(off.what.kind, kind("mail"));
     assert!(!desk.looks(&passes.look, true));
-    let gone = desk.page.sign_in(Way::Inside, safari(), &Holds::default(), desk.mail());
+    let gone = desk
+        .page
+        .sign_in(Way::Inside, safari(), &Holds::default(), desk.mail());
     assert!(matches!(gone, Err(SignInError::Unlisted)), "{gone:?}");
     let list = desk.page.list(&asking(BOSS)).expect("the list");
-    assert_eq!(list.proofs.iter().map(|listed| listed.n).collect::<Vec<_>>(), [2]);
+    assert_eq!(
+        list.proofs
+            .iter()
+            .map(|listed| listed.n)
+            .collect::<Vec<_>>(),
+        [2]
+    );
     assert!(list.browsers.is_empty());
 }
 
@@ -414,7 +544,10 @@ fn a_closed_page_stays_closed_until_the_owner_types_its_code() {
     assert_ne!(closed.code, earlier.code);
     assert!(!desk.looks(&first.look, true));
     desk.restart();
-    assert_eq!(desk.page.closed().expect("an answer").as_ref(), Some(&closed));
+    assert_eq!(
+        desk.page.closed().expect("an answer").as_ref(),
+        Some(&closed)
+    );
     desk.types(&earlier.code);
     let untyped = desk.page.reopen(&asking(BOSS));
     assert!(
@@ -457,8 +590,15 @@ fn a_page_closed_again_while_its_code_is_looked_up_stays_closed() {
     *chats.page.lock().expect("the page") = Some(desk.page.clone());
 
     let opened = desk.page.reopen(&asking(BOSS));
-    assert!(matches!(opened, Err(SignInError::ClosedAgain)), "{opened:?}");
-    let last = desk.page.closed().expect("an answer").expect("it is closed");
+    assert!(
+        matches!(opened, Err(SignInError::ClosedAgain)),
+        "{opened:?}"
+    );
+    let last = desk
+        .page
+        .closed()
+        .expect("an answer")
+        .expect("it is closed");
     assert_ne!(last.code, first.code);
 }
 
@@ -474,10 +614,18 @@ fn what_ends_holds_at_once_and_is_written_once_the_file_can_be() {
     ];
     for (at, end) in ends.into_iter().enumerate() {
         let (mut desk, passes) = Desk::with_two();
-        let look = |desk: &Desk| desk.page.look(Way::Inside, &passes.look, false).expect("an answer");
+        let look = |desk: &Desk| {
+            desk.page
+                .look(Way::Inside, &passes.look, false)
+                .expect("an answer")
+        };
         let browser = look(&desk).expect("it is in");
-        let (kept, seen) = desk.unwritable(|page| (end(page, &browser), page.holds(&browser)));
-        assert!(matches!(kept, Err(SignInError::NotKept(_))), "{at}: {kept:?}");
+        let (kept, seen) =
+            desk.unwritable(|page| (end(page, &browser), page.holds(&browser)));
+        assert!(
+            matches!(kept, Err(SignInError::NotKept(_))),
+            "{at}: {kept:?}"
+        );
         assert!(!seen.expect("an answer"), "{at}: it holds without the file");
 
         assert_eq!(look(&desk), None, "{at}");
@@ -530,7 +678,12 @@ fn a_broken_file_signs_nobody_in_and_no_pass_stands_in_a_whole_one() {
 #[test]
 fn a_browser_whose_code_was_typed_comes_in_no_more_once_its_proof_is_off_or_all_ended() {
     let ends: [fn(&SignIns); 3] = [
-        |page| page.take_off(&asking(BOSS), 1).expect("off").kept.expect("written"),
+        |page| {
+            page.take_off(&asking(BOSS), 1)
+                .expect("off")
+                .kept
+                .expect("written")
+        },
         |page| page.end_all().expect("ended").kept.expect("written"),
         |page| page.close().expect("closed").kept.expect("written"),
     ];
@@ -539,10 +692,14 @@ fn a_browser_whose_code_was_typed_comes_in_no_more_once_its_proof_is_off_or_all_
         desk.page.take_new(&asking(BOSS)).expect("open");
         let brought = desk.brings(None, mail());
         desk.types(&brought.code);
-        desk.page.enroll(&asking(BOSS), &brought.code).expect("on the list");
+        desk.page
+            .enroll(&asking(BOSS), &brought.code)
+            .expect("on the list");
         end(&desk.page);
         assert_eq!(
-            desk.page.joins(Way::Inside, &brought.pass).expect("an answer"),
+            desk.page
+                .joins(Way::Inside, &brought.pass)
+                .expect("an answer"),
             Joins::Gone
         );
     }
@@ -553,10 +710,14 @@ fn a_browser_whose_code_was_typed_comes_in_no_more_once_its_proof_is_off_or_all_
 #[test]
 fn what_a_browser_got_at_one_door_is_worth_nothing_at_the_other() {
     let (desk, home) = Desk::with_two();
-    let sign_in =
-        |way: Way, holds: &Holds, shown: Proven| desk.page.sign_in(way, safari(), holds, shown).expect("listed");
+    let sign_in = |way: Way, holds: &Holds, shown: Proven| {
+        desk.page
+            .sign_in(way, safari(), holds, shown)
+            .expect("listed")
+    };
     let known = knows(&home.known);
-    let Stood::OneMore { halfway, .. } = sign_in(Way::Internet, &known, desk.mail()) else {
+    let Stood::OneMore { halfway, .. } = sign_in(Way::Internet, &known, desk.mail())
+    else {
         panic!("it is known at the other door alone");
     };
     let holds = Holds {
@@ -566,14 +727,19 @@ fn what_a_browser_got_at_one_door_is_worth_nothing_at_the_other() {
     let Stood::OneMore { .. } = sign_in(Way::Inside, &holds, desk.passkey()) else {
         panic!("its first proof was shown at the other door");
     };
-    let Stood::In { passes: away, .. } = sign_in(Way::Internet, &holds, desk.passkey_at(Way::Internet)) else {
+    let Stood::In { passes: away, .. } =
+        sign_in(Way::Internet, &holds, desk.passkey_at(Way::Internet))
+    else {
         panic!("two kinds are enough");
     };
-    let there = desk
-        .page
-        .sign_in(Way::Internet, safari(), &Holds::default(), desk.passkey());
+    let there =
+        desk.page
+            .sign_in(Way::Internet, safari(), &Holds::default(), desk.passkey());
     assert!(matches!(there, Err(SignInError::Passkey(_))), "{there:?}");
-    for (own, other, passes) in [(Way::Inside, Way::Internet, home), (Way::Internet, Way::Inside, away)] {
+    for (own, other, passes) in [
+        (Way::Inside, Way::Internet, home),
+        (Way::Internet, Way::Inside, away),
+    ] {
         for (way, counts) in [(own, true), (other, false)] {
             let look = desk.page.look(way, &passes.look, true).expect("an answer");
             let press = desk.page.press(way, &passes.press).expect("an answer");
@@ -609,7 +775,10 @@ fn a_closed_page_answers_the_owner_s_own_network_alone() {
     };
     desk.page.answers(Way::Internet).expect("it is open");
     desk.page.close().expect("closed").kept.expect("written");
-    assert_eq!(shut(&desk), [(); 4].map(|()| SignInError::Closed.to_string()));
+    assert_eq!(
+        shut(&desk),
+        [(); 4].map(|()| SignInError::Closed.to_string())
+    );
     desk.page.answers(Way::Inside).expect("it answers there");
     assert!(matches!(
         desk.shows(&Holds::default(), desk.mail()),

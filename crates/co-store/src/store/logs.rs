@@ -1,12 +1,22 @@
 //! The files of a log outside every task: the message log's older ones in their order, and a read of them that no
 //! rotation's rename crosses.
 
-use std::cmp::Ordering;
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::os::unix::ffi::OsStrExt;
+use std::{
+    cmp::Ordering,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs,
+    os::unix::ffi::OsStrExt,
+};
 
-use super::{CURRENT, MESSAGES, ReadStore, StoreError};
+use super::{
+    CURRENT,
+    MESSAGES,
+    ReadStore,
+    StoreError,
+};
 use co_core::IfThere as _;
 
 /// How often a read of a log starts while a rotation crosses each: one rotation takes [`ROTATE_AT`](super::ROTATE_AT)
@@ -33,7 +43,10 @@ impl ReadStore {
 
     /// The message log's older files, oldest first, by the number in their name; a task's log is its current file
     /// alone. A link or a folder is none of them. None where a listed file is gone: a rename crossed the listing.
-    pub(crate) fn older(&self, folder: &str) -> Result<Option<Vec<OsString>>, StoreError> {
+    pub(crate) fn older(
+        &self,
+        folder: &str,
+    ) -> Result<Option<Vec<OsString>>, StoreError> {
         let directory = self.root.join(folder);
         let mut names = Vec::new();
         for name in self.logs(folder)? {
@@ -56,10 +69,13 @@ impl ReadStore {
             return Ok(Vec::new());
         }
         let directory = self.root.join(folder);
-        let Some(entries) = fs::read_dir(&directory).if_there().map_err(|source| StoreError::Io {
-            path: directory.clone(),
-            source,
-        })?
+        let Some(entries) =
+            fs::read_dir(&directory)
+                .if_there()
+                .map_err(|source| StoreError::Io {
+                    path: directory.clone(),
+                    source,
+                })?
         else {
             return Ok(Vec::new());
         };
@@ -97,11 +113,20 @@ impl<'a> Number<'a> {
     pub(crate) fn of(name: &'a OsStr) -> Number<'a> {
         let bytes = name.as_bytes();
         let Some(start) = bytes.iter().position(u8::is_ascii_digit) else {
-            return Number { length: 0, digits: &[] };
+            return Number {
+                length: 0,
+                digits: &[],
+            };
         };
         let run = &bytes[start..];
-        let digits = &run[..run.iter().position(|b| !b.is_ascii_digit()).unwrap_or(run.len())];
-        let digits = &digits[digits.iter().position(|b| *b != b'0').unwrap_or(digits.len())..];
+        let digits = &run[..run
+            .iter()
+            .position(|b| !b.is_ascii_digit())
+            .unwrap_or(run.len())];
+        let digits = &digits[digits
+            .iter()
+            .position(|b| *b != b'0')
+            .unwrap_or(digits.len())..];
         Number {
             length: digits.len(),
             digits,
@@ -110,8 +135,8 @@ impl<'a> Number<'a> {
 
     /// Its value; none past `u64`.
     pub(crate) fn value(&self) -> Option<u64> {
-        self.digits
-            .iter()
-            .try_fold(0u64, |n, digit| n.checked_mul(10)?.checked_add(u64::from(digit - b'0')))
+        self.digits.iter().try_fold(0u64, |n, digit| {
+            n.checked_mul(10)?.checked_add(u64::from(digit - b'0'))
+        })
     }
 }

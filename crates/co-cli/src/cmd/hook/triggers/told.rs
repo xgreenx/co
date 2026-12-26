@@ -1,12 +1,22 @@
 //! What a session did or was told, read from its transcript.
 
-use std::io::{self, BufRead};
+use std::io::{
+    self,
+    BufRead,
+};
 
 use jiff::Timestamp;
 
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::triggers::entry::{Entry, Lines};
-use crate::cmd::hook::triggers::event::Event;
+use crate::cmd::hook::{
+    call::ToolCall,
+    triggers::{
+        entry::{
+            Entry,
+            Lines,
+        },
+        event::Event,
+    },
+};
 
 /// One thing a session did or was told.
 pub enum Told {
@@ -50,10 +60,14 @@ impl<R: BufRead> Tellings<R> {
         let uuid = entry.uuid.take().unwrap_or_default();
         let at = entry.timestamp;
         let line = self.transcript.read;
-        let events = entry.events(line, &mut self.transcript.pending, &mut None).into_iter();
+        let events = entry
+            .events(line, &mut self.transcript.pending, &mut None)
+            .into_iter();
         let told = events.filter_map(|event| match event {
             Event::Call { call, .. } => Some(Told::Call(Box::new(call.tool))),
-            Event::Message { text, .. } | Event::Prompt { text, .. } => Some(Told::Message(text)),
+            Event::Message { text, .. } | Event::Prompt { text, .. } => {
+                Some(Told::Message(text))
+            }
             Event::Reply { .. } => None,
         });
         told.map(|told| Telling {

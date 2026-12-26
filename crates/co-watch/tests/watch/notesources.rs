@@ -1,17 +1,50 @@
 //! The note sources duty: which shown notes go back to their reader when the file they rest on changes.
 
-use std::error::Error;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    sync::Arc,
+};
 
-use co_core::{Approvals, At, Build, Config, NoteId, StaffLimits, WATCHER};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::settings::settings;
-use co_fixtures::store::Clones;
-use co_ledger::Signature;
-use co_ledger::notes::{Form, Move, Moving, Needed, Notes, Place, Source, State, Topic, Without};
-use co_store::store::{Store, Writers};
-use co_watch::duty::Duty;
-use co_watch::notesources::{NoteSources, SourcesTold};
+use co_core::{
+    Approvals,
+    At,
+    Build,
+    Config,
+    NoteId,
+    StaffLimits,
+    WATCHER,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    settings::settings,
+    store::Clones,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        Form,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        Place,
+        Source,
+        State,
+        Topic,
+        Without,
+    },
+};
+use co_store::store::{
+    Store,
+    Writers,
+};
+use co_watch::{
+    duty::Duty,
+    notesources::{
+        NoteSources,
+        SourcesTold,
+    },
+};
 use jiff::Timestamp;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -73,7 +106,12 @@ impl Desk {
             learned_in: None,
         };
         let now: At = NOW.parse()?;
-        let (added, line) = Notes::of(store)?.add(form.checked(&Desk::approvals()?)?, "dev-1", None, now)?;
+        let (added, line) = Notes::of(store)?.add(
+            form.checked(&Desk::approvals()?)?,
+            "dev-1",
+            None,
+            now,
+        )?;
         store.write(|write| write.add_rows(&[line], "note"))?;
         Desk::moved(
             store,
@@ -90,7 +128,10 @@ impl Desk {
     fn moved(store: &Store, id: NoteId, to: Move) -> Outcome {
         let (_, line) = Notes::of(store)?.move_to(
             id,
-            Moving { to, because: "read" },
+            Moving {
+                to,
+                because: "read",
+            },
             Signature {
                 by: "reader",
                 at: NOW.parse()?,

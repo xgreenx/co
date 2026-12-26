@@ -2,17 +2,30 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Routing, StaffLimits};
-use co_store::Row;
-use co_store::roster::Member;
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
+use co_core::{
+    Routing,
+    StaffLimits,
+};
+use co_store::{
+    Row,
+    roster::Member,
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
 
-use crate::allowance::{ABOUT, InWork};
-use crate::company::CompanyError;
-use crate::free::FreeRow;
-use crate::last_row::Board;
-use crate::untaken::OfferedRow;
+use crate::{
+    allowance::{
+        ABOUT,
+        InWork,
+    },
+    company::CompanyError,
+    free::FreeRow,
+    last_row::Board,
+    untaken::OfferedRow,
+};
 
 /// How near the files of two rows are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,7 +63,10 @@ impl Area {
         if self.0.iter().any(|path| other.0.contains(path)) {
             return Near::File;
         }
-        match self.folders().any(|folder| other.folders().any(|one| one == folder)) {
+        match self
+            .folders()
+            .any(|folder| other.folders().any(|one| one == folder))
+        {
             true => Near::Folder,
             false => Near::Apart,
         }
@@ -75,9 +91,14 @@ impl Group<'_> {
     /// order they have; where these leave points over, the set that leaves the fewest.
     pub(crate) fn beside(&self, mut free: Vec<Row>) -> Vec<Row> {
         let Group {
-            task, first, routing, ..
+            task,
+            first,
+            routing,
+            ..
         } = *self;
-        let left = first.points.and_then(|_| self.left.checked_sub(InWork::weight(first)));
+        let left = first
+            .points
+            .and_then(|_| self.left.checked_sub(InWork::weight(first)));
         let (Some(left), [repo]) = (left, &first.repos_in(&task.repos)[..]) else {
             return Vec::new();
         };
@@ -118,14 +139,19 @@ impl Group<'_> {
             }
             for (sum, set) in sets.clone() {
                 if points > 0 && sum + points <= left {
-                    sets.entry(sum + points).or_insert_with(|| [set, vec![at]].concat());
+                    sets.entry(sum + points)
+                        .or_insert_with(|| [set, vec![at]].concat());
                 }
             }
         }
-        let fullest = sets.pop_last().filter(|(most, _)| sum + ABOUT < left && *most > sum);
+        let fullest = sets
+            .pop_last()
+            .filter(|(most, _)| sum + ABOUT < left && *most > sum);
         let chosen = fullest.map_or(in_turn, |(_, set)| set);
         let rows = rows.into_iter().enumerate();
-        rows.filter(|(at, _)| chosen.contains(at)).map(|(_, row)| row).collect()
+        rows.filter(|(at, _)| chosen.contains(at))
+            .map(|(_, row)| row)
+            .collect()
     }
 }
 
@@ -140,18 +166,28 @@ pub struct SmallRows<'c> {
 impl SmallRows<'_> {
     /// The rows that a take of `first` gives `member` with it now. `told` are offers of this moment that the store does
     /// not hold yet.
-    pub fn with(&self, member: &Member, first: &FreeRow, told: &[OfferedRow]) -> Result<Vec<Row>, CompanyError> {
+    pub fn with(
+        &self,
+        member: &Member,
+        first: &FreeRow,
+        told: &[OfferedRow],
+    ) -> Result<Vec<Row>, CompanyError> {
         let Some((task, _)) = self.board.planned(&first.task) else {
             return Ok(Vec::new());
         };
-        let on_offer = self
-            .board
-            .on_offer(member, (&first.task, first.row.id()), self.store.now(), told);
+        let on_offer = self.board.on_offer(
+            member,
+            (&first.task, first.row.id()),
+            self.store.now(),
+            told,
+        );
         let free = self.board.free(member, &self.limits, None).into_iter();
         // A command names a row by its id, which no other open row may share.
         let plan = self.store.plan(&first.task)?;
         let alone = |free: &FreeRow| plan.named(&[free.row.id()]).len() == 1;
-        let free = free.filter(|free| free.task == first.task && !on_offer.contains(&free.id()) && alone(free));
+        let free = free.filter(|free| {
+            free.task == first.task && !on_offer.contains(&free.id()) && alone(free)
+        });
         let group = Group {
             task,
             first: &first.row,

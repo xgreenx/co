@@ -1,16 +1,37 @@
 //! A transcript read on from where the last read ended, and a turn's and an agent's span.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
 use co_store::board::Listed;
-use co_usage::Ask;
-use co_usage::log::{Cursor, Entry, Kind, Log as Read, PIECE};
-use co_usage::refs::Words;
-use co_usage::turn::{ClosedTurn, Turn};
+use co_usage::{
+    Ask,
+    log::{
+        Cursor,
+        Entry,
+        Kind,
+        Log as Read,
+        PIECE,
+    },
+    refs::Words,
+    turn::{
+        ClosedTurn,
+        Turn,
+    },
+};
 use jiff::Timestamp;
 
-use crate::fixture::{Company, Counts, Line, Log, Reading, listed, seat};
+use crate::fixture::{
+    Company,
+    Counts,
+    Line,
+    Log,
+    Reading,
+    listed,
+    seat,
+};
 
 #[test]
 fn a_transcript_is_read_on_from_the_last_whole_line() {
@@ -22,7 +43,10 @@ fn a_transcript_is_read_on_from_the_last_whole_line() {
         Line::assistant("a3", 4, vec![], ""),
     ];
     let line = serde_json::to_string(&rest[0]).unwrap_or_else(|e| panic!("{e}")) + "\n";
-    transcript.write(&[Line::user("T-0001", "12:00"), Line::assistant("a1", 1, vec![], "")]);
+    transcript.write(&[
+        Line::user("T-0001", "12:00"),
+        Line::assistant("a1", 1, vec![], ""),
+    ]);
     transcript.append_bytes(&line.as_bytes()[..10]);
 
     let mut log = Read::new(Kind::Session);
@@ -34,7 +58,10 @@ fn a_transcript_is_read_on_from_the_last_whole_line() {
     log.read_on(&transcript.0, PIECE);
     assert_eq!(
         log.turns(),
-        vec![(vec!["T-0001".to_owned()], 1 + 2), (vec!["T-0002".to_owned()], 4)]
+        vec![
+            (vec!["T-0001".to_owned()], 1 + 2),
+            (vec!["T-0002".to_owned()], 4)
+        ]
     );
     assert_eq!(
         log.cursor.offset(),
@@ -65,7 +92,10 @@ fn a_closed_turn_takes_three_fifths_of_the_room_and_is_stored_as_the_turn_it_was
         r#""tokens":{"input":1,"cache_write":2,"cache_read":3,"output":4,"usd":0.5,"unpriced":["new"]}}"#,
     );
     let turn: ClosedTurn = serde_json::from_str(stored).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(serde_json::to_string(&turn).unwrap_or_else(|e| panic!("{e}")), stored);
+    assert_eq!(
+        serde_json::to_string(&turn).unwrap_or_else(|e| panic!("{e}")),
+        stored
+    );
 }
 
 /// The developer `local_d`, whose Claude id is `d`, on two tasks.
@@ -99,7 +129,10 @@ fn a_rewritten_transcript_is_read_from_the_start() {
         vec![("T-0001".to_owned(), 1), ("T-0002".to_owned(), 2)]
     );
 
-    transcript.write(&[Line::user("T-0001", "12:00"), Line::assistant("b1", 5, vec![], "")]);
+    transcript.write(&[
+        Line::user("T-0001", "12:00"),
+        Line::assistant("b1", 5, vec![], ""),
+    ]);
     assert_eq!(
         tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs(),
         vec![("T-0001".to_owned(), 5)]
@@ -122,7 +155,10 @@ fn a_turn_runs_until_its_last_record_and_an_agent_from_its_first_to_its_last() {
     let mut log = Read::new(Kind::Session);
     log.read_on(&transcript.0, PIECE);
     let spans: Vec<_> = log.every_turn().map(|turn| (turn.at, turn.end)).collect();
-    assert_eq!(spans, vec![(on("10:00"), on("10:06")), (on("11:00"), on("11:02"))]);
+    assert_eq!(
+        spans,
+        vec![(on("10:00"), on("10:06")), (on("11:00"), on("11:02"))]
+    );
 
     let agent = Log(transcript.0.with_file_name("agent-x.jsonl"));
     agent.write(&[

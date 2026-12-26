@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use thiserror::Error;
 
-use co_ledger::notes::{Quotation, Topic};
+use co_ledger::notes::{
+    Quotation,
+    Topic,
+};
 use co_usage::Tokens;
 
 /// The schema of an [`Answer`], as `--json-schema` takes it.
@@ -162,7 +165,10 @@ impl Change {
     /// Whether a line of its look-up's answer shows it.
     fn proved(&self, answered: &BTreeMap<u32, String>) -> bool {
         let quote = Quotation::of(&self.quote);
-        self.shortens() || answered.get(&self.proof).is_some_and(|text| quote.stands_in(text))
+        self.shortens()
+            || answered
+                .get(&self.proof)
+                .is_some_and(|text| quote.stands_in(text))
     }
 }
 
@@ -182,9 +188,9 @@ impl Answer {
 
     /// Whether one of `questions` was answered with a no.
     fn denied(&self, questions: &[&str]) -> bool {
-        self.checks()
-            .iter()
-            .any(|(name, check, _)| questions.contains(name) && check.is_some_and(|check| !check.holds))
+        self.checks().iter().any(|(name, check, _)| {
+            questions.contains(name) && check.is_some_and(|check| !check.holds)
+        })
     }
 
     /// Why the note's event is turned down, and which words would make it hit the act; none when it stands: on a yes and
@@ -206,10 +212,11 @@ impl Answer {
 
     /// `text` with its changes; none without one.
     fn mended(&self, text: &str) -> Result<Option<String>, Unproved> {
-        let change = |text: String, change: &Change| match text.matches(&change.was).count() {
-            1 if !change.was.is_empty() => Ok(text.replace(&change.was, &change.now)),
-            _ => Err(Unproved::Unplaced),
-        };
+        let change =
+            |text: String, change: &Change| match text.matches(&change.was).count() {
+                1 if !change.was.is_empty() => Ok(text.replace(&change.was, &change.now)),
+                _ => Err(Unproved::Unplaced),
+            };
         let mended = self.changes.iter().try_fold(text.to_owned(), change)?;
         Ok((!self.changes.is_empty()).then_some(mended))
     }
@@ -239,7 +246,13 @@ impl Answer {
                 }
             };
             let rests = !refused || !check.holds;
-            if looked && rests && !check.proof.iter().any(|number| session.answered.contains_key(number)) {
+            if looked
+                && rests
+                && !check
+                    .proof
+                    .iter()
+                    .any(|number| session.answered.contains_key(number))
+            {
                 return Err(Unproved::Bare(name));
             }
         }
@@ -250,7 +263,11 @@ impl Answer {
             });
         }
         let text = self.mended(session.text)?;
-        if !self.changes.iter().all(|change| change.proved(session.answered)) {
+        if !self
+            .changes
+            .iter()
+            .all(|change| change.proved(session.answered))
+        {
             return Err(Unproved::Bare("a change"));
         }
         if let Some(turned) = self.turned() {
@@ -259,7 +276,9 @@ impl Answer {
                     "We have it already, and its event does not bring it when it is needed: {}",
                     new.why.trim()
                 ),
-                None => format!("Its event does not bring it when it is needed: {turned}"),
+                None => {
+                    format!("Its event does not bring it when it is needed: {turned}")
+                }
             };
             return Ok(Verdict::Refused { why, text });
         }
@@ -267,11 +286,16 @@ impl Answer {
             return Ok(Verdict::Live { mended: None });
         };
         let why = self.said()?;
-        Ok(match self.same.as_ref().ok_or(Unproved::Missing("same"))?.holds {
-            true => Verdict::Live {
-                mended: Some(Mended { text, why }),
+        Ok(
+            match self.same.as_ref().ok_or(Unproved::Missing("same"))?.holds {
+                true => Verdict::Live {
+                    mended: Some(Mended { text, why }),
+                },
+                false => Verdict::Refused {
+                    why,
+                    text: Some(text),
+                },
             },
-            false => Verdict::Refused { why, text: Some(text) },
-        })
+        )
     }
 }

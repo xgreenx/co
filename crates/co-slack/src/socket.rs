@@ -1,20 +1,48 @@
 //! The connection Slack pushes its events through: a WebSocket that this machine opens, so no port opens here.
 
-use std::io::{self, ErrorKind};
-use std::net::{TcpStream, ToSocketAddrs as _};
-use std::time::Duration;
+use std::{
+    io::{
+        self,
+        ErrorKind,
+    },
+    net::{
+        TcpStream,
+        ToSocketAddrs as _,
+    },
+    time::Duration,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
-use tungstenite::client::IntoClientRequest as _;
-use tungstenite::http::Uri;
-use tungstenite::protocol::WebSocketConfig;
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Bytes, Error, HandshakeError, Message, WebSocket, client_tls_with_config};
+use tungstenite::{
+    Bytes,
+    Error,
+    HandshakeError,
+    Message,
+    WebSocket,
+    client::IntoClientRequest as _,
+    client_tls_with_config,
+    http::Uri,
+    protocol::WebSocketConfig,
+    stream::MaybeTlsStream,
+};
 
-use crate::book::Noted;
-use crate::call::{Slack, SlackCallError, SlackHost, SlackSelf};
-use crate::event::{Heard, Ignored};
+use crate::{
+    book::Noted,
+    call::{
+        Slack,
+        SlackCallError,
+        SlackHost,
+        SlackSelf,
+    },
+    event::{
+        Heard,
+        Ignored,
+    },
+};
 
 /// How long Slack has to take a connection.
 const CONNECT: Duration = Duration::from_secs(15);
@@ -113,11 +141,15 @@ impl SlackHost {
         }
         let own = match self {
             SlackHost::Slack => {
-                uri.scheme_str() == Some("wss") && host.ends_with(".slack.com") && uri.port_u16().is_none()
+                uri.scheme_str() == Some("wss")
+                    && host.ends_with(".slack.com")
+                    && uri.port_u16().is_none()
             }
             #[cfg(feature = "test-helpers")]
             SlackHost::Loopback(port) => {
-                uri.scheme_str() == Some("ws") && host == "127.0.0.1" && uri.port_u16() == Some(port)
+                uri.scheme_str() == Some("ws")
+                    && host == "127.0.0.1"
+                    && uri.port_u16() == Some(port)
             }
         };
         own.then(|| (host.to_owned(), uri.port_u16().unwrap_or(443)))
@@ -129,7 +161,10 @@ impl Slack {
     /// without an answer the connection is dead.
     pub fn connect(&self, quiet: Duration) -> Result<Connection, ConnectionError> {
         let address = self.connection()?;
-        let machine = self.host().of_connection(&address).ok_or(ConnectionError::Address)?;
+        let machine = self
+            .host()
+            .of_connection(&address)
+            .ok_or(ConnectionError::Address)?;
         let mut last = io::Error::from(ErrorKind::NotFound);
         for at in machine.to_socket_addrs().map_err(ConnectionError::Closed)? {
             match TcpStream::connect_timeout(&at, CONNECT) {
@@ -142,7 +177,11 @@ impl Slack {
 }
 
 impl Connection {
-    fn over(stream: TcpStream, address: &str, quiet: Duration) -> Result<Connection, ConnectionError> {
+    fn over(
+        stream: TcpStream,
+        address: &str,
+        quiet: Duration,
+    ) -> Result<Connection, ConnectionError> {
         stream
             .set_read_timeout(Some(quiet))
             .and_then(|()| stream.set_write_timeout(Some(CONNECT)))
@@ -152,7 +191,10 @@ impl Connection {
             .max_message_size(Some(LONGEST))
             .max_frame_size(Some(LONGEST));
         match client_tls_with_config(request, stream, Some(config), None) {
-            Ok((socket, _)) => Ok(Connection { socket, asked: false }),
+            Ok((socket, _)) => Ok(Connection {
+                socket,
+                asked: false,
+            }),
             Err(HandshakeError::Failure(error)) => Err(error.into()),
             Err(HandshakeError::Interrupted(_)) => Err(ConnectionError::Dead),
         }
@@ -163,8 +205,15 @@ impl Connection {
         loop {
             let message = match self.socket.read() {
                 Ok(message) => message,
-                Err(Error::Io(error)) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(Error::Io(error)) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                Err(Error::Io(error)) if error.kind() == ErrorKind::Interrupted => {
+                    continue
+                }
+                Err(Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::TimedOut
+                    ) =>
+                {
                     if self.asked {
                         return Err(ConnectionError::Dead);
                     }
@@ -182,17 +231,25 @@ impl Connection {
                     }
                 }
                 Message::Close(_) => return Err(ConnectionError::Ended),
-                Message::Ping(_) | Message::Pong(_) | Message::Binary(_) | Message::Frame(_) => {}
+                Message::Ping(_)
+                | Message::Pong(_)
+                | Message::Binary(_)
+                | Message::Frame(_) => {}
             }
         }
     }
 
     /// Tells Slack that `delivery` arrived, once what it holds is written down: Slack sends it no more.
-    pub fn acknowledge(&mut self, delivery: &Delivery, _noted: Noted) -> Result<(), ConnectionError> {
+    pub fn acknowledge(
+        &mut self,
+        delivery: &Delivery,
+        _noted: Noted,
+    ) -> Result<(), ConnectionError> {
         let acknowledged = Acknowledged {
             envelope_id: &delivery.envelope,
         };
-        let text = serde_json::to_string(&acknowledged).map_err(|error| Error::Io(error.into()))?;
+        let text = serde_json::to_string(&acknowledged)
+            .map_err(|error| Error::Io(error.into()))?;
         Ok(self.socket.send(Message::text(text))?)
     }
 }

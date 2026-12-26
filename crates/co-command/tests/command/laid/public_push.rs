@@ -1,8 +1,13 @@
 //! The pre-push hook of a clone of a repository strangers read: nothing is sent unless `co names push` passes.
 
-use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, ExitStatus};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{
+        Command,
+        ExitStatus,
+    },
+};
 
 use co_command::laid::Laid;
 use co_fixtures::Program as _;
@@ -54,6 +59,8 @@ fn nothing_is_pushed_where_the_search_fails() {
 /// The search is asked of the push, by its remote. Break: leave `names push` or the remote out of the call.
 #[test]
 fn a_push_the_search_passes_goes() {
-    let checkout = Checkout::open(Some("#!/bin/sh\n[ \"$1 $2 $3\" = \"names push origin\" ]\n"));
+    let checkout = Checkout::open(Some(
+        "#!/bin/sh\n[ \"$1 $2 $3\" = \"names push origin\" ]\n",
+    ));
     assert!(checkout.push().success());
 }

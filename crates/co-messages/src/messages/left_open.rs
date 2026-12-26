@@ -2,11 +2,19 @@
 
 use std::fmt;
 
-use co_core::{PullRequestRef, WATCHER};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    PullRequestRef,
+    WATCHER,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::mailroom::Mailroom;
-use super::record::MessageId;
+use super::{
+    mailroom::Mailroom,
+    record::MessageId,
+};
 
 /// What a member left open by message, which nobody else ends for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +32,11 @@ impl fmt::Display for LeftOpen {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.asks.is_empty() {
             let asks: Vec<String> = self.asks.iter().map(MessageId::to_string).collect();
-            write!(f, " Your asks that nobody answered yet: {}.", asks.join(", "))?;
+            write!(
+                f,
+                " Your asks that nobody answered yet: {}.",
+                asks.join(", ")
+            )?;
         }
         self.holds.iter().try_for_each(|(pr, why)| {
             write!(
@@ -50,9 +62,9 @@ impl Mailroom {
         LeftOpen {
             asks: own,
             holds: self.holds_of(member),
-            reviews: calls
-                .into_iter()
-                .any(|(_, ask)| ask.read.is_some() && self.review_ask(&ask.sent).is_some()),
+            reviews: calls.into_iter().any(|(_, ask)| {
+                ask.read.is_some() && self.review_ask(&ask.sent).is_some()
+            }),
         }
     }
 }

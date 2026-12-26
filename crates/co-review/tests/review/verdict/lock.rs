@@ -2,20 +2,51 @@
 //! the lock however long it waited for it, so no co command waiting on the
 //! lock waits on GitHub too.
 
-use std::cell::Cell;
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    time::Duration,
+};
 
-use co_core::{Decision, PullRequestRef, Sha, Verdict};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
-use co_github::carry::FRESH;
-use co_github::{Carry, CarryError, Compare, Known, Tips};
+use co_core::{
+    Decision,
+    PullRequestRef,
+    Sha,
+    Verdict,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        HEAD,
+        URL,
+        commit_id,
+        verdict_of,
+    },
+};
+use co_github::{
+    Carry,
+    CarryError,
+    Compare,
+    Known,
+    Tips,
+    carry::FRESH,
+};
 use co_review::verdict::Judgment;
-use co_store::store::{Store, StoreError};
-use co_store::task::Carries;
+use co_store::{
+    store::{
+        Store,
+        StoreError,
+    },
+    task::Carries,
+};
 
-use super::{Bench, OLD};
-use crate::fixture::{Outcome, member};
+use super::{
+    Bench,
+    OLD,
+};
+use crate::fixture::{
+    Outcome,
+    member,
+};
 
 /// The tip of the PR's base branch.
 const TIP: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -48,7 +79,8 @@ impl<'g> Watched<'g> {
         let before = read(self.github);
         let answer = ask(&mut self.carry);
         if self.store.is_written() {
-            self.under_lock.set(self.under_lock.get() + read(self.github) - before);
+            self.under_lock
+                .set(self.under_lock.get() + read(self.github) - before);
         }
         answer
     }
@@ -61,15 +93,29 @@ impl Carries for Watched<'_> {
         self.read(|carry| carry.heads(url, sha))
     }
 
-    fn kept(&mut self, url: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(
+        &mut self,
+        url: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         self.read(|carry| carry.kept(url, sha, verdict))
     }
 
-    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, CarryError> {
+    fn on_base(
+        &mut self,
+        _url: &PullRequestRef,
+        _verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
+    fn reads_on(
+        &mut self,
+        _url: &PullRequestRef,
+        _before: &Verdict,
+        _after: &Verdict,
+    ) -> Result<bool, CarryError> {
         Ok(true)
     }
 
@@ -89,9 +135,19 @@ impl Carries for Watched<'_> {
 /// The GitHub reads the carry took under the store lock for `key`'s `decision` at `sha`, after the peer's `earlier`
 /// verdict. PR 9 is at [`HEAD`] on the base tip [`TIP`], with [`OLD`] one of its commits. Every parents read fails, so
 /// no answer is kept on disk, and the write waits longer than `FRESH` for the lock.
-fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -> Outcome<usize> {
+fn read_under_lock(
+    earlier: Verdict,
+    key: &str,
+    decision: Decision,
+    sha: &str,
+) -> Outcome<usize> {
     let mut bench = Bench::shipped()?;
-    bench.github.prs.get_mut(URL).ok_or("PR 9 on GitHub")?.base_sha = Some(commit_id(TIP));
+    bench
+        .github
+        .prs
+        .get_mut(URL)
+        .ok_or("PR 9 on GitHub")?
+        .base_sha = Some(commit_id(TIP));
     bench.github.older.insert(URL.into(), vec![commit_id(OLD)]);
     bench.github.parents_fail = true;
     bench.github.compare_any = Some(Compare {
@@ -105,7 +161,13 @@ fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -
     let carry = Carry::new(
         &bench.github,
         Known::new(bench.folder.suite().root().join("known")),
-        Box::new(move || if store.is_written() { FRESH * 2 } else { Duration::ZERO }),
+        Box::new(move || {
+            if store.is_written() {
+                FRESH * 2
+            } else {
+                Duration::ZERO
+            }
+        }),
     );
     let under_lock = Cell::new(0);
     let watched = Watched {
@@ -130,24 +192,32 @@ fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -
 /// peer's verdict at [`OLD`] kept its lines, are read before the lock. Break: no warm before the write, the warm
 /// reading no ballots at the judged commit, or the carry not held through the write.
 #[test]
-fn a_verdict_at_the_live_head_reads_github_before_the_store_lock_and_none_under_it() -> Outcome {
+fn a_verdict_at_the_live_head_reads_github_before_the_store_lock_and_none_under_it()
+-> Outcome {
     let earlier = Verdict {
         sha: Some(commit_id(OLD)),
         base_sha: Some(commit_id(TIP)),
         ..verdict_of("developer", Decision::Approve)
     };
-    assert_eq!(read_under_lock(earlier, "developer", Decision::Approve, HEAD)?, 0);
+    assert_eq!(
+        read_under_lock(earlier, "developer", Decision::Approve, HEAD)?,
+        0
+    );
     Ok(())
 }
 
 /// The peer's verdict named [`HEAD`] the thread's head, and the developer's changes at [`OLD`] leaves it there: the
 /// turn at [`HEAD`], which `status.md` shows, is read before the lock. Break: the warm reading no turn.
 #[test]
-fn a_verdict_leaving_the_head_where_it_was_reads_its_turn_before_the_store_lock() -> Outcome {
+fn a_verdict_leaving_the_head_where_it_was_reads_its_turn_before_the_store_lock()
+-> Outcome {
     let earlier = Verdict {
         required: vec![vec!["developer".to_owned()]].into(),
         ..verdict_of("developer", Decision::Approve)
     };
-    assert_eq!(read_under_lock(earlier, "developer", Decision::Changes, OLD)?, 0);
+    assert_eq!(
+        read_under_lock(earlier, "developer", Decision::Changes, OLD)?,
+        0
+    );
     Ok(())
 }

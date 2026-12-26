@@ -3,19 +3,48 @@
 //! of the call that started the wait the time to deliver it. A message still unread once due ends the wait, but one
 //! whose text its conversation holds by then ends none: the model read it, or is about to.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Clock, CompanySession, MemberName, Refusal};
+use co_core::{
+    Clock,
+    CompanySession,
+    MemberName,
+    Refusal,
+};
 use jiff::Timestamp;
 
-use crate::answer::{Answer, Asking};
-use crate::envelope::{Arrived, WaitAsk, WaitRoute};
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{MessageId, Sent};
-use crate::messages::room::Room;
-use crate::msg::delivered::{Deliveries, Seen};
-use crate::msg::window::Window;
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::{
+        Arrived,
+        WaitAsk,
+        WaitRoute,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            MessageId,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::{
+        delivered::{
+            Deliveries,
+            Seen,
+        },
+        window::Window,
+    },
+};
 
 /// How long past its recipient's quiet window a message that prompts waits before it ends a wait, so a mod
 /// that delivers hands it to a session that is up first, and a session that read it is not woken again.
@@ -99,13 +128,22 @@ impl Wait {
     /// member's quiet window and [`GRACE`], or at once when `all` are due, while neither a stop nor a wake keeps the
     /// member. A notice that rides never ends a wait alone, and rides with one that does: while no message that prompts
     /// is unread, nothing of the company is read.
-    fn look(&self, asking: &Asking, unread: Vec<Sent>, now: Timestamp, all: bool) -> Look {
+    fn look(
+        &self,
+        asking: &Asking,
+        unread: Vec<Sent>,
+        now: Timestamp,
+        all: bool,
+    ) -> Look {
         if !unread.iter().any(Sent::prompts) {
             return Look::Until(None);
         }
         let member = &asking.member;
         let company = self.hearing.look();
-        let heard: Vec<Sent> = unread.into_iter().filter(|sent| company.heard(sent)).collect();
+        let heard: Vec<Sent> = unread
+            .into_iter()
+            .filter(|sent| company.heard(sent))
+            .collect();
         let window = Window {
             quiet: company.quiet(member),
             rushes: |sent: &Sent| company.rushes(sent),
@@ -146,14 +184,20 @@ impl Answer<WaitRoute> for Wait {
         let started = Instant::now();
         let ends = started + ask.poll.min(WaitRoute::POLL);
         let mut opens = ask.first.then(|| ends.min(started + self.every));
-        let unread = |mailroom: &Mailroom| -> Vec<Sent> { mailroom.inbox(member.as_str()).unread().cloned().collect() };
+        let unread = |mailroom: &Mailroom| -> Vec<Sent> {
+            mailroom.inbox(member.as_str()).unread().cloned().collect()
+        };
         let mut looked: Option<Vec<MessageId>> = None;
         let mut next = Instant::now();
         loop {
             let found = self
                 .room
                 .wait_as(member.as_str(), next, |mailroom| {
-                    let ids: Vec<MessageId> = mailroom.inbox(member.as_str()).unread().map(|sent| sent.id).collect();
+                    let ids: Vec<MessageId> = mailroom
+                        .inbox(member.as_str())
+                        .unread()
+                        .map(|sent| sent.id)
+                        .collect();
                     (looked.as_ref() != Some(&ids)).then(|| unread(mailroom))
                 })
                 .unwrap_or_else(|| self.room.read(unread));
@@ -167,13 +211,20 @@ impl Answer<WaitRoute> for Wait {
                     let all = opens.take().is_some();
                     let mut look = self.look(asking, found.clone(), now, all);
                     if matches!(look, Look::Due(_)) {
-                        let settled = self.deliveries.settle(asking, Seen::In(None), &self.room, now.into());
+                        let settled = self.deliveries.settle(
+                            asking,
+                            Seen::In(None),
+                            &self.room,
+                            now.into(),
+                        );
                         if settled.read {
                             looked = None;
                             continue;
                         }
                         if !settled.landed.is_empty() {
-                            let rest = found.into_iter().filter(|sent| !settled.landed.contains(&sent.id));
+                            let rest = found
+                                .into_iter()
+                                .filter(|sent| !settled.landed.contains(&sent.id));
                             look = self.look(asking, rest.collect(), now, all);
                         }
                     }
@@ -186,8 +237,10 @@ impl Answer<WaitRoute> for Wait {
             if at >= ends {
                 return Ok(None);
             }
-            let by_clock = until.and_then(|until| Duration::try_from(until.duration_since(now)).ok());
-            let again = prompts.then(|| at + by_clock.unwrap_or(self.every).min(self.every));
+            let by_clock = until
+                .and_then(|until| Duration::try_from(until.duration_since(now)).ok());
+            let again =
+                prompts.then(|| at + by_clock.unwrap_or(self.every).min(self.every));
             next = ends.min(again.unwrap_or(ends)).min(opens.unwrap_or(ends));
         }
     }

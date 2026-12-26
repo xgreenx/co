@@ -1,19 +1,43 @@
 //! `page.steps`: the steps of the flow that one task went through, each with its time.
 
 use crate::OneTask;
-use std::slice;
-use std::sync::Arc;
+use std::{
+    slice,
+    sync::Arc,
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal};
+use co_core::{
+    At,
+    Refusal,
+    company::OWNER_WORD,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_messages::members::KeptStaff;
 use co_shown::Screens;
-use co_store::raised::{Stands, TaskQuestions, TellsQuestions};
-use co_store::task::{Step, Stepped, Task};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    raised::{
+        Stands,
+        TaskQuestions,
+        TellsQuestions,
+    },
+    task::{
+        Step,
+        Stepped,
+        Task,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::reader::{Links as _, Reader};
+use crate::reader::{
+    Links as _,
+    Reader,
+};
 
 /// `page.steps`: a task's steps.
 pub struct StepsRoute;
@@ -98,8 +122,10 @@ impl Serves for TaskSteps {
             };
             Some((known.title.clone(), known.repos(), walked))
         })?;
-        let (title, repos, walked) =
-            known.map_or_else(Default::default, |(title, repos, walked)| (Some(title), repos, walked));
+        let (title, repos, walked) = known
+            .map_or_else(Default::default, |(title, repos, walked)| {
+                (Some(title), repos, walked)
+            });
         reader.may_show(StepsRoute::NAME, &task, title.as_deref(), &repos)?;
         Ok(walked)
     }
@@ -118,7 +144,10 @@ impl Walking<'_> {
         let mut stays: Vec<&Stepped> = self.task.steps.iter().collect();
         stays.dedup_by_key(|stay| stay.step);
         let ends = stays.iter().skip(1).map(|next| Some(next.at)).chain([None]);
-        let taken = stays.iter().zip(ends).filter(|(stay, _)| stay.step != Step::Done);
+        let taken = stays
+            .iter()
+            .zip(ends)
+            .filter(|(stay, _)| stay.step != Step::Done);
         taken
             .map(|(stay, ended)| {
                 let time = Span {
@@ -128,7 +157,10 @@ impl Walking<'_> {
                 Walk {
                     step: stay.step,
                     time,
-                    logged_waits: waits.iter().filter_map(|wait| wait.within(time)).collect(),
+                    logged_waits: waits
+                        .iter()
+                        .filter_map(|wait| wait.within(time))
+                        .collect(),
                 }
             })
             .collect()
@@ -136,7 +168,12 @@ impl Walking<'_> {
 
     /// The steps that the task has before it.
     fn ahead(&self) -> Vec<Step> {
-        let after = self.task.walk().iter().copied().filter(|step| *step > self.task.step());
+        let after = self
+            .task
+            .walk()
+            .iter()
+            .copied()
+            .filter(|step| *step > self.task.step());
         after.filter(|step| *step != Step::Done).collect()
     }
 
@@ -158,7 +195,10 @@ impl Walking<'_> {
         for next in open {
             match waits.last_mut() {
                 Some(last) if last.ended.is_none_or(|ended| next.started <= ended) => {
-                    last.ended = last.ended.zip(next.ended).map(|(last, next)| last.max(next));
+                    last.ended = last
+                        .ended
+                        .zip(next.ended)
+                        .map(|(last, next)| last.max(next));
                 }
                 _ => waits.push(next),
             }

@@ -1,19 +1,48 @@
 //! `order`: the orders by which work is offered, printed for all and written by the manager.
 
-use std::io::{self, Write as _};
-use std::num::NonZeroUsize;
+use std::{
+    io::{
+        self,
+        Write as _,
+    },
+    num::NonZeroUsize,
+};
 
-use clap::{ArgGroup, Args, Subcommand, ValueEnum};
-use co_core::{Refusal, TaskId};
-use co_messages::question::About;
-use co_messages::queue::QueueCheck;
+use clap::{
+    ArgGroup,
+    Args,
+    Subcommand,
+    ValueEnum,
+};
+use co_core::{
+    Refusal,
+    TaskId,
+};
+use co_messages::{
+    question::About,
+    queue::QueueCheck,
+};
 use co_review::order::Set;
-use co_store::order::{Base, End, Subtask};
-use co_store::store::Store;
+use co_store::{
+    order::{
+        Base,
+        End,
+        Subtask,
+    },
+    store::Store,
+};
 
-use crate::cmd::msg::BodyFile;
-use crate::cmd::pages::{Ordered, Which};
-use crate::{Checked, Company};
+use crate::{
+    Checked,
+    Company,
+    cmd::{
+        msg::BodyFile,
+        pages::{
+            Ordered,
+            Which,
+        },
+    },
+};
 
 /// `co order [<task>]` and `co order set`.
 #[derive(Debug, Args)]
@@ -76,12 +105,18 @@ impl OrderArgs {
     }
 
     /// Prints the order, or writes the one given and prints what the list did not name.
-    pub fn run<C>(self, company: &Company<'_>, checked: &Checked<C>) -> Result<String, Refusal>
+    pub fn run<C>(
+        self,
+        company: &Company<'_>,
+        checked: &Checked<C>,
+    ) -> Result<String, Refusal>
     where
         C: crate::Command,
     {
         match self.command {
-            Some(OrderCommand::Set(set)) => Ok(set.write(company, company.store(checked)?)?.to_string()),
+            Some(OrderCommand::Set(set)) => {
+                Ok(set.write(company, company.store(checked)?)?.to_string())
+            }
             Some(OrderCommand::Unset(UnsetArgs { row, base })) => {
                 let mut co = company.acting(company.store(checked)?)?;
                 Ok(co.unset_place(&row, base)?.to_string())
@@ -104,14 +139,27 @@ impl OrderArgs {
 
 impl SetArgs {
     fn write(self, company: &Company<'_>, store: &Store) -> Result<Set, Refusal> {
-        let list = self.file.as_ref().map(BodyFile::read).transpose()?.unwrap_or_default();
+        let list = self
+            .file
+            .as_ref()
+            .map(BodyFile::read)
+            .transpose()?
+            .unwrap_or_default();
         let mut co = company.acting(store)?;
         Ok(match (self.about, self.at) {
-            (Some(About { task, row: Some(row) }), Some(place)) => {
+            (
+                Some(About {
+                    task,
+                    row: Some(row),
+                }),
+                Some(place),
+            ) => {
                 let row = row.to_string();
                 co.set_place(&Subtask { task, row }, place, self.base)?
             }
-            (Some(About { task, row: None }), None) => co.order_rows(&task, &list, self.base)?,
+            (Some(About { task, row: None }), None) => {
+                co.order_rows(&task, &list, self.base)?
+            }
             (None, None) => co.order_board(&list, self.base)?,
             (_, Some(_)) => {
                 return Err(Refusal::new(

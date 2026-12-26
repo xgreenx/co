@@ -2,11 +2,21 @@
 
 use std::time::Duration;
 
-use co_core::daemon::Route;
-use co_core::{At, MemberName, TaskId};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    MemberName,
+    TaskId,
+    daemon::Route,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::envelope::{Kind, MessageId};
+use crate::envelope::{
+    Kind,
+    MessageId,
+};
 
 /// `msg.traffic`: the open asks and the messages of the last two days.
 pub struct TrafficRoute;

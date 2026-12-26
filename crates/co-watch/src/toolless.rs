@@ -2,19 +2,34 @@
 //! lacks them a pass later, and once more only after it had them again. A server answers seconds after a session began,
 //! so what the first pass misses may only be late.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::path::PathBuf;
-use std::time::Duration;
-use std::{fs, io, mem};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    fs,
+    io,
+    mem,
+    path::PathBuf,
+    time::Duration,
+};
 
 use co_core::IfThere as _;
 use co_session::transcript::Transcript;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
-use crate::safeguards::Staffed;
+use crate::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    safeguards::Staffed,
+};
 
 /// How often the transcripts are read.
 const EVERY: Duration = Duration::from_secs(10 * 60);
@@ -42,7 +57,12 @@ pub struct Read(BTreeMap<PathBuf, (u64, BTreeMap<String, Option<bool>>)>);
 impl Read {
     /// Whether the session of `transcript` has a tool of `server`; none where it does not say. One that did not grow
     /// since the read `before` says what it said then.
-    fn has(&mut self, before: &Read, transcript: &Transcript, server: &str) -> io::Result<Option<bool>> {
+    fn has(
+        &mut self,
+        before: &Read,
+        transcript: &Transcript,
+        server: &str,
+    ) -> io::Result<Option<bool>> {
         let path = transcript.path();
         let length = fs::metadata(path).if_there()?.map_or(0, |meta| meta.len());
         let said = before.0.get(path).filter(|(then, _)| *then == length);
@@ -70,7 +90,11 @@ impl<S: Staffed + Send + 'static, G: Given + Send + 'static> Duty for Toolless<S
     type Error = Infallible;
 
     /// A transcript that does not read, and one that lists no tools yet, leave what the pass before knew.
-    fn pass(&mut self, told: &mut ToollessTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut ToollessTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         let servers = self.given.servers();
         let mut before = mem::take(&mut told.0);
         let last = mem::take(&mut self.read);

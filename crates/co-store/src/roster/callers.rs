@@ -1,6 +1,10 @@
 //! Who runs a process, as the records of its machine tell it.
 
-use co_core::{LauncherRoots, Proc, SessionRecords};
+use co_core::{
+    LauncherRoots,
+    Proc,
+    SessionRecords,
+};
 
 /// Who runs a process: the Claude Code session above it, else the harness member whose launcher it descends from.
 #[derive(Clone)]

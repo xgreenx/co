@@ -1,19 +1,52 @@
 //! `co slack --door`: the application itself. It holds the tokens and the key, and reaches the team through its door
 //! alone.
 
-use std::convert::Infallible;
-use std::env;
-use std::ffi::OsStr;
-use std::fmt::Display;
-use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    convert::Infallible,
+    env,
+    ffi::OsStr,
+    fmt::Display,
+    fs,
+    io::{
+        self,
+        ErrorKind,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+};
 
-use co_core::daemon::Socket;
-use co_core::{Approvals, At, CommandRunner, Env, Refusal, System};
-use co_reader::{Answerer, ApiKey, Ask, AskError, Asking, Replied, ReplyError};
-use co_slack::{Attendant, Book, ChatQuestion, Door, Mind, Patience, Slack, SlackHost, SlackSettings};
+use co_core::{
+    Approvals,
+    At,
+    CommandRunner,
+    Env,
+    Refusal,
+    System,
+    daemon::Socket,
+};
+use co_reader::{
+    Answerer,
+    ApiKey,
+    Ask,
+    AskError,
+    Asking,
+    Replied,
+    ReplyError,
+};
+use co_slack::{
+    Attendant,
+    Book,
+    ChatQuestion,
+    Door,
+    Mind,
+    Patience,
+    Slack,
+    SlackHost,
+    SlackSettings,
+};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 
@@ -78,8 +111,17 @@ impl Answers {
 
     /// The command line that serves the look-ups of an answer.
     fn server(&self) -> Vec<String> {
-        let (co, git) = (self.co.display().to_string(), self.git.display().to_string());
-        vec![co, "slack".to_owned(), "look".to_owned(), "--git".to_owned(), git]
+        let (co, git) = (
+            self.co.display().to_string(),
+            self.git.display().to_string(),
+        );
+        vec![
+            co,
+            "slack".to_owned(),
+            "look".to_owned(),
+            "--git".to_owned(),
+            git,
+        ]
     }
 }
 
@@ -115,15 +157,17 @@ impl Application {
         let env = ctx.company.env();
         let program = |name: &str| {
             let path = env.0.get(OsStr::new(name)).map(PathBuf::from);
-            path.filter(|path| path.is_absolute())
-                .ok_or_else(|| refused(&format_args!("{name} names no program by its whole path")))
+            path.filter(|path| path.is_absolute()).ok_or_else(|| {
+                refused(&format_args!("{name} names no program by its whole path"))
+            })
         };
         let answers = Answers {
             runner: Arc::new(System::default()),
             claude: program(CLAUDE)?,
             git: program(GIT)?,
             co: env::current_exe().map_err(|error| refused(&error))?,
-            key: ApiKey::read(&folder).map_err(|error| refused(&format_args!("the API key: {error}")))?,
+            key: ApiKey::read(&folder)
+                .map_err(|error| refused(&format_args!("the API key: {error}")))?,
             home: folder.join(SESSIONS),
             env: env.clone(),
             approvals: ctx.company.config()?.approvals.clone(),
@@ -143,13 +187,16 @@ impl Application {
         let Application { folder, answers } = self;
         let approvals = answers.approvals.clone();
         let team = Door::at(Socket::at(door).map_err(|error| refused(&error))?);
-        let slack = Slack::open(SlackHost::Slack, &folder, Path::new(CURL)).map_err(|error| refused(&error))?;
-        let book = Book::open(&folder, At::from(Timestamp::now())).map_err(|error| refused(&error))?;
+        let slack = Slack::open(SlackHost::Slack, &folder, Path::new(CURL))
+            .map_err(|error| refused(&error))?;
+        let book = Book::open(&folder, At::from(Timestamp::now()))
+            .map_err(|error| refused(&error))?;
         // The record is this process's alone from here, so no other application's session reads there.
-        answers
-            .clear_home()
-            .map_err(|error| refused(&format_args!("{}: {error}", answers.home.display())))?;
-        let attendant = Attendant::new(slack, book, team, answers, approvals).map_err(|error| refused(&error))?;
+        answers.clear_home().map_err(|error| {
+            refused(&format_args!("{}: {error}", answers.home.display()))
+        })?;
+        let attendant = Attendant::new(slack, book, team, answers, approvals)
+            .map_err(|error| refused(&error))?;
         tracing::info!("co slack: up");
         Arc::new(attendant)
             .run(&folder, Patience::default())
