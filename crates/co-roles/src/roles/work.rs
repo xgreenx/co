@@ -444,6 +444,29 @@ impl Found {
     }
 }
 
+/// The folder in which each member has its work folder, and what starts the git that lists the changed files there.
+#[derive(Clone)]
+pub struct Folders<'a> {
+    /// The folder.
+    pub work: PathBuf,
+    /// What starts git.
+    pub runner: &'a dyn CommandRunner,
+}
+
+impl<'a> Folders<'a> {
+    /// The work folder of member `name`, or why it is refused.
+    pub fn of(&self, name: &MemberName) -> Result<Folder<'a>, WorkError> {
+        let path = self.work.join(name.as_str());
+        if path.is_symlink() {
+            return Err(WorkError::Link(path));
+        }
+        Ok(Folder {
+            path,
+            runner: self.runner,
+        })
+    }
+}
+
 /// One session's work folder.
 #[derive(Clone)]
 pub struct Folder<'a> {
@@ -451,17 +474,7 @@ pub struct Folder<'a> {
     runner: &'a dyn CommandRunner,
 }
 
-impl<'a> Folder<'a> {
-    /// The work folder of member `name` under `work`, whose changed files a git that `runner` starts lists; or why it is
-    /// refused.
-    pub fn new(name: &MemberName, work: &Path, runner: &'a dyn CommandRunner) -> Result<Folder<'a>, WorkError> {
-        let path = work.join(name.as_str());
-        if path.is_symlink() {
-            return Err(WorkError::Link(path));
-        }
-        Ok(Folder { path, runner })
-    }
-
+impl Folder<'_> {
     /// Removes the folder, each linked worktree of a repository outside it through that repository; none when there is
     /// no folder. Refuses, removing nothing, while it holds unsaved work.
     pub fn remove(&self) -> Result<Option<PathBuf>, WorkError> {
