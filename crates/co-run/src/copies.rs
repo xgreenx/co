@@ -13,6 +13,7 @@ use serde::Deserialize;
 use toml::ser::Error as NotToml;
 use toml::{Table, Value};
 
+use crate::cache::PORT;
 use crate::entry::What;
 use crate::lanes::Lane;
 use crate::room::{Output, Room, RoomError};
@@ -110,6 +111,11 @@ impl Copies {
             repo: repo.clone(),
             building,
         }
+    }
+
+    /// The port of the compiler's cache that the settings name for its runs.
+    pub(crate) fn cache_port(&self) -> Option<u16> {
+        self.building.env.get(PORT)?.parse().ok()
     }
 
     pub(crate) fn at(&self, lane: Lane, place: usize) -> Copy {

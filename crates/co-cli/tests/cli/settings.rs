@@ -1296,9 +1296,14 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     );
     let said = co(&["settings", "check"], root)?.0;
     assert!(
-        !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
+        said.contains("\"Read(~/shut/**)\"")
+            && !said.contains(differs)
+            && said.contains("the lock: ~/gone is not there"),
         "{said}"
     );
+    let rules = checkout.0.path().join(".claude/settings.json");
+    let ruled = r#"{"permissions": {"deny": ["Read(~/shut/**)", "Read(~/gone)"]},"#;
+    fs::write(&rules, fs::read_to_string(&rules)?.replacen('{', ruled, 1))?;
     symlink("/", home.path().join("shut/out"))?;
     let run = |args: &[&str], root: Option<&Path>| {
         let mut run = Command::new(installed.program()?);
@@ -1332,6 +1337,12 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
         assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
     }
+    fs::remove_dir_all(home.path().join("shut"))?;
+    let gone = "~/shut stood there and is gone";
+    let checked = run(&["settings", "check"], root)?;
+    assert!(String::from_utf8(checked.stdout)?.contains(gone));
+    let laid = run(&["settings", "lay", "--lock"], root)?;
+    assert!(laid.status.code() == Some(1) && String::from_utf8(laid.stderr)?.contains(gone));
     Ok(())
 }
 
@@ -1658,7 +1669,8 @@ fn a_head_hides_no_file_from_the_check() -> Outcome {
     Ok(())
 }
 
-/// Breaks: move it past a file changed by hand, a version under way, a merge that says not yet, or a fault that it has not.
+/// Breaks: move it past a file changed by hand, a version under way, a merge that says not yet, or a fault that it has not;
+/// tell one fault in other words after each merge.
 #[test]
 fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     let origin = Origin::open()?;
@@ -1712,6 +1724,12 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
         return Err("a fault of the settings".into());
     };
     assert!(why.contains(STALE.1), "{why}");
+    origin.commit("main", "docs/org.md", "A line beside it.\n")?;
+    assert_eq!(
+        origin.follows()?,
+        Followed::Held(why),
+        "one fault, whatever merged since"
+    );
     let mended = fs::read_to_string(at.join("build/templates/brief/developer.md"))?.replacen(STALE.0, "", 1);
     fs::write(at.join("build/templates/brief/developer.md"), mended)?;
     Origin::git(at, &["commit", "--quiet", "--all", "--message", "mended"])?;

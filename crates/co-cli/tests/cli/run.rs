@@ -1267,3 +1267,55 @@ fn a_stand_in_s_queued_call_ends_without_a_result_and_a_light_one_with_its_own()
         "cargo test -p engine a_name\ncargo metadata --no-deps\n"
     );
 }
+
+/// Break: read every task's log to compute `caller.leads` during `co run add`, read the staff log more than once, or
+/// scan all tasks when `--task` and `--row` name a row excepted from a partial hold.
+#[test]
+fn add_reads_no_task_logs_and_reads_the_staff_once() {
+    let case = Case::new();
+    for number in 0..5 {
+        case.folder
+            .create(&format!("Other {number}"), &session("local_manager"));
+    }
+    let counts = |args: &[&str]| -> (u64, u64) {
+        let mut command = case.command(&case.path("clone"), "ada", args);
+        command.env("RUST_LOG", "co_cli=debug");
+        let output = command.output().expect("co runs");
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let used = stderr
+            .lines()
+            .find_map(|line| {
+                line.split_once("what the command asked of the system ")
+                    .map(|(_, rest)| rest)
+            })
+            .expect("the counts line");
+        let count = |name: &str| -> u64 {
+            used.split(' ')
+                .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+                .and_then(|value| value.parse().ok())
+                .expect("a count")
+        };
+        (count("files"), count("looks"))
+    };
+
+    let (files, looks) = counts(&["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+    case.ended(1);
+    assert_eq!((files, looks), (1, 0), "only staff/events.jsonl once, zero task looks");
+
+    case.plans();
+    case.holds_but(&["Brakes"]);
+    let (files, looks) = counts(&[
+        "add", "--task", &case.task, "--row", "Brakes", "--", "cargo", "test", "-p", "engine", "a_name",
+    ]);
+    case.ended(2);
+    assert_eq!(
+        (files, looks),
+        (2, 0),
+        "only staff/events.jsonl and the named task's plan.md, zero task looks"
+    );
+}

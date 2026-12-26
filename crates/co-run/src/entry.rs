@@ -4,9 +4,10 @@ use std::fmt;
 use std::path::PathBuf;
 
 use co_core::{At, ProcessStart, Repo, Sha, TaskId};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::cache::SlowServer;
 use crate::lanes::Lane;
 
 /// The version of the file.
@@ -80,6 +81,9 @@ pub struct Entry {
     /// Whether it went quietly then: by itself, with one job.
     #[serde(default)]
     pub quiet: bool,
+    /// The server of the compiler's cache that it passed by, which would have compiled on the slow cores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_server: Option<SlowServer>,
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
@@ -87,6 +91,19 @@ pub struct Entry {
     pub ended: Option<At>,
     /// How it ended.
     pub end: Option<End>,
+}
+
+impl Entry {
+    /// How long it took, where it is one of `what` that went its usual way to an end of its own.
+    pub(crate) fn took_as(&self, what: &What) -> Option<SignedDuration> {
+        let own = &self.what;
+        let same = own.command == what.command && own.lane == what.lane && own.repo == what.repo;
+        let ended = matches!(self.end, Some(End::Passed | End::Failed(_)));
+        if !same || !ended || self.quiet {
+            return None;
+        }
+        Some(Timestamp::from(self.ended?).duration_since(self.started?.into()))
+    }
 }
 
 /// A try on another machine that was closed, silent or lost.

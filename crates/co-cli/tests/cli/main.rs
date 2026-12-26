@@ -62,6 +62,7 @@ mod pushing;
 mod queue;
 mod ran;
 mod reading;
+mod records;
 mod rehearsal;
 mod renamed;
 mod repaired;

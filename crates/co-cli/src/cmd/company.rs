@@ -57,7 +57,7 @@ use co_review::pr_row::{Mended, OpenRow, RowLine, RowOfPr};
 use co_review::split::Needs;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{Directory, Roster, Session};
+use co_store::roster::{Roster, Session};
 use co_store::spec::Spec;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -488,17 +488,22 @@ impl Post<'_, '_> {
         }
     }
 
-    /// Tells the task's team leads but `taker`, else its managers, as `co`'s directory names them, that `taker` took
+    /// Tells the task's team leads but `taker`, else its managers, as `co`'s staff names them, that `taker` took
     /// `row`, and the member it named, where that is another.
     fn taken(&mut self, co: &Company<'_>, took: &Took, taker: &str) -> Result<(), Refusal> {
         let Took { task, row, .. } = took;
-        let directory = Directory::load(co.store)?;
         let staff = co.store.roster()?;
+        let label = staff
+            .by_session(taker)
+            .map(|member| member.name.as_str())
+            .or_else(|| task.names.get(taker).map(String::as_str))
+            .filter(|name| !name.is_empty())
+            .unwrap_or(taker);
         let with = took
             .with()
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
-        let text = format!("{}: {} took row {}{with}.", task.id, directory.label(taker), row.id());
+        let text = format!("{}: {label} took row {}{with}.", task.id, row.id());
         let above = Post::above(task, &staff, taker);
         for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;

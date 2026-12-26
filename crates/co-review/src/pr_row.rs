@@ -7,7 +7,7 @@ use co_store::roster::Roster;
 use co_store::task::{Recorded, Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Plan, Row, Waits};
 
-use crate::company::{Company, CompanyError, Took};
+use crate::company::{Company, CompanyError, QuestionTasks as _, Took};
 use crate::take::Taking;
 use crate::wanted::Wanted;
 
@@ -325,21 +325,19 @@ impl Company<'_> {
         pr: &PullRequestRef,
         named: Option<OpenRow>,
     ) -> Result<RowOfPr, CompanyError> {
-        let store = self.store;
         let limits = self.build.limits()?;
-        let told = self.questions_of(&store.tasks()?.tasks)?;
-        store.write(|write| {
+        self.write_with_questions(|co, write, asked| {
             // A stop is written under the same lock, so none comes between this read and the link's record.
-            let roster = self.staff()?;
+            let roster = co.staff()?;
             let task = write.load(task_id.as_str())?;
-            let member = task.member_id(&self.session.id);
+            let member = task.member_id(&co.session.id);
             if task.prs.get(pr).is_none_or(|by| by != member) {
                 return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
             }
             let held = task.rows_of(pr);
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
-            let (row, beside) = match named {
-                Some(OpenRow { id, beside }) => (self.linkable_row((&task, &roster), &plan, &id)?, beside),
+            let (row, beside) = match &named {
+                Some(OpenRow { id, beside }) => (co.linkable_row((&task, &roster), &plan, id)?, beside.clone()),
                 None => {
                     if !held.is_empty() {
                         return Ok(RowOfPr::Named(held.to_vec()));
@@ -374,18 +372,20 @@ impl Company<'_> {
                 Some(OwnerCell::Took { .. }) | None => false,
             };
             let row = row.id().to_owned();
-            let begun = match roster.by_session(&self.session.id).filter(|_| begins) {
+            let begun = match roster.by_session(&co.session.id).filter(|_| begins) {
                 Some(member) => {
-                    let waits = Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &told)?;
+                    let listing = write.tasks()?;
+                    let told = asked.for_tasks(write.question_tasks(&listing.tasks)?)?;
+                    let waits = Waits::of(&listing.tasks, |id| write.plan(id), &told)?;
                     let taking = Taking {
                         member,
                         limits: &limits,
-                        staff: self.sharing(&roster, write.now()),
+                        staff: co.sharing(&roster, write.now()),
                         wanted: &Wanted::from(row.as_str()),
                         waits: &waits,
                         board: None,
                     };
-                    Begun::of(self.take_in(write, task_id, &taking))?
+                    Begun::of(co.take_in(write, task_id, &taking))?
                 }
                 None => Begun::Before,
             };
@@ -400,7 +400,7 @@ impl Company<'_> {
                     row: row.clone(),
                     beside: rows.clone(),
                 };
-                self.append(write, task_id.as_str(), named.into(), None)?;
+                co.append(write, task_id.as_str(), named.into(), None)?;
                 rows.push(row.clone());
             }
             Ok(begun.row(row, rows))
