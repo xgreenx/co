@@ -341,7 +341,8 @@ fn packages_stay_beside_a_lockfile_that_is_a_link_or_unknown_to_git() {
     assert_eq!(goes(), 0);
 }
 
-/// Break: tell it on the error side alone, and the list looks whole.
+/// Breaks: tell it on the error side alone, and the list looks whole; or take no answer for one that names no file, and a
+/// build folder goes that git may keep files of.
 #[test]
 fn a_clone_whose_index_does_not_read_is_listed_with_why() {
     let home = Home::new();
@@ -353,6 +354,14 @@ fn a_clone_whose_index_does_not_read_is_listed_with_why() {
         packages.stays[0].why.starts_with("it does not read: "),
         "{:?}",
         packages.stays
+    );
+    let builds = home.kind(KindName::Builds);
+    assert_eq!((builds.goes.len(), builds.stays.len()), (0, 1));
+    assert_eq!(builds.stays[0].name, TARGET);
+    assert!(
+        builds.stays[0].why.starts_with("it does not read: "),
+        "{:?}",
+        builds.stays
     );
 }
 
