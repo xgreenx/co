@@ -35,6 +35,7 @@ use co_messages::{
 use co_run::{
     End,
     Entry,
+    Heard,
     Lane,
     Runs,
     Seen,
@@ -345,6 +346,25 @@ impl RunEnds {
         format!("it built {}; ", FirstFew::<NAMED>::of(named))
     }
 
+    /// What a run that switched the guards of contracts off in turn found, as the message says it.
+    fn tried(&self, seen: &Seen) -> String {
+        let id = seen.entry.id;
+        let turn = seen.entry.what.in_turn.as_ref();
+        let Some(turn) = turn.filter(|_| seen.state == State::Ended(End::Passed)) else {
+            return String::new();
+        };
+        let log = self.runs.output(id).unwrap_or_else(|error| {
+            tracing::warn!(id, %error, "co_watch::runends::RunEnds::tried: a run's output does not read");
+            String::new()
+        });
+        let heard = turn.heard(&log).unwrap_or_default();
+        let missed = heard.iter().filter(|one| **one == Heard::Missed).count();
+        format!(
+            "no test misses {missed} of the {} guards that it switched off: run `co pr link` again, which asks about them; ",
+            turn.words.len()
+        )
+    }
+
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
     fn told(&self, seen: &Seen) -> Option<String> {
         let entry = &seen.entry;
@@ -359,8 +379,9 @@ impl RunEnds {
             .map(|failed| format!("{failed}; "))
             .unwrap_or_default();
         let output = format!(
-            "{failed}{}its output: {}",
+            "{failed}{}{}its output: {}",
             self.built(seen),
+            self.tried(seen),
             self.runs.log(entry.id).display()
         );
         let command = entry.what.command.join(" ");

@@ -63,7 +63,10 @@ use crate::{
     },
 };
 
-pub use self::contracts::Contracts;
+pub use self::contracts::{
+    Contracts,
+    Given,
+};
 
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.
 const EVERY: Duration = Duration::from_secs(60);

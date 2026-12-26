@@ -141,6 +141,7 @@ fn run(
         mac: None,
         server: None,
         part: None,
+        in_turn: None,
     };
     let entry = Entry {
         v: 1,

@@ -1,0 +1,177 @@
+//! Whether a test holds each guard that a change adds to a contract. A run on another machine switches each off in turn;
+//! its end is read when the lints are asked again.
+
+use std::path::Path;
+
+use co_core::{
+    CommandRunner,
+    Refusal,
+    Sha,
+};
+use co_lints::{
+    Linted,
+    Switched,
+};
+use co_run::{
+    End,
+    Entry,
+    Heard,
+    InTurn,
+    Lane,
+    Lanes,
+    State,
+    What,
+};
+use co_watch::lints::LintAsk;
+
+use crate::{
+    Company,
+    cmd::run::Queue,
+};
+
+/// How many guards one run tries: the job's first line holds a word for each.
+const MOST: usize = 300;
+/// What runs a project's tests.
+const TESTS: [&str; 2] = ["forge", "test"];
+
+/// The guards of a change, in the clone that holds it.
+pub(super) struct Guards<'c, 'e> {
+    pub(super) company: &'c Company<'e>,
+    pub(super) clone: &'c Path,
+    pub(super) runner: &'c dyn CommandRunner,
+}
+
+/// What is known of the guards of one project.
+enum Tried {
+    /// What the tests noticed of each.
+    Heard(Vec<Heard>),
+    /// Nothing yet, with the reason.
+    Not(String),
+}
+
+impl Tried {
+    fn going(id: u64, turn: &InTurn) -> Tried {
+        Tried::Not(format!(
+            "run {id} switches each of the {} off in turn; ask again once a message tells its end",
+            turn.words.len()
+        ))
+    }
+}
+
+impl Guards<'_, '_> {
+    /// The guards of `switched` that no test misses. The lint has looked once the runs for all of them have ended, where
+    /// `whole` says that each project was read.
+    pub(super) fn linted(
+        &self,
+        change: &LintAsk,
+        switched: &[Switched],
+        whole: bool,
+    ) -> Result<Linted, Refusal> {
+        let queue = Queue::of(self.company)?;
+        let mut linted = Linted::default();
+        let mut ended = whole;
+        for project in switched {
+            match self.tried(&queue, change, project)? {
+                Tried::Heard(heard) => {
+                    let of = |index: usize| heard.get(index).copied();
+                    linted
+                        .finds
+                        .extend(project.finds(|index| of(index) == Some(Heard::Missed)));
+                    let untried = project.words().len()
+                        - heard.iter().filter(|one| **one != Heard::Unsure).count();
+                    if untried > 0 {
+                        linted.unread.push(format!(
+                            "{untried} of the guards below ./{}: the tests came to no end without them, or there was no \
+                             time left",
+                            project.folder
+                        ));
+                    }
+                }
+                Tried::Not(why) => {
+                    ended = false;
+                    let line = format!("the guards below ./{}: {why}", project.folder);
+                    linted.unread.push(line);
+                }
+            }
+        }
+        linted.read.extend(ended.then(Switched::lint));
+        Ok(linted)
+    }
+
+    /// What the run over the guards of `project` told; it is added where there is none.
+    fn tried(
+        &self,
+        queue: &Queue<'_, '_>,
+        change: &LintAsk,
+        project: &Switched,
+    ) -> Result<Tried, Refusal> {
+        let mut words = project.words();
+        words.truncate(MOST);
+        let (head, tree) =
+            InTurn::trees(self.runner, self.clone, &change.head, &project.files)
+                .map_err(|why| Refusal::new(why.to_string()))?;
+        let turn = InTurn {
+            tree,
+            option: Switched::OPTION.to_owned(),
+            first: Switched::first(),
+            words,
+        };
+        let mut runs = queue.runs.newest()?;
+        let same = runs.find(|run| {
+            run.what.in_turn.as_ref() == Some(&turn)
+                && Path::new(&project.folder) == run.what.folder
+        });
+        let Some(Entry { id, .. }) = same else {
+            return self.add(queue, change, project, (head, turn));
+        };
+        Ok(match queue.runs.one(id)?.state {
+            State::Ended(End::Passed) => match turn.heard(&queue.runs.output(id)?) {
+                Some(heard) => Tried::Heard(heard),
+                None => Tried::Not(format!("run {id} told nothing of them")),
+            },
+            State::Waiting | State::AtLock | State::Running => Tried::going(id, &turn),
+            State::Ended(_) | State::Out { .. } | State::Died { .. } => {
+                Tried::Not(format!(
+                    "run {id} did not try them, and its output says why: {}",
+                    queue.runs.log(id).display()
+                ))
+            }
+        })
+    }
+
+    /// Adds the run, whose files are those of the tree `head` but for what `turn` lays.
+    fn add(
+        &self,
+        queue: &Queue<'_, '_>,
+        change: &LintAsk,
+        project: &Switched,
+        (head, turn): (Sha, InTurn),
+    ) -> Result<Tried, Refusal> {
+        let what = What {
+            owner: self.company.caller(self.company.reader()?)?,
+            task: None,
+            row: None,
+            repo: Some(change.repo.clone()),
+            clone: self.clone.to_owned(),
+            folder: project.folder.trim_end_matches('/').into(),
+            commit: Some(change.head.clone()),
+            tree: Some(head),
+            command: TESTS.map(str::to_owned).into(),
+            lane: Lane::Away,
+            front: None,
+            alone: false,
+            mac: None,
+            server: Some("it tries the tests of a change without its guards".to_owned()),
+            part: None,
+            in_turn: Some(turn.clone()),
+        };
+        if !Lanes::of(self.company.build())?.leaves(&what) {
+            return Ok(Tried::Not(format!(
+                "no other machine takes the runs of {}, and none here tries them",
+                change.repo
+            )));
+        }
+        queue.stopped(&what)?;
+        Ok(Tried::going(queue.start(what)?, &turn))
+    }
+}

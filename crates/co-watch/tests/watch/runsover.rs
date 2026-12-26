@@ -100,6 +100,7 @@ impl Desk {
             mac: None,
             server: None,
             part: None,
+            in_turn: None,
         };
         let now: Timestamp = NOW.parse().expect("a moment");
         self.duty.runs.add(what, At::from(now)).expect("a place")

@@ -142,7 +142,8 @@ use crate::{
 };
 
 /// A PR no task links yet.
-const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
+pub(crate) const NEW: &str =
+    concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
 /// Another PR a merge line names.
 const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/30");
 /// A PR from the same branch, linked after PR 31.
@@ -150,7 +151,7 @@ const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/p
 /// A PR of the repository whose list of licences the build's `consents.toml` names.
 const SHOP: &str = "https://github.com/ada/shop/pull/4";
 /// The branch the checkout and PR 31 share.
-const BRANCH: &str = "t-link";
+pub(crate) const BRANCH: &str = "t-link";
 
 /// What `gh pr view` prints of a PR.
 #[derive(Serialize)]
@@ -179,11 +180,11 @@ struct Author<'a> {
 
 /// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
 /// the messages its daemon took.
-struct Case {
-    folder: TaskFolder,
-    home: TempDir,
-    task: String,
-    tools: TempDir,
+pub(crate) struct Case {
+    pub(crate) folder: TaskFolder,
+    pub(crate) home: TempDir,
+    pub(crate) task: String,
+    pub(crate) tools: TempDir,
     /// Each message the daemon took, in order.
     sent: Arc<Mutex<Vec<Outgoing>>>,
     /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
@@ -198,7 +199,7 @@ impl Case {
     }
 
     /// The same with no daemon.
-    fn alone() -> Case {
+    pub(crate) fn alone() -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let home = short_home();
@@ -288,7 +289,7 @@ impl Case {
     }
 
     /// `co <args>` run by the member `local_<key>` from the folder `cwd`, with the stand-in tools first on PATH.
-    fn co(&self, key: &str, args: &[&str], cwd: &Path) -> Ran {
+    pub(crate) fn co(&self, key: &str, args: &[&str], cwd: &Path) -> Ran {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.tools.path().to_path_buf()];
         paths.extend(std::env::split_paths(&path));
@@ -323,7 +324,7 @@ impl Case {
 
     /// A stand-in `gh` that answers `pr view` with `head` on `base`, the compare and the default branch for PRs 31 and
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
-    fn gh(&self, head: &str, base: &str) {
+    pub(crate) fn gh(&self, head: &str, base: &str) {
         let author = Author {
             login: &APP_LOGIN,
             is_bot: false,

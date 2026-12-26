@@ -26,6 +26,14 @@ impl Kind {
             })
     }
 
+    /// Whether it is a function that changes nothing.
+    pub(crate) fn only_reads(&self) -> bool {
+        let name = self.name();
+        let kind = name.split_once('$').map_or(name, |(kind, _)| kind);
+        kind.starts_with("t_function_")
+            && (kind.ends_with("_view") || kind.ends_with("_pure"))
+    }
+
     /// Whether the call takes what it is a member of as its first argument.
     pub(crate) fn attached(&self) -> bool {
         self.name().contains("$attached_to$")
@@ -191,6 +199,18 @@ pub(crate) enum FunctionKind {
     Receive,
 }
 
+impl FunctionKind {
+    /// Its word in the language.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            FunctionKind::Constructor => "constructor",
+            FunctionKind::Fallback => "fallback",
+            FunctionKind::FreeFunction | FunctionKind::Function => "function",
+            FunctionKind::Receive => "receive",
+        }
+    }
+}
+
 /// What a function may do to the state.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -252,6 +272,7 @@ pub(crate) struct Invocation {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Path {
+    pub(crate) src: Place,
     pub(crate) referenced_declaration: Id,
 }
 

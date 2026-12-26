@@ -18,9 +18,11 @@ use co_core::{
     Sha,
 };
 use co_lints::{
+    InContracts,
     LintRules,
     Linted,
     Solidity,
+    Switched,
     Texts,
 };
 
@@ -28,6 +30,15 @@ use super::LintAsk;
 
 /// How long git may take.
 const GIT: Duration = Duration::from_secs(60);
+
+/// What was read of a change's contracts.
+#[derive(Debug)]
+pub struct Given {
+    /// It.
+    pub read: InContracts,
+    /// The top folder of the clone.
+    pub clone: PathBuf,
+}
 
 /// A folder in which contracts are read.
 pub struct Contracts<'c> {
@@ -40,20 +51,26 @@ pub struct Contracts<'c> {
 }
 
 impl Contracts<'_> {
-    /// What the lints say of `change`; none where `rules` ask nothing about contracts, the change touches none, or the
-    /// folder is in no clone that holds it.
-    pub fn linted(&self, change: &LintAsk, rules: &LintRules) -> Option<Linted> {
-        if !Solidity::asked(rules) {
+    /// What the contracts of `change` give; none where `rules` ask nothing about contracts, the change touches none, or
+    /// the folder is in no clone that holds it.
+    pub fn given(&self, change: &LintAsk, rules: &LintRules) -> Option<Given> {
+        if !Solidity::asked(rules) && !Switched::asked(rules) {
             return None;
         }
         let top = self.git(&["rev-parse", "--show-toplevel"]).ok()?;
         let clone = PathBuf::from(top.trim_end());
         let start = self.start(change)?;
         match self.read(&clone, &start, &change.head) {
-            Ok(linted) => linted,
-            Err(why) => Some(Linted {
-                unread: vec![format!("the contracts: {why}")],
-                ..Linted::default()
+            Ok(given) => given,
+            Err(why) => Some(Given {
+                read: InContracts {
+                    linted: Linted {
+                        unread: vec![format!("the contracts: {why}")],
+                        ..Linted::default()
+                    },
+                    ..InContracts::default()
+                },
+                clone,
             }),
         }
     }
@@ -70,7 +87,7 @@ impl Contracts<'_> {
         clone: &Path,
         start: &Sha,
         head: &Sha,
-    ) -> Result<Option<Linted>, RunError> {
+    ) -> Result<Option<Given>, RunError> {
         let (from, to) = (start.to_string(), head.to_string());
         let changed = self.git(&["diff", "--name-only", "--no-renames", &from, &to])?;
         if !changed.lines().any(Solidity::reads) {
@@ -82,7 +99,10 @@ impl Contracts<'_> {
             runner: self.runner,
         };
         let (before, after) = (self.texts(clone, start)?, self.texts(clone, head)?);
-        Ok(Some(contracts.linted(&before, &after)))
+        Ok(Some(Given {
+            read: contracts.read(&before, &after),
+            clone: clone.to_owned(),
+        }))
     }
 
     /// The files of `commit` that tell something of its contracts.

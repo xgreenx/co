@@ -4,6 +4,7 @@
 mod calls;
 mod code;
 mod compiler;
+mod guards;
 mod holes;
 mod stored;
 mod tree;
@@ -23,6 +24,7 @@ use std::{
 
 use co_core::CommandRunner;
 
+pub use self::guards::Switched;
 use self::{
     code::Code,
     compiler::{
@@ -30,6 +32,10 @@ use self::{
         Compiled,
         Project,
         Settings,
+    },
+    guards::{
+        Guards,
+        Sources,
     },
     holes::Hole,
     stored::Loosened,
@@ -77,6 +83,23 @@ struct Asks {
     says: String,
 }
 
+/// What a change's contracts give.
+#[derive(Debug, Default)]
+pub struct InContracts {
+    /// What the lints say that read them.
+    pub linted: Linted,
+    /// The projects to which the change adds a guard, each ready to have it switched off.
+    pub switched: Vec<Switched>,
+}
+
+/// What was read of one side of a project.
+#[derive(Default)]
+struct Looked {
+    finds: Vec<Found>,
+    guards: Guards,
+    sources: Sources,
+}
+
 /// One side of a project.
 struct Side<'s> {
     /// Its contracts, tests aside, by their paths below the project.
@@ -99,58 +122,82 @@ impl Solidity<'_> {
             .any(|lint| rules.mode(lint) != LintMode::Off)
     }
 
-    /// What the lints say of a change that had the files `before` and has the files `after`, those that
-    /// [`Solidity::reads`]. Where a project does not read, neither has looked.
-    pub fn linted(&self, before: &Texts, after: &Texts) -> Linted {
+    /// What a change gives that had the files `before` and has the files `after`, those that [`Solidity::reads`]. Where
+    /// a project does not read, no lint has looked.
+    pub fn read(&self, before: &Texts, after: &Texts) -> InContracts {
         let mut all = Linted::default();
-        for settings in after
-            .keys()
-            .filter(|path| Path::new(path).ends_with(SETTINGS))
-        {
-            let folder = settings.strip_suffix(SETTINGS).unwrap_or_default();
+        let mut switched = Vec::new();
+        for folder in Solidity::projects(after) {
             match self.project(folder, before, after) {
-                Ok(finds) => all.finds.extend(finds),
-                Err(why) => all
-                    .unread
-                    .push(format!("the contracts below ./{folder}: {why}")),
+                Ok((finds, guards)) => {
+                    all.finds.extend(finds);
+                    switched.extend(guards);
+                }
+                Err(why) => all.unread.push(Solidity::unread(folder, &why)),
             }
         }
         if all.unread.is_empty() {
             all.read = Solidity::LINTS.map(LintName::fixed).into();
         }
-        all
+        InContracts {
+            linted: all,
+            switched,
+        }
     }
 
-    /// What it adds to the project in `folder`, which ends in a slash or is empty.
+    /// The folder of each project that has a settings file in `texts`; it ends in a slash or is empty.
+    fn projects(texts: &Texts) -> impl Iterator<Item = &str> {
+        let settings = texts
+            .keys()
+            .filter(|path| Path::new(path).ends_with(SETTINGS));
+        settings.filter_map(|path| path.strip_suffix(SETTINGS))
+    }
+
+    /// Says that the project in `folder` did not read.
+    fn unread(folder: &str, why: &CompileError) -> String {
+        format!("the contracts below ./{folder}: {why}")
+    }
+
+    fn at(&self, folder: &str) -> Project<'_> {
+        Project {
+            folder: self.clone.join(folder),
+            home: self.home,
+            runner: self.runner,
+        }
+    }
+
+    /// What it adds to the project in `folder`, which ends in a slash or is empty: what the lints find, and the guards.
     fn project(
         &self,
         folder: &str,
         before: &Texts,
         after: &Texts,
-    ) -> Result<Vec<Found>, CompileError> {
-        let project = Project {
-            folder: self.clone.join(folder),
-            home: self.home,
-            runner: self.runner,
-        };
+    ) -> Result<(Vec<Found>, Option<Switched>), CompileError> {
+        let project = self.at(folder);
         let settings = project.settings()?;
         let before = Side::of(before, folder, &settings.src);
         let after = Side::of(after, folder, &settings.src);
         if before.texts == after.texts {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         }
-        let stood = before.finds(&project, &settings)?;
-        let mut stood: BTreeSet<(LintName, String)> = stood
+        let before = before.looked(&project, &settings)?;
+        let mut stood: BTreeSet<(LintName, String)> = before
+            .finds
             .into_iter()
             .map(|found| (found.lint, found.find.key))
             .collect();
-        let mut finds = after.finds(&project, &settings)?;
+        let Looked {
+            mut finds,
+            guards,
+            sources,
+        } = after.looked(&project, &settings)?;
         finds
             .retain(|found| !stood.remove(&(found.lint.clone(), found.find.key.clone())));
         for found in &mut finds {
             found.file.insert_str(0, folder);
         }
-        Ok(finds)
+        let switched = Switched::of(folder, guards.since(&before.guards), &sources);
+        Ok((finds, switched))
     }
 }
 
@@ -177,16 +224,23 @@ impl<'s> Side<'s> {
         }
     }
 
-    /// What the lints find in it, by file and line.
-    fn finds(
+    /// What the lints find in it, by file and line, and its guards.
+    fn looked(
         &self,
         project: &Project<'_>,
         settings: &Settings,
-    ) -> Result<Vec<Found>, CompileError> {
+    ) -> Result<Looked, CompileError> {
+        // solc refuses a question without files.
         if self.texts.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Looked::default());
         }
-        Ok(self.read(&project.trees(settings, &self.texts)?))
+        let trees = project.trees(settings, &self.texts)?;
+        let sources = Sources::of(project, &trees, self);
+        Ok(Looked {
+            finds: self.read(&trees),
+            guards: Guards::of(&trees, &sources, self),
+            sources,
+        })
     }
 
     /// What the lints find in `trees`, those of its files and of what they import.

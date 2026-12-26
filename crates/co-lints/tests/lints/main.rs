@@ -2,6 +2,7 @@
 
 mod apart;
 mod change;
+mod guards;
 mod rules;
 mod solidity;
 mod standing;

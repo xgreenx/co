@@ -25,6 +25,7 @@ use co_run::{
     End,
     Entry,
     GRACE,
+    InTurn,
     Lane,
     Out,
     Place,
@@ -99,6 +100,7 @@ impl Case {
             mac: None,
             server: None,
             part: None,
+            in_turn: None,
         }
     }
 
@@ -793,6 +795,24 @@ fn a_build_s_owner_hears_where_its_program_is() {
     case.end(cut, End::Failed(Some(101)));
     let [(_, text)] = case.told().try_into().expect("one notice");
     assert!(!text.contains("it built"), "{text}");
+}
+
+/// Break: say nothing of what the run found, or count the guards that a test noticed.
+#[test]
+fn a_run_that_switched_guards_off_tells_how_many_no_test_missed() {
+    let case = Case::new();
+    let what = What {
+        in_turn: Some(InTurn {
+            tree: "a".repeat(40).parse().expect("a tree"),
+            option: "--word".to_owned(),
+            first: "0".to_owned(),
+            words: ["1", "2", "3"].map(str::to_owned).into(),
+        }),
+        ..Case::what(ADA, &["forge", "test"])
+    };
+    let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 missed\n3 unsure\n";
+    let text = case.told_of(what, log, End::Passed);
+    assert!(text.contains("no test misses 1 of the 3 guards"), "{text}");
 }
 
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run

@@ -318,6 +318,7 @@ impl Machine {
             mac: None,
             server: None,
             part: None,
+            in_turn: None,
         }
     }
 

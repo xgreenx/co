@@ -23,6 +23,7 @@ use serde::{
 
 use crate::{
     cache::SlowServer,
+    in_turn::InTurn,
     lanes::Lane,
 };
 
@@ -66,6 +67,9 @@ pub struct What {
     /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
     #[serde(default)]
     pub part: Option<SignedDuration>,
+    /// The words its command gets in turn on another machine; none for a command that runs once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_turn: Option<InTurn>,
 }
 
 impl What {

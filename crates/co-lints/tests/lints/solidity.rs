@@ -20,11 +20,11 @@ use co_lints::{
 const CHECKS: &str = include_str!("contracts/Checks.sol");
 const HOLES: &str = include_str!("contracts/Holes.sol");
 const TREES: &str = include_str!("contracts/trees.json");
-const FORGE: &str =
+pub(crate) const FORGE: &str =
     r#"{"src":"src","remappings":[],"solc":"0.8.33","evm_version":"osaka"}"#;
 
 /// Stands in for forge, which prints its first text, and for solc, which prints its second whatever it is asked.
-struct Printed(&'static str, &'static str);
+pub(crate) struct Printed(pub(crate) &'static str, pub(crate) &'static str);
 
 impl CommandRunner for Printed {
     fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
@@ -42,24 +42,32 @@ impl CommandRunner for Printed {
 }
 
 impl Printed {
-    /// What a change from `before` to `after` adds, each a list of files with their texts, below `chain/`.
-    fn finds(&self, before: &[(&str, &str)], after: &[(&str, &str)]) -> Linted {
+    /// A clone whose project lies below `chain/`.
+    pub(crate) fn contracts(&self) -> Solidity<'_> {
         let home = Path::new(env!("CARGO_TARGET_TMPDIR"));
         let compiler = home.join(".svm/0.8.33");
         fs::create_dir_all(&compiler).expect("a folder");
         fs::write(compiler.join("solc-0.8.33"), "").expect("a file");
-        let texts = |files: &[(&str, &str)]| -> Texts {
-            let files = files.iter().chain(&[("foundry.toml", "")]);
-            files
-                .map(|(path, text)| (format!("chain/{path}"), (*text).to_owned()))
-                .collect()
-        };
-        let contracts = Solidity {
+        Solidity {
             clone: home,
             home,
             runner: self,
-        };
-        contracts.linted(&texts(before), &texts(after))
+        }
+    }
+
+    /// The texts of the project's `files`, with its settings.
+    pub(crate) fn texts(files: &[(&str, &str)]) -> Texts {
+        let files = files.iter().chain(&[("foundry.toml", "")]);
+        files
+            .map(|(path, text)| (format!("chain/{path}"), (*text).to_owned()))
+            .collect()
+    }
+
+    /// What a change from `before` to `after` adds, each a list of files with their texts.
+    fn finds(&self, before: &[(&str, &str)], after: &[(&str, &str)]) -> Linted {
+        self.contracts()
+            .read(&Printed::texts(before), &Printed::texts(after))
+            .linted
     }
 }
 

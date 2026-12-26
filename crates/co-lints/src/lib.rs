@@ -49,7 +49,9 @@ pub use lints::{
     LintsError,
 };
 pub use solidity::{
+    InContracts,
     Solidity,
+    Switched,
     Texts,
 };
 pub use standing::{

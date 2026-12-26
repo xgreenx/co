@@ -38,10 +38,8 @@ pub use door::{
     JOB,
     Relayed,
 };
-use git::{
-    Change,
-    Git,
-};
+use git::Change;
+pub(crate) use git::Git;
 pub use machine::{
     Machine,
     Parcel,
@@ -287,10 +285,15 @@ impl Away<'_> {
             )));
         }
         Away::for_mac(&git, &goes, &what.command)?;
+        let (commit, command) = match &what.in_turn {
+            Some(turn) => (git.commit(&goes, &turn.tree)?, turn.command(command)),
+            None => (goes, command),
+        };
         Ok(Job {
             repo: repo.clone(),
-            commit: goes,
-            shown: shows.then_some(files.shown.main),
+            commit,
+            // GitHub does not show the files that a run in turn lays.
+            shown: (shows && what.in_turn.is_none()).then_some(files.shown.main),
             command,
         })
     }

@@ -25,15 +25,20 @@ use co_lints::{
     Program,
     Reader,
     Sides,
+    Switched,
 };
 use co_review::diff::Whole;
 use co_watch::lints::{
     Contracts,
+    Given,
     LintAsk,
     LintRoute,
     Linter,
 };
 
+mod guards;
+
+use self::guards::Guards;
 use crate::{
     Checked,
     Command,
@@ -59,11 +64,25 @@ impl Company<'_> {
             home: self.home()?.path(),
             runner: &System::default(),
         };
-        let contracts = contracts.linted(&change, &self.lint_rules()?);
-        Ok(Some(match contracts {
-            Some(contracts) => linted.join(contracts),
-            None => linted,
-        }))
+        let rules = self.lint_rules()?;
+        let Some(Given { read, clone }) = contracts.given(&change, &rules) else {
+            return Ok(Some(linted));
+        };
+        let linted = linted.join(read.linted);
+        if !Switched::asked(&rules) {
+            return Ok(Some(linted));
+        }
+        let guards = Guards {
+            company: self,
+            clone: &clone,
+            runner: &System::default(),
+        };
+        let whole = linted.unread.is_empty();
+        Ok(Some(linted.join(guards.linted(
+            &change,
+            &read.switched,
+            whole,
+        )?)))
     }
 
     /// What they say of `change`, which nobody outside the company wrote.

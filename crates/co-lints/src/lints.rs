@@ -27,6 +27,8 @@ pub(crate) const FREE_FUNCTION: &str = "free-function";
 pub(crate) const LOOSENED_CHECK: &str = "loosened-check";
 /// The lint for the classic holes of a contract.
 pub(crate) const CONTRACT_HOLE: &str = "contract-hole";
+/// The lint for a check of a contract that no test misses.
+pub(crate) const UNTESTED_GUARD: &str = "untested-guard";
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -87,6 +89,13 @@ impl Lint {
         Lint {
             name: CONTRACT_HOLE,
             question: "What keeps somebody from using this against the contract or its users?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: UNTESTED_GUARD,
+            question: "Without this guard every test passes. Which test do you add, or why can the guard go?",
             starts: LintMode::Told,
             reads: &[".sol"],
             finds: Finds::InChange,

@@ -351,6 +351,7 @@ impl Case {
             mac: None,
             server: None,
             part: None,
+            in_turn: None,
         };
         let runs = Runs::at(self.queue.path()).unwrap();
         let place = runs.add(what, added.parse().unwrap()).unwrap();

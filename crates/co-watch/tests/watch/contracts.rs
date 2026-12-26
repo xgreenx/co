@@ -100,7 +100,8 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
             base: base.clone(),
             head: head.clone(),
         };
-        contracts.linted(&change, &settings(rules))
+        let given = contracts.given(&change, &settings(rules))?;
+        Some(given.read.linted)
     };
     let below = clone.join("below");
     let read = linted(&below, &base, &head, "").expect("they are read");

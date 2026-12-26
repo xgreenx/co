@@ -139,6 +139,7 @@ impl Queue {
                 mac: None,
                 server: None,
                 part: None,
+                in_turn: None,
             },
             added: at(added)?,
             process: None,
