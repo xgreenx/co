@@ -731,7 +731,12 @@ fn too_many_commits_for_a_list_is_the_daemons_last_word() {
             most: 250,
         }))
     });
-    let told = many.closed(&gh).pr_commits(&pr());
+    let reads = DaemonReads {
+        app: gh.gh().reading_with(Installed).app_alone(),
+        daemon: Some(many),
+        open: None,
+    };
+    let told = reads.pr_commits(&pr());
     assert!(
         matches!(told, Err(GitHubError::TooMany { most: 250, .. })),
         "{told:?}"
