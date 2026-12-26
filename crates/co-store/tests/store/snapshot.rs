@@ -117,6 +117,21 @@ fn a_snapshot_reads_the_tasks_its_branch_last_committed() -> Outcome {
     Ok(())
 }
 
+/// A log in parts reads whole from the branch too. Break: leave the parts out.
+#[test]
+fn a_log_in_parts_reads_whole_from_the_branch() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("first")?;
+    let whole = branch.store.load(&task)?;
+    let folder = branch.root.join(&task);
+    fs::rename(folder.join("events.jsonl"), folder.join("events-0001.jsonl"))?;
+    fs::write(folder.join("events.jsonl"), "")?;
+    let paths = ["events.jsonl", "events-0001.jsonl"].map(|name| format!("{task}/{name}"));
+    branch.root.commit_paths(&paths.each_ref().map(String::as_str), "a cut");
+    assert_eq!(branch.store.snapshot()?.load(&task)?, whole);
+    Ok(())
+}
+
 /// A link the branch holds is no file, so its target's log reads as no task; nor is a folder without a log one.
 #[test]
 fn a_link_or_a_folder_without_a_log_on_the_branch_is_no_task() -> Outcome {

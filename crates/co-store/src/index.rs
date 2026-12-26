@@ -19,6 +19,15 @@ pub struct Shared {
     pub tasks: Vec<String>,
 }
 
+/// The closed parts of a task's log, which never change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Closed {
+    /// Their names, oldest first; none where the log has none, or a cut of it has not ended.
+    pub(crate) parts: Vec<String>,
+    /// How many of the task's events they hold: its first ones.
+    pub(crate) events: usize,
+}
+
 /// Every task that loads, by id, and why each one that does not load does not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Index {
@@ -26,12 +35,15 @@ pub struct Index {
     broken: BTreeMap<String, String>,
     /// How each task's log stood just before it was read.
     stamps: BTreeMap<String, FileStamp>,
+    /// What of each task's log is closed.
+    closed: BTreeMap<String, Closed>,
 }
 
 impl Index {
     /// Brings `index` to what `store` holds now, by a look at each log's stamp: one that changed is folded again, and
     /// one that is gone is dropped. Whoever holds the index from before keeps it as it was, and shares each task that
-    /// did not change. A log that cannot be read is an error, at the next look too.
+    /// did not change. The closed parts of a log are read once. A log that cannot be read is an error, at the next look
+    /// too.
     pub(crate) fn follow(index: &mut Arc<Index>, store: &ReadStore) -> Result<(), StoreError> {
         let stamps = store.stamps()?;
         if stamps == index.stamps {
@@ -41,17 +53,21 @@ impl Index {
         index.tasks.retain(|id, _| stamps.contains_key(id));
         index.broken.retain(|id, _| stamps.contains_key(id));
         index.stamps.retain(|id, _| stamps.contains_key(id));
+        index.closed.retain(|id, _| stamps.contains_key(id));
         for (id, stamp) in stamps {
             if index.stamps.get(&id) == Some(&stamp) {
                 continue;
             }
-            let read = store.kept(&id);
+            let before = index.tasks.get(&id).map(|task| &**task).zip(index.closed.get(&id));
+            let read = store.kept(&id, before);
             index.tasks.remove(&id);
             index.broken.remove(&id);
             index.stamps.remove(&id);
+            index.closed.remove(&id);
             match read {
-                Ok(task) => {
+                Ok((task, closed)) => {
                     index.tasks.insert(id.clone(), Arc::new(task));
+                    index.closed.insert(id.clone(), closed);
                 }
                 Err(LoadError::Store(error)) => return Err(error),
                 Err(error) => {

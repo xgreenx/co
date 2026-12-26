@@ -188,6 +188,56 @@ fn linking<'i>(index: &'i Index, url: &str) -> Vec<&'i str> {
     ids(index.tasks().filter(|task| task.prs.contains_key(&pull(url))))
 }
 
+/// A log cut into parts reads as the whole one, on the disk and by the kept index, at each moment of a cut. Breaks: leave
+/// a part out; order parts by their names; count the lines twice that a cut wrote and has not yet taken out; or lose
+/// what a write adds after a cut that never ended.
+#[test]
+fn a_log_in_parts_reads_as_the_whole_one() -> Outcome {
+    let logs = readers()?;
+    let folder = logs.root.join("T-0001");
+    let steps: Vec<(&str, Body)> = (0..6)
+        .map(|n| ("local_member", noted("execution", &n.to_string())))
+        .collect();
+    logs.write("T-0001", &steps)?;
+    let whole = logs.store.load("T-0001")?;
+    let text = fs::read_to_string(folder.join("events.jsonl"))?;
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let read = |moment: &str| -> Outcome {
+        assert_eq!(logs.store.load("T-0001")?, whole, "{moment}");
+        assert_eq!(logs.updated()?.task(&"T-0001".parse()?), Some(&whole), "{moment}");
+        Ok(())
+    };
+    read("whole")?;
+    fs::write(folder.join("events-9999.jsonl"), lines[..3].concat())?;
+    fs::write(folder.join("events.jsonl"), lines[3..].concat())?;
+    read("one part")?;
+    fs::write(folder.join("events-10000.jsonl"), lines[3..5].concat())?;
+    read("a cut that has written its part")?;
+    fs::write(folder.join("events.jsonl"), lines[3..5].concat())?;
+    logs.add("T-0001", &lines[5..].concat())?;
+    read("a line more after a cut that did not end")?;
+    fs::write(folder.join("events.jsonl"), lines[5..].concat())?;
+    read("two parts")?;
+    symlink(folder.join("events.jsonl"), folder.join("events-10001.jsonl"))?;
+    read("a link is no part")
+}
+
+/// The index reads a closed part once: what changes is the last file. Break: fold every part again after each write.
+#[test]
+fn a_closed_part_of_a_log_is_read_once() -> Outcome {
+    let logs = readers()?;
+    let folder = logs.root.join("T-0001");
+    fs::rename(folder.join("events.jsonl"), folder.join("events-0001.jsonl"))?;
+    logs.write("T-0001", &[("local_member", noted("execution", "first"))])?;
+    let before = logs.updated()?.task(&"T-0001".parse()?).ok_or("no task")?.events.len();
+    fs::write(folder.join("events-0001.jsonl"), "no event\n")?;
+    logs.write("T-0001", &[("local_member", noted("execution", "second"))])?;
+    let index = logs.store.index()?;
+    let after = index.task(&"T-0001".parse()?).ok_or("no task")?;
+    assert_eq!(after.events.len(), before + 1);
+    Ok(())
+}
+
 /// test_a_task_created_again_after_done_is_open: each `created` starts a new intake, so a log created again after
 /// `done` is open, in the index kept current as in a whole fold.
 #[test]
