@@ -1082,7 +1082,8 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
 /// `co cargo` puts what the queue starts into it, its command read behind options and by its short name, and the run
 /// finds the real cargo behind its stand-in; a light command starts at once, past the stand-in too; what acts in the
 /// owner's name, and all else, is refused. Breaks: leave the stand-ins' folder on the PATH of a run, or of what starts at
-/// once; read the command as the second word; start at once what is not light; or let a publish through.
+/// once; read the command as the second word; start at once what is not light; count a version behind a command as a
+/// question; queue another toolchain; or let a publish through.
 #[test]
 fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_rest() {
     let case = Case::new();
@@ -1104,13 +1105,15 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
     assert_eq!(case.journal(), "cargo test -q -p engine a_name\n");
     let now = cargo(&["metadata", "--no-deps"]);
     assert!(now.status.success(), "{}", String::from_utf8_lossy(&now.stderr));
+    let version = cargo(&["-V"]);
+    assert!(version.status.success(), "{}", String::from_utf8_lossy(&version.stderr));
     let configured = start("forge", &["--root", "x", "config"]);
     assert!(
         configured.status.success(),
         "{}",
         String::from_utf8_lossy(&configured.stderr)
     );
-    let ran = "cargo test -q -p engine a_name\ncargo metadata --no-deps\nforge --root x config\n";
+    let ran = "cargo test -q -p engine a_name\ncargo metadata --no-deps\ncargo -V\nforge --root x config\n";
     assert_eq!(case.journal(), ran);
     let listed = case.passes("ada", &["list", "--all"]);
     assert_eq!(
@@ -1118,8 +1121,9 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
         0,
         "{listed}"
     );
-    let heavy: [(&str, &[&str]); 4] = [
+    let heavy: [(&str, &[&str]); 5] = [
         ("cargo", &["install", "x"]),
+        ("cargo", &["install", "x", "--version", "1.0.0"]),
         ("cargo", &["--locked", "rustc"]),
         ("cargo", &["fix"]),
         ("forge", &["t"]),
@@ -1133,6 +1137,10 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
             "{words:?}: {said}"
         );
     }
+    let toolchain = cargo(&["+nightly", "t", "-p", "engine", "a_name"]);
+    assert!(!toolchain.status.success());
+    let said = String::from_utf8_lossy(&toolchain.stderr);
+    assert!(said.contains("never `+nightly`"), "{said}");
     let owners: [&[&str]; 5] = [
         &["publish"],
         &["-q", "publish"],

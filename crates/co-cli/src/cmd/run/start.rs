@@ -53,7 +53,11 @@ pub enum Program {
 }
 
 /// The words that ask a program for its help, its version or a list, and start nothing heavy.
-const ASKS: [&str; 5] = ["--help", "-h", "--version", "-V", "--list"];
+const HELP: [&str; 2] = ["--help", "-h"];
+
+/// The options that ask the program alone for its version or its list of commands; behind a command they may be its
+/// own, as `cargo install --version` names the version to build.
+const ALONE: [&str; 3] = ["--version", "-V", "--list"];
 
 impl Program {
     /// Its name on PATH.
@@ -116,12 +120,14 @@ impl Program {
         let (toolchain, words): (Vec<&String>, Vec<&String>) = words
             .iter()
             .partition(|word| self == Program::Cargo && word.starts_with('+'));
+        let toolchain: Vec<String> = toolchain.into_iter().cloned().collect();
         let line: Vec<String> = iter::once(self.name().to_owned())
             .chain(words.into_iter().cloned())
             .collect();
         let Some(at) = line.verb_at(self.valued()) else {
             return Asked {
                 verb: None,
+                toolchain,
                 command: line,
             };
         };
@@ -134,13 +140,14 @@ impl Program {
             .to_owned();
         // The command first and the options after it, as the queue's list names commands.
         let command = iter::once(self.name().to_owned())
-            .chain(toolchain.into_iter().cloned())
+            .chain(toolchain.iter().cloned())
             .chain(iter::once(verb.clone()))
             .chain(line[1..at].iter().cloned())
             .chain(line[at + 1..].iter().cloned())
             .collect();
         Asked {
             verb: Some(verb),
+            toolchain,
             command,
         }
     }
@@ -150,6 +157,8 @@ impl Program {
 struct Asked {
     /// Its command by its long name; none where the words are options alone.
     verb: Option<String>,
+    /// The toolchain that rustup reads, as `+nightly`.
+    toolchain: Vec<String>,
     /// The whole command with the program's name, its command first and the options after it.
     command: Vec<String>,
 }
@@ -164,12 +173,13 @@ impl Asked {
             .collect()
     }
 
-    /// Whether it asks for help, a version or a list alone.
+    /// Whether it asks for help, or with no command for a version or a list.
     fn asks(&self) -> bool {
+        let asks = |word: &str| HELP.contains(&word) || (self.verb.is_none() && ALONE.contains(&word));
         self.command
             .iter()
             .take_while(|word| *word != "--")
-            .any(|word| ASKS.contains(&word.as_str()))
+            .any(|word| asks(word))
     }
 }
 
@@ -209,6 +219,14 @@ impl CliCommand for StartCommand {
                  version or a list",
                 judged.join(" "),
                 program.light().join(", ")
+            )));
+        }
+        // The queue starts the toolchain its repository names, and refuses another.
+        if let Some(toolchain) = asked.toolchain.first() {
+            return Err(Refusal::new(format!(
+                "the queue starts `{}` with the toolchain the repository's rust-toolchain.toml names, never \
+                 `{toolchain}`: leave it out",
+                judged.join(" ")
             )));
         }
         let command = asked.command;
