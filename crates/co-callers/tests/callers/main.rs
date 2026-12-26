@@ -5,7 +5,8 @@ mod code;
 
 use co_callers::{Answer, BuildError, Changed, Entries, Index, Kind, Shelf, WIDE, Way};
 use co_core::{Sha, System};
-use code::{LIB, Post, scip};
+use code::{LIB, Post, scip, scip_with};
+use std::time::{Duration, SystemTime};
 
 /// A way in one line: its entry point, then its callers from the changed name on, an unsure one with a `?`.
 fn told(way: &Way) -> String {
@@ -412,11 +413,12 @@ fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
     assert!(shelf.holds(&post.base).expect("a look"), "main's stays");
 }
 
+/// Files of other forms are passed over, and go.
 #[test]
-fn a_shelf_keeps_the_last_few() {
+fn a_shelf_keeps_the_last_days_within_its_room() {
     let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
-    let commits: Vec<Sha> = (1..=7)
+    let commits: Vec<Sha> = (1..=8)
         .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]))
         .collect();
     for commit in &commits {
@@ -424,23 +426,111 @@ fn a_shelf_keeps_the_last_few() {
             .keep(&post.indexed(commit, &scip()).expect("an index"))
             .expect("kept");
     }
-    // The files of other forms are passed over, and go.
     let folder = state.path().join("callers/a/post");
+    let file = |commit: &Sha| {
+        let path = folder.join(format!("{commit}.1.gz"));
+        std::fs::File::options().write(true).open(path).expect("it is kept")
+    };
+    // With the fourth all of them take more than they may.
+    file(&commits[3]).set_len(300 * 1024 * 1024).expect("grown");
+    let hour = Duration::from_secs(3600);
+    let ages = [
+        120 * hour,
+        97 * hour,
+        9 * hour,
+        8 * hour,
+        7 * hour,
+        3 * hour,
+        2 * hour,
+        hour,
+    ];
+    for (commit, age) in commits.iter().zip(ages) {
+        file(commit).set_modified(SystemTime::now() - age).expect("set back");
+    }
+
     let newest = commits.last().expect("the newest");
     let asked = post.asked(newest, newest);
-    for (commit, ending) in [(&post.base, "0.gz"), (&post.base, "gz")] {
-        std::fs::write(folder.join(format!("{commit}.{ending}")), "of another form").expect("written");
-        assert!(!shelf.holds(commit).expect("a look"));
+    for ending in ["0.gz", "gz"] {
+        std::fs::write(folder.join(format!("{}.{ending}", post.base)), "of another form").expect("written");
+        assert!(!shelf.holds(&post.base).expect("a look"));
         shelf.reaches(&asked, &System::default()).expect("an answer");
     }
-    let last = post.indexed(newest, &scip()).expect("an index");
-    shelf.keep(&last).expect("kept");
-    let mut kept: Vec<String> = std::fs::read_dir(folder)
+    shelf
+        .keep(&post.indexed(newest, &scip()).expect("an index"))
+        .expect("kept");
+    let mut kept: Vec<String> = std::fs::read_dir(&folder)
         .expect("the folder")
         .map(|file| file.expect("a file").file_name().to_string_lossy().into_owned())
         .collect();
     kept.sort_unstable();
-    let mut last: Vec<String> = commits[2..].iter().map(|commit| format!("{commit}.1.gz")).collect();
+    let mut last: Vec<String> = commits[4..].iter().map(|commit| format!("{commit}.1.gz")).collect();
     last.sort_unstable();
     assert_eq!(kept, last);
+}
+
+/// Whoever names a type may meet its change, even where it has no function.
+#[test]
+fn a_changed_type_reaches_who_names_it() {
+    let field = ("pub struct Settings {}", "pub struct Settings {\n    limit: u32,\n}");
+    let (name, ways) = only(Post::new().changed(&[field]));
+    assert_eq!(name, "Settings");
+    assert_eq!(ways, ["FileForm read_settings, untested: read_settings?"]);
+    let flag = ("pub struct SendArgs {}", "pub struct SendArgs {\n    loud: bool,\n}");
+    let (name, ways) = only(Post::new().changed(&[flag]));
+    assert_eq!((name.as_str(), ways), ("SendArgs", vec!["Command send: ".to_owned()]));
+}
+
+/// A direct call does not hide those who reach the function by the type, as `parse` does.
+#[test]
+fn who_names_the_type_is_told_beside_a_direct_call() {
+    let post = Post::new();
+    let direct = post.change(&[("    LIMIT;", "    Settings::from_str();")]);
+    let called = scip_with(&[("    LIMIT;", "impl#[Settings][FromStr]from_str().", None)]);
+    let index = post.indexed(&direct, &called).expect("an index");
+    let head = post.change(&[("        3;", "        5;")]);
+    let answer = index.reaches(&post.asked(&direct, &head), &System::default());
+    let Answer::Reaches(reaches) = answer.expect("git answers") else {
+        panic!("it is the base's index")
+    };
+    let callers = &reaches.changed[0].callers;
+    let callers: Vec<(&str, bool)> = callers
+        .iter()
+        .map(|caller| (caller.step.name.as_str(), caller.step.unsure))
+        .collect();
+    assert_eq!(callers, [("deliver", false), ("read_settings", true)]);
+}
+
+/// A module of tests inside the program, a function for tests alone and a new benchmark are no callers and no change;
+/// a folder whose name ends in `tests` is the program's.
+#[test]
+fn code_that_serves_tests_alone_is_left_out() {
+    let post = Post::new();
+    let tests = "#[cfg(test)]\nmod tests {\n    fn helper() {\n        size();\n    }\n}\n";
+    let changed = post.changed(&[
+        ("    1;", "    4;"),
+        (
+            "fn read_settings",
+            &format!("{tests}\n#[cfg(test)]\nfn double() {{\n    size();\n}}\n\nfn read_settings"),
+        ),
+    ]);
+    let (name, _) = only(changed.clone());
+    assert_eq!(name, "size");
+    let callers: Vec<&str> = changed[0]
+        .callers
+        .iter()
+        .map(|caller| caller.step.name.as_str())
+        .collect();
+    assert_eq!(callers, ["checked"]);
+
+    let post = Post::new();
+    for folder in ["benches", "examples", "tests", "contests/src"] {
+        post.write(&format!("crates/{folder}/new.rs"), "fn fresh() {\n    size();\n}\n");
+    }
+    let head = post.change(&[("    1;", "    4;")]);
+    let changed = post.reaches(&post.base, head).changed;
+    let told: Vec<(&str, &str)> = changed
+        .iter()
+        .map(|one| (one.name.as_str(), one.at.file.as_str()))
+        .collect();
+    assert_eq!(told, [("size", LIB), ("new::fresh", "crates/contests/src/new.rs")]);
 }

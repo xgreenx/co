@@ -5,6 +5,7 @@ use crate::index::{Call, How, Index, Item};
 use crate::rules::Rules;
 use crate::scip::{self, Document, NotScip};
 use crate::symbol::Symbol;
+use crate::testcode::TestCode;
 use crate::texts::Texts;
 use crate::{Kind, Place, texts};
 use co_core::{CommandRunner, Refuses, RunError, Sha};
@@ -25,6 +26,7 @@ struct Defined<'s> {
 /// The names of the code and where each stands.
 pub(crate) struct Code<'s> {
     texts: &'s Texts,
+    tests: TestCode<'s>,
     documents: Vec<Document<'s>>,
     defined: HashMap<&'s str, Defined<'s>>,
     symbols: HashMap<&'s str, Symbol<'s>>,
@@ -71,6 +73,7 @@ impl Index {
             commit,
             items: Items::of(&code).with_entries(rules).items,
             traits: rules.traits().map(|(name, kind)| (name.to_owned(), kind)).collect(),
+            test_modules: code.tests.modules,
         }
     }
 }
@@ -79,6 +82,7 @@ impl<'s> Code<'s> {
     fn of(documents: Vec<Document<'s>>, texts: &'s Texts) -> Code<'s> {
         let mut code = Code {
             texts,
+            tests: TestCode::of(texts),
             documents,
             defined: HashMap::new(),
             symbols: HashMap::new(),
@@ -193,11 +197,6 @@ impl<'s> Code<'s> {
     }
 }
 
-/// Whether `file` holds tests.
-fn is_test(file: &str) -> bool {
-    file.starts_with("tests/") || file.contains("/tests/") || file.contains(".spec.")
-}
-
 /// A type by its package and its bare name, as an `impl` tells it.
 type Type<'s> = (&'s str, &'s str);
 
@@ -219,7 +218,11 @@ impl<'c, 's> Items<'c, 's> {
         let mut defined: Vec<_> = code
             .defined
             .iter()
-            .filter(|(symbol, _)| code.symbols.get(*symbol).is_some_and(Symbol::runs))
+            .filter(|(symbol, _)| {
+                code.symbols
+                    .get(*symbol)
+                    .is_some_and(|symbol| symbol.runs() || symbol.is_whole_type())
+            })
             .collect();
         defined.sort_unstable_by_key(|(symbol, defined)| (defined.file, *defined.lines.start(), **symbol));
         let mut items = Items {
@@ -241,7 +244,8 @@ impl<'c, 's> Items<'c, 's> {
                 },
                 first: *defined.lines.start(),
                 last: *defined.lines.end(),
-                test: is_test(defined.file),
+                is_type: code.symbols.get(symbol).is_some_and(Symbol::is_type),
+                test: code.tests.holds(defined.file, defined.line),
                 entry: None,
                 tested: false,
                 callers: Vec::new(),
@@ -289,11 +293,13 @@ impl<'c, 's> Items<'c, 's> {
                     continue;
                 };
                 if let Some(item) = self.by_symbol.get(name.symbol).copied() {
-                    self.call(item, by, name.line, How::Named);
-                } else if symbol.is_type() {
+                    let how = if symbol.is_type() { How::Type } else { How::Named };
+                    self.call(item, by, name.line, how);
+                }
+                if symbol.is_type() {
                     let mention = self.mentions.entry((symbol.package, symbol.name())).or_default();
                     mention.push((by, name.line));
-                } else if symbol.runs() {
+                } else if symbol.runs() && !self.by_symbol.contains_key(name.symbol) {
                     self.outside.push((by, (symbol.package, symbol.name())));
                 }
             }
@@ -321,11 +327,7 @@ impl<'c, 's> Items<'c, 's> {
                     let line = self.items.get(*by as usize).map_or(0, |by| by.at.line);
                     self.call(item, *by, line, How::Trait);
                 }
-            } else if self
-                .items
-                .get(item as usize)
-                .is_some_and(|item| item.callers.is_empty())
-            {
+            } else {
                 for (by, line) in self.mentions.get(&(symbol.package, of)).cloned().unwrap_or_default() {
                     self.call(item, by, line, How::Type);
                 }
@@ -359,7 +361,7 @@ impl<'c, 's> Items<'c, 's> {
         let spoken: String = code
             .texts
             .iter()
-            .filter(|(file, _)| is_test(file))
+            .filter(|(file, _)| code.tests.is_file(file))
             .map(|(_, text)| text.split_whitespace().collect::<String>())
             .collect();
         let mut said: HashMap<&str, bool> = HashMap::new();
@@ -372,7 +374,10 @@ impl<'c, 's> Items<'c, 's> {
                 continue;
             }
             let implements = symbol.implements();
-            let of = implements.map(|(of, _)| (symbol.package, of));
+            let of = match implements {
+                Some((of, _)) => Some((symbol.package, of)),
+                None => known.is_type.then(|| (symbol.package, symbol.name())),
+            };
             if let Some(words) = of.and_then(|of| by_type.get(&of))
                 && let Some(kind) = rules.command(words)
             {
@@ -436,8 +441,8 @@ impl<'c, 's> Items<'c, 's> {
             .numbers()
             .map(|item| {
                 self.symbol(item).is_some_and(|symbol| {
-                    let of = symbol.implements().map(|(of, _)| (symbol.package, of));
-                    of.is_some_and(|of| commands.contains(&of))
+                    let of = symbol.implements().map_or(symbol.name(), |(of, _)| of);
+                    commands.contains(&(symbol.package, of))
                 })
             })
             .collect();

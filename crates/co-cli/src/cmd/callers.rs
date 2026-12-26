@@ -250,7 +250,7 @@ struct Told<'r> {
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.reaches.changed.is_empty() && self.reaches.left_out.is_empty() {
-            return f.write_str("It changes no function and no constant outside tests.\n");
+            return f.write_str("It changes no function, no constant and no type outside tests.\n");
         }
         if self.names {
             let told = |changed: &&Changed| self.only.is_empty() || self.only.contains(&changed.name);

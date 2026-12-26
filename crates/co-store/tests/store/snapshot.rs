@@ -153,6 +153,26 @@ fn a_link_or_a_folder_without_a_log_on_the_branch_is_no_task() -> Outcome {
     Ok(())
 }
 
+/// Files of the branch's commit read at once come as committed, in the order asked, and none for a file it lacks.
+///
+/// Break: read them from the disk, or leave out one of them.
+#[test]
+fn files_of_the_commit_read_at_once_come_as_committed() -> Outcome {
+    let branch = Branch::open()?;
+    let first = branch.create("first")?;
+    let note = format!("{first}/notes.md");
+    fs::write(branch.root.join(&note), "committed\n")?;
+    branch.root.commit_paths(&[&note], "a note");
+    fs::write(branch.root.join(&note), "on disk\n")?;
+    let snapshot = branch.store.snapshot()?;
+    let log = format!("{first}/events.jsonl");
+    let paths = [note, format!("{first}/none.md"), log.clone()];
+    let read = snapshot.read_many(&paths)?;
+    assert_eq!(read, [Some(b"committed\n".to_vec()), None, snapshot.read(&log)?]);
+    assert!(read[2].is_some());
+    Ok(())
+}
+
 /// A checkout with no store and no branch to check out holds no task and no plan.
 #[test]
 fn a_checkout_without_a_store_holds_no_task() -> Outcome {

@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use super::reviewing::{Asker, Open, Part};
 use super::{AskedAt, HeadTexts};
 use crate::answers::traces::{Trace, TraceAnswered, Traced};
-use crate::answers::{AnswerLog, RowBody};
+use crate::answers::{AddAnswers as _, AnswerLog, RowBody};
 use crate::company::{Company, CompanyError};
 use crate::sets::Questions;
 use crate::verdict::Judgment;
@@ -89,8 +89,7 @@ impl Company<'_, Store> {
                     role: asker.role.clone(),
                     traced: all.pick(&log.0, &self.session.id, at.sha, asked.most),
                 };
-                write.add_task_rows(at.task_id, &[self.row(at, put)], "traces-put")?;
-                Ok::<_, CompanyError>(())
+                write.add_answers(at.task_id, &[self.row(at, put)], "traces-put")
             })?;
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;

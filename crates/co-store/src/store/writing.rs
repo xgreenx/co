@@ -38,6 +38,7 @@ const OWNED: [(&str, Kept); 9] = [
     ("*/events.jsonl", Kept::Appended),
     ("*/events-*.jsonl", Kept::Appended),
     ("*/answers.jsonl", Kept::Appended),
+    ("*/answers/*", Kept::Appended),
     ("*/steps.jsonl", Kept::Appended),
     ("messages/*.jsonl", Kept::Appended),
     ("*/status.md", Kept::Rewritten),

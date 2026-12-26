@@ -6,10 +6,11 @@ use co_core::pattern;
 use co_core::regex::Regex;
 use std::sync::LazyLock;
 
-static ITEM: LazyLock<Regex> =
-    pattern!(r"^\s*(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?(?:unsafe )?fn|const|static(?: mut)?) (\w+)");
+static ITEM: LazyLock<Regex> = pattern!(
+    r"^\s*(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?(?:unsafe )?fn|const|static(?: mut)?|(struct|enum|union|trait|type)) (\w+)"
+);
 
-/// A function or a constant that a change adds.
+/// A function, a constant or a type that a change adds.
 #[derive(Debug)]
 pub(crate) struct Added {
     /// Its name below its package, as the index will write it.
@@ -20,15 +21,17 @@ pub(crate) struct Added {
     pub(crate) first: u32,
     /// Its last line there.
     pub(crate) last: u32,
+    /// Whether it is a type or a trait.
+    pub(crate) is_type: bool,
     /// The type of the `impl` around it.
     pub(crate) of: Option<String>,
     /// The trait of that `impl`.
     pub(crate) implements: Option<String>,
 }
 
-/// The name of the function or the constant that begins on `line`.
+/// The name of the function, the constant or the type that begins on `line`.
 pub(crate) fn defines(line: &str) -> Option<&str> {
-    Some(ITEM.captures(line)?.get(1)?.as_str())
+    Some(ITEM.captures(line)?.get(2)?.as_str())
 }
 
 impl Added {
@@ -66,6 +69,7 @@ impl Added {
             },
             first,
             last: u32::try_from(last + 1).ok()?,
+            is_type: ITEM.captures(text)?.get(1).is_some(),
             of,
             implements: implements.flatten(),
         })
@@ -73,7 +77,7 @@ impl Added {
 }
 
 /// How far `line` is set in.
-fn indent(line: &str) -> usize {
+pub(crate) fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
