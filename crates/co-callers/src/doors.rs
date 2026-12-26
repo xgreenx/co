@@ -386,7 +386,11 @@ impl<'s> Doors<'_, '_, 's> {
             Some(Door {
                 item: number,
                 kind: Kind::Command,
-                name: format!("{program} with {}{more}", first.join(", ")),
+                // A program may name each by a constant.
+                name: match first.is_empty() {
+                    true => format!("{program} with options"),
+                    false => format!("{program} with {}{more}", first.join(", ")),
+                },
                 tested: self.items.is_tested(number)
                     || options
                         .iter()

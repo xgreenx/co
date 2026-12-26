@@ -528,14 +528,15 @@ fn a_program_with_a_build_script_starts_at_its_own_main() {
     }
 }
 
-/// Breaks: tell no option that the code builds; name one of a function's options alone; or take the program's own `Arg`
-/// for clap's.
+/// Breaks: tell no option that the code builds; name one of a function's options alone; name an option
+/// that a constant names by nothing; or take the program's own `Arg` for clap's.
 #[test]
 fn what_builds_an_option_is_an_entry_point() {
     const NEW: &str = "clap_builder builder/arg/impl#[Arg]new().";
     let code = r#"fn main() {
     cli();
     own();
+    named();
 }
 
 fn cli() {
@@ -549,6 +550,10 @@ fn cli() {
 fn own() {
     Arg::new("mine");
 }
+
+fn named() {
+    Arg::new(NAME);
+}
 "#;
     let names: &[Name] = &[
         ("fn main()", "main().", Some("fn main()")),
@@ -561,6 +566,9 @@ fn own() {
         ("new(\"weight\")", NEW, None),
         ("fn own()", "own().", Some("fn own()")),
         ("new(\"mine\")", "impl#[Arg]new().", None),
+        ("    named();", "named().", None),
+        ("fn named()", "named().", Some("fn named()")),
+        ("new(NAME)", NEW, None),
     ];
     let option = "        .arg(Arg::new(\"route\"))";
     let main = || "Command post: main".to_owned();
@@ -575,4 +583,8 @@ fn own() {
         [format!("{told}: "), main()]
     );
     assert_eq!(ways(code, names, "", "    Arg::new(\"mine\");"), [main()]);
+    assert_eq!(
+        ways(code, names, "", "    Arg::new(NAME);"),
+        ["Command post with options, untested: ".to_owned(), main()]
+    );
 }
