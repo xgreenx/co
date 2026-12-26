@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -335,13 +335,20 @@ impl Place<'_> {
         let base = git(checkout, &["rev-parse", "refs/remotes/origin/main"])?.stdout;
         let base = String::from_utf8_lossy(&base).trim().to_owned();
         let gh = self.folder.join("bin/gh");
+        let text = self.folder.join("gh.sh");
         let answers = self.github;
         fs::write(
-            &gh,
+            &text,
             format!("#!/bin/sh\nbase={base}\nhead={HEAD}\nlink={LINK}\n{answers}"),
         )
-        .and_then(|()| fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)))
-        .map_err(|e| Refusal::new(format!("{}: {e}", gh.display())))?;
+        .map_err(|e| Refusal::new(format!("{}: {e}", text.display())))?;
+        // Linux starts no file that is open for writing, as one that this process writes is in each child that another of
+        // its threads starts meanwhile.
+        let [text, laid] = [&text, &gh].map(|path| path.display().to_string());
+        let lay = ["/usr/bin/install", "-m", "755", &text, &laid].map(str::to_owned);
+        System::default()
+            .run(&Command::new(lay, CALL))
+            .and_then(Done::checked)?;
         // macOS checks a new program at its first start. On a busy machine that can take longer than co waits for gh.
         let first = [
             gh.display().to_string(),
