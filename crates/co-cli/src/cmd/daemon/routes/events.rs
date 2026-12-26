@@ -139,6 +139,7 @@ impl Common<'_> {
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
             Arc::new(self.calls.clone()),
+            self.crowd.pulls.clone(),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let approves = route.approves();
