@@ -424,18 +424,20 @@ pub enum Passed {
     Held,
     /// The pass ran and these messages went out at this turn, in order; its record is saved.
     Told(Vec<MessageId>),
+    /// The pass has something to say and the company has hired nobody yet: the record stands, so a later turn says it.
+    Unheard,
     /// The pass, a post, the roster or the record failed, as the daemon's log says; what it told stands as it was.
     Failed,
 }
 
 impl Passed {
-    /// How long until the next turn of a duty whose next pass is `every` away: after a failed turn, [`CALM`] at the
-    /// least and [`RETRY`] at the most.
+    /// How long until the next turn of a duty whose next pass is `every` away: after a turn that failed or that nobody
+    /// heard, [`CALM`] at the least and [`RETRY`] at the most.
     pub fn wait(&self, every: Duration) -> Duration {
         match self {
             Passed::Held => RECHECK,
             Passed::Told(_) => every,
-            Passed::Failed => every.clamp(CALM, RETRY),
+            Passed::Unheard | Passed::Failed => every.clamp(CALM, RETRY),
         }
     }
 }
@@ -503,7 +505,7 @@ impl Duties {
             failed,
         };
         let (passed, tried) = match passed {
-            Ok(Passed::Held) => return Passed::Held,
+            Ok(passed @ (Passed::Held | Passed::Unheard)) => return passed,
             Ok(passed) => {
                 let own = duty.tried().iter().cloned();
                 (passed, own.chain([whole(None)]).collect())
@@ -565,6 +567,9 @@ impl Duties {
         let tells = duty
             .pass(&mut told, now)
             .map_err(|error| TurnError::Pass(error.to_string()))?;
+        if !tells.is_empty() && self.sends.nobody()? {
+            return Ok(Passed::Unheard);
+        }
         let mut earlier = record.kept.posted.clone();
         let mut posted = Vec::with_capacity(tells.len());
         let mut sent = Vec::with_capacity(tells.len());

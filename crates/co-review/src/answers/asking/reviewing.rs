@@ -231,7 +231,7 @@ impl Company<'_, Store> {
             return Ok(String::new());
         }
         // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
-        if let Some(files) = texts.files()? {
+        if let Some(files) = texts.files(questions)? {
             let files: Vec<String> = files
                 .iter()
                 .flat_map(FileDiff::paths)

@@ -20,7 +20,10 @@ use std::{
     slice,
 };
 
-use co_cli::main_head::MainHead;
+use co_cli::main_head::{
+    MainHead,
+    MainSettings,
+};
 use co_core::{
     AskedMethod,
     Assigned,
@@ -51,6 +54,7 @@ use co_fixtures::{
         session,
     },
 };
+use co_page::merges::MergesAlone as _;
 use co_roles::roles::{
     Catalog,
     Checkout,
@@ -65,6 +69,10 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
     },
 };
 use tempfile::TempDir;
@@ -713,6 +721,60 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     root.run(&["commit", "-qam", "another"]);
     write(&root.join(path), "three\n")?;
     assert_eq!(head.file(&head.newest()?, path)?, "one\n");
+    Ok(())
+}
+
+/// The page's list of the repositories that merge by themselves asks git once for each commit of origin's main and each
+/// set of settings, and is that of the newest commit. Breaks, each in turn: keep nothing in `MainSettings::repos`; leave
+/// the commit out of what is kept; or leave the settings out.
+#[test]
+fn the_repositories_that_merge_alone_are_read_once_for_each_commit() -> Outcome {
+    let world = World::open()?;
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let sample = Build::compiled();
+    let approvals = sample.text("approvals.toml")?;
+    write(
+        &root.join("build/routing.toml"),
+        &sample.text("routing.toml")?,
+    )?;
+    let names = |repo: &str| -> Outcome {
+        let table = format!(
+            "{approvals}\n[gate.merge.self]\nrepos = [{repo:?}]\nby_hand = [\"gate\"]\n\
+             by_hand_paths = [\"**/Cargo.lock\"]\n"
+        );
+        write(&root.join(path), &table)?;
+        root.commit_paths(&["build"], repo);
+        MainHead::of(&world.env(), root).newest()?;
+        Ok(())
+    };
+    names("acme/app")?;
+    let settings = Settings::of(&sample)?;
+    let alone = MainSettings::of(world.env(), root.clone(), settings.clone());
+    let told = || -> Outcome<(Vec<String>, usize)> {
+        world.forget_gits()?;
+        let repos = alone.repos()?.iter().map(ToString::to_string).collect();
+        Ok((repos, world.gits()?.len()))
+    };
+    let first = told()?;
+    assert_eq!(first.0, ["acme/app"]);
+    assert!(first.1 > 0, "{first:?}");
+    assert_eq!(told()?, (vec!["acme/app".to_owned()], 0));
+    names("acme/site")?;
+    let next = told()?;
+    assert_eq!(next.0, ["acme/site"]);
+    assert!(next.1 > 0, "{next:?}");
+    let build = TempDir::new()?;
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(format!("{}/.", sample.path().display()))
+        .arg(build.path())
+        .status()?;
+    assert!(copied.success(), "{copied}");
+    let limits = format!("# Read anew.\n{}", sample.text("limits.toml")?);
+    write(&build.path().join("limits.toml"), &limits)?;
+    settings.take(SettingsSet::of(&Build::at(build.path()))?)?;
+    assert!(told()?.1 > 0, "the settings moved");
+    assert_eq!(told()?.1, 0);
     Ok(())
 }
 

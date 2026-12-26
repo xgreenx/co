@@ -1,0 +1,184 @@
+//! How to see that what a pull request brings works once it is live, in the words of whoever builds it, which its
+//! reviewers read with the change.
+
+use std::{
+    fmt,
+    str::FromStr,
+};
+
+use co_core::{
+    PrLook,
+    PullRequestRef,
+    Refusal,
+    Refuses,
+    TaskId,
+};
+use co_store::{
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
+use thiserror::Error;
+
+use crate::company::{
+    Company,
+    CompanyError,
+};
+
+/// The most characters of one of the two texts.
+const LONGEST: usize = 300;
+
+/// One line of a look's words: the command to run or where to look, or what that has to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookLine(String);
+
+/// A text that is no such line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("one line of at most {LONGEST} characters says it")]
+pub struct LookLineError;
+
+impl Refuses for LookLineError {}
+
+impl FromStr for LookLine {
+    type Err = LookLineError;
+
+    fn from_str(text: &str) -> Result<LookLine, LookLineError> {
+        let line = text.trim();
+        let fits = line.chars().count() <= LONGEST && !line.contains(char::is_control);
+        match fits && !line.is_empty() {
+            true => Ok(LookLine(line.to_owned())),
+            false => Err(LookLineError),
+        }
+    }
+}
+
+/// How to see it live, and what that has to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookWords {
+    /// The command to run, or where to look.
+    pub how: LookLine,
+    /// What it has to show.
+    pub shows: LookLine,
+}
+
+/// The open rows that a pull request is for and whose last look nobody told yet, each with the member that took it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Untold {
+    task: String,
+    pr: PullRequestRef,
+    rows: Vec<(String, Option<String>)>,
+}
+
+impl fmt::Display for Untold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Untold { task, pr, rows } = self;
+        writeln!(
+            f,
+            "How will somebody see it work once it is live? One command or one look, and what it has to show; the reviewers \
+             read it too:"
+        )?;
+        rows.iter().try_for_each(|(row, by)| {
+            let by = by.as_ref().map_or(String::new(), |by| format!(", {by}'s"));
+            writeln!(
+                f,
+                "- {row}{by}: `co pr link {task} {pr} --row {row} --look \"<command, or where to look>\" --shows \"<what it \
+                 has to show>\"`"
+            )
+        })
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The open rows of `task` that `pr` is for, that change a program, and that nobody told how to see live; none where
+    /// each is told.
+    pub(crate) fn untold_looks(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<Option<Untold>, CompanyError> {
+        let plan = self.store.as_ref().plan(&task.id)?;
+        let of_pr = task.rows_of(pr);
+        let rows: Vec<_> = plan
+            .unfinished()
+            .iter()
+            .filter(|row| of_pr.iter().any(|id| id == row.id()))
+            .filter(|row| row.builds() != Some(false) && task.look_of(row.id()).is_none())
+            .map(|row| (row.id().to_owned(), row.taker().map(str::to_owned)))
+            .collect();
+        Ok((!rows.is_empty()).then(|| Untold {
+            task: task.id.clone(),
+            pr: pr.clone(),
+            rows,
+        }))
+    }
+}
+
+impl Company<'_> {
+    /// Whether the task links `pr`, whoever did it.
+    pub fn links(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<bool, CompanyError> {
+        Ok(self.store.load(task_id.as_str())?.prs.contains_key(pr))
+    }
+
+    /// Records `words` as how to see one of the rows of `pr` live: the one `named`, or its only one. Whoever builds the row
+    /// says it, whoever linked the request. What is recorded already is written no second time.
+    pub fn say_look(
+        &mut self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+        named: &[String],
+        words: &LookWords,
+    ) -> Result<(), CompanyError> {
+        let LookWords { how, shows } = words;
+        self.clean(&how.0)?;
+        self.clean(&shows.0)?;
+        let task = self.store.load(task_id.as_str())?;
+        let rows = task.rows_of(pr);
+        let row = match (named, rows) {
+            ([row], _) | ([], [row]) => row.clone(),
+            _ => {
+                return Err(Refusal::new(format!(
+                    "a look is for one row: name it with one --row, of those of {pr}: {}.",
+                    rows.join(", ")
+                ))
+                .into());
+            }
+        };
+        if !rows.contains(&row) {
+            return Err(Refusal::new(format!("{pr} is not for row {row}.")).into());
+        }
+        self.open_row(task_id, &row)?;
+        let look = PrLook {
+            url: pr.clone(),
+            row,
+            how: how.0.clone(),
+            shows: shows.0.clone(),
+        };
+        let store = self.store;
+        store.write(|write| {
+            if write.load(task_id.as_str())?.looks.get(&look.row) != Some(&look) {
+                self.append(write, task_id.as_str(), look.clone().into(), None)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What is still to be said of how to see the rows of `pr` live; empty where nothing is, or where no questions are asked.
+    pub fn asks_looks(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<String, CompanyError> {
+        if !self.asks_authors()? {
+            return Ok(String::new());
+        }
+        let task = self.store.load(task_id.as_str())?;
+        let untold = self.untold_looks(&task, pr)?;
+        Ok(untold.map_or(String::new(), |untold| untold.to_string()))
+    }
+}

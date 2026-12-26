@@ -112,29 +112,40 @@ impl Reader {
     }
 }
 
-/// The open tasks that the page never shows, by their ids, under the list as it stands now.
-pub fn hidden_tasks(
-    staff: &KeptStaff,
-    screens: &dyn Screens,
-    build: &Build,
-) -> Result<BTreeSet<String>, Refusal> {
-    let reader = Reader::of(staff, screens)?;
-    let projects = Projects::of(build)?;
-    let hidden = staff.read(|index, _| {
-        let places = Places::of(index, projects);
-        let hides = |task: &&Task| {
-            let repos = places.of_task(&task.id).unwrap_or_default();
-            reader
-                .screen
-                .names([task.id.as_str(), task.title.as_str()], repos)
-        };
-        index
-            .open()
-            .filter(hides)
-            .map(|task| task.id.clone())
-            .collect()
-    })?;
-    Ok(hidden)
+/// What the page keeps to itself of the staff's tasks.
+pub trait HiddenTasks {
+    /// The open tasks that the page never shows, by their ids, under the list as it stands now.
+    fn hidden_tasks(
+        &self,
+        screens: &dyn Screens,
+        build: &Build,
+    ) -> Result<BTreeSet<String>, Refusal>;
+}
+
+impl HiddenTasks for KeptStaff {
+    fn hidden_tasks(
+        &self,
+        screens: &dyn Screens,
+        build: &Build,
+    ) -> Result<BTreeSet<String>, Refusal> {
+        let reader = Reader::of(self, screens)?;
+        let projects = Projects::of(build)?;
+        let hidden = self.read(|index, _| {
+            let places = Places::of(index, projects);
+            let hides = |task: &&Task| {
+                let repos = places.of_task(&task.id).unwrap_or_default();
+                reader
+                    .screen
+                    .names([task.id.as_str(), task.title.as_str()], repos)
+            };
+            index
+                .open()
+                .filter(hides)
+                .map(|task| task.id.clone())
+                .collect()
+        })?;
+        Ok(hidden)
+    }
 }
 
 /// What a task names on GitHub.

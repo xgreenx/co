@@ -22,7 +22,7 @@ use co_core::System;
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
-use crate::told;
+use crate::Told as _;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -586,7 +586,7 @@ fn way(file: &str, old: &str, new: &str) -> Outcome<(String, Vec<String>)> {
     let changed = reaches(file, old, new)?.changed;
     let [one] = <[Changed; 1]>::try_from(changed)
         .map_err(|changed| format!("not one name: {changed:?}"))?;
-    Ok((one.name, one.ways.iter().map(told).collect()))
+    Ok((one.name, one.ways.iter().map(|way| way.told()).collect()))
 }
 
 fn is(name: &str, way: &str) -> (String, Vec<String>) {
@@ -812,17 +812,24 @@ fn a_constant_reaches_who_reads_it() -> Outcome {
     Ok(())
 }
 
-/// The callers of the one changed name.
-fn callers(reaches: &Reaches) -> Vec<&str> {
-    let callers = reaches.changed.iter().flat_map(|one| &one.callers);
-    callers.map(|caller| caller.step.name.as_str()).collect()
+/// What a change of one name reaches.
+trait CallersOf {
+    /// The callers of the one changed name.
+    fn callers(&self) -> Vec<&str>;
+}
+
+impl CallersOf for Reaches {
+    fn callers(&self) -> Vec<&str> {
+        let callers = self.changed.iter().flat_map(|one| &one.callers);
+        callers.map(|caller| caller.step.name.as_str()).collect()
+    }
 }
 
 /// Break: take a variable for the function that has its name.
 #[test]
 fn a_variable_calls_no_function() -> Outcome {
     let found = reaches("shop/src/lib.rs", "    240\n", "    241\n")?;
-    assert_eq!(callers(&found), Vec::<&str>::new());
+    assert_eq!(found.callers(), Vec::<&str>::new());
     assert_eq!(found.changed.len(), 1);
     Ok(())
 }
@@ -832,7 +839,7 @@ fn a_variable_calls_no_function() -> Outcome {
 #[test]
 fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
     let found = reaches("shop/src/other/below.rs", "    250\n", "    251\n")?;
-    assert_eq!(callers(&found), ["asks"]);
+    assert_eq!(found.callers(), ["asks"]);
     assert_eq!(found.gaps, Vec::<String>::new());
     Ok(())
 }
@@ -849,7 +856,7 @@ fn a_second_call_stays_where_the_first_goes() -> Outcome {
         &[other],
         &[("shop/src/lib.rs", "one.min(130)", "one.min(131)")],
     )?;
-    assert_eq!(callers(&found), ["twice"]);
+    assert_eq!(found.callers(), ["twice"]);
     assert_eq!(found.gaps, Vec::<String>::new());
     Ok(())
 }
@@ -1156,7 +1163,11 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
         head: program.clone.path().commit_all("a change").parse()?,
     };
     let changed = index.reaches(&asked, &System::default())?.changed;
-    let ways: Vec<String> = changed.iter().flat_map(|one| &one.ways).map(told).collect();
+    let ways: Vec<String> = changed
+        .iter()
+        .flat_map(|one| &one.ways)
+        .map(|way| way.told())
+        .collect();
     assert_eq!(ways, ["Command tool: main"]);
     let gaps = String::from_utf8(index.written()?)?;
     assert!(

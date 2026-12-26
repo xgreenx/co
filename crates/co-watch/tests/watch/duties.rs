@@ -354,6 +354,11 @@ impl Desk {
     fn with(alerts: &str) -> Desk {
         let tasks = TaskFolder::open();
         tasks.staffed();
+        Desk::over(tasks, alerts)
+    }
+
+    /// The same over the store in `tasks`.
+    fn over(tasks: TaskFolder, alerts: &str) -> Desk {
         let store = Arc::new(Store::folder(tasks.root().to_owned()));
         let state = tempfile::tempdir().unwrap();
         let now = Hands::at(MORNING.parse().unwrap());
@@ -622,6 +627,27 @@ fn a_turn_whose_second_post_fails_sends_the_first_once() {
         (record.told, record.posted),
         (ScriptTold { told: true }, Vec::new())
     );
+}
+
+/// A company that has hired nobody yet: a duty's word waits without a warning, however long, and goes out at the first
+/// turn after somebody is hired. Breaks: fail the turn; take the word for told.
+#[test]
+fn a_duty_s_word_waits_until_somebody_is_hired() {
+    let desk = Desk::over(TaskFolder::open(), ALERTS);
+    let mut script = Script {
+        tells: vec![("manager", "first")],
+    };
+    let mut turn = || Warnings::during(|| desk.duties.turn(&mut script));
+    for now in [MORNING, "2026-12-06T09:05:00Z"] {
+        desk.at(now);
+        let (passed, log) = turn();
+        assert_eq!(passed, Passed::Unheard, "{log}");
+        assert_eq!(log, "", "nobody can mend it");
+    }
+    assert_eq!(desk.messages(), 0);
+    desk.tasks.staffed();
+    let (passed, log) = turn();
+    assert_eq!(desk.texts(passed), vec!["first"], "{log}");
 }
 
 /// Two turns that fail between their posts keep every message either posted, in whatever order the next names them:

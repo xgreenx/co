@@ -92,6 +92,7 @@ use co_store::{
         RosterError,
         Session,
     },
+    stamp::UtcDay as _,
     steps::StepsError,
     store::{
         ReadStore,
@@ -114,7 +115,6 @@ use co_store::{
 use jiff::{
     SignedDuration,
     Timestamp,
-    tz::TimeZone,
 };
 use thiserror::Error;
 
@@ -184,27 +184,34 @@ impl Took {
     }
 }
 
-/// Why `words` name no one row of the plan of `task_id`, `found` the rows they name.
-pub(crate) fn not_one(task_id: &TaskId, words: &[&str], found: &[Row]) -> Refusal {
-    let wanted = words
-        .iter()
-        .map(|word| Row::id_of(word))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let many = found.len();
-    if many < 2 {
-        return Refusal::new(format!(
-            "{task_id}'s plan.md has {many} rows named '{wanted}', not one."
-        ));
+/// A plan whose rows a name does not tell apart.
+pub(crate) trait NotOne {
+    /// Why `words` name no one row of the task's plan, `found` the rows they name.
+    fn not_one(&self, words: &[&str], found: &[Row]) -> Refusal;
+}
+
+impl NotOne for TaskId {
+    fn not_one(&self, words: &[&str], found: &[Row]) -> Refusal {
+        let wanted = words
+            .iter()
+            .map(|word| Row::id_of(word))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let many = found.len();
+        if many < 2 {
+            return Refusal::new(format!(
+                "{self}'s plan.md has {many} rows named '{wanted}', not one."
+            ));
+        }
+        let rows: Vec<String> = found
+            .iter()
+            .map(|row| format!("- {}", Row::cut(&row.label)))
+            .collect();
+        Refusal::new(format!(
+            "{self}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
+            rows.join("\n")
+        ))
     }
-    let rows: Vec<String> = found
-        .iter()
-        .map(|row| format!("- {}", Row::cut(&row.label)))
-        .collect();
-    Refusal::new(format!(
-        "{task_id}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
-        rows.join("\n")
-    ))
 }
 
 /// Why a task action wrote nothing.
@@ -1061,7 +1068,7 @@ impl Company<'_> {
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
             let words: Vec<&str> = words.split_whitespace().collect();
-            let count = |found: Vec<Row>| not_one(task_id, &words, &found);
+            let count = |found: Vec<Row>| task_id.not_one(&words, &found);
             <[Row; 1]>::try_from(plan.named(&words))
                 .map(|[row]| row)
                 .map_err(count)
@@ -1524,7 +1531,7 @@ impl Company<'_> {
             if let Merges::Company(id) = to {
                 let ledger = Ledger::of(write)?;
                 let now = store.now();
-                let today = now.to_zoned(TimeZone::UTC).date();
+                let today = now.utc_day();
                 let decision = ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
                 // The ledger keeps the minute it was said in, not the second.
                 let from = |since: At| Timestamp::from(since).saturating_sub(SignedDuration::from_mins(1));

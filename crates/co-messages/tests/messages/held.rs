@@ -52,9 +52,9 @@ use co_messages::{
     },
     messages::{
         HELD,
+        HoldWords as _,
         LIFTED,
         WATCHER,
-        held_but as held_but_word,
         mailroom::{
             History,
             Mailroom,
@@ -69,7 +69,10 @@ use co_messages::{
 };
 use co_store::{
     called::called,
-    roster::Directory,
+    roster::{
+        Directory,
+        Except,
+    },
     store::ReadStore,
 };
 use serde_json::value::RawValue;
@@ -792,7 +795,7 @@ fn a_hold_with_exceptions_is_told_with_its_rows() {
     desk.ask(MANAGER, everyone())
         .unwrap_or_else(|e| panic!("{e}"));
     let texts: Vec<String> = desk.notices().into_iter().map(|(text, _)| text).collect();
-    assert_eq!(texts, [held_but_word(&["T-0001/Row".to_owned()].into())]);
+    assert_eq!(texts, [Except::from(["T-0001/Row".to_owned()]).held_but()]);
 }
 
 /// Breaks: count a word as told when it went out at any time since the first hold, and a full stop said again after

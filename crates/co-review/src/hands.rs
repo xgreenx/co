@@ -163,6 +163,7 @@ impl Hands {
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::PrMends(_)
+            | Body::PrLook(_)
             | Body::PrSettled(_)
             | Body::PrHeld(_)
             | Body::Message(_)

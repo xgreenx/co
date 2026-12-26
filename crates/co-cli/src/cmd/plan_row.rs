@@ -16,7 +16,10 @@ use co_review::{
     plan::Planned,
     plan_row::RowWrite,
     split::SplitAnswer,
-    steps::Stepped,
+    steps::{
+        Apart,
+        Stepped,
+    },
 };
 use co_store::{
     NewCell,
@@ -45,10 +48,11 @@ pub struct PlanStepsArgs {
     /// the row, such as T-0001/Menu
     pub row: Subtask,
     /// its steps, a line each, in the order they are done: 3 to 7, or 1 for a row of 0 or 1 point; the last says how
-    /// one sees that it works; `co` marks by itself a step that begins with `request:`, `merged:` or `live:`, and your
-    /// own before it: with the request whose link the step names, else with the row's next one that was not over when
-    /// its first list was written; a step whose text stays keeps its mark; for a row that had another name or task,
-    /// `from T-0001/Page` alone, which takes over the steps and marks it had there; - reads standard input
+    /// one sees that it works, in one look and not over an hour or a day; `co` marks by itself a step that begins
+    /// with `request:`, `merged:` or `live:`, and your own before it: with the request whose link the step names,
+    /// else with the row's next one that was not over when its first list was written; a step whose text stays keeps
+    /// its mark; for a row that had another name or task, `from T-0001/Page` alone, which takes over the steps and
+    /// marks it had there; - reads standard input
     #[arg(long, value_name = "path")]
     pub body_file: Option<BodyFile>,
     /// the step that is done, by its number in the list; of those that `co` marks only one for a request that was over
@@ -84,6 +88,7 @@ impl PlanStepsArgs {
     /// Writes what is given through `co`, and says how the row's steps then stand.
     pub fn told(self, co: &mut Company<'_>) -> Result<String, Refusal> {
         let row = self.row;
+        let writes = self.body_file.is_some();
         let stepped = match (self.body_file, self.done, self.open) {
             (Some(body), ..) => co.write_steps(&row, &body.parsed()?)?,
             (None, Some(number), _) => co.mark_step(&row, number, true)?,
@@ -107,6 +112,9 @@ impl PlanStepsArgs {
             before => told.push_str(&format!(
                 "{before} requests merged before these steps were written: mark each step they did with `--done`.\n"
             )),
+        }
+        if let Some(apart) = Apart::of(&row, &stepped.steps).filter(|_| writes) {
+            told.push_str(&apart.to_string());
         }
         if stepped.reopened {
             let Subtask { task, row } = &row;

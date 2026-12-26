@@ -23,7 +23,7 @@ use co_command::laid::Laid;
 use co_core::company::CHECKOUT;
 use tempfile::TempDir;
 
-use super::text;
+use super::CompanyText as _;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -50,7 +50,7 @@ impl Home {
             fs::write(folder.join(own).join("a"), "made up")?;
         }
         let sandbox = folder.join("sandbox");
-        fs::write(&sandbox, text(Laid::SlackSandbox))?;
+        fs::write(&sandbox, Laid::SlackSandbox.company_text())?;
         Ok(Home {
             door: UnixListener::bind(folder.join("door"))?,
             sandbox,

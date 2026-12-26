@@ -47,11 +47,10 @@ struct MainRows {
     main: Vec<MainRow>,
 }
 
-impl MainRows {
-    /// The rows, refused where one stops merges and names no check that could turn red.
-    fn judged(self) -> Result<Vec<MainRow>, ConfigError> {
-        match self
-            .main
+impl MainRow {
+    /// `rows`, refused where one stops merges and names no check that could turn red.
+    pub fn judged(rows: Vec<MainRow>) -> Result<Vec<MainRow>, ConfigError> {
+        match rows
             .iter()
             .find(|row| row.stops_merges && row.workflows.is_empty())
         {
@@ -61,12 +60,10 @@ impl MainRows {
                     row.repo
                 ),
             }),
-            None => Ok(self.main),
+            None => Ok(rows),
         }
     }
-}
 
-impl MainRow {
     /// The link of the red run that stops the merges onto the branch, but for its mend; none where it stops none.
     pub fn stopped_by(
         &self,
@@ -93,14 +90,12 @@ impl MainRow {
 
     /// The rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
-        build
-            .read_if_there::<MainRows>(RUNS)?
-            .unwrap_or_default()
-            .judged()
+        let file: MainRows = build.read_if_there(RUNS)?.unwrap_or_default();
+        MainRow::judged(file.main)
     }
 
     /// The rows in `text`, a runs file's.
     pub fn read(text: &str) -> Result<Vec<MainRow>, ConfigError> {
-        Build::parse::<MainRows>(RUNS, text)?.judged()
+        MainRow::judged(Build::parse::<MainRows>(RUNS, text)?.main)
     }
 }

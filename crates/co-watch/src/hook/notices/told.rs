@@ -2,7 +2,7 @@
 
 use crate::hook::linked::{
     Linked,
-    since,
+    Since as _,
 };
 use co_core::{
     At,
@@ -210,7 +210,7 @@ impl Told {
                 format!(
                     "{task}: {url}: CI red at {}{}: {failing}",
                     head.short_sha(),
-                    since(*failed)
+                    failed.since()
                 )
             }
             Told::Draft { head } => format!(

@@ -12,11 +12,13 @@ use co_github::{
     Act,
     Seen,
 };
-use co_store::called::called;
+use co_store::{
+    called::called,
+    stamp::UtcDay as _,
+};
 use jiff::{
     Timestamp,
     civil::Date,
-    tz::TimeZone,
 };
 use serde::{
     Deserialize,
@@ -43,9 +45,7 @@ pub struct StartedMerge {
 impl StartedMerge {
     /// The UTC day it started.
     pub fn day(&self) -> Date {
-        Timestamp::from(self.start.at)
-            .to_zoned(TimeZone::UTC)
-            .date()
+        Timestamp::from(self.start.at).utc_day()
     }
 
     /// Whether it merged: GitHub showed it done, or its commit came after an end that nobody could tell.

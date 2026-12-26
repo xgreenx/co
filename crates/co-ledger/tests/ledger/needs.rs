@@ -421,8 +421,15 @@ fn urls(items: &[Item]) -> Vec<&str> {
     items.iter().map(|item| item.url.as_str()).collect()
 }
 
-fn owning_task(item: &Item) -> &str {
-    item.owner.as_ref().map_or("", |owner| owner.task.as_str())
+/// The task that an item is of.
+trait OwningTask {
+    fn owning_task(&self) -> &str;
+}
+
+impl OwningTask for Item {
+    fn owning_task(&self) -> &str {
+        self.owner.as_ref().map_or("", |owner| owner.task.as_str())
+    }
 }
 
 /// A comment on a PR by `author`, `days` ago.
@@ -508,7 +515,7 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
     let merge: Vec<(&str, &str)> = needs
         .merge
         .iter()
-        .map(|i| (i.url.as_str(), owning_task(i)))
+        .map(|i| (i.url.as_str(), i.owning_task()))
         .collect();
     assert_eq!(merge, [(URL, case.task.as_str())]);
     assert_eq!(urls(&needs.blocking), [BLOCKING_P0, BLOCKING_OLD]);
@@ -611,7 +618,7 @@ fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -
     let [item] = needs.review.as_slice() else {
         return Err(format!("one review request: {:?}", needs.review).into());
     };
-    assert_eq!(owning_task(item), case.task);
+    assert_eq!(item.owning_task(), case.task);
     let again = case
         .folder
         .create("Review again", &session("local_manager"))
@@ -622,7 +629,7 @@ fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -
     };
     case.on(&again, "developer", linked, None)?;
     let needs = case.needs()?;
-    let tasks: Vec<&str> = needs.review.iter().map(owning_task).collect();
+    let tasks: Vec<&str> = needs.review.iter().map(Item::owning_task).collect();
     assert_eq!(tasks, [again.as_str()]);
     Ok(())
 }
@@ -647,7 +654,7 @@ fn a_merge_turn_on_a_link_the_store_spells_in_capitals_shows_in_merge() -> Outco
     let merge: Vec<(&str, &str)> = needs
         .merge
         .iter()
-        .map(|i| (i.url.as_str(), owning_task(i)))
+        .map(|i| (i.url.as_str(), i.owning_task()))
         .collect();
     assert_eq!(merge, [(github.as_str(), case.task.as_str())]);
     Ok(())
@@ -1129,7 +1136,7 @@ fn an_approved_pr_an_open_task_links_waits_for_its_gate_turn_even_where_a_person
     assert!(case.needs()?.merge.is_empty());
     case.to_merge()?;
     let needs = case.needs()?;
-    let tasks: Vec<&str> = needs.merge.iter().map(owning_task).collect();
+    let tasks: Vec<&str> = needs.merge.iter().map(Item::owning_task).collect();
     assert_eq!(tasks, [case.task.as_str()]);
     // Labelled `parked`, it waits for someone outside: no list to merge names it.
     case.found(
@@ -1190,7 +1197,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
                 .asked
                 .as_ref()
                 .map_or(("", ""), |a| (a.by.as_str(), a.url.as_str()));
-            (i.url.as_str(), owning_task(i), a.0, a.1)
+            (i.url.as_str(), i.owning_task(), a.0, a.1)
         })
         .collect();
     assert_eq!(
@@ -1203,7 +1210,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
     let stale: Vec<(&str, &str)> = needs
         .stale
         .iter()
-        .map(|i| (i.url.as_str(), owning_task(i)))
+        .map(|i| (i.url.as_str(), i.owning_task()))
         .collect();
     assert_eq!(stale, [(OTHER_PR, ""), (draft, "")]);
     let shown = format!(

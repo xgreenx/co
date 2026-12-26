@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 
 use co_core::{
+    Done,
     Env,
     Refuses,
     Repo,
@@ -13,7 +14,7 @@ use thiserror::Error;
 
 /// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
 /// remote's addresses.
-pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
+const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
 
 /// The schemes that carry a push unencrypted, the helper's token with it.
 const PLAIN: [&str; 2] = ["http://", "git://"];
@@ -88,6 +89,18 @@ impl Origin {
         }
     }
 
+    /// The address, where the checkout whose git `run` starts names the same repository as its `origin`, written before any
+    /// `insteadOf`, and no setting of git's sends the address elsewhere.
+    pub fn of_checkout<E: From<OriginError>>(
+        &self,
+        run: impl Fn(&[&str]) -> Result<Done, E>,
+    ) -> Result<&str, E> {
+        let named = run(&["config", "--get", "remote.origin.url"])?.stdout;
+        self.checked(&String::from_utf8_lossy(&named))?;
+        let settings = run(&["config", "-z", "--get-regexp", REWRITES])?.stdout;
+        Ok(self.unrewritten(&String::from_utf8_lossy(&settings))?)
+    }
+
     /// The address, where `named`, the one the checkout's `origin` gives, names the same repository: on GitHub in any
     /// of the ways git writes it, elsewhere letter for letter.
     pub fn checked(&self, named: &str) -> Result<&str, OriginError> {
@@ -101,7 +114,7 @@ impl Origin {
     }
 
     /// The address, where each place git fetches or pushes it at by `settings`, what `git config -z --get-regexp` lists
-    /// for [`REWRITES`] in every scope, names the same repository over an encrypted way. A remote named as the address goes
+    /// for `REWRITES` in every scope, names the same repository over an encrypted way. A remote named as the address goes
     /// to its `pushurl`s and `url`s; each of those, and the longest `url.<base>.pushInsteadOf` and `url.<base>.insteadOf`
     /// that begin it, every one of that length, are judged.
     pub fn unrewritten(&self, settings: &str) -> Result<&str, OriginError> {

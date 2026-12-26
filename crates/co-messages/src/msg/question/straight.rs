@@ -15,7 +15,6 @@ use co_ledger::{
         Moment,
     },
 };
-use jiff::tz::TimeZone;
 
 use super::{
     QuestionError,
@@ -23,6 +22,7 @@ use super::{
     Scene,
 };
 use crate::question::Asking;
+use co_store::stamp::UtcDay as _;
 
 /// Whose a question is to answer.
 pub(crate) enum Answerer {
@@ -61,7 +61,7 @@ impl Questioning {
         let refused = |why: String| QuestionError::NotKept { id, why };
         let ledger = Ledger::of(&*self.store)?;
         let projects = Projects::of(&self.build)?;
-        let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
+        let today = self.sending.clock.now().utc_day();
         let holding =
             ledger.holding(&scene.task, &projects, &Moment::at(&*self.store, today));
         let decision = holding

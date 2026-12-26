@@ -150,8 +150,8 @@ impl Question {
                     .map_or("", |line| line.trim())
                     .to_owned(),
                 situation: situation[1].trim().to_owned(),
-                choice: field(CHOICE.captures(section)),
-                example: field(EXAMPLE.captures(section)),
+                choice: CHOICE.captures(section).field(),
+                example: EXAMPLE.captures(section).field(),
                 since: At::from(added),
             });
         }
@@ -177,9 +177,16 @@ impl Question {
     }
 }
 
-/// The text a line's pattern captured, trimmed; empty when the line is missing.
-fn field(found: Option<Captures<'_>>) -> String {
-    found.map_or(String::new(), |found| found[1].trim().to_owned())
+/// The one field that a pattern caught.
+trait Field {
+    /// The text a line's pattern captured, trimmed; empty when the line is missing.
+    fn field(self) -> String;
+}
+
+impl Field for Option<Captures<'_>> {
+    fn field(self) -> String {
+        self.map_or(String::new(), |found| found[1].trim().to_owned())
+    }
 }
 
 /// An open PR with every required approval in: since when nothing was written on it, and the names of the team leads

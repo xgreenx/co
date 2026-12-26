@@ -1,0 +1,1 @@
+- **`co pr link` asks nothing about Rust code that is only laid out anew.** A patch that GitHub leaves out of a long list comes from the daemon's copy of the repository.

@@ -59,6 +59,7 @@ use co_store::{
     },
     queue::Queue,
     roster::Roster,
+    stamp::UtcDay as _,
     store::{
         ReadStore,
         Store,
@@ -70,7 +71,6 @@ use co_store::{
         Telling,
     },
 };
-use co_usage::stamp::UtcDay as _;
 use co_watch::{
     kernel::Kernel,
     queues::{

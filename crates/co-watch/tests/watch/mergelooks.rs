@@ -184,7 +184,7 @@ impl Desk {
     }
 
     fn ask(&self) -> Result<MergeLook, Refusal> {
-        ask(&self.looks, URL)
+        self.looks.ask(URL)
     }
 
     /// The words it is answered with, and whether they are old.
@@ -224,13 +224,20 @@ impl Desk {
     }
 }
 
-fn ask(looks: &MergeLooks<Judge>, url: &str) -> Result<MergeLook, Refusal> {
-    let asking = Asking {
-        name: "dry-developer".parse().expect("a name"),
-        member: "local_developer".parse().expect("a session"),
-        session: "local_developer".parse().expect("a session"),
-    };
-    looks.answer(&asking, pull(url))
+/// A look that a member asks for.
+trait Asks {
+    fn ask(&self, url: &str) -> Result<MergeLook, Refusal>;
+}
+
+impl Asks for MergeLooks<Judge> {
+    fn ask(&self, url: &str) -> Result<MergeLook, Refusal> {
+        let asking = Asking {
+            name: "dry-developer".parse().expect("a name"),
+            member: "local_developer".parse().expect("a session"),
+            session: "local_developer".parse().expect("a session"),
+        };
+        self.answer(&asking, pull(url))
+    }
 }
 
 fn event(kind: Kind, number: Option<u64>, change: Option<PrChange>) -> GitHubEvent {
@@ -356,7 +363,7 @@ fn a_stop_of_all_work_makes_the_words_old() {
 fn what_changes_during_the_first_judgement_makes_it_old() {
     let desk = Desk::open();
     let looks = desk.looks.clone();
-    let asks = thread::spawn(move || ask(&looks, URL));
+    let asks = thread::spawn(move || looks.ask(URL));
     desk.began.recv().expect("a look");
     let pushed = event(
         Kind::PullRequest,
@@ -386,7 +393,7 @@ fn a_request_that_no_task_links_is_not_read() {
     // A look that began would wait for its answer: without who gives it, it fails.
     drop(desk.says);
     for url in [OTHER, "https://github.com/eve/hidden/pull/3"] {
-        let why = ask(&desk.looks, url).expect_err("it is linked to no task");
+        let why = desk.looks.ask(url).expect_err("it is linked to no task");
         assert!(why.reason().contains("linked to no task"), "{why}");
     }
     let ready = event(
@@ -447,7 +454,7 @@ fn all_who_ask_first_wait_for_one_judgement() {
     let desk = Desk::open();
     let asks = [(); 5].map(|()| {
         let looks = desk.looks.clone();
-        thread::spawn(move || ask(&looks, URL))
+        thread::spawn(move || looks.ask(URL))
     });
     desk.began.recv().expect("a look");
     desk.says("first");

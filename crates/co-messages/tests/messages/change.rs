@@ -311,13 +311,24 @@ fn id(word: &str) -> WordId {
     word.parse().expect("a word's number")
 }
 
-fn placed(task: &Task) -> Option<Orbit> {
-    task.moved.map(|place| place.orbit)
+/// Where a change left a task.
+trait LeftBy {
+    /// Where the owner placed it.
+    fn orbit(&self) -> Option<Orbit>;
+
+    /// Who wrote its last event, and what it says.
+    fn last_event(&self) -> (&str, &Body);
 }
 
-fn last(task: &Task) -> (&str, &Body) {
-    let Event { session, body, .. } = task.events.last().expect("an event");
-    (session, body)
+impl LeftBy for Task {
+    fn orbit(&self) -> Option<Orbit> {
+        self.moved.map(|place| place.orbit)
+    }
+
+    fn last_event(&self) -> (&str, &Body) {
+        let Event { session, body, .. } = self.events.last().expect("an event");
+        (session, body)
+    }
 }
 
 /// Break: write the line without the word's number, or under a member's name.
@@ -328,11 +339,11 @@ fn each_word_changes_its_task_under_its_number() {
     let task = desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
     let word = Some(id("W-0001"));
     let to = Orbit::Later;
-    assert_eq!(last(&task), ("owner", &Moved { to, word }.into()));
+    assert_eq!(task.last_event(), ("owner", &Moved { to, word }.into()));
 
     let task = desk.press(2, desk.pause(true)).expect("the pause");
     assert_eq!(
-        last(&task),
+        task.last_event(),
         ("owner", &Paused { word: id("W-0002") }.into())
     );
     assert!(task.pause_refusal().is_some());
@@ -341,7 +352,7 @@ fn each_word_changes_its_task_under_its_number() {
         .press(3, desk.pause(false))
         .expect("the end of the pause");
     assert_eq!(
-        last(&task),
+        task.last_event(),
         ("owner", &Resumed { word: id("W-0003") }.into())
     );
     assert!(task.pause_refusal().is_none());
@@ -565,7 +576,7 @@ fn a_word_changes_its_task_once() {
 
     let task = desk.apply(&said).expect("the same word again");
 
-    assert_eq!(placed(&task), Some(Orbit::Next));
+    assert_eq!(task.orbit(), Some(Orbit::Next));
 }
 
 /// The form of a word that wrote no line can come again. Break: drop `not_overtaken`, or compare the words alone.
@@ -601,7 +612,7 @@ fn a_word_that_comes_again_after_a_newer_change_is_refused() {
             .starts_with("dry-team-lead changed it after W-0003"),
         "{refused}"
     );
-    assert_eq!(placed(&desk.stands()), Some(Orbit::Next));
+    assert_eq!(desk.stands().orbit(), Some(Orbit::Next));
 }
 
 /// An earlier word can be carried out after a later one was said. Break: compare the moments of two words' lines.
@@ -620,7 +631,7 @@ fn a_word_is_not_held_back_by_an_earlier_one() {
         .expect("a moment before the first one's line");
     desk.apply(&first).expect("the first move");
     let task = desk.apply(&second).expect("the second move");
-    assert_eq!(placed(&task), Some(Orbit::Now));
+    assert_eq!(task.orbit(), Some(Orbit::Now));
 }
 
 /// Break: write a line for it, and its undo ends the pause of the first word.
@@ -645,7 +656,7 @@ fn an_undo_sets_back_what_stood_before_the_word() {
     desk.moved(Orbit::Next);
     desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
     let task = desk.press(2, undo("W-0001")).expect("the move taken back");
-    assert_eq!(placed(&task), Some(Orbit::Next));
+    assert_eq!(task.orbit(), Some(Orbit::Next));
 
     desk.press(3, desk.pause(true)).expect("the pause");
     desk.press(4, desk.pause(false))
@@ -667,7 +678,7 @@ fn an_undo_of_a_first_change_leaves_the_task_as_nobody_set_it() {
     let desk = Desk::open();
     desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
     assert_eq!(
-        placed(&desk.press(2, undo("W-0001")).expect("taken back")),
+        desk.press(2, undo("W-0001")).expect("taken back").orbit(),
         None
     );
 
@@ -705,7 +716,7 @@ fn an_undo_after_somebody_elses_change_is_refused_with_who() {
             .contains("(W-0004) changed it after W-0001"),
         "{refused}"
     );
-    assert_eq!(placed(&desk.stands()), Some(Orbit::Now));
+    assert_eq!(desk.stands().orbit(), Some(Orbit::Now));
 }
 
 /// Break: drop the check, and a closed task's log takes the line.
@@ -1031,7 +1042,7 @@ fn a_word_moves_a_row_and_its_undo_sets_it_back() {
         to: Some(Orbit::Later),
         word: Some(id("W-0001")),
     };
-    assert_eq!(last(&task), ("owner", &moved.into()));
+    assert_eq!(task.last_event(), ("owner", &moved.into()));
     desk.press(2, desk.row_orbit("Menu", Orbit::Next))
         .expect("the second move");
     let task = desk
@@ -1148,7 +1159,7 @@ fn a_cancel_drops_its_row_and_the_undo_gives_it_its_state_back() {
             state: Some("held (the bank)".into()),
             word: id("W-0001"),
         };
-        assert_eq!(last(&task), ("owner", &cancelled.into()));
+        assert_eq!(task.last_event(), ("owner", &cancelled.into()));
         assert_eq!(task.cancelled.keys().collect::<Vec<_>>(), ["Till"]);
         assert_eq!(desk.states(), ["open", "dropped"]);
     }

@@ -41,6 +41,8 @@ use thiserror::Error;
 
 use crate::{
     awaited::{
+        CHANGED,
+        GONE,
         Item,
         NotListed,
     },
@@ -110,7 +112,7 @@ pub trait Looks: Send + Sync {
 #[derive(Debug, Error)]
 pub enum NotPressed {
     /// The item is off the list.
-    #[error("item {} is not on your list any more: it was answered or taken off", .0.0)]
+    #[error("item {} {GONE}", .0.0)]
     NotListed(#[from] NotListed),
     /// The item has no button.
     #[error("item {0} has no button")]
@@ -158,7 +160,7 @@ pub enum NotPressed {
     #[error("your passkey didn't confirm this press. Press again")]
     Unsigned,
     /// Its button does something else than when it was read.
-    #[error("item {0} has changed since you opened it. Close it and open it again")]
+    #[error("item {0} {CHANGED}")]
     Changed(u32),
     /// GitHub does not say how the act stands.
     #[error("GitHub did not say what stands there: {0}")]

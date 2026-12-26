@@ -79,6 +79,21 @@ impl<T: DeserializeOwned + Default> StateFile<T> {
         Ok(StateFile { path, saved })
     }
 
+    /// The state saved at `path`. A file that does not read is told to `unread`, then set aside, and the default state
+    /// takes its place.
+    pub(crate) fn open_or_set_aside(
+        path: PathBuf,
+        unread: impl FnOnce(&StateError),
+    ) -> Result<StateFile<T>, StateError> {
+        StateFile::open(path.clone()).or_else(|error| {
+            unread(&error);
+            if let Err(error) = fs::rename(&path, path.with_extension("unread")) {
+                tracing::error!(path = %path.display(), %error, "the state that does not read stands where it was");
+            }
+            StateFile::open(path)
+        })
+    }
+
     /// The default state, which the next save writes to `path` over what stands there.
     pub(crate) fn fresh(path: PathBuf) -> StateFile<T> {
         StateFile {

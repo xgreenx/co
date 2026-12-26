@@ -228,13 +228,13 @@ impl Case {
         stand_in.serve(move |asked: Request<Option<Written>>| {
             match (asked.route.as_str(), asked.ask) {
                 (SendRoute::NAME, Some(Written::Message(outgoing))) => {
-                    Answer::of(&sent(&outgoing))
+                    Answer::of(&outgoing.sent())
                 }
                 (AskRoute::NAME, Some(Written::Question(asking))) => {
-                    Answer::of(&ask(&room, *asking))
+                    Answer::of(&room.ask(*asking))
                 }
                 (AnswerRoute::NAME, Some(Written::Answer(answering))) => {
-                    Answer::of(&answer(&room, answering))
+                    Answer::of(&room.answer(answering))
                 }
                 (RaisedRoute::NAME, Some(Written::Tasks(tasks))) => {
                     Answer::of(&(*room).of(&tasks).expect("its questions"))
@@ -463,77 +463,94 @@ fn moment() -> At {
     "2026-12-17T10:00:00+00:00".parse().expect("a moment")
 }
 
-/// What the daemon answers a sent message.
-fn sent(outgoing: &Outgoing) -> SentTo {
-    let name = outgoing.address.replace("local_", "");
-    SentTo {
-        id: "M-0001".parse().expect("an id"),
-        to: vec![Recipient {
-            name: member_name(&name),
-            session: outgoing.address.parse().expect("a session"),
-            rang: true,
-            due: None,
-            deaf: None,
-        }],
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        draft: None,
-        question: None,
-        line: None,
+/// A message that a member sends.
+trait Sent {
+    /// What the daemon answers it.
+    fn sent(&self) -> SentTo;
+}
+
+impl Sent for Outgoing {
+    fn sent(&self) -> SentTo {
+        let name = self.address.replace("local_", "");
+        SentTo {
+            id: "M-0001".parse().expect("an id"),
+            to: vec![Recipient {
+                name: member_name(&name),
+                session: self.address.parse().expect("a session"),
+                rang: true,
+                due: None,
+                deaf: None,
+            }],
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+            draft: None,
+            question: None,
+            line: None,
+        }
     }
 }
 
-/// Puts dev-2's question to the task's lead.
-fn ask(room: &Room, asking: Asking) -> Placed {
-    let question = Question {
-        id: "Q-0001".parse().expect("an id"),
-        at: Timestamp::now().into(),
-        asker: "local_dev-2".to_owned(),
-        about: asking.about,
-        what: asking.what,
-        why: asking.why,
-        choices: asking.choices,
-        recommend: asking.recommend,
-        because: asking.because.unwrap_or_default(),
-        blocks: asking.blocks,
-        needs: asking.needs,
-        told: asking.told,
-    };
-    let id = question.id;
-    let asked = Asked {
-        question,
-        to: "team-lead".to_owned(),
-        ask: "M-0001".parse().expect("an id"),
-    };
-    room.add(vec![Record::QuestionAsked(asked)])
-        .expect("the question");
-    Placed {
-        id,
-        to: "team-lead".to_owned(),
-        members: vec![member_name("dry-team-lead")],
-        item: None,
-    }
+/// The room that keeps the members' questions.
+trait Questions {
+    /// Puts dev-2's question to the task's lead.
+    fn ask(&self, asking: Asking) -> Placed;
+
+    /// Ends a question with the lead's answer.
+    fn answer(&self, answering: Answering) -> Answered;
 }
 
-fn answer(room: &Room, answering: Answering) -> Answered {
-    let Reply::Answer { words, strike } = answering.act else {
-        panic!("no answer: {:?}", answering.act);
-    };
-    let ended = Ended {
-        id: answering.id,
-        by: "local_team-lead".to_owned(),
-        at: Timestamp::now().into(),
-        how: How::Answered {
-            words,
-            struck: strike,
-        },
-        item: None,
-    };
-    room.add(vec![Record::QuestionEnded(ended)])
-        .expect("the answer");
-    Answered::Ended {
-        heard: Vec::<MemberName>::new(),
-        nobody: Vec::new(),
+impl Questions for Room {
+    fn ask(&self, asking: Asking) -> Placed {
+        let question = Question {
+            id: "Q-0001".parse().expect("an id"),
+            at: Timestamp::now().into(),
+            asker: "local_dev-2".to_owned(),
+            about: asking.about,
+            what: asking.what,
+            why: asking.why,
+            choices: asking.choices,
+            recommend: asking.recommend,
+            because: asking.because.unwrap_or_default(),
+            blocks: asking.blocks,
+            needs: asking.needs,
+            told: asking.told,
+        };
+        let id = question.id;
+        let asked = Asked {
+            question,
+            to: "team-lead".to_owned(),
+            ask: "M-0001".parse().expect("an id"),
+        };
+        self.add(vec![Record::QuestionAsked(asked)])
+            .expect("the question");
+        Placed {
+            id,
+            to: "team-lead".to_owned(),
+            members: vec![member_name("dry-team-lead")],
+            item: None,
+        }
+    }
+
+    fn answer(&self, answering: Answering) -> Answered {
+        let Reply::Answer { words, strike } = answering.act else {
+            panic!("no answer: {:?}", answering.act);
+        };
+        let ended = Ended {
+            id: answering.id,
+            by: "local_team-lead".to_owned(),
+            at: Timestamp::now().into(),
+            how: How::Answered {
+                words,
+                struck: strike,
+            },
+            item: None,
+        };
+        self.add(vec![Record::QuestionEnded(ended)])
+            .expect("the answer");
+        Answered::Ended {
+            heard: Vec::<MemberName>::new(),
+            nobody: Vec::new(),
+        }
     }
 }
 

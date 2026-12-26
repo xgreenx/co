@@ -1,11 +1,11 @@
 //! The entry points that a program shows without a file that tells them: each kind in a small program of its own.
 
 use crate::{
+    Told as _,
     code::{
         Name,
         Post,
     },
-    told,
 };
 
 /// The ways from the one function that the change of `old` changes in `code`, up to its entry points.
@@ -13,7 +13,7 @@ fn ways(code: &str, names: &[Name], test: &str, old: &str) -> Vec<String> {
     let changed =
         Post::plain(code, names, test).changed(&[(old, &format!("{old} // Changed."))]);
     let ways = changed.iter().flat_map(|one| &one.ways);
-    ways.map(told).collect()
+    ways.map(|way| way.told()).collect()
 }
 
 const SERVER: &str = r#"fn app() {
@@ -132,8 +132,11 @@ fn a_route_is_found_by_the_line_of_its_call() {
     ] {
         let changed = Post::by_lines(SERVER, SERVER_NAMES)
             .changed(&[(old, &format!("{old} // Changed."))]);
-        let ways: Vec<String> =
-            changed.iter().flat_map(|one| &one.ways).map(told).collect();
+        let ways: Vec<String> = changed
+            .iter()
+            .flat_map(|one| &one.ways)
+            .map(|way| way.told())
+            .collect();
         assert_eq!(ways[0], way, "{old}");
     }
 }
@@ -421,8 +424,11 @@ fn a_program_is_named_by_its_file() {
     ] {
         let post = Post::placed(file, "fn main() {\n    1;\n}\n", names, "");
         let changed = post.changed(&[("    1;", "    2;")]);
-        let ways: Vec<String> =
-            changed.iter().flat_map(|one| &one.ways).map(told).collect();
+        let ways: Vec<String> = changed
+            .iter()
+            .flat_map(|one| &one.ways)
+            .map(|way| way.told())
+            .collect();
         assert_eq!(ways, [format!("Command {program}: ")], "{file}");
     }
 }
@@ -445,7 +451,7 @@ fn what_a_change_adds_for_a_librarys_trait_is_an_entry_point() {
             .iter()
             .find(|one| one.name.ends_with("fill"))
             .expect("the new function");
-        fill.ways.iter().map(told).collect::<Vec<_>>()
+        fill.ways.iter().map(|way| way.told()).collect::<Vec<_>>()
     };
     assert_eq!(added("TxFiller<N>"), ["Handler Capped::fill, untested: "]);
     assert_eq!(added("Display"), Vec::<String>::new());
@@ -467,7 +473,7 @@ fn what_a_change_adds_to_a_library_for_others_is_an_entry_point() {
             .iter()
             .find(|one| one.name == "sewn")
             .expect("the new function");
-        sewn.ways.iter().map(told).collect::<Vec<_>>()
+        sewn.ways.iter().map(|way| way.told()).collect::<Vec<_>>()
     };
     let none = Vec::<String>::new();
     assert_eq!(
