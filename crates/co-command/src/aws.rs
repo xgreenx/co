@@ -37,9 +37,9 @@ use serde::{
     Serialize,
 };
 
-use crate::ghapp::{
-    CurlQuoted,
-    handed::Secret,
+use crate::{
+    curl::CurlCall,
+    ghapp::handed::Secret,
 };
 
 /// The file's name in the build folder.
@@ -489,19 +489,14 @@ struct AssumeRole<'a> {
 }
 
 impl AssumeRole<'_> {
-    /// curl's command line. The keys go in on standard input: `ps` shows the arguments and the environment of a program to
-    /// every other one of its user.
+    /// curl's command line.
     fn command(&self) -> Command<'static> {
-        // -q first: no ~/.curlrc, whose `verbose` or `trace` would write the keys out.
-        let argv = ["curl", "-q", "--config", "-"].map(str::to_owned);
         let env = Env([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))].into());
-        Command::new(argv, TIMEOUT + CURL_ENDS)
-            .env(env)
-            .input(self.lines().join("\n") + "\n")
+        self.asked().command(CURL_ENDS).env(env)
     }
 
-    /// What curl reads.
-    fn lines(&self) -> Vec<String> {
+    /// What curl is asked.
+    fn asked(&self) -> CurlCall {
         let Session {
             access_key_id,
             secret_access_key: Secret(key),
@@ -509,34 +504,16 @@ impl AssumeRole<'_> {
             ..
         } = self.own;
         let region = self.region;
-        let mut lines = vec![
-            format!(
-                "url = {}",
-                CurlQuoted(&format!("https://sts.{region}.amazonaws.com/"))
-            ),
-            "silent".to_owned(),
-            "show-error".to_owned(),
-            "fail-with-body".to_owned(),
-            format!("max-time = {}", TIMEOUT.as_secs()),
-            format!(
-                "aws-sigv4 = {}",
-                CurlQuoted(&format!("aws:amz:{region}:sts"))
-            ),
-            format!("user = {}", CurlQuoted(&format!("{access_key_id}:{key}"))),
-            format!(
-                "header = {}",
-                CurlQuoted(&format!("X-Amz-Security-Token: {token}"))
-            ),
-            format!("header = {}", CurlQuoted("Accept: application/json")),
-        ];
-        let fields = self.fields();
-        lines.extend(fields.iter().map(|(name, value)| {
-            format!(
-                "data-urlencode = {}",
-                CurlQuoted(&format!("{name}={value}"))
-            )
-        }));
-        lines
+        let asked =
+            CurlCall::to(&format!("https://sts.{region}.amazonaws.com/"), TIMEOUT)
+                .flag("fail-with-body")
+                .text("aws-sigv4", &format!("aws:amz:{region}:sts"))
+                .text("user", &format!("{access_key_id}:{key}"))
+                .text("header", &format!("X-Amz-Security-Token: {token}"))
+                .text("header", "Accept: application/json");
+        self.fields().iter().fold(asked, |asked, (name, value)| {
+            asked.text("data-urlencode", &format!("{name}={value}"))
+        })
     }
 
     /// The call's fields.

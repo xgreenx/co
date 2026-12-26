@@ -19,6 +19,7 @@ use co_store::{
     Stood,
     order::Subtask,
     steps::Steps,
+    task::Clock,
 };
 use jiff::Timestamp;
 use serde::{
@@ -172,7 +173,7 @@ impl Standing {
 }
 
 impl fmt::Display for Standing {
-    /// `in review, 3 of 5 steps done, 40 min of 55 min used, 15 min left: waits for the approval of an architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
+    /// `in review, 3 of 5 steps done, 40 min of 55 min used: 25 min of work, 10 min for reviews, 5 min in queues; 15 min left: waits for the approval of an architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.stage)?;
         if let Some(StepsDone { done, all }) = self.steps {
@@ -262,22 +263,82 @@ impl fmt::Display for Counted {
     }
 }
 
-/// The time a row has and what it used of it. It reads as `40 min of 55 min used, 15 min left`.
+/// The time a row has and what it used of it, from its take to its last merge. It reads as `40 min of 55 min used: 25 min
+/// of work, 10 min for reviews, 5 min in queues; 15 min left`, and goes on with `; merged 30 min ago` for one whose
+/// requests all merged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeUsed {
     /// The time that it has together with the rows taken with it.
     pub given: Minutes,
     /// What it used.
     pub used: Minutes,
+    /// What it went to; none in the answer of an older daemon.
+    #[serde(default)]
+    pub parts: Option<TimeParts>,
+}
+
+/// What the time a row used went to, and the wait after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeParts {
+    /// Its member's own part: until the request is ready, and each mend after a review.
+    pub work: Minutes,
+    /// The wait for the reviews.
+    pub reviews: Minutes,
+    /// The wait for a run's turn and for the merge.
+    pub queue: Minutes,
+    /// Since its last merge, for one whose requests all merged: the wait for a version and a look, which is none of its
+    /// time.
+    pub since_merge: Option<Minutes>,
+}
+
+impl TimeParts {
+    /// What the time on `clock` went to, merged `since_merge` ago.
+    pub fn of(clock: &Clock, since_merge: Option<Minutes>) -> TimeParts {
+        TimeParts {
+            work: clock.work.into(),
+            reviews: clock.reviews.into(),
+            queue: clock.queue.into(),
+            since_merge,
+        }
+    }
+
+    /// The name of the part that took the most of the time used.
+    pub fn longest(&self) -> &'static str {
+        let parts = [
+            (self.work, "work"),
+            (self.reviews, "reviews"),
+            (self.queue, "queues"),
+        ];
+        let longest = parts.iter().max_by_key(|(minutes, _)| *minutes);
+        longest.map_or("work", |(_, name)| name)
+    }
 }
 
 impl fmt::Display for TimeUsed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let TimeUsed { given, used } = self;
-        write!(f, "{used} of {given} used, ")?;
+        let TimeUsed { given, used, parts } = self;
+        write!(f, "{used} of {given} used")?;
+        if let Some(TimeParts {
+            work,
+            reviews,
+            queue,
+            ..
+        }) = parts
+        {
+            write!(
+                f,
+                ": {work} of work, {reviews} for reviews, {queue} in queues;"
+            )?;
+        } else {
+            f.write_str(",")?;
+        }
         match given.0.checked_sub(used.0) {
-            Some(left) => write!(f, "{} left", Minutes(left)),
-            None => write!(f, "{} over", Minutes(used.0.abs_diff(given.0))),
+            Some(left) => write!(f, " {} left", Minutes(left))?,
+            None => write!(f, " {} over", Minutes(used.0.abs_diff(given.0)))?,
+        }
+        match parts.and_then(|parts| parts.since_merge) {
+            Some(since) => write!(f, "; merged {since} ago"),
+            None => Ok(()),
         }
     }
 }
