@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 use co_core::pattern;
 use co_core::regex::Regex;
 
+use crate::added::defines;
+
 static HUNK: LazyLock<Regex> = pattern!(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
 /// The files of a change, by their path at its head.
@@ -38,8 +40,6 @@ pub(crate) struct Hunk<'d> {
     pub(crate) removed: Vec<&'d str>,
     /// The text it puts in.
     pub(crate) added: Vec<&'d str>,
-    /// Which of the lines it puts in are another change's, between the index and the base.
-    pub(crate) others: BTreeSet<u32>,
 }
 
 impl<'d> Change<'d> {
@@ -125,6 +125,18 @@ impl Hunk<'_> {
         lines.any(|line| !line.trim().is_empty() && !runs_nothing(line, is_script))
     }
 
+    /// Whether it only takes out attributes, over several lines each too, with the comments beside them.
+    pub(crate) fn bares(&self, file: &str) -> bool {
+        let lines = self.removed.iter().map(|line| line.trim());
+        let lines: Vec<&str> = lines
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .collect();
+        self.new.is_empty()
+            && lines.first().is_some_and(|line| line.starts_with("#["))
+            && lines.last().is_some_and(|line| line.ends_with(']'))
+            && !lines.iter().any(|line| defines(file, line).is_some())
+    }
+
     /// Whether it changes a line of an item that stands on the lines `first` to `last` before it.
     pub(crate) fn meets(&self, first: u32, last: u32) -> bool {
         if self.old.is_empty() {
@@ -132,11 +144,6 @@ impl Hunk<'_> {
         } else {
             self.old.start <= last && first < self.old.end
         }
-    }
-
-    /// Whether it takes out all the lines `first` to `last`.
-    pub(crate) fn takes(&self, first: u32, last: u32) -> bool {
-        self.old.start <= first && last < self.old.end
     }
 }
 

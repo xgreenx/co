@@ -14,7 +14,7 @@ use crate::script;
 use crate::symbol::Symbol;
 use crate::testcode::TestCode;
 use crate::texts::{Files, Texts};
-use crate::{Kind, Place};
+use crate::{Kind, Place, Source};
 use co_core::{CommandRunner, Refuses, RunError, Sha};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -153,6 +153,7 @@ impl Index {
             traits: rules.traits().map(|(name, kind)| (name.to_owned(), kind)).collect(),
             test_modules: code.tests.modules,
             gaps: Vec::new(),
+            source: Source::Run,
         }
     }
 }
