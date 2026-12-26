@@ -150,6 +150,8 @@ pub use event::{
     RunGranted,
     RunOver,
     Scope,
+    ShapeAsked,
+    ShapeSettled,
     SplitWhy,
     Standing,
     StepTaken,

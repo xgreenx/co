@@ -10,6 +10,7 @@ use co_core::{
     EventError,
     Fix,
     Scope,
+    ShapeAsked,
     Tags,
     Trigger,
     Verdict,
@@ -44,12 +45,40 @@ fn verdict(line: &str) -> Verdict {
     }
 }
 
+/// Breaks: read "none" as a proposal in any of the ways an answer writes it; or take a line from the middle for the last.
+#[test]
+fn a_shape_s_answer_proposes_what_its_last_line_names() {
+    let proposes = |answer: Option<&str>| {
+        let asked = ShapeAsked {
+            row: "Core".into(),
+            pr: None,
+            answer: answer.map(str::to_owned),
+            seconds: 90,
+            cents: 70,
+        };
+        asked.proposes().map(str::to_owned)
+    };
+    for none in [
+        "Another main object: none",
+        "`Another main object: none`\n",
+        "**Another main object:** None.",
+        "Another main object: the block; falls away: a rule\nThat is all.",
+        "",
+    ] {
+        assert_eq!(proposes(Some(none)), None, "{none}");
+    }
+    assert_eq!(proposes(None), None);
+    let block = "It is large.\n\n`Another main object: the block; falls away: a rule; costs: a day`\n";
+    let object = "the block; falls away: a rule; costs: a day";
+    assert_eq!(proposes(Some(block)).as_deref(), Some(object));
+}
+
 /// Every kind reads and comes back byte for byte: field order, defaults and escapes.
 #[test]
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 69);
+    assert_eq!(lines.len(), 72);
     for line in lines {
         let event = Event::from_json(line)
             .expect("reads")

@@ -51,6 +51,7 @@ mod push;
 mod repos;
 mod scope;
 mod sets;
+mod shape;
 mod split;
 mod state;
 mod step;

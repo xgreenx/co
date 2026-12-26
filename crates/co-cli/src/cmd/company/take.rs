@@ -205,6 +205,9 @@ impl Command for TakeArgs {
                 out.print(format_args!("The time for this is not known: {why}\n"))?
             }
         }
+        let rows = [row].into_iter().chain(&took.joined);
+        let rows: Vec<String> = rows.map(|row| row.id().to_owned()).collect();
+        out.print(co.asks_shape(&id, &rows, None)?)?;
         if let Some(with) = took.with() {
             out.print(format_args!(
                 "With it you took {with}: one branch, one pull request, one commit for each row.\n"

@@ -20,6 +20,7 @@ mod push;
 mod resolve;
 mod route;
 mod seat;
+mod shape;
 mod state;
 mod step;
 mod tag;
@@ -137,6 +138,7 @@ pub use push::{
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
 pub use seat::SeatArgs;
+pub use shape::ShapeArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use tag::TagArgs;
@@ -205,6 +207,7 @@ handed! {
         Finish(FinishArgs),
         Leave(Box<LeaveArgs>),
         Look(LookArgs),
+        Shape(ShapeArgs),
         Unassign(UnassignArgs),
         Handover(HandoverArgs),
         Plan(PlanArgs),
@@ -644,6 +647,17 @@ impl Post<'_, '_> {
                 "whether something in it needs a yes before it merges is not known: {error}\n"
             )),
         }
+    }
+
+    /// Prints which rows of `pr` have their design looked at now.
+    fn shape_asked(
+        &mut self,
+        co: &Company<'_>,
+        id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<(), Refusal> {
+        let rows = co.store.load(id.as_str())?.rows_of(pr).to_vec();
+        self.out.print(co.asks_shape(id, &rows, Some(pr))?)
     }
 
     /// Prints the free functions that `pr` adds and that belong on a type, which keep it a draft. The link has landed, so

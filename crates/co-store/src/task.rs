@@ -13,6 +13,7 @@ mod owners;
 mod pins;
 mod read;
 mod recall;
+mod shape;
 mod status;
 mod turn;
 
@@ -144,6 +145,7 @@ pub use recall::{
     Look,
     Recall,
 };
+pub use shape::ShapeTold;
 pub use turn::{
     Asking,
     Cast,
@@ -391,6 +393,8 @@ pub struct Task {
     pub row_takes: IndexMap<String, Take>,
     /// The last look at each plan row whose work merged, by row id.
     pub row_looks: BTreeMap<String, RowLook>,
+    /// What an agent answered about the design of plan rows, the oldest first.
+    pub shapes: Vec<ShapeTold>,
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
@@ -831,6 +835,8 @@ impl Task {
                 self.telling = Some(Telling::KeptBack);
                 self.kept_by = kept.auditor.clone().or(self.kept_by.take());
             }
+            Body::ShapeAsked(asked) => self.shape_asked(asked, event.at),
+            Body::ShapeSettled(settled) => self.shape_settled(settled),
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => {

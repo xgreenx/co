@@ -1,0 +1,17 @@
+# The one question that a fresh architect gets about the design of a row of `points` points or more: once on its shape in
+# words, before the code, and once on the code of its first request. `co shape` asks it. Without the file nothing is
+# asked.
+points = 5
+# How hard the architect thinks, the seconds it has, and the most one answer may cost in dollars.
+effort = "high"
+seconds = 240
+dollars = 1.5
+
+# The last line of an answer says `Another main object: none`, or which one: `co shape` reads it.
+[words]
+question = "Read the shape. Which rule in it has somebody to know?"
+tail = "End with one line, `Another main object: none` or `Another main object: <what>`."
+
+[code]
+question = "Read the code. Which rule in it has somebody to know?"
+tail = "End with one line, `Another main object: none` or `Another main object: <what>`."

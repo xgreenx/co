@@ -1,0 +1,64 @@
+//! What an agent with an architect's card answered about the design of plan rows.
+
+use co_core::{
+    At,
+    PullRequestRef,
+    ShapeAsked,
+    ShapeSettled,
+};
+
+use super::Task;
+
+/// One question about the design of a row, and what became of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShapeTold {
+    /// The question's answer.
+    pub asked: ShapeAsked,
+    /// When it came.
+    pub at: At,
+    /// What the row's owner said of it; none while nobody did.
+    pub settled: Option<ShapeSettled>,
+}
+
+impl Task {
+    /// What was answered about the design of `row`: in the code of `pr`, or in words where there is none. None where nobody
+    /// asked, or no answer came in time.
+    pub fn shape(&self, row: &str, pr: Option<&PullRequestRef>) -> Option<&ShapeTold> {
+        self.shapes
+            .iter()
+            .rfind(|told| told.is(row, pr) && told.asked.answer.is_some())
+    }
+
+    /// The answer about `row` that its owner has not spoken to yet, the newest one.
+    pub fn open_shape(&self, row: &str) -> Option<&ShapeTold> {
+        self.shapes.iter().rfind(|told| {
+            told.asked.row == row && told.asked.answer.is_some() && told.settled.is_none()
+        })
+    }
+
+    pub(crate) fn shape_asked(&mut self, asked: &ShapeAsked, at: At) {
+        self.shapes.push(ShapeTold {
+            asked: asked.clone(),
+            at,
+            settled: None,
+        });
+    }
+
+    pub(crate) fn shape_settled(&mut self, settled: &ShapeSettled) {
+        let ShapeSettled { row, pr, .. } = settled;
+        let told = self
+            .shapes
+            .iter_mut()
+            .rfind(|told| told.is(row, pr.as_ref()) && told.asked.answer.is_some());
+        if let Some(told) = told {
+            told.settled = Some(settled.clone());
+        }
+    }
+}
+
+impl ShapeTold {
+    /// Whether it is about `row` at the moment that `pr` gives.
+    fn is(&self, row: &str, pr: Option<&PullRequestRef>) -> bool {
+        self.asked.row == row && self.asked.pr.as_ref() == pr
+    }
+}

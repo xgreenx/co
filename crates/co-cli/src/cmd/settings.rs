@@ -73,6 +73,7 @@ use co_review::{
     outside::OutsideCalls,
     scope::Scopes,
     sets::Questions,
+    shape::ShapeToml,
 };
 use co_run::Lanes;
 use co_shown::{
@@ -470,6 +471,8 @@ pub enum Setting {
     Runs,
     /// What a change touches, by its lines.
     Scopes,
+    /// The question about the design of a new feature.
+    Shape,
     /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
     Shell,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
@@ -499,7 +502,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 40] = [
+    pub const ALL: [Setting; 41] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -533,6 +536,7 @@ impl Setting {
         Setting::Runs,
         Setting::Scopes,
         Setting::SecondLook,
+        Setting::Shape,
         Setting::Shell,
         Setting::Slack,
         Setting::Tests,
@@ -578,6 +582,7 @@ impl Setting {
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
+            Setting::Shape => "shape.toml",
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
             Setting::Tests => "tests.toml",
@@ -606,6 +611,7 @@ impl Setting {
             | Setting::Questions
             | Setting::Recall
             | Setting::Scopes
+            | Setting::Shape
             | Setting::Shell
             | Setting::Slack
             | Setting::Tests
@@ -713,6 +719,7 @@ impl Setting {
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(WatchedRows::of(build)?),
+            Setting::Shape => drop(ShapeToml::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Tests => drop(Runners::of(build)?),

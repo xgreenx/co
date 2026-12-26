@@ -336,6 +336,51 @@ pub struct LookEnded {
     pub found: Found,
 }
 
+/// An agent with an architect's card and nothing else in mind was asked one question about the design of a plan row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeAsked {
+    /// The row's id.
+    pub row: String,
+    /// The request whose code it read; none where it read a shape in words, before the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequestRef>,
+    /// Its answer; none where none came in time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// How long it took.
+    pub seconds: u64,
+    /// What it cost at list price, in cents.
+    pub cents: u64,
+}
+
+impl ShapeAsked {
+    /// How the last line of an answer begins.
+    const OBJECT: &str = "Another main object:";
+
+    /// Another main object that the answer proposes for the row, with what falls away and what it costs. None where it has
+    /// none to propose, or does not end with the line that says so.
+    pub fn proposes(&self) -> Option<&str> {
+        let marks = ['`', '*', ' '];
+        let last = self.answer.as_deref()?.trim_end().lines().last()?;
+        let object = last.trim_matches(marks).strip_prefix(ShapeAsked::OBJECT)?;
+        let object = object.trim_matches(marks);
+        (!object.trim_end_matches('.').eq_ignore_ascii_case("none")).then_some(object)
+    }
+}
+
+/// Whoever has a plan row says what became of the answer about its design.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeSettled {
+    /// The row's id.
+    pub row: String,
+    /// The request whose code was read; none for the shape in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequestRef>,
+    /// Why it is not taken; none where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
 /// What a look at something live found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1397,6 +1442,8 @@ bodies! {
     LookTaken => "look-taken",
     LookWaits => "look-waits",
     LookEnded => "look-ended",
+    ShapeAsked => "shape-asked",
+    ShapeSettled => "shape-settled",
     Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",

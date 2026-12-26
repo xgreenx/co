@@ -177,6 +177,7 @@ impl Command for LinkArgs {
                 post.out.print(asked)?;
             }
             post.out.print(co.asks_looks(&id, &url)?)?;
+            post.shape_asked(co, &id, &url)?;
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -264,6 +265,7 @@ impl Command for LinkArgs {
         let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
         post.out.print(asked)?;
         post.out.print(co.asks_looks(&id, &url)?)?;
+        post.shape_asked(co, &id, &url)?;
         post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
         Ok(ExitCode::SUCCESS)
     }

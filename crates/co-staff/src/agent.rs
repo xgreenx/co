@@ -7,6 +7,7 @@ use std::{
     io,
     path::{
         Component,
+        Path,
         PathBuf,
     },
     str::FromStr,
@@ -39,7 +40,7 @@ use thiserror::Error;
 use crate::wake::KEPT;
 
 /// The tools a job reads its folders with: claude lets them read inside the folders and refuses them outside.
-const READ: [&str; 3] = ["Read", "Grep", "Glob"];
+pub(crate) const READ: [&str; 3] = ["Read", "Grep", "Glob"];
 /// The tool a web job gets instead of [`READ`], so a page it finds cannot steer it to read a file and send it out. It
 /// is allowed outright: claude asks before each search, and `-p` has no one to ask.
 const WEB: [&str; 1] = ["WebSearch"];
@@ -153,6 +154,11 @@ impl Folders {
             })
             .collect::<Result<_, _>>()
             .map(Folders)
+    }
+
+    /// The one that a job runs in; none where it names no folder.
+    pub(crate) fn first(&self) -> Option<&Path> {
+        self.0.first().map(PathBuf::as_path)
     }
 }
 
@@ -312,7 +318,7 @@ answer the job, say what is missing.";
         let command = Command::new(self.argv(home), Job::WITHIN)
             .env(Headless::env(parent, &KEPT).signed_in())
             .input(self.text.clone());
-        match self.folders.0.first() {
+        match self.folders.first() {
             Some(dir) => command.cwd(dir),
             None => command,
         }
