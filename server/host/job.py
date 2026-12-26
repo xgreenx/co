@@ -88,7 +88,7 @@ def stranger(asked: Order, files: Path) -> Path:
         return wanted.image
     if wanted.failed.exists():
         raise Refused("no image could be made for this project's packages, and none is tried again within a day")
-    raise Refused("this project has no image here yet: one is being made, and a later run finds it")
+    raise Refused("this project has no image here yet: one is asked for, and a later run finds it once it is made")
 
 
 def base(image: Path) -> str:
