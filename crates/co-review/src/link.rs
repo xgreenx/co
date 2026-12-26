@@ -200,7 +200,7 @@ impl Company<'_> {
     ) -> Result<(), CompanyError> {
         let store = self.store;
         let author = self.session.id.clone();
-        store.write(|write| self.link_for(write, row, pr, author))
+        store.write(|write| self.link_for(write, row, pr, author.clone()))
     }
 
     /// Links `pr` for `row` inside `write`: by `author`, who is no member, or with an empty one by this session's member.
