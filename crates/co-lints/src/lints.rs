@@ -87,6 +87,13 @@ impl Lint {
             reads: &[".rs"],
             finds: Finds::InFile(|file| file.nested_past(6)),
         },
+        Lint {
+            name: "stored-form",
+            question: "Does this read what the version before wrote, and that version what this one writes?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.stored_forms()),
+        },
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.

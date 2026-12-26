@@ -38,6 +38,13 @@ impl Edited<'_> {
     pub(crate) fn rust(text: &str) -> Result<File, String> {
         syn::parse_file(text).map_err(|why| NotRust::from(why).to_string())
     }
+
+    /// Whether the file serves tests alone, by its folder.
+    pub(crate) fn is_test(&self) -> bool {
+        self.path
+            .split('/')
+            .any(|folder| ["tests", "benches", "examples"].contains(&folder))
+    }
 }
 
 /// The finds of one file.

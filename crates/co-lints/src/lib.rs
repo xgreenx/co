@@ -11,6 +11,7 @@
 )]
 
 mod apart;
+mod attributes;
 mod change;
 mod find;
 mod foreign;
@@ -19,6 +20,7 @@ mod lints;
 mod nested;
 mod since;
 mod standing;
+mod stored;
 mod taken;
 
 pub use apart::{
