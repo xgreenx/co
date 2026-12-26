@@ -11,11 +11,11 @@ use std::sync::Arc;
 use co_core::daemon::{Route, Serves};
 use co_core::{
     At, Build, Effort, GitDir, IfThere as _, MemberName, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, RoleSettings,
-    Routing,
 };
 use co_messages::members::KeptStaff;
 use co_roles::roles::{Checkout, Committed, Read, Role, TaskPin};
 use co_shown::{Line, Screens};
+use co_store::settings::Settings;
 use serde::{Deserialize, Serialize};
 
 pub use commits::Commits;
@@ -131,7 +131,7 @@ pub struct RoleSetups {
     /// The company's main checkout.
     pub main: PathBuf,
     /// Which roles review what.
-    pub routing: Routing,
+    pub settings: Settings,
     /// The settings a wake reads each role's effort in.
     pub build: Build,
     /// The account's skills, one folder each.
@@ -294,8 +294,9 @@ impl RoleSetups {
 
     /// The reviews role `key` gives.
     fn reviews(&self, key: &str, reader: &Reader, repos: &[Repo]) -> Vec<RoleReview> {
-        let always = self.routing.always.iter().map(|group| (ALWAYS, group));
-        let importances = self.routing.importance.iter();
+        let routing = &self.settings.now().config.routing;
+        let always = routing.always.iter().map(|group| (ALWAYS, group));
+        let importances = routing.importance.iter();
         let tagged = importances.flat_map(|(name, groups)| groups.iter().map(move |group| (name.as_str(), group)));
         let given = always
             .chain(tagged)
@@ -303,7 +304,7 @@ impl RoleSetups {
         let line = |text: &str| reader.line(text, repos);
         given
             .filter_map(|(asked, group)| {
-                let rules = self.routing.paths.iter().filter(|rule| rule.importance == asked);
+                let rules = routing.paths.iter().filter(|rule| rule.importance == asked);
                 let paths = rules.filter_map(|rule| {
                     let globs = rule.globs.globs.iter().map(String::as_str);
                     let texts = globs.clone().chain([rule.repo.as_str()]);

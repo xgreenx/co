@@ -8,7 +8,7 @@ use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::{env, fs, io, thread};
 
-use co_core::{Env, MergeTable, Refusal};
+use co_core::{Env, Refusal};
 use co_github::{Gh, GitHub as _};
 use co_messages::envelope::MergeAsk;
 use co_messages::messages::record::ByItself;
@@ -22,6 +22,7 @@ use super::pressing::LiveLooks;
 use super::serves::Serves;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::live::CompanyRequests;
+use crate::cmd::update::number::NUMBERED;
 use crate::cmd::update::pin::{LOCKED, PIN};
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::{Trials, Way};
@@ -41,8 +42,6 @@ pub struct LiveDrives {
     pub github: Arc<Gh>,
     /// What sends its merge line.
     pub sends: WatcherSends,
-    /// The test runs that a merge line has to name.
-    pub merges: MergeTable,
     /// The main checkout.
     pub main: PathBuf,
     /// The log of the last call.
@@ -71,9 +70,7 @@ impl Drives for LiveDrives {
             .map(drop)
     }
 
-    fn offer(&self, Opened { pr, head, passed }: &Opened) -> Result<(), Refusal> {
-        self.looks.company().link_own(&self.row, pr)?;
-        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+    fn offer(&self, opened @ Opened { pr, passed, .. }: &Opened) -> Result<(), Refusal> {
         let trial: String = passed.iter().map(|command| format!("\n- `{command}`")).collect();
         let text = format!(
             "**The next version of co waits for its reviews:** {pr}\nWhat: every member works with the newest version of \
@@ -81,16 +78,43 @@ impl Drives for LiveDrives {
              passed:\n- its program on a store of its own{trial}"
         );
         // The pin is all that such a request changes, or it does not merge.
-        let unnamed = self.merges.unnamed_runs(&pr.repo, &[PIN, LOCKED], &text);
+        self.offers(opened, &[PIN, LOCKED], &text, Some(ByItself { after: Vec::new() }))
+    }
+
+    fn number(&self, opened: &Opened) -> Result<(), Refusal> {
+        let pr = &opened.pr;
+        let text = format!(
+            "**The next number of co's releases waits for its reviews:** {pr}\nWhat: whoever takes co from its releases \
+             gets what main has got since the last number.\nA manager merges it once every review is in: the merge \
+             publishes the release."
+        );
+        self.offers(opened, &NUMBERED, &text, None)
+    }
+}
+
+impl LiveDrives {
+    /// Links `opened`, a request that changes `files`, sends its merge line `text`, by which it merges as `by_itself` says or
+    /// by a manager, and opens it to its reviewers.
+    fn offers(
+        &self,
+        Opened { pr, head, .. }: &Opened,
+        files: &[&str],
+        text: &str,
+        by_itself: Option<ByItself>,
+    ) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        self.looks.company(&set).link_own(&self.row, pr)?;
+        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+        let unnamed = set.config.approvals.merge.unnamed_runs(&pr.repo, files, text);
         let line = MergeAsk {
             pr: pr.clone(),
             sha: head.to_string(),
             tested_on: tested_on.map_err(Refusal::of)?.to_string(),
             joint: false,
             unnamed: Some(unnamed),
-            by_itself: Some(ByItself { after: Vec::new() }),
+            by_itself,
         };
-        self.sends.merge_line(&line, &text).map_err(Refusal::of)?;
+        self.sends.merge_line(&line, text).map_err(Refusal::of)?;
         let env = Env::current();
         CompanyRequests {
             main: &self.main,
@@ -117,7 +141,6 @@ impl Daemon {
             looks: self.looks(&common.room, &github, Arc::clone(&common.staff) as _),
             github,
             sends,
-            merges: self.config.approvals.merge.clone(),
             main: self.main.clone(),
             log: Proofs::folder_in(&builds).join(LOG),
         };

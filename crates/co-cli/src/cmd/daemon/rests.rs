@@ -67,7 +67,8 @@ impl Rests {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
-        let still = |moves| Ok::<_, Refusal>(self.looks.company().standing_still(member, &roster, &moves)?);
+        let set = self.looks.settings();
+        let still = |moves| Ok::<_, Refusal>(self.looks.company(&set).standing_still(member, &roster, &moves)?);
         let rows = self.moving.of(member).and_then(still).unwrap_or_else(|error| {
             tracing::warn!(%error, member = member.name, "what a member's rows wait for was not read");
             Vec::new()

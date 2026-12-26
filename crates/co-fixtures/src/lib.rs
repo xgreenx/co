@@ -33,6 +33,7 @@ pub mod renamed;
 #[cfg(feature = "test-helpers")]
 pub mod roles;
 #[cfg(feature = "test-helpers")]
+pub mod settings;
 pub mod staff;
 #[cfg(feature = "test-helpers")]
 pub mod store;
