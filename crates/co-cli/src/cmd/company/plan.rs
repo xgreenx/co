@@ -65,7 +65,7 @@ impl Command for PlanArgs {
     fn about(&self) -> Option<About> {
         match &self.part {
             Some(PlanPart::Row(PlanRowArgs { row, .. }) | PlanPart::Steps(PlanStepsArgs { row, .. })) => {
-                Some(About::default().rows([&row.row]))
+                Some(About::default().rows([&row.row]).within(&row.task))
             }
             None => None,
         }
