@@ -104,6 +104,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 return Ok(Whose::Untold);
             }
         };
+        // Only a passed settings check comes this far where it is the only one.
+        let checks = match only_settings {
+            true => "none on GitHub, and the check of the settings passed".to_owned(),
+            false => checks.to_string(),
+        };
         let offer = Offer {
             what: what.to_string(),
             recommend: Self::say("yes")?,
@@ -142,7 +147,8 @@ struct Read<'r> {
     shown: &'r Shown,
     /// When.
     at: At,
-    checks: RequiredChecks,
+    /// How its checks stand, in words.
+    checks: String,
     /// What the check of the files its merge makes tells, where it tells something.
     told: Option<String>,
 }

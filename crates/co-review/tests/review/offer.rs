@@ -305,13 +305,15 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
 }
 
 /// Breaks: ask for a run or a check on GitHub all the same; count the settings check where it is made for another
-/// repository alone, or beside a check that GitHub requires.
+/// repository alone, or beside a check that GitHub requires; or tell the owner of no check at all.
 #[test]
 fn the_settings_check_stands_for_the_runs_where_none_is_asked_for() -> Outcome {
     let desk = Desk::asking()?.asking_the_settings_check()?;
     let mut github = titled(with(|ci, _, _| ci.state = None)?)?;
     github.ci.get_mut(URL).ok_or("PR 9's checks")?.required.clear();
-    desk.offer(&github)?;
+    let why = desk.offer(&github)?.details.why;
+    let passed = "Its checks: none on GitHub, and the check of the settings passed.";
+    assert!(why.contains(passed), "{why}");
     let elsewhere = Checks::telling(Ok(Files::Elsewhere));
     assert_eq!(desk.whose_checked(&github, &elsewhere, &line()?)?, Whose::NotYet);
     github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
