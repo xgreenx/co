@@ -25,14 +25,14 @@ use co_research::{
 };
 use tempfile::TempDir;
 
-/// The texts of a new research, each written.
+/// The texts of a new research, by their paths.
 const TEXTS: [&str; 6] = [
     "asks/new-way.md",
-    "cases/better-known/goals.md",
     "cases/better-known/accepted.md",
+    "cases/better-known/goals.md",
     "cases/better-known/key.md",
-    "cases/right-as-it-is/goals.md",
     "cases/right-as-it-is/accepted.md",
+    "cases/right-as-it-is/goals.md",
 ];
 
 /// A new research, and the folder it stands in.
