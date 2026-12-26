@@ -51,14 +51,14 @@ impl Page {
     }
 
     fn ask(&self, known: Option<&Held>, poll: Duration) -> Result<Changes, String> {
-        self.asks(known, None, poll)
+        self.asks(known, &[Topic::Table, Topic::Staff], poll)
     }
 
-    /// What a caller of `topics` hears, all where it names none.
-    fn asks(&self, known: Option<&Held>, topics: Option<&[Topic]>, poll: Duration) -> Result<Changes, String> {
+    /// What a caller of `topics` hears.
+    fn asks(&self, known: Option<&Held>, topics: &[Topic], poll: Duration) -> Result<Changes, String> {
         let answer = self.streams.serve(Stream {
             known: known.cloned(),
-            topics: topics.map(|topics| topics.iter().copied().collect()),
+            topics: topics.iter().copied().collect(),
             poll,
         });
         answer.map_err(|refusal| refusal.to_string())
@@ -398,7 +398,7 @@ fn a_held_state_reads_back_as_it_was_written() {
             change: 7,
             topics: [Topic::Staff].into(),
         }),
-        topics: Some([Topic::Table, Topic::Staff].into()),
+        topics: [Topic::Table, Topic::Staff].into(),
         poll: Duration::ZERO,
     };
     let text = serde_json::to_string(&ask).expect("JSON");
@@ -438,7 +438,7 @@ fn each_part_the_staff_comes_from_ends_a_wait_and_the_member_comes_alone() {
 #[test]
 fn a_topic_is_worked_out_once_it_moved_and_only_for_those_who_ask() {
     let company = Company::of(&["ada"]);
-    let table = Some(&[Topic::Table][..]);
+    let table = &[Topic::Table];
     let first = company.page.asks(None, table, Duration::ZERO).expect("the table");
     assert!(keys(&first).iter().all(|key| *key != Key::Staff));
     assert_eq!((company.table.asked(), company.staff.asked()), (1, 0));
@@ -463,7 +463,7 @@ fn a_topic_is_worked_out_once_it_moved_and_only_for_those_who_ask() {
 fn whoever_asks_for_other_topics_gets_the_whole_of_those() {
     let company = Company::of(&["ada"]);
     let ask = |known: Option<&Held>, topics: &[Topic]| {
-        let answer = company.page.asks(known, Some(topics), Duration::ZERO);
+        let answer = company.page.asks(known, topics, Duration::ZERO);
         answer.expect("an answer")
     };
     let table = ask(None, &[Topic::Table]);

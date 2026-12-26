@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use co_core::daemon::Serves as _;
 use co_page::members::{Crew, MembersRoute};
-use co_page::stream::{Changes, Stream, Streams};
+use co_page::stream::{Changes, Stream, Streams, Topic};
 use co_page::table::TableRoute;
 
 use crate::{Company, MEMBERS, Outcome, Told, table};
@@ -21,7 +21,7 @@ pub(crate) fn sample(crew: Crew) -> Outcome<Changes> {
     );
     let first = Stream {
         known: None,
-        topics: None,
+        topics: [Topic::Table, Topic::Staff].into(),
         poll: Duration::ZERO,
     };
     Ok(route.serve(first)?)
