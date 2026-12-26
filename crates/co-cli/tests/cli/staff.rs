@@ -426,6 +426,68 @@ fn a_member_reads_the_owners_hold_before_its_card() -> Outcome {
     Ok(())
 }
 
+/// A hold that lets many rows go on takes one short line of a start: it names the whole tasks, counts the single rows and
+/// says what names them, while a lone row stands by its name. Breaks: print the hold as `co next` does, and the line grows
+/// with each row; count a lone row, and its member asks for the name.
+#[test]
+fn a_start_counts_the_single_rows_that_go_on() -> Outcome {
+    let hall = Hall::open();
+    let at: At = "2026-12-17T10:00:00+00:00".parse()?;
+    hall.hire(at)?;
+    let rows = (1..=40).map(|row| format!("T-0002/Row{row}"));
+    let held = Change::Held {
+        at,
+        entry: "u-1".into(),
+        words: "stop all but these".into(),
+        except: rows.chain(["T-0001".to_owned()]).collect(),
+    };
+    hall.staff(held, "staff hold")?;
+    let card = hall.card("developer", true)?;
+    assert_eq!(
+        card.text.lines().next().map(str::to_owned),
+        Some(format!(
+            "held by {OWNER} since 2026-12-17 10:00 UTC but for T-0001 and 40 single rows, which `co next` names: no \
+             other row is offered, taken, freed or merged"
+        ))
+    );
+    let held = Change::Held {
+        at: "2026-12-17T10:05:00+00:00".parse()?,
+        entry: "u-2".into(),
+        words: "stop all but this".into(),
+        except: ["T-0002/Row1".to_owned()].into(),
+    };
+    hall.staff(held, "staff hold")?;
+    let card = hall.card("developer", true)?;
+    let first = card.text.lines().next().unwrap_or_default();
+    assert!(first.contains(" but for T-0002/Row1: no other row "), "{first}");
+    Ok(())
+}
+
+/// After a compaction, and only then, a member reads where to go on. Break: say it at every start.
+#[test]
+fn a_member_reads_where_to_go_on_after_a_compaction_alone() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let bare = hall.card("developer", true)?.text;
+    let compacted = hall.started(&session("local_developer"), true, Start::Compacted)?.text;
+    let more = compacted.strip_prefix(&bare).ok_or("the card comes first")?;
+    assert!(more.starts_with("This conversation was compacted: "), "{more}");
+    assert_eq!(more.lines().count(), 1);
+    Ok(())
+}
+
+/// What a start prints for a member with no message, decision or stop fits in 1,700 characters. Break: print how a message
+/// is answered, which stands beside each message.
+#[test]
+fn a_members_start_stays_short() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let start = hall.card("developer", true)?.text;
+    let length = start.chars().count();
+    assert!(length <= 1_700, "{length} characters:\n{start}");
+    Ok(())
+}
+
 /// A person's stop of a member is the first line it reads, as the daemon's `msg.stands` judges it over the
 /// transcripts it has read, so a session's start reads no transcript itself. Break: the card judges the stop over the
 /// home's transcripts, which hold none.

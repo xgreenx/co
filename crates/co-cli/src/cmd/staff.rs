@@ -965,6 +965,8 @@ impl Source {
 pub enum Start {
     /// Nothing `co` keeps: the same conversation goes on, or `co` tells this session of none.
     Same,
+    /// The same conversation goes on, its earlier part put into a summary.
+    Compacted,
     /// Another conversation began that remembers what the member did.
     Other,
     /// An empty one began; its member's last one ran since the time given.
@@ -994,6 +996,9 @@ impl StartInput {
     /// Writes to the staff log which conversation the caller's session began. A claude started inside the member's own
     /// carries the member's session, and its start writes nothing.
     fn start(&self, company: &Company<'_>, checked: &Checked<StaffArgs>) -> Result<Start, Refusal> {
+        if self.source == Source::Compact {
+            return Ok(Start::Compacted);
+        }
         let roster = Roster::of(&**company.reader()?)?;
         let session = &company.session()?.id;
         let Some(running) = roster.running.get(session) else {
@@ -1170,7 +1175,11 @@ impl CardArgs {
                          you: tell your team lead now.\n\n"
                     ));
                 }
-                text.push_str(&Card::of(member, desk.build)?.text(&pin, co, desk.in_wake));
+                let card = Card::of(member, desk.build)?;
+                text.push_str(&card.text(&pin, co, desk.in_wake));
+                if desk.start == Start::Compacted {
+                    text.push_str(&card.compacted());
+                }
                 if let Some(note) = desk.note(&member.name) {
                     text.push_str(&format!(
                         "\n\nThis conversation is empty. Your last one left you a note: read `{}` first, with the Read tool.\n",
@@ -1237,7 +1246,7 @@ impl Desk<'_> {
     /// while that cannot be told, a line saying so.
     fn stands(&self, roster: &Roster) -> Option<String> {
         if let Some(hold) = &roster.hold {
-            return Some(hold.to_string());
+            return Some(hold.at_start());
         }
         self.stands.line().unwrap_or_else(|why| {
             Some(format!(

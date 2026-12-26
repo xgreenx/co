@@ -306,21 +306,37 @@ impl From<Hold> for Change {
     }
 }
 
+impl Hold {
+    /// What a session's start says of it: as its [`Display`](fmt::Display), but several rows named one by one are
+    /// counted, with the command that names them.
+    pub fn at_start(&self) -> String {
+        let (rows, tasks): (Vec<&str>, Vec<&str>) = self.except.names().partition(|name| name.contains('/'));
+        if rows.len() < 2 {
+            return self.to_string();
+        }
+        let counted = format!("{} single rows, which `co next` names", rows.len());
+        self.but_for(&match tasks.is_empty() {
+            true => counted,
+            false => format!("{} and {counted}", tasks.join(", ")),
+        })
+    }
+
+    /// Its line, with `going` as what goes on.
+    fn but_for(&self, going: &str) -> String {
+        format!(
+            "held by {OWNER} since {} UTC but for {going}: no other row is offered, taken, freed or merged",
+            Minute::from(self.at)
+        )
+    }
+}
+
 impl fmt::Display for Hold {
     /// What everybody reads first while it stands.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "held by {OWNER} since {} UTC", Minute::from(self.at))?;
-        match self.except.is_empty() {
-            true => f.write_str(": wait"),
-            false => {
-                let named: Vec<&str> = self.except.names().collect();
-                write!(
-                    f,
-                    " but for {}: no other row is offered, taken, freed or merged",
-                    named.join(", ")
-                )
-            }
+        if self.except.is_empty() {
+            return write!(f, "held by {OWNER} since {} UTC: wait", Minute::from(self.at));
         }
+        f.write_str(&self.but_for(&self.except.names().collect::<Vec<&str>>().join(", ")))
     }
 }
 
