@@ -1,7 +1,7 @@
 //! A member's reads on the owner's login: gh's words taken apart, checked and put together again, and the gh that the
 //! daemon runs them with, so the login never leaves it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::iter;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
