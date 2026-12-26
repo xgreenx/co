@@ -837,11 +837,16 @@ pub enum ReadError {
     /// The company's App is not on the account.
     #[error("the company's App is not on the account {0}")]
     Outside(String),
-    /// More pages than a read gives, or than it has time for.
+    /// More pages than a read gives.
     #[error(
-        "there is more than the {MOST} entries that a read gives, or than it has time for: ask for a part of it, such as with `&page=2`"
+        "there is more than the {MOST} entries that a read gives: ask for a part of it, such as with `&page=2`"
     )]
     More,
+    /// GitHub gave its pages too slowly.
+    #[error(
+        "GitHub gave {0} page(s) in the time of a read, and there are more: ask again, or for a part of it, such as with `&page=2`"
+    )]
+    Slow(usize),
     /// gh did not run to its end.
     #[error(transparent)]
     Run(#[from] RunError),
@@ -1028,8 +1033,11 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
                     ..shown
                 });
             }
-            if parts.len() >= MOST / PAGE || self.clock.now() >= ends {
+            if parts.len() >= MOST / PAGE {
                 return Err(ReadError::More);
+            }
+            if self.clock.now() >= ends {
+                return Err(ReadError::Slow(parts.len()));
             }
         }
     }
