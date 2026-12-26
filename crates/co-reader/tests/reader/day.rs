@@ -163,6 +163,58 @@ fn a_turn_beside_a_word_for_a_secret_stays_out() {
     }
 }
 
+/// The settings that a new company begins with know every kind of key that was ever told here. Break: take one shape out
+/// of the sample's `approvals.toml`.
+#[test]
+fn a_new_company_s_settings_find_every_kind_of_key() {
+    let sample = Build::at(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sample/build"));
+    let approvals = Config::load(&sample).expect("the sample's settings").approvals;
+    let mix = "aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY1zA2bC3dE4fG5hJ6kL7m";
+    let cut = |length: usize| &mix[..length];
+    let login = |name: &str, host: &str| [name, host].join("@");
+    let keys = [
+        format!("ghp_{}", cut(36)),
+        format!("github_pat_{}", cut(50)),
+        format!("AKIA{}", "A1".repeat(8)),
+        format!("ASIA{}", "A1".repeat(8)),
+        format!("xoxb-{}", cut(20)),
+        format!("sk-ant-{}", cut(30)),
+        format!("sk-{}", cut(36)),
+        format!("sk-proj_{}", cut(36)),
+        format!("AIza{}", cut(35)),
+        format!("npm_{}", cut(36)),
+        format!("cio{}", cut(32)),
+        format!("glpat-{}", cut(20)),
+        format!("0123456789:{}", cut(35)),
+        format!("eyJ{0}.eyJ{0}.{0}", cut(20)),
+        ["-----BEGIN RSA PRIVATE", "KEY-----"].join(" "),
+        ["-----BEGIN PGP PRIVATE", "KEY BLOCK-----"].join(" "),
+        format!("signing key: 0x{}", "a1".repeat(32)),
+        login("https://ada:oven-door", "host.test"),
+        login(&format!("https://{}", cut(24)), "host.test"),
+        format!("https://host.test/v3/{}", cut(30)),
+        format!("https://host.test/?api_key={}", cut(20)),
+        format!("password = \"{}\"", cut(24)),
+        login("ada:0ven-door", "host.test"),
+    ];
+    for key in &keys {
+        let kind = &key[..8];
+        let (begins, ends) = key.split_at(key.len() / 2);
+        for text in [
+            format!("one\n{key}\nthree"),
+            format!("one\n> {begins}\n> {ends}\nthree"),
+        ] {
+            assert_eq!(Key::find(&text, &approvals).map(|key| key.line), Some(2), "{kind}");
+        }
+    }
+    for plain in [
+        "sk-a-plain-name-of-more-than-thirty-two-letters",
+        "password = the-door-of-the-oven-is-cold",
+    ] {
+        assert_eq!(Key::find(plain, &approvals), None, "{plain}");
+    }
+}
+
 /// Breaks: look at each line alone; leave a line's marks in it; go from the first lines on; join four
 /// lines at once; or look for a message's credentials alone.
 #[test]
