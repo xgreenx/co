@@ -51,8 +51,9 @@ pub struct StreamRoute;
 impl StreamRoute {
     /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
     pub const POLL: Duration = Duration::from_secs(60);
-    /// How many asks wait at once; one more is refused.
-    pub const WAITS: usize = 8;
+    /// How many asks wait at once; one more is refused. A page in view keeps two, and one that a page broke off, as it was
+    /// hidden or a press was answered, keeps its place until its topics change or its wait ends.
+    pub const WAITS: usize = 24;
     /// A topic is worked out no sooner than this after the last time, so changes in a row reach the pages as one.
     pub const PACE: Duration = Duration::from_millis(150);
 }
