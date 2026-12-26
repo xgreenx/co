@@ -585,6 +585,8 @@ impl LockFolder {
             format!("(deny file-read-data (literal \"{own}/sign\"))\n"),
             rule("deny process-exec*", &each(&lock.outside)),
             "(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
+            // A shell that this machine's own sign-in starts stands outside the lock. `localhost` is each address of it.
+            "(deny network-outbound (remote ip \"localhost:22\"))\n".to_owned(),
             rule("allow appleevent-send", &steered),
             rule("allow process-exec* (with no-sandbox)", &each(&lock.free_programs)),
         ]

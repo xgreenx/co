@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
+#[cfg(target_os = "macos")]
+use std::net::{TcpListener, UdpSocket};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
@@ -170,6 +172,28 @@ fn a_program_that_leaves_the_lock_does_not_start_and_a_free_one_does() -> Outcom
     assert!(!went && said.contains("not permitted"), "{said}");
     let (went, said) = home.runs("member", "/bin/ps -p $$ -o pid=")?;
     assert!(went, "{said}");
+    Ok(())
+}
+
+/// Break: leave this machine's sign-in port open in the profile, and each `ssh` gets as far as the port's answer.
+#[test]
+#[cfg(target_os = "macos")]
+fn nothing_under_the_lock_signs_in_to_this_machine() -> Outcome {
+    let home = Home::open()?;
+    let with_ssh = TABLE.replace(r#"outside = ["/usr/bin/ssh"]"#, "");
+    home.lock.lay(&toml::from_str::<Lock>(&with_ssh)?)?;
+    // Connecting sends nothing: it picks the address that this machine has outside.
+    let outside = UdpSocket::bind("0.0.0.0:0")?;
+    outside.connect("192.0.2.1:9")?;
+    let own = outside.local_addr()?.ip().to_string();
+    for host in ["localhost", "127.0.0.1", "::1", &own] {
+        let line = format!("ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=5 {host} true");
+        let (went, said) = home.runs("member", &line)?;
+        assert!(!went && said.contains("Operation not permitted"), "{host}: {said}");
+    }
+    let other = TcpListener::bind("127.0.0.1:0")?;
+    let line = format!("nc -z 127.0.0.1 {}", other.local_addr()?.port());
+    assert!(home.runs("member", &line)?.0, "another port of this machine is closed");
     Ok(())
 }
 

@@ -1,0 +1,1 @@
+- **Under the lock nothing signs in to this machine by `ssh`:** the shell it would get stands outside the lock.
