@@ -561,6 +561,7 @@ impl Company {
             room: Arc::clone(&self.desk.room),
             runs: self.runs(),
             build: Build::at(build),
+            sends: self.desk.duties.sends.clone(),
         }
     }
 
