@@ -3,7 +3,7 @@
 use std::fmt;
 
 use co_core::{At, Conclusion, PullRequestRef, Sha};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::github::stamp::Stamp;
 
@@ -153,7 +153,7 @@ impl fmt::Display for Landed {
 }
 
 /// One annotation of a check run.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Annotation {
     /// How grave it is.
     #[serde(rename = "annotation_level")]
@@ -178,7 +178,7 @@ impl Annotation {
 }
 
 /// How grave an annotation is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnnotationLevel {
     /// `failure`.
@@ -253,7 +253,7 @@ impl RunEvent {
 }
 
 /// What stands in one issue, and since when.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct IssueText {
     /// When it was opened.
     #[serde(rename = "created_at", deserialize_with = "Stamp::at")]

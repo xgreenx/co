@@ -13,7 +13,7 @@ use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::tried::Starts;
-use co_watch::watched::LiveRows;
+use co_watch::watched::{LiveRows, RowsRead};
 
 use crate::cmd::settings::Setting;
 
@@ -31,7 +31,7 @@ const OPTIONAL: [(Setting, &str); 7] = [
 /// What the files say; a part whose file does not read, or is not there, has nothing to do.
 #[derive(Debug, Default)]
 pub struct Parts {
-    /// The workflows and the main branches that `runs.toml` has watched.
+    /// The workflows and the main branches that `runs.toml` has watched, and whose runs an order stops.
     pub watched: LiveRows,
     /// The issues `issues.toml` has somebody told of, and the model that sums one up.
     pub issues: Option<(Vec<IssueWatch>, ReaderToml)>,
@@ -72,8 +72,9 @@ impl Parts {
         let mut starts = Starts::default();
         let mains = starts.part("no main branch is watched", MainRow::all(build).map(Some));
         let runs = starts.part("the run watch does not run", Watched::all(build).map(Some));
+        let stops = starts.part("no run is stopped", Watched::stops(build).map(Some));
         Parts {
-            watched: LiveRows::started(runs, mains),
+            watched: LiveRows::from(RowsRead { runs, mains, stops }),
             issues: starts.part("no watched issue is told", issues()),
             days: starts.part("no day is read", ReaderToml::days(build)),
             alerts: starts.part("the site alerts and the daily line do not run", AlertSource::of(build)),
@@ -100,7 +101,10 @@ impl Parts {
             ..
         } = Parts::of(build);
         Parts {
-            watched: LiveRows::started(Some(watched.now().runs.clone()), None),
+            watched: LiveRows::from(RowsRead {
+                runs: Some(watched.now().runs.clone()),
+                ..RowsRead::default()
+            }),
             budget,
             starts,
             ..Parts::default()

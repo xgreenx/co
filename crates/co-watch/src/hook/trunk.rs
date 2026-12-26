@@ -80,12 +80,24 @@ enum End {
 
 /// A red run that was told and stands, and when its team lead hears that nobody repaired it.
 struct Standing {
+    repo: Repo,
+    branch: String,
+    workflow: String,
     /// Who hears then.
     lead: String,
     /// When.
     at: Timestamp,
     /// What it says.
     text: String,
+}
+
+impl Standing {
+    /// Whether one of `rows` has its workflow watched on its branch.
+    fn is_watched(&self, rows: &[MainRow]) -> bool {
+        let here = |row: &MainRow| row.repo == self.repo && row.branch == self.branch;
+        rows.iter()
+            .any(|row| here(row) && row.workflows.contains_key(&self.workflow))
+    }
 }
 
 /// Who hears of a red run: whose pull request brought it, and the team lead of its task.
@@ -99,8 +111,8 @@ struct Hearers {
 /// The watch of the main branches.
 pub(crate) struct Trunk<G> {
     rows: LiveRows,
-    /// The repositories whose checks were read since a row named them.
-    begun: BTreeSet<Repo>,
+    /// The checks that were read since a row named them: each repository, branch, workflow and gate.
+    begun: BTreeSet<(Repo, String, String, String)>,
     github: Arc<G>,
     staff: Arc<KeptStaff>,
     settings: Settings,
@@ -131,10 +143,17 @@ impl<G: GitHub> Trunk<G> {
         }
     }
 
-    /// The repositories that rows name since the last call: their checks are to be read without an event.
-    pub(crate) fn begins(&mut self) -> Vec<Repo> {
-        let named: BTreeSet<Repo> = self.rows.now().mains.iter().map(|row| row.repo.clone()).collect();
-        let new = named.difference(&self.begun).cloned().collect();
+    /// The repositories of which rows name a check since the last call: it is to be read without an event.
+    pub(crate) fn begins(&mut self) -> BTreeSet<Repo> {
+        let rows = self.rows.now();
+        let named = rows.mains.iter().flat_map(|row| {
+            let of = |(workflow, gate): (&String, &String)| {
+                (row.repo.clone(), row.branch.clone(), workflow.clone(), gate.clone())
+            };
+            row.workflows.iter().map(of)
+        });
+        let named: BTreeSet<_> = named.collect();
+        let new = named.difference(&self.begun).map(|(repo, ..)| repo.clone()).collect();
         self.begun = named;
         new
     }
@@ -158,9 +177,13 @@ impl<G: GitHub> Trunk<G> {
     }
 
     /// Tells the team lead of each red run that still stands at `now` past its time. One the log does not take is told
-    /// [`AGAIN`] later.
+    /// [`AGAIN`] later, and one that no row has watched any more is forgotten.
     pub(crate) fn overdue(&mut self, log: &mut Logged, now: Timestamp) {
+        let rows = self.rows.now();
         self.standing.retain(|_, standing| {
+            if !standing.is_watched(&rows.mains) {
+                return false;
+            }
             let due = standing.at <= now;
             if due && log.once(&standing.lead, &standing.text, Wake::Now).is_ok() {
                 return false;
@@ -318,6 +341,9 @@ impl<G: GitHub> Trunk<G> {
                 None => "It was taken for flaky.".to_owned(),
             };
             let standing = Standing {
+                repo: check.row.repo.clone(),
+                branch: check.row.branch.clone(),
+                workflow: check.workflow.to_owned(),
                 text: format!(
                     "{}: nobody repaired it in {:#}. {who}",
                     check.still_red(&run.url),

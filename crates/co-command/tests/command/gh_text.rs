@@ -10,6 +10,7 @@ use std::process::Command;
 use std::thread;
 
 use co_command::ghapp::{Age, AppError, Mint, Scope};
+use co_command::reads::Shown;
 use co_command::shim::{Advice, GhCall, Place, Prose, Shim, Source, Written};
 use co_core::{Acts, Env};
 use co_fixtures::Program;
@@ -77,7 +78,7 @@ esac
 
     /// What the shim says of `gh args` with `input` on standard input.
     fn advice(&self, args: &[&str], input: &str) -> Advice {
-        self.shim(|shim| shim.advice(&args.owned(), &mut input.as_bytes()))
+        self.shim(|shim| shim.advice(&args.owned(), &mut input.as_bytes(), |_| None))
             .expect("the input kept")
     }
 
@@ -242,7 +243,8 @@ fn a_bare_number_is_named_everywhere_but_in_a_pr_body() {
 }
 
 /// GitHub answers for the repository the call names, else the folder's, a PR's body included; a login it does not
-/// answer about is left alone. Break: ask about the folder's repository always, or read any failure as a stranger.
+/// answer about is named as that. Break: ask about the folder's repository always, read any failure as a stranger, or say
+/// nothing of it.
 #[test]
 fn a_login_that_is_nobody_on_the_repository_is_named() {
     let folder = Folder::new();
@@ -254,15 +256,45 @@ fn a_login_that_is_nobody_on_the_repository_is_named() {
     };
     let text = "@bo, @reviewer and @down: @human";
     let named = folder.advice(&["pr", "comment", "9", "-R", "O/There", "--body", text], "");
-    assert_eq!(named.lines, [line("o/there", "comment")]);
+    let untold = |repo: &str, place: &str| {
+        format!("whether somebody on {repo} has the login the {place} names was not looked up: @down")
+    };
+    assert_eq!(named.lines, [line("o/there", "comment"), untold("o/there", "comment")]);
     let asked = ["bo", "reviewer", "down", "human"].map(|login| format!("repos/o/there/assignees/{login}"));
     assert_eq!(folder.asked(), asked);
     let here = folder.advice(&["pr", "create", "--body", text], "");
-    assert_eq!(here.lines, [line("o/here", "PR body")]);
+    assert_eq!(here.lines, [line("o/here", "PR body"), untold("o/here", "PR body")]);
     assert_eq!(
         folder.advice(&["pr", "comment", "9", "--body", "@bo @down"], "").lines,
-        Vec::<String>::new()
+        [untold("o/here", "comment")]
     );
+}
+
+/// Break: ask the shim's own gh first, or take the daemon's words for a stranger's where it gives none.
+#[test]
+fn the_daemon_tells_of_a_login_before_the_shims_own_gh() {
+    let folder = Folder::new();
+    let args = ["pr", "comment", "9", "--body", "@bo @eve"].as_slice().owned();
+    let daemon = |args: &[String]| {
+        let [api, silent, route] = args else {
+            panic!("{args:?}");
+        };
+        assert_eq!((api.as_str(), silent.as_str()), ("api", "--silent"));
+        let gone = route.ends_with("/eve");
+        Some(Shown {
+            out: String::new(),
+            err: if gone { "gh: Not Found (HTTP 404)" } else { "" }.to_owned(),
+            code: u8::from(gone),
+            told: None,
+        })
+    };
+    let said = folder.shim(|shim| shim.advice(&args, &mut io::empty(), daemon));
+    let lines = said.expect("the input kept").lines;
+    assert!(
+        lines.len() == 1 && lines[0].ends_with("in backticks: @eve"),
+        "{lines:?}"
+    );
+    assert_eq!(folder.asked(), Vec::<String>::new());
 }
 
 /// The shim reads a body file and leaves it, and says nothing of one it cannot read. Break: fail on a missing file.
@@ -321,7 +353,9 @@ fn gh_reads_the_standard_input_the_shim_read() {
     let args = ["pr", "comment", "9", "--body-file", "-"].owned();
     let given = b"after #5 \xff\n";
     let out = folder.shim(|shim| {
-        let Advice { lines, input, .. } = shim.advice(&args, &mut given.as_slice()).expect("the input kept");
+        let Advice { lines, input, .. } = shim
+            .advice(&args, &mut given.as_slice(), |_| None)
+            .expect("the input kept");
         assert_eq!(lines.len(), 1);
         shim.gh(&args, input, &mut io::empty(), &App)
             .expect("gh")
@@ -345,7 +379,7 @@ impl Read for Cut {
 #[test]
 fn standard_input_is_read_only_for_a_text_that_comes_from_it() {
     let folder = Folder::new();
-    let advice = |args: &[&str]| folder.shim(|shim| shim.advice(&args.owned(), &mut Cut));
+    let advice = |args: &[&str]| folder.shim(|shim| shim.advice(&args.owned(), &mut Cut, |_| None));
     for args in [
         &["pr", "comment", "9", "--body", "x"][..],
         &["pr", "view", "9"][..],

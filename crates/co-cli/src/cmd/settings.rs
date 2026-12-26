@@ -28,7 +28,7 @@ use co_core::company::claude_env;
 use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
-use co_github::{MainRow, Runnable as _, SecondLook};
+use co_github::{Runnable as _, SecondLook};
 use co_ledger::times::Times;
 use co_ledger::{Consent, Guide, Projects};
 use co_memory::config::MemoryToml;
@@ -49,7 +49,7 @@ use co_watch::checks::Check;
 use co_watch::deploys::DeployRow;
 use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
-use co_watch::runwatch::Watched;
+use co_watch::watched::WatchedRows;
 use co_watch::weekly::WeeklyRuns;
 use co_web::{WebPage, sample};
 use serde::de::IgnoredAny;
@@ -577,7 +577,7 @@ impl Setting {
             Setting::Reviews => drop(build.review_task()?),
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
-            Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
+            Setting::Runs => drop(WatchedRows::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Times => drop(Times::of(build)?),
