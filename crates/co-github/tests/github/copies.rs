@@ -1,12 +1,12 @@
 //! What two commits differ by, as the daemon's copy of their repository tells it, and which reviews count by that.
 
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use co_core::{Decision, Repo as Name, Sha, Verdict};
+use co_core::{Decision, IfThere as _, Repo as Name, Sha, Verdict};
 use co_fixtures::github::{FakeGitHub, REPO, Repo as _, TRUNK};
 use co_fixtures::tasks::{URL, commit_id, pull, verdict_of};
 use co_github::carry::KEPT_PATCHES;
@@ -65,6 +65,45 @@ impl Shelf {
     fn compared(&self, base: &Sha, head: &Sha) -> Result<Compare, GitHubError> {
         self.copies().compared(&repo(REPO), (base, head))
     }
+}
+
+/// A copy whose removal broke off is made again. Break: remove the folder whole, and the next compare takes what is left of
+/// it for a copy.
+#[test]
+fn a_copy_half_removed_is_made_again() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let base = shelf.commit("start");
+    shelf.write("a.txt", "two\n");
+    let head = shelf.commit("the change");
+    shelf.compared(&base, &head).expect("the copy tells");
+    let copy = shelf.copy();
+    let grown = File::create(copy.join("objects/pack/left")).expect("a file");
+    grown.set_len(2 << 30).expect("it grows");
+    // One of these comes before the file that says that the copy stands, in whatever order the folder is read.
+    let held: Vec<PathBuf> = (0..32).map(|n| copy.join(format!("info/held-{n}"))).collect();
+    let may = |mode| {
+        for folder in &held {
+            fs::set_permissions(folder, Permissions::from_mode(mode)).expect("its owner sets it");
+        }
+    };
+    for folder in &held {
+        fs::create_dir(folder).expect("a folder");
+        fs::write(folder.join("file"), "").expect("a file");
+    }
+    may(0o500);
+    shelf.write("b.txt", "one\n");
+    let next = shelf.commit("one more");
+    shelf.compared(&head, &next).expect_err("the folder does not go");
+
+    may(0o700);
+    assert!(
+        !copy.join("info/attributes").exists(),
+        "what is left says that it stands"
+    );
+    fs::remove_file(copy.join("HEAD")).if_there().expect("it goes");
+    let compare = shelf.compared(&head, &next).expect("the copy tells again");
+    assert_eq!(compare.files.len(), 1, "{compare:?}");
 }
 
 /// `text` numbered from one, `lines` lines of it.
