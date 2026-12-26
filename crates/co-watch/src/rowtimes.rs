@@ -55,14 +55,14 @@ struct Took {
 
 /// The rows of a week that ended with a merge, by their points. It reads as a paragraph; as nothing without any.
 #[derive(Debug, Default)]
-pub struct RowTimes {
+pub(crate) struct RowTimes {
     rows: BTreeMap<Option<Points>, Vec<Took>>,
     times: Option<Times>,
 }
 
 impl RowTimes {
     /// The rows of `store` that ended in `week`, against `times`, with the waits for a turn that `runs` tells.
-    pub fn of(
+    pub(crate) fn of(
         store: &ReadStore,
         runs: &Runs,
         times: Option<Times>,

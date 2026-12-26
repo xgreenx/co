@@ -13,8 +13,8 @@ use std::time::Duration;
 use co_core::{At, DEVELOPER, IfThere as _};
 use co_github::{Counted, Counts, Gh, Limit, Limits, Part, Payer, Quota, Route, Times};
 use co_messages::messages::record::Wake;
+use co_usage::stamp::UtcDay as _;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -70,17 +70,13 @@ impl CallLog {
         CallLog(records.folder.join("github-calls"))
     }
 
-    fn day(now: Timestamp) -> Date {
-        now.to_zoned(TimeZone::UTC).date()
-    }
-
     fn file(&self, day: Date) -> PathBuf {
         self.0.join(format!("{day}.jsonl"))
     }
 
     /// Writes `minutes` at the end of the file of the day of `now`. Its first line deletes the file that is too old.
     fn add(&self, minutes: &[Minute], now: Timestamp) -> io::Result<()> {
-        let day = CallLog::day(now);
+        let day = now.utc_day();
         let file = self.file(day);
         if !file.try_exists()? {
             fs::create_dir_all(&self.0)?;
@@ -107,7 +103,7 @@ impl CallLog {
     /// left out.
     fn last(&self, span: SignedDuration, now: Timestamp) -> io::Result<Vec<Minute>> {
         let from = now - span;
-        let mut days = vec![CallLog::day(from), CallLog::day(now)];
+        let mut days = vec![from.utc_day(), now.utc_day()];
         days.dedup();
         let mut minutes = Vec::new();
         for day in days {

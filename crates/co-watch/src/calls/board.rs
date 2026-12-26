@@ -4,17 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
-use std::io;
 use std::mem;
 use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use std::time::Instant;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Group, PullRequestRef, Refusal, Refuses, Whole as _, pattern};
 use co_messages::answer::Answer;
 use co_messages::envelope::{Asking, Kind, Outgoing, SendRoute, SentTo};
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::notices::{NoticeError, WatcherSends};
@@ -24,8 +23,9 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::{EVERY, Words};
+use super::Words;
 use crate::duty::News;
+use crate::duty::news::CountNews;
 use crate::event::GitHubEvent;
 use crate::hook::Kind as EventKind;
 use crate::prs::Hears;
@@ -428,6 +428,13 @@ impl CallNews {
         self.room.wake();
     }
 
+    /// What wakes a duty that follows them: a change of the tasks or the staff, or an event of GitHub's.
+    pub(crate) fn wakes(&self) -> Box<dyn News> {
+        let heard = Arc::clone(&self.heard);
+        let count = move |room: &Room, _: &Mailroom| [heard.load(Ordering::SeqCst), room.moves(Part::Store)];
+        Box::new(CountNews::since(None, &self.room, count))
+    }
+
     /// What was named since the last look.
     pub(crate) fn take(&self) -> Named {
         mem::take(&mut *self.named.lock().whole())
@@ -447,34 +454,5 @@ impl Hears for CallNews {
             .insert(PullRequestRef { repo, number });
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
-    }
-}
-
-/// What wakes the duty: a change of the tasks or the staff, or an event of GitHub's.
-pub(crate) struct Moved {
-    news: CallNews,
-    seen: Option<[u64; 2]>,
-}
-
-impl Moved {
-    /// One whose first wait ends at once.
-    pub(crate) fn of(news: CallNews) -> Moved {
-        Moved { news, seen: None }
-    }
-}
-
-impl News for Moved {
-    fn wait(&mut self) -> io::Result<()> {
-        loop {
-            let (CallNews { room, heard, .. }, seen) = (&self.news, self.seen);
-            let now = room.wait(Instant::now() + EVERY, |_| {
-                let now = [heard.load(Ordering::SeqCst), room.moves(Part::Store)];
-                (seen != Some(now)).then_some(now)
-            });
-            if now.is_some() {
-                self.seen = now;
-                return Ok(());
-            }
-        }
     }
 }

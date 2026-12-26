@@ -6,16 +6,15 @@ use std::fs;
 use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_core::{IfThere as _, PullRequestRef, Refusal, Replace as _, Repo, Sha, TEAM_LEAD, Whole as _};
+use co_core::{IfThere as _, PullRequestRef, Refusal, Replace as _, Repo, Sha, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::duty::news::{Bell, BellNews};
 use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -91,26 +90,21 @@ pub struct TrainNews {
     program: Repo,
     releases: String,
     company: Repo,
-    bell: SyncSender<()>,
+    bell: Bell,
 }
-
-/// The bell that [`TrainNews`] rings; the first who waits on it takes it.
-#[derive(Clone)]
-pub struct TrainBell(Arc<Mutex<Option<Receiver<()>>>>);
 
 impl TrainNews {
     /// What hears of `program`, whose workflow file `releases` builds a version, and of `company`, and what the duty
     /// waits on.
-    pub fn of(program: Repo, releases: &str, company: Repo) -> (TrainNews, TrainBell) {
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+    pub fn of(program: Repo, releases: &str, company: Repo) -> (TrainNews, BellNews) {
+        let (bell, rung) = Bell::hung();
         let news = TrainNews {
             program,
             releases: releases.to_owned(),
             company,
             bell,
         };
-        (news, TrainBell(Arc::new(Mutex::new(Some(rung)))))
+        (news, rung)
     }
 }
 
@@ -126,8 +120,7 @@ impl Hears for TrainNews {
             _ => false,
         };
         if ours {
-            // Full or closed: a look is due already, or nobody looks.
-            let _ = self.bell.try_send(());
+            self.bell.ring();
         }
     }
 }
@@ -167,7 +160,7 @@ pub struct Train<D> {
     /// Where the program writes its end.
     last_call: PathBuf,
     /// What rings when it may go on.
-    bell: TrainBell,
+    rung: BellNews,
     /// Whether this daemon started it yet.
     started: bool,
 }
@@ -175,7 +168,7 @@ pub struct Train<D> {
 impl<D: Drives> Train<D> {
     /// The duty over the calls that write to `last_call`, which it lays where no call has ended yet: the duty hears of
     /// a file alone that is there as it starts.
-    pub fn of(drives: D, last_call: PathBuf, bell: TrainBell) -> io::Result<Train<D>> {
+    pub fn of(drives: D, last_call: PathBuf, rung: BellNews) -> io::Result<Train<D>> {
         if !last_call.try_exists()? {
             if let Some(folder) = last_call.parent() {
                 fs::create_dir_all(folder)?;
@@ -189,7 +182,7 @@ impl<D: Drives> Train<D> {
         Ok(Train {
             drives,
             last_call,
-            bell,
+            rung,
             started: false,
         })
     }
@@ -212,10 +205,8 @@ impl<D: Drives> Duty for Train<D> {
         vec![self.last_call.clone()]
     }
 
-    /// The first call takes the bell.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.bell.0.lock().whole().take();
-        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+        Ok(self.rung.taken())
     }
 
     fn pass(&mut self, told: &mut TrainTold, _now: Timestamp) -> Result<Vec<Tell>, TrainError> {

@@ -38,6 +38,7 @@ mod lints;
 mod mcpserver;
 mod mergelooks;
 mod moves;
+mod news;
 mod next;
 mod notesources;
 mod notices;

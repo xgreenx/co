@@ -38,6 +38,8 @@ use crate::state::{StateError, StateFile};
 use crate::tried::{Failing, Tried};
 use crate::watcher::Input;
 
+pub mod news;
+
 /// The rest of a duty that reads the tasks at each change of the store, which changes every few seconds.
 pub(crate) const STORE_REST: Duration = Duration::from_secs(10);
 /// How soon a duty looks again while the owner's hold stands.
@@ -603,13 +605,13 @@ impl Drop for Running {
 }
 
 /// What a duty's thread waits on between turns.
-trait Bell {
+trait Waits {
     /// Waits `wait`, or less once a followed path changes or its news comes, though not less than `rest`; whether the
     /// duties stopped, which ends either wait.
     fn stopped_within(&self, wait: Duration, rest: Duration) -> bool;
 }
 
-impl Bell for Receiver<Input> {
+impl Waits for Receiver<Input> {
     fn stopped_within(&self, wait: Duration, rest: Duration) -> bool {
         let rested = Instant::now() + rest;
         let mut left = wait;

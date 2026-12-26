@@ -1,12 +1,12 @@
 //! `recalls.jsonl` beside the duties' records: of each push to a request that somebody approved before, whom the files
 //! that each approve names would have called, and why. A push may stand there twice, where the daemon started anew.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::PathBuf;
 
 use co_core::{At, PullRequestRef, Sha};
 use co_store::task::Look;
+use co_sys::PlainFile as _;
 use serde::{Deserialize, Serialize};
 
 /// One push.
@@ -75,15 +75,6 @@ impl Pushes {
 
     /// Writes `push` at its end, in one write.
     pub fn add(&self, push: &Push) -> io::Result<()> {
-        if let Some(folder) = self.0.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let mut line = serde_json::to_vec(push)?;
-        line.push(b'\n');
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.0)?
-            .write_all(&line)
+        self.0.append_line(serde_json::to_vec(push)?)
     }
 }

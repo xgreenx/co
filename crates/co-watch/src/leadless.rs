@@ -5,9 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::{FileStamp, MANAGER, TEAM_LEAD};
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_store::roster::Roster;
@@ -16,6 +17,7 @@ use co_store::task::{Step, Task, TaskFile, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::duty::news::CountNews;
 use crate::duty::{Duty, News, PassError, Tell};
 
 /// How long the duty sleeps when the store says nothing: a change it missed is told after a day at most.
@@ -98,10 +100,10 @@ impl Duty for Leadless {
     type Error = PassError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        let count = |room: &Room, _: &Mailroom| [Part::Store, Part::Staff].map(|part| room.moves(part));
         Ok(Some(Box::new(Changes {
             store: Arc::clone(&self.store),
-            room: Arc::clone(&self.room),
-            moves: None,
+            moves: Box::new(CountNews::since(None, &self.room, count)),
             seen: None,
         })))
     }
@@ -156,9 +158,8 @@ struct Stands {
 /// begins or ends a turn changes nothing of it.
 struct Changes {
     store: Arc<ReadStore>,
-    room: Arc<Room>,
-    /// The counts of the store's and the staff's changes at the last look.
-    moves: Option<[u64; 2]>,
+    /// The changes of the store and the staff.
+    moves: Box<dyn News>,
     /// None before the first look, and after one that failed, which the pass tells of.
     seen: Option<Seen>,
 }
@@ -196,15 +197,7 @@ impl Changes {
 impl News for Changes {
     fn wait(&mut self) -> io::Result<()> {
         loop {
-            let seen = self.moves;
-            let moves = self.room.wait(Instant::now() + IDLE, |_| {
-                let moves = [self.room.moves(Part::Store), self.room.moves(Part::Staff)];
-                (seen != Some(moves)).then_some(moves)
-            });
-            let Some(moves) = moves else {
-                return Ok(());
-            };
-            self.moves = Some(moves);
+            self.moves.wait()?;
             let look = self.look().ok();
             if look.is_none() || look != self.seen {
                 self.seen = look;

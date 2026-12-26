@@ -10,14 +10,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::slice;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::{Decision, MANAGER, PrState, PullRequestRef, Routing, Sha, ShortSha as _};
 use co_github::github::{ByPr, GitHub};
 use co_github::{Answers, Carry, CarryError, KeptCarry, Unread};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
 use co_messages::msg::notices::WatcherSends;
 use co_store::called::called;
 use co_store::index::Index;
@@ -28,6 +27,7 @@ use co_store::task::Task;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::duty::news::CountNews;
 use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
 
 /// How often the requests are read with no change of a task, at least: a hold ends without one.
@@ -308,7 +308,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(TaskNews::of(&self.sends.room))))
+        Ok(Some(Box::new(CountNews::of_the_store(&self.sends.room))))
     }
 
     fn pass(&mut self, told: &mut LeadLastTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
@@ -383,37 +383,5 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
             }
         }
         Ok(tells)
-    }
-}
-
-/// What wakes the duty: a change of the tasks or the staff's folder.
-pub(crate) struct TaskNews {
-    room: Arc<Room>,
-    /// How many changes the last look followed.
-    seen: Option<u64>,
-}
-
-impl TaskNews {
-    /// The changes `room` counts, from the first look on.
-    pub(crate) fn of(room: &Arc<Room>) -> TaskNews {
-        TaskNews {
-            room: Arc::clone(room),
-            seen: None,
-        }
-    }
-}
-
-impl News for TaskNews {
-    fn wait(&mut self) -> io::Result<()> {
-        loop {
-            let moves = self.room.wait(Instant::now() + EVERY, |_| {
-                let moves = self.room.moves(Part::Store);
-                (self.seen != Some(moves)).then_some(moves)
-            });
-            if moves.is_some() {
-                self.seen = moves;
-                return Ok(());
-            }
-        }
     }
 }
