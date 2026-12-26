@@ -18,6 +18,7 @@ impl Starting<'_> {
             settings: daemon.settings.clone(),
             github: daemon.github(),
             known: daemon.known.clone(),
+            unread: false,
         };
         self.start(approved)
     }

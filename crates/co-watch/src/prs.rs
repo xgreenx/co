@@ -9,7 +9,7 @@ use crate::headchecks::{HeadChecks, PERIOD};
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha, Whole as _};
-use co_github::{ByPr, Checks, Ci, GitHub, GitHubError, KeptCarry, News, Title};
+use co_github::{Answers, ByPr, Checks, Ci, GitHub, GitHubError, KeptCarry, News, Title, Unread};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::buttons::KeptButtons;
@@ -326,10 +326,10 @@ impl<G: GitHub> Prs<G> {
     }
 
     /// Where each PR of `due` stands on GitHub: its state, and for an open one its checks, all checks in one read.
-    fn read(&self, due: Due, at: Timestamp) -> Result<ByPr<Told>, GitHubError> {
-        let settlements = match due.whole.as_slice() {
-            [] => ByPr::new(),
-            whole => self.checks.github().settlements(whole)?,
+    fn read(&self, due: Due, at: Timestamp) -> Result<Answers<Told>, GitHubError> {
+        let (settlements, mut unread) = match due.whole.as_slice() {
+            [] => (ByPr::new(), Unread::default()),
+            whole => Answers::past_limit(self.checks.github().settlements(whole), whole)?.apart(),
         };
         let open = |pr: &&PullRequestRef| {
             let settlement = settlements.get(*pr);
@@ -345,7 +345,9 @@ impl<G: GitHub> Prs<G> {
         let checks = if open.is_empty() {
             ByPr::new()
         } else {
-            self.checks.read(&open, at)?
+            let (checks, unchecked) = self.checks.read(&open, at)?.apart();
+            unread.extend(unchecked);
+            checks
         };
         let told = |pr: &PullRequestRef, state: PrState, title: Title, head: Sha| {
             let ci = checks.get(pr);
@@ -364,24 +366,25 @@ impl<G: GitHub> Prs<G> {
             let told = told(&pr, PrState::Open, title, head);
             (pr, told)
         });
-        Ok(whole.chain(checked).collect())
+        let told = whole
+            .chain(checked)
+            .filter(|(pr, _)| unread.why(pr).is_none())
+            .collect();
+        Ok(Answers::new(told, unread))
     }
 
-    /// Keeps what a read of `prs` told; one that failed leaves what was told before.
-    fn keep(&self, prs: Vec<PullRequestRef>, read: Result<ByPr<Told>, GitHubError>) {
-        let (mut told, failed) = match read {
-            Ok(told) => (told, None),
-            Err(error) => {
-                tracing::warn!(prs = prs.len(), %error, "co_watch::prs::Prs::keep: GitHub did not tell the board's PRs");
-                (ByPr::new(), Some(error.to_string()))
-            }
-        };
+    /// Keeps what a read of `prs` told; one that was not read stays as it was told before.
+    fn keep(&self, prs: Vec<PullRequestRef>, read: Result<Answers<Told>, GitHubError>) {
+        let (mut told, unread) = Answers::of(read, &prs).apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::prs::Prs::keep: GitHub did not tell the board's PRs");
+        }
         let mut kept = self.kept.lock().whole();
         for pr in prs {
-            let told = told.remove(&pr);
+            let (told, failed) = (told.remove(&pr), unread.why(&pr).map(ToString::to_string));
             let one = kept.entry(pr).or_default();
             one.told = told.or(one.told.take());
-            one.failed.clone_from(&failed);
+            one.failed = failed;
         }
     }
 }

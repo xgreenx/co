@@ -7,13 +7,16 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::mem;
 use std::panic::{self, AssertUnwindSafe};
+use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Whole as _};
-use co_github::{Activity, ByPr, Carried, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Recorder};
+use co_github::{
+    Activity, Answers, ByPr, Carried, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Recorder, Unread,
+};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::requests::Stood;
@@ -50,6 +53,8 @@ pub struct Told {
     failed: Option<Timestamp>,
     /// The events that no look answered whole.
     owed: MovedRepos,
+    /// The requests the last look was not told all of, each with when the last look began that was.
+    behind: ByPr<Option<Timestamp>>,
     /// Every task as the last look found it.
     tasks: Vec<Arc<Task>>,
     /// What the last looks read of each open one, by its id.
@@ -132,6 +137,28 @@ impl MovedRepos {
     fn shifts(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
         let under = |(repo, branch): &(Repo, String)| *repo == pr.repo && ci.is_none_or(|ci| ci.base == *branch);
         self.changed.contains(pr) || self.pushed.iter().any(under)
+    }
+
+    /// What it names of the requests in `unread` and of their repositories.
+    fn about(self, unread: &Unread) -> MovedRepos {
+        let repos: BTreeSet<&Repo> = unread.prs().map(|pr| &pr.repo).collect();
+        let named = |prs: BTreeSet<PullRequestRef>| prs.into_iter().filter(|pr| unread.why(pr).is_some()).collect();
+        MovedRepos {
+            any: self.any.into_iter().filter(|repo| repos.contains(repo)).collect(),
+            named: named(self.named),
+            heads: self
+                .heads
+                .into_iter()
+                .filter(|(repo, _)| repos.contains(repo))
+                .collect(),
+            pushed: self
+                .pushed
+                .into_iter()
+                .filter(|(repo, _)| repos.contains(repo))
+                .collect(),
+            changed: named(self.changed),
+            spoken: named(self.spoken),
+        }
     }
 
     fn add(&mut self, others: &MovedRepos) {
@@ -277,7 +304,7 @@ pub struct Merge {
 }
 
 /// The checks at the head of each request asked about, or why GitHub did not tell them.
-pub type ReadChecks = Result<ByPr<Ci>, GitHubError>;
+pub type ReadChecks = Result<Answers<Ci>, GitHubError>;
 
 /// Reads them from any thread.
 pub type Reader = dyn Fn(&[PullRequestRef]) -> ReadChecks + Send;
@@ -301,7 +328,8 @@ pub struct Outside<'r> {
 }
 
 impl Told {
-    /// How old this is: when the last look began of which every read came through, else the first; none before one.
+    /// How old this is: when the last look began of which every read came through, else the first; none before one. What
+    /// GitHub told less of is older, as [`Told::fresh`] has it.
     pub fn at(&self) -> Option<Timestamp> {
         self.at
     }
@@ -315,8 +343,23 @@ impl Told {
     /// How `pr` stands, and since when that was told; none where it was not, or is five minutes old at `now`.
     pub fn fresh(&self, pr: &PullRequestRef, now: Timestamp) -> Option<(&Standing, Timestamp)> {
         let standing = self.of(pr)?;
-        let since = self.at?.min(standing.read()?);
+        let since = self.looked_at(pr)?.min(standing.read()?);
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
+    }
+
+    /// How old what it tells of the request is that was not read whole the longest; none where each was in the last look.
+    pub(crate) fn oldest(&self) -> Option<Timestamp> {
+        self.behind.values().flatten().min().copied()
+    }
+
+    /// Whether it tells of a request of which no look has read all yet.
+    pub(crate) fn lacks_some(&self) -> bool {
+        self.behind.values().any(Option::is_none)
+    }
+
+    /// When the last look began that read all of `pr`, else the first; none before one.
+    fn looked_at(&self, pr: &PullRequestRef) -> Option<Timestamp> {
+        self.behind.get(pr).copied().unwrap_or(self.at)
     }
 
     /// Each repository of which it knows a request.
@@ -365,7 +408,7 @@ impl Told {
         let mut states = self.requests.values().filter_map(|standing| standing.state.as_ref());
         let working = states.any(Kept::working);
         let untold = self.carried.untold().next().is_some();
-        if self.at.is_none() || self.failed.is_some() || working || untold {
+        if self.at.is_none() || self.failed.is_some() || !self.behind.is_empty() || working || untold {
             SOON
         } else {
             let oldest = self.requests.values().filter_map(Standing::read).min();
@@ -421,6 +464,7 @@ impl Told {
                 .failed
                 .is_some_and(|at| now.duration_since(at).unsigned_abs() < SOON),
             whole: true,
+            unread: Unread::default(),
         };
         let listing = outside.store.tasks()?;
         let mut refs = Told::open(&listing);
@@ -435,7 +479,8 @@ impl Told {
         let mut states = look.states(&refs, &checks, at_merge());
         let mut merges = look.merges(at_merge(), &checks, &states);
         let mut activities = look.activities(&refs);
-        let (whole, paused) = (look.whole, look.paused);
+        let (whole, paused, unread) = (look.whole, look.paused, look.unread);
+        let behind = |pr: &PullRequestRef| (pr.clone(), last.of(pr).and_then(|_| last.looked_at(pr)));
         let standing = |pr: PullRequestRef| {
             let before = last.of(&pr);
             let ci = kept_checks.remove(&pr);
@@ -460,7 +505,8 @@ impl Told {
             requests: refs.into_iter().map(standing).collect(),
             carried,
             failed: if paused { last.failed } else { Some(now) }.filter(|_| !whole),
-            owed: if whole { MovedRepos::default() } else { moved },
+            owed: if whole { moved.about(&unread) } else { moved },
+            behind: unread.prs().map(behind).collect(),
             tasks: listing.tasks,
             folds,
         })
@@ -476,6 +522,8 @@ struct Look<'l> {
     paused: bool,
     /// Whether every read so far came through.
     whole: bool,
+    /// The requests that a read which came through did not tell of.
+    unread: Unread,
 }
 
 impl Look<'_> {
@@ -491,6 +539,21 @@ impl Look<'_> {
             self.whole = false;
         }
         answer.ok()
+    }
+
+    /// What GitHub answers `read` about `asked`, and those it did not read, all of them where a limit is used up; none
+    /// where it fails, or is not asked.
+    fn ask_many<T>(
+        &mut self,
+        asked: &[PullRequestRef],
+        read: impl FnOnce(&[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
+    ) -> Option<(ByPr<T>, Unread)> {
+        let (told, unread) = self.ask(|| Answers::past_limit(read(asked), asked))?.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::standings::Look::ask_many: GitHub did not tell how all requests stand");
+            self.unread.extend(unread.clone());
+        }
+        Some((told, unread))
     }
 
     /// The checks at the head of each of `prs`.
@@ -598,27 +661,28 @@ impl Look<'_> {
     }
 
     /// What `last` holds on each of `prs`, and what `read` answers on those it holds nothing of or that `moved` since. Once
-    /// one is too old all are read, so that they grow old together. One that the answer leaves out is untold; an answer that
-    /// failed leaves each as `last` has it, with its time.
+    /// one is too old all of its account are read, so that they grow old together. One that the answer leaves out is
+    /// untold; one that was not read stays as `last` has it, with its time.
     fn renewed<T: Clone>(
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
         last: impl Fn(&Standing) -> Option<Kept<T>>,
         moved: impl Fn(&PullRequestRef, &Kept<T>) -> bool,
-        read: impl FnOnce(&[PullRequestRef]) -> Result<ByPr<T>, GitHubError>,
+        read: impl FnOnce(&[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
     ) -> ByPr<Kept<T>> {
         let (told, now) = (self.last, self.outside.now);
         let held = |pr: &PullRequestRef| Some((pr.clone(), last(told.of(pr)?)?));
         let mut kept: ByPr<Kept<T>> = prs.iter().filter_map(held).collect();
-        let old = kept.values().any(|one| !one.within(PERIOD, now));
+        let old = kept.iter().filter(|(_, one)| !one.within(PERIOD, now));
+        let old: BTreeSet<&str> = old.map(|(pr, _)| pr.repo.owner()).collect();
         let due = prs
             .iter()
-            .filter(|pr| old || kept.get(*pr).is_none_or(|one| moved(pr, one)));
+            .filter(|pr| old.contains(pr.repo.owner()) || kept.get(*pr).is_none_or(|one| moved(pr, one)));
         let due: Vec<PullRequestRef> = due.cloned().collect();
         if !due.is_empty()
-            && let Some(answer) = self.ask(|| read(&due))
+            && let Some((answer, unread)) = self.ask_many(&due, read)
         {
-            kept.retain(|pr, _| !due.contains(pr));
+            kept.retain(|pr, _| !due.contains(pr) || unread.why(pr).is_some());
             kept.extend(answer.into_iter().map(|(pr, told)| (pr, Kept { told, read: now })));
         }
         kept
@@ -659,10 +723,7 @@ impl Look<'_> {
             prs,
             |standing| standing.activity.clone(),
             |pr, _| spoken.contains(pr),
-            |due| {
-                let told = outside.github.activity(due)?;
-                Ok(told.into_iter().map(|(pr, one)| (pr, Arc::new(one))).collect())
-            },
+            |due| Ok(outside.github.activity(due)?.map(|_, one| Some(Arc::new(one)))),
         )
     }
 
@@ -694,7 +755,11 @@ impl Look<'_> {
                 let files = self.outside.files;
                 // GitHub lists the files at the head it names, whichever the reviews are in at.
                 let at = checks.get(pr).map(|ci| &ci.head).or(one.head.as_ref());
-                let ruling = self.ask(|| files.ruling(&judge, (pr, at), (&one.said, &NoReviews), now));
+                let ruling = self.ask_many(slice::from_ref(pr), |_| {
+                    let ruling = files.ruling(&judge, (pr, at), (&one.said, &NoReviews), now)?;
+                    Ok(ByPr::from([(pr.clone(), ruling)]).into())
+                });
+                let ruling = ruling.and_then(|(mut told, _)| told.remove(pr));
                 match ruling {
                     Some(Ruling::Company) => Some(Merger::Manager),
                     Some(Ruling::Owner(_)) => Some(Merger::Owner),

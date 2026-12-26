@@ -92,7 +92,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(settled) => settled,
             None => {
                 let now = self.store.as_ref().now();
-                let settlement = github.settlements(slice::from_ref(pr))?.remove(pr);
+                let settlement = github.settlements(slice::from_ref(pr))?.whole()?.remove(pr);
                 let Some(settlement) = settlement.filter(|one| one.state == PrState::Merged) else {
                     return Ok(None);
                 };

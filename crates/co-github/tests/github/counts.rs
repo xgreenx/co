@@ -2,7 +2,7 @@
 
 use co_core::PullRequestRef;
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Counted, Counts, GitHub, Limit, Part, Payer, Quota, ReadTokens};
+use co_github::{Answers, Counted, Counts, GitHub, Limit, Part, Payer, Quota, ReadTokens};
 
 use crate::{repo, sha};
 
@@ -148,6 +148,6 @@ fn calls_on_helper_threads_count_for_the_part_that_starts_them() {
         .collect();
     assert!(matches!(asked.as_slice(), [(one, 2..)] if *one == part), "{asked:?}");
 
-    gh.heads(&prs[..1]).expect("an answer");
+    gh.heads(&prs[..1]).and_then(Answers::whole).expect("an answer");
     assert!(counts.take().keys().all(|asked| asked.part != part));
 }

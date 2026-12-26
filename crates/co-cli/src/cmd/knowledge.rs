@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::{ORIGIN_MAIN, PrState, PullRequestRef, Refusal};
-use co_github::GitHub;
+use co_github::{Answers, GitHub};
 use co_messages::queue::QueueCheck;
 use co_roles::knowledge::{
     Check, Checkout, Checkouts, Finding, Gate, Knowledge, Named, Outside, Playbooks, PrVerdicts, State, Verdict,
@@ -206,15 +206,15 @@ impl Merged for Knowledge {
     fn merged(&self, github: &dyn GitHub) -> PrVerdicts {
         let links = self.cited_prs();
         let prs: Vec<PullRequestRef> = links.iter().filter_map(|link| link.parse().ok()).collect();
-        let states = github.pr_states(&prs);
+        let (states, unread) = Answers::of(github.pr_states(&prs), &prs).apart();
         PrVerdicts::new(links.into_iter().map(|link| {
-            let verdict = match &states {
-                Err(e) => Verdict::Unverified(e.to_string()),
-                Ok(states) => match link.parse().ok().and_then(|pr: PullRequestRef| states.get(&pr)) {
-                    Some(PrState::Merged) => Verdict::Ok,
-                    Some(state) => Verdict::Stale(format!("{link} is {state}")),
-                    None => Verdict::Unverified(format!("{link} cannot be read")),
-                },
+            let pr = link.parse::<PullRequestRef>().ok();
+            let why = pr.as_ref().and_then(|pr| unread.why(pr));
+            let verdict = match (pr.as_ref().and_then(|pr| states.get(pr)), why) {
+                (Some(PrState::Merged), _) => Verdict::Ok,
+                (Some(state), _) => Verdict::Stale(format!("{link} is {state}")),
+                (None, Some(why)) => Verdict::Unverified(why.to_string()),
+                (None, None) => Verdict::Unverified(format!("{link} cannot be read")),
             };
             (link.to_owned(), verdict)
         }))

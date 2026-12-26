@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{MANAGER, PrState, PullRequestRef, Refuses, Repo, Sha, Whole as _, WrittenOut};
-use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors, Refs};
+use co_github::{Act, Answers, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors, Refs, Unread};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
@@ -351,13 +351,16 @@ impl<G: GitHub> Conflicts<G> {
     }
 
     /// Reads what GitHub says of each of `asked` into `told`: one that is closed, or whose head another's push can move,
-    /// leaves it.
-    fn read(&mut self, asked: Vec<PullRequestRef>, told: &mut ConflictsTold) -> Result<(), GitHubError> {
+    /// leaves it. One that is not read stands as it was told before; it answers those.
+    fn read(&mut self, asked: Vec<PullRequestRef>, told: &mut ConflictsTold) -> Result<Unread, GitHubError> {
         if asked.is_empty() {
-            return Ok(());
+            return Ok(Unread::default());
         }
-        let mut heads = self.github.heads(&asked)?;
-        for pr in asked {
+        let (mut heads, unread) = Answers::past_limit(self.github.heads(&asked), &asked)?.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::conflicts: they are asked about again");
+        }
+        for pr in asked.into_iter().filter(|pr| unread.why(pr).is_none()) {
             let read = heads.remove(&pr).filter(Self::ours);
             let Some(read) = read else {
                 told.0.remove(&pr);
@@ -378,7 +381,7 @@ impl<G: GitHub> Conflicts<G> {
             };
             told.0.insert(pr, request);
         }
-        Ok(())
+        Ok(unread)
     }
 
     /// Whether a request is open, was opened by the company, and stands on a branch only the repository's people push
@@ -483,7 +486,7 @@ impl<G: GitHub> Conflicts<G> {
             .keys()
             .filter(|pr| whole || due.requests.contains(*pr) || !told.0.contains_key(*pr) && !self.aside.contains(*pr));
         let asked: Vec<PullRequestRef> = asked.cloned().collect();
-        self.read(asked.clone(), told)?;
+        let unread = self.read(asked.clone(), told)?;
         self.heard.shared.lock().whole().watched = told
             .0
             .iter()
@@ -535,6 +538,8 @@ impl<G: GitHub> Conflicts<G> {
             Some((pr.clone(), mending))
         });
         self.room.conflicts(mended.collect());
+        // Only now: what git told of one that GitHub did not is kept and told above.
+        due.requests.extend(unread.prs().cloned());
         let tell = |pr: PullRequestRef| {
             let (owned, request) = (owned.get(&pr)?, told.0.get(&pr)?);
             let text = Told {

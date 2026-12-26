@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use co_core::{Decision, MANAGER, PrState, PullRequestRef, StaffLimits};
 use co_github::github::GitHub;
-use co_github::{Carry, CarryError, Ci, Known, MergeState, MergeStatus, ReviewDecision};
+use co_github::{Answers, Carry, CarryError, Ci, Known, MergeState, MergeStatus, ReviewDecision};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
@@ -20,7 +20,7 @@ use co_store::task::{Task, Who};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, PassError, Tell};
+use crate::duty::{Duty, PassError, RETRY, Tell};
 
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -37,6 +37,8 @@ pub struct Authorless<G> {
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
     pub known: Known,
+    /// Whether the last pass left a request unread, as its account's limit was used up.
+    pub unread: bool,
 }
 
 /// The requests told of and still without their author, by link, each with that author's session.
@@ -132,7 +134,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
     type Told = AuthorlessTold;
     type Error = PassError;
 
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.unread.then(|| now + RETRY)
+    }
+
     fn pass(&mut self, told: &mut AuthorlessTold, _: Timestamp) -> Result<Vec<Tell>, PassError> {
+        self.unread = false;
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
         let mut orphans = self
@@ -147,11 +154,17 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
             return Ok(Vec::new());
         }
         let prs: Vec<PullRequestRef> = orphans.iter().map(|orphan| orphan.pr.clone()).collect();
-        let (states, checks) = (self.github.merge_states(&prs)?, self.github.checks(&prs)?);
+        let (states, unread) = Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart();
+        let (checks, unchecked) = Answers::past_limit(self.github.checks(&prs), &prs)?.apart();
+        self.unread = !(unread.is_empty() && unchecked.is_empty());
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());
         let mut lines: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for orphan in orphans {
+            if let Some(error) = unread.why(&orphan.pr).or(unchecked.why(&orphan.pr)) {
+                tracing::warn!(pr = %orphan.pr, %error, "authorless: the request was not read, so it stays untold");
+                continue;
+            }
             let Some(state) = states.get(&orphan.pr) else {
                 tracing::warn!(pr = %orphan.pr, "authorless: GitHub did not tell the request");
                 continue;

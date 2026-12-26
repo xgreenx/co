@@ -72,6 +72,26 @@ fn an_older_tree_committed_on_top_stops_every_write_naming_co_s_last_commit() {
     );
 }
 
+/// Break: set the files back, or commit an edit, before the head is judged.
+#[test]
+fn a_refused_head_leaves_the_folder_as_it_was() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    written(&store, "{\"n\": 1}").expect("the first write");
+    let older = fixture.head();
+    written(&store, "{\"n\": 2}").expect("the second write");
+    beside(&fixture, &["reset", "-q", "--hard", &older]);
+    let log = fixture.root().join(log_path(&fixture));
+    let left = format!("{}{{\"n\": 3}}\n", fs::read_to_string(&log).expect("the log"));
+    fs::write(&log, &left).expect("a line of somebody else");
+
+    let refused = written(&store, "{\"n\": 4}");
+
+    assert!(matches!(refused, Err(StoreError::Foreign { .. })), "{refused:?}");
+    assert_eq!(fs::read_to_string(&log).expect("the log"), left);
+    assert_eq!(fixture.head(), older, "nothing was committed");
+}
+
 /// Break: compare only commits that come after the mark, and a branch set back to an older commit passes.
 #[test]
 fn a_branch_set_back_to_an_older_commit_stops() {
