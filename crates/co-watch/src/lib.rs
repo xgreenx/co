@@ -17,6 +17,7 @@ mod awaited;
 pub mod calls;
 pub mod checks;
 pub mod conflicts;
+pub mod crowded;
 mod day;
 pub mod dayreader;
 pub mod deadline;

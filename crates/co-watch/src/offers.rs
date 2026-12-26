@@ -90,12 +90,7 @@ impl Hears for OfferNews {
             return;
         }
         let mut named = self.named();
-        if let Some(number) = event.number {
-            named.requests.insert(PullRequestRef {
-                repo: event.repo.clone(),
-                number,
-            });
-        }
+        named.requests.extend(event.request());
         if let Some(head) = &event.head {
             named.commits.insert((event.repo.clone(), head.clone()));
         }

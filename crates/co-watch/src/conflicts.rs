@@ -107,7 +107,7 @@ impl ConflictNews {
 impl Hears for ConflictNews {
     fn hear(&self, event: &GitHubEvent) {
         let mut shared = self.shared.lock().whole();
-        match (event.kind, event.number, &event.branch) {
+        match (event.kind, event.request(), &event.branch) {
             (Kind::Push, _, Some(branch)) => {
                 let base = (event.repo.clone(), branch.clone());
                 if !shared.watched.contains(&base) {
@@ -115,11 +115,8 @@ impl Hears for ConflictNews {
                 }
                 shared.due.bases.insert(base);
             }
-            (Kind::PullRequest, Some(number), _) => {
-                shared.due.requests.insert(PullRequestRef {
-                    repo: event.repo.clone(),
-                    number,
-                });
+            (Kind::PullRequest, Some(request), _) => {
+                shared.due.requests.insert(request);
             }
             _ => return,
         }

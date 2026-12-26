@@ -111,6 +111,7 @@ impl Company {
                         to: Vec::new(),
                         unopened: Vec::new(),
                         passed_over: Vec::new(),
+                        draft: None,
                         question: None,
                         line: None,
                     })

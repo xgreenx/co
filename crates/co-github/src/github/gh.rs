@@ -23,14 +23,14 @@ use crate::github::commit::{Commit, MAIN};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
-    NEWEST, NewestRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
+    NEWEST, NewestRaw, OPEN, OpenRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
 };
 use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    OpenPull, Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
@@ -216,7 +216,7 @@ impl GitHub for Gh {
         if let Some(repo) = repo {
             args.extend(["--repo", repo.as_str()]);
         }
-        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
+        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
         args.extend(["--json", fields]);
         let out = self.api.pauses.ask(None, Quota::GraphQl, || {
             self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
@@ -545,6 +545,11 @@ impl GitHub for Gh {
         let most = Opened::MOST.to_string();
         let asked = ["--limit", &most, "--json", Opened::FIELDS];
         self.api.of(repo).json(&[&words[..], &asked].concat())
+    }
+
+    fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
+        let found: OpenRaw = self.api.repository(repo, OPEN, &[])?;
+        Ok(found.of(repo))
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
