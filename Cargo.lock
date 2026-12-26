@@ -641,6 +641,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-lints"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "proc-macro2",
+ "serde",
+ "syn 3.0.10",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "co-memory"
 version = "0.1.0"
 dependencies = [
