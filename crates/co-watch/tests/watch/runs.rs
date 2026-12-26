@@ -846,7 +846,7 @@ mod held {
         const AGAIN: &str = "Tests on macOS, second try";
         let head = |what: &str| format!("A push run of site.yml on main in {SITE}{what}");
         type Jobs = &'static [(&'static str, bool, &'static str)];
-        let cases: [(&str, &str, Jobs, Option<String>); 6] = [
+        let cases: [(&str, &str, Jobs, Option<String>); 7] = [
             (
                 "a later try passed",
                 "failure",
