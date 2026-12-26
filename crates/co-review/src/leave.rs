@@ -297,6 +297,15 @@ impl Company<'_> {
                         called(&member.role)
                     )))
                 }
+                Some(member)
+                    if mine
+                        .iter()
+                        .any(|pr| task.is_reviewer(pr, task.member_id(&member.session))) =>
+                {
+                    Err(Refusal::new(format!(
+                        "{name} reviewed your request for row {row}, so it can't become its author: name another member."
+                    )))
+                }
                 Some(_) => Ok(mine.into_iter().map(|pr| (pr.clone(), name.clone())).collect()),
                 None => Err(Refusal::new(format!("{name} is no member of the staff."))),
             },

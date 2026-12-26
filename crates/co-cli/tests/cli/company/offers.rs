@@ -307,7 +307,7 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
         panic!("one message to dev-two");
     };
     assert_eq!(*kind, Kind::Ask);
-    let take = format!("`co take {} C` makes the row yours", case.task);
+    let take = format!("`co take {} C` makes the row and that request yours", case.task);
     assert!(
         told.contains("Another row comes first.") && told.contains(&take),
         "{told}"

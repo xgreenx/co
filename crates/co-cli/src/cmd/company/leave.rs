@@ -212,7 +212,7 @@ impl BackArgs {
         if let Some(member) = request {
             let text = format!(
                 "{id} row {row} was given back: {why}\nYou were named to go on with its open request: `co take {id} {row}` \
-                 makes the row yours and prints the link."
+                 makes the row and that request yours."
             );
             Post::landed(
                 post.tell(&member, text, Kind::Ask),

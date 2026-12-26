@@ -806,6 +806,18 @@ impl Task {
         left.is_some_and(|left| left.back.is_some() && left.name == name)
     }
 
+    /// The open requests that whoever gave `row` back as the last still holds, and that `name` was named to go on with.
+    pub fn handed_to(&self, row: &str, name: &str) -> Vec<PullRequestRef> {
+        let Some(left) = self.row_lefts.get(row) else {
+            return Vec::new();
+        };
+        let open = self
+            .unsettled_links()
+            .filter(|(_, by)| self.names.get(*by) == Some(&left.name))
+            .filter(|(pr, _)| left.handed_on.get(*pr).is_some_and(|named| named == name));
+        open.map(|(pr, _)| pr.clone()).collect()
+    }
+
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
     pub fn left_owing(&self, member: &str) -> bool {
         !self.open()

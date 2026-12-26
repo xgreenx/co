@@ -6,12 +6,12 @@ use std::fs;
 use std::path::Path;
 
 use co_core::{
-    Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PullRequestRef, PushRef, QuestionId, System, TakeSaid,
-    TaskId,
+    Body, Decision, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PullRequestRef, PushRef, QuestionId, Subject,
+    System, TakeSaid, TaskId, Verdict,
 };
 use co_fixtures::pr;
 use co_fixtures::store::git;
-use co_fixtures::tasks::pull;
+use co_fixtures::tasks::{pull, verdict_of};
 use co_review::company::{CompanyError, Took};
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
@@ -519,7 +519,8 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
 }
 
 /// Breaks: leave the row with its member, or take it from the log why; let an open request go on with nobody; hand on one
-/// that is for another row of the member too; take a name that is no other member's, or one for no request.
+/// that is for another row of the member too; take a name that is no other member's, or one for no request; or leave the request with
+/// the member that gave the row back once the named one took it.
 #[test]
 fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     let desk = desk()?;
@@ -577,8 +578,53 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     desk.hire("arch-1", "architect", "claude")?;
     let other = give(Some("arch-1"))?.refused();
     assert!(other.contains("`co take` does not give them row A"), "{other}");
-    let (task, _) = give(Some("dev-10"))??;
-    assert_eq!(kept(&task)?, (why, BTreeMap::from([(url, "dev-10".to_owned())])));
+    let verdict = || Verdict {
+        subject: Subject::from(&url),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    for member in ["dev-11", "dev-12"] {
+        desk.hire(member, "developer", "claude")?;
+    }
+    for member in ["dev-9", "dev-11"] {
+        desk.write_to(&desk.task, member, verdict())?;
+    }
+    let reviewer = give(Some("dev-11"))?.refused();
+    assert!(reviewer.contains("dev-11 reviewed your request"), "{reviewer}");
+    let (task, _) = give(Some("dev-12"))??;
+    assert_eq!(
+        kept(&task)?,
+        (why, BTreeMap::from([(url.clone(), "dev-12".to_owned())]))
+    );
+    assert!(task.self_reviewed(&url), "its author read it");
+
+    let task = desk.co("dev-12").take(desk.id(), "A")?.task;
+    assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
+    assert_eq!(task.rows_of(&url), ["A"]);
+    assert!(!task.self_reviewed(&url), "the new author has not read it");
+    Ok(())
+}
+
+/// Break: move the request to whoever takes the row.
+#[test]
+fn a_request_goes_to_the_member_that_was_named_alone() -> Outcome {
+    let desk = desk()?;
+    let url = pull(pr!(31));
+    let link = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    let named = PrRow {
+        url: url.clone(),
+        row: "A".into(),
+        beside: Vec::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", link)?;
+    desk.write_to(&desk.task, "dev-9", named)?;
+    let back = Leaving::back("The door comes first.".to_owned(), Some("dev-10".to_owned()))?;
+    desk.co("dev-9").leave(desk.id(), "A", back)?;
+    desk.hire("dev-11", "developer", "claude")?;
+    let task = desk.co("dev-11").take(desk.id(), "A")?.task;
+    assert_eq!(task.self_reviewer(&url), Some("local_dev-9"));
     Ok(())
 }
 

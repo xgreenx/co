@@ -33,7 +33,8 @@ fn a_member_that_lets_a_row_go_hears_its_next_piece() {
     assert!(left.out.ends_with(&format!("\n{PIECE}\n")), "{}", left.out);
 }
 
-/// Breaks: ask a row given back for a question or a summary; let one that waits go without them; or take both at once.
+/// Breaks: ask a row given back for a question or a summary; let one that waits go without them; take both at once; or keep
+/// from the next member that the open request is theirs.
 #[test]
 fn a_row_is_given_back_with_one_sentence() {
     let case = Case::new();
@@ -63,4 +64,30 @@ fn a_row_is_given_back_with_one_sentence() {
         next.out,
         next.err
     );
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    let its_row = PrRow {
+        url: pull(URL),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    for body in [Body::from(linked), Body::from(its_row)] {
+        let written = case.folder.append(task, &session("local_dev-10"), body, None);
+        written.expect("dev-10's open request for the row");
+    }
+    let named = [
+        "leave",
+        &row,
+        "--back",
+        "Another row comes first.",
+        "--request",
+        "dev-9",
+    ];
+    let back = case.co("dev-10", &named, "");
+    assert_eq!(back.code, Some(0), "{}", back.err);
+    let next = case.co("dev-9", &["take", task, "A"], "");
+    let yours = format!("  {URL} is yours now: ");
+    assert!(next.out.contains(&yours), "{}{}", next.out, next.err);
 }
