@@ -29,7 +29,6 @@ use co_store::{
     goal::Goal,
     store::ReadStore,
     task::{
-        Named as _,
         Task,
         TaskFile,
         Tasks as _,
@@ -155,19 +154,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the reviewer that asks for a change reads before it; none for its author, and for who has no role in its task.
     pub fn handed(&self, asked: &DiffAsk<'_>) -> Result<Option<String>, CompanyError> {
         let DiffAsk { pr, whole, .. } = *asked;
-        let Reviewer { task, member, role } =
-            match self.reviewer(&pr.reference, asked.on_behalf) {
-                Ok(reviewer) => reviewer,
-                Err(CompanyError::Refused(_)) => return Ok(None),
-                Err(other) => return Err(other),
-            };
+        let Reviewer {
+            task,
+            member,
+            role,
+            others,
+        } = match self.reviewer(&pr.reference, asked.on_behalf) {
+            Ok(reviewer) => reviewer,
+            Err(CompanyError::Refused(_)) => return Ok(None),
+            Err(other) => return Err(other),
+        };
         if task.self_reviewer(&pr.reference) == Some(member.as_str()) {
             return Ok(None);
         }
         let files: Vec<&str> = whole.files.lines().collect();
         let size = Size::of(&whole.diff);
         let seat = self.seat(&pr.reference, &role, &files);
-        let purpose = self.purpose(&task, &pr.reference, &files)?;
+        let purpose = self.purpose((&task, &others), &pr.reference, &files)?;
         let paths: Vec<String> = files.iter().copied().map(str::to_owned).collect();
         let approver = Approver {
             config: self.config,
@@ -216,7 +219,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// decisions that hold for them.
     fn purpose(
         &self,
-        task: &Task,
+        (task, others): (&Task, &[Task]),
         pr: &PullRequestRef,
         files: &[&str],
     ) -> Result<String, CompanyError> {
@@ -231,16 +234,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         );
         let named = task.rows_of(pr);
         let mut owned = Vec::new();
-        let listing = store.tasks()?;
-        let others = listing.iter().rows_for(pr);
-        let others = others.filter(|(other, _)| other.id != task.id);
-        for (one, rows) in iter::once((task, named)).chain(others) {
+        for one in iter::once(task).chain(others) {
             let plan = store.plan(&one.id)?;
             let of = match one.id == task.id {
                 true => String::new(),
                 false => format!(" of {} \"{}\"", one.id, one.title),
             };
-            for id in rows {
+            for id in one.rows_of(pr) {
                 let row = plan.one_row(id);
                 owned.extend(row.iter().flat_map(|row| Owned::of(row, one)));
                 let _ = match row {

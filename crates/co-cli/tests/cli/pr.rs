@@ -265,13 +265,17 @@ impl Case {
         self.staffed(self.folder.create("Unrouted", &manager).id)
     }
 
-    /// The owner stops all work but the row `except`.
-    fn holds_but(&self, except: &str) {
+    /// The owner stops all work but the rows `except` of the task.
+    fn holds_but(&self, except: &[&str]) {
+        let except: BTreeSet<String> = except
+            .iter()
+            .map(|row| format!("{}/{row}", self.task))
+            .collect();
         let held = Change::Held {
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
             entry: "0a1b2c3d-0000-4000-8000-000000000003".to_owned(),
             words: "stop all work but this".to_owned(),
-            except: BTreeSet::from([except.to_owned()]).into(),
+            except: except.into(),
         };
         let line = held.line().expect("a roster line");
         self.folder
@@ -1774,7 +1778,18 @@ fn a_change_of_a_held_row_joins_nothing() {
             joining.links_for_a_row(NEW);
         }
         let task = &joining.case.task;
-        joining.case.holds_but(&format!("{task}/Butter"));
+        let theirs = PrRow {
+            url: pull(URL),
+            row: "Butter".to_owned(),
+            beside: Vec::new(),
+        };
+        let author = session("local_developer");
+        joining
+            .case
+            .folder
+            .append(task, &author, theirs.into(), None)
+            .expect("the request's own row");
+        joining.case.holds_but(&["Butter"]);
         let ran = joining.joins();
         assert_ne!(ran.code, Some(0), "{}", ran.out);
         let says =
@@ -1782,7 +1797,7 @@ fn a_change_of_a_held_row_joins_nothing() {
         assert!(ran.err.contains(&says), "{}", ran.err);
         assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 
-        joining.case.holds_but(&format!("{task}/Bread"));
+        joining.case.holds_but(&["Butter", "Bread"]);
         let ran = joining.joins();
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     }

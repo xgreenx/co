@@ -44,6 +44,7 @@ use co_store::{
         Write,
     },
     task::{
+        Named as _,
         SinceSize,
         Task,
         Tasks,
@@ -227,6 +228,8 @@ pub struct Reviewer {
     pub member: String,
     /// Its own position, or the manager's subagent's.
     pub role: RoleKey,
+    /// The other open tasks that the PR is for rows of.
+    pub others: Vec<Task>,
 }
 
 /// A typed read of a PR since the head of its reviewer's own last typed verdict there.
@@ -775,10 +778,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         else {
             return Err(Refusal::new(format!("{pr} belongs to no task.")).into());
         };
+        let others = listing.iter().rows_for(pr).map(|(other, _)| other);
+        let others = others
+            .filter(|other| other.id != task.id)
+            .cloned()
+            .collect();
         let Writer { task, role, .. } =
             self.pr_writer(self.store.as_ref(), &task.id, on_behalf, "")?;
         let member = task.member_id(&self.session.id).to_owned();
-        Ok(Reviewer { task, member, role })
+        Ok(Reviewer {
+            task,
+            member,
+            role,
+            others,
+        })
     }
 
     /// Whether this review of a PR is a seat's, recorded as typed fields: a role `reviews.toml` lists, reviewed in
