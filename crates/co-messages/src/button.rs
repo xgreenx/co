@@ -384,6 +384,8 @@ pub enum Sent {
         /// The mark of each kind, as it was read.
         marks: Vec<Mark>,
     },
+    /// Measure the disk anew.
+    MeasureDisk,
     /// Hold the machine that Docker runs in, or let it go.
     Docker {
         /// Which of the two.
@@ -427,6 +429,7 @@ impl Sent {
             | Sent::Skip { .. }
             | Sent::TakeBack { .. }
             | Sent::FreeDisk { .. }
+            | Sent::MeasureDisk
             | Sent::Docker { .. }
             | Sent::SelfMerge {
                 switch: SelfMergeSwitch::Off,
@@ -445,6 +448,7 @@ impl Sent {
             Sent::Ask { .. }
             | Sent::Word(_)
             | Sent::FreeDisk { .. }
+            | Sent::MeasureDisk
             | Sent::Docker { .. }
             | Sent::SelfMerge { .. }
             | Sent::Seen { .. }

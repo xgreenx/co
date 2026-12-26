@@ -84,6 +84,9 @@ use crate::github::{
 /// takes several calls of GitHub.
 const ANSWERS: Duration = Duration::from_secs(185);
 
+/// How many files are asked of the daemon's copy at once: its answer has a longest length.
+const TOGETHER: usize = 256;
+
 /// How long a read waits before it asks the daemon again for one of the member's places.
 pub const PLACE: Duration = Duration::from_millis(500);
 
@@ -253,6 +256,12 @@ pub enum Read {
         base: Sha,
         head: Sha,
     },
+    /// The texts of files at a commit in the daemon's copy of the repository.
+    CopiedTexts {
+        repo: Repo,
+        paths: Vec<String>,
+        at: Sha,
+    },
     PrCommits {
         pr: PullRequestRef,
     },
@@ -307,6 +316,7 @@ impl Read {
             Read::PullRequest { repo, .. }
             | Read::Compare { repo, .. }
             | Read::Copied { repo, .. }
+            | Read::CopiedTexts { repo, .. }
             | Read::RepoDefaultBranch { repo }
             | Read::Guarded { repo, .. }
             | Read::OpenPr { repo, .. }
@@ -380,12 +390,25 @@ impl Read {
             Read::Annotations { repo, check_run } => {
                 Told::whole(&github.annotations(repo, *check_run)?)
             }
+            Read::CopiedTexts { repo, paths, at } => {
+                Self::file_texts(github, repo, paths, at.as_str())
+            }
             Read::FileTexts { repo, paths, at } => {
-                let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-                Told::whole(&github.file_texts(repo, &paths, at.as_str())?)
+                Self::file_texts(github, repo, paths, at.as_str())
             }
             Read::IssueText { issue } => Told::whole(&github.issue_text(issue)?),
         }
+    }
+
+    /// The text of each of `paths` of `repo` at `at`.
+    fn file_texts(
+        github: &impl GitHub,
+        repo: &Repo,
+        paths: &[String],
+        at: &str,
+    ) -> Result<Told> {
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        Told::whole(&github.file_texts(repo, &paths, at)?)
     }
 
     /// The paths at `head`. The request is read here: `github` may keep the list by its base, so no caller names that.
@@ -548,6 +571,26 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
             }
             None => Err(why),
         }
+    }
+
+    /// The text of each of `paths` at the commit `at`, from the daemon's copy of `repo`.
+    fn copied_texts(
+        &self,
+        repo: &Repo,
+        paths: &[&str],
+        at: &Sha,
+    ) -> Result<HashMap<String, Option<String>>> {
+        let mut texts = HashMap::new();
+        for some in paths.chunks(TOGETHER) {
+            let ask = Read::CopiedTexts {
+                repo: repo.clone(),
+                paths: some.iter().map(|&path| path.to_owned()).collect(),
+                at: at.clone(),
+            };
+            let told: HashMap<_, _> = self.told(&ask)?.read()?;
+            texts.extend(told);
+        }
+        Ok(texts)
     }
 
     /// The daemon's answer to `ask`, or why it gave none.
@@ -913,6 +956,13 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         paths: &[&str],
         git_ref: &str,
     ) -> Result<HashMap<String, Option<String>>> {
+        // What a commit holds never changes, so the daemon's copy answers for GitHub.
+        if let Ok(at) = git_ref.parse() {
+            match self.copied_texts(repo, paths, &at) {
+                Ok(texts) => return Ok(texts),
+                Err(why) => tracing::debug!(%why, "co: files read by GitHub"),
+            }
+        }
         self.read(
             |github| github.file_texts(repo, paths, git_ref),
             || {

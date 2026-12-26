@@ -513,6 +513,48 @@ fn a_whole_compare_is_the_daemons_and_else_githubs() {
     assert_eq!(read(None), HEAD);
 }
 
+/// Breaks: ask GitHub for files at a commit before the daemon's copy; ask the copy for a branch's, which moves; ask for all
+/// of many files at once, whose answer is too long; or give up where no daemon answers.
+#[test]
+fn files_at_a_commit_come_from_the_daemons_copy_and_else_from_github() {
+    let gh = ScriptedGh::new(&[Answer::ok(format!(
+        r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {{"text": "of-github"}}}}}}}}"#
+    ))]);
+    let daemon = || {
+        let mut held = full();
+        let of = |at: &str| ("acme/r".to_owned(), "a.md".to_owned(), at.to_owned());
+        held.texts.insert(of(HEAD), "of-the-copy".to_owned());
+        Some(Reads(held))
+    };
+    let reads = |daemon| DaemonReads {
+        app: gh.gh().reading_with(Installed).app_alone(),
+        daemon,
+        open: None,
+    };
+    let r = repo("acme/r");
+    let by_copy = reads(daemon());
+    let texts = by_copy.file_texts(&r, &["a.md", "none.md"], HEAD);
+    let texts = texts.expect("the texts");
+    assert_eq!(texts["a.md"].as_deref(), Some("of-the-copy"));
+    assert_eq!(texts["none.md"], None);
+    let many: Vec<String> = (0..600).map(|n| format!("{n}.md")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let Some(Reads(held)) = &by_copy.daemon else {
+        panic!("a daemon")
+    };
+    held.take_calls();
+    let all = by_copy.file_texts(&r, &many, HEAD).expect("the texts");
+    assert_eq!(all.len(), 600);
+    assert_eq!(held.take_calls()["file_texts"].calls, 3);
+    assert_eq!(gh.tokens(), Vec::<String>::new());
+
+    for (daemon, at) in [(daemon(), "main"), (None, HEAD)] {
+        let texts = reads(daemon).file_texts(&r, &["a.md"], at);
+        let texts = texts.expect("the texts");
+        assert_eq!(texts["a.md"].as_deref(), Some("of-github"), "{at}");
+    }
+}
+
 /// Break: ask the daemon for all of them again, or leave out what it could not read, and why.
 #[test]
 fn of_many_requests_the_daemon_is_asked_for_those_the_app_may_not_read() {

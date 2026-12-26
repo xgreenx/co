@@ -68,6 +68,7 @@ impl WordsAlone {
             | Sent::Skip { .. }
             | Sent::TakeBack { .. }
             | Sent::FreeDisk { .. }
+            | Sent::MeasureDisk
             | Sent::Docker { .. }
             | Sent::SelfMerge { .. }
             | Sent::End { .. } => Worded::Refused(A_COPY.to_owned()),
