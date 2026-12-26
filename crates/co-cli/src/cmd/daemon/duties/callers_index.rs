@@ -26,6 +26,7 @@ impl Starting<'_> {
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             heard: indexes_heard.clone(),
             mains: BTreeMap::new(),
+            looked: None,
         })
     }
 }

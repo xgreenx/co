@@ -4,6 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,7 @@ use co_callers::{Asked, Index, Shelf, ShelfError, TraceShelf};
 use co_core::{PullRequestRef, Repo, RunRef, Sha, System, Whole as _};
 use co_github::{Conclusion, GitHub, GitHubError, Mirror, Mirrors, WorkflowRun};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::duty::{Duty, News, Tell};
@@ -70,7 +72,7 @@ pub struct IndexNews {
 #[derive(Clone)]
 pub struct IndexHeard {
     bell: Arc<Mutex<Option<Receiver<()>>>>,
-    /// The repositories whose runs ended since the start.
+    /// The repositories whose runs ended since the last look, and those at which that look failed.
     of: Arc<Mutex<BTreeSet<Repo>>>,
 }
 
@@ -111,10 +113,15 @@ pub struct CallersIndex<G> {
     pub reviewed: Arc<dyn Reviewed>,
     /// What tells of a run that ended.
     pub heard: IndexHeard,
-    /// The main branch of each repository it asked GitHub about; none for one without the workflow, which is asked again
-    /// once a run of it is heard of, or after the next start.
-    pub mains: BTreeMap<Repo, Option<String>>,
+    /// The main branch of each repository that has the workflow, as GitHub told it since the start.
+    pub mains: BTreeMap<Repo, String>,
+    /// When it last looked at every repository.
+    pub looked: Option<Timestamp>,
 }
+
+/// The repositories without the workflow, as GitHub said. One is asked about again once a run of it is heard of.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Without(pub BTreeSet<Repo>);
 
 /// The indexes of one repository.
 struct Watched<'d, G> {
@@ -146,7 +153,7 @@ pub enum CallersIndexError {
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     const NAME: &'static str = "callers-index";
     const EVERY: Duration = EVERY;
-    type Told = ();
+    type Told = Without;
     type Error = CallersIndexError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -154,34 +161,51 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
-    /// One index that does not come keeps none of the others back.
-    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, CallersIndexError> {
-        let heard = self.heard.of.lock().whole().clone();
-        self.mains.retain(|repo, main| main.is_some() || !heard.contains(repo));
-        let mut repos = self.reviewed.repositories();
-        repos.extend(heard);
-        repos.extend(self.mains.keys().cloned());
+    /// It looks at the repositories whose runs ended, and at all of them once in [`EVERY`]. One index that does not come
+    /// keeps none of the others back.
+    fn pass(&mut self, told: &mut Without, now: Timestamp) -> Result<Vec<Tell>, CallersIndexError> {
+        let mut repos = mem::take(&mut *self.heard.of.lock().whole());
+        told.0.retain(|repo| !repos.contains(repo));
+        if self.looked.is_none_or(|at| at + EVERY <= now) {
+            let reviewed = self.reviewed.repositories();
+            // None are known for some moments after a start.
+            if !reviewed.is_empty() {
+                self.looked = Some(now);
+            }
+            repos.extend(reviewed);
+            repos.extend(self.mains.keys().cloned());
+        }
         let mut kept = Ok(());
-        for repo in repos {
-            kept = kept.and(self.keep(&repo));
+        for repo in repos.difference(&told.0.clone()) {
+            match self.keep(repo) {
+                Ok(true) => {}
+                Ok(false) => {
+                    told.0.insert(repo.clone());
+                }
+                Err(error) => {
+                    self.heard.of.lock().whole().insert(repo.clone());
+                    kept = kept.and(Err(error));
+                }
+            }
         }
         kept.map(|()| Vec::new())
     }
 }
 
 impl<G: GitHub> CallersIndex<G> {
-    fn keep(&mut self, repo: &Repo) -> Result<(), CallersIndexError> {
+    /// Keeps what is due of `repo`; false where it has no such workflow.
+    fn keep(&mut self, repo: &Repo) -> Result<bool, CallersIndexError> {
         let main = match self.mains.get(repo) {
-            Some(None) => return Ok(()),
-            Some(Some(main)) => main.clone(),
+            Some(main) => main.clone(),
             None => self.github.repo_default_branch(repo)?,
         };
-        let runs = self.watched(repo).passed("push", Some(&main))?;
-        self.mains.insert(repo.clone(), runs.is_some().then_some(main));
-        match runs {
-            Some(runs) => self.watched(repo).pass(&runs),
-            None => Ok(()),
-        }
+        let Some(runs) = self.watched(repo).passed("push", Some(&main))? else {
+            self.mains.remove(repo);
+            return Ok(false);
+        };
+        self.mains.insert(repo.clone(), main);
+        self.watched(repo).pass(&runs)?;
+        Ok(true)
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
