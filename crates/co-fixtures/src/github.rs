@@ -53,6 +53,7 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
         state: PrState::Open,
         head_branch: String::new(),
         base_sha: None,
+        draft: false,
     }
 }
 
@@ -750,9 +751,10 @@ impl Acting for FakeGitHub {
 impl GitHub for FakeGitHub {
     fn pull_request(&self, pr: Option<&str>, _repo: Option<&RepoName>, _cwd: &Path) -> Result<PullRequest> {
         self.pull_reads.fetch_add(1, Ordering::Relaxed);
-        pr.and_then(|pr| self.prs.get(pr))
-            .cloned()
-            .ok_or_else(|| Self::none(format!("no PR {pr:?}")))
+        let asked = pr.and_then(|pr| self.prs.get(pr)).cloned();
+        let mut found = asked.ok_or_else(|| Self::none(format!("no PR {pr:?}")))?;
+        found.draft |= self.drafts.contains(&found.reference.to_string());
+        Ok(found)
     }
 
     fn search(&self, kind: SearchKind, _owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {

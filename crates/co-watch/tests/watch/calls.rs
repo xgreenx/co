@@ -761,14 +761,6 @@ fn a_call_stays_while_github_does_not_show_its_request() {
 #[test]
 fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
     let review = format!("Please review {URL}.");
-    let mut seats = Seats::of(Told { draft: true, ..READY });
-    seats.called();
-    assert_eq!(
-        seats.by_hand("dry-peer", &review, Kind::Ask),
-        None,
-        "a draft calls nobody"
-    );
-
     let mut seats = Seats::of(READY);
     seats.called();
     let refused = seats.by_hand("dry-peer", &review, Kind::Ask).unwrap();
@@ -786,6 +778,53 @@ fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
     ] {
         assert_eq!(seats.by_hand(to, text, kind), None, "{to}: {text}");
     }
+}
+
+/// Breaks: let the ask for a review of a draft go out; refuse a question about one, or what its author is told; or go
+/// on refusing it once it is ready.
+#[test]
+fn nobody_is_asked_for_a_review_of_a_draft() {
+    let mut seats = Seats::of(Told { draft: true, ..READY });
+    seats.called();
+    for text in [
+        format!("Please review {URL}."),
+        format!("{URL} needs your approve."),
+        format!("Your verdict on {URL}, please."),
+    ] {
+        let refused = seats.by_hand("dry-peer", &text, Kind::Ask).unwrap();
+        assert!(
+            refused.contains("is a draft: make it ready with `gh pr ready`"),
+            "{refused}"
+        );
+    }
+    let question = format!("Which menu does {URL} show first?");
+    let review = format!("Please review {URL}.");
+    for (to, text, kind) in [
+        ("dry-peer", question.as_str(), Kind::Ask),
+        ("dry-peer", review.as_str(), Kind::Notice),
+        ("dry-developer", review.as_str(), Kind::Ask),
+    ] {
+        assert_eq!(seats.by_hand(to, text, kind), None, "{to}: {text}");
+    }
+    seats.github(READY);
+    seats.called();
+    let refused = seats.by_hand("dry-peer", &review, Kind::Ask).unwrap();
+    assert!(refused.contains("ask nobody by hand"), "{refused}");
+}
+
+/// Break: ask again for the review of a commit that its reader approved before the request went back to a draft.
+#[test]
+fn an_approve_stands_for_a_request_that_was_a_draft_again() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    seats.take(FIRST, Some(URL)).unwrap();
+    seats.verdict("peer", "developer", Decision::Approve);
+    seats.github(Told { draft: true, ..READY });
+    assert_eq!(seats.called(), [""; 0]);
+    seats.github(READY);
+    seats.called();
+    assert!(seats.take(FIRST, Some(URL)).is_err());
+    assert_eq!(seats.open(FIRST), 0);
 }
 
 /// Breaks: take back an ask as the work stops; or give a seat meanwhile.

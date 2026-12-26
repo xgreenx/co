@@ -8,11 +8,11 @@ use std::io;
 use std::mem;
 use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Group, PullRequestRef, Refusal, Refuses, Whole as _};
+use co_core::{At, Group, PullRequestRef, Refusal, Refuses, Whole as _, pattern};
 use co_messages::answer::Answer;
 use co_messages::envelope::{Asking, Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::Wake;
@@ -20,6 +20,7 @@ use co_messages::messages::room::{Part, Room};
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_messages::send::Sending;
 use co_store::task::Turn;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -28,6 +29,9 @@ use crate::duty::News;
 use crate::event::GitHubEvent;
 use crate::hook::Kind as EventKind;
 use crate::prs::Hears;
+
+/// What an ask for a review says.
+static REVIEW: LazyLock<Regex> = pattern!(r"(?i)\b(re-?)?(review|approve|approval|verdict)\b");
 
 /// A review seat of a request that no verdict fills at its newest commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,14 +88,22 @@ pub struct Followed {
 #[derive(Clone, Debug, Default)]
 pub struct CallBoard {
     followed: Arc<Mutex<BTreeMap<PullRequestRef, Followed>>>,
+    /// The session of the member that linked each draft.
+    drafts: Arc<Mutex<BTreeMap<PullRequestRef, String>>>,
     /// Held by a pass of the duty and by a take, so that a seat goes to one member.
     turn: Arc<Mutex<()>>,
 }
 
 impl CallBoard {
-    /// Shows `followed` in place of what the pass before left.
-    pub(crate) fn show(&self, followed: BTreeMap<PullRequestRef, Followed>) {
+    /// Shows `followed` and `drafts` in place of what the pass before left.
+    pub(crate) fn show(&self, followed: BTreeMap<PullRequestRef, Followed>, drafts: BTreeMap<PullRequestRef, String>) {
         *self.followed.lock().whole() = followed;
+        *self.drafts.lock().whole() = drafts;
+    }
+
+    /// The session of the member that linked `pr`, where it is a draft.
+    fn drafted(&self, pr: &PullRequestRef) -> Option<String> {
+        self.drafts.lock().whole().get(pr).cloned()
     }
 
     /// The open seats of `pr`; none where the duty calls nobody for it.
@@ -213,7 +225,7 @@ impl Answer<SendRoute> for CalledSends {
 }
 
 impl CalledSends {
-    /// Why `ask` does not go out: it asks for a review whose seat is the duty's to call.
+    /// Why `ask` does not go out: it asks for a review of a draft, or for one whose seat is the duty's to call.
     fn refused(&self, asking: &Asking, ask: &Outgoing) -> Result<Option<Refusal>, Refusal> {
         if ask.kind != Kind::Ask || ask.merge.is_some() {
             return Ok(None);
@@ -221,11 +233,20 @@ impl CalledSends {
         let Some(pr) = PullRequestRef::sole_link(&ask.text) else {
             return Ok(None);
         };
+        let to = || self.sending.staff.reach()?.directory.resolve(&ask.address);
+        if let Some(author) = self.board.drafted(&pr) {
+            let asks = REVIEW.is_match(&ask.text) && to()?.iter().any(|member| *member != author);
+            return Ok(asks.then(|| {
+                Refusal::new(format!(
+                    "{pr} is a draft: make it ready with `gh pr ready`, and `co` calls its reviewers by itself. A \
+                     question about it goes out where it asks for no review."
+                ))
+            }));
+        }
         let Some(followed) = self.board.seats(&pr).filter(|it| it.author == asking.member.as_str()) else {
             return Ok(None);
         };
-        let reach = self.sending.staff.reach()?;
-        let to = reach.directory.resolve(&ask.address)?;
+        let to = to()?;
         let sits = |seat: &&OpenSeat| to.iter().any(|member| seat.readers.contains(member));
         let Some(seat) = followed.seats.iter().find(sits) else {
             return Ok(None);

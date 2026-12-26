@@ -214,7 +214,7 @@ impl GitHub for Gh {
         if let Some(repo) = repo {
             args.extend(["--repo", repo.as_str()]);
         }
-        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
+        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
         args.extend(["--json", fields]);
         let out = self.api.pauses.ask(None, Quota::GraphQl, || {
             self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)

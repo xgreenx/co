@@ -15,6 +15,8 @@ pub struct Live {
     pub head: Sha,
     /// Open, merged or closed, read with the head.
     pub state: PrState,
+    /// Whether its author has yet to mark it ready.
+    pub draft: bool,
     /// What the record is held against.
     pub read: Read,
 }
@@ -59,6 +61,7 @@ impl Live {
         let url = pr.to_string();
         let read = || {
             let got = github.pull_request(Some(&url), None, Path::new("."))?;
+            let draft = got.unready();
             let read = if sha.is_some_and(|sha| *sha != got.head_sha) {
                 Read::Commits(github.pr_commits(pr)?.into_iter().collect())
             } else {
@@ -73,6 +76,7 @@ impl Live {
             Ok(Live {
                 head: got.head_sha,
                 state: got.state,
+                draft,
                 read,
             })
         };

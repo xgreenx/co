@@ -96,6 +96,7 @@ struct Live {
     sha: Sha,
     /// Whether it is open and no draft.
     ready: bool,
+    draft: bool,
     /// The files it changes, both names of a renamed one.
     files: Vec<String>,
     read: Timestamp,
@@ -385,6 +386,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let live = Live {
                 sha: head.sha,
                 ready,
+                draft: head.state == PrState::Open && head.draft,
                 files: files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect(),
                 read: now,
             };
@@ -825,7 +827,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             self.sends.take_back(text)?;
         }
         told.0 = calls;
-        self.board.show(shown);
+        let draft = |one: &&Open| self.looked.live.get(&one.pr).is_some_and(|live| live.draft);
+        let drafts = open
+            .iter()
+            .filter(draft)
+            .map(|one| (one.pr.clone(), one.author.clone()));
+        self.board.show(shown, drafts.collect());
         drop(turn);
         Ok(tells)
     }
