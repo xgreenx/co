@@ -23,6 +23,7 @@ use co_core::{
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow, SecondLook};
 use co_ledger::needs::Question;
+use co_ledger::stages::{self, Stages, StagesRoute};
 use co_ledger::times::Times;
 use co_ledger::{Consent, ConsentError};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
@@ -69,7 +70,7 @@ use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
-use co_watch::stages::{self, Stages, StagesRoute};
+use co_watch::ownlogin::Refused;
 use thiserror::Error;
 
 use crate::about::About;
@@ -141,6 +142,9 @@ pub enum ForwardArgs {
         /// Why nobody else can do a part of a row of more than three points now.
         #[arg(long, requires = "row")]
         whole: Option<String>,
+        /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
+        #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole"])]
+        not: Option<String>,
     },
     /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
     /// manager may end any row, or give one up.
@@ -428,7 +432,14 @@ impl Command for ForwardArgs {
                 alone,
                 because,
                 whole,
+                not,
             } => {
+                if let Some(why) = not {
+                    let words = row.join(" ");
+                    let row = co.pass(&id, &words.split_whitespace().collect::<Vec<_>>(), &why)?;
+                    out.print(format_args!("{id} {}: left to others.\n", row.id()))?;
+                    return Ok(ExitCode::SUCCESS);
+                }
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
@@ -1855,7 +1866,11 @@ impl crate::Company<'_> {
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
-        Ok(AppReads(self.build().clone()).github(self.real_tool("gh")?))
+        let reads = AppReads {
+            build: self.build().clone(),
+            refused: Refused::default(),
+        };
+        Ok(reads.github(self.real_tool("gh")?))
     }
 
     /// A checkout through the main checkout's own `git`, never a member's shim.
@@ -2329,7 +2344,7 @@ impl Post<'_, '_> {
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
                 true => co
-                    .brief(id, &changed.member, Some(&changed.rows))
+                    .brief(id, &changed.member, Some(&changed.whole()))
                     .map_err(Refusal::from)
                     .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
                 false => self.tell(&changed.member, co.rows_changed(&task, &changed.rows), Kind::Notice),
