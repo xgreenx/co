@@ -2,6 +2,7 @@
 
 use crate::added::{Added, defines};
 use crate::change::{Change, Hunk};
+use crate::doors::is_called_there;
 use crate::index::{How, Index, Item};
 use crate::testcode::TestCode;
 use crate::texts::Texts;
@@ -160,7 +161,22 @@ impl<'i> Graph<'i> {
         }
         let added = self.added(number)?;
         let (of, implements) = (added.of.as_ref()?, added.implements.as_ref()?);
-        let (_, kind) = self.index.traits.iter().find(|(name, _)| name == implements)?;
+        let Some((_, kind)) = self.index.traits.iter().find(|(name, _)| name == implements) else {
+            let known = (0..self.known()).filter_map(|number| self.item(number));
+            let types = known.filter(|item| item.is_type).map(|item| item.name.as_str());
+            let mut types = types.chain(
+                self.added
+                    .iter()
+                    .filter(|added| added.is_type)
+                    .map(|added| added.name.as_str()),
+            );
+            let there = is_called_there(implements) && !self.calls.contains_key(&number);
+            return (there && !types.any(|name| own(name) == implements)).then_some((
+                Kind::Handler,
+                &added.name,
+                false,
+            ));
+        };
         let tested = self
             .texts
             .iter()

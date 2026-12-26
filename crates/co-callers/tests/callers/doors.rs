@@ -242,3 +242,26 @@ fn a_public_function_that_a_program_uses_is_none() {
     assert_eq!(ways(code, names, "", "    1;"), ["Command post: main"]);
     assert_eq!(ways(code, names, "", "    2;"), ["Public sewn, untested: "]);
 }
+
+/// Breaks: tell a new type's function that a library calls as if nothing led to it; tell one that every type has as a
+/// door; or one whose trait the program has itself.
+#[test]
+fn what_a_change_adds_for_a_librarys_trait_is_an_entry_point() {
+    let code = "fn main() {\n    1;\n}\n\npub trait Own {}\n";
+    let names: &[Name] = &[
+        ("fn main()", "main().", Some("fn main()")),
+        ("pub trait Own", "Own#", Some("pub trait Own")),
+    ];
+    let added = |of: &str| {
+        let new = format!("    1;\n}}\n\nimpl {of} for Capped {{\n    fn fill() {{\n        4;\n    }}");
+        let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
+        let fill = changed
+            .iter()
+            .find(|one| one.name.ends_with("fill"))
+            .expect("the new function");
+        fill.ways.iter().map(told).collect::<Vec<_>>()
+    };
+    assert_eq!(added("TxFiller<N>"), ["Handler Capped::fill, untested: "]);
+    assert_eq!(added("Display"), Vec::<String>::new());
+    assert_eq!(added("Own"), Vec::<String>::new());
+}

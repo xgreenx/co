@@ -55,6 +55,33 @@ const REGISTERS: &[&str] = &[
 ];
 /// The traits by which a library hands on a message, an event or a request.
 const HANDLERS: [&str; 4] = ["EventHandler", "Handler", "MessageHandler", "Service"];
+/// Traits that nearly every type has. Whoever holds the type is told, and that says more than the library that calls them.
+const COMMON: [&str; 24] = [
+    "AsRef",
+    "Borrow",
+    "Clone",
+    "Debug",
+    "Default",
+    "Deref",
+    "DerefMut",
+    "Deserialize",
+    "Display",
+    "Drop",
+    "Eq",
+    "Error",
+    "Extend",
+    "From",
+    "FromIterator",
+    "FromStr",
+    "Hash",
+    "Into",
+    "Iterator",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+    "Serialize",
+    "TryFrom",
+];
 /// The names of axum's functions that are no method of HTTP.
 const NO_METHOD: [&str; 5] = ["any", "fallback", "from_fn", "from_fn_with_state", "on"];
 
@@ -179,7 +206,10 @@ impl<'s> Doors<'_, '_, 's> {
             let block = block.into_iter().find(|block| block.lines.contains(&item.at.line));
             let (kind, name) = if OPENED.is_match(&head) {
                 (Kind::Export, item.name.clone())
-            } else if of.is_some_and(|of| HANDLERS.contains(&of) && !self.items.defines(of)) {
+            } else if of.is_some_and(|of| {
+                let there = HANDLERS.contains(&of) || item.callers.is_empty() && is_called_there(of);
+                there && !self.items.defines(of)
+            }) {
                 (Kind::Handler, item.name.clone())
             } else {
                 match block? {
@@ -273,6 +303,11 @@ impl<'s> Doors<'_, '_, 's> {
         let fixed = path.split(['{', ':', '<', '*']).next().unwrap_or_default();
         fixed.len() > 1 && self.spoken.contains(fixed)
     }
+}
+
+/// Whether another repository's code calls what implements its trait `name`, and nothing else says so.
+pub(crate) fn is_called_there(name: &str) -> bool {
+    !COMMON.contains(&name)
 }
 
 /// Whether the function with the head `head` is public.
