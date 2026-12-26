@@ -82,10 +82,9 @@ impl Store {
     }
 
     /// Restores the files only co writes (events, status, threads) to their last commit, by the `entries` of the
-    /// status; returns the other paths that
-    /// changed. co commits each write whole, so an uncommitted change to them is a write a crash cut short, or an edit
-    /// that did not come through co; neither is published. An edit hidden from git by an ignore rule, an index flag, a
-    /// link or another spelling of the name is one too.
+    /// status; returns the other paths that changed. co commits each write whole, so an uncommitted change to them is a
+    /// write a crash cut short, or an edit that did not come through co; neither is published. An edit hidden from git by
+    /// an ignore rule, an index flag, a link or another spelling of the name is one too.
     fn drop_unwritten(&self, mut entries: Vec<(String, String)>) -> Result<Vec<String>, StoreError> {
         let git = self.git_folder()?;
         if entries.iter().any(|(state, _)| !UNSTAGED.contains(&state.as_str()))
