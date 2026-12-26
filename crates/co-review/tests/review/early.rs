@@ -54,7 +54,7 @@ fn each_reviewer_reads_its_own_words_until_its_verdict() -> Result<(), Box<dyn E
 
 /// Break: join the reviewer and the position in one name.
 #[test]
-fn a_position_leads_to_no_other_reviewers_words() -> Result<(), Box<dyn Error>> {
+fn reviewers_whose_names_begin_alike_keep_their_words_apart() -> Result<(), Box<dyn Error>> {
     let state = TempDir::new()?;
     let kept = EarlyWords::of(state.path());
     kept.does("dev-2", &ask(None, EarlyDoes::Keep(words("a race"))))?;
@@ -64,7 +64,7 @@ fn a_position_leads_to_no_other_reviewers_words() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-/// Break: read the folder that members could write.
+/// Break: read the older folder too.
 #[test]
 fn words_in_the_folder_of_an_older_version_are_not_read() -> Result<(), Box<dyn Error>> {
     let state = TempDir::new()?;
@@ -72,7 +72,7 @@ fn words_in_the_folder_of_an_older_version_are_not_read() -> Result<(), Box<dyn 
     fs::create_dir(&old)?;
     fs::write(
         old.join("local_a-acme-app-7.json"),
-        serde_json::to_vec(&words("forged"))?,
+        serde_json::to_vec(&words("from before"))?,
     )?;
 
     let read = EarlyWords::of(state.path()).does("local_a", &ask(None, EarlyDoes::Read))?;

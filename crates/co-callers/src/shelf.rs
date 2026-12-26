@@ -70,8 +70,8 @@ pub enum ShelfError {
 impl Refuses for ShelfError {}
 
 impl Shelf {
-    /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. Versions up
-    /// to 0.8 kept both in `callers`, where every member could write: nothing is read from there.
+    /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. The folder
+    /// `callers` of versions up to 0.8 is not read.
     pub fn of(state: &Path, repo: &Repo) -> Shelf {
         Shelf {
             folder: state.join("indexes").join(repo.to_string()),

@@ -11,8 +11,7 @@ use co_sys::OwnFolder as _;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The folder of the kept words. Versions up to 0.8 kept them in `early`, where every member could write: nothing is read
-/// from there.
+/// The folder of the kept words. The folder `early` of versions up to 0.8 is not read.
 const FOLDER: &str = "draft-words";
 
 /// What a reviewer wrote on a draft.
@@ -76,8 +75,8 @@ pub struct EarlyError {
 
 impl Refuses for EarlyError {}
 
-/// `review.early`: what the caller wrote on a request while it was a draft. The daemon alone writes the files, so nobody
-/// puts words in a reviewer's mouth.
+/// `review.early`: what the caller wrote on a request while it was a draft. The daemon keeps it, under the name of the
+/// session that asks.
 pub struct EarlyRoute;
 
 impl Route for EarlyRoute {
@@ -130,7 +129,7 @@ impl EarlyWords {
         done.map_err(|source| EarlyError { path: file, source })
     }
 
-    /// Each reviewer has a folder: a position is what the caller says, and leads to no other one's words.
+    /// Each reviewer has a folder, so the words of two whose names begin alike stay apart, whatever the position.
     fn file(&self, reviewer: &str, EarlyAsk { pr, on_behalf, .. }: &EarlyAsk) -> PathBuf {
         let position = on_behalf
             .iter()

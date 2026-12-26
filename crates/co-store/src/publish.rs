@@ -725,8 +725,7 @@ impl Ancestry for Publisher<'_> {
     }
 }
 
-/// The logs of a store's publishers. The daemon keeps its own: it would write through a link that a member put in the
-/// place of the other.
+/// The logs of a store's publishers. The daemon keeps its own, in its own folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Logs {
     /// Of those that the daemon started.

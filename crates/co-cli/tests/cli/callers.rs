@@ -100,7 +100,7 @@ impl World {
     }
 }
 
-/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder, which a lock closes.
+/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder.
 #[test]
 fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     let world = World::new()?;
