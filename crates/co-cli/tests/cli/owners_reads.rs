@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use co_cli::cmd::daemon::installed::Installed;
 use co_cli::cmd::daemon::reads::OwnersReads;
-use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_command::reads::{Answered, OwnersGh, READS, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
@@ -24,28 +23,8 @@ impl Identify for Nobody {
     }
 }
 
-/// The App, on ada's account alone.
-struct App;
-
-impl Mint for App {
-    fn token(&self, _: &str, _: Scope) -> Result<String, AppError> {
-        Err(AppError::NotHanded("no read asks for one".to_owned()))
-    }
-
-    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
-        match account {
-            "ada" => Ok("reads".to_owned()),
-            _ => Err(AppError::NotInstalled {
-                owner: account.to_owned(),
-                installed: vec!["ada".to_owned()],
-            }),
-        }
-    }
-
-    fn forget(&self, _: &str, _: &str) -> Result<(), AppError> {
-        Ok(())
-    }
-}
+/// The settings of an App on ada's account alone.
+const APP: &str = "id = 1\nkey = \"/no/key.pem\"\n\n[installations]\nada = 2\n";
 
 /// A gh that prints its words.
 struct Echo;
@@ -71,11 +50,10 @@ struct Desk {
 impl Desk {
     fn new() -> Desk {
         let build = tempfile::tempdir().expect("a build folder");
-        fs::write(build.path().join("app.toml"), "").expect("the App's settings");
+        fs::write(build.path().join("app.toml"), APP).expect("the App's settings");
         Desk {
             reads: OwnersReads {
                 gh: Some(OwnersGh::of(Echo, SystemClock, "gh".into(), "/home/ada".into())),
-                mint: Arc::new(App),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(Nobody),
@@ -134,7 +112,7 @@ fn a_daemon_that_reads_nothing_leaves_it_to_the_caller() {
     let mut desk = Desk::new();
     fs::remove_file(desk.build.path().join("app.toml")).expect("no App");
     assert!(desk.ask(process::id(), &VIEW).is_err());
-    fs::write(desk.build.path().join("app.toml"), "").expect("the App's settings");
+    fs::write(desk.build.path().join("app.toml"), APP).expect("the App's settings");
     desk.reads.gh = None;
     assert!(desk.ask(process::id(), &VIEW).is_err());
 }

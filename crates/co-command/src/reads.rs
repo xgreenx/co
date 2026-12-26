@@ -2,7 +2,6 @@
 //! daemon runs them with, so the login never leaves it.
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
 use std::iter;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
@@ -16,8 +15,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::ghapp::AppError;
-use crate::shim::GhCall;
+use crate::shim::{GhCall, ShimEnv as _};
 
 /// How long one read may take, all its pages included.
 pub const DEADLINE: Duration = Duration::from_secs(60);
@@ -656,12 +654,12 @@ pub enum ReadError {
     /// The company's App is not on the account, and the repository is not public.
     #[error("{0} is no public repository, and the company's App is not on its account")]
     Private(Repo),
+    /// GitHub did not say whether the repository is public.
+    #[error("whether {0} is a public repository is not known, so another try may bring it: {1}")]
+    Unseen(Repo, String),
     /// The company's App is not on the account.
     #[error("the company's App is not on the account {0}")]
     Outside(String),
-    /// Which accounts the App is on is not known.
-    #[error("which accounts the company's App is on is not known: {0}")]
-    App(#[from] AppError),
     /// gh did not run to its end.
     #[error(transparent)]
     Run(#[from] RunError),
@@ -723,18 +721,13 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     }
 
     /// What gh prints for `read`, which `member` asks; `installed` tells whether the company's App is on an account.
-    pub fn read(
-        &self,
-        member: &str,
-        read: &Read,
-        installed: impl Fn(&str) -> Result<bool, AppError>,
-    ) -> Result<Shown, ReadError> {
+    pub fn read(&self, member: &str, read: &Read, installed: impl Fn(&str) -> bool) -> Result<Shown, ReadError> {
         let running = self.spend(member, read.counts())?;
         match read.whose() {
             Of::Nobody => {}
-            Of::Account(account) if installed(account)? => {}
+            Of::Account(account) if installed(account) => {}
             Of::Account(account) => return Err(ReadError::Outside(account.clone())),
-            Of::Repo(repo) if installed(repo.owner())? || self.is_public(repo)? => {}
+            Of::Repo(repo) if installed(repo.owner()) || self.is_public(repo)? => {}
             Of::Repo(repo) => return Err(ReadError::Private(repo.clone())),
         }
         let shown = self.run(read.args());
@@ -779,7 +772,11 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         let route = format!("repos/{repo}");
         let ask = ["api", "--method=GET", "--jq=.visibility", "--", &route].map(str::to_owned);
         let told = self.run(ask.into())?;
-        let public = told.code == 0 && told.out.trim() == "public";
+        let public = match told.code {
+            0 => told.out.trim() == "public",
+            _ if told.err.contains("HTTP 404") => false,
+            _ => return Err(ReadError::Unseen(repo.clone(), told.err.trim().to_owned())),
+        };
         let mut known = self.public.lock().whole();
         known.retain(|_, at| now.duration_since(*at) < HOUR);
         if public {
@@ -808,16 +805,10 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     /// takes the login from its file.
     fn env(&self) -> Env {
         let home = self.home.clone().into_os_string();
-        let fixed = [
-            ("PATH", PATH),
-            ("GH_HOST", "github.com"),
-            ("GH_PAGER", "cat"),
-            ("GH_EDITOR", "false"),
-            ("GH_BROWSER", "false"),
-            ("GH_PROMPT_DISABLED", "1"),
-            ("GH_NO_UPDATE_NOTIFIER", "1"),
-        ];
-        let fixed = fixed.map(|(name, value)| (OsString::from(name), OsString::from(value)));
-        Env(fixed.into_iter().chain([(OsString::from("HOME"), home)]).collect())
+        let own = Env([("HOME".into(), home), ("PATH".into(), PATH.into())].into());
+        let mut env = own.for_gh(None);
+        let fixed = [("GH_HOST", "github.com"), ("GH_NO_UPDATE_NOTIFIER", "1")];
+        env.0.extend(fixed.map(|(name, value)| (name.into(), value.into())));
+        env
     }
 }

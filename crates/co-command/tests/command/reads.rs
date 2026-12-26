@@ -3,7 +3,6 @@
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 
-use co_command::ghapp::AppError;
 use co_command::reads::{AT_ONCE, Answered, Here, NoRead, Of, OwnersGh, PAGED, READS, Read, ReadError, Shown};
 use co_core::{Clock, Command, CommandRunner, Done, Repo, RunError};
 use co_fixtures::clock::Hands;
@@ -217,6 +216,21 @@ impl CommandRunner for Gh {
     }
 }
 
+/// A gh that fails with these words.
+struct Fails(&'static str);
+
+impl CommandRunner for Fails {
+    fn run(&self, _: &Command) -> Result<Done, RunError> {
+        Ok(Done {
+            program: "gh".to_owned(),
+            code: Some(1),
+            signal: None,
+            stdout: Vec::new(),
+            stderr: self.0.as_bytes().to_owned(),
+        })
+    }
+}
+
 fn noon() -> Timestamp {
     "2026-01-31T12:00:00Z".parse().expect("a time")
 }
@@ -226,8 +240,8 @@ fn owners(gh: &Gh, clock: impl Clock) -> OwnersGh<Gh, impl Clock> {
 }
 
 /// The App is on ada's account alone.
-fn on_ada(account: &str) -> Result<bool, AppError> {
-    Ok(account == "ada")
+fn on_ada(account: &str) -> bool {
+    account == "ada"
 }
 
 #[test]
@@ -269,6 +283,21 @@ fn outside_the_app_s_accounts_a_public_repository_alone_is_read() {
     clock.pass(SignedDuration::from_hours(1));
     reads.read("dev-1", &elsewhere, on_ada).expect("an answer");
     assert_eq!(open.started().len(), 5);
+}
+
+/// Break: take a look that GitHub did not answer for a private repository, for good.
+#[test]
+fn a_look_that_failed_says_so() {
+    let elsewhere = read("pr view 9 -R o/r").expect("a read");
+    for (said, private) in [
+        ("gh: Not Found (HTTP 404)", true),
+        ("gh: Bad Gateway (HTTP 502)", false),
+    ] {
+        let reads = OwnersGh::of(Fails(said), Hands::at(noon()), "gh".into(), "/".into());
+        let refused = reads.read("dev-1", &elsewhere, on_ada).expect_err("a refusal");
+        assert_eq!(matches!(refused, ReadError::Private(_)), private, "{refused}");
+        assert_eq!(refused.to_string().contains("HTTP 502"), !private, "{refused}");
+    }
 }
 
 /// Break: count each member's reads in one, or a read through all pages as one.

@@ -945,7 +945,6 @@ impl Daemon {
         let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
         OwnersReads {
             gh: (self.serves == Serves::Company).then_some(gh),
-            mint: self.serves.app(&self.build),
             build: self.build.clone(),
             installed: Installed { identify },
         }
