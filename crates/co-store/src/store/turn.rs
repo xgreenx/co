@@ -33,12 +33,17 @@ impl Turn {
         Ok(text.and_then(|text| text.trim().parse().ok()).map(Turn))
     }
 
-    /// The number in the lock's file at `path`, read without the lock; none where a write is at work or was cut.
-    pub(crate) fn whole(path: &Path) -> io::Result<Option<Turn>> {
+    /// Whether the store was whole at this number: no write was at work, and none was cut.
+    pub(crate) fn is_whole(self) -> bool {
+        self.0.is_multiple_of(2)
+    }
+
+    /// The number in the lock's file at `path`, read without the lock; none where it holds none that reads.
+    pub(crate) fn at(path: &Path) -> io::Result<Option<Turn>> {
         let Some(lock) = File::open(path).if_there()? else {
             return Ok(None);
         };
-        Ok(Turn::of(&lock)?.filter(|turn| turn.0.is_multiple_of(2)))
+        Turn::of(&lock)
     }
 
     /// Takes the lock at `path` and raises its number; the lock, the number it stood at and the one it stands at now.
