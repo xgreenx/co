@@ -280,16 +280,20 @@ fn an_order_acts_by_the_login_that_merges() {
     assert_eq!(hands.doers(), [Doer::Account(Account::Owner)]);
 }
 
-/// A start again changes who GitHub names as the attempt's starter, so it is refused where a file under `.github/`
-/// reads that name, where a workflow calls one of another repository, and where the files can't be read; a stop, which
-/// changes no starter, ends the same runs.
+/// A start again changes who GitHub names as the attempt's starter, so it is refused where any file of the head reads
+/// that name, in a workflow or a script, where a workflow calls one of another repository, and where the files can't
+/// be read; a stop, which changes no starter, ends the same runs.
 ///
-/// Break: start any run again without reading its workflows.
+/// Break: start any run again without reading its workflows, or look for the name in `.github/` alone or in one case.
 #[test]
 fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() {
     let starter = "jobs:\n  gate:\n    if: github.triggering_actor == 'ada'\n";
-    let cases: [(&[(&str, &str)], &str); 3] = [
+    let cases: [(&[(&str, &str)], &str); 4] = [
         (&[(".github/workflows/ci.yml", starter)], "names triggering_actor"),
+        (
+            &[CI, ("scripts/gate.sh", "test \"$GITHUB_TRIGGERING_ACTOR\" = ada\n")],
+            "names triggering_actor",
+        ),
         (
             &[CI, (".github/actions/gate/action.yml", starter)],
             "names triggering_actor",

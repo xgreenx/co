@@ -12,9 +12,12 @@ use crate::send::Sending;
 use co_core::{Acts, Conclusion, Doer, Kind, Refusal, Repo, RunRef, Sha};
 use co_github::{Act, Acting, ActionsRun, AskAgain, Gh, Mirrors, RunStatus, Seen};
 
-/// The folder whose files a start again reads at the run's head.
+/// The folder of the workflows, in which a start again looks for calls of another repository's.
 const WORKFLOWS: &str = ".github";
-/// The key of GitHub's context that names who started a run's attempt, which a start again by another login changes.
+/// Every file of the run's head, in which a start again looks for who started the attempt.
+const TREE: &str = ".";
+/// The name, in any case, of what tells who started a run's attempt, which a start again by another login changes:
+/// `github.triggering_actor` in a workflow, `GITHUB_TRIGGERING_ACTOR` in a script.
 const STARTER: &str = "triggering_actor";
 /// A call of a reusable workflow of a repository named by its owner and name, as `git grep -E` matches it.
 const CALLED: &str = r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
@@ -108,13 +111,13 @@ impl RunOrders {
         }
     }
 
-    /// Why a start again of `run` at `head` is refused: a file under `.github/` there names who started the attempt,
-    /// which a start again by another login changes, or calls a workflow of another repository, whose text is not
-    /// read; or the files can't be read.
+    /// Why a start again of `run` at `head` is refused: a file there names who started the attempt, which a start again
+    /// by another login changes, or a workflow calls one of another repository, whose text is not read; or the files
+    /// can't be read.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
         let copy = self.copies.of(&run.repo);
         let found = copy.hold(&[head]).and_then(|()| {
-            let naming = copy.grep(head, WORKFLOWS, &["-l", "-F", "-e", STARTER])?;
+            let naming = copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER])?;
             let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;
             Ok((naming, calls))
         });
