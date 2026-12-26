@@ -136,11 +136,16 @@ pub(crate) struct Traced {
 }
 
 impl Traced {
-    /// The traces to the functions `stricter`, whose rule or answer changed; where none is named, to each that few entry
+    /// The traces with a caller to the functions `stricter`, whose rule or answer changed; where none is named, to each that few entry
     /// points reach.
     pub(crate) fn all(reaches: &Reaches, stricter: &[String]) -> Traced {
         let Entries { of, wide, elsewhere: _ } = reaches.entries(stricter);
-        let mut traces: Vec<&co_callers::Trace<'_>> = of.iter().flat_map(|one| &one.traces).collect();
+        // An entry point that is itself what changed has no caller that hands it something.
+        let called = of
+            .iter()
+            .flat_map(|one| &one.traces)
+            .filter(|one| !one.way.through.is_empty());
+        let mut traces: Vec<&co_callers::Trace<'_>> = called.collect();
         traces.sort_by_key(|one| one.order());
         let traces: Vec<Trace> = traces.into_iter().map(Trace::of).collect();
         let from: IndexSet<&String> = traces.iter().map(|one| &one.id.changed).collect();

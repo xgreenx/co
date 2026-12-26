@@ -216,12 +216,16 @@ impl Case {
 }
 
 /// Breaks: put the traces of the function that nearly everything uses first; give two reviewers the same ones while
-/// others are left; ask without the trace's own names; pick anew each time.
+/// others are left; ask without the trace's own names; pick anew each time; ask about a changed entry point that nothing
+/// calls.
 #[test]
 fn each_reviewer_is_asked_about_traces_of_its_own() -> Outcome {
     let case = Case::of_traces()?;
     let far = way("co far", 30, &["a::b"]);
+    let mut itself = way("co itself", 40, &[]);
+    itself.through.clear();
     let index = reaches(&[
+        ("cmd::itself", &[itself]),
         (
             "used::everywhere",
             &[way("co one", 10, &[]), way("co two", 20, &[]), far.clone()],
