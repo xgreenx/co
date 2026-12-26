@@ -99,6 +99,7 @@ impl Desk {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
         };
         let now: Timestamp = NOW.parse().expect("a moment");

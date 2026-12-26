@@ -43,7 +43,7 @@ const KEYED: &[(&str, &str)] = &[
     ("page.table", "stages"),
 ];
 
-/// Each route that a page may ask, with a sample of its answer; one that answers in two forms has two.
+/// Each route that a page may ask, with a sample of its answer; that of the stream stands under two names.
 pub fn samples() -> impl Iterator<Item = (&'static str, &'static str)> {
     QUESTIONS
         .into_iter()

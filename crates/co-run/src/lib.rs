@@ -29,8 +29,10 @@ mod turn;
 
 pub use away::{
     Away,
+    Branches,
     GITHUB,
     Goes,
+    Hosted,
     JOB,
     Job,
     Leaves,
@@ -42,6 +44,7 @@ pub use away::{
     Search,
     Sends,
     Stays,
+    Tests,
 };
 pub use builds::PastBuilds;
 pub use cache::{

@@ -140,6 +140,7 @@ fn run(
         alone: false,
         mac: None,
         server: None,
+        public: false,
         part: None,
     };
     let entry = Entry {
