@@ -183,7 +183,8 @@ impl Command for TakeArgs {
                 row: row.id().to_owned(),
             };
             if let Some(design) = task.designed.get(&row.row) {
-                let behind = Behind { task: &id, design };
+                let task = id.as_str();
+                let behind = Behind { task, design };
                 out.print(format_args!(
                     "{row} is a part of the design of {}: {behind}, merged in {}. Read it first; where the code proves it \
                      wrong, say so in your request.\n",

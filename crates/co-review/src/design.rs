@@ -16,7 +16,6 @@ use co_core::{
     RowsDesigned,
     ScopePlaces,
     TEAM_LEAD,
-    TaskId,
 };
 use co_store::{
     Row,
@@ -107,7 +106,7 @@ impl Design {
 #[derive(Clone, Copy, Debug)]
 pub struct Behind<'a> {
     /// The task.
-    pub task: &'a TaskId,
+    pub task: &'a str,
     /// What the task's log keeps of it.
     pub design: &'a RowsDesigned,
 }
