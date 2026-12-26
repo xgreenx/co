@@ -7,6 +7,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Env, System};
 
 use crate::github::error::GitHubError;
+use crate::github::login_file::LoginFile as _;
 
 /// How long one `gh` or `git` call may take.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
@@ -27,6 +28,15 @@ impl Tool {
             env: Env::current().real(),
             process: System::default(),
             deadline: DEADLINE,
+        }
+    }
+
+    /// The gh at this path, which starts where the user's login is closed too.
+    pub(crate) fn gh(program: impl Into<PathBuf>) -> Tool {
+        let gh = Tool::new(program);
+        Tool {
+            env: gh.env.past_closed_login(),
+            ..gh
         }
     }
 
