@@ -182,3 +182,28 @@ fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outco
     assert!(changes.starts_with(b"pax_global_header"));
     Ok(())
 }
+
+/// Break: let git put the files through a program of the clone on their way.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let mark = bench.folder().join("mark");
+    let program = bench.folder().join("program");
+    program.script(&format!("#!/bin/sh\ntouch '{}'\nexec cat\n", mark.display()))?;
+    let git = bench.git(&["rev-parse", "--absolute-git-dir"])?;
+    // The run was looked over by then, and its files go next.
+    let named = format!(
+        "mkdir -p '{git}/info'\necho '* filter=late' > '{git}/info/attributes'\ngit --git-dir='{git}' config filter.late.smudge '{program}'",
+        program = program.display()
+    );
+    let call = format!("{named}\n{}\n{STARTED}\n{PASSED}\n{}", hears(&bench, "none"), ends(0));
+    let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Passed), "{}", queue.output(id));
+    assert_eq!(
+        bench.git(&["config", "filter.late.smudge"])?,
+        program.display().to_string()
+    );
+    assert!(!mark.exists(), "a program of the clone started");
+    Ok(())
+}

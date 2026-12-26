@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{At, Command, CommandRunner, Done, Env, IfThere as _, Sha, pattern};
+use co_core::{At, Command, CommandRunner, Done, Env, IfThere as _, OthersClone, Sha, pattern};
 use jiff::Timestamp;
 use regex::Regex;
 
@@ -95,19 +95,23 @@ impl Git<'_> {
         Git::id(&self.read(&["rev-parse", "--verify", name])?)
     }
 
-    /// The files of `commit` as a tar.
-    pub(crate) fn archive(&self, commit: &Sha) -> Result<Vec<u8>, Stays> {
-        let done = self
-            .run(&["archive", "--format=tar", commit.as_str()], "", None)?
-            .checked();
-        let done = done.map_err(|error| Stays::Here(format!("git does not write the commit's files: {error}")))?;
+    /// What it writes to `words` for another machine. No program that the clone names starts for it.
+    fn written(&self, words: &[&str]) -> Result<Vec<u8>, Stays> {
+        let words = [&["--no-replace-objects"], words].concat();
+        let done = OthersClone::at(self.clone, self.runner, DEADLINE).git(&words);
+        let done = done.and_then(Done::checked);
+        let done = done.map_err(|error| Stays::Here(format!("git does not write the commit: {error}")))?;
         Ok(done.stdout)
     }
 
-    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it. The clone's settings and
-    /// attributes start no program for it.
+    /// The files of `commit` as a tar.
+    pub(crate) fn archive(&self, commit: &Sha) -> Result<Vec<u8>, Stays> {
+        self.written(&["archive", "--format=tar", commit.as_str()])
+    }
+
+    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it.
     pub(crate) fn difference(&self, base: &Sha, commit: &Sha) -> Result<Vec<u8>, Stays> {
-        let words = [
+        self.written(&[
             "diff",
             "--binary",
             "--full-index",
@@ -119,10 +123,7 @@ impl Git<'_> {
             "--dst-prefix=b/",
             base.as_str(),
             commit.as_str(),
-        ];
-        let done = self.run(&words, "", None)?.checked();
-        let done = done.map_err(|error| Stays::Here(format!("git does not write the commit's changes: {error}")))?;
-        Ok(done.stdout)
+        ])
     }
 
     /// The tree of `commit`.
