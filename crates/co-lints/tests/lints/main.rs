@@ -2,7 +2,6 @@
 
 mod apart;
 mod change;
-// `.github/workflows/ci.yml` runs it by this name on every pull request.
 mod layers;
 mod standing;
 
