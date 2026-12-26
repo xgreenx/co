@@ -7,8 +7,9 @@
 
 It cuts the number from the newest state of `main` whose release is no pre-release, for a state loses that mark once it
 served and passed its look. A note that ends with `.do.md` grows the middle number, any other the last one. It opens
-nothing and says why while the last number is on its way or its request is open, and where that state has no note. It
-needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch waits for it.
+nothing and says why while the last number is on its way or a number's request is open, and where that state has no
+note. It needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch waits
+for it. To cut that number from a newer state, delete its branch first.
 """
 
 import json
@@ -23,6 +24,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MANIFEST = "crates/co-cli/Cargo.toml"
 LOCKED = "Cargo.lock"
+# How the branch of a number begins.
+BRANCH = "version-"
 STATE = re.compile(r"main-([0-9a-f]{8})")
 
 
@@ -52,7 +55,7 @@ class Number:
 
     @property
     def branch(self) -> str:
-        return f"version-{self.next}"
+        return f"{BRANCH}{self.next}"
 
     @property
     def title(self) -> str:
@@ -103,6 +106,10 @@ def served() -> str:
 
 def due() -> Number:
     """The number that is due."""
+    # Of any number: the next one changes with the notes, and two requests would change the same lines.
+    for request in json.loads(ran("gh", "pr", "list", "--limit", "1000", "--json", "url,headRefName")):
+        if request["headRefName"].startswith(BRANCH):
+            raise NotDue(f"{request['url']} is open")
     ran("git", "fetch", "--quiet", "--tags", "--force", "origin", "main")
     main = ran("git", "rev-parse", "FETCH_HEAD").strip()
     commit = served()
@@ -117,10 +124,7 @@ def due() -> Number:
         raise NotDue(f"main at {commit[:8]} has no note")
     first, middle, end = map(int, last.split("."))
     asks = any(note.endswith(".do.md") for note in notes)
-    number = Number(last, f"{first}.{middle + 1}.0" if asks else f"{first}.{middle}.{end + 1}", commit)
-    if json.loads(ran("gh", "pr", "list", "--head", number.branch, "--state", "open", "--json", "url")):
-        raise NotDue(f"the request of {number.next} is open")
-    return number
+    return Number(last, f"{first}.{middle + 1}.0" if asks else f"{first}.{middle}.{end + 1}", commit)
 
 
 def cut(number: Number, at: Path) -> None:

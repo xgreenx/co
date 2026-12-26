@@ -80,7 +80,8 @@ class Numbers(unittest.TestCase):
         self.answers("releases", [{"tagName": tag, "isPrerelease": pre, "isDraft": False} for tag, pre in states])
 
     def noted(self, note: str) -> str:
-        """A state of main with `note`, which served."""
+        """A state of main with `note`, which served, and an open request that is no number's."""
+        self.answers("open", [{"url": "https://github.com/acme/co/pull/6", "headRefName": "a-change"}])
         self.write(f"changes/{note}", "- Two.\n")
         commit = self.state()
         self.released((f"main-{commit[:8]}", False), ("0.3.0", False))
@@ -161,9 +162,11 @@ class Numbers(unittest.TestCase):
             self.released((f"main-{commit[:8]}", False))
             self.assertIn("has no note", self.not_due())
         with self.subTest("an open request"):
-            self.noted("a.changed.md")
-            self.answers("open", [{"url": "https://github.com/acme/co/pull/7"}])
-            self.assertIn("the request of 0.3.1 is open", self.not_due())
+            # The note makes the next number another one than the open request has.
+            self.noted("a.do.md")
+            other = {"url": "https://github.com/acme/co/pull/6", "headRefName": "a-change"}
+            self.answers("open", [other, {"url": "https://github.com/acme/co/pull/7", "headRefName": "version-0.3.1"}])
+            self.assertIn("https://github.com/acme/co/pull/7 is open", self.not_due())
             self.answers("open", [])
         with self.subTest("a number on its way"):
             self.write("crates/co-cli/Cargo.toml", '[package]\nname = "co-cli"\nversion = "0.3.1"\n')
