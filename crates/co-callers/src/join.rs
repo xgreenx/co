@@ -365,6 +365,16 @@ enum Found {
 /// A path as it was looked up: in which crate and module, and its names.
 type Asked = (usize, Vec<String>, Vec<String>);
 
+/// What one lookup has been through.
+#[derive(Default)]
+struct Seen {
+    /// The paths, which ends a circle of `use …::*`.
+    asked: HashSet<Asked>,
+    /// Each `use` and other name, by its crate, module, name and number there. `use cup::cup` leads to itself by a path
+    /// that grows, so each is followed once.
+    used: HashSet<(usize, Vec<String>, String, usize)>,
+}
+
 /// The crates of a repository.
 struct Crates<'c> {
     targets: Vec<&'c Target>,
@@ -421,14 +431,14 @@ impl Crates<'_> {
             return known.clone();
         }
         let mut found = Vec::new();
-        self.follow(asked.clone(), &mut HashSet::new(), &mut found);
+        self.follow(asked.clone(), &mut Seen::default(), &mut found);
         self.known.borrow_mut().insert(asked, found.clone());
         found
     }
 
-    /// Goes on along a path. `seen` ends a circle of `use`.
-    fn follow(&self, asked: Asked, seen: &mut HashSet<Asked>, found: &mut Vec<Found>) {
-        if !seen.insert(asked.clone()) {
+    /// Goes on along a path.
+    fn follow(&self, asked: Asked, seen: &mut Seen, found: &mut Vec<Found>) {
+        if !seen.asked.insert(asked.clone()) {
             return;
         }
         let (number, module, path) = asked;
@@ -447,7 +457,7 @@ impl Crates<'_> {
         let known = found.len();
         let here = self.sources.get(number).and_then(|source| source.modules.get(&module));
         let names = here.and_then(|here| here.names.get(first));
-        for meant in names.into_iter().flatten() {
+        for (at, meant) in names.into_iter().flatten().enumerate() {
             match meant {
                 Meant::Module => {
                     let inner = [&module[..], slice::from_ref(first)].concat();
@@ -461,7 +471,7 @@ impl Crates<'_> {
                     {
                         let more = other.iter().skip(1).chain(rest).cloned().collect();
                         self.follow((library, Vec::new(), more), seen, found);
-                    } else {
+                    } else if seen.used.insert((number, module.clone(), first.clone(), at)) {
                         let more = [&other[..], rest].concat();
                         self.follow((number, module.clone(), more), seen, found);
                     }

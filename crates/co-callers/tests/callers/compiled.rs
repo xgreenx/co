@@ -146,6 +146,13 @@ pub fn elsewhere() -> u8 {
     100
 }
 
+pub mod brew {
+    pub fn brew() -> u8 {
+        110
+    }
+}
+pub use brew::brew;
+
 pub fn leftmost() -> u8 {
     left::Kept(1).read()
 }
@@ -159,6 +166,7 @@ const MAIN: &str = "fn main() {
     shop::shown();
     shop::turned();
     shop::leftmost();
+    shop::brew();
 }
 ";
 
@@ -347,6 +355,14 @@ fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {
     assert_eq!(found, is("left::Kept::read", "Command shop: leftmost < main"));
     let found = way("shop/src/lib.rs", "            51\n", "            53\n")?;
     assert_eq!(found, ("right::Kept::read".to_owned(), Vec::new()));
+    Ok(())
+}
+
+/// Break: follow a `use` into itself.
+#[test]
+fn a_function_named_like_its_module_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "        110\n", "        111\n")?;
+    assert_eq!(found, is("brew::brew", "Command shop: main"));
     Ok(())
 }
 
