@@ -372,7 +372,7 @@ The tests make their own stores and a stand-in for GitHub. Some run on macOS onl
 
 `cargo run -p co-lints` fails for each free function whose first parameter is an object, an id included: make it a method of that type, or a trait's where the type is another crate's. It reads any repository that git knows, from its root. `free-functions.toml` names the functions that stood before the rule; `co-lints list` takes out those that are gone.
 
-With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
+With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`). The build server runs a `cargo test` so in each project that has this file.
 
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
 
