@@ -222,7 +222,7 @@ impl AtMerge {
             match owner_merges(&one.0, &self.said.remove(&one.0).unwrap_or_default()) {
                 Ok(true) => gated.push(one),
                 Ok(false) => {}
-                Err(error) if error.limited() => {
+                Err(error) if error.limited() || matches!(error, GitHubError::Unasked) => {
                     unread.insert(one.0.clone());
                 }
                 Err(error) => return Err(error.into()),

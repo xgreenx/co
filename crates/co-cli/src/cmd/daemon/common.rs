@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
+use co_core::company::{BOARD_ACCOUNTS, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{Build, LauncherRoots, Refusal, SessionRecords, System, SystemClock};
 use co_github::{Gh, KeptCarry};
 use co_messages::answer::Identify;
@@ -35,6 +35,7 @@ use co_watch::standings::OpenRequests;
 use co_watch::train::{TrainBell, TrainNews};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
+use co_watch::waiting::Waiting;
 
 use super::copies::CopyUse;
 use super::deciding::LedgerDecides;
@@ -84,6 +85,8 @@ pub struct Common<'d> {
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// What GitHub last told of all that can wait on the owner.
+    pub waiting: Arc<Waiting>,
     /// The tokens each task used.
     pub tally: Arc<Tally>,
     /// What hears of the runs of the workflows that deploy something.
@@ -206,11 +209,13 @@ impl<'d> Common<'d> {
                 let copies = daemon.mirrors(CopyUse::Programs);
                 Ok(Arc::new(Built::at(PROGRAM_REPOSITORY.parse()?, commit, copies)))
             });
+        let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         Ok(Common {
+            waiting: Arc::new(Waiting::of(&BOARD_ACCOUNTS, Arc::clone(&room), Arc::clone(&standings))),
             program: built.transpose()?,
             versions: Arc::new(versions),
             carried: Arc::new(carried),
-            standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
+            standings,
             words: Arc::new(words),
             seen: Arc::new(seen),
             written: Arc::default(),

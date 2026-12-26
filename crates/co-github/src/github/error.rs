@@ -2,6 +2,7 @@
 
 use co_core::{Refuses, Repo, RunError, Sha};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +68,9 @@ pub enum GitHubError {
         /// How long the pause lasts from here.
         left: Duration,
     },
+    /// Not asked yet: whoever answers from what it keeps has no word on it.
+    #[error("GitHub has not told it yet")]
+    Unasked,
     /// GitHub answered with a shape this crate does not read.
     #[error("{what} read as {answer:?}")]
     Shape {
@@ -178,20 +182,29 @@ pub enum GitHubError {
     /// co's daemon, which reads it for the commands, did not tell it.
     #[error("co's daemon did not tell it: {0}")]
     Untold(String),
+    /// A read that co's daemon made for this process failed.
+    #[error("{}", .0.why)]
+    Told(Cause),
+    /// Not asked: it takes the owner's login of GitHub, which this process does not use.
+    #[error("it takes the owner's login of GitHub, which is closed to this process")]
+    OwnersLogin,
 }
 
 impl GitHubError {
-    /// Whether GitHub answered, so asking again brings the same: anything but a call that failed or timed out, and a
-    /// call it refused because it holds no such commit, PR, repo or log, or no longer.
+    /// Whether GitHub answered, so asking again brings the same: anything but a call that failed, timed out or was not
+    /// made, and a call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
             Self::Failed { .. } | Self::Refused { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
             Self::Kept(error) => error.answered(),
+            Self::Told(cause) => cause.answered,
             Self::Run { .. }
             | Self::Connection { .. }
             | Self::Limited { .. }
             | Self::Paused { .. }
-            | Self::Untold(_) => false,
+            | Self::Untold(_)
+            | Self::OwnersLogin
+            | Self::Unasked => false,
             _ => true,
         }
     }
@@ -229,7 +242,38 @@ impl GitHubError {
             Self::Failed { stderr, .. } => stderr.contains("rate limit"),
             Self::Limited { .. } | Self::Paused { .. } => true,
             Self::Kept(error) => error.limited(),
+            Self::Told(cause) => cause.limited,
             _ => false,
+        }
+    }
+
+    /// Whether it was not asked, since it takes the owner's login, which this process does not use.
+    pub(crate) fn closed(&self) -> bool {
+        match self {
+            Self::OwnersLogin => true,
+            Self::Kept(error) => error.closed(),
+            _ => false,
+        }
+    }
+}
+
+/// Why a read failed, as one process tells it to another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cause {
+    /// In words.
+    pub why: String,
+    /// Whether another try brings the same, as [`GitHubError::answered`] says.
+    pub answered: bool,
+    /// Whether a rate limit is used up, as [`GitHubError::limited`] says.
+    pub limited: bool,
+}
+
+impl From<&GitHubError> for Cause {
+    fn from(error: &GitHubError) -> Cause {
+        Cause {
+            why: error.to_string(),
+            answered: error.answered(),
+            limited: error.limited(),
         }
     }
 }

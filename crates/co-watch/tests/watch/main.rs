@@ -83,5 +83,6 @@ mod unjudged;
 mod unnamed;
 mod versioncosts;
 mod versions;
+mod waiting;
 mod watcher;
 mod weekly;

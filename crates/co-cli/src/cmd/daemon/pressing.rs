@@ -55,7 +55,6 @@ use crate::cmd::self_merge::Tried;
 use crate::cmd::settings::head::HeadCheck;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
-use crate::cmd::update::version::Trials;
 use crate::main_head::MainHead;
 
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
@@ -235,10 +234,7 @@ impl LiveLines {
     fn brings(&self, pr: &PullRequestRef, main: &MainHead<'_>, newest: &str) -> Result<bool, Refusal> {
         let listing = self.looks.store.tasks()?;
         let task = listing.task_of(&pr.into());
-        if task.and_then(|task| task.prs.get(pr)).is_none_or(|by| by != WATCHER) {
-            return Ok(false);
-        }
-        Ok(Trials::read(&main.file(newest, Trials::FILE)?)?.next.is_some())
+        main.brings(newest, task.and_then(|task| task.prs.get(pr)).map(String::as_str))
     }
 }
 
