@@ -44,7 +44,7 @@ pub(crate) mod beside;
 mod checked;
 pub mod duties;
 pub mod faults;
-mod fetch;
+pub(crate) mod fetch;
 pub mod live;
 mod made;
 mod main_git;
