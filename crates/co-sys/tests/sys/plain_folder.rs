@@ -9,7 +9,8 @@ use std::time::{Duration, SystemTime};
 
 use co_sys::PlainFolder;
 
-/// Breaks: follow a link at the last part of the path or at one above it; or take a part that leads upwards.
+/// Breaks: follow a link at the last part of the path or at one above it; or take a part that leads upwards, or a whole
+/// path.
 #[test]
 fn no_part_below_the_base_is_a_link() {
     let root = tempfile::tempdir().expect("a folder");
@@ -21,6 +22,8 @@ fn no_part_below_the_base_is_a_link() {
     for led in ["own/last", "above/files", "own/../own/files"] {
         assert!(PlainFolder::below(&base, Path::new(led)).is_err(), "{led}");
     }
+    let whole = PlainFolder::below(&base, &base.join("own/files"));
+    assert_eq!(whole.expect_err("a whole path").kind(), ErrorKind::InvalidInput);
     let missing = PlainFolder::below(&base, Path::new("own/none"));
     assert_eq!(missing.expect_err("no folder").kind(), ErrorKind::NotFound);
 }

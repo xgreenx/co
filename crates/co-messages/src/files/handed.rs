@@ -62,10 +62,10 @@ pub struct Laid {
 impl Handing {
     /// The one for the store `id`.
     pub fn of(home: &Home, id: &StoreId) -> Handing {
-        Handing {
-            state: home.state(),
-            part: Home::members_part(id).join("files"),
-        }
+        let (state, members) = (home.state(), home.members_dir(id));
+        // The daemon refuses to open a part that is a whole path.
+        let part = members.strip_prefix(&state).unwrap_or(&members).join("files");
+        Handing { state, part }
     }
 
     /// Lays what `from` still reads, up to one byte past the most a file may have, which refuses it once it is taken.
