@@ -453,8 +453,8 @@ impl<'l> Look<'l> {
         takes.then(|| change.shares(one))
     }
 
-    /// The one of `others` that `change`, which is of `size`, is best joined with, of those where that holds up least and starts the fewest tests
-    /// anew; none where none takes another in or each that does merges within minutes.
+    /// The one of `others` that `change`, which is of `size`, is best joined with, of those where that holds up least and
+    /// starts the fewest tests anew; none where none takes another in or each that does merges within minutes.
     fn nearest(
         &self,
         (change, size): (&Change<'_>, Size),

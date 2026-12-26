@@ -1,6 +1,6 @@
 //! The finished changes that go together into one request while they wait for a place: at most [`MOST`] that share no file,
-//! that are small together and none of which waits for another. One of them opens the request, the others put their commits into it, and the place
-//! goes to that request. A change stays by itself only by a team lead's word.
+//! that are small together and none of which waits for another. One of them opens the request, the others put their commits
+//! into it, and the place goes to that request. A change stays by itself only by a team lead's word.
 
 use std::collections::HashMap;
 
