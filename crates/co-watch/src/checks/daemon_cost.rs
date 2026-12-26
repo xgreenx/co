@@ -11,13 +11,14 @@ use jiff::Timestamp;
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 
-/// How long a daemon runs, or how long ago it was last judged, before it is judged: a start costs more than the hours
-/// after it.
-const SETTLED: Duration = Duration::from_secs(3600);
+/// How long a daemon runs, or how long ago it was last judged, before it is judged.
+const SETTLED: Duration = Duration::from_secs(600);
 /// How many readings of the memory are taken: a single one swings by tens of MB, so the smallest counts.
 const READINGS: usize = 3;
 /// How long between two of them.
 const BETWEEN: Duration = Duration::from_secs(30);
+/// How long all of them take.
+const READING: Duration = BETWEEN.saturating_mul(READINGS as u32 - 1);
 /// What one MB of memory is.
 const MB: f64 = 1_048_576.0;
 
@@ -146,11 +147,13 @@ struct Bar {
 
 impl DaemonCost {
     /// Judges the daemon by `costs` at `now`, after `last`. Its processor time counts from there, or from its start where
-    /// it started since.
+    /// it started since: a start costs more than the time after it, so what it uses during the readings is then over the
+    /// bar too, or the bar holds.
     pub(crate) fn judged(self, costs: &dyn Costs, last: Option<Judged>, now: Timestamp) -> io::Result<Looked> {
         let (started, used) = (costs.started()?, costs.used()?);
         let since = |then: Timestamp| Duration::try_from(now.duration_since(then)).unwrap_or_default();
-        let (span, spent) = match last.filter(|last| last.started == started) {
+        let before = last.filter(|last| last.started == started);
+        let (span, spent) = match before {
             Some(last) => (
                 since(last.judged),
                 used.saturating_sub(Duration::from_millis(last.used_ms)),
@@ -166,7 +169,12 @@ impl DaemonCost {
             memory = memory.min(costs.memory()?);
         }
         let mb = memory as f64 / MB;
-        let percent = 100.0 * spent.as_secs_f64() / span.as_secs_f64();
+        let percent = |spent: Duration, span: Duration| 100.0 * spent.as_secs_f64() / span.as_secs_f64();
+        let mut core = percent(spent, span);
+        if before.is_none() {
+            let now_used = costs.used()?.saturating_sub(used);
+            core = core.min(percent(now_used, READING));
+        }
         let bars = [
             Bar {
                 over: mb > self.mb,
@@ -174,10 +182,10 @@ impl DaemonCost {
                 text: format!("{mb:.0} MB of memory, the bar is {}", self.mb),
             },
             Bar {
-                over: percent > self.percent,
+                over: core > self.percent,
                 was_over: last.is_some_and(|last| last.core_over),
                 text: format!(
-                    "{percent:.1} % of a core over the last {}, the bar is {}",
+                    "{core:.1} % of a core over the last {}, the bar is {}",
                     Lasted(span),
                     self.percent
                 ),
