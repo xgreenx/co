@@ -16,8 +16,8 @@ use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Commit, Compare,
     FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
     JobAttempt, Landed, LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
-    Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen,
-    Settlement, TakenBack, Tips, Touched, WorkflowRun,
+    OpenPull, Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
+    Seen, Settlement, TakenBack, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -181,6 +181,8 @@ pub struct FakeGitHub {
     pub opened: BTreeMap<(String, String), Vec<Opened>>,
     /// The open and merged pull requests of each repository, the newest first.
     pub newest_in: BTreeMap<String, Vec<Headline>>,
+    /// The open pull requests of each repository.
+    pub open_in: BTreeMap<String, Vec<OpenPull>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -1114,6 +1116,10 @@ impl GitHub for FakeGitHub {
         opened
             .cloned()
             .ok_or_else(|| Self::none(format!("no pull requests of {author} in {repo}")))
+    }
+
+    fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
+        Ok(self.open_in.get(&repo.to_string()).cloned().unwrap_or_default())
     }
 
     fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {

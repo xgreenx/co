@@ -1,0 +1,19 @@
+# The open pull requests of a repository, the one that changed last first: its title, text and branch, whether it is a
+# draft or a fork's, and the paths it changes. `co` asks it before one more goes to its reviewers, to
+# tell how many did and which of them lies nearest.
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) {
+      nodes {
+        number
+        title
+        body
+        isDraft
+        createdAt
+        headRefName
+        isCrossRepository
+        files(first: 100) { nodes { path } }
+      }
+    }
+  }
+}

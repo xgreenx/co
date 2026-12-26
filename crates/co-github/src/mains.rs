@@ -24,6 +24,9 @@ pub struct MainRow {
     /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.
     #[serde(default)]
     pub stops_merges: bool,
+    /// How many of its pull requests are open to reviewers at most: drafts do not count.
+    #[serde(default = "MainRow::most_ready")]
+    pub most_ready: usize,
 }
 
 /// The file's `[[main]]` rows; its others are the run watch's.
@@ -50,6 +53,11 @@ impl MainRows {
 }
 
 impl MainRow {
+    /// Where a row names no number, and for a repository without a row.
+    pub const fn most_ready() -> usize {
+        5
+    }
+
     /// The rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
         build.read_if_there::<MainRows>(RUNS)?.unwrap_or_default().judged()

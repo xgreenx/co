@@ -967,6 +967,27 @@ impl Opened {
     }
 }
 
+/// An open pull request beside the others of its repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPull {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Its title.
+    pub title: String,
+    /// Its text.
+    pub body: String,
+    /// Whether it is a draft.
+    pub draft: bool,
+    /// When it was opened.
+    pub opened: At,
+    /// Its head branch.
+    pub branch: String,
+    /// Whether that branch is a fork's.
+    pub fork: bool,
+    /// The paths it changes, the first hundred.
+    pub files: Vec<String>,
+}
+
 /// An open or merged pull request in one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Headline {

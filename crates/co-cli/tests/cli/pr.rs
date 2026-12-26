@@ -761,3 +761,182 @@ fn a_merge_names_its_lines_or_one_pr_at_its_head() {
         assert!(Merging::of(words).is_err(), "{words:?}");
     }
 }
+
+/// A request as GitHub lists it among the open ones of its repository.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed<'a> {
+    number: u64,
+    title: &'a str,
+    body: &'a str,
+    is_draft: bool,
+    created_at: &'a str,
+    head_ref_name: &'a str,
+    is_cross_repository: bool,
+    files: Nodes<Changed<'a>>,
+}
+
+#[derive(Serialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+
+#[derive(Serialize)]
+struct Changed<'a> {
+    path: &'a str,
+}
+
+impl<'a> Listed<'a> {
+    /// The request `number` from `branch`, which changes `path`.
+    fn of(number: u64, branch: &'a str, path: &'a str) -> Listed<'a> {
+        Listed {
+            number,
+            title: "Keep the order",
+            body: "Why it is.",
+            is_draft: false,
+            created_at: "2026-01-02T03:04:05Z",
+            head_ref_name: branch,
+            is_cross_repository: false,
+            files: Nodes {
+                nodes: vec![Changed { path }],
+            },
+        }
+    }
+}
+
+/// An origin whose `theirs` is the branch of [`URL`], and a checkout of it on [`BRANCH`].
+struct Joining {
+    case: Case,
+    origin: TempDir,
+    checkout: Checkout,
+}
+
+impl Joining {
+    /// The branch of the request that takes the other in.
+    const THEIRS: &'static str = "theirs";
+
+    /// With `theirs` changing `their_file` and the checkout's branch `own_file`, and a stand-in `gh` that lists the open
+    /// requests `listed` and keeps the text of each it edits.
+    fn of(their_file: &str, own_file: &str, listed: &[Listed<'_>]) -> Joining {
+        let case = Case::new();
+        let origin = TempDir::new().expect("an origin");
+        origin.path().run(&["init", "--quiet", "--bare"]);
+        let checkout = Checkout::on("main");
+        let folder = checkout.path();
+        checkout.commit("a.txt", "one\n");
+        folder.run(&["remote", "add", "origin", &origin.path().display().to_string()]);
+        folder.run(&["checkout", "--quiet", "-b", Self::THEIRS]);
+        checkout.commit(their_file, "theirs\n");
+        folder.run(&["checkout", "--quiet", "-b", BRANCH, "main"]);
+        checkout.commit(own_file, "own\n");
+        folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
+        let open = case.tools.path().join("open.json");
+        let nodes = serde_json::to_string(listed).expect("the requests");
+        let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#);
+        fs::write(&open, answer).expect("the open requests");
+        let script = [
+            "#!/bin/sh".to_owned(),
+            format!("printf '%s\\n' \"$*\" | head -1 >> '{}'", case.calls().display()),
+            "case \"$*\" in".to_owned(),
+            format!("*headRefName*) cat '{}' ;;", open.display()),
+            format!("\"pr edit \"*) cat > '{}' ;;", case.tools.path().join("body").display()),
+            "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ];
+        case.tools
+            .path()
+            .join("gh")
+            .script(&script.join("\n"))
+            .expect("the stand-in gh");
+        Joining { case, origin, checkout }
+    }
+
+    fn joins(&self) -> Ran {
+        self.case.co("team-lead", &["pr", "join", URL], &self.checkout.path())
+    }
+
+    /// The subjects of the branch of [`URL`] at origin.
+    fn theirs(&self) -> String {
+        self.origin
+            .path()
+            .run(&["log", "--no-merges", "--format=%s", Self::THEIRS])
+    }
+}
+
+/// Breaks: push nothing; leave out the piece in the text; tell the author nothing; or leave the own request open.
+#[test]
+fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed);
+    let ran = joining.joins();
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(
+        ran.out.starts_with(&format!("1 commit put onto the branch of {URL}")),
+        "{}",
+        ran.out
+    );
+    let mut theirs: Vec<String> = joining.theirs().lines().map(str::to_owned).collect();
+    theirs.sort();
+    assert_eq!(theirs, ["a.txt", "b.txt", "c.txt"]);
+    let body = fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
+    assert_eq!(
+        body,
+        format!("Why it is.\n\n**Joined**\n\n- Keep the order, from {NEW}\n")
+    );
+    let told = joining.case.inbox("developer");
+    assert!(
+        matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
+        "{told:?}"
+    );
+    let closed = format!("pr close {NEW} --comment Joined into {URL}.");
+    assert!(
+        joining.case.gh_calls().contains(&closed),
+        "{:?}",
+        joining.case.gh_calls()
+    );
+    let trees = joining.checkout.path().run(&["worktree", "list"]);
+    assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Breaks: push what conflicts, or leave the folder it was tried in behind.
+#[test]
+fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
+    let joining = Joining::of("b.txt", "b.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")]);
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("the same lines of b.txt"), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+    assert!(joining.case.inbox("developer").is_empty());
+    let trees = joining.checkout.path().run(&["worktree", "list"]);
+    assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// The stand-in for `gh` asks before it opens one. Breaks: hold a draft back; look at no text; or read the changed files
+/// from another folder than the call's.
+#[test]
+fn a_further_request_goes_to_reviewers_only_with_a_reason() {
+    let listed: Vec<Listed<'_>> = [9, 10, 11, 12, 13]
+        .into_iter()
+        .map(|n| Listed::of(n, "other", if n == 11 { "c.txt" } else { "d.txt" }))
+        .collect();
+    let joining = Joining::of("b.txt", "c.txt", &listed);
+    joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
+    let opens = |more: &[&str]| {
+        let call = ["gh-app", "gh", "pr", "create", "--title", "x", "-R", REPO, "--body"];
+        let call = [&call, more].concat();
+        joining.case.co("developer", &call, &joining.checkout.path())
+    };
+    let ran = opens(&["Why it is.", "--draft"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let ran = opens(&["Why it is."]);
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    let nearest = format!("nearest is https://github.com/{REPO}/pull/11 ");
+    assert!(
+        ran.err.contains("has 5 open requests") && ran.err.contains(&nearest),
+        "{}",
+        ran.err
+    );
+    let ran = opens(&["Alone: main is red"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+}

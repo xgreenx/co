@@ -9,6 +9,7 @@ mod finish;
 mod halves;
 mod handover;
 mod hold;
+mod join;
 mod leave;
 mod link;
 mod merge;
@@ -63,6 +64,7 @@ pub use finish::FinishArgs;
 pub use halves::HalvesArgs;
 pub use handover::HandoverArgs;
 pub use hold::HoldArgs;
+pub use join::JoinArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use merge::MergeArgs;
@@ -142,6 +144,7 @@ handed! {
         Halves(HalvesArgs),
         Merge(MergeArgs),
         Link(LinkArgs),
+        Join(JoinArgs),
         Tag(TagArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),

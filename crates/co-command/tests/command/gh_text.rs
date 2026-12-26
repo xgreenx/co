@@ -317,7 +317,7 @@ fn gh_reads_the_standard_input_the_shim_read() {
     let args = ["pr", "comment", "9", "--body-file", "-"].owned();
     let given = b"after #5 \xff\n";
     let out = folder.shim(|shim| {
-        let Advice { lines, input } = shim.advice(&args, &mut given.as_slice()).expect("the input kept");
+        let Advice { lines, input, .. } = shim.advice(&args, &mut given.as_slice()).expect("the input kept");
         assert_eq!(lines.len(), 1);
         shim.gh(&args, input, &mut io::empty(), &App)
             .expect("gh")

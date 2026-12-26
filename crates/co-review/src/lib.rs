@@ -19,6 +19,7 @@ pub mod block;
 pub mod by_itself;
 pub mod change;
 pub mod company;
+pub mod crowd;
 pub mod decided;
 pub mod diff;
 mod features;
