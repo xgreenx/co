@@ -37,8 +37,11 @@ impl<K: Ord + Copy + Send + Sync + 'static> Counter<K> {
     ///
     /// - **One thread:** it hears the queries that its own thread polls. Under tokio the test needs the current-thread
     ///   runtime, which `#[tokio::test]` gives by itself; a query of another thread is missed.
+    /// - **Postgres, not SQLite:** sqlx runs a query of SQLite on a thread of its own, whose events are not heard.
     /// - **Statements logged:** connections made with `disable_statement_logging`, or with a level that the program's
-    ///   build leaves out, tell nothing. A line that names `what` is red then.
+    ///   build leaves out, tell nothing.
+    ///
+    /// Where nothing is heard, a line that names `what` is red, and one that leaves it out passes: name it in each line.
     pub fn queries(&self, what: K) -> Counting {
         let queries = Queries {
             counter: self.clone(),

@@ -47,7 +47,7 @@
 //! **What is counted where:**
 //! - **Calls over HTTP:** in the server that the test stands in for the real one, by [`Counter::add`]. It sees each call,
 //!   whatever client the program has.
-//! - **Queries of sqlx:** by `Counter::queries`, with the feature `sqlx`.
+//! - **Queries that sqlx sends to Postgres:** by `Counter::queries`, with the feature `sqlx`. Those of SQLite are not heard.
 //! - **Files and programs:** by [`Counter::add`] in the one place where the program reads or starts them.
 
 #![deny(dead_code)]
