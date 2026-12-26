@@ -56,9 +56,8 @@ impl Desk {
     /// `co docker <words>`, typed at home in the session `session`.
     fn docker(&self, session: &str, words: &[&str]) -> Outcome<Ran> {
         let own = ["builds", "real"].map(|folder| self.home.path().join(folder));
-        let path = own
-            .into_iter()
-            .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+        let others = env::var_os("PATH").unwrap_or_default();
+        let path = own.into_iter().chain(env::split_paths(&others));
         let path: OsString = env::join_paths(path)?;
         let mut command = Command::new(self.company.at("bin/co"));
         command
