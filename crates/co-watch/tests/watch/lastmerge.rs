@@ -495,8 +495,8 @@ fn only_a_merge_since_the_take_of_an_open_row_has_a_look() {
     assert!(!case.looked(), "whoever took it again goes on from there");
 }
 
-/// Breaks: ask a builder who has nothing left to build; ask twice; let the row wait for an answer for ever; or leave the
-/// question open once the look is.
+/// Breaks: ask a builder who has nothing left to build; ask twice; let the row wait for an answer for ever; or hold the
+/// builder's turn until it answers.
 #[test]
 fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     let mut case = Case::merged();
@@ -510,7 +510,8 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     case.desk.at("2026-12-17T10:14:00Z");
     assert_eq!(
         (case.told(), case.open(), case.looked()),
-        (vec![], 1, false)
+        (vec![], 0, false),
+        "it holds up no turn of its builder"
     );
     case.desk.at("2026-12-17T10:15:00Z");
     assert_eq!((case.told(), case.open(), case.looked()), (vec![], 0, true));
@@ -730,9 +731,9 @@ fn the_rows_of_one_builder_are_one_question() {
         comes: "the printer".to_owned(),
     });
     case.desk.at("2026-12-17T10:07:00Z");
-    assert_eq!((case.told(), case.open()), (vec![], 1));
+    assert_eq!(case.told(), []);
     case.desk.at("2026-12-17T10:15:00Z");
-    assert_eq!((case.told(), case.open()), (vec![], 0));
+    assert_eq!(case.told(), []);
     let open = rows.map(|row| case.task().open_look(row).is_some());
     assert_eq!(open, [false, true, true]);
 }

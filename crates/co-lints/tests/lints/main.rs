@@ -2,6 +2,7 @@
 
 mod apart;
 mod change;
+mod finds;
 mod growth;
 mod layers;
 mod rules;

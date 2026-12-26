@@ -77,10 +77,9 @@ impl Script<'_> {
                 "string" | "template_string" => {
                     // A file that a text names is taken whole: a worker's, a test's double, one that is asked for late.
                     let named = self.quoted(node);
-                    let known = node.parent().is_some_and(|parent| {
-                        ["import_statement", "export_statement"].contains(&parent.kind())
-                    });
-                    if !known && (named.starts_with('.') || Script::is_at(named)) {
+                    if !Script::is_source(node)
+                        && (named.starts_with('.') || Script::is_at(named))
+                    {
                         module.taken.push(Taken {
                             from: named.to_owned(),
                             names: None,
@@ -89,7 +88,9 @@ impl Script<'_> {
                 }
                 _ => {}
             }
-            if node.child_count() == 0 && node.kind() != "comment" {
+            // The name of a file is no use of what the file holds, though the two are often one word.
+            let of_source = node.parent().is_some_and(Script::is_source);
+            if node.child_count() == 0 && node.kind() != "comment" && !of_source {
                 for word in words(self.text(node)) {
                     *module.names.entry(word.to_owned()).or_default() += 1;
                 }
@@ -109,6 +110,15 @@ impl Script<'_> {
             }
         }
         module
+    }
+
+    /// Whether `node` is the text that names the file of an import, or of an export that gives on.
+    fn is_source(node: Node<'_>) -> bool {
+        let holders = ["import_statement", "export_statement"];
+        node.kind() == "string"
+            && node
+                .parent()
+                .is_some_and(|parent| holders.contains(&parent.kind()))
     }
 
     /// What the import `node` takes.
