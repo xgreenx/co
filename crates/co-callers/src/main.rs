@@ -1,12 +1,13 @@
 //! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
 //! such as rust-analyzer wrote of it.
 //!
-//! `co-callers compile <folder> <commit> <index>`: makes it out of the calls that the compiler lists. The folder keeps the
+//! `co-callers compile <folder> <commit> <index>`: makes it out of what the reader of each language finds. The folder keeps the
 //! build for the next commit. As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
 
 use co_callers::{
-    Build,
+    Files,
     Index,
+    Readers,
     lists::Compile,
 };
 use co_core::{
@@ -65,12 +66,14 @@ fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
     let commit: Sha = commit
         .parse()
         .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
-    let build = Build {
+    let folder = Path::new(folder).canonicalize().map_err(refused)?;
+    let program = env::current_exe().map_err(refused)?;
+    let at = Files {
         clone: Path::new("."),
-        folder: &Path::new(folder).canonicalize().map_err(refused)?,
-        program: &env::current_exe().map_err(refused)?,
+        commit: &commit,
+        runner: &System::default(),
     };
-    build.index(&commit, &System::default())?.write_to(index)
+    Readers::all(&folder, &program).index(&at)?.write_to(index)
 }
 
 /// An index that goes into a file.

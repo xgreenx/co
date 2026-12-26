@@ -16,6 +16,7 @@ mod arguments;
 mod build;
 mod cases;
 mod change;
+mod checkout;
 mod commands;
 mod compiled;
 mod doors;
@@ -26,6 +27,7 @@ pub mod lists;
 mod names;
 mod page;
 mod reaches;
+mod reader;
 mod rules;
 mod scip;
 mod script;
@@ -35,15 +37,11 @@ mod symbol;
 mod testcode;
 mod texts;
 mod traces;
+mod typescript;
 mod uses;
 mod walk;
 
 pub use build::BuildError;
-pub use compiled::{
-    Build,
-    CompileError,
-    Compiled,
-};
 pub use index::Index;
 pub use names::NameKind;
 pub use reaches::{
@@ -63,6 +61,10 @@ pub use reaches::{
     Uncalled,
     WIDE,
     Way,
+};
+pub use reader::{
+    Reader,
+    Readers,
 };
 pub use scip::NotScip;
 pub use shelf::{

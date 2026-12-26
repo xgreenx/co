@@ -26,12 +26,13 @@ use clap::{
 use co_callers::{
     Answer,
     Asked,
-    Build as Compiling,
     Caller,
     Changed,
+    Files,
     Found,
     Index,
     Reaches,
+    Readers,
     Shelf,
     Source,
     Step,
@@ -91,7 +92,7 @@ pub enum CallersArgs {
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
-    /// Compile a commit of the repository in this folder and write the index of who calls whom: the daemon starts it.
+    /// Read the code of a commit of the repository in this folder, by its compiler where it has one, and write the index of who calls whom: the daemon starts it.
     #[command(hide = true)]
     Make(MakeArgs),
 }
@@ -369,14 +370,14 @@ impl MakeArgs {
         let lock = self.folder.join("lock");
         let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
         let held = held.map_err(refused(&lock))?;
-        let build = Compiling {
+        let folder = self.folder.canonicalize().map_err(refused(&self.folder))?;
+        let program = env::current_exe().map_err(refused(Path::new("this program")))?;
+        let at = Files {
             clone: Path::new("."),
-            folder: &self.folder.canonicalize().map_err(refused(&self.folder))?,
-            program: &env::current_exe().map_err(refused(Path::new("this program")))?,
+            commit: &self.commit,
+            runner: &System::default(),
         };
-        let index = build
-            .index(&self.commit, &System::default())
-            .map_err(|error| Refusal::new(error.sentence()))?;
+        let index = Readers::all(&folder, &program).index(&at)?;
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;

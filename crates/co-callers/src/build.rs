@@ -139,7 +139,7 @@ impl Index {
     }
 
     /// The index of `commit` in `clone`, where `compiled` are the lists of its calls.
-    pub fn of_compiled(
+    pub(crate) fn of_compiled(
         clone: &Path,
         commit: Sha,
         compiled: &Compiled,
@@ -173,20 +173,7 @@ impl Index {
         }
         index.gaps = joined.gaps;
         index.outside = Some(compiled.outside.clone());
-        index
-            .gaps
-            .extend(compiled.no_tests.iter().map(
-                |(folder, why)| match folder.as_str() {
-                    "" => format!("None of the tests was read: {why}."),
-                    folder => {
-                        format!("None of the tests below `{folder}` was read: {why}.")
-                    }
-                },
-            ));
-        let unread = compiled.unread.iter();
-        index.gaps.extend(unread.map(|(folder, why)| {
-            format!("The code below `{folder}` was not read: {why}.")
-        }));
+        index.gaps.extend(compiled.missing.iter().cloned());
         Ok(index)
     }
 

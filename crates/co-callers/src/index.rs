@@ -122,6 +122,28 @@ impl Index {
         &self.commit
     }
 
+    /// Takes in `part`, what another reader found in the same commit.
+    pub(crate) fn join(&mut self, part: Index) {
+        let before = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
+        self.items.extend(part.items.into_iter().map(|mut item| {
+            for call in &mut item.callers {
+                call.by = call.by.saturating_add(before);
+            }
+            item
+        }));
+        for one in part.traits {
+            if !self.traits.contains(&one) {
+                self.traits.push(one);
+            }
+        }
+        self.used.extend(part.used);
+        self.test_modules.extend(part.test_modules);
+        self.gaps.extend(part.gaps);
+        if let Some(outside) = part.outside {
+            self.outside.get_or_insert_default().extend(outside);
+        }
+    }
+
     /// The index as a file holds it.
     pub fn written(&self) -> serde_json::Result<Vec<u8>> {
         serde_json::to_vec(self)

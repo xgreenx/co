@@ -9,20 +9,33 @@ use std::{
         Command,
         Output,
     },
-    sync::LazyLock,
+    sync::{
+        LazyLock,
+        Mutex,
+    },
 };
 
 use co_callers::{
     Asked,
     Changed,
+    Files,
     Index,
     Reaches,
+    Readers,
 };
-use co_core::System;
+use co_core::{
+    CommandRunner,
+    Done,
+    RunError,
+    System,
+};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
-use crate::Told as _;
+use crate::{
+    Told as _,
+    code::scip_of,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -891,7 +904,7 @@ fn tests_that_do_not_compile_are_told_as_missing() -> Outcome {
     )?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
     assert!(
-        index.contains("None of the tests was read: error[E0308]: mismatched types, at shop/tests/plain.rs:3:"),
+        index.contains("Not all tests of `shop` were read: error[E0308]: mismatched types, at shop/tests/plain.rs:3:"),
         "{index}"
     );
     Ok(())
@@ -1177,15 +1190,253 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     Ok(())
 }
 
-/// Break: write an index of nothing where the outermost workspace does not compile.
+/// Breaks: give no index where one crate does not compile; tell nothing of it; or of the crate that needs it.
 #[test]
-fn the_outermost_workspace_has_to_compile() -> Outcome {
+fn a_crate_that_does_not_compile_leaves_the_others() -> Outcome {
     let program = Program::new()?;
     program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains("Cup::sip"), "{index}");
+    assert!(
+        index.contains("Not all code of `shop` was read: error[E0425]"),
+        "{index}"
+    );
+
+    program.write("lend/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    program.write("solo/src/lib.rs", "pub fn alone() {}\n")?;
+    program.write(
+        "solo/Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    program.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lend\", \"shop\", \"solo\"]\nexclude = [\"axum\"]\nresolver = \"3\"\n",
+    )?;
+    program.lock()?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(
+        index.contains(
+            "The code of `shop` was not read: it needs a crate that does not compile."
+        ),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// Break: write an index of nothing where nothing compiles.
+#[test]
+fn code_of_which_nothing_compiles_has_no_index() -> Outcome {
+    let program = Program::new()?;
+    for file in ["shop/src/lib.rs", "lend/src/lib.rs"] {
+        program.write(file, "fn broken() {\n    missing();\n}\n")?;
+    }
     let done = program.compile(&program.clone.path().commit_all("a fault"))?;
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(!done.status.success() && said.contains("E0425"), "{said}");
     assert!(!program.index().exists());
+    Ok(())
+}
+
+/// Break: have cargo keep to a `Cargo.lock` that no commit holds.
+#[test]
+fn a_repository_without_a_lock_file_is_read() -> Outcome {
+    let program = Program::new()?;
+    fs::remove_file(program.clone.path().join("Cargo.lock"))?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains("Cup::sip"), "{index}");
+    Ok(())
+}
+
+/// Starts git and cargo, and stands in for the indexer of scripts, which gives what the test has it give.
+struct Indexer {
+    /// What it writes at each call; none where it can't read the settings.
+    writes: Mutex<Vec<Option<Vec<u8>>>>,
+    /// The settings that it was given.
+    settings: Mutex<Vec<String>>,
+    installed: bool,
+}
+
+impl Indexer {
+    fn that_writes(writes: Vec<Option<Vec<u8>>>) -> Indexer {
+        Indexer {
+            writes: Mutex::new(writes),
+            settings: Mutex::default(),
+            installed: true,
+        }
+    }
+}
+
+impl CommandRunner for Indexer {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let words = command.argv();
+        if words[0] != "scip-typescript" {
+            return System::default().run(command);
+        }
+        if !self.installed {
+            return Err(RunError::Spawn {
+                program: words[0].clone(),
+                source: std::io::ErrorKind::NotFound.into(),
+            });
+        }
+        let out = Path::new(&words[words.len() - 2]);
+        // It stands beside the project's own, whose folder its paths begin at.
+        let settings = out.with_file_name("code").join(&words[words.len() - 1]);
+        self.settings
+            .lock()
+            .expect("them")
+            .push(fs::read_to_string(settings).expect("the settings"));
+        if let Some(scip) = self.writes.lock().expect("them").remove(0) {
+            fs::write(out, scip).expect("written");
+        }
+        System::default().run(&co_core::Command::new(
+            ["true".to_owned()],
+            std::time::Duration::from_secs(10),
+        ))
+    }
+}
+
+/// A script beside the program, in which one function calls another.
+const PAGE: &str = "export function low() {\n  return 1\n}\n\nexport function top() {\n  return low()\n}\n";
+
+impl Program {
+    /// The program with a page, whose settings leave the page out.
+    fn with_page() -> Outcome<Program> {
+        let program = Program::new()?;
+        program.write("page/page.js", PAGE)?;
+        program.write("page/tool.mts", "export {}\n")?;
+        program.write("tsconfig.json", "{\"include\": [\"other\"]}\n")?;
+        Ok(program)
+    }
+
+    /// What all readers find in `commit`.
+    fn read(&self, commit: &str, runner: &Indexer) -> Outcome<Index> {
+        let commit = commit.parse()?;
+        let at = Files {
+            clone: self.clone.path(),
+            commit: &commit,
+            runner,
+        };
+        let kept = self.kept.path().canonicalize()?;
+        let program = Path::new(env!("CARGO_BIN_EXE_co-callers"));
+        Ok(Readers::all(&kept, program).index(&at)?)
+    }
+}
+
+/// What the indexer of scripts writes of the page.
+fn page() -> Vec<u8> {
+    let names = [
+        ("export function low", "page/`page.js`/", Some("")),
+        (
+            "export function low",
+            "page/`page.js`/low().",
+            Some("export function low"),
+        ),
+        (
+            "export function top",
+            "page/`page.js`/top().",
+            Some("export function top"),
+        ),
+        ("  return low", "page/`page.js`/low().", None),
+    ];
+    scip_of("page/page.js", PAGE, &names)
+}
+
+/// Breaks: keep the part of one language alone; or have the calls of the second part name the items of the first.
+#[test]
+fn a_repository_of_two_languages_has_the_parts_of_both() -> Outcome {
+    let program = Program::with_page()?;
+    let base = program.clone.path().commit_all("the program");
+    let indexer = Indexer::that_writes(vec![Some(page())]);
+    let index = program.read(&base, &indexer)?;
+    program.write("page/page.js", &PAGE.replace("return 1", "return 2"))?;
+    program.write(
+        "lend/src/inner.rs",
+        &fs::read_to_string(program.clone.path().join("lend/src/inner.rs"))?
+            .replace("self.0 + 20", "self.0 + 21"),
+    )?;
+    let asked = Asked {
+        clone: program.clone.path(),
+        base: base.parse()?,
+        head: program.clone.path().commit_all("a change").parse()?,
+    };
+    let changed = index.reaches(&asked, &System::default())?.changed;
+    let callers = |of: &str| -> Vec<&str> {
+        let one = changed.iter().filter(|one| one.name.ends_with(of));
+        let callers = one.flat_map(|one| &one.callers);
+        callers.map(|caller| caller.step.name.as_str()).collect()
+    };
+    assert_eq!(callers("low"), ["page::page.js::top"], "{changed:?}");
+    assert!(!callers("sip").is_empty(), "{changed:?}");
+    assert!(
+        callers("sip").iter().all(|name| !name.contains("page")),
+        "{changed:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: give no index where one language gives none; or say nothing of it.
+#[test]
+fn without_the_indexer_of_scripts_the_rest_is_read_and_one_line_says_so() -> Outcome {
+    let program = Program::with_page()?;
+    let commit = program.clone.path().commit_all("the program");
+    let indexer = Indexer {
+        installed: false,
+        ..Indexer::that_writes(Vec::new())
+    };
+    let index = String::from_utf8(program.read(&commit, &indexer)?.written()?)?;
+    assert!(index.contains("Cup::sip"), "{index}");
+    assert!(
+        index.contains(
+            "The JavaScript and TypeScript was not read: `scip-typescript` is not installed."
+        ),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// Breaks: read what the project's settings name alone; give up where they do not read, as those that take a package's; or
+/// leave a file of ours in the checkout.
+#[test]
+fn every_script_is_read_whatever_the_projects_settings_say() -> Outcome {
+    let program = Program::with_page()?;
+    let commit = program.clone.path().commit_all("the program");
+    let indexer = Indexer::that_writes(vec![None, Some(page())]);
+    let index = String::from_utf8(program.read(&commit, &indexer)?.written()?)?;
+    assert!(index.contains("page::page.js::low"), "{index}");
+    let files = r#""files":["page/page.js","page/tool.mts"],"include":[]}"#;
+    let settings = indexer.settings.lock().expect("them");
+    assert_eq!(
+        *settings,
+        [
+            format!(
+                r#"{{"extends":"./tsconfig.json","compilerOptions":{{"allowJs":true}},{files}"#
+            ),
+            format!(
+                r#"{{"compilerOptions":{{"allowJs":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler","target":"esnext"}},{files}"#
+            ),
+        ]
+    );
+    let code = program.kept.path().join("code");
+    assert_eq!(code.run(&["status", "--porcelain"]), "");
+    Ok(())
+}
+
+/// Break: write an index of nothing for a repository in another language.
+#[test]
+fn code_that_nobody_reads_is_told_so() -> Outcome {
+    let program = Program {
+        clone: tempfile::tempdir()?,
+        kept: tempfile::tempdir()?,
+    };
+    program.clone.path().init("main");
+    program.write("main.go", "package main\n")?;
+    let commit = program.clone.path().commit_all("a program");
+    let refused = program.compile(&commit)?;
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        said.contains("it holds no code that can be read here"),
+        "{said}"
+    );
     Ok(())
 }
 
