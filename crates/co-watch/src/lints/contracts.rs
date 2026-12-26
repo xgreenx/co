@@ -15,6 +15,7 @@ use co_core::{
     Command,
     CommandRunner,
     Env,
+    Repo,
     RunError,
     Sha,
 };
@@ -34,6 +35,8 @@ use super::LintAsk;
 /// How long git may take.
 const GIT: Duration = Duration::from_secs(60);
 
+/// The default branch of a clone's repository, as last fetched.
+const MAIN: &str = "refs/remotes/origin/HEAD";
 /// Whom git names as the committer of what GitHub merged.
 const GITHUB: &str = "noreply@github.com";
 
@@ -132,12 +135,9 @@ impl Contracts<'_> {
         if !changed.lines().any(Solidity::reads) {
             return Ok(None);
         }
-        if self.holds_others(change)? {
-            return Ok(Some(Given::unread(
-                clone,
-                "a commit of somebody outside the company is in this change and not yet on its base, so no compiler reads \
-                 them here",
-            )));
+        if let Some(why) = self.others(change)? {
+            let why = format!("no compiler reads them here: {why}");
+            return Ok(Some(Given::unread(clone, why)));
         }
         let contracts = Solidity {
             clone,
@@ -151,20 +151,35 @@ impl Contracts<'_> {
         }))
     }
 
-    /// Whether somebody outside the company wrote or committed one of the commits that `change` brings to its base. Ours
-    /// carry the address of this clone, or the one that GitHub gave the owner or the App.
-    fn holds_others(&self, change: &LintAsk) -> Result<bool, RunError> {
+    /// Why somebody outside the company may have written a part of `change`, or of what it goes into; none where the
+    /// default branch of its repository holds each commit that is not ours. Ours carry the address of this clone, or the one
+    /// that GitHub gave the owner or the App.
+    fn others(&self, change: &LintAsk) -> Result<Option<&'static str>, RunError> {
+        let origin = self.git(&["config", "remote.origin.url"]).ok();
+        if origin.and_then(|url| Repo::of_remote(url.trim())).as_ref()
+            != Some(&change.repo)
+        {
+            return Ok(Some("the clone's `origin` is not the request's repository"));
+        }
+        if self.git(&["rev-parse", "--verify", MAIN]).is_err() {
+            return Ok(Some(
+                "the clone does not know the default branch: `git remote set-head origin --auto`",
+            ));
+        }
         let own = self.git(&["config", "user.email"]).unwrap_or_default();
         let is_ours = |mail: &str| {
             mail == own.trim()
                 || Login::of_address(mail).is_some_and(|login| login.opened_by_us())
         };
-        let brought = format!("{}..{}", change.base, change.head);
-        let commits = self.git(&["log", "--format=%ae %ce", &brought])?;
-        Ok(commits.lines().any(|line| {
+        let missing = format!("{MAIN}..{}", change.head);
+        let commits = self.git(&["log", "--format=%ae %ce", &missing])?;
+        let has_others = commits.lines().any(|line| {
             let (author, committer) = line.split_once(' ').unwrap_or((line, ""));
             !is_ours(author) || !(committer == GITHUB || is_ours(committer))
-        }))
+        });
+        Ok(has_others.then_some(
+            "it holds a commit of somebody outside the company that the default branch lacks, as last fetched",
+        ))
     }
 
     /// The files of `commit` that tell something of its contracts.

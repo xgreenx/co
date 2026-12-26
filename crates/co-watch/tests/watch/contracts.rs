@@ -72,9 +72,19 @@ fn commit(clone: &Path, file: &str, text: &str) -> Sha {
     head.trim().parse().expect("a commit")
 }
 
+/// Makes `clone` one of [`REPO`], whose default branch is at `main`, with the address that its commits here carry.
+fn of_ours(clone: &Path, main: &Sha) {
+    let url = format!("https://github.com/{REPO}.git");
+    git(clone, &["config", "remote.origin.url", &url]);
+    git(clone, &["config", "user.email", "t@t"]);
+    let branch = "refs/remotes/origin/main";
+    git(clone, &["update-ref", branch, main.as_str()]);
+    git(clone, &["symbolic-ref", "refs/remotes/origin/HEAD", branch]);
+}
+
 /// Breaks: read the base as it is now, not where the change left it; read a change that touches no contract; say
 /// nothing in a folder without the commits, or say it of a change without contracts; or read where the settings ask
-/// nothing; or start a compiler on a change that brings somebody else's commit.
+/// nothing.
 #[test]
 fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -83,8 +93,8 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
     fs::create_dir_all(&compiler).expect("a folder");
     fs::write(compiler.join("solc-0.8.33"), "").expect("a file");
     repository(clone);
-    git(clone, &["config", "user.email", "t@t"]);
     let start = commit(clone, "foundry.toml", "\n");
+    of_ours(clone, &start);
     let head = commit(clone, "End.sol", "one\ntwo\nthree\n");
     let later = commit(clone, "notes.md", "a note\n");
     git(clone, &["checkout", "-q", "-b", "base", start.as_str()]);
@@ -130,38 +140,6 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
     assert!(nothing(&below, &base, &head, "asked = false\n"));
     assert!(nothing(home, &base, &head, "asked = false\n"));
 
-    // Whose address is on a commit that the change brings, and whether it is one of ours.
-    let by_github = |login: &str| format!("1+{login}@users.noreply.github.com");
-    for (mail, is_ours) in [
-        (by_github("grace"), false),
-        ("grace@example.com".to_owned(), false),
-        ("t@t".to_owned(), true),
-        (by_github(&OWNER_LOGIN), true),
-        (by_github(&APP_LOGIN), true),
-    ] {
-        git(clone, &["checkout", "-q", "--detach", head.as_str()]);
-        let author = format!("--author=Somebody <{mail}>");
-        let words = ["commit", "-q", "--allow-empty", "-m", "a step", &author];
-        git(clone, &words);
-        let theirs = git(clone, &["rev-parse", "HEAD"]);
-        let theirs: Sha = theirs.trim().parse().expect("a commit");
-        let read = linted(&below, &base, &theirs, "").expect("a clone that holds it");
-        let read = read.expect("it touches a contract");
-        assert_eq!(read.finds.is_empty(), !is_ours, "{mail}");
-        assert_eq!(read.unread.is_empty(), is_ours, "{mail}");
-        if let [why] = &read.unread[..] {
-            assert!(why.contains("somebody outside the company"), "{why}");
-        }
-        // Once it is on the base, it is no longer the change's.
-        let after = commit(clone, "End.sol", "more\n");
-        let read = linted(&below, &theirs, &after, "").expect("a clone that holds it");
-        assert_eq!(
-            read.expect("it touches a contract").unread,
-            [""; 0],
-            "{mail}"
-        );
-    }
-
     let elsewhere: Sha = "1".repeat(40).parse().expect("a commit");
     for (folder, base) in [(home, &base), (below.as_path(), &elsewhere)] {
         let away = || linted(folder, base, &head, "").expect_err("no clone holds it");
@@ -174,4 +152,82 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
         );
         assert_eq!(unread("notes.md"), [""; 0]);
     }
+}
+
+/// Breaks: start a compiler where somebody else's commit is in the change, or in the base alone; pass over one that the
+/// default branch holds; or start it in a clone that can't tell what that branch holds.
+#[test]
+fn no_compiler_starts_on_what_others_wrote_before_the_default_branch_holds_it() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let (home, clone) = (folder.path(), &folder.path().join("clone"));
+    let compiler = home.join(".svm/0.8.33");
+    fs::create_dir_all(&compiler).expect("a folder");
+    fs::write(compiler.join("solc-0.8.33"), "").expect("a file");
+    repository(clone);
+    let main = commit(clone, "foundry.toml", "\n");
+    of_ours(clone, &main);
+    let build = tempfile::tempdir().expect("a folder");
+    fs::write(build.path().join("lints.toml"), "").expect("the settings");
+    let rules = LintRules::of(&Build::at(build.path())).expect("they read");
+    // Why nothing was read; none where it was.
+    let unread = |base: &Sha, head: &Sha| {
+        let contracts = Contracts {
+            folder: clone,
+            home,
+            runner: &Printed,
+        };
+        let change = LintAsk {
+            repo: REPO.parse().expect("a repository"),
+            base: base.clone(),
+            head: head.clone(),
+        };
+        let given = contracts.given(&change, &rules);
+        let given = given.expect("a clone that holds it");
+        let linted = given.expect("it touches a contract").read.linted;
+        assert_eq!(linted.finds.is_empty(), !linted.unread.is_empty());
+        linted.unread.into_iter().next()
+    };
+    let says = |why: Option<String>, words: &str| {
+        let why = why.expect("it is not read");
+        assert!(why.contains("no compiler reads them here"), "{why}");
+        assert!(why.contains(words), "{why}");
+    };
+
+    let by_github = |login: &str| format!("1+{login}@users.noreply.github.com");
+    for (mail, is_ours) in [
+        (by_github("grace"), false),
+        ("grace@example.com".to_owned()),
+        ("t@t".to_owned(), true),
+        (by_github(&OWNER_LOGIN), true),
+        (by_github(&APP_LOGIN), true),
+    ] {
+        git(clone, &["checkout", "-q", "--detach", main.as_str()]);
+        fs::write(clone.join("End.sol"), "one\ntwo\nthree\n").expect("a file");
+        git(clone, &["add", "End.sol"]);
+        let author = format!("--author=Somebody <{mail}>");
+        git(clone, &["commit", "-q", "-m", "a contract", &author]);
+        let theirs = git(clone, &["rev-parse", "HEAD"]);
+        let theirs: Sha = theirs.trim().parse().expect("a commit");
+        let after = commit(clone, "End.sol", "one\ntwo\nfour\n");
+        // In the change itself, then in what it goes into alone.
+        for (base, head) in [(&main, &theirs), (&theirs, &after)] {
+            let why = unread(base, head);
+            assert_eq!(why.is_none(), is_ours, "{mail}: {why:?}");
+            if !is_ours {
+                says(why, "a commit of somebody outside the company");
+            }
+        }
+        of_ours(clone, &theirs);
+        assert_eq!(unread(&theirs, &after), None, "{mail}");
+        of_ours(clone, &main);
+    }
+
+    let ours = git(clone, &["rev-parse", "HEAD"]);
+    let ours: Sha = ours.trim().parse().expect("a commit");
+    assert_eq!(unread(&main, &ours), None);
+    git(clone, &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+    says(unread(&main, &ours), "git remote set-head origin");
+    let other = "https://github.com/grace/menu.git";
+    git(clone, &["config", "remote.origin.url", other]);
+    says(unread(&main, &ours), "is not the request's repository");
 }
