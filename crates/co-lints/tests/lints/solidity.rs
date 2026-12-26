@@ -216,7 +216,7 @@ fn a_compiler_starts_only_with_a_sum_that_the_settings_name() {
         let [why] = &all.unread[..] else {
             panic!("one project: {:?}", all.unread)
         };
-        assert!(why.contains("names no sum of solc 0.8.33"), "{why}");
+        assert!(why.contains("no sum of solc 0.8.33 is known"), "{why}");
         assert!(why.contains(EMPTY), "{why}");
     }
 }
