@@ -931,15 +931,21 @@ fn a_look_at_the_disk_sends_the_kinds_that_changed() {
     );
 }
 
-/// Break: go by every message, and the table is worked out anew for each.
+/// Break: go by every message, and the table is worked out anew for each; go by the questions alone, and a row keeps its
+/// old count of comments not read.
 #[test]
-fn a_message_that_is_no_question_leaves_the_table_as_it_is() {
+fn the_table_goes_by_the_questions_and_the_owner_s_words() {
     let company = Company::of(&[]);
     let mail = &company.page.desk.said.mail;
     let moved = || mail.room.read(|mailroom| company.work.moved(&mail.room, mailroom));
     let before = moved();
     mail.room.add(vec![Record::Awaited(question())]).expect("an item");
     assert_eq!(moved(), before);
-    company.page.desk.said.asks(Awaited { n: 2, ..question() });
-    assert_ne!(moved(), before);
+    let said = &company.page.desk.said;
+    said.asks(Awaited { n: 2, ..question() });
+    let asked = moved();
+    assert_ne!(asked, before);
+    let comment = "M-0001".parse().expect("an id");
+    said.answer("W-0001".parse().expect("a word"), comment, "Done.");
+    assert_ne!(moved(), asked);
 }

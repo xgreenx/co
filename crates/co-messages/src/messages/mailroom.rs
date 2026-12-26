@@ -825,6 +825,12 @@ impl Mailroom {
         self.index.list_changes
     }
 
+    /// How many messages went out as a word of the owner's or answer one: it tells one state of
+    /// [`Mailroom::word_lines`] from another.
+    pub fn word_changes(&self) -> u64 {
+        self.index.word_changes
+    }
+
     /// The last press of `item`'s button, as long as the item is on the list or more is to come of the press.
     pub fn press(&self, item: u32) -> Option<&PressedAct> {
         self.index.presses.of(item)
@@ -1404,6 +1410,8 @@ struct Index {
     last_list: u32,
     /// How many records changed the owner's list or a hold.
     list_changes: u64,
+    /// How many messages a word sent or got.
+    word_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
     /// to tell of its end.
     approved_runs: BTreeMap<RunRef, BTreeSet<String>>,
@@ -1445,6 +1453,10 @@ impl Index {
                 let place = self.places;
                 self.sent.put(sent.id, at);
                 self.traffic.add(sent);
+                let mut named = iter::once(&sent.sender).chain(&sent.to);
+                if named.any(|name| name.parse::<WordId>().is_ok()) {
+                    self.word_changes += 1;
+                }
                 self.files.extend(sent.files.iter().map(|file| file.sum.clone()));
                 if let Some(reply) = sent.reply {
                     let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);

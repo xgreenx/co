@@ -85,8 +85,8 @@ pub enum FromMail {
     Nothing,
     /// The owner's list.
     List,
-    /// The questions of the tasks.
-    Questions,
+    /// The questions of the tasks, and the owner's words with the answers to them.
+    Rows,
     /// Any message.
     All,
 }
@@ -220,10 +220,10 @@ impl Moved {
     /// That of `parts`, and of what `mail` names in the messages.
     fn of(room: &Room, mailroom: &Mailroom, parts: &[Part], mail: FromMail) -> Moved {
         let mail = match mail {
-            FromMail::Nothing => None,
-            FromMail::List => Some(mailroom.list_changes()),
-            FromMail::Questions => Some(mailroom.questions().changes()),
-            FromMail::All => Some(mailroom.seq().0),
+            FromMail::Nothing => vec![],
+            FromMail::List => vec![mailroom.list_changes()],
+            FromMail::Rows => vec![mailroom.questions().changes(), mailroom.word_changes()],
+            FromMail::All => vec![mailroom.seq().0],
         };
         Moved(parts.iter().map(|part| room.moves(*part)).chain(mail).collect())
     }
@@ -303,9 +303,9 @@ where
         Topic::Table
     }
 
-    /// The questions a row waits for are all that it takes from the messages.
+    /// A row holds the questions it waits for, the owner's comments and the answers to them.
     fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
-        Moved::of(room, mailroom, Self::PARTS, FromMail::Questions)
+        Moved::of(room, mailroom, Self::PARTS, FromMail::Rows)
     }
 
     fn tell(&self) -> Result<Told, Refusal> {
