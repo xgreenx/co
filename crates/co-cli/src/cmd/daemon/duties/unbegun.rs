@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Unbegun`].
-    pub fn unbegun(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn unbegun(&mut self) -> Result<(), Refusal> {
         let Common { staff, begun, .. } = self.common;
         let unbegun = Unbegun {
             sends: self.duties.sends.clone(),

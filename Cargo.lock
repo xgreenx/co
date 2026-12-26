@@ -586,6 +586,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-store",
+ "co-sys",
  "indexmap",
  "jiff",
  "nix",

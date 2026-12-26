@@ -39,8 +39,8 @@ use co_command::shim::{Opening, OpeningKind, Shim};
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
-    Acts, At, Build, Clock, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
-    StaffLimits, SystemClock, WATCHER, Whole as _,
+    Acts, At, Build, Clock, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, SET_FILES, Sha,
+    ShortSha as _, StaffLimits, SystemClock, WATCHER, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::settings::settings;
@@ -2377,6 +2377,18 @@ fn only_the_files_the_services_read_once_restart_them() {
             "triggers.toml"
         ]
     );
+}
+
+/// The daemon takes a new `roles.toml` with the others, yet a change of it starts the daemon anew. Break: name a file
+/// `AsItRuns` that is none of the set, and its change counts only from the next start, though the update calls it taken.
+#[test]
+fn the_files_the_daemon_takes_as_it_runs_are_those_of_its_set_but_the_roles() {
+    let taken = Setting::ALL
+        .into_iter()
+        .filter(|setting| setting.when_read() == Read::AsItRuns)
+        .map(Setting::file);
+    let set = SET_FILES.into_iter().filter(|file| *file != Setting::Roles.file());
+    assert_eq!(taken.collect::<Vec<_>>(), set.collect::<Vec<_>>());
 }
 
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the

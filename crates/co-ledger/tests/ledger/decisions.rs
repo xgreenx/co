@@ -820,6 +820,26 @@ fn a_decision_counts_as_said_lately_by_its_time_or_its_whole_day() -> Outcome {
     Ok(())
 }
 
+/// Breaks: end a minute or a day at its first moment; or pass the moment the ledger recorded it.
+#[test]
+fn a_decision_was_said_before_its_minute_or_its_day_ended_and_before_its_line() -> Outcome {
+    let mut records = Records::new();
+    let mut before = |said: &str| -> Result<Timestamp, Box<dyn Error>> {
+        let decision = records.add(row(said, "chat:1", said, said))?;
+        Ok(Decision {
+            at: "2026-12-18T12:00:00+00:00".parse()?,
+            ..decision
+        }
+        .said_before())
+    };
+
+    assert_eq!(before("2026-12-17T23:40:07Z")?, "2026-12-17T23:40:08Z".parse()?);
+    assert_eq!(before("2026-12-17T23:40Z")?, "2026-12-17T23:41:00Z".parse()?);
+    assert_eq!(before("2026-12-17")?, "2026-12-18T00:00:00Z".parse()?);
+    assert_eq!(before("2026-12-18")?, "2026-12-18T12:00:00Z".parse()?);
+    Ok(())
+}
+
 /// Decisions recorded with a time minutes after the owner spoke. A correction is a row of its
 /// own: the decision's row stays as written, and the current decision and the one it replaced read the
 /// corrected time. Breaks: rewrite the added row, and the log is no longer append-only; correct

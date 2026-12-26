@@ -614,9 +614,9 @@ impl Mailroom {
         self.index.self_merges.was_started(pr, head)
     }
 
-    /// Whether GitHub refused the first one of `pr` at `head`, so that the next is the last.
-    pub fn self_merges_again(&self, pr: &PullRequestRef, head: &Sha) -> bool {
-        self.index.self_merges.goes_again(pr, head)
+    /// When GitHub refused the first one of `pr` at `head`, so that the next is the last; none before.
+    pub fn self_merge_refused_at(&self, pr: &PullRequestRef, head: &Sha) -> Option<At> {
+        self.index.self_merges.refused_at(pr, head)
     }
 
     /// Whether one of those in `repo` has not ended.

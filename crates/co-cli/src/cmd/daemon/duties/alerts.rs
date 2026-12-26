@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`SiteAlerts`] and [`DailyLine`], where the settings name a source of alerts.
-    pub fn alerts(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn alerts(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         if let Some(source) = daemon.parts.alerts.clone() {
             let (source, kube) = (

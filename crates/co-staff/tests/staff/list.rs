@@ -79,6 +79,7 @@ impl Staff {
                     never: Never::Reviews,
                     reason: "a test".into(),
                 }],
+                ..StaffLimits::default()
             }),
         };
         Ok(Staff { standings, suite })
@@ -275,6 +276,7 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
     };
     staff.standings.settings = settings(StaffLimits {
         limits: ["dev-1", "lead-1"].map(off).into(),
+        ..StaffLimits::default()
     });
     let table = staff.standings.list()?.table(&RoleNames::default());
     let lines: Vec<&str> = table.lines().filter(|line| line.contains("a test")).collect();

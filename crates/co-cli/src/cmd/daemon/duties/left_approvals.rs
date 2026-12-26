@@ -6,7 +6,7 @@ use crate::cmd::daemon::serves::Serves;
 
 impl Starting<'_> {
     /// Starts what takes back an approval that a dead run left, for the company's daemon alone.
-    pub fn left_approvals(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn left_approvals(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         if daemon.serves == Serves::Company {
             match daemon.left_approvals() {

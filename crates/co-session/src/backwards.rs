@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io;
 use std::marker::PhantomData;
+use std::mem;
 use std::os::unix::fs::FileExt;
 
 use memchr::{memmem, memrchr};
@@ -21,7 +22,33 @@ pub(crate) struct Backwards<'a, T> {
     /// Where the next line back ends; none once the first line is read.
     end: Option<u64>,
     kinds: &'a [&'a [u8]],
+    chunk: Chunk,
     entries: PhantomData<T>,
+}
+
+/// The chunk read last: most lines are far shorter than one, so the next lines back stand in it too.
+#[derive(Default)]
+struct Chunk {
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+impl Chunk {
+    /// The bytes before `stop`, from where the chunk starts; none where it does not hold the last of them.
+    fn before(&self, stop: u64) -> Option<&[u8]> {
+        let held = usize::try_from(stop.checked_sub(self.start)?).ok()?;
+        self.bytes.get(..held).filter(|held| !held.is_empty())
+    }
+
+    /// Reads the one of `file` that ends at `stop`.
+    fn read(&mut self, file: &File, stop: u64) -> io::Result<()> {
+        self.start = stop.saturating_sub(CHUNK);
+        let mut bytes = mem::take(&mut self.bytes);
+        bytes.resize(usize::try_from(stop - self.start).unwrap_or(0), 0);
+        file.read_exact_at(&mut bytes, self.start)?;
+        self.bytes = bytes;
+        Ok(())
+    }
 }
 
 impl<'a, T> Backwards<'a, T> {
@@ -33,22 +60,25 @@ impl<'a, T> Backwards<'a, T> {
             file,
             end,
             kinds,
+            chunk: Chunk::default(),
             entries: PhantomData,
         })
     }
 
     /// Where the line ending at `end` starts, and whether it holds one of the kinds.
-    pub(crate) fn line_start(&self, end: u64) -> io::Result<(u64, bool)> {
+    pub(crate) fn line_start(&mut self, end: u64) -> io::Result<(u64, bool)> {
         let longest = self.kinds.iter().map(|kind| kind.len()).max().unwrap_or(0);
-        // The first bytes of the chunk read before, for a kind that straddles two chunks.
+        // The first bytes of the line as far as it is read, for a kind that straddles two chunks.
         let mut after: Vec<u8> = Vec::new();
         let mut holds = false;
         let mut stop = end;
         while stop > 0 {
-            let start = stop.saturating_sub(CHUNK);
-            let mut chunk = vec![0; usize::try_from(stop - start).unwrap_or(0)];
-            self.file.read_exact_at(&mut chunk, start)?;
-            let newline = memrchr(b'\n', &chunk);
+            if self.chunk.before(stop).is_none() {
+                self.chunk.read(&self.file, stop)?;
+            }
+            let start = self.chunk.start;
+            let chunk = self.chunk.before(stop).unwrap_or_default();
+            let newline = memrchr(b'\n', chunk);
             let from = newline.map_or(0, |at| at + 1);
             let mut seen = chunk[from..].to_vec();
             seen.extend_from_slice(&after);
@@ -56,7 +86,8 @@ impl<'a, T> Backwards<'a, T> {
             if let Some(at) = newline {
                 return Ok((start + at as u64 + 1, holds));
             }
-            after = chunk[..chunk.len().min(longest.saturating_sub(1))].to_vec();
+            seen.truncate(longest.saturating_sub(1));
+            after = seen;
             stop = start;
         }
         Ok((0, holds))

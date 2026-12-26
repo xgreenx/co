@@ -173,6 +173,25 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
     Ok(())
 }
 
+/// A checkout with `bin/builds`, the stand-ins of cargo and forge, puts it on PATH beside `bin/shims`, so that a member's
+/// cargo meets the stand-in. Break: export `bin/shims` alone.
+#[test]
+fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<dyn Error>> {
+    let copied = Copied::new()?;
+    let builds = copied.checkout.join("bin/builds");
+    fs::create_dir(&builds)?;
+    let env_file = copied.checkout.join("env");
+    let out = copied.shims(Some(&env_file))?;
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let quoted = |folder: &Path| folder.display().to_string().replace('\'', "'\\''");
+    let shims = copied.checkout.join("bin/shims");
+    assert_eq!(
+        fs::read_to_string(&env_file)?,
+        format!("export PATH='{}':'{}':\"$PATH\"\n", quoted(&shims), quoted(&builds))
+    );
+    Ok(())
+}
+
 /// Python's `shims` outside a SessionStart, with no file to append to: exit 0, nothing written.
 #[test]
 fn shims_with_no_env_file_writes_nothing() -> Result<(), Box<dyn Error>> {

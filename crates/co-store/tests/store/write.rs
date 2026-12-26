@@ -27,6 +27,7 @@ use co_store::store::{CURRENT, HELD, MARK, MESSAGES, ROTATE_AT, Store, StoreErro
 use co_store::task::{TaskFile, Tasks};
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
+use tempfile::TempDir;
 use tracing::Level;
 
 const TASK: &str = "T-0001";
@@ -36,7 +37,7 @@ const FORGED: &str = r#"{"v":1,"at":"x","kind":"forged","session":"s"}"#;
 /// The store a cut writer writes, and the git step it is cut at.
 const CUT_ROOT: &str = "CO_STORE_CUT_ROOT";
 const CUT_AT: &str = "CO_STORE_CUT_AT";
-/// What a cut writer writes: [`SEND_BACK`], or a message past the rotation's limit, marked with the text it holds.
+/// What a cut writer writes: [`SEND_BACK`], [`VERDICT`] alone, or a message past the rotation's limit, marked with the text it holds.
 const CUT_WORK: &str = "CO_STORE_CUT_WORK";
 const SEND_BACK: &str = "send back";
 /// The exit code of a writer cut at its step.
@@ -131,9 +132,26 @@ trait Writes {
     fn send(&self, texts: &[String]) -> String;
     /// The texts of the message log, each once, as a fold and a whole read both give them.
     fn texts(&self) -> Vec<String>;
+    /// `line` added to the task's log.
+    fn judge(&self, line: &str);
+    /// The lines of the task's log, over all its files.
+    fn lines(&self) -> Vec<String>;
 }
 
 impl Writes for Store {
+    fn judge(&self, line: &str) {
+        let added = self.write(|write| write.add_lines(TASK, &[line.to_owned()], "verdict"));
+        added.expect("the line");
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let files = self.reading().log(TASK).expect("the log");
+        let texts = files
+            .into_iter()
+            .map(|file| String::from_utf8(file.data).expect("a text"));
+        texts.collect::<String>().lines().map(str::to_owned).collect()
+    }
+
     fn send_back(&self) -> Result<(), StoreError> {
         self.write(|write| {
             write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")?;
@@ -1269,6 +1287,115 @@ fn the_write_that_passes_the_limit_renames_the_log_in_a_commit_of_its_own() {
     );
 }
 
+/// A task's log one byte past the limit: its first event and a long one.
+fn long() -> [String; 2] {
+    let created = r#"{"v": 1, "kind": "created"}"#.to_owned();
+    let note = |fill: &str| format!(r#"{{"v": 1, "kind": "note", "text": "{fill}"}}"#);
+    let fill = "x".repeat(ROTATE_AT + 1 - created.len() - note("").len() - 2);
+    [created, note(&fill)]
+}
+
+/// The names of the files of the task's log.
+fn log_files(root: &Path) -> Vec<String> {
+    let entries = fs::read_dir(root.join(TASK)).expect("the task's folder").flatten();
+    let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let mut names: Vec<String> = names.filter(|name| name.starts_with("events")).collect();
+    names.sort();
+    names
+}
+
+/// Breaks: close the log at the limit; take the new line into the part; or close it in a commit of its own.
+#[test]
+fn the_write_after_a_task_s_log_passed_the_limit_closes_it() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let [created, note] = long();
+    let short = note.replacen('x', "", 1);
+    store.judge(&short);
+    store.judge(VERDICT);
+    assert_eq!(log_files(fixture.root()), ["events.jsonl"], "at the limit it stays");
+    store.judge(VERDICT);
+    assert_eq!(log_files(fixture.root()), ["events-0001.jsonl", "events.jsonl"]);
+    assert_eq!(fixture.committed(LOG), format!("{VERDICT}\n"));
+    assert_eq!(fixture.committed("T-0001/events-0001.jsonl").lines().count(), 3);
+    assert_eq!(store.lines(), [&created, &short, VERDICT, VERDICT]);
+    assert_eq!(fixture.subjects(), ["T-0001: verdict"; 3]);
+    assert_eq!(fixture.status(), "");
+}
+
+/// Breaks: write the short file first; or, after a cut, drop the part before the whole log is back.
+#[test]
+fn a_closed_log_keeps_every_line_once_wherever_the_writer_is_cut() {
+    let mut fixture = GitStore::opened();
+    let [created, note] = long();
+    fixture.store().judge(&note);
+    fixture.base = fixture.head();
+    let both = [created, note, VERDICT.to_owned()];
+    fixture.each_cut(VERDICT, |at, landed| {
+        let kept = &both[..2 + usize::from(landed)];
+        let met = Arc::new(Mutex::new(vec![fixture.store().lines()]));
+        let (reader, seen) = (Store::folder(fixture.root()), Arc::clone(&met));
+        // A reader at each git of the write that puts the store in order.
+        let next = fixture.store_with(Watched::new(move |call| {
+            seen.lock().expect("the reads").push(reader.lines());
+            call.run()
+        }));
+        let (written, _) = Warnings::during(|| next.log("reminders", "reminder", |_| Ok::<_, StoreError>(Vec::new())));
+        written.expect("the next write");
+        for met in met.lock().expect("the reads").iter() {
+            assert!(
+                met == kept || *met == both,
+                "a reader met {} lines at step {at}",
+                met.len()
+            );
+        }
+        assert_eq!(
+            (fixture.store().lines().as_slice(), fixture.status().as_str()),
+            (kept, ""),
+            "step {at}"
+        );
+    });
+}
+
+/// Break: put the short file back with the lines after it cut off, or leave the part.
+#[test]
+fn a_commit_git_refuses_opens_the_closed_log_again() {
+    let fixture = GitStore::opened();
+    let whole = long();
+    fixture.store().judge(&whole[1]);
+    let refusing = fixture.store_with(Watched::new(|call| match call.sub {
+        "commit" => Err(refused()),
+        _ => call.run(),
+    }));
+    let written = refusing.write(|write| write.add_lines(TASK, &[VERDICT.to_owned()], "verdict"));
+    assert!(written.is_err());
+    assert_eq!(log_files(fixture.root()), ["events.jsonl"]);
+    assert_eq!(
+        (fixture.store().lines().as_slice(), fixture.status().as_str()),
+        (&whole[..], "")
+    );
+}
+
+/// Breaks: close the log a second time beside the part a cut left, and its lines count twice; or write over a folder.
+#[test]
+fn a_part_that_a_cut_left_is_taken_and_a_held_number_is_passed_over() {
+    let folder = TempDir::new().expect("a folder");
+    let store = Store::folder(folder.path());
+    let task = folder.path().join(TASK);
+    fs::create_dir(&task).expect("the task's folder");
+    let whole = long();
+    fs::write(task.join(CURRENT), whole.join("\n") + "\n").expect("the log");
+    fs::write(task.join("events-0001.jsonl"), whole[0].clone() + "\n").expect("half a part");
+    store.judge(VERDICT);
+    assert_eq!(log_files(folder.path()), ["events-0001.jsonl", "events.jsonl"]);
+    assert_eq!(store.lines(), [&whole[0], &whole[1], VERDICT]);
+    fs::create_dir(task.join("events-0002.jsonl")).expect("a folder in the way");
+    store.judge(&whole[1]);
+    store.judge(FORGED);
+    assert!(task.join("events-0003.jsonl").is_file());
+    assert_eq!(store.lines(), [&whole[0], &whole[1], VERDICT, &whole[1], FORGED]);
+}
+
 #[test]
 fn a_log_at_the_limit_stays() {
     let fixture = GitStore::opened();
@@ -1925,6 +2052,7 @@ fn writer_cut_at_a_step() {
     );
     match work.as_str() {
         SEND_BACK => store.send_back().expect("the write"),
+        VERDICT => store.judge(VERDICT),
         text => {
             store.send(&[big(text)]);
         }

@@ -29,6 +29,7 @@ pub(crate) fn sample() -> Outcome<Document> {
         id: 7,
         workflow: WORKFLOW.into(),
         head: HEAD.parse()?,
+        head_repo: REPO.to_owned(),
         url: format!("https://github.com/{REPO}/actions/runs/7"),
         started: at,
         changed: at,

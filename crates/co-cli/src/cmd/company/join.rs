@@ -12,6 +12,7 @@ use co_core::{Env, PullRequestRef, Refusal};
 use co_github::{GitHub as _, GitHubError, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
+use co_review::company::Company;
 use co_review::pr_row::JoinedRows;
 
 use super::Post;
@@ -28,12 +29,14 @@ const JOINED: &str = "**Joined**";
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
 /// this branch is closed with a link and its rows go along. A branch without a PR is for your open row there, or for
-/// those `--row` names. Where both change the same lines, nothing is pushed and the files are named.
+/// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. With `--row` and a
+/// PR that merged with your work in it, the PR is recorded for those rows of yours, and nothing else is written.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>
     url: PullRequestRef,
-    /// The row of the task's plan the commits are for, once for each of several, where this branch has no PR.
+    /// The row of the task's plan the commits are for, once for each of several, where this branch has no PR or the PR
+    /// merged.
     #[arg(long)]
     row: Vec<String>,
 }
@@ -58,7 +61,15 @@ impl Command for JoinArgs {
         };
         let mut open = github.open_pulls(&url.repo)?;
         let Some(at) = open.iter().position(|one| one.pr == url) else {
-            return Err(Refusal::new(format!("{url} is not open")));
+            let state = github.pull_request(Some(&url.to_string()), None, &cwd)?.state;
+            if state != PrState::Merged {
+                return Err(Refusal::new(format!("{url} is not open")));
+            }
+            let mut co = place.acting(place.store(&checked)?)?;
+            let rows = JoinArgs::brought(&mut co, &url, &row)?;
+            ctx.out
+                .print(format_args!("{url} merged and is for {} too now\n", rows.join(", ")))?;
+            return Ok(ExitCode::SUCCESS);
         };
         let into = open.swap_remove(at);
         if into.fork {
@@ -154,6 +165,22 @@ impl Command for JoinArgs {
             );
         }
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl JoinArgs {
+    /// Records that `url`, which merged, brought the work of the caller's rows `named`: those rows.
+    fn brought(co: &mut Company<'_>, url: &PullRequestRef, named: &[String]) -> Result<Vec<String>, Refusal> {
+        if named.is_empty() {
+            return Err(Refusal::new(format!(
+                "{url} merged, so it takes in no commit. Where it brought work of yours: `co pr join {url} --row <row>`"
+            )));
+        }
+        let rows = co.rows_to_join(url, named)?;
+        if rows.is_empty() {
+            return Err(Refusal::new(format!("no open task of yours links {url}")));
+        }
+        Ok(co.rows_go_along(JoinedRows::Named(&rows), url)?)
     }
 }
 

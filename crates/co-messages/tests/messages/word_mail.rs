@@ -399,6 +399,7 @@ fn a_line_to_a_member_that_is_off_asks_the_managers() {
             never: Never::Anything,
             reason: "on leave".to_owned(),
         }],
+        ..StaffLimits::default()
     };
     let post = Post::of(Desk::limited(limits));
     let sent = post.say(1, line("me", "is the oven off?"));

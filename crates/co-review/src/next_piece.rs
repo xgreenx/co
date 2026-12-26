@@ -229,7 +229,7 @@ impl Company<'_> {
             on_the_way,
             now,
         } = *looking;
-        if !self.config.routing.next_piece.serves(&member.name) {
+        if !self.config.routing.next_piece.serves(&member.name, &member.role) {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
