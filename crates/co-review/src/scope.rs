@@ -180,6 +180,7 @@ impl Touched {
                         file: line.id.file.clone(),
                         line: line.line,
                         lines: 1,
+                        texts: None,
                     },
                 )),
             }
@@ -192,9 +193,23 @@ impl Touched {
         Touched::by(touched, |line| line.scope.clone())
     }
 
-    /// Each scope of `touched` once for each of its files, with the first line there.
+    /// Each scope of `touched` once for each of its files, with the first line there and known by its lines.
     pub(crate) fn places(touched: &[Touched]) -> Vec<InScope> {
-        Touched::by(touched, |line| (line.scope.clone(), line.id.file.clone()))
+        let key = |line: &Touched| (line.scope.clone(), line.id.file.clone());
+        let places = Touched::by(touched, key).into_iter();
+        places
+            .map(|place| {
+                let own = |line: &&Touched| {
+                    key(line) == (place.scope.clone(), place.file.clone())
+                };
+                let texts = touched.iter().filter(own).map(|line| {
+                    let side = if line.line.is_some() { '+' } else { '-' };
+                    format!("{side}{}", line.id.text)
+                });
+                let texts = texts.collect();
+                place.known_by(texts)
+            })
+            .collect()
     }
 }
 

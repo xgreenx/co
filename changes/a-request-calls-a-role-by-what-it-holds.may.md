@@ -5,7 +5,7 @@
   goes where none is left.
   `co pr tag <link> <importance> --off --reason "<why>"` takes such a tag back: a team lead does, or a member of a role it
   called, but not the author. It covers the places the tag named; a later push that is in the scope in another file, or
-  with more lines, brings it again. A tag that a team lead set goes by a team lead alone, as before. Where nobody but the
+  by other lines, brings it again. A tag that a team lead set goes by a team lead alone, as before. Where nobody but the
   author could give the review, no tag is set and a team lead hears of it.
   `co settings check` refuses a rule whose scope or importance is not there. The version before refuses the key `scope`
   under `[review]`: write it after the update, and take it out before a way back.

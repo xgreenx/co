@@ -145,7 +145,6 @@ impl Company<'_> {
                 let here = held.iter().filter(calls);
                 let here = here.chain(known.0.iter().filter(kept));
                 let places = ScopePlaces(here.cloned().collect());
-                let new = places.0.iter().any(|one| !known.cover(one));
                 if carried && places.is_empty() {
                     let gone = PrUntagged {
                         url: pr.clone(),
@@ -155,7 +154,11 @@ impl Company<'_> {
                     self.append(write, &task.id, gone.into(), None)?;
                     continue;
                 }
-                if !new && !(carried && !places.same(&known)) {
+                let stands = match carried {
+                    true => places.same(&known),
+                    false => places.0.iter().all(|one| known.cover(one)),
+                };
+                if stands {
                     continue;
                 }
                 let groups = self.config.routing.importance.get(importance);
@@ -176,8 +179,8 @@ impl Company<'_> {
                     holds: places.clone(),
                 };
                 self.append(write, &task.id, tag.into(), None)?;
-                // Fewer places call nobody anew.
-                if new {
+                // Lines that say something else where it knew of some, or fewer, are no news to the author.
+                if !carried || places.0.iter().any(|one| !known.reach(one)) {
                     found.tagged.insert(importance.clone(), places);
                 }
             }

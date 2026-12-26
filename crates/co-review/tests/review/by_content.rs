@@ -191,7 +191,7 @@ fn whom_the_tag_called_takes_it_back_for_a_reason_and_its_author_does_not() -> O
     Ok(())
 }
 
-/// Breaks: keep a tag that was taken back away from every place, or from none; or go by the scope alone.
+/// Breaks: keep a tag that was taken back away from every place, or from none; go by the scope alone; or by the number of lines.
 #[test]
 fn a_tag_taken_back_comes_again_for_another_place_alone() -> Outcome {
     let mut case = Case::scoped()?;
@@ -201,6 +201,12 @@ fn a_tag_taken_back_comes_again_for_another_place_alone() -> Outcome {
     case.desk.co("team-lead").untag(&pr, "design", why)?;
     case.push(NEXT, &SHAPE);
     assert!(case.looked()?.tagged.is_empty(), "the same place");
+
+    // Another shape in its place was judged by nobody.
+    case.push(NEXT, &["#[derive(Clone, Serialize)]", "struct Table;"]);
+    assert_eq!(case.looked()?.tagged.len(), 1);
+    case.desk.co("team-lead").untag(&pr, "design", why)?;
+    assert!(case.looked()?.tagged.is_empty());
 
     // A second shape in the file is one more than was judged.
     case.push(NEXT, &[SHAPE[0], SHAPE[1], SHAPE[0], "struct Other;"]);

@@ -98,6 +98,7 @@ fn each_head_is_read_once_and_one_that_failed_again() {
         file: "a.rs".to_owned(),
         line: Some(1),
         lines: 1,
+        texts: None,
     }]);
     *requests.found.lock().whole() = Some(ByContent {
         asked: true,

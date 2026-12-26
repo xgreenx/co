@@ -6,6 +6,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 use crate::{
     checked_text,
@@ -39,6 +43,21 @@ pub struct InScope {
     pub line: Option<usize>,
     /// How many lines put it there.
     pub lines: usize,
+    /// A hash of their texts, where another look has to tell whether they changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texts: Option<String>,
+}
+
+impl InScope {
+    /// The same, known by `texts`, those of its lines in any order.
+    pub fn known_by(self, mut texts: Vec<String>) -> InScope {
+        texts.sort();
+        let hash = Sha256::digest(texts.join("\n"));
+        InScope {
+            texts: Some(hex::encode(&hash[..8])),
+            ..self
+        }
+    }
 }
 
 impl fmt::Display for InScope {
@@ -73,8 +92,18 @@ impl ScopePlaces {
         within(self, others) && within(others, self)
     }
 
-    /// Whether `other` is one of them: its scope in its file, with no more lines there.
+    /// Whether `other` is one of them: its scope in its file, by the same lines.
     pub fn cover(&self, other: &InScope) -> bool {
+        self.0.iter().any(|one| {
+            one.scope == other.scope
+                && one.file == other.file
+                && one.lines == other.lines
+                && one.texts == other.texts
+        })
+    }
+
+    /// Whether its scope in its file is among them with as many lines, whatever they say.
+    pub fn reach(&self, other: &InScope) -> bool {
         self.0.iter().any(|one| {
             one.scope == other.scope && one.file == other.file && one.lines >= other.lines
         })

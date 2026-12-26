@@ -436,6 +436,7 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_bac
         file: "src/net.rs".to_owned(),
         line: Some(1),
         lines: 1,
+        texts: None,
     }]);
     let held = tag("guarded", "security-auditor", places.clone());
     for key in ["developer", "team-lead", "manager"] {
