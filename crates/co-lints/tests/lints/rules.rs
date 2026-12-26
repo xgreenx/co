@@ -37,7 +37,7 @@ fn each_lint_has_a_name_of_its_own() {
     }
 }
 
-/// Breaks: ask by default where a company has no settings; drop a lint that refuses there; pass over a name that no lint
+/// Breaks: ask where a company has no settings, or says that nobody is asked; drop a lint that refuses there; pass over a name that no lint
 /// has; or take the words of the settings for nothing.
 #[test]
 fn the_settings_say_what_a_lint_does() {
@@ -56,10 +56,16 @@ fn the_settings_say_what_a_lint_does() {
     assert!(asks.hold());
     assert_eq!(asks.question("free-function"), Some("Whose is it?"));
 
-    let off = Lint::ALL.iter();
-    let off = off.map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
+    let off = Lint::ALL
+        .iter()
+        .map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
     let off = rules(&off.collect::<String>()).expect("they read");
     assert!(!off.ask());
+
+    let nobody = rules("asked = false\n[lint.free-function]\nmode = \"ask\"\n");
+    let nobody = nobody.expect("they read");
+    assert!(!nobody.ask() && !nobody.hold());
+    assert_eq!(nobody.mode("free-function"), LintMode::Refuse);
     let unknown = rules("[lint.free-functions]\n").expect_err("no such lint");
     assert_eq!(unknown, "lints.toml: there is no lint free-functions");
 }
