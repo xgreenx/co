@@ -518,7 +518,7 @@ impl Company<'_> {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
             let tasks = write.tasks()?.tasks;
-            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), write.now(), &told)?;
+            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), &told)?;
             let row = Company::one_row(
                 task_id,
                 &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
@@ -610,12 +610,7 @@ impl Company<'_> {
             };
             let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(
-                &write.tasks()?.tasks,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let after = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), &told)?;
             let kept = Kept {
                 task: task_id.as_str(),
                 row: &row,
