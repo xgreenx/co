@@ -4094,7 +4094,7 @@ fn next_waits_for_an_answer_after_a_trial_that_failed() {
     assert_eq!(versions.tried.lock().whole().len(), 1);
 }
 
-/// Breaks: wait for an answer about the version that serves; about one that is older than it.
+/// Break: wait for an answer about the version that serves.
 #[test]
 fn next_goes_on_once_a_version_that_failed_its_trial_went_live_by_its_number() {
     let mut versions = Versions::open("");
@@ -4107,7 +4107,11 @@ fn next_goes_on_once_a_version_that_failed_its_trial_went_live_by_its_number() {
 
     let next = versions.go("next").expect("an answer");
     assert!(next.starts_with("nothing newer than "), "{next}");
+}
 
+/// Break: wait for an answer about a version that is older than the one that serves.
+#[test]
+fn next_goes_on_once_a_newer_version_than_the_one_that_failed_went_live() {
     let mut versions = Versions::open("");
     versions.faulty = true;
     versions.go("next").expect_err("the trial fails");
@@ -4139,9 +4143,9 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
     assert!(done.starts_with("nothing newer than "), "{done}");
 }
 
-/// Breaks: merge the open request; write nothing where a trial fails.
+/// Break: write nothing where a trial fails.
 #[test]
-fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
+fn a_call_of_the_daemon_writes_what_stopped_it() {
     let mut versions = Versions::open("");
     versions.by_itself = true;
     versions.approved = true;
@@ -4154,7 +4158,11 @@ fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
         matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
         "{stopped:?}"
     );
+}
 
+/// Break: merge the open request.
+#[test]
+fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
     let mut versions = Versions::open("");
     versions.by_itself = true;
     versions.approved = true;
