@@ -846,7 +846,7 @@ mod held {
         const AGAIN: &str = "Tests on macOS, second try";
         let head = |what: &str| format!("A push run of site.yml on main in {SITE}{what}");
         type Jobs = &'static [(&'static str, bool, &'static str)];
-        let cases: [(&str, &str, Jobs, Option<String>); 6] = [
+        let cases: [(&str, &str, Jobs, Option<String>); 7] = [
             (
                 "a later try passed",
                 "failure",
@@ -881,11 +881,21 @@ mod held {
                 "the time limit cut it off",
                 "cancelled",
                 &[
-                    (TESTS, true, "cancelled"),
+                    (TESTS, true, "timed_out"),
                     (AGAIN, false, "skipped"),
                     ("macos", true, "failure"),
                 ],
                 Some(head(" failed")),
+            ),
+            (
+                "a person stopped it",
+                "cancelled",
+                &[
+                    (TESTS, true, "cancelled"),
+                    (AGAIN, false, "skipped"),
+                    ("macos", true, "failure"),
+                ],
+                None,
             ),
             ("a newer push cancelled it", "cancelled", &[], None),
             (

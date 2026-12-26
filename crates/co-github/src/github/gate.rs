@@ -17,12 +17,12 @@ pub struct Gate<'a>(pub &'a str);
 pub enum Tested {
     /// The [`Gate`] passed in the newest attempt, and no job is red.
     Passed,
-    /// This job failed, or was cut off on its machine as a hanging test is: one of the newest attempt, or of an older
-    /// one where the gate has not passed since.
+    /// This job failed, or its time limit cut it off as a hanging test is: one of the newest attempt, or of an older one
+    /// where the gate has not passed since.
     Red(String),
     /// No job of the newest attempt got a machine, and GitHub gave one up.
     NoMachine,
-    /// None of these: a job waits or runs, or the run ended before any job started.
+    /// None of these: a job waits or runs, or the run was cancelled, before any job started or while they ran.
     Open,
 }
 
@@ -72,12 +72,19 @@ impl Gate<'_> {
                 }
             }
             _ if !conclusion.failed() => Ended::Silent,
+            Tested::Open if self.stopped(run.attempt, &jobs) => Ended::Silent,
             Tested::NoMachine => Ended::NoMachine,
             Tested::Open if jobs.iter().any(|job| job.machine) => Ended::Broken(self.0.to_owned()),
             Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => Ended::Silent,
             Tested::Open if jobs.is_empty() => Ended::Broken(run.workflow.clone()),
             Tested::Open => Ended::NoMachine,
         })
+    }
+
+    /// Whether a job of `attempt` was cancelled on its machine, by a person or for a newer run.
+    fn stopped(self, attempt: u64, jobs: &[JobAttempt]) -> bool {
+        let mut newest = jobs.iter().filter(|job| job.attempt == attempt && job.name != self.0);
+        newest.any(|job| job.machine && job.conclusion == Some(Conclusion::Cancelled))
     }
 
     /// What the `jobs` of a run at its newest `attempt` say, those of its older attempts included.
@@ -115,15 +122,16 @@ impl Gate<'_> {
         }
     }
 
-    /// The jobs that failed: each whose last ended attempt on a machine neither passed nor was skipped. A later attempt
-    /// that got no machine says nothing about the files.
+    /// The jobs that failed: each whose last ended attempt on a machine neither passed nor was skipped. An attempt that
+    /// got no machine or was cancelled says nothing about the files.
     fn reds<'j, I: Iterator<Item = &'j JobAttempt>>(
         self,
         jobs: impl Fn() -> I,
     ) -> impl Iterator<Item = &'j JobAttempt> {
         let ended = move || {
             let ran = jobs().filter(move |job| job.machine && job.name != self.0);
-            ran.filter_map(|job| Some((job, job.conclusion.as_ref()?)))
+            let ran = ran.filter_map(|job| Some((job, job.conclusion.as_ref()?)));
+            ran.filter(|(_, how)| **how != Conclusion::Cancelled)
         };
         let later = move |job: &JobAttempt, (other, _): (&JobAttempt, &Conclusion)| {
             other.name == job.name && other.attempt > job.attempt
