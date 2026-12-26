@@ -37,6 +37,7 @@ pub use github::again::AskAgain;
 pub use github::ancestry::{Ancestry, Fork, Holds};
 pub use github::checkout::{Git, GitReads};
 pub use github::commit::{Commit, CommitError};
+pub use github::counts::{Counts, Limit, Limits, Payer, Route, Times};
 pub use github::error::GitHubError;
 pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};
 pub use github::gh::{COMPARE_FILES, Gh, PR_FILES};

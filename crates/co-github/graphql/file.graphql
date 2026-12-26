@@ -1,6 +1,6 @@
 # A file's text at a commit, and the commit: null for a ref GitHub cannot resolve. The text is null for a folder and for a
 # binary or too large file.
-query($owner: String!, $name: String!, $ref: String!, $at: String!) {
+query File($owner: String!, $name: String!, $ref: String!, $at: String!) {
   repository(owner: $owner, name: $name) {
     commit: object(expression: $ref) { oid }
     file: object(expression: $at) { ... on Blob { text } }

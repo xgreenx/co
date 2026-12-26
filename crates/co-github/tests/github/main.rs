@@ -7,6 +7,7 @@ mod ancestry;
 mod carry;
 mod carry_warnings;
 mod copies;
+mod counts;
 mod doers;
 mod fake;
 mod form;

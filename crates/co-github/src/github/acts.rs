@@ -10,6 +10,7 @@ use crate::RunApproval;
 use crate::github::Result;
 use crate::github::actions::ActionsRun;
 use crate::github::api::Api;
+use crate::github::counts::Payer;
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::graphql::Author;
@@ -182,12 +183,11 @@ struct Environment {
 impl Api {
     /// GitHub's answer at `route`, on the login `gh` itself holds.
     fn seen<T: for<'de> Deserialize<'de>>(&self, route: &str) -> Result<T> {
-        let out = self
-            .tool
-            .command(&["api", route])
-            .env(self.tool.env.clone().without_tokens())
-            .answer(&self.tool.process)?;
-        Self::read(route, &out)
+        let args = ["api", route];
+        let command = self.tool.command(&args).env(self.tool.env.clone().without_tokens());
+        let out = command.answer(&self.tool.process);
+        self.counts.note(Payer::Holder, &args, &out);
+        Self::read(route, &out?)
     }
 }
 
