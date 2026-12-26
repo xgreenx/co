@@ -700,8 +700,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
 
-    /// What `pr` lacks at `head` for its merge, in words; none where every review it needs is in, or its pinned line moves
-    /// on none.
+    /// What `pr` lacks at `head` for its merge, in words; none where every review it needs is in, or its pinned line
+    /// moves on none.
     pub fn lacks_at(
         &mut self,
         github: &impl GitHub,

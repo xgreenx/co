@@ -163,8 +163,8 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         })
     }
 
-    /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line of
-    /// that repository; not a move of one where GitHub may have cut the list short.
+    /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line
+    /// of that repository; not a move of one where GitHub may have cut the list short.
     pub fn pin_of<F: AsRef<[FileDiff]>>(
         &self,
         repo: &Repo,

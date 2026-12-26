@@ -1,6 +1,6 @@
 //! Which commits of the company's main came by a merge of its own. Each is the commit by which a pull request merged into
-//! main, as GitHub names it, at a head whose checks passed and which has what its merge asks of reviews. Who merged it says
-//! nothing: the company's merges carry the owner's login too.
+//! main, as GitHub names it, at a head whose checks passed and which has the reviews that its merge asks for. Who merged it
+//! says nothing: the company's merges carry the owner's login too.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
