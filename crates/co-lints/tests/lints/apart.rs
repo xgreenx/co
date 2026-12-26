@@ -58,7 +58,7 @@ impl Answers for Scripted {
         let Handed {
             lints, mut files, ..
         } = serde_json::from_slice(&given).expect("the files");
-        let ends = |file: &Texts| {
+        let ends = |file: &(String, Option<String>, Option<String>)| {
             let after = file.2.as_deref();
             [DEEP, LONG, SHORT]
                 .into_iter()

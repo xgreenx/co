@@ -79,7 +79,6 @@ impl LintsHere for Whole {
         let read = (|| {
             let reader = FreeFunctionsArgs::reader()
                 .map_err(|e| format!("this binary's path: {e}"))?;
-            let rules = LintRules::of(build).map_err(|e| e.to_string())?;
             let (start, head) = self.sides();
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
