@@ -21,7 +21,7 @@ use co_core::{
     Acts, Body, Config, Decision, DecisionId, Left, MANAGER, PullRequestRef, PushRef, QuestionId, Refusal, RoleKey,
     Routing, SECURITY_AUDITOR, Sha, ShortSha, Subject, System, TEAM_LEAD, TakeSaid, TaskId, Verdict, WATCHER,
 };
-use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, MainRow, SecondLook};
 use co_ledger::needs::Question;
 use co_ledger::times::Times;
 use co_ledger::{Consent, ConsentError};
@@ -1859,7 +1859,10 @@ impl crate::Company<'_> {
     pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Option<Carry<'g>>, Refusal> {
         Ok(match self.copy_folder() {
             Some(_) => None,
-            None => Some(Carry::new(github, Known::home(self.home()?), Carry::monotonic())),
+            None => {
+                let carry = Carry::new(github, Known::home(self.home()?), Carry::monotonic());
+                Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
+            }
         })
     }
 }

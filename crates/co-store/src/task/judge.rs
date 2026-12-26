@@ -40,7 +40,8 @@ impl Said {
 }
 
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// What counts at `sha` of `pr`: the checks each role's last verdict there says, where it approves, and the
+    /// What counts at `sha` of `pr`: the checks each role's last verdict there says, where it approves of what the request
+    /// changes there and of nothing less, and the
     /// first of `tasks`, open or closed, that links it and asks the owner about its merges.
     pub fn said<'a>(
         &mut self,
@@ -49,7 +50,8 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
         let last: IndexMap<&str, &Verdict> = self
-            .ballots(&pr.into(), sha, None)?
+            .tally(&pr.into(), sha, None)?
+            .whole
             .into_iter()
             .map(|((_, role), verdict)| (role, verdict))
             .collect();

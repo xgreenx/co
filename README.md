@@ -161,6 +161,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
+| `second-look.toml` | who reads a request again after a push: with `enforce_reviews = false` only those whose approve names a changed file, but everybody for a new file and for those in `all_read`; without the file every reviewer does |
 | `asks.toml` | whose turn is held while a reply of theirs asks the owner for something that stands on no item of the owner's list: `holds = ["manager"]`, by role. A manager puts it on the list; any other asks it with `co ask`, and a question it has open counts as listed. A small model call reads each such reply, about a cent or two. Without the file nobody is held |
 | `consents.toml` | the lists whose new entries somebody agrees to before they merge, such as the accepted licences: `repo`, the TOML file in `path`, the key of its `list`, the `topic` of `routing.toml` whose owner answers, and the question in `ask`, `yes`, `no` and `undo`. The author of a pull request that adds an entry gets the `co ask` command at its link and at the push. Without the file nobody is asked |
 | `projects.toml` | the repositories of each project |
