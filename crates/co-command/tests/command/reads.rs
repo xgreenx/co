@@ -3,7 +3,9 @@
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 
-use co_command::reads::{AT_ONCE, Answered, Here, MOST, NoRead, Of, OwnersGh, READS, RESERVE, Read, ReadError, Shown};
+use co_command::reads::{
+    AT_ONCE, Answered, Here, MOST, NoRead, Of, Over, OwnersGh, Read, ReadError, ReadLimits, Shown,
+};
 use co_core::{Clock, Command, CommandRunner, Done, Repo, RunError};
 use co_fixtures::clock::Hands;
 use jiff::{SignedDuration, Timestamp};
@@ -290,6 +292,13 @@ fn owners(gh: &Gh, clock: impl Clock) -> OwnersGh<Gh, impl Clock> {
     OwnersGh::of(gh.clone(), clock, "/bin/gh".into(), "/home/ada".into())
 }
 
+/// Limits that a read past them ends at.
+const STOPS: ReadLimits = ReadLimits {
+    an_hour: 50,
+    left: 1000,
+    stops: true,
+};
+
 /// The App is on ada's account alone.
 fn on_ada(account: &str) -> bool {
     account == "ada"
@@ -298,12 +307,13 @@ fn on_ada(account: &str) -> bool {
 #[test]
 fn a_member_gets_what_gh_prints_and_its_exit_code() {
     let gh = Gh::of("private", b"open\n");
-    let shown = owners(&gh, Hands::at(noon())).read("dev-1", &read("pr view 9").expect("a read"), on_ada);
-    let shown = shown.expect("an answer");
+    let shown = owners(&gh, Hands::at(noon())).read("dev-1", &read("pr view 9").expect("a read"), STOPS, on_ada);
+    let shown = shown.expect("an answer").shown;
     let printed = Shown {
         out: "open\n".to_owned(),
         err: "said\n".to_owned(),
         code: 8,
+        told: None,
     };
     assert_eq!(shown, printed);
     assert_eq!(gh.started(), ["/bin/gh pr view --repo=ada/company -- 9"]);
@@ -319,20 +329,21 @@ fn a_member_gets_what_gh_prints_and_its_exit_code() {
 fn outside_the_app_s_accounts_a_public_repository_alone_is_read() {
     let (closed, open) = (Gh::of("private", b""), Gh::of("public", b""));
     let elsewhere = read("pr view 9 -R o/r").expect("a read");
-    let refused = owners(&closed, Hands::at(noon())).read("dev-1", &elsewhere, on_ada);
+    let refused = owners(&closed, Hands::at(noon())).read("dev-1", &elsewhere, STOPS, on_ada);
     assert!(matches!(refused, Err(ReadError::Private(_))), "{refused:?}");
     assert_eq!(closed.started().len(), 1, "the read itself did not run");
-    let account = owners(&closed, Hands::at(noon())).read("dev-1", &read("repo list o").expect("a read"), on_ada);
+    let account =
+        owners(&closed, Hands::at(noon())).read("dev-1", &read("repo list o").expect("a read"), STOPS, on_ada);
     assert!(matches!(account, Err(ReadError::Outside(_))), "{account:?}");
 
     let clock = Hands::at(noon());
     let reads = owners(&open, clock.clone());
     for calls in [2, 3] {
-        reads.read("dev-1", &elsewhere, on_ada).expect("an answer");
+        reads.read("dev-1", &elsewhere, STOPS, on_ada).expect("an answer");
         assert_eq!(open.started().len(), calls);
     }
     clock.pass(SignedDuration::from_hours(1));
-    reads.read("dev-1", &elsewhere, on_ada).expect("an answer");
+    reads.read("dev-1", &elsewhere, STOPS, on_ada).expect("an answer");
     assert_eq!(open.started().len(), 5);
 }
 
@@ -345,7 +356,7 @@ fn a_look_that_failed_says_so() {
         ("gh: Bad Gateway (HTTP 502)", false),
     ] {
         let reads = OwnersGh::of(Fails(said), Hands::at(noon()), "gh".into(), "/".into());
-        let refused = reads.read("dev-1", &elsewhere, on_ada).expect_err("a refusal");
+        let refused = reads.read("dev-1", &elsewhere, STOPS, on_ada).expect_err("a refusal");
         assert_eq!(matches!(refused, ReadError::Private(_)), private, "{refused}");
         assert_eq!(refused.to_string().contains("HTTP 502"), !private, "{refused}");
     }
@@ -357,15 +368,61 @@ fn a_member_has_so_many_reads_in_an_hour() {
     let (gh, clock) = (Gh::of("private", b""), Hands::at(noon()));
     let reads = owners(&gh, clock.clone());
     let one = read("pr view 9").expect("a read");
-    for _ in 0..READS {
-        reads.read("dev-1", &one, on_ada).expect("an answer");
+    for _ in 0..STOPS.an_hour {
+        reads.read("dev-1", &one, STOPS, on_ada).expect("an answer");
     }
-    let spent = reads.read("dev-1", &one, on_ada);
+    let spent = reads.read("dev-1", &one, STOPS, on_ada);
     let next = noon() + SignedDuration::from_hours(1);
-    assert!(matches!(spent, Err(ReadError::Spent(at)) if at == next), "{spent:?}");
-    reads.read("dev-2", &one, on_ada).expect("another member's");
+    assert!(
+        matches!(spent, Err(ReadError::Over(Over::Hour { until, .. })) if until == next),
+        "{spent:?}"
+    );
+    reads.read("dev-2", &one, STOPS, on_ada).expect("another member's");
     clock.pass(SignedDuration::from_hours(1));
-    reads.read("dev-1", &one, on_ada).expect("an hour later");
+    reads.read("dev-1", &one, STOPS, on_ada).expect("an hour later");
+}
+
+/// Break: refuse a read where the settings only tell, or tell a lead at each one or of one member alone.
+#[test]
+fn past_a_limit_a_read_runs_and_a_lead_hears_of_the_member_once_an_hour() {
+    let tells = ReadLimits { stops: false, ..STOPS };
+    let one = read("pr view 9").expect("a read");
+    let hour = SignedDuration::from_hours(1);
+    for left in [5000, STOPS.left - 1] {
+        let (gh, clock) = (Gh::of("private", b""), Hands::at(noon()));
+        gh.left.lock().expect("the limits").0 = left;
+        let reads = owners(&gh, clock.clone());
+        let ran = |member| reads.read(member, &one, tells, on_ada).expect("an answer");
+        if left == 5000 {
+            for _ in 0..STOPS.an_hour {
+                assert_eq!(ran("dev-1").shown.told, None);
+                assert_eq!(ran("dev-2").lead, None);
+            }
+        }
+        for member in ["dev-1", "dev-2"] {
+            let (first, second) = (ran(member), ran(member));
+            let over = first.lead.expect("a lead hears");
+            assert_eq!(matches!(over, Over::Hour { .. }), left == 5000, "{over}");
+            assert_eq!(first.shown.told, Some(over.to_string()));
+            assert_eq!((second.shown.told, second.lead), (Some(over.to_string()), None));
+        }
+        clock.pass(hour);
+        assert_eq!(ran("dev-1").shown.told, None, "its hour and the login's are new");
+    }
+
+    let (gh, clock) = (Gh::of("private", b""), Hands::at(noon()));
+    let reads = owners(&gh, clock.clone());
+    let none = ReadLimits { an_hour: 0, ..tells };
+    let hears = || {
+        reads
+            .read("dev-1", &one, none, on_ada)
+            .expect("an answer")
+            .lead
+            .is_some()
+    };
+    assert_eq!((hears(), hears()), (true, false));
+    clock.pass(hour);
+    assert_eq!((hears(), hears()), (true, false));
 }
 
 /// A gh that ends once all the others and the test have come as far, but for pull request 1.
@@ -393,15 +450,15 @@ fn a_long_list_counts_its_pages() {
     let gh = Gh::of("private", b"");
     let reads = owners(&gh, Hands::at(noon()));
     let list = |limit: usize| read(&format!("pr list --limit {limit}")).expect("a read");
-    for _ in 0..READS / 10 {
-        reads.read("dev-1", &list(MOST), on_ada).expect("an answer");
+    for _ in 0..STOPS.an_hour / 10 {
+        reads.read("dev-1", &list(MOST), STOPS, on_ada).expect("an answer");
     }
     assert!(matches!(
-        reads.read("dev-1", &list(1), on_ada),
-        Err(ReadError::Spent(_))
+        reads.read("dev-1", &list(1), STOPS, on_ada),
+        Err(ReadError::Over(Over::Hour { .. }))
     ));
-    for _ in 0..READS {
-        reads.read("dev-2", &list(100), on_ada).expect("an answer");
+    for _ in 0..STOPS.an_hour {
+        reads.read("dev-2", &list(100), STOPS, on_ada).expect("an answer");
     }
 }
 
@@ -454,13 +511,13 @@ fn a_route_s_pages_are_asked_for_one_by_one() {
     let gh = Pages::of(3);
     let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
     let shown = |line: &str| {
-        let shown = reads.read("dev-1", &read(line).expect("a read"), on_ada);
+        let shown = reads.read("dev-1", &read(line).expect("a read"), STOPS, on_ada);
         gh.started.lock().expect("the calls").drain(..).for_each(drop);
-        shown.expect("an answer").out
+        shown.expect("an answer").shown.out
     };
     let asked = "api repos/ada/company/pulls?state=all&per_page=1 --paginate -X GET -f base=main -f per_page=2";
     reads
-        .read("dev-1", &read(asked).expect("a read"), on_ada)
+        .read("dev-1", &read(asked).expect("a read"), STOPS, on_ada)
         .expect("an answer");
     let first = "gh api --method=GET --raw-field=base=main --include -- repos/ada/company/pulls?state=all&per_page=100";
     let next = |page| format!("gh api --method=GET --include -- repos/ada/company/pulls?per_page=100&page={page}");
@@ -488,14 +545,17 @@ fn a_route_with_too_many_pages_ends_at_the_most_and_counts_each() {
     let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
     let all = read("api repos/ada/company/pulls --paginate").expect("a read");
     let one = read("api repos/ada/company/pulls").expect("a read");
-    let more = reads.read("dev-1", &all, on_ada);
+    let more = reads.read("dev-1", &all, STOPS, on_ada);
     assert!(matches!(more, Err(ReadError::More)), "{more:?}");
     let pages = MOST / 100;
     assert_eq!(gh.started.lock().expect("the calls").len(), pages);
-    for _ in pages..READS {
-        reads.read("dev-1", &one, on_ada).expect("an answer");
+    for _ in pages..STOPS.an_hour {
+        reads.read("dev-1", &one, STOPS, on_ada).expect("an answer");
     }
-    assert!(matches!(reads.read("dev-1", &one, on_ada), Err(ReadError::Spent(_))));
+    assert!(matches!(
+        reads.read("dev-1", &one, STOPS, on_ada),
+        Err(ReadError::Over(Over::Hour { .. }))
+    ));
 }
 
 /// A gh whose look at the login's limit never ends in time.
@@ -529,7 +589,7 @@ fn a_look_at_the_limit_that_fails_holds_nobody() {
     let (gh, one) = (NoLook::default(), read("pr view 9").expect("a read"));
     let reads = OwnersGh::of(gh.clone(), Hands::at(noon()), "gh".into(), "/".into());
     for _ in 0..3 {
-        reads.read("dev-1", &one, on_ada).expect("an answer");
+        reads.read("dev-1", &one, STOPS, on_ada).expect("an answer");
     }
     let started = gh.0.lock().expect("the calls");
     let looks = started.iter().filter(|line| line.ends_with(" rate_limit")).count();
@@ -540,11 +600,11 @@ fn a_look_at_the_limit_that_fails_holds_nobody() {
 #[test]
 fn members_leave_the_login_what_merges_need() {
     let one = read("pr view 9").expect("a read");
-    for (core, graphql) in [(RESERVE - 1, 5000), (5000, RESERVE - 1)] {
+    for (core, graphql) in [(STOPS.left - 1, 5000), (5000, STOPS.left - 1)] {
         let (gh, clock) = (Gh::of("private", b""), Hands::at(noon()));
         let reads = owners(&gh, clock.clone());
         for _ in 0..3 {
-            reads.read("dev-1", &one, on_ada).expect("an answer");
+            reads.read("dev-1", &one, STOPS, on_ada).expect("an answer");
         }
         let left = |core, graphql| {
             let mut left = gh.left.lock().expect("the limits");
@@ -553,18 +613,20 @@ fn members_leave_the_login_what_merges_need() {
         };
         assert_eq!(left(core, graphql), 1, "it was asked once for the three");
         clock.pass(SignedDuration::from_mins(1));
-        let refused = reads.read("dev-1", &one, on_ada).expect_err("a refusal");
-        assert!(
-            refused.spent() && matches!(refused, ReadError::Reserved(_)),
-            "{refused}"
-        );
-        let own = reads.call("dev-1").expect_err("a refusal");
-        assert!(matches!(own, ReadError::Reserved(_)), "{own}");
+        let refused = reads.read("dev-1", &one, STOPS, on_ada).expect_err("a refusal");
+        assert!(matches!(refused, ReadError::Over(Over::Left { .. })), "{refused}");
+        let own = reads.call("dev-1", STOPS).expect_err("a refusal");
+        assert!(matches!(own, ReadError::Over(Over::Left { .. })), "{own}");
+        let told = reads.call("dev-1", ReadLimits::default()).expect("it goes on");
+        assert!(matches!(told, Some(Over::Left { .. })), "{told:?}");
         let rate = read("api rate_limit").expect("a read");
-        assert!(reads.read("dev-1", &rate, on_ada).is_ok(), "the limit itself is shown");
+        assert!(
+            reads.read("dev-1", &rate, STOPS, on_ada).is_ok(),
+            "the limit itself is shown"
+        );
         left(5000, 5000);
         clock.pass(SignedDuration::from_mins(1));
-        reads.read("dev-1", &one, on_ada).expect("an answer");
+        reads.read("dev-1", &one, STOPS, on_ada).expect("an answer");
     }
 }
 
@@ -576,11 +638,11 @@ fn a_member_s_reads_run_a_few_at_once() {
     let (held, free) = (read("pr view 9").expect("a read"), read("pr view 1").expect("a read"));
     thread::scope(|scope| {
         let running: Vec<_> = (0..AT_ONCE)
-            .map(|_| scope.spawn(|| reads.read("dev-1", &held, on_ada).is_ok()))
+            .map(|_| scope.spawn(|| reads.read("dev-1", &held, STOPS, on_ada).is_ok()))
             .collect();
         gate.wait();
-        let more = reads.read("dev-1", &free, on_ada);
-        let another = reads.read("dev-2", &free, on_ada);
+        let more = reads.read("dev-1", &free, STOPS, on_ada);
+        let another = reads.read("dev-2", &free, STOPS, on_ada);
         gate.wait();
         assert!(matches!(more, Err(ReadError::AtOnce)), "{more:?}");
         assert!(another.is_ok(), "{another:?}");
@@ -588,7 +650,7 @@ fn a_member_s_reads_run_a_few_at_once() {
             assert!(one.join().expect("a read"));
         }
     });
-    assert!(reads.read("dev-1", &free, on_ada).is_ok());
+    assert!(reads.read("dev-1", &free, STOPS, on_ada).is_ok());
 }
 
 /// `--jq` prints the environment. Break: run gh with the daemon's own, or with a token there.
@@ -597,7 +659,7 @@ fn gh_s_environment_is_the_same_for_all() {
     let gh = Gh::of("private", b"");
     let reads = owners(&gh, Hands::at(noon()));
     reads
-        .read("dev-1", &read("pr view 9").expect("a read"), on_ada)
+        .read("dev-1", &read("pr view 9").expect("a read"), STOPS, on_ada)
         .expect("an answer");
     let env = gh.env.lock().expect("the environments").join("\n");
     assert!(!env.contains("TOKEN") && !env.contains("CARGO"), "{env}");
@@ -606,7 +668,7 @@ fn gh_s_environment_is_the_same_for_all() {
 #[test]
 fn what_is_no_text_is_not_given() {
     let gh = Gh::of("private", &[0xff, 0xfe]);
-    let given = owners(&gh, Hands::at(noon())).read("dev-1", &read("pr view 9").expect("a read"), on_ada);
+    let given = owners(&gh, Hands::at(noon())).read("dev-1", &read("pr view 9").expect("a read"), STOPS, on_ada);
     assert!(matches!(given, Err(ReadError::NoText)), "{given:?}");
 }
 

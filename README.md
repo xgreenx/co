@@ -169,7 +169,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, and the main branches that are watched |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
-| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early; how much of the owner's GitHub login the members' reads may take |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |

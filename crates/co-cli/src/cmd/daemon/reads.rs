@@ -1,29 +1,47 @@
 //! Members' reads on the owner's login of GitHub, which the daemon alone holds: gh's, and those of `co`'s own commands.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use co_command::ghapp::AppConfig;
-use co_command::reads::{self, Answered, Of, OwnersGh, ReadError, ReadRoute};
+use co_command::reads::{self, Answered, Of, Over, OwnersGh, Ran, ReadError, ReadLimits, ReadRoute};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Build, Clock, CommandRunner, Refusal};
+use co_core::{Build, Clock, CommandRunner, Refusal, TEAM_LEAD};
 use co_github::{Gh, GitHubRoute, Meter, Read, Told};
+use co_messages::messages::record::Wake;
+use co_messages::msg::notices::WatcherSends;
+use co_watch::pace::Budget;
 use serde_json::value::RawValue;
 
 use super::installed::Installed;
 
 /// Whose reads a caller without a session counts among.
-const NO_SESSION: &str = "no session";
+const NO_SESSION: &str = "the callers without a session";
+
+/// Tells a team lead.
+pub trait TellsLead: Send + Sync {
+    /// Has one of them hear `text`, which asks nothing.
+    fn hears(&self, text: &str) -> Result<(), Refusal>;
+}
+
+impl TellsLead for WatcherSends {
+    fn hears(&self, text: &str) -> Result<(), Refusal> {
+        self.send(TEAM_LEAD, text, true, Wake::Now)?;
+        Ok(())
+    }
+}
 
 /// The longest answer to a read of `co`'s own, in bytes.
 const LONGEST: usize = 16 * 1024 * 1024;
 
 /// Runs a read for the installed `co` alone.
 pub struct OwnersReads<R, C> {
+    /// Who tells a team lead of a member that is past a limit.
+    pub lead: Arc<dyn TellsLead>,
     /// What runs them; none for a daemon over a copy of the store.
     pub gh: Option<Arc<OwnersGh<R, C>>>,
     /// What answers the reads of `co`'s own commands.
     pub github: Gh,
-    /// The build whose `app.toml` names the accounts that the App is on.
+    /// The build whose `app.toml` names the accounts that the App is on, and whose `budget.toml` the limits.
     pub build: Build,
     /// Which callers may read.
     pub installed: Installed,
@@ -43,11 +61,18 @@ struct Asker<'a, R, C> {
 struct Calls<R, C> {
     gh: Arc<OwnersGh<R, C>>,
     member: String,
+    limits: ReadLimits,
+    /// The first limit that one of them is past.
+    over: Arc<OnceLock<Over>>,
 }
 
 impl<R: CommandRunner + Send + Sync, C: Clock + Send + Sync> Meter for Calls<R, C> {
     fn call(&self) -> Result<(), String> {
-        self.gh.call(&self.member).map_err(|why| why.to_string())
+        let over = self.gh.call(&self.member, self.limits);
+        if let Some(over) = over.map_err(|why| why.to_string())? {
+            self.over.get_or_init(|| over);
+        }
+        Ok(())
     }
 }
 
@@ -61,7 +86,7 @@ where
     fn gh(&self, caller: &Caller, read: &reads::Read) -> Result<Answered, Refusal> {
         let Asker { name, member, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
-        let answered = gh.read(&member, read, |account| accounts.contains_key(account));
+        let answered = gh.read(&member, read, self.limits(), |account| accounts.contains_key(account));
         let whose = match read.whose() {
             Of::Repo(repo) => repo.to_string(),
             Of::Account(account) => account.clone(),
@@ -69,19 +94,26 @@ where
         };
         let words = read.args().join(" ");
         match answered {
-            Ok(shown) => {
+            Ok(Ran { shown, lead }) => {
                 tracing::info!(asker = %name, %whose, %words, code = shown.code, "co daemon: a read on the owner's login");
+                if let Some(over) = lead {
+                    self.tell_lead(&member, over);
+                }
                 Ok(Answered::Shown(shown))
             }
+            Err(ReadError::AtOnce) => Ok(Answered::Full),
             Err(error) => {
                 tracing::warn!(asker = %name, %whose, %words, %error, "co daemon: a read on the owner's login is refused");
-                Self::refused(error).map(Answered::Spent)
+                match error {
+                    ReadError::Over(over) => Ok(Answered::Spent(over.to_string())),
+                    error => Err(error.into()),
+                }
             }
         }
     }
 
     /// What GitHub answers to `read`, asked anew each time. A refusal leaves the caller to its own client, as long as
-    /// the login is open to that; [`Told::Spent`] does not.
+    /// the login is open to that.
     fn github(&self, caller: &Caller, read: &Read) -> Result<Told, Refusal> {
         let Asker { name, member, gh } = self.asker(caller)?;
         let accounts = AppConfig::load(&self.build)?.installations;
@@ -89,22 +121,51 @@ where
         let allowed = gh.allow(&member, &repos, |account| accounts.contains_key(account));
         let running = match allowed {
             Ok(running) => running,
+            Err(ReadError::AtOnce) => return Ok(Told::Full),
             Err(error) => {
                 tracing::warn!(asker = %name, ?read, %error, "co daemon: a read of co's own is refused");
-                return Self::refused(error).map(Told::Spent);
+                return Err(error.into());
             }
         };
+        let over = Arc::<OnceLock<Over>>::default();
         let told = read.of(&self.github.metered(Calls {
             gh: Arc::clone(gh),
             member: member.clone(),
+            limits: self.limits(),
+            over: Arc::clone(&over),
         }));
         drop(running);
-        tracing::info!(asker = %name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
-        match &told {
-            Told::Read(answer) if answer.get().len() > LONGEST => Err(Refusal::new(format!(
+        tracing::info!(asker = %name, ?read, whole = matches!(told, Told::Read { .. }), "co daemon: a read of co's own");
+        let over = over.get().copied();
+        if let Some(over) = over.filter(|_| gh.tells_lead(&member)) {
+            self.tell_lead(&member, over);
+        }
+        match told {
+            Told::Read { answer, .. } if answer.get().len() > LONGEST => Err(Refusal::new(format!(
                 "the answer is longer than the {LONGEST} bytes the daemon gives"
             ))),
-            _ => Ok(told),
+            Told::Read { answer, .. } => Ok(Told::Read {
+                answer,
+                past: over.map(|over| over.to_string()),
+            }),
+            told => Ok(told),
+        }
+    }
+
+    /// The limits of a member's reads. Settings that do not read refuse nobody: co's own limits hold then.
+    fn limits(&self) -> ReadLimits {
+        let budget = Budget::of(&self.build)
+            .inspect_err(|error| tracing::warn!(%error, "co daemon: a member's reads go by co's own limits"));
+        budget.unwrap_or_default().reads
+    }
+
+    /// Has a team lead hear that `member` is past `over`.
+    fn tell_lead(&self, member: &str, over: Over) {
+        let text = format!(
+            "**The GitHub reads of {member} are past a limit of `budget.toml`,** and go on. They heard: {over}"
+        );
+        if let Err(error) = self.lead.hears(&text) {
+            tracing::warn!(%member, %error, "co daemon: no lead heard of a member past its reads");
         }
     }
 
@@ -117,14 +178,6 @@ where
         let member = self.installed.identify.asking(caller);
         let member = member.map_or_else(|_| NO_SESSION.to_owned(), |asking| asking.name.to_string());
         Ok(Asker { name, member, gh })
-    }
-
-    /// Why the member has no read left, where that is what `error` says; any other refuses this read alone.
-    fn refused(error: ReadError) -> Result<String, Refusal> {
-        match error.spent() {
-            true => Ok(error.to_string()),
-            false => Err(error.into()),
-        }
     }
 }
 

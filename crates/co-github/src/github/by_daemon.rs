@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route};
-use co_core::{PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha};
+use co_core::{Clock as _, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
@@ -29,6 +29,9 @@ use crate::github::{GitHub, Result};
 /// before the read, which takes several calls of GitHub.
 const ANSWERS: Duration = Duration::from_secs(185);
 
+/// How long a read waits before it asks the daemon again for one of the member's places.
+pub const PLACE: Duration = Duration::from_millis(500);
+
 /// `github.read`: one read of GitHub.
 pub struct GitHubRoute;
 
@@ -45,7 +48,12 @@ impl Route for GitHubRoute {
 #[serde(rename_all = "snake_case")]
 pub enum Told {
     /// What the method of [`GitHub`] gives that the read names.
-    Read(Box<RawValue>),
+    Read {
+        /// The answer.
+        answer: Box<RawValue>,
+        /// The limit that the member's reads are past, for the member.
+        past: Option<String>,
+    },
     /// GitHub's list is cut short, as [`GitHubError::Capped`] says.
     Capped {
         /// The list.
@@ -59,6 +67,8 @@ pub enum Told {
     Unread(Cause),
     /// The member has no read left for now, and why.
     Spent(String),
+    /// As many of the member's reads run as may at once. The answer comes at once, so that who waits holds no connection.
+    Full,
 }
 
 impl From<GitHubError> for Told {
@@ -323,7 +333,10 @@ impl Read {
 
 impl Told {
     fn whole(answer: &impl Serialize) -> Result<Told> {
-        Ok(Told::Read(to_raw_value(answer).map_err(GitHubError::untold)?))
+        Ok(Told::Read {
+            answer: to_raw_value(answer).map_err(GitHubError::untold)?,
+            past: None,
+        })
     }
 }
 
@@ -437,7 +450,12 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
     fn told(&self, ask: &Read) -> Result<Told> {
         let daemon = self.daemon.as_ref();
         let daemon = daemon.ok_or_else(|| GitHubError::untold("there is no daemon to ask"))?;
-        daemon::ask::<GitHubRoute>(daemon, ask, ANSWERS).map_err(GitHubError::untold)
+        loop {
+            match daemon::ask::<GitHubRoute>(daemon, ask, ANSWERS).map_err(GitHubError::untold)? {
+                Told::Full => SystemClock.sleep(PLACE),
+                told => return Ok(told),
+            }
+        }
     }
 }
 
@@ -445,7 +463,13 @@ impl Told {
     /// The answer as the type of the method it was asked for.
     fn read<T: DeserializeOwned>(self) -> Result<T> {
         match self {
-            Told::Read(answer) => serde_json::from_str(answer.get()).map_err(GitHubError::untold),
+            Told::Read { answer, past } => {
+                if let Some(past) = past {
+                    tracing::warn!("co: {past}");
+                }
+                serde_json::from_str(answer.get()).map_err(GitHubError::untold)
+            }
+            Told::Full => Err(GitHubError::untold("as many of your reads run as may at once")),
             Told::Capped { what, listed, cap } => Err(GitHubError::Capped { what, listed, cap }),
             Told::Unread(cause) => Err(GitHubError::Told(cause)),
             Told::Spent(why) => Err(GitHubError::Told(Cause {

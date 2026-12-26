@@ -15,6 +15,8 @@ test = false
 
 [dependencies]
 co-callers.workspace = true
+# co-command: the limits of a member's reads of GitHub, which budget.toml holds.
+co-command.workspace = true
 co-core.workspace = true
 co-docker.workspace = true
 co-github.workspace = true

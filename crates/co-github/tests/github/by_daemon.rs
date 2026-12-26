@@ -429,6 +429,33 @@ fn an_open_login_reads_on_but_for_a_member_without_reads() {
     assert_eq!((why.as_str(), gh.tokens().len()), ("used up", 1));
 }
 
+/// A daemon that has no place for the first ask.
+struct Crowded {
+    asked: AtomicUsize,
+    then: Reads,
+}
+
+impl Daemon for Crowded {
+    fn ask_line(&self, route: &str, ask: &RawValue, wait: Duration) -> Result<Box<RawValue>, Unanswered> {
+        match self.asked.fetch_add(1, Ordering::Relaxed) {
+            0 => Says(|| Ok(Told::Full)).ask_line(route, ask, wait),
+            _ => self.then.ask_line(route, ask, wait),
+        }
+    }
+}
+
+/// Break: refuse a read that has to wait for a place.
+#[test]
+fn a_read_asks_again_until_it_has_a_place() {
+    let gh = ScriptedGh::new(&[Answer::failed("asked")]);
+    let reads = Crowded {
+        asked: AtomicUsize::new(0),
+        then: Reads(full()),
+    }
+    .closed(&gh);
+    reads.repo_default_branch(&repo("acme/r")).expect("an answer");
+}
+
 /// Break: send a list that GitHub cut short as any other failure.
 #[test]
 fn a_failure_keeps_what_its_caller_goes_by() {

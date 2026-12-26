@@ -26,19 +26,15 @@ pub const ANSWER: Duration = DEADLINE
     .saturating_add(Duration::from_secs(5));
 /// How long the daemon's own looks may take: at the login's limit, and whether a repository is public.
 const LOOK: Duration = Duration::from_secs(15);
-/// How many reads a member has in [`HOUR`]. GitHub gives the login 5,000, which merges and approvals share.
-pub const READS: usize = 1000;
 /// The entries of a page.
 const PAGE: usize = 100;
 /// The most entries a list gives, and the most that all pages of a route give, a hundred on each.
 pub const MOST: usize = 1000;
-/// What members leave of the login's limit in an hour, for merges and approvals.
-pub const RESERVE: u32 = 1000;
 /// How long the login's limit is taken to stand as GitHub told it.
 const TOLD: SignedDuration = SignedDuration::from_mins(1);
-/// How many reads of a member run at once: each holds one of the daemon's connections.
+/// How many reads of a member run at once: each holds one of the daemon's connections. The next waits for a place.
 pub const AT_ONCE: usize = 8;
-/// The time that [`READS`] counts in, and that a public repository is taken for public.
+/// The time that [`ReadLimits::an_hour`] counts in, and that a public repository is taken for public.
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
 /// The longest text a read gives.
 const LONGEST: u64 = 16 * 1024 * 1024;
@@ -78,6 +74,66 @@ impl Route for ReadRoute {
     const WRITES: bool = false;
 }
 
+/// How much of the login's limit the members' reads may take: `[reads]` in `budget.toml`. GitHub gives the login 5,000
+/// calls an hour, which merges and approvals share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReadLimits {
+    /// How many reads a member has in an hour, a list or a route's pages counted one by one.
+    pub an_hour: usize,
+    /// How many calls of the login's limit the members leave.
+    pub left: u32,
+    /// Whether a read past one of them is refused. Else it runs, and the member and a team lead hear of it.
+    pub stops: bool,
+}
+
+impl ReadLimits {
+    /// Refuses `over`, where the limits stop a read.
+    fn judge(self, over: Option<Over>) -> Result<(), Over> {
+        match over.filter(|_| self.stops) {
+            Some(over) => Err(over),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Default for ReadLimits {
+    fn default() -> ReadLimits {
+        ReadLimits {
+            an_hour: 1000,
+            left: 1000,
+            stops: false,
+        }
+    }
+}
+
+/// A limit that a member's read is past.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum Over {
+    /// The member's own of the hour.
+    #[error(
+        "you are past the {an_hour} reads an hour that a member has on the owner's GitHub login, until {until}. Merges and \
+         approvals share its limit: ask for many at once with `gh pr list --json`, and let `co` tell you of checks and reviews"
+    )]
+    Hour {
+        /// The reads of an hour.
+        an_hour: usize,
+        /// When the next one fits.
+        until: Timestamp,
+    },
+    /// What the members leave of the login's own.
+    #[error(
+        "the owner's GitHub login has fewer than {left} calls left until {until}, and merges and approvals need them: read \
+         only what cannot wait"
+    )]
+    Left {
+        /// The calls to leave.
+        left: u32,
+        /// When the login's limit is whole again.
+        until: Timestamp,
+    },
+}
+
 /// The daemon's answer to a read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,6 +142,8 @@ pub enum Answered {
     Shown(Shown),
     /// The member has no read left for now, and why; nor does its own gh run one.
     Spent(String),
+    /// [`AT_ONCE`] of the member's reads run. The answer comes at once, so that who waits holds no connection.
+    Full,
 }
 
 /// What gh printed, and how it ended.
@@ -97,6 +155,17 @@ pub struct Shown {
     pub err: String,
     /// Its exit code.
     pub code: u8,
+    /// The limit that the member's read is past, for the member.
+    pub told: Option<String>,
+}
+
+/// A read that ran.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ran {
+    /// What gh printed.
+    pub shown: Shown,
+    /// The limit it was past, where a team lead has not heard of this member within the hour.
+    pub lead: Option<Over>,
 }
 
 /// Why words are no read that the daemon runs.
@@ -736,21 +805,12 @@ impl Takes {
 /// Why the daemon gives no answer to a read.
 #[derive(Debug, Error)]
 pub enum ReadError {
-    /// The member's reads of the hour are used up.
-    #[error(
-        "your {READS} reads on the owner's GitHub login in an hour are used up, which merges and approvals share; the next \
-         one runs at {0}. Ask for many at once with `gh pr list --json`, and let `co` tell you of checks and reviews"
-    )]
-    Spent(Timestamp),
+    /// The read is past a limit that stops it.
+    #[error(transparent)]
+    Over(#[from] Over),
     /// As many of the member's reads run as may at once.
-    #[error("{AT_ONCE} of your reads on the owner's GitHub login run at once already: wait for one to end")]
+    #[error("{AT_ONCE} of your reads on the owner's GitHub login run at once already")]
     AtOnce,
-    /// What is left of the login's limit is for merges and approvals.
-    #[error(
-        "the owner's GitHub login has fewer than {RESERVE} calls left, which merges and approvals need: members read \
-         on it again from {0}"
-    )]
-    Reserved(Timestamp),
     /// The company's App is not on the account, and the repository is not public.
     #[error("{0} is no public repository, and the company's App is not on its account")]
     Private(Repo),
@@ -761,7 +821,9 @@ pub enum ReadError {
     #[error("the company's App is not on the account {0}")]
     Outside(String),
     /// More pages than a read gives, or than it has time for.
-    #[error("there is more than the {MOST} entries that a read gives, or than it has time for: ask for a part of it")]
+    #[error(
+        "there is more than the {MOST} entries that a read gives, or than it has time for: ask for a part of it, such as with `&page=2`"
+    )]
     More,
     /// gh did not run to its end.
     #[error(transparent)]
@@ -773,13 +835,6 @@ pub enum ReadError {
 
 impl Refuses for ReadError {}
 
-impl ReadError {
-    /// Whether the member has no read left for now, whatever it reads.
-    pub fn spent(&self) -> bool {
-        matches!(self, ReadError::Spent(_) | ReadError::AtOnce | ReadError::Reserved(_))
-    }
-}
-
 /// The reads of a member.
 #[derive(Debug, Default)]
 struct Spent {
@@ -787,6 +842,8 @@ struct Spent {
     began: VecDeque<Timestamp>,
     /// How many run now.
     running: usize,
+    /// When a team lead last heard of them.
+    told: Option<Timestamp>,
 }
 
 impl Spent {
@@ -911,12 +968,19 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         }
     }
 
-    /// What gh prints for `read`, which `member` asks; `installed` tells whether the company's App is on an account.
-    pub fn read(&self, member: &str, read: &Read, installed: impl Fn(&str) -> bool) -> Result<Shown, ReadError> {
+    /// What gh prints for `read`, which `member` asks within `limits`; `installed` tells whether the company's App is on an
+    /// account.
+    pub fn read(
+        &self,
+        member: &str,
+        read: &Read,
+        limits: ReadLimits,
+        installed: impl Fn(&str) -> bool,
+    ) -> Result<Ran, ReadError> {
         let running = self.begin(member)?;
-        self.count(member, read.counts())?;
+        let mut over = self.count(member, read.counts(), limits)?;
         if *read.whose() != Of::Nobody {
-            self.leaves_enough()?;
+            over = over.or(self.leaves_enough(limits)?);
         }
         match read.whose() {
             Of::Nobody => {}
@@ -925,11 +989,29 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             Of::Repo(repo) => self.shows(repo, &installed)?,
         }
         let shown = match read.has("paginate") {
-            true => self.pages(member, read),
-            false => self.run(read.args(), DEADLINE),
+            true => self.pages(member, read, limits, &mut over)?,
+            false => self.run(read.args(), DEADLINE)?,
         };
         drop(running);
-        shown
+        Ok(Ran {
+            shown: Shown {
+                told: over.map(|over| over.to_string()),
+                ..shown
+            },
+            lead: over.filter(|_| self.tells_lead(member)),
+        })
+    }
+
+    /// Whether a team lead has not heard of `member` within the hour, and does now.
+    pub fn tells_lead(&self, member: &str) -> bool {
+        let now = self.clock.now();
+        let mut members = self.members.lock().whole();
+        let spent = members.entry(member.to_owned()).or_default();
+        let tells = spent.told.is_none_or(|at| now.duration_since(at) >= HOUR);
+        if tells {
+            spent.told = Some(now);
+        }
+        tells
     }
 
     /// Lets a read of `member` that shows `repos` run until the answer is dropped, where [`OwnersGh::read`] would read
@@ -947,10 +1029,10 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         Ok(running)
     }
 
-    /// Counts one more call of `member` before it goes out, where the hour and the login's limit have room for it.
-    pub fn call(&self, member: &str) -> Result<(), ReadError> {
-        self.count(member, 1)?;
-        self.leaves_enough()
+    /// Counts one more call of `member` before it goes out, and tells the limit it is past; refused where that stops.
+    pub fn call(&self, member: &str, limits: ReadLimits) -> Result<Option<Over>, ReadError> {
+        let counted = self.count(member, 1, limits)?;
+        Ok(counted.or(self.leaves_enough(limits)?))
     }
 
     /// An error unless a member may read `repo`: the App is on its account, or everybody may.
@@ -962,7 +1044,13 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     }
 
     /// All pages of `read`, a route, as gh puts them together, each counted before it is asked for.
-    fn pages(&self, member: &str, read: &Read) -> Result<Shown, ReadError> {
+    fn pages(
+        &self,
+        member: &str,
+        read: &Read,
+        limits: ReadLimits,
+        over: &mut Option<Over>,
+    ) -> Result<Shown, ReadError> {
         let ends = self.clock.now() + SignedDuration::from_secs(DEADLINE.as_secs().cast_signed());
         let mut parts = Vec::new();
         let mut next: Option<String> = None;
@@ -986,7 +1074,7 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             if parts.len() >= MOST / PAGE || self.clock.now() >= ends {
                 return Err(ReadError::More);
             }
-            self.call(member)?;
+            *over = over.or(self.call(member, limits)?);
         }
     }
 
@@ -996,7 +1084,8 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         let mut members = self.members.lock().whole();
         members.retain(|_, spent| {
             spent.forget(now);
-            spent.running > 0 || !spent.began.is_empty()
+            let told = spent.told.is_some_and(|at| now.duration_since(at) < HOUR);
+            spent.running > 0 || told || !spent.began.is_empty()
         });
         let spent = members.entry(member.to_owned()).or_default();
         if spent.running >= AT_ONCE {
@@ -1009,24 +1098,25 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         })
     }
 
-    /// Counts `reads` more of `member`, where the hour has room for them.
-    fn count(&self, member: &str, reads: usize) -> Result<(), ReadError> {
+    /// Counts `reads` more of `member`, and tells where they are past the hour's; refused, and not counted, where that stops.
+    fn count(&self, member: &str, reads: usize, limits: ReadLimits) -> Result<Option<Over>, ReadError> {
         let now = self.clock.now();
         let mut members = self.members.lock().whole();
         let spent = members.entry(member.to_owned()).or_default();
         spent.forget(now);
-        let over = (spent.began.len() + reads).saturating_sub(READS);
-        if let Some(last) = over.checked_sub(1) {
-            let frees = spent.began.get(last).copied().unwrap_or(now);
-            return Err(ReadError::Spent(frees + HOUR));
-        }
+        let past = (spent.began.len() + reads).saturating_sub(limits.an_hour);
+        let over = past.checked_sub(1).map(|last| Over::Hour {
+            an_hour: limits.an_hour,
+            until: spent.began.get(last).copied().unwrap_or(now) + HOUR,
+        });
+        limits.judge(over)?;
         spent.began.extend(iter::repeat_n(now, reads));
-        Ok(())
+        Ok(over)
     }
 
-    /// Refuses where less than [`RESERVE`] is left of a limit of the login, as GitHub told it last. It is asked once in
+    /// Tells where less than the members leave is left of a limit of the login, as GitHub told it last. It is asked once in
     /// [`TOLD`], which counts against none; where it does not tell, its own limit holds.
-    fn leaves_enough(&self) -> Result<(), ReadError> {
+    fn leaves_enough(&self, limits: ReadLimits) -> Result<Option<Over>, ReadError> {
         let now = self.clock.now();
         let due = {
             let mut left = self.left.lock().whole();
@@ -1045,17 +1135,19 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
                 self.left.lock().whole().limits = Some(limits);
             }
         }
-        let limits = self.left.lock().whole().limits;
-        let spent = limits
+        let known = self.left.lock().whole().limits;
+        let short = known
             .into_iter()
-            .flat_map(|limits| [limits.core, limits.graphql])
-            .filter(|limit| limit.remaining < RESERVE)
-            .map(|limit| limit.reset)
-            .max();
-        match spent.map(Timestamp::from_second) {
-            Some(Ok(reset)) if reset > now => Err(ReadError::Reserved(reset)),
-            _ => Ok(()),
-        }
+            .flat_map(|known| [known.core, known.graphql])
+            .filter(|limit| limit.remaining < limits.left)
+            .filter_map(|limit| Timestamp::from_second(limit.reset).ok())
+            .filter(|until| *until > now);
+        let over = short.max().map(|until| Over::Left {
+            left: limits.left,
+            until,
+        });
+        limits.judge(over)?;
+        Ok(over)
     }
 
     /// Whether everybody may read `repo`, as GitHub said within the last hour.
@@ -1094,6 +1186,7 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             out: text(done.stdout)?,
             err: text(done.stderr)?,
             code: done.code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1),
+            told: None,
         })
     }
 

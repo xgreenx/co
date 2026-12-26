@@ -12,3 +12,11 @@
 #
 # accounts = "budget/accounts.json"
 # counted = "budget/counted"
+
+# What the members' `gh` reads may take of the owner's GitHub login, whose 5,000 calls an hour merges and approvals share:
+# how many a member has in an hour, each page counted, and how many calls the members leave. A read past one of them runs,
+# and the member and a team lead hear of it; with `stops` it is refused.
+[reads]
+an_hour = 1000
+left = 1000
+stops = false

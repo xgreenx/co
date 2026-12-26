@@ -17,10 +17,10 @@ use co_command::reads::{ANSWER, Answered, Read as OwnersRead, ReadRoute, Shown};
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim, ShimEnv as _};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::daemon::ask;
-use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
+use co_core::{Acts, Build, Clock as _, Env, Home, Pid, Proc, Refusal, SystemClock};
 use co_core::{Command as Run, CommandRunner as _, System};
 use co_github::crowd::Few;
-use co_github::{GitHub, MainRow, PullRequest};
+use co_github::{GitHub, MainRow, PLACE, PullRequest};
 use co_messages::queue::QueueCheck;
 use co_watch::crowded::{CrowdAsk, CrowdRoute};
 use co_watch::placeline::Tip;
@@ -335,6 +335,9 @@ impl RealGh<'_> {
         }
         match self.by_daemon(&shim) {
             ByDaemon::Shown(shown) => {
+                if let Some(told) = shown.told {
+                    writeln!(io::stderr(), "gh-app: {told}").ok();
+                }
                 // Who reads this output may have closed it, as `head` does; the exit code is gh's all the same.
                 io::stdout().write_all(shown.out.as_bytes()).ok();
                 io::stderr().write_all(shown.err.as_bytes()).ok();
@@ -366,13 +369,17 @@ impl RealGh<'_> {
                 return ByDaemon::Own;
             }
         };
-        match self.asked(&read) {
-            Ok(Answered::Shown(shown)) => ByDaemon::Shown(shown),
-            Ok(Answered::Spent(why)) => ByDaemon::Not(why),
-            Err(why) if shim.env.login_closed() => ByDaemon::Not(why),
-            Err(why) => {
-                tracing::debug!(%why, "gh-app: gh reads in this process");
-                ByDaemon::Own
+        loop {
+            match self.asked(&read) {
+                Ok(Answered::Shown(shown)) => return ByDaemon::Shown(shown),
+                Ok(Answered::Spent(why)) => return ByDaemon::Not(why),
+                // It waits here, as each wait in the daemon would hold a connection that others need.
+                Ok(Answered::Full) => SystemClock.sleep(PLACE),
+                Err(why) if shim.env.login_closed() => return ByDaemon::Not(why),
+                Err(why) => {
+                    tracing::debug!(%why, "gh-app: gh reads in this process");
+                    return ByDaemon::Own;
+                }
             }
         }
     }
