@@ -183,6 +183,19 @@ impl Desk {
         }
     }
 
+    /// The duty with one request, that GitHub told at the start of a main branch called `as-it-was`.
+    fn duty_as_it_was(&self) -> CallersIndex<FakeGitHub> {
+        let head = Desk::commit("b");
+        self.traces().keep(&Desk::traces_of(&head)).expect("kept");
+        let mut duty = self.duty(FakeGitHub::new(), slice::from_ref(&head));
+        let main = Main {
+            name: "as-it-was".to_owned(),
+            asked: Desk::at(0),
+        };
+        duty.mains.insert(self.repo.clone(), main);
+        duty
+    }
+
     fn duty(&self, github: FakeGitHub, heads: &[Sha]) -> CallersIndex<FakeGitHub> {
         let open = heads.iter().map(|head| UnderReview {
             pr: self.pr(),
@@ -397,16 +410,7 @@ fn a_main_branch_of_another_name_is_asked_for_after_a_failure() {
     let desk = Desk::new();
     desk.main_of("o/r");
     desk.project(&["o/r"]);
-    let head = Desk::commit("b");
-    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
-    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    duty.mains.insert(
-        desk.repo.clone(),
-        Main {
-            name: "as-it-was".to_owned(),
-            asked: Desk::at(0),
-        },
-    );
+    let mut duty = desk.duty_as_it_was();
     duty.pass(&mut KeepsNothing, Desk::at(0))
         .expect_err("no branch has that name");
     duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
@@ -421,16 +425,7 @@ fn another_main_branch_is_followed_within_an_hour_while_the_old_one_stays() {
     origin.run(&["branch", "as-it-was"]);
     let new = Desk::merged(&origin, 2);
     desk.project(&["o/r"]);
-    let head = Desk::commit("b");
-    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
-    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    duty.mains.insert(
-        desk.repo.clone(),
-        Main {
-            name: "as-it-was".to_owned(),
-            asked: Desk::at(0),
-        },
-    );
+    let mut duty = desk.duty_as_it_was();
     for minute in [0, 30, 60] {
         duty.pass(&mut KeepsNothing, Desk::at(minute))
             .expect("a pass");
