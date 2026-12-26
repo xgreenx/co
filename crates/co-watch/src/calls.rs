@@ -1108,10 +1108,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 calls.insert(url, before);
                 continue;
             }
-            let Some(seats) = vacant.get(&one.pr).filter(|seats| !seats.is_empty())
-            else {
+            let Some(seats) = vacant.get(&one.pr) else {
                 continue;
             };
+            if seats.is_empty() {
+                let author = one.author.clone();
+                let seats = Vec::new();
+                shown.insert(one.pr.clone(), Followed { author, seats });
+                continue;
+            }
             let Some(sha) = self.looked.live.get(&one.pr).map(|live| live.sha.clone())
             else {
                 continue;

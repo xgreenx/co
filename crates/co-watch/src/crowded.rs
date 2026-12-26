@@ -84,6 +84,10 @@ use crate::{
         Tell,
     },
     event::GitHubEvent,
+    headchecks::{
+        HeadChecks,
+        Tested,
+    },
     placeline::{
         Finished,
         First,
@@ -188,6 +192,16 @@ pub struct CrowdAsk {
     pub tip: Option<Tip>,
 }
 
+/// `pr.through`: what a join into an open request starts anew, where that merges within minutes without it; else none.
+pub struct ThroughRoute;
+
+impl Route for ThroughRoute {
+    const NAME: &'static str = "pr.through";
+    type Ask = PullRequestRef;
+    type Answer = Option<String>;
+    const WRITES: bool = false;
+}
+
 /// `pr.first`: a team lead puts the finished change on a branch first in its line for a place; answered with how many stand
 /// before it still.
 pub struct FirstRoute;
@@ -219,6 +233,8 @@ pub struct Crowd<G> {
     pub store: Arc<ReadStore>,
     /// The open requests.
     pub pulls: Arc<OpenPulls<G>>,
+    /// How the checks of each stand.
+    pub checks: Arc<HeadChecks<G>>,
     /// The review seats, and who reads.
     pub board: CallBoard,
     /// The finished changes that wait for a place.
@@ -236,6 +252,8 @@ struct Look<'l> {
     board: &'l CallBoard,
     /// Those that are ready, or finished drafts, and that a member goes on with.
     done: Vec<&'l OpenPull>,
+    /// How far their checks are, where that is told.
+    tested: BTreeMap<PullRequestRef, Tested>,
 }
 
 impl<'l> Look<'l> {
@@ -255,7 +273,13 @@ impl<'l> Look<'l> {
             roster,
             board,
             done: done.collect(),
+            tested: BTreeMap::new(),
         }
+    }
+
+    /// The same where `tested` tells how far the checks are.
+    fn with_tested(self, tested: BTreeMap<PullRequestRef, Tested>) -> Look<'l> {
+        Look { tested, ..self }
     }
 
     /// The open row of `member`, who works in `repo`, that has no request yet; none where there are several. `plan` reads
@@ -305,18 +329,44 @@ impl<'l> Look<'l> {
         })
     }
 
-    /// What a join into `one` holds up.
-    fn holds_up(&self, one: &OpenPull) -> HoldsUp {
-        let reads = |seats: Followed| seats.seats.iter().any(|seat| seat.to.is_some());
+    /// The last decision of each who judged `one`, but for its author.
+    fn judged(&self, one: &OpenPull) -> BTreeMap<&str, Decision> {
         let author = self.author(&one.pr).map(|(member, _)| member);
-        let judges = self.index.open().flat_map(|task| {
+        let judged = self.index.open().flat_map(|task| {
             let verdicts = task.verdicts().filter(|given| {
                 given.body.subject == Subject::PullRequest(one.pr.clone())
             });
-            verdicts.map(|given| task.member_id(given.session))
+            verdicts.map(|given| (task.member_id(given.session), given.body.decision))
         });
-        let judges: BTreeSet<&str> =
-            judges.filter(|judge| Some(*judge) != author).collect();
+        judged.filter(|(judge, _)| Some(*judge) != author).collect()
+    }
+
+    /// How far the checks of `one` are.
+    fn tested(&self, one: &OpenPull) -> Tested {
+        self.tested.get(&one.pr).copied().unwrap_or_default()
+    }
+
+    /// Why `one` merges within minutes; none where it doesn't, as its author has to push first or as it has only begun.
+    fn through(&self, one: &OpenPull) -> Option<Through> {
+        let tested = self.tested(one);
+        let judged = self.judged(one);
+        let changes = judged.values().any(|given| *given == Decision::Changes);
+        if one.draft || tested.red || changes {
+            return None;
+        }
+        let seats = self.board.seats(&one.pr);
+        let through = Through {
+            reviews: judged.len(),
+            all: seats.is_some_and(|seats| seats.seats.is_empty()),
+            tenths: tested.tenths,
+        };
+        (through.all || tested.past_half()).then_some(through)
+    }
+
+    /// What a join into `one` holds up.
+    fn holds_up(&self, one: &OpenPull) -> HoldsUp {
+        let reads = |seats: Followed| seats.seats.iter().any(|seat| seat.to.is_some());
+        let judges = self.judged(one);
         if !judges.is_empty() || self.board.seats(&one.pr).is_some_and(reads) {
             HoldsUp::Readers(judges.len())
         } else if one.is_large() {
@@ -326,16 +376,17 @@ impl<'l> Look<'l> {
         }
     }
 
-    /// The one of `others` that `change` is best joined with, of those where that holds up least; none where none takes
-    /// another in.
+    /// The one of `others` that `change` is best joined with, of those where that holds up least and starts the fewest tests
+    /// anew; none where none takes another in or each that does merges within minutes.
     fn nearest(
         &self,
         change: &Change<'_>,
         others: impl Iterator<Item = &'l OpenPull>,
     ) -> Option<Nearest<'l>> {
-        let takes = others.filter(|one| one.takes_in());
-        let takes: Vec<(HoldsUp, &OpenPull)> =
-            takes.map(|one| (self.holds_up(one), one)).collect();
+        let takes = others.filter(|one| one.takes_in() && self.through(one).is_none());
+        let holds_up = |one| (self.holds_up(one), self.tested(one).tenths);
+        let takes: Vec<((HoldsUp, u8), &OpenPull)> =
+            takes.map(|one| (holds_up(one), one)).collect();
         let least = takes.iter().map(|(holds_up, _)| *holds_up).min()?;
         let takes = takes.into_iter().filter(|(holds_up, _)| *holds_up == least);
         let takes: Vec<&OpenPull> = takes.map(|(_, one)| one).collect();
@@ -357,6 +408,36 @@ enum HoldsUp {
     Large,
     /// Somebody else than its author reads it or gave a verdict, as so many did: a join sends each of them back.
     Readers(usize),
+}
+
+/// How far a request is that merges within minutes.
+struct Through {
+    /// How many reviews it has.
+    reviews: usize,
+    /// Whether these are all that it needs.
+    all: bool,
+    /// How many tenths of its tests are done.
+    tenths: u8,
+}
+
+impl fmt::Display for Through {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Through {
+            reviews,
+            all,
+            tenths,
+        } = self;
+        let of = if *all {
+            "all of its reviews"
+        } else {
+            "its reviews"
+        };
+        write!(
+            f,
+            "{of} ({reviews} given) and its tests ({} % done)",
+            tenths * 10
+        )
+    }
 }
 
 /// The request a change is best joined with.
@@ -404,6 +485,7 @@ impl<G: GitHub> Crowd<G> {
         let open = self.pulls.at(&ask.repo, now)?;
         self.let_go(&ask.repo, &open)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
+        let tested = self.tested(&open, now);
         let change = own.map_or(
             Change {
                 own: None,
@@ -413,7 +495,8 @@ impl<G: GitHub> Crowd<G> {
             OpenPull::change,
         );
         let refused = self.staff.read(|index, roster| {
-            let look = Look::of((index, roster), &self.board, &open, now);
+            let look =
+                Look::of((index, roster), &self.board, &open, now).with_tested(tested);
             let others = || look.done.iter().copied().filter(|one| Some(&one.pr) != ask.own.as_ref());
             let (repo, most) = (&ask.repo, few.most);
             let places = Places {
@@ -444,6 +527,11 @@ impl<G: GitHub> Crowd<G> {
                      your commits onto its branch and tells its author",
                     nearest.into.pr
                 ),
+                None if others().any(OpenPull::takes_in) => {
+                    "Each that takes another in merges within minutes, and a join would start its reviews and tests anew: \
+                     keep yours on its branch, a place comes free soon"
+                        .to_owned()
+                }
                 None => "None of them takes another in, as each says why it stands alone: keep yours on its branch, and ask \
                          again once one of them merged"
                     .to_owned(),
@@ -518,6 +606,35 @@ impl<G: GitHub> Crowd<G> {
                 ))
             }
         })
+    }
+
+    /// How far the checks of those of `open` are that take a place; none where GitHub does not tell.
+    fn tested(
+        &self,
+        open: &[OpenPull],
+        now: Timestamp,
+    ) -> BTreeMap<PullRequestRef, Tested> {
+        let done = open.iter().filter(|one| !one.fork && one.done(now));
+        let done: Vec<PullRequestRef> = done.map(|one| one.pr.clone()).collect();
+        let tested = self.checks.tested(&done, now).inspect_err(|error| {
+            tracing::warn!(%error, "crowded: how far the tests are did not read");
+        });
+        tested.unwrap_or_default()
+    }
+
+    /// What a join into `pr` starts anew, where that merges within minutes without it.
+    fn through(&self, pr: &PullRequestRef) -> Result<Option<String>, PassError> {
+        let now = self.clock.now();
+        let open = self.pulls.at(&pr.repo, now)?;
+        let Some(one) = open.iter().find(|one| one.pr == *pr) else {
+            return Ok(None);
+        };
+        let tested = self.tested(&open, now);
+        Ok(self.staff.read(|index, roster| {
+            let look =
+                Look::of((index, roster), &self.board, &open, now).with_tested(tested);
+            look.through(one).map(|through| through.to_string())
+        })?)
     }
 
     /// The red run that stops the merges in `repo`, where `named` is its link or that of a part of it, such as a job; none
@@ -597,6 +714,12 @@ impl<G: GitHub> Crowd<G> {
 impl<G: GitHub + Send + Sync + 'static> Answer<CrowdRoute> for Arc<Crowd<G>> {
     fn answer(&self, asking: &Asking, ask: CrowdAsk) -> Result<Option<String>, Refusal> {
         self.refusal(asking, &ask).map_err(Refusal::of)
+    }
+}
+
+impl<G: GitHub + Send + Sync + 'static> Answer<ThroughRoute> for Arc<Crowd<G>> {
+    fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<Option<String>, Refusal> {
+        self.through(&pr).map_err(Refusal::of)
     }
 }
 

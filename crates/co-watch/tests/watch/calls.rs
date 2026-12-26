@@ -1355,6 +1355,38 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     assert_eq!(judge.nearest(&[PLAIN]), Some(10));
 }
 
+/// Breaks: name one that every reviewer approved, or hold one back that its author has to push to.
+#[test]
+fn a_request_with_all_its_reviews_takes_no_other_in() {
+    for (decision, named) in [(Decision::Approve, 10), (Decision::Changes, 9)] {
+        let mut seats = Seats::of(READY);
+        seats.requests(10..=10);
+        seats.verdict(FIRST, "developer", decision);
+        seats.verdict(LEAD, "team-lead", Decision::Approve);
+        let tenth = URL.replace("/pull/9", "/pull/10");
+        for by in [FIRST, SECOND, LEAD] {
+            let given = Verdict {
+                subject: (&pull(&tenth)).into(),
+                ..verdict_of("developer", Decision::Changes)
+            };
+            seats.write(by, given);
+        }
+        let mut github = FakeGitHub::default();
+        github.open_in.insert(
+            REPO.to_owned(),
+            vec![open(9, PLAIN), open(10, "elsewhere.rs")],
+        );
+        let board = seats.duty.board.clone();
+        let judge = Judge::over(&seats.desk, Arc::new(github), board);
+        seats.turn();
+        let through = judge.through(9);
+        assert_eq!(through.is_some(), named == 10, "{decision:?}: {through:?}");
+        let reviews = "all of its reviews (2 given)";
+        assert!(through.is_none_or(|through| through.contains(reviews)));
+        assert_eq!(judge.nearest(&[PLAIN]), Some(named), "{decision:?}");
+    }
+}
+
 /// Breaks: offer it to the whole role; ask that reader while it works; call it without a word of what it mends.
 #[test]
 fn a_repair_goes_first_to_who_read_the_merged_request() {

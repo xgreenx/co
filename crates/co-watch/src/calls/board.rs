@@ -131,7 +131,7 @@ impl OpenSeat {
 pub struct Followed {
     /// The session of the member that linked it.
     pub author: String,
-    /// Its open seats.
+    /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
 }
 
