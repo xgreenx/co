@@ -1,5 +1,6 @@
 //! `steps.jsonl` in a task's folder: in which steps each row of its plan is built, and which of them are done.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -629,16 +630,25 @@ pub struct RowSteps(BTreeMap<String, Steps>);
 impl RowSteps {
     /// Those of the task `task_id`, with the marks of their members and those that `co` sees by itself.
     pub fn of(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
+        RowSteps::with_logs(tasks, task_id, |id| tasks.load(id))
+    }
+
+    /// [`RowSteps::of`] where `load` gives a task: a caller that holds the tasks reads no log again.
+    pub fn with_logs<T: Borrow<Task>>(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+        load: impl Fn(&str) -> Result<T, LoadError>,
+    ) -> Result<RowSteps, StepsError> {
         let mut rows = RowSteps::written(tasks, task_id)?;
         if rows.0.is_empty() {
             return Ok(rows);
         }
-        let mut held = BTreeMap::from([(task_id.to_owned(), tasks.load(task_id)?)]);
+        let mut held = BTreeMap::from([(task_id.to_owned(), load(task_id)?)]);
         for was in rows.0.values().flat_map(|steps| &steps.was) {
             if held.contains_key(was.task.as_str()) {
                 continue;
             }
-            match tasks.load(was.task.as_str()) {
+            match load(was.task.as_str()) {
                 Ok(task) => {
                     held.insert(was.task.to_string(), task);
                 }
@@ -650,8 +660,11 @@ impl RowSteps {
             let was = steps.was.clone();
             let before = was
                 .iter()
-                .filter_map(|was| Some((held.get(was.task.as_str())?, was.row.as_str())));
-            let names: Vec<(&Task, &str)> = [(&held[task_id], row.as_str())].into_iter().chain(before).collect();
+                .filter_map(|was| Some((held.get(was.task.as_str())?.borrow(), was.row.as_str())));
+            let names: Vec<(&Task, &str)> = [(held[task_id].borrow(), row.as_str())]
+                .into_iter()
+                .chain(before)
+                .collect();
             steps.see(&names);
         }
         Ok(rows)

@@ -695,8 +695,6 @@ pub struct OpenRequests {
     heard: AtomicU64,
     /// How many times somebody had a request read anew.
     asked: AtomicU64,
-    /// How many looks ended.
-    looked: AtomicU64,
 }
 
 /// What the thread of [`OpenRequests`] reads.
@@ -722,7 +720,6 @@ impl OpenRequests {
             moved: Mutex::default(),
             heard: AtomicU64::default(),
             asked: AtomicU64::default(),
-            looked: AtomicU64::default(),
         }
     }
 
@@ -739,7 +736,7 @@ impl OpenRequests {
     /// How many times what is told changed: with each look, and once files are listed. Each wakes the room, so whoever works something out of
     /// [`OpenRequests::told`] waits there for this to move.
     pub fn looked(&self) -> u64 {
-        self.looked.load(Ordering::SeqCst)
+        self.room.moves(Part::Looks)
     }
 
     /// Has GitHub asked for `pr` once more soon.
@@ -846,8 +843,7 @@ impl OpenRequests {
     /// Puts `told` in the place of what was told, and wakes who waits for it.
     fn tell(&self, told: Told) {
         *self.told.lock().whole() = Arc::new(told);
-        self.looked.fetch_add(1, Ordering::SeqCst);
-        self.room.wake();
+        self.room.moved(Part::Looks);
     }
 
     /// How many events, asks, and changes of the store and of the owner's list came so far.

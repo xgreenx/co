@@ -8,6 +8,7 @@ use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
 use co_core::{Build, Decision, PrRow, PrSettled, PrState, Sha, StaffLimits, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
+use co_fixtures::cost::Cost;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
@@ -579,6 +580,20 @@ fn an_ask_reads_nothing_of_github() {
         assert!(stages.failed.is_some(), "nobody told of the merge: {stages:#?}");
     }
     assert_eq!(asked(), before);
+}
+
+/// The daemon holds each task's log in memory already, and the owner's page has the stages worked out at each change.
+/// Break: read a log anew for the steps of its rows.
+#[test]
+fn an_ask_reads_no_log_that_the_daemon_holds() {
+    let epic = Epic::open();
+    let reads = epic.unread(github());
+    epic.look(&reads);
+    let ask = || reads.serve(Ask::default()).expect("the store reads");
+    let first = ask();
+    let (again, cost) = Cost::of(&reads.github, ask);
+    assert_eq!(first.rows, again.rows);
+    assert_eq!(cost.used.files, 1, "the steps of the one task");
 }
 
 /// An answer says how old it is from six minutes on, one more than the daemon lets pass without a look. Break: say it at once, or never.

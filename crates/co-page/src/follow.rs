@@ -120,7 +120,7 @@ impl Serves for Follows {
     /// The marks at once when the caller holds none or others, else once one moves, until the poll ends. Refused once
     /// the changes are heard no more: marks that stand still would pass an old page off as the present one.
     fn serve(&self, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
-        let waiting = Waiting::of(&self.waiting).ok_or_else(|| {
+        let waiting = Waiting::of(&self.waiting, FollowRoute::WAITS).ok_or_else(|| {
             Refusal::new(format!(
                 "{} asks follow the page already; ask again once one ended",
                 FollowRoute::WAITS
@@ -143,14 +143,14 @@ impl Serves for Follows {
 }
 
 /// One ask's place among those that wait, given back when it is dropped.
-struct Waiting<'w>(&'w AtomicUsize);
+pub(crate) struct Waiting<'w>(&'w AtomicUsize);
 
 impl Waiting<'_> {
-    /// A place, while fewer than [`FollowRoute::WAITS`] are taken.
-    fn of(waiting: &AtomicUsize) -> Option<Waiting<'_>> {
+    /// A place, while fewer than `most` are taken.
+    pub(crate) fn of(waiting: &AtomicUsize, most: usize) -> Option<Waiting<'_>> {
         waiting
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |taken| {
-                (taken < FollowRoute::WAITS).then_some(taken + 1)
+                (taken < most).then_some(taken + 1)
             })
             .ok()
             .map(|_| Waiting(waiting))

@@ -77,8 +77,8 @@ fn moved(marks: Marks, part: Part) -> Marks {
         Part::Disk => moved.disk += 1,
         Part::Deploys => moved.deploys += 1,
         Part::Runs => moved.runs += 1,
-        // The page shows nothing of a chat.
-        Part::Chat => {}
+        // The table alone shows a look at GitHub, by `page.stream`, and the page nothing of a chat.
+        Part::Looks | Part::Chat => {}
     }
     moved
 }
