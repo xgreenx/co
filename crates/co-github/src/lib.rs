@@ -31,9 +31,10 @@ pub use github::actions::{
 pub use github::acts::{Asset, Placed, Publication, Release, Waiting};
 pub use github::again::AskAgain;
 pub use github::ancestry::{Ancestry, Fork, Holds};
+pub use github::beside::Beside;
 pub use github::checkout::{Git, GitReads};
 pub use github::commit::{Commit, CommitError};
-pub use github::counts::{Counts, Limit, Limits, Payer, Route, Times};
+pub use github::counts::{Counted, Counts, Limit, Limits, Part, Payer, Route, Times};
 pub use github::error::GitHubError;
 pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};
 pub use github::gh::{COMPARE_FILES, Gh, PR_FILES};
@@ -41,6 +42,7 @@ pub use github::login::Login;
 pub use github::merging::Merging;
 pub use github::mirror::{FetchLogin, Mirror, Mirrors, Source};
 pub use github::object::{GitObject, GitObjectError, GitObjects, TreeEntry};
+pub use github::pause::Quota;
 pub use github::pull_request::{
     Activity, Asked, Association, Base, CheckStands, Checks, Ci, Compare, FileDiff, GitHubReview, Head, HeadCheck,
     Headline, LinkState, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, Opened, Outcome, PinState, PostId,

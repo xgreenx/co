@@ -33,7 +33,7 @@ use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
     Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
-use crate::github::reader::ReadTokens;
+use crate::github::reader::{AppLogin, ReadTokens};
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
     self, Ahead, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled,
@@ -65,10 +65,10 @@ pub struct Gh {
 type KeptFiles = ((Sha, Sha), Vec<String>);
 
 /// On whose account a write goes to GitHub, and under which lock.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct Sign<'a> {
-    /// The App's token; none for the owner's stored login.
-    pub(crate) token: Option<&'a str>,
+    /// The App on the account it writes to; none for the owner's stored login.
+    pub(crate) app: Option<&'a AppLogin>,
     /// The act's lock, held until the write has ended.
     pub(crate) lock: BorrowedFd<'a>,
 }
@@ -178,14 +178,16 @@ impl Gh {
             answer: error.to_string(),
         })?;
         let env = self.api.tool.env.clone();
-        let env = match sign.token {
-            Some(token) => env.with_token(token),
+        let env = match sign.app {
+            Some(app) => env.with_token(&app.token),
             None => env.without_tokens(),
         };
         let args = ["api", "-X", method, route, "--input", "-"];
         let command = self.api.tool.command(&args).env(env).input(body).hold(sign.lock);
         let answer = command.answer(&self.api.tool.process);
-        self.api.counts.note(Payer::writes(route, sign.token), &args, &answer);
+        self.api
+            .counts
+            .note(Payer::of(sign.app.map(|app| app.account.as_str())), &args, &answer);
         answer
     }
 

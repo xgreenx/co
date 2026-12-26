@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{self, Caller, Handler, Reply, Request, Stamp};
+use co_github::Part;
 #[cfg(target_os = "macos")]
 use nix::sys::socket::audit_token_t;
 use serde_json::value::RawValue;
@@ -159,7 +160,7 @@ impl Server {
             return Replied::refused(format!("no route {}", request.route));
         };
         let started = Instant::now();
-        let reply = handler.handle(caller, &request.route, &request.ask);
+        let reply = Part::route(&request.route).does(|| handler.handle(caller, &request.route, &request.ask));
         let took = started.elapsed();
         if let Some(deadline) = deadline.filter(|deadline| took > *deadline) {
             tracing::warn!(

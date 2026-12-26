@@ -1,39 +1,176 @@
-//! The line of the daemon's log that says what it asked of GitHub.
+//! What the daemon wrote down of its calls of GitHub, what `co github` prints of it, and when a developer hears.
 
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
+use co_core::DEVELOPER;
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_fixtures::logs::Warnings;
-use co_github::{Counts, GitHub as _};
-use co_watch::duty::Duty as _;
-use co_watch::githubcalls::GitHubCalls;
+use co_github::{Counts, Gh, GitHub as _};
+use co_watch::duty::{Duty as _, Records, Tell};
+use co_watch::githubcalls::{CallLog, GitHubCalls, RanOut, Report};
 use jiff::Timestamp;
 
-/// Break: name the routes in another order than the most asked first, leave out GitHub's own number, or write a line
-/// though nothing was asked.
+/// 2026-12-26T01:00:00Z.
+const START: i64 = 1_798_246_800;
+
+/// GitHub's word on the limits, all of them anew an hour after [`START`]: what is used of 6000 of GraphQL.
+fn limits(graphql: u64) -> Answer {
+    let reset = START + 3600;
+    Answer::ok(format!(
+        r#"{{"resources": {{"core": {{"limit": 5000, "used": 7, "remaining": 4993, "reset": {reset}}},
+            "graphql": {{"limit": 6000, "used": {graphql}, "remaining": 0, "reset": {reset}}}}}}}"#
+    ))
+}
+
+fn log(folder: &Path) -> CallLog {
+    CallLog::of(&Records {
+        folder: folder.to_owned(),
+    })
+}
+
+fn at(minute: i64) -> Timestamp {
+    Timestamp::from_second(START + minute * 60).expect("a time")
+}
+
+/// The duty over a `gh`, and what it told so far.
+struct Lab {
+    folder: tempfile::TempDir,
+    _script: ScriptedGh,
+    github: Arc<Gh>,
+    duty: GitHubCalls,
+    told: RanOut,
+}
+
+impl Lab {
+    /// A `gh` that gives `answers` in their order.
+    fn new(answers: &[Answer]) -> Lab {
+        let folder = tempfile::tempdir().expect("a folder");
+        let script = ScriptedGh::new(answers);
+        let counts = Counts::default();
+        let github = Arc::new(script.gh().counted_in(counts.clone()));
+        let duty = GitHubCalls::new(counts, Arc::clone(&github), log(folder.path()));
+        Lab {
+            folder,
+            _script: script,
+            github,
+            duty,
+            told: RanOut::default(),
+        }
+    }
+
+    /// Asks for the heads of a pull request once, on the thread of the duty `duty`.
+    fn heads(&self, duty: &str) {
+        let github = Arc::clone(&self.github);
+        let thread = std::thread::Builder::new().name(format!("co duty {duty}"));
+        let asks = move || {
+            github
+                .heads(&["https://github.com/o/r/pull/7".parse().expect("a PR link")])
+                .is_ok()
+        };
+        assert!(thread.spawn(asks).expect("a thread").join().expect("no panic"));
+    }
+
+    fn pass(&mut self, minute: i64) -> Vec<Tell> {
+        self.duty.pass(&mut self.told, at(minute)).expect("a pass")
+    }
+
+    fn report(&self, day: bool, minute: i64) -> String {
+        Report::of(&log(self.folder.path()), day, at(minute))
+            .expect("the log")
+            .to_string()
+    }
+}
+
+fn nothing() -> Answer {
+    Answer::ok(r#"{"data": {}}"#)
+}
+
+/// Break: lose the part's name on the threads that ask beside each other, or name a small part before a large one.
 #[test]
-fn a_minute_with_calls_writes_one_line_with_the_most_asked_route_first() {
-    let repository = Answer::ok(r#"{"default_branch": "main"}"#);
-    let job = Answer::ok("a log");
-    let limits = r#"{"resources": {"core": {"limit": 5000, "used": 7}, "graphql": {"limit": 6000, "used": 90},
-        "search": {"limit": 30, "used": 0}}}"#;
-    let script = ScriptedGh::new(&[job, repository.clone(), repository, Answer::ok(limits)]);
-    let counts = Counts::default();
-    let github = Arc::new(script.gh().counted_in(counts.clone()));
-    let mut duty = GitHubCalls {
-        counts,
-        github: Arc::clone(&github),
-    };
-    let mut minute = || Warnings::during(|| duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass")).1;
-    let repo = "o/r".parse().expect("a repo");
-    github.job_log(&repo, 5).expect("a log");
-    github.repo_default_branch(&repo).expect("a branch");
-    github.repo_default_branch(&repo).expect("a branch");
+fn the_hour_names_the_part_that_asked_most_first() {
+    let mut lab = Lab::new(&[nothing(), nothing(), nothing(), limits(90)]);
+    lab.heads("approved");
+    lab.heads("calls");
+    lab.heads("calls");
+    assert_eq!(lab.pass(1), []);
+    assert_eq!(
+        lab.report(false, 2),
+        "the login gh holds, the last hour: 3 calls, 0 refused; GitHub counts 90 of 6000 of GraphQL, 7 of 5000 of REST\n  \
+         duty calls: 2; graphql Head 2\n  duty approved: 1; graphql Head 1\n"
+    );
+}
 
-    let line = minute();
+/// Break: sum the whole file for the hour, or read the present day's file alone.
+#[test]
+fn an_hour_ends_after_an_hour_and_a_day_reaches_into_the_day_before() {
+    let mut lab = Lab::new(&[nothing(), limits(1), nothing(), limits(2)]);
+    lab.heads("calls");
+    lab.pass(0);
+    lab.heads("calls");
+    // 00:30 of the next day.
+    lab.pass(23 * 60 + 30);
+    let day = lab.report(true, 23 * 60 + 40);
+    assert!(day.contains("the last day: 2 calls"), "{day}");
+    assert!(
+        day.contains("by the hour, UTC: 26 Dec 01:00 1, 27 Dec 00:00 1"),
+        "{day}"
+    );
+    let hour = lab.report(false, 23 * 60 + 40);
+    assert!(hour.contains("the last hour: 1 calls"), "{hour}");
+    assert_eq!(
+        lab.report(false, 26 * 60),
+        "The daemon asked GitHub nothing in the last hour.\n"
+    );
+}
 
-    let said = "GitHub calls of the login gh holds: 3, 0 refused; repository 2, actions/jobs/N/logs 1; \
-                used this hour: graphql 90 of 6000, rest 7 of 5000";
-    assert!(line.contains(said), "{line}");
-    assert_eq!(minute(), "", "nothing was asked since");
+/// Break: keep every day.
+#[test]
+fn a_day_older_than_a_week_goes() {
+    let mut lab = Lab::new(&[nothing(), limits(1), nothing(), limits(1), nothing(), limits(1)]);
+    for day in [0, 7, 8] {
+        lab.heads("calls");
+        lab.pass(day * 24 * 60);
+    }
+    let folder = std::fs::read_dir(lab.folder.path().join("github-calls")).expect("the log's folder");
+    let mut days: Vec<_> = folder.map(|day| day.expect("a file").file_name()).collect();
+    days.sort();
+    assert_eq!(days, ["2027-01-02.jsonl", "2027-01-03.jsonl"]);
+}
+
+/// Break: tell at each pass; tell of a limit that begins anew before it is used up; or tell after one minute.
+#[test]
+fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
+    // 300 a minute: 6000 are used up at the 20th minute, long before the 60th.
+    let answers = (1..=6).flat_map(|minute| [nothing(), limits(minute * 300)]);
+    let mut lab = Lab::new(&answers.collect::<Vec<_>>());
+    let tells: Vec<Vec<Tell>> = (1..=6)
+        .map(|minute| {
+            lab.heads("calls");
+            lab.pass(minute)
+        })
+        .collect();
+    let counts: Vec<usize> = tells.iter().map(Vec::len).collect();
+    assert_eq!(counts, [0, 0, 0, 0, 1, 0]);
+    let tell = &tells[4][0];
+    assert_eq!((tell.address.as_str(), tell.notice), (DEVELOPER, false));
+    for said in [
+        "the login gh holds: GraphQL runs out in 15 minutes",
+        "1500 of 6000 are used, and it begins anew at 02:00 UTC",
+        "the largest caller is duty calls: 5; graphql Head 5",
+    ] {
+        assert!(tell.text.contains(said), "{}", tell.text);
+    }
+}
+
+/// Break: leave out the time at which the limit begins anew.
+#[test]
+fn nobody_hears_of_a_limit_that_begins_anew_in_time() {
+    let answers = (0..6).flat_map(|minute| [nothing(), limits(3000 + minute * 100)]);
+    let mut lab = Lab::new(&answers.collect::<Vec<_>>());
+    for minute in 50..56 {
+        lab.heads("calls");
+        assert_eq!(lab.pass(minute), [], "at {minute}, with 25 minutes left and 5 to go");
+    }
+    assert_eq!(lab.duty.every(at(56)), Duration::from_secs(60));
 }

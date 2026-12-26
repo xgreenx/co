@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use co_core::Whole as _;
+use serde::{Deserialize, Serialize};
 
 use crate::github::Result;
 use crate::github::error::GitHubError;
@@ -15,8 +16,9 @@ use crate::github::error::GitHubError;
 const PAUSE: Duration = Duration::from_secs(60);
 
 /// What GitHub counts a call against, of one login.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Quota {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quota {
     /// GraphQL, which most of `gh`'s own commands ask too.
     GraphQl,
     /// The REST API.

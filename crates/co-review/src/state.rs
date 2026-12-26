@@ -13,7 +13,7 @@ use co_core::{
     PullRequestRef, Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
 };
 use co_github::{
-    Activity, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note,
+    Activity, Beside as _, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note,
     RequiredChecks, RollupState, Tips,
 };
 use co_ledger::needs::Blocked;
@@ -317,7 +317,7 @@ impl Standing {
     /// The checks of `pr` and the rest of it, asked together.
     fn ask(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Ci, Look), Refusal> {
         let (look, checks) = thread::scope(|scope| {
-            let look = scope.spawn(|| github.look(pr));
+            let look = scope.beside(|| github.look(pr));
             let checks = github.checks(slice::from_ref(pr));
             (look.joined(), checks)
         });
@@ -487,7 +487,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// the head before: this is to read, and no merge goes by it.
     pub fn stands(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
         let mut state = thread::scope(|scope| {
-            let files = scope.spawn(|| github.whole_files(pr));
+            let files = scope.beside(|| github.whole_files(pr));
             self.gathered(github, pr, || files.joined().ok())
         })?;
         if state.standing.merge.state != PrState::Open || state.reviews.is_none() {

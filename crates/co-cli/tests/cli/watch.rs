@@ -1,14 +1,20 @@
 //! `co next` on the command line, over co-fixtures' staffed task in a `CO_STORE` folder: the caller's moves as the
-//! owner watch reads them and the asks its daemon names, with no GitHub read.
+//! owner watch reads them and the asks its daemon names, with no GitHub read; and `co github`.
 
 use std::process::Command;
+use std::sync::Arc;
 
-use co_core::daemon::Request;
-use co_core::{At, Decision, Verdict};
+use co_core::daemon::{Request, StoreId};
+use co_core::{At, Decision, Home, Verdict};
+use co_fixtures::github::{Answer as Says, ScriptedGh};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
+use co_github::{Counts, GitHub as _, Part};
 use co_messages::envelope::MessageId;
 use co_messages::queue::Item;
+use co_watch::duty::{Duty as _, Records};
+use co_watch::githubcalls::{CallLog, GitHubCalls, RanOut};
+use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
@@ -41,9 +47,14 @@ impl Case {
 
     /// `co next` run by the member `local_<key>`.
     fn next(&self, key: &str) -> Ran {
+        self.runs(&["next"], key)
+    }
+
+    /// `co <args>` run by the member `local_<key>`.
+    fn runs(&self, args: &[&str], key: &str) -> Ran {
         Ran::of(
             Command::new(env!("CARGO_BIN_EXE_co"))
-                .arg("next")
+                .args(args)
                 .env_clear()
                 .env("PATH", std::env::var_os("PATH").unwrap_or_default())
                 .env("HOME", self.home.path())
@@ -97,4 +108,39 @@ fn next_refuses_without_the_daemon() {
     assert_ne!(ran.code, Some(0));
     assert_eq!(ran.out, "");
     assert!(ran.err.contains("cannot read your queue"), "{}", ran.err);
+}
+
+/// Break: read the calls of another store, or need a daemon that runs.
+#[test]
+fn github_prints_what_the_store_s_daemon_wrote_down() {
+    let case = Case::new();
+    let none = case.runs(&["github"], "developer");
+    assert_eq!(
+        (none.code, none.stdout.as_str()),
+        (0, "The daemon asked GitHub nothing in the last hour.\n"),
+        "{none:?}"
+    );
+
+    let id = StoreId::of(case.folder.root()).expect("the store's id");
+    let log = CallLog::of(&Records::of(&Home::at(case.home.path()), &id));
+    let script = ScriptedGh::new(&[Says::ok(r#"{"default_branch": "main"}"#), Says::failed("gh: no answer")]);
+    let counts = Counts::default();
+    let github = Arc::new(script.gh().counted_in(counts.clone()));
+    let mut duty = GitHubCalls::new(counts, Arc::clone(&github), log);
+    let repo = "o/r".parse().expect("a repo");
+    Part::route("next")
+        .does(|| github.repo_default_branch(&repo))
+        .expect("a branch");
+    duty.pass(&mut RanOut::default(), Timestamp::now()).expect("a pass");
+
+    let hour = case.runs(&["github"], "developer");
+    assert_eq!(
+        hour.stdout,
+        "the login gh holds, the last hour: 1 calls, 0 refused\n  route next: 1; repository 1\n"
+    );
+    let day = case.runs(&["github", "--day"], "developer");
+    assert!(
+        day.stdout.contains("the last day: 1 calls") && day.stdout.contains("by the hour, UTC: "),
+        "{day:?}"
+    );
 }
