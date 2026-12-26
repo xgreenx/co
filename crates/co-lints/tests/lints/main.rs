@@ -109,6 +109,10 @@ fn a_name_that_ours_may_have_too_is_plain_data_by_its_crate() {
     for (brought, on) in uses {
         assert_eq!(named(&format!("{brought} {function}")), on, "{brought}");
     }
+    assert_eq!(
+        named("use toml::Table; fn f(first: &crate::plan::Table) {}"),
+        ["f on Table"]
+    );
 }
 
 /// Breaks: name a function that a macro gets; or spare one whose name stands in a macro's other words, or in a macro that is
@@ -175,6 +179,10 @@ fn a_function_that_makes_a_value_of_another_is_a_constructor() {
             "{told}"
         );
     }
+    assert_eq!(
+        named("use serde_json::Value; fn f(kind: Kind) -> Value {}"),
+        ["f on Kind"]
+    );
 }
 
 /// Breaks: read a function without its attributes or those of the module around it; or name one whose first parameter has no name of its own.

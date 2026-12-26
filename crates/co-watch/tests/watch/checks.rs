@@ -458,28 +458,29 @@ to = "team-lead"
 docker_disk = { gb = 50, percent = 80 }
 "#;
 
-/// What the check of Docker's disk tells at each of `looks`, ten minutes apart, each with what `before` it does to
-/// `docker`; the duty and its record are read anew before each.
-fn disk_looks(docker: &Docker, before: &[&dyn Fn(&Docker)]) -> Vec<Vec<String>> {
-    let checkout = Checkout::new();
-    let mut kept = serde_json::to_string(&ChecksTold::default()).expect("a record");
-    let looks = before.iter().zip(0..).map(|(before, look)| {
-        before(docker);
-        let checks = checkout.load(DISK).expect("the check");
-        let mut duty = Checks::new(
-            checks,
-            checkout.root().to_owned(),
-            docker.clone(),
-            Env::current(),
-            own(),
-        );
-        let mut told = serde_json::from_str(&kept).expect("the record");
-        let now = at(NOON) + Duration::from_secs(600 * look);
-        let tells = duty.pass(&mut told, now).expect("a pass");
-        kept = serde_json::to_string(&told).expect("a record");
-        tells.into_iter().map(|tell| tell.text).collect()
-    });
-    looks.collect()
+impl Docker {
+    /// What the check of Docker's disk tells at each of `looks`, ten minutes apart, each with what `before` it does to it; the duty and its record are read anew before each.
+    fn disk_looks(&self, before: &[&dyn Fn(&Docker)]) -> Vec<Vec<String>> {
+        let checkout = Checkout::new();
+        let mut kept = serde_json::to_string(&ChecksTold::default()).expect("a record");
+        let looks = before.iter().zip(0..).map(|(before, look)| {
+            before(self);
+            let checks = checkout.load(DISK).expect("the check");
+            let mut duty = Checks::new(
+                checks,
+                checkout.root().to_owned(),
+                self.clone(),
+                Env::current(),
+                own(),
+            );
+            let mut told = serde_json::from_str(&kept).expect("the record");
+            let now = at(NOON) + Duration::from_secs(600 * look);
+            let tells = duty.pass(&mut told, now).expect("a pass");
+            kept = serde_json::to_string(&told).expect("a record");
+            tells.into_iter().map(|tell| tell.text).collect()
+        });
+        looks.collect()
+    }
 }
 
 /// Breaks: tell every look over the bar; forget with the daemon that it was told; or count a look while Docker is off as
@@ -487,18 +488,15 @@ fn disk_looks(docker: &Docker, before: &[&dyn Fn(&Docker)]) -> Vec<Vec<String>> 
 #[test]
 fn docker_s_disk_over_its_bar_is_told_once_until_it_was_under_it() {
     let docker = Docker::keeping("38.5GB");
-    let told = disk_looks(
-        &docker,
-        &[
-            &|_| {},
-            &|docker| docker.keeps("38.6GB"),
-            &|docker| docker.keeps("45GB"),
-            &|docker| docker.on.store(false, Ordering::Relaxed),
-            &|docker| docker.on.store(true, Ordering::Relaxed),
-            &|docker| docker.keeps("20GB"),
-            &|docker| docker.keeps("60GB"),
-        ],
-    );
+    let told = docker.disk_looks(&[
+        &|_| {},
+        &|docker| docker.keeps("38.6GB"),
+        &|docker| docker.keeps("45GB"),
+        &|docker| docker.on.store(false, Ordering::Relaxed),
+        &|docker| docker.on.store(true, Ordering::Relaxed),
+        &|docker| docker.keeps("20GB"),
+        &|docker| docker.keeps("60GB"),
+    ]);
     let counts: Vec<usize> = told.iter().map(Vec::len).collect();
     assert_eq!(counts, [0, 1, 0, 0, 0, 0, 1], "{told:?}");
     let first = &told[1][0];

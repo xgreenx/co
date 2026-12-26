@@ -166,8 +166,15 @@ fn further(from: usize, to: usize, all: usize, head: &str) -> Answer {
     Answer::ok(format!(r#"{{"data": {{"node": {{{page}}}}}}}"#))
 }
 
-fn touched(script: &ScriptedGh) -> Result<Touched, GitHubError> {
-    script.gh().touched(&URL.parse().expect("a PR link"))
+/// Who touched the request of the tests.
+trait Touches {
+    fn touched(&self) -> Result<Touched, GitHubError>;
+}
+
+impl Touches for ScriptedGh {
+    fn touched(&self) -> Result<Touched, GitHubError> {
+        self.gh().touched(&URL.parse().expect("a PR link"))
+    }
 }
 
 /// Breaks: read the first page alone; begin each page behind the first one.
@@ -179,7 +186,7 @@ fn a_request_of_many_commits_is_read_page_by_page() {
             .map(|from| further(from, all.min(from + 100), all, MERGE));
         let script =
             ScriptedGh::new(&[first(all)].into_iter().chain(further).collect::<Vec<_>>());
-        let commits = touched(&script).expect("who touched it").commits;
+        let commits = script.touched().expect("who touched it").commits;
         let read: Vec<String> = commits
             .iter()
             .map(|commit| commit.sha.to_string())
@@ -211,6 +218,6 @@ fn a_page_that_is_missing_is_an_error_and_never_a_shorter_list() {
         ("a page of another head", further(100, 101, 101, FIRST)),
     ] {
         let script = ScriptedGh::new(&[first(101), page]);
-        assert!(touched(&script).is_err(), "{what}");
+        assert!(script.touched().is_err(), "{what}");
     }
 }

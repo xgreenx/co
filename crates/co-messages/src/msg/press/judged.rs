@@ -101,6 +101,7 @@ impl Judge {
             Became::List(list) => list.items.iter().all(|item| self.shows(&item.texts())),
             Became::Word(_)
             | Became::Freeing { .. }
+            | Became::Measuring { .. }
             | Became::Docker { .. }
             | Became::SelfMerge { .. }
             | Became::Seen { .. } => true,
@@ -110,6 +111,7 @@ impl Judge {
             Became::One(_)
             | Became::List(_)
             | Became::Freeing { .. }
+            | Became::Measuring { .. }
             | Became::Docker { .. }
             | Became::SelfMerge { .. }
             | Became::Seen { .. } => became,

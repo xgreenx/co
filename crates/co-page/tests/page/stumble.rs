@@ -222,21 +222,29 @@ fn a_browser_is_told_by_what_draws_its_pages() {
     }
 }
 
-/// The name of each press, which no kind of `Sent` lacks: a new one does not compile here without its own.
-fn pressed(sent: &Sent) -> Pressed {
-    match sent {
-        Sent::Ask { .. } => Pressed::Ask,
-        Sent::Word(_) => Pressed::Word,
-        Sent::Press(_) => Pressed::Press,
-        Sent::PressList(_) => Pressed::PressList,
-        Sent::GoOn { .. } => Pressed::GoOn,
-        Sent::Skip { .. } => Pressed::Skip,
-        Sent::TakeBack { .. } => Pressed::TakeBack,
-        Sent::FreeDisk { .. } => Pressed::FreeDisk,
-        Sent::Docker { .. } => Pressed::Docker,
-        Sent::SelfMerge { .. } => Pressed::SelfMerge,
-        Sent::Seen { .. } => Pressed::Seen,
-        Sent::End { .. } => Pressed::End,
+/// A press by its name.
+trait Named {
+    /// The name of each press, which no kind of `Sent` lacks: a new one does not compile here without its own.
+    fn pressed(&self) -> Pressed;
+}
+
+impl Named for Sent {
+    fn pressed(&self) -> Pressed {
+        match self {
+            Sent::Ask { .. } => Pressed::Ask,
+            Sent::Word(_) => Pressed::Word,
+            Sent::Press(_) => Pressed::Press,
+            Sent::PressList(_) => Pressed::PressList,
+            Sent::GoOn { .. } => Pressed::GoOn,
+            Sent::Skip { .. } => Pressed::Skip,
+            Sent::TakeBack { .. } => Pressed::TakeBack,
+            Sent::FreeDisk { .. } => Pressed::FreeDisk,
+            Sent::MeasureDisk => Pressed::MeasureDisk,
+            Sent::Docker { .. } => Pressed::Docker,
+            Sent::SelfMerge { .. } => Pressed::SelfMerge,
+            Sent::Seen { .. } => Pressed::Seen,
+            Sent::End { .. } => Pressed::End,
+        }
     }
 }
 
@@ -254,6 +262,6 @@ fn a_slow_press_has_the_word_it_is_sent_with() {
                 .expect("a press");
         let named: Pressed =
             serde_json::from_str(&format!("\"{word}\"")).expect("its name");
-        assert_eq!(pressed(&sent), named);
+        assert_eq!(sent.pressed(), named);
     }
 }

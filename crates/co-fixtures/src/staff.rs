@@ -10,43 +10,54 @@ use co_store::{
 
 /// `session` hired at `at` as `name` in `role`, in Claude Code.
 pub fn hired(at: &str, session: &str, name: &str, role: &str) -> String {
-    line(&Change::Hired {
+    Change::Hired {
         at: at.parse().expect("a moment"),
         session: session.to_owned(),
         name: name.to_owned(),
         role: role.to_owned(),
         harness: CLAUDE.to_owned(),
-    })
+    }
+    .written()
 }
 
 /// `name` fired at `at`.
 pub fn fired(at: &str, name: &str) -> String {
-    line(&Change::Fired {
+    Change::Fired {
         at: at.parse().expect("a moment"),
         name: name.to_owned(),
-    })
+    }
+    .written()
 }
 
 /// The owner's stop of all work at `at`, which its prompt `entry` says in `words`.
 pub fn held(at: &str, entry: &str, words: &str) -> String {
-    line(&Change::Held {
+    Change::Held {
         at: at.parse().expect("a moment"),
         entry: entry.to_owned(),
         words: words.to_owned(),
         except: Default::default(),
-    })
+    }
+    .written()
 }
 
 /// The end of the owner's stop at `at`, which its prompt `entry` says in `words`.
 pub fn lifted(at: &str, entry: &str, words: &str) -> String {
-    line(&Change::Lifted {
+    Change::Lifted {
         at: at.parse().expect("a moment"),
         entry: entry.to_owned(),
         words: words.to_owned(),
         stops: None,
-    })
+    }
+    .written()
 }
 
-fn line(change: &Change) -> String {
-    change.line().expect("a line")
+/// A change as the log holds it.
+trait Written {
+    fn written(&self) -> String;
+}
+
+impl Written for Change {
+    fn written(&self) -> String {
+        self.line().expect("a line")
+    }
 }

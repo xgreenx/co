@@ -19,6 +19,11 @@ use co_core::{
     Env,
     Home,
     RunError,
+    company::{
+        JUDGE_MODEL,
+        READ_MODEL,
+        SEARCH_MODEL,
+    },
 };
 use co_usage::{
     Headless,
@@ -51,12 +56,12 @@ pub enum Model {
 }
 
 impl Model {
-    /// Its id in a model call.
+    /// Its id in a model call, as `models` under `[claude]` sets it.
     pub fn id(self) -> &'static str {
         match self {
-            Model::Sonnet => "claude-sonnet-5-5",
-            Model::Haiku => "claude-haiku-5-5",
-            Model::Opus => "claude-opus-5-6",
+            Model::Sonnet => &READ_MODEL,
+            Model::Haiku => &SEARCH_MODEL,
+            Model::Opus => &JUDGE_MODEL,
         }
     }
 

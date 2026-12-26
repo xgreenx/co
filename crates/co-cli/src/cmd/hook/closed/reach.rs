@@ -10,11 +10,7 @@ use co_core::pattern;
 use co_usage::shell::Ran;
 use regex::Regex;
 
-use super::{
-    REMOVERS,
-    deletes,
-    started_on_names,
-};
+use super::deeds::Deeds as _;
 
 /// The words that open a statement of several, each closed by one of [`CLOSES`].
 const OPENS: [&str; 7] = ["{", "for", "if", "repeat", "select", "until", "while"];
@@ -76,7 +72,7 @@ impl Reach {
             .unwrap_or_else(|| vec![(&line, all.to_vec())]);
         // From the last on: the variables that a deletion behind them takes its names from.
         let mut wanted = BTreeSet::new();
-        let hidden = all.iter().any(hides_names);
+        let hidden = all.iter().any(Ran::hides_names);
         let mut statements = Vec::new();
         for (text, commands) in parts.iter().rev() {
             let filled_here =
@@ -86,7 +82,7 @@ impl Reach {
             let from_before = |name: &&str| !own.contains(name);
             for arg in commands
                 .iter()
-                .filter(|ran| deletes(ran))
+                .filter(|ran| ran.deletes())
                 .flat_map(|ran| &ran.args)
             {
                 // The numbers of a process name no file that another command printed.
@@ -104,8 +100,8 @@ impl Reach {
                 || loops && inner
                 || commands
                     .iter()
-                    .flat_map(started_on_names)
-                    .any(|ran| deletes(&ran));
+                    .flat_map(Ran::started_on_names)
+                    .any(|ran| ran.deletes());
             if inner || handed {
                 // A heredoc's text stands in no statement.
                 let from = if whole_line.contains("<<") {
@@ -150,21 +146,6 @@ impl Reach {
             .peekable();
         // One in a heredoc stands in no statement.
         own.peek().is_none() || own.any(|statement| statement.inner || statement.handed)
-    }
-}
-
-/// Whether the names that `ran` deletes can't be followed: by a variable that another names, or a text run as a line.
-pub(crate) fn hides_names(ran: &Ran) -> bool {
-    let of_another = |arg: &String| arg.contains("${!") || arg.contains("${(");
-    let removes =
-        |word: &str| REMOVERS.contains(&word.rsplit('/').next().unwrap_or_default());
-    match ran.program == "eval" {
-        true => ran
-            .args
-            .iter()
-            .flat_map(|arg| arg.split_whitespace())
-            .any(removes),
-        false => deletes(ran) && ran.args.iter().any(of_another),
     }
 }
 
