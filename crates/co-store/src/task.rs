@@ -1170,11 +1170,14 @@ impl Task {
             })
     }
 
-    /// The newest note that answers why `row` took longer than its time.
+    /// The newest note by a member who took `row` that answers why it took longer than its time; another member's answer
+    /// is none.
     pub fn late_answer(&self, row: &str) -> Option<Note<'_>> {
-        let answers = self
-            .notes()
-            .filter(|note| note.told.late.as_ref().is_some_and(|late| late.row == row));
+        let holders = self.row_holders.get(row)?;
+        let answers = self.notes().filter(|note| {
+            holders.contains(note.by)
+                && note.told.late.as_ref().is_some_and(|late| late.row == row)
+        });
         answers.last()
     }
 

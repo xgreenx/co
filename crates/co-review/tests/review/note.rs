@@ -107,7 +107,8 @@ fn a_closed_task_takes_no_note() -> Outcome {
 }
 
 /// An answer about a row's time stands as that row's newest, and is no note of the day; one for a row that nobody took is
-/// refused. Breaks: take the answer for the day's second note; or write one for a row nobody took.
+/// refused, and another member's answer stands for none. Breaks: take the answer for the day's second note; write one
+/// for a row nobody took; or let somebody who never took the row answer for it.
 #[test]
 fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
     let desk = Desk::open()?;
@@ -151,6 +152,13 @@ fn an_answer_about_a_row_s_time_stands_at_the_row() -> Outcome {
         &desk.task,
         "A run waited.".into(),
         late(TimePart::Queues),
+        bare
+    )?);
+    let mut other = desk.co("architect");
+    assert!(!other.tell_owner(
+        &desk.task,
+        "Not my row.".into(),
+        late(TimePart::Work),
         bare
     )?);
     let task = desk.store().load(&desk.task)?;
