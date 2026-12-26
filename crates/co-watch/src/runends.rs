@@ -235,7 +235,13 @@ impl Duty for RunEnds {
         self.room.moved(Part::Runs);
         // A run that was over at the last pass is over for good.
         let news = |id| told.open.contains(&id) || told.last.is_none_or(|last| id > last);
-        let (open, over): (Vec<_>, Vec<_>) = self.runs.only(news)?.into_iter().partition(|seen| seen.state.open());
+        let next = told.last.map_or(0, |last| last + 1);
+        let from = told.open.first().map_or(next, |open| next.min(*open));
+        let (open, over): (Vec<_>, Vec<_>) = self
+            .runs
+            .only(from, news)?
+            .into_iter()
+            .partition(|seen| seen.state.open());
         // The first pass tells of nothing: what is over then ended before anybody asked.
         let ended = if told.last.is_some() { over.as_slice() } else { &[] };
         // Whoever is no member has no address.
