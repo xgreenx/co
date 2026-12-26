@@ -70,6 +70,7 @@ impl Writes {
             let giver = Giver {
                 asking: &asking,
                 directory: &members.directory,
+                store: self.store.reading(),
             };
             Ok::<_, NotApplied>(giver.may(handed)?)
         });

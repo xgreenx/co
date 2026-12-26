@@ -3,10 +3,16 @@
 //! A line names the member who hands it in, and one table says which roles may hand in its kind. The rules that go by
 //! the state of a task, such as whose row it is, stand in the commands.
 
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
+
 use co_core::{
     Body,
     Event,
     MANAGER,
+    RoleKey,
     TEAM_LEAD,
     WATCHER,
     company::OWNER_WORD,
@@ -18,12 +24,17 @@ use co_store::{
         Directory,
         Session,
     },
+    steps::StepRow,
     store::{
         CURRENT,
         Hand,
         Handed,
+        ReadStore,
     },
-    task::Task,
+    task::{
+        Task,
+        TaskFile,
+    },
 };
 use serde::{
     Deserialize,
@@ -32,6 +43,11 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    answers::{
+        AnswerLog,
+        AnswerRow,
+        OWN_FILES,
+    },
     plan::HandFile,
     step::AUTO,
 };
@@ -111,6 +127,19 @@ pub enum NotHanded {
     },
 }
 
+impl NotHanded {
+    fn unread(path: &str, why: impl fmt::Display) -> NotHanded {
+        NotHanded::Unread {
+            path: path.to_owned(),
+            why: why.to_string(),
+        }
+    }
+
+    fn unknown(path: &str) -> NotHanded {
+        NotHanded::unread(path, "no kind that co knows")
+    }
+}
+
 /// What a line outside a task's log says of itself.
 #[derive(Deserialize)]
 struct Said {
@@ -128,7 +157,12 @@ impl Hands {
         match body {
             // co itself writes one for a request that is linked before triage.
             Body::Routed(routed) if routed.note.starts_with(AUTO) => Hands::Any,
+            // The word that sets it is the owner's own, which the daemon hears; whoever has the owner asked again takes
+            // nothing.
+            Body::MergesWithoutOwner(set) if set.word.is_some() => Hands::Daemon,
+            Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
             Body::Assigned(_)
+            | Body::MergesWithoutOwner(_)
             | Body::Routed(_)
             | Body::ReposAdded(_)
             | Body::ReposRemoved(_)
@@ -191,7 +225,6 @@ impl Hands {
             | Body::PieceNamed(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_)
-            | Body::MergesWithoutOwner(_)
             | Body::KeptBack(_)
             | Body::Chatted(_)
             | Body::Told(_) => Hands::Any,
@@ -208,12 +241,15 @@ impl Hands {
         }
     }
 
-    /// The roles that may write a task's file `path` whole. The commands let a member change its own row of the plan.
+    /// The roles that may write a task's file `path` whole. The commands let a member change its own row of the plan, and
+    /// print the page of the decisions anew with a step it takes.
     fn of_file(path: &str) -> Hands {
         let named = path.split_once('/').map_or("", |(_, name)| name);
         let file = HandFile::ALL.into_iter().find(|file| file.name() == named);
         match file {
-            None | Some(HandFile::Plan) => Hands::Any,
+            Some(HandFile::Plan) => Hands::Any,
+            None if named == TaskFile::Decisions.name() => Hands::Any,
+            None => Hands::Daemon,
             Some(file) if file.writers().contains(&TEAM_LEAD) => Hands::Leads,
             Some(_) => Hands::Manager,
         }
@@ -226,13 +262,15 @@ pub struct Giver<'g> {
     pub asking: &'g Asking,
     /// Every member.
     pub directory: &'g Directory,
+    /// The store, whose lines a write may repeat.
+    pub store: &'g ReadStore,
 }
 
 impl Giver<'_> {
     /// Refused where a line of `handed` names another writer, or is of a kind that no role of this member may hand in.
     pub fn may(&self, handed: &Handed) -> Result<(), NotHanded> {
         for (path, line) in handed.lines() {
-            self.may_line(path, line)?;
+            self.may_line(handed, path, line)?;
         }
         for (path, _) in handed.whole() {
             self.holds(Hands::of_file(path), path, "whole")?;
@@ -240,49 +278,119 @@ impl Giver<'_> {
         Ok(())
     }
 
-    fn may_line(&self, path: &str, line: &str) -> Result<(), NotHanded> {
-        let unread = |why: String| NotHanded::Unread {
-            path: path.to_owned(),
-            why,
-        };
+    fn may_line(&self, handed: &Handed, path: &str, line: &str) -> Result<(), NotHanded> {
         let Some((folder, name)) = path.split_once('/') else {
+            return self.holds(Hands::Daemon, path, "");
+        };
+        if !Task::is_id(folder) {
+            return self.may_said(folder, path, line);
+        }
+        if name == CURRENT {
+            return self.may_event(path, line);
+        }
+        if name == TaskFile::Steps.name() {
+            return self.may_step(handed, folder, path, line);
+        }
+        if name.starts_with(OWN_FILES) {
+            return self.may_answer(folder, path, line);
+        }
+        // A thread or a hand file holds text.
+        match name.ends_with(".md") {
+            true => Ok(()),
+            false => self.holds(Hands::Daemon, path, ""),
+        }
+    }
+
+    fn may_event(&self, path: &str, line: &str) -> Result<(), NotHanded> {
+        let event =
+            Event::from_json(line).map_err(|error| NotHanded::unread(path, error))?;
+        let event = event.ok_or_else(|| NotHanded::unknown(path))?;
+        self.is(path, &event.session)?;
+        // A manager gives the verdict of a subagent it ran, which the line names.
+        if let Body::Verdict(verdict) = &event.body
+            && !self.has(verdict.role.as_str())
+            && (verdict.name.is_empty() || !self.has(MANAGER))
+        {
+            return Err(self.poses(&verdict.role));
+        }
+        self.holds(Hands::of(&event.body), path, event.body.kind())
+    }
+
+    /// A line of a task's steps. A row under a new name takes over the marks that others set, each as it stands.
+    fn may_step(
+        &self,
+        handed: &Handed,
+        task: &str,
+        path: &str,
+        line: &str,
+    ) -> Result<(), NotHanded> {
+        let unread = |error: serde_json::Error| NotHanded::unread(path, error);
+        let row: StepRow = serde_json::from_str(line).map_err(unread)?;
+        if !row.is_known() {
+            return Err(NotHanded::unknown(path));
+        }
+        let Err(another) = self.is(path, row.session()) else {
             return Ok(());
         };
-        if Task::is_id(folder) && name == CURRENT {
-            let event =
-                Event::from_json(line).map_err(|error| unread(error.to_string()))?;
-            let event =
-                event.ok_or_else(|| unread("no kind that co knows".to_owned()))?;
-            self.is(path, &event.session)?;
-            // A manager gives the verdict of a subagent it ran, which the line names.
-            if let Body::Verdict(verdict) = &event.body
-                && !self.has(verdict.role.as_str())
-                && (verdict.name.is_empty() || !self.has(MANAGER))
-            {
-                return Err(NotHanded::Role {
-                    role: verdict.role.as_str().to_owned(),
-                    member: self.name(),
-                });
+        let mut from = BTreeSet::from([task.to_owned()]);
+        for (_, line) in handed.lines().filter(|(at, _)| *at == path) {
+            let beside: StepRow = serde_json::from_str(line).map_err(unread)?;
+            from.extend(beside.was().iter().map(|row| row.task.to_string()));
+        }
+        for task in from {
+            let standing = StepRow::all(self.store, &task)
+                .map_err(|error| NotHanded::unread(path, error))?;
+            if standing.iter().any(|standing| row.repeats(standing)) {
+                return Ok(());
             }
-            return self.holds(Hands::of(&event.body), path, event.body.kind());
         }
-        if Task::is_id(folder) && !name.ends_with(".jsonl") {
-            // A thread or a hand file holds text.
-            return Ok(());
+        Err(another)
+    }
+
+    /// A line of a pull request's questions and answers. The first one brings along those of `answers.jsonl`, whoever
+    /// wrote them.
+    fn may_answer(&self, task: &str, path: &str, line: &str) -> Result<(), NotHanded> {
+        let row: AnswerRow =
+            serde_json::from_str(line).map_err(|error| NotHanded::unread(path, error))?;
+        if !row.is_known() {
+            return Err(NotHanded::unknown(path));
         }
+        if let Err(another) = self.is(path, row.session()) {
+            let standing = AnswerLog::shared(self.store, task)
+                .map_err(|error| NotHanded::unread(path, error))?;
+            return match standing.contains(&row) {
+                true => Ok(()),
+                false => Err(another),
+            };
+        }
+        match row.role() {
+            // A manager reviews by a subagent it ran.
+            Some(role) if !self.has(role.as_str()) && !self.has(MANAGER) => {
+                Err(self.poses(role))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A line of the log of `folder`, outside every task.
+    fn may_said(&self, folder: &str, path: &str, line: &str) -> Result<(), NotHanded> {
         let said: Said =
-            serde_json::from_str(line).map_err(|error| unread(error.to_string()))?;
+            serde_json::from_str(line).map_err(|error| NotHanded::unread(path, error))?;
         if folder != "staff" || said.kind.as_deref() == Some("began") {
             said.session.iter().try_for_each(|by| self.is(path, by))?;
         }
         if let Some(by) = &said.by {
             self.is(path, by)?;
         }
-        if Task::is_id(folder) {
-            return Ok(());
-        }
         let kind = said.kind.unwrap_or_default();
         self.holds(Hands::of_log(folder, &kind), path, &kind)
+    }
+
+    fn poses(&self, role: &RoleKey) -> NotHanded {
+        NotHanded::Role {
+            role: role.as_str().to_owned(),
+            member: self.name(),
+        }
     }
 
     /// Refused where `by` names somebody else: another member by its name or its session, the owner or the watcher, or a

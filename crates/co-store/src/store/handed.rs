@@ -26,6 +26,7 @@ use serde::{
 };
 
 use super::{
+    CURRENT,
     ReadStore,
     Store,
     StoreError,
@@ -35,7 +36,10 @@ use super::{
         Writing,
     },
 };
-use crate::task::Task;
+use crate::task::{
+    Task,
+    TaskFile,
+};
 
 /// How long a command decides anew because a file moved, before it gives up.
 const ANEW: Duration = Duration::from_secs(20);
@@ -43,7 +47,8 @@ const ANEW: Duration = Duration::from_secs(20);
 /// The longest a step's name in a commit's subject is.
 const KIND: usize = 200;
 
-/// A decided write as data: what it was decided from, and what it changes.
+/// A decided write as data: what it was decided from, and what it changes. A task's `status.md` is none of it: the
+/// publisher of the one who applies it makes that from the log.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Handed {
@@ -55,8 +60,6 @@ pub struct Handed {
     added: Vec<(String, String)>,
     /// The new text of each file written whole.
     replaced: Vec<(String, String)>,
-    /// Each task's `status.md` as the write leaves it, by the task's id, where no publisher writes it.
-    status: BTreeMap<String, String>,
     /// What each part of it did, for the commit's subject.
     kinds: Vec<String>,
 }
@@ -83,6 +86,9 @@ pub enum NotOurs {
     /// A text goes over a file that the write did not read.
     #[error("{0:?} is written whole and was not read")]
     Unread(String),
+    /// Lines go to a text of a task that stands, which a command writes whole.
+    #[error("{0:?} is a text of a task that stands, and only a new task's begins so")]
+    Standing(String),
     /// Lines that do not end.
     #[error("what goes to {0:?} ends in half a line")]
     Unended(String),
@@ -210,16 +216,11 @@ impl Handed {
                 let whole = replaced.iter().any(|(whole, _)| *whole == path);
                 (counted || whole).then_some((path, stamp))
             });
-        let mut status = BTreeMap::new();
-        for (task, data) in &write.status {
-            status.insert(task.clone(), text(task, data)?);
-        }
         Ok(Some(Handed {
             read: read.collect(),
             names: seen.names,
             added,
             replaced,
-            status,
             kinds: write.kinds.clone(),
         }))
     }
@@ -242,8 +243,12 @@ impl Handed {
     fn sound(&self) -> Result<(), NotOurs> {
         for (path, text) in &self.added {
             let appended = Store::kept(path) == Some(Kept::Appended);
-            if !Handed::plain(path) || !(appended || Handed::by_hand(path)) {
+            let grows = appended && !Handed::is_closed(path);
+            if !Handed::plain(path) || !(grows || Handed::by_hand(path)) {
                 return Err(NotOurs::Path(path.clone()));
+            }
+            if !appended && !self.begins_task_of(path) {
+                return Err(NotOurs::Standing(path.clone()));
             }
             if appended && !text.ends_with('\n') {
                 return Err(NotOurs::Unended(path.clone()));
@@ -256,9 +261,6 @@ impl Handed {
             if !self.read.contains_key(path) {
                 return Err(NotOurs::Unread(path.clone()));
             }
-        }
-        if let Some(task) = self.status.keys().find(|task| !Task::is_id(task)) {
-            return Err(NotOurs::Path(task.clone()));
         }
         if let Some(path) = self.read.keys().find(|path| !Handed::plain(path)) {
             return Err(NotOurs::Path(path.clone()));
@@ -274,14 +276,24 @@ impl Handed {
     }
 
     /// Whether `path` is spelt in the letters the store's files have and stays in the store: it ends up in a stream of
-    /// commands for git, where a line end would begin another.
+    /// commands for git, where a line end would begin another. Capitals stand in a task's id alone, since a disk that
+    /// ignores case opens `T-0001/Intake.md` as `T-0001/intake.md`.
     fn plain(path: &str) -> bool {
+        let small =
+            |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b);
         path.split('/').all(|part| {
-            !part.is_empty()
-                && !part.starts_with('.')
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            let spelt = !part.is_empty() && !part.starts_with('.');
+            Task::is_id(part) || spelt && part.bytes().all(small)
+        })
+    }
+
+    /// Whether `path` is a log that no command adds to: an older part, which the store itself cuts off, or a task's
+    /// `answers.jsonl` of an earlier version.
+    fn is_closed(path: &str) -> bool {
+        path.split_once('/').is_some_and(|(folder, name)| {
+            let log = !name.contains('/') && name.ends_with(".jsonl");
+            log && name != CURRENT
+                && !(Task::is_id(folder) && name == TaskFile::Steps.name())
         })
     }
 
@@ -290,6 +302,24 @@ impl Handed {
         path.split_once('/').is_some_and(|(task, name)| {
             Task::is_id(task) && !name.contains('/') && name.ends_with(".md")
         }) && Store::kept(path).is_none()
+    }
+
+    /// Whether it writes the log of the task whose file `path` is.
+    fn begins_task_of(&self, path: &str) -> bool {
+        let task = path.split_once('/').map_or("", |(task, _)| task);
+        let log = format!("{task}/{CURRENT}");
+        self.added.iter().any(|(path, _)| *path == log)
+    }
+
+    /// The first text of a task it adds to where the task stands already: its creation alone writes texts so.
+    fn adds_to_standing(&self, store: &ReadStore) -> Result<Option<String>, StoreError> {
+        for (path, _) in self.added.iter().filter(|(path, _)| Handed::by_hand(path)) {
+            let task = path.split_once('/').map_or("", |(task, _)| task);
+            if store.standing_at(&format!("{task}/{CURRENT}"))?.is_some() {
+                return Ok(Some(path.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// The first of what it was decided from that is another now.
@@ -348,6 +378,9 @@ impl Store {
             if let Some(path) = handed.moved(self)? {
                 return Ok(Hand::Moved(path));
             }
+            if let Some(path) = handed.adds_to_standing(self)? {
+                return Err(NotOurs::Standing(path).into());
+            }
             allowed(handed)?;
             write.fill(handed)?;
             Ok(Hand::Kept)
@@ -356,26 +389,13 @@ impl Store {
 }
 
 impl Write<'_> {
-    /// Takes in what `handed` changes. A link at a file or at a folder above it is refused, so it lands in the store.
+    /// Takes in what `handed` changes.
     fn fill(&mut self, handed: &Handed) -> Result<(), StoreError> {
-        let paths = handed.added.iter().chain(&handed.replaced);
-        for (path, _) in paths {
-            let mut place = self.store.root.clone();
-            for part in path.split('/') {
-                place.push(part);
-                if place.is_symlink() {
-                    return Err(StoreError::NotOwnFile { path: place });
-                }
-            }
-        }
         for (path, text) in &handed.added {
             self.add(path, text)?;
         }
         for (path, text) in &handed.replaced {
             self.write_whole(path, text)?;
-        }
-        for (task, text) in &handed.status {
-            self.status.insert(task.clone(), text.clone().into_bytes());
         }
         self.kinds.extend(handed.kinds.iter().cloned());
         Ok(())

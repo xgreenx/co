@@ -304,14 +304,15 @@ fn a_command_writes_by_itself_where_nobody_takes_writes() -> Outcome {
 }
 
 /// Breaks: take a path with a line end, which begins a command of its own in git's stream; one that climbs out, or is
-/// hidden; a file that co makes from others; a log's text put whole; or half a line.
+/// hidden; one in capitals, which some disks find as another; a file that co makes from others; an older part of a log;
+/// a log's text put whole; a text for a task without its log; or half a line.
 #[test]
 fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
     let folder = TaskFolder::open();
     let applier = Store::folder(folder.root());
     let payload = |added: &str, replaced: &str, kinds: &str| -> Handed {
         serde_json::from_str(&format!(
-            "{{\"read\":{{\"gripes/events.jsonl\":null}},\"names\":null,\"added\":[{added}],\"replaced\":[{replaced}],\"status\":{{}},\"kinds\":[{kinds}]}}"
+            "{{\"read\":{{\"gripes/events.jsonl\":null}},\"names\":null,\"added\":[{added}],\"replaced\":[{replaced}],\"kinds\":[{kinds}]}}"
         ))
         .expect("a write's form")
     };
@@ -322,6 +323,13 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         payload(r#"[".git/config","x\n"]"#, "", ""),
         payload(r#"["T-0001/status.md","x\n"]"#, "", ""),
         payload(r#"["page/events.txt","x\n"]"#, "", ""),
+        payload(r#"["Gripes/events.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["T-0001/Events.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["T-0001/events-0001.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["T-0001/events-9999.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["T-0001/answers.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["messages/0001.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["T-0001/intake.md","mine"]"#, "", ""),
         payload(r#"["gripes/events.jsonl","{}"]"#, "", ""),
         payload("", r#"["gripes/events.jsonl",""]"#, ""),
         payload("", r#"["T-0001/plan.md","mine"]"#, ""),
@@ -334,8 +342,86 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
             "{handed:?}: {taken:?}"
         );
     }
+    let whole = payload("", r#"["T-0001/Intake.md","mine"]"#, "");
+    let taken = applier.take(&whole, |_| Ok::<_, Wrong>(()));
+    assert!(
+        matches!(taken, Err(Wrong::Shape(NotOurs::Path(_)))),
+        "{taken:?}"
+    );
     let good = payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\"");
     assert_eq!(applier.take(&good, |_| Ok::<_, Wrong>(()))?, Hand::Kept);
+    Ok(())
+}
+
+/// Breaks: let a payload say what a task's `status.md` holds; or let lines go to the end of a text that stands, where the
+/// owner's words are.
+#[test]
+fn a_payload_adds_nothing_to_the_texts_of_a_standing_task() -> Outcome {
+    let folder = TaskFolder::open();
+    let task = folder.create("one", &session("local_a")).id;
+    let status = format!(
+        r#"{{"read":{{}},"names":null,"added":[["gripes/events.jsonl","{{}}\n"]],"replaced":[],"status":{{"{task}":"mine"}},"kinds":[]}}"#
+    );
+    assert!(serde_json::from_str::<Handed>(&status).is_err());
+
+    let line = serde_json::to_string("{}\n")?;
+    let added = format!(
+        r#"[["{task}/events.jsonl",{line}],["{task}/intake.md","He said more."]]"#
+    );
+    let handed: Handed = serde_json::from_str(&format!(
+        r#"{{"read":{{}},"names":null,"added":{added},"replaced":[],"kinds":[]}}"#
+    ))?;
+    let before = fs::read(folder.root().join(&task).join("events.jsonl"))?;
+    let applier = Store::folder(folder.root());
+    let taken = applier.take(&handed, |_| Ok::<_, Wrong>(()));
+    assert!(
+        matches!(taken, Err(Wrong::Shape(NotOurs::Standing(_)))),
+        "{taken:?}"
+    );
+    let after = fs::read(folder.root().join(&task).join("events.jsonl"))?;
+    assert_eq!(before, after);
+    Ok(())
+}
+
+/// Breaks: go by the path again once the folder was looked at; for a new line, a new text, or a write taken back.
+#[test]
+fn a_folder_that_turns_into_a_link_meanwhile_leads_no_write_out() -> Outcome {
+    let folder = TaskFolder::open();
+    let task = folder.create("one", &session("local_a")).id;
+    let outside = folder.suite().root().join("outside");
+    let store = Store::folder(folder.root());
+    store.write(|write| write.add_rows(&[Line { text: "in" }], "said"))?;
+    let turn = |name: &str| -> std::io::Result<()> {
+        let own = folder.root().join(name);
+        fs::rename(&own, &outside)?;
+        symlink(&outside, &own)
+    };
+    let back = |name: &str| -> std::io::Result<()> {
+        let own = folder.root().join(name);
+        fs::remove_file(&own)?;
+        fs::rename(&outside, &own)
+    };
+
+    let line = store.write(|write| {
+        write.add_rows(&[Line { text: "out" }], "said")?;
+        turn("gripes").expect("the folder turns into a link");
+        Ok::<_, StoreError>(())
+    });
+    assert!(line.is_err(), "{line:?}");
+    back("gripes")?;
+    assert_eq!(store.read_log("gripes")?, "{\"text\": \"in\"}\n");
+
+    let plan = folder.root().join(&task).join("plan.md");
+    let before = fs::read(&plan)?;
+    let text = store.write(|write| {
+        let new = |_: &str| Ok::<_, StoreError>("mine".to_owned());
+        write.replace(&task, TaskFile::Plan, new, "plan")?;
+        turn(&task).expect("the folder turns into a link");
+        Ok::<_, StoreError>(())
+    });
+    assert!(text.is_err(), "{text:?}");
+    back(&task)?;
+    assert_eq!(fs::read(&plan)?, before);
     Ok(())
 }
 
