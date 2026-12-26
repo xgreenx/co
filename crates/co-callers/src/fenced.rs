@@ -137,8 +137,8 @@ pub(crate) enum Step {
 }
 
 impl Step {
-    /// What is said of one that failed over code of others, in the form in which cargo tells an error. The project's own code writes what cargo
-    /// says, so none of that is told.
+    /// What is said of one that failed over code of others, in the form in which cargo tells an error. Their code writes what
+    /// cargo says, so none of that is told.
     fn failed(self) -> &'static str {
         match self {
             Step::Fetch => {
