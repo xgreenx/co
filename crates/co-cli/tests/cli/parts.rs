@@ -9,6 +9,7 @@ use std::{
 use co_cli::cmd::daemon::parts::Parts;
 use co_core::Build;
 use co_fixtures::logs::Warnings;
+use co_watch::diskspace::Room;
 
 /// Each file with a thing the log says where it does not read.
 const FILES: [(&str, &str); 7] = [
@@ -118,6 +119,23 @@ fn days_are_read_where_the_settings_say_how() -> Result<(), Box<dyn Error>> {
             && line.contains("no day is read")
             && line.contains("left_out")
     };
+    assert!(log.lines().any(told), "{log}");
+    Ok(())
+}
+
+/// A `[room]` that does not read leaves the disk watched by the default room, with an error the leads hear, and stops
+/// no other duty. Break: stop the daemon's start at it.
+#[test]
+fn a_room_that_does_not_read_watches_the_disk_by_the_defaults()
+-> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    fs::write(
+        folder.path().join("checks.toml"),
+        "[room]\nmarks_gb = [20, 40, 48, 54]\n",
+    )?;
+    let (parts, log) = Warnings::during(|| Parts::of(&Build::at(folder.path())));
+    assert_eq!(parts.room, Room::default());
+    let told = |line: &str| line.contains("ERROR") && line.contains("the default room");
     assert!(log.lines().any(told), "{log}");
     Ok(())
 }

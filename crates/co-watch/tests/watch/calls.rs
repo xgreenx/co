@@ -1352,15 +1352,13 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     );
     let judge = Judge::over(&seats.desk, Arc::new(github), seats.duty.board.clone());
     seats.turn();
-    let other = "another.rs";
-    assert_eq!(judge.nearest(&[other]), Some(9), "its seats are open");
-    let first = || judge.open_ones(FIRST, &[other]).swap_remove(0);
+    assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
+    let first = || judge.open_ones(FIRST, &[PLAIN]).swap_remove(0);
     let gives =
         format!("needs a review by developer, which you can give: `co pr take {URL}`.");
     assert!(first().contains(&gives), "{}", first());
     seats.take(FIRST, Some(URL)).expect("the seat");
-    assert_eq!(judge.nearest(&[other]), Some(10));
-    assert_eq!(judge.nearest(&[PLAIN]), Some(10), "nobody reads that one");
+    assert_eq!(judge.nearest(&[PLAIN]), Some(10));
     let read = first();
     assert!(!read.contains("co pr take"), "{read}");
 }

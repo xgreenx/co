@@ -501,7 +501,8 @@ impl AnswerLog {
     }
 
     /// The lines on each of `prs` there, each pull request's as [`AnswerLog::of`] reads them, and the lines of
-    /// `answers.jsonl` on any other.
+    /// `answers.jsonl` on any other. Within a pull request they stand as they were written, which their times may not tell:
+    /// a line gets its time before it waits for its turn to be written.
     fn rows<'p>(
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
