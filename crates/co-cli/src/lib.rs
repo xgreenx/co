@@ -367,12 +367,12 @@ mod gate {
     }
 
     impl Company<'_> {
-        /// The company's store to write, for `checked`'s command: a forward step, a stop or a resolution. A command
+        /// The company's store to write, for `checked`'s command: a forward step, a stop, a resolution or the store's upkeep. A command
         /// that declares `Read` skipped the check of its open messages, so it gets none.
         pub fn store<C>(&self, checked: &Checked<C>) -> Result<&Arc<Store>, Refusal> {
             match checked.level {
                 QueueCheck::Read => Err(Refusal::new("this command only reads, so nothing writes through it.")),
-                QueueCheck::Forward | QueueCheck::Stop(_) | QueueCheck::Resolve => self.writer(),
+                QueueCheck::Forward | QueueCheck::Stop(_) | QueueCheck::Resolve | QueueCheck::Upkeep => self.writer(),
             }
         }
 

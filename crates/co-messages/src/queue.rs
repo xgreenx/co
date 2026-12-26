@@ -182,6 +182,8 @@ pub enum QueueCheck {
     Stop(Stop),
     /// Resolves a queue item, or asks the caller's lead.
     Resolve,
+    /// Never waits on the queue: a process that each write starts, which writes only what the store's logs already say.
+    Upkeep,
     /// Never waits on the queue, and gets the company's store open to read only: a read, or a server launchd starts.
     Read,
 }

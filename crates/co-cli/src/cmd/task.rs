@@ -442,8 +442,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Copy(_)) => QueueCheck::Read,
-            // A process each write starts, which waits on no one's queue.
-            TaskArgs::Publish => QueueCheck::Read,
+            TaskArgs::Publish => QueueCheck::Upkeep,
         }
     }
 
