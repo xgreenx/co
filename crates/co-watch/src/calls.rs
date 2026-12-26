@@ -34,6 +34,7 @@ use co_core::{
     ShortSha as _,
     StaffRow,
     TEAM_LEAD,
+    WATCHER,
 };
 use co_github::{
     Answers,
@@ -421,8 +422,11 @@ impl Words {
         } = open;
         let positions = Turn::positions(slice::from_ref(&vacant.group));
         let whose = match outside {
-            Some(login) => format!("{login}'s, from outside the company"),
-            None => format!("{}'s", members.directory.label(author)),
+            // The program links its own requests by its name, as those of a person outside by theirs.
+            Some(login) if login != WATCHER => {
+                format!("{login}'s, from outside the company")
+            }
+            _ => format!("{}'s", members.directory.label(author)),
         };
         let mut whose = format!("It is {whose}, for {task}, \"{title}\".");
         if let Some(merged) = mends {

@@ -21,6 +21,7 @@ use co_core::{
     Fix,
     Group,
     Left,
+    PrLinked,
     PrMends,
     PrOutside,
     PrRow,
@@ -617,6 +618,25 @@ fn the_member_that_linked_a_request_from_outside_reviews_it_like_any_other() {
         let says = if told == AUTHOR { again } else { older };
         assert!(text.contains(says), "{text}");
     }
+}
+
+/// Break: take the program, which links its own requests by its name, for a person outside.
+#[test]
+fn a_request_of_the_program_itself_is_not_called_one_from_outside() {
+    let mut seats = Seats::of(READY);
+    let url = URL.replace("/pull/9", "/pull/10");
+    let own = PrLinked {
+        url: pull(&url),
+        author: WATCHER.to_owned(),
+    };
+    seats.write(WATCHER, own);
+    let mut github = FakeGitHub::from(READY);
+    READY.add(&url, &mut github);
+    seats.reads(Arc::new(github));
+    let calls = seats.turn();
+    let call = calls.iter().find(|(_, text)| text.contains(&url));
+    let (_, text) = call.expect("a call for it");
+    assert!(text.contains("It is co-watch's, for T-0001,"), "{text}");
 }
 
 /// Breaks: keep the open seats whichever settings they were found by, and the architect hears of it with the next event

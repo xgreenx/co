@@ -159,7 +159,8 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         };
         let told = Part::member(&member).goes_on(|| match read {
             Read::Copied { repo, base, head } => {
-                Told::of(self.compares.compare(repo, (base, head)))
+                let compared = self.compares.compare(repo, (base, head));
+                Told::of(compared.map(Arc::unwrap_or_clone))
             }
             Read::CopiedTexts { repo, paths, at } => {
                 let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
