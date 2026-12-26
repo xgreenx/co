@@ -103,7 +103,8 @@ const NOT_OF_THE_VERSION: [&str; 2] = [ABOUT_THE_DISK, NOBODY_TOOK];
 /// The most a daemon at rest may take of one core, in percent.
 const AT_REST: u32 = 5;
 
-/// What was wrong in a rehearsal. It holds no words, so no caller writes the team lead's message.
+/// What was wrong in a rehearsal. It holds no words, so no caller writes the team lead's message. The version before
+/// sends it to the one that has just gone live, so a kind may be added, and none is renamed or taken out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Fault {
