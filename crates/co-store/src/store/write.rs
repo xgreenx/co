@@ -87,7 +87,7 @@ impl<'s> Write<'s> {
                 folder: R::FILE.name(),
                 source,
             })?;
-            self.add(&format!("{task_id}/{}", R::FILE), &format!("{line}\n"))?;
+            self.add(&format!("{task_id}/{}", row.file()), &format!("{line}\n"))?;
         }
         if !rows.is_empty() {
             self.kinds.push(format!("{task_id}: {kind}"));

@@ -5,8 +5,9 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Clock as _};
+use co_core::{Build, Clock as _, StaffLimits};
 use co_fixtures::clock::Hands;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::TaskFolder;
 use co_messages::button::Sent;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -42,7 +43,7 @@ impl Desk {
             room: Arc::clone(&room),
             staff: Arc::clone(store.reading()) as Arc<_>,
             clock: Arc::new(clock),
-            limits: Arc::default(),
+            settings: settings(StaffLimits::default()),
         };
         Desk {
             room,

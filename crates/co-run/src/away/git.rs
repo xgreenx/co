@@ -4,16 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{At, Command, CommandRunner, Done, Env, GitDir, IfThere as _, Sha, pattern};
 use jiff::Timestamp;
 use regex::Regex;
-use tempfile::TempDir;
 
 use super::Stays;
+use crate::lent::LentRepo;
 
 /// How long git has for each step.
 const DEADLINE: Duration = Duration::from_secs(120);
@@ -295,46 +295,25 @@ impl Git<'_> {
     }
 }
 
-/// The commits of a clone, read from an empty repository of `co`'s own that borrows the clone's objects. Git reads none
-/// of the clone's settings, attributes and hooks there, so no program that they name starts, and it needs no sandbox:
-/// macOS allows none inside the lock that a member's command runs under.
+/// The commits of a clone as another machine gets them, read in a [`LentRepo`].
 pub(crate) struct Objects<'a> {
     git: &'a Git<'a>,
-    /// The empty repository, bare.
-    own: TempDir,
-    /// The folder of the clone's objects.
-    lent: PathBuf,
+    lent: LentRepo<'a>,
 }
 
 impl<'a> Objects<'a> {
     pub(crate) fn of(git: &'a Git<'a>) -> Result<Objects<'a>, Stays> {
         let unmade = |error: &dyn Display| Stays::Here(format!("the commit is not packed: {error}"));
         let shared = GitDir::shared(git.clone, git.runner).map_err(|error| unmade(&error))?;
-        let own = tempfile::tempdir().map_err(|error| unmade(&error))?;
-        let objects = Objects {
+        let empty = LentRepo::empty(git.runner, DEADLINE).map_err(|error| unmade(&error))?;
+        Ok(Objects {
             git,
-            own,
-            lent: shared.join("objects"),
-        };
-        let made = objects.run(&["init", "--quiet", "--bare", "--template=", "."])?;
-        made.checked().map_err(|error| unmade(&error))?;
-        Ok(objects)
+            lent: empty.borrows(&shared.join("objects")),
+        })
     }
 
-    /// Runs git with `words` in the empty repository. It takes no variable of the caller's that git reads.
     fn run(&self, words: &[&str]) -> Result<Done, Stays> {
-        let mut env = Env::current().real().own_git();
-        for (name, value) in [
-            ("GIT_DIR", self.own.path().as_os_str()),
-            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.lent.as_os_str()),
-            ("GIT_NO_LAZY_FETCH", OsStr::new("1")),
-            ("GIT_NO_REPLACE_OBJECTS", OsStr::new("1")),
-        ] {
-            env.0.insert(name.into(), value.to_owned());
-        }
-        let settings = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never"];
-        let command = Command::git(settings.iter().chain(words), DEADLINE);
-        let done = self.git.runner.run(&command.cwd(self.own.path()).env(env));
+        let done = self.lent.git(words);
         done.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
     }
 

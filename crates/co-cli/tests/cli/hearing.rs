@@ -599,6 +599,8 @@ fn the_lock_lists_the_sessions_of_the_members_its_table_names() -> Result<(), Bo
     let dev = BTreeSet::from([DEV.to_owned(), CLAUDE.to_owned()]);
 
     assert_eq!(listed("only = [\"dev-1\"]")?, dev);
+    assert_eq!(listed("only = [\"developer\"]")?, dev);
+    assert_eq!(listed("all-but = [\"developer\", \"manager\"]")?, BTreeSet::new());
     assert!(listed("all-but = [\"dev-9\"]")?.is_superset(&dev));
     assert_eq!(listed("all-but = [\"manager\"]")?, dev);
     assert_eq!(listed("all-but = [\"dev-1\", \"manager\"]")?, BTreeSet::new());

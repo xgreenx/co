@@ -1,0 +1,233 @@
+//! What a change reaches.
+
+use co_core::Sha;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::ops::Range;
+use std::path::Path;
+
+/// A change, from `base` to `head` in the clone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked<'a> {
+    /// The clone that holds both commits.
+    pub clone: &'a Path,
+    /// Where the change left `main`.
+    pub base: Sha,
+    /// The change's last commit.
+    pub head: Sha,
+}
+
+/// What the index answers for a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The names it changes and who calls them.
+    Reaches(Reaches),
+    /// There is no index of `base`, nor of a commit shortly before it.
+    NoIndex {
+        /// The commit whose index is missing.
+        base: Sha,
+    },
+}
+
+/// The names a change changes and who calls them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaches {
+    /// The commit whose index served: the change's head, its base, or one before that.
+    pub index: Sha,
+    /// How many commits the base holds that the index does not know: calls that they added are missing.
+    pub behind: u32,
+    /// The changed names.
+    pub changed: Vec<Changed>,
+    /// The changed names there was no time for.
+    pub left_out: Vec<String>,
+}
+
+/// A changed name that reaches more entry points than this has no trace of its own: it tells nothing of any one.
+pub const WIDE: usize = 40;
+
+/// The entry points that reach a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entries<'r> {
+    /// Each once. First come those that a changed name with few entry points leads to, then old code before new, then the
+    /// shorter trace.
+    pub of: Vec<EntryTraces<'r>>,
+    /// The changed names that more than [`WIDE`] of them reach, each with how many, those with a trace left out.
+    pub wide: Vec<(&'r Changed, usize)>,
+    /// How many further ones there are, at which no trace begins.
+    pub elsewhere: usize,
+}
+
+/// An entry point with its traces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryTraces<'r> {
+    /// The entry point.
+    pub entry: &'r Entry,
+    /// The shortest trace to each changed name that has one, in the order of [`Entries::of`].
+    pub traces: Vec<Trace<'r>>,
+    /// How many further changed names it reaches.
+    pub others: usize,
+}
+
+/// The shortest way between an entry point and a changed name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trace<'r> {
+    /// The changed name.
+    pub to: &'r Changed,
+    /// The way.
+    pub way: &'r Way,
+}
+
+impl Trace<'_> {
+    /// Its place among others: the smaller, the more it tells.
+    fn order(&self) -> (usize, bool, usize) {
+        (self.to.ways.len(), self.to.new, self.way.through.len())
+    }
+}
+
+impl Reaches {
+    /// The entry points, with a trace to each of the names `stricter`; where it is empty, to each that is not
+    /// [`WIDE`].
+    pub fn entries(&self, stricter: &[String]) -> Entries<'_> {
+        let has_trace = |changed: &Changed| match stricter {
+            [] => changed.ways.len() <= WIDE,
+            named => named.contains(&changed.name),
+        };
+        let mut reached: BTreeMap<(Kind, &str), EntryTraces<'_>> = BTreeMap::new();
+        for to in &self.changed {
+            for way in &to.ways {
+                let one = reached
+                    .entry((way.entry.kind, &way.entry.name))
+                    .or_insert_with(|| EntryTraces {
+                        entry: &way.entry,
+                        traces: Vec::new(),
+                        others: 0,
+                    });
+                if has_trace(to) {
+                    one.traces.push(Trace { to, way });
+                } else {
+                    one.others += 1;
+                }
+            }
+        }
+        let all = reached.len();
+        let mut of: Vec<EntryTraces<'_>> = reached.into_values().filter(|one| !one.traces.is_empty()).collect();
+        for one in &mut of {
+            one.traces.sort_by_key(Trace::order);
+        }
+        of.sort_by_key(|one| one.traces.first().map(Trace::order));
+        let wide = self
+            .changed
+            .iter()
+            .filter(|changed| changed.ways.len() > WIDE && !has_trace(changed));
+        Entries {
+            elsewhere: all - of.len(),
+            of,
+            wide: wide.map(|changed| (changed, changed.ways.len())).collect(),
+        }
+    }
+}
+
+/// A name whose code changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changed {
+    /// The name, below its crate: `duty::Duties::start`.
+    pub name: String,
+    /// Whether the change adds it.
+    pub new: bool,
+    /// Where it stands at the change's head.
+    pub at: Place,
+    /// Its lines there, its comment and attributes included.
+    pub body: Range<u32>,
+    /// Everything that names it outside tests, each with its own way; none where no caller is known.
+    pub callers: Vec<Caller>,
+    /// How many functions and constants stand above it in all.
+    pub above: usize,
+    /// The shortest way up to each entry point, the shortest first; none where no entry point is known.
+    pub ways: Vec<Way>,
+}
+
+/// What names a changed name by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caller {
+    /// Where.
+    pub step: Step,
+    /// The shortest way through it to an entry point; none where no entry point is known above it.
+    pub way: Option<Way>,
+}
+
+/// One way from a changed name up to an entry point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Way {
+    /// Where it ends.
+    pub entry: Entry,
+    /// Each caller from the changed name up to the entry point, that one last; none where the changed name is the entry
+    /// point.
+    pub through: Vec<Step>,
+    /// Whether a test goes through it.
+    pub tested: bool,
+}
+
+impl Way {
+    /// Whether one of its steps is unsure.
+    pub fn unsure(&self) -> bool {
+        self.through.iter().any(|step| step.unsure)
+    }
+}
+
+/// Where a person or a program comes into the code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// What it is.
+    pub kind: Kind,
+    /// Its name.
+    pub name: String,
+    /// Where it stands.
+    pub at: Place,
+}
+
+/// The kinds of entry points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// A command that is typed.
+    Command,
+    /// A hook that another program starts.
+    Hook,
+    /// Work that is done at its hour.
+    Duty,
+    /// A question that a daemon or a server answers.
+    Route,
+    /// A button of a page.
+    Button,
+    /// A file whose form is read.
+    FileForm,
+}
+
+/// A caller on a way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The caller's name, below its crate.
+    pub name: String,
+    /// Where it calls the step before it.
+    pub at: Place,
+    /// Its lines at the change's head, its comment and attributes included.
+    pub body: Range<u32>,
+    /// Whether the call goes through a trait or a closure, so that another code may be meant.
+    pub unsure: bool,
+}
+
+/// A line of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Place {
+    /// The file's path in the repository.
+    pub file: String,
+    /// The line, counted from 1.
+    pub line: u32,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.file, self.line)
+    }
+}

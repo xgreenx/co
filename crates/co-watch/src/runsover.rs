@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Routing, RunOver};
+use co_core::RunOver;
 use co_messages::messages::room::Room;
 use co_run::{Runs, RunsError};
+use co_store::settings::Settings;
 use co_store::store::Store;
 use co_store::task::{LoadError, Tasks as _};
 use co_store::{Need, Needed, Stands, What};
@@ -30,7 +31,7 @@ pub struct RunsOver {
     /// The company's messages, whose asks may be parked until a run.
     pub room: Arc<Room>,
     /// The company's routes, as each write to a task takes them.
-    pub routing: Routing,
+    pub settings: Settings,
 }
 
 impl RunsOver {
@@ -81,7 +82,8 @@ impl Duty for RunsOver {
         self.room.meet(&ended.collect::<Vec<_>>(), now.into())?;
         for (run, task) in self.awaited()? {
             if self.over(run) {
-                self.store.came(&task, RunOver { run }.into(), &self.routing)?;
+                self.store
+                    .came(&task, RunOver { run }.into(), &self.settings.now().config.routing)?;
             }
         }
         Ok(Vec::new())

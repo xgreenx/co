@@ -17,7 +17,7 @@ use co_store::hooks::HookFolder;
 use co_web::{WebPage, sample};
 use regex::Regex;
 
-use super::checkout::{Checkout, Within as _};
+use super::checkout::{Checkout, Tables as _, Within as _};
 use super::commands::Texts;
 use super::expected::{Expected, FILE};
 use super::{SecretValue, Setting};
@@ -146,15 +146,11 @@ impl Found {
             read.insert(table);
         }
         let folder = build.path();
-        let unread = |e| Refusal::new(format!("{}: {e}", folder.display()));
-        let mut tables = BTreeSet::new();
-        for entry in fs::read_dir(folder).map_err(unread)? {
-            let name = entry.map_err(unread)?.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".toml") && !read.contains(name.as_str()) {
-                tables.insert(name);
-            }
-        }
-        let nobody = tables.iter().map(|table| {
+        let tables = folder
+            .tables()
+            .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        let nobody = tables.iter().filter(|table| !read.contains(table.as_str()));
+        let nobody = nobody.map(|table| {
             format!("build/{table}: nobody reads it; `read-by` in build/{FILE} names a reader that is no part of co")
         });
         self.wrong.extend(nobody);

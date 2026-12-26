@@ -11,9 +11,10 @@ use co_core::{Acts, DecisionId, MANAGER, PullRequestRef, Refusal, SECURITY_AUDIT
 use co_github::{AskAgain, Gh};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::{IdError, MergeLine};
-use co_messages::queue::{Item, MergeLinesRoute, QueueCheck};
+use co_messages::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, QueueCheck};
 use co_review::company::Company;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading, Trunk};
+use co_store::settings::Settings;
 use co_store::task::Tasks as _;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
@@ -46,7 +47,7 @@ pub struct MergeArgs {
     /// With a link: the head to merge, in full.
     #[arg(long, required_unless_present = "re")]
     at: Option<Sha>,
-    /// With a link: it is a joint request, which merges by a merge commit. A merge line says so itself.
+    /// With a link: it is a joint request, which merges by a merge commit. A merge line at that head says so itself.
     #[arg(long)]
     joint: bool,
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
@@ -134,7 +135,8 @@ impl MergeArgs {
             })
     }
 
-    /// The merges asked, each once, `lines` holding the merge lines of the ids named; and why an id gives none.
+    /// The merges asked, each once, `lines` holding the merge lines of the ids named, or those of the PR that the link names;
+    /// and why an id gives none. A link merges as the line at its head says.
     pub fn requests(&self, lines: &[MergeLine]) -> (Vec<MergeRequest>, Vec<Refusal>) {
         let MergeArgs {
             url,
@@ -158,9 +160,12 @@ impl MergeArgs {
             return (Vec::new(), vec![refusal]);
         }
         let named = url.clone().zip(at.clone()).map(|(pr, sha)| MergeRequest {
+            joint: *joint
+                || lines
+                    .iter()
+                    .any(|line| line.joint && line.pr == pr && line.sha == sha.as_str()),
             pr,
             sha,
-            joint: *joint,
             unnamed: None,
             read: *read,
             decision: *decision,
@@ -216,13 +221,25 @@ impl MergeArgs {
             return Err(Refusal::new("--mends is what one PR mends: name its merge line alone."));
         }
         let lines = match self.re.is_empty() {
-            true => Vec::new(),
+            true => match (&self.url, self.joint) {
+                (Some(pr), false) => {
+                    let daemon = post.place.daemon();
+                    let lines = daemon.and_then(|daemon| Ok(ask::<LastMergeLinesRoute>(daemon, pr, ANSWER)?));
+                    lines.or_else(|why| {
+                        post.out.print(format_args!(
+                            "whether its merge line says --joint is not known: {why}\n"
+                        ))?;
+                        Ok::<_, Refusal>(Vec::new())
+                    })?
+                }
+                (Some(_) | None, _) => Vec::new(),
+            },
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
         };
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
-        let approvals = &co.config.approvals;
-        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)?
+        let settings = Settings::of(co.build)?;
+        let doers = CompanyDoers::installed(github, co.build, &settings, &place.records_home()?, &place.state_dir()?)?
             .signed_by(place.app());
         let mains = place.mains().or_else(|why| {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;

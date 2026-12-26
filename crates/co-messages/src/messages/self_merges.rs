@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use co_core::{PullRequestRef, Repo, Sha};
+use co_core::{At, PullRequestRef, Repo, Sha};
 use co_github::{Act, Seen};
 use co_store::called::called;
 use jiff::Timestamp;
@@ -128,9 +128,10 @@ impl SelfMerges {
         self.at(pr, head).any(|merge| !merge.goes_again())
     }
 
-    /// Whether one on `pr` at `head` was refused and may start once more.
-    pub(crate) fn goes_again(&self, pr: &PullRequestRef, head: &Sha) -> bool {
-        self.at(pr, head).any(StartedMerge::goes_again)
+    /// When the one on `pr` at `head` ended that was refused and may start once more.
+    pub(crate) fn refused_at(&self, pr: &PullRequestRef, head: &Sha) -> Option<At> {
+        let ended = self.at(pr, head).filter_map(|merge| merge.ended.as_ref());
+        ended.filter(|ended| ended.again).map(|ended| ended.at).last()
     }
 
     /// Whether one in `repo` has not ended.

@@ -278,6 +278,56 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
     Ok(())
 }
 
+/// A pattern that no text may have is looked for in each table of `build/`, a new one too, and told with its line. Breaks,
+/// each in turn: pass over a table that the line does not leave out; ask one that it does; count the line from the start of
+/// `between`; take a pattern that is none; leave out a table that is not there; or read one that is a link out of the
+/// checkout.
+#[test]
+fn a_line_forbids_a_pattern_in_every_table_but_some() -> Outcome {
+    let (expected, but) = ("build/expected.toml", "[\"expected.toml\", \"limits.toml\"]");
+    let faults = Checkout::open()?.turned("build/lanes.toml", "", "# ask\n# \"dev-7\" or \"dev-8\"\n")?;
+    let faults = faults.faults()?;
+    for name in ["dev-7", "dev-8"] {
+        let told = format!("build/lanes.toml:2: has \"\\\"{name}\\\"\"");
+        assert!(faults.iter().any(|fault| fault.contains(&told)), "{told}: {faults:#?}");
+    }
+
+    let agent = "agents/reviewer.md";
+    let text = fs::read_to_string(Checkout::open()?.0.path().join(agent))?;
+    let line = 1 + text
+        .lines()
+        .position(|line| line.contains("You change nothing"))
+        .ok_or("the line")?;
+    let lacks = "of = { file = [\"agents/reviewer.md\"] }";
+    let part = format!("{lacks}\nbetween = [\"You change\", \"pull request\"]\nlacks-like = ['no\\w+']");
+    let has = "has = [\"Approve the exact commit you read\", \"You change nothing in the pull request yourself.\"]\n";
+    let checkout = Checkout::open()?
+        .turned(expected, has, "")?
+        .turned(expected, lacks, &part)?;
+    let (faults, told) = (checkout.faults()?, format!("{agent}:{line}: has \"nothing\""));
+    assert!(faults.iter().any(|fault| fault.contains(&told)), "{told}: {faults:#?}");
+
+    for (from, to, told) in [
+        (but, "[\"expected.toml\", \"gone.toml\"]", "build/ has no gone.toml"),
+        (but, "[]", "build/expected.toml:"),
+        ("['\"dev-\\d+\"']", "['(']", "regex parse error"),
+        ("['\"dev-\\d+\"']", "['']", "an empty phrase asks nothing"),
+    ] {
+        let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+
+    let checkout = Checkout::open()?;
+    let outside = tempfile::NamedTempFile::new()?;
+    fs::write(outside.path(), "to = \"dev-7\"\n")?;
+    symlink(outside.path(), checkout.0.path().join("build/fruit.toml"))?;
+    let faults = checkout.faults()?;
+    let told = "build/fruit.toml: it lies outside the checkout";
+    assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    assert!(!faults.iter().any(|fault| fault.contains("dev-7")), "{faults:#?}");
+    Ok(())
+}
+
 /// Breaks: take only the lines that `co hook settings` prints; or take a startup's program from the folder the session
 /// starts in, where a branch can bring one.
 #[test]
@@ -1352,16 +1402,16 @@ const STALE: (&str, &str) = (
 );
 
 /// A merge into the company's repository checks the tree it makes with a freshly fetched main: a head from before a
-/// mend of main merges, one that conflicts with main does not, and one into another repository is not checked. Breaks:
-/// let `HeadCheck::lets` pass every request; or check the head's own tree in place of the merge's.
+/// mend of main merges, one that conflicts with main does not, and one into another repository is not checked; each pass
+/// says so. Breaks: let `HeadCheck::lets` pass every request; check the head's own tree in place of the merge's; or tell
+/// nothing of a pass.
 #[test]
 fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let origin = Origin::open()?;
     let brief = "build/templates/brief/developer.md";
-    assert_eq!(
-        origin.lets(COMPANY, &Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?,)?,
-        Ok(Files::Pass(None))
-    );
+    let passes = |told: Result<Files, String>| matches!(told, Ok(Files::Clean(told)) if told.starts_with("`co settings check` passes at the merge with main "));
+    let main = Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?;
+    assert!(passes(origin.lets(COMPANY, &main)?));
 
     let stale = origin.commit("main~0", brief, STALE.0)?;
     let refused = origin
@@ -1381,7 +1431,7 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         origin.sample.0.path(),
         &["commit", "--quiet", "--all", "--message", "mended"],
     )?;
-    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(Files::Pass(None)));
+    assert!(passes(origin.lets(COMPANY, &behind)?));
 
     let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
     let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
@@ -1403,7 +1453,7 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
     origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
     let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
     let told = origin.lets(COMPANY, &clean)?.map_err(|why| format!("refused: {why}"))?;
-    assert!(matches!(told, Files::Pass(Some(told)) if told.contains(STALE.1)));
+    assert!(matches!(told, Files::Pass(told) if told.contains(STALE.1)));
 
     let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
     let refused = origin.lets(COMPANY, &added)?.expect_err("a new fault stops the merge");

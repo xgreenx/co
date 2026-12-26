@@ -153,8 +153,8 @@ impl Offering for LiveOffers {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         let store = self.store.reading();
         let roster = store.roster()?;
-        let limits = self.build.limits()?;
-        let mut company = self.looks.company();
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
         let MembersNow { busy, turns, rest } = company.members_now(&roster)?;
         let mut round = Round {
             idle: Idle::of(busy, company.awaiting_fresh(&roster)?.into_keys(), &self.machine),
@@ -166,7 +166,7 @@ impl Offering for LiveOffers {
         };
         let offers = rows
             .iter()
-            .map(|one| match Freed::of(one.row.clone(), one.task, &roster, &limits) {
+            .map(|one| match Freed::of(one.row.clone(), one.task, &roster, &set.limits) {
                 Some(freed) => self.offer(one, &freed, &mut round, &mut company),
                 None => Offer::Nobody(None),
             });
@@ -174,7 +174,7 @@ impl Offering for LiveOffers {
     }
 
     fn asks_steps(&self) -> bool {
-        self.looks.company().config.routing.asks_steps
+        self.looks.settings().config.routing.asks_steps
     }
 }
 

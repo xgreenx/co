@@ -46,10 +46,11 @@ use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
 use crate::prs::Hears;
 use co_core::daemon::Serves;
-use co_core::{At, Build, Clock, CompanyRoles, Config, Home, PrState, PullRequestRef, Refusal, Repo, StaffLimits};
+use co_core::{At, Build, Clock, Home, PrState, PullRequestRef, Refusal, Repo};
 use co_github::{Activity, Carry, GitHub, GitHubError, KeptCarry, MainRow, Settlement};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
+use co_store::settings::Settings;
 use co_store::store::ReadStore;
 use co_store::task::Task;
 use jiff::{SignedDuration, Timestamp};
@@ -109,15 +110,12 @@ pub struct WorkerReads<G> {
     pub staff: Arc<KeptStaff>,
     /// The plans, whose rows say whom a merge asks to end one.
     pub plans: Arc<ReadStore>,
-    /// The members these keep off get no notice.
-    pub limits: StaffLimits,
     /// The checks of the PRs, and the GitHub all else is read from, again for each event.
     pub checks: Arc<HeadChecks<G>>,
     /// Who merges each repo's PRs, and which reviews each needs: the managers hear of the owner's merges where he alone
     /// merges.
-    pub config: Config,
-    /// The roles the company has.
-    pub roles: CompanyRoles,
+    /// The members whom its limits keep off get no notice.
+    pub settings: Settings,
     /// The build folder, whose table of what needs a yes is read at each push.
     pub build: Build,
     /// The members' sessions: a notice goes past a member it finds none for.
@@ -132,10 +130,11 @@ impl<G> WorkerReads<G> {
     /// What `read` finds in the tasks and the staff, whom notices reach where a look at the machine says so.
     fn present<T>(&self, read: impl FnOnce(&Index, &Present<'_>) -> T) -> Result<T, Refusal> {
         let reached = self.reach.look();
+        let set = self.settings.now();
         self.staff.read(|index, roster| {
             let present = Present {
                 roster,
-                limits: &self.limits,
+                limits: &set.limits,
                 reached: &*reached,
             };
             read(index, &present)
@@ -188,14 +187,14 @@ impl Notices {
             unlinked.mains,
             Arc::clone(&github),
             Arc::clone(&reads.staff),
-            reads.limits.clone(),
+            reads.settings.clone(),
             Arc::clone(&reads.reach),
         );
         let requests = unlinked.reviews.map(|reviews| {
             Requests::of(
                 reviews,
                 Arc::clone(&reads.staff),
-                reads.limits.clone(),
+                reads.settings.clone(),
                 Arc::clone(&github),
             )
         });
@@ -503,7 +502,7 @@ impl<G: GitHub> Teller<G> {
     fn gone(&self) -> Result<BTreeSet<String>, Untold> {
         self.reads
             .staff
-            .read(|_, roster| roster.gone(&self.reads.limits))
+            .read(|_, roster| roster.gone(&self.reads.settings.now().limits))
             .map_err(|e| {
                 tracing::warn!(error = %e, "co watch.github: who was fired or is off was not read");
                 Untold

@@ -6,13 +6,18 @@ use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Duration;
 
+use co_cli::cmd::run::order::OrderArgs;
 use co_core::company::OWNER;
-use co_core::{At, Home};
+use co_core::{At, Home, RunRef};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::renamed::Renamed;
 use co_fixtures::tasks::{TaskFolder, session};
+use co_github::Seen;
+use co_messages::envelope::MessageId;
+use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, Except, FOLDER};
 use co_store::store::{StoreError, Write};
@@ -20,6 +25,8 @@ use co_store::task::TaskFile;
 use nix::sys::stat::Mode;
 use nix::unistd::mkfifo;
 use tempfile::TempDir;
+
+use crate::msg::Scripted;
 
 /// The moment of each line of the staff log.
 const AT: &str = "2026-12-17T10:00:00+00:00";
@@ -1077,6 +1084,44 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     for id in 1..=3 {
         case.ended(id);
     }
+}
+
+/// A manager's order on a GitHub run goes to the daemon as typed, and prints what GitHub showed; a refusal of
+/// GitHub's ends the command with its words.
+///
+/// Break: send the order as a stop where `co run again` was typed, or wait for the daemon no longer than a read.
+#[test]
+fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
+    let run: RunRef = "https://github.com/ada/company/actions/runs/7".parse().expect("a run");
+    let re: MessageId = "M-0012".parse().expect("a message");
+    let args = || OrderArgs {
+        run: Some(run.clone()),
+        re: Some(re),
+    };
+    let runs = Seen::Runs {
+        link: run.to_string(),
+        waits: false,
+    };
+    let refused = Seen::NotDone {
+        why: "the run goes on".to_owned(),
+    };
+    let daemon = Scripted::new().then(&runs).then(&refused);
+    assert_eq!(args().run(&daemon, OnRun::Again), Ok(format!("runs: {run}\n")));
+    let (asked, waited) = daemon.asked::<RunOrderRoute>(0);
+    assert_eq!(
+        waited,
+        Duration::from_secs(60),
+        "the daemon reads, acts and asks GitHub again"
+    );
+    let typed = RunOrder {
+        does: OnRun::Again,
+        run: Some(run.clone()),
+        re: Some(re),
+    };
+    assert_eq!(asked, typed);
+    let stopped = args().run(&daemon, OnRun::Stop).map_err(|refusal| refusal.to_string());
+    assert_eq!(stopped, Err("not done: the run goes on".to_owned()));
+    assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
 }
 
 /// `co cargo` puts what the queue starts into it, its command read behind options and by its short name, and the run
