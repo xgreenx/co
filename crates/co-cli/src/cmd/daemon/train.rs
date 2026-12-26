@@ -8,7 +8,7 @@ use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::{env, fs, io, thread};
 
-use co_core::{Env, MergeTable, Refusal};
+use co_core::{Env, Refusal};
 use co_github::{Gh, GitHub as _};
 use co_messages::envelope::MergeAsk;
 use co_messages::messages::record::ByItself;
@@ -42,8 +42,6 @@ pub struct LiveDrives {
     pub github: Arc<Gh>,
     /// What sends its merge line.
     pub sends: WatcherSends,
-    /// The test runs that a merge line has to name.
-    pub merges: MergeTable,
     /// The main checkout.
     pub main: PathBuf,
     /// The log of the last call.
@@ -97,9 +95,10 @@ impl Drives for LiveDrives {
 impl LiveDrives {
     /// Links `opened`, a request that changes `files`, sends its merge line `text` and opens it to its reviewers.
     fn offers(&self, Opened { pr, head, .. }: &Opened, files: &[&str], text: &str) -> Result<(), Refusal> {
-        self.looks.company().link_own(&self.row, pr)?;
+        let set = self.looks.settings();
+        self.looks.company(&set).link_own(&self.row, pr)?;
         let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
-        let unnamed = self.merges.unnamed_runs(&pr.repo, files, text);
+        let unnamed = set.config.approvals.merge.unnamed_runs(&pr.repo, files, text);
         let line = MergeAsk {
             pr: pr.clone(),
             sha: head.to_string(),
@@ -135,7 +134,6 @@ impl Daemon {
             looks: self.looks(&common.room, &github, Arc::clone(&common.staff) as _),
             github,
             sends,
-            merges: self.config.approvals.merge.clone(),
             main: self.main.clone(),
             log: Proofs::folder_in(&builds).join(LOG),
         };

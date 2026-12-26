@@ -75,9 +75,10 @@ impl<G: GitHub> Teller<G> {
     /// The member that takes the merge line of `pr` at `head`, by name; none where a review is still to come, no task
     /// tells it, it is over, or its merge line was sent. Untold where the task or GitHub did not read.
     fn merger(&self, pr: &PullRequestRef, linked: &Linked, head: &Sha) -> Result<Option<String>, Untold> {
-        let config = &self.reads.config;
+        let set = self.reads.settings.now();
+        let config = &set.config;
         let reviewed = self.reads.staff.read(|index, roster| {
-            let gone = roster.gone(&self.reads.limits);
+            let gone = roster.gone(&set.limits);
             Reviewed::of(pr, &linked.to, (index, roster), gone, config)
         });
         let reviewed = reviewed.map_err(|e| {

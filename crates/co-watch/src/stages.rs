@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves;
-use co_core::{At, Build, Clock, Config, PrState, PullRequestRef, Refusal, StaffLimits, TaskId, Whole as _};
+use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, TaskId, Whole as _};
 use co_github::{Checks, GitHub};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
 use co_ledger::times::Times;
@@ -21,9 +21,10 @@ use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use co_store::raised::TellsQuestions as _;
 use co_store::roster::Roster;
+use co_store::settings::Settings;
 use co_store::steps::RowSteps;
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use co_store::{Lacks, Next, Requested, Row, RowRequest, Served, Stood, Waits};
 use jiff::Timestamp;
 
@@ -45,12 +46,10 @@ pub struct StageReads<G> {
     pub standings: Arc<OpenRequests>,
     /// Tells the commit of each merge.
     pub github: Arc<G>,
-    /// Which approves a request needs.
-    pub config: Config,
+    /// Which approves a request needs, and who is off the staff.
+    pub settings: Settings,
     /// The settings, whose table of times each ask reads.
     pub build: Build,
-    /// Who is off the staff.
-    pub limits: Arc<StaffLimits>,
     /// What tells of a change of the tasks, and holds the questions that rows wait for.
     pub room: Arc<Room>,
     /// Tells whether this program holds a merge; none for a development build, which passes for the newest.
@@ -153,10 +152,11 @@ impl<G> StageReads<G> {
             Some((pr, standing, standing.ci.as_ref()?))
         });
         let known: Vec<_> = known.collect();
+        let set = self.settings.now();
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
-            let gone = roster.gone(&self.limits);
+            let gone = roster.gone(&set.limits);
             let of =
-                |(pr, ..): &(&PullRequestRef, _, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &self.config);
+                |(pr, ..): &(&PullRequestRef, _, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &set.config);
             known.iter().map(of).collect()
         })?;
         for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
@@ -165,7 +165,7 @@ impl<G> StageReads<G> {
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let left = reviewed.left(&ci.head, &self.config, standing, &mut kept.carried());
+            let left = reviewed.left(&ci.head, &set.config, standing, &mut kept.carried());
             let lacks = match left {
                 Ok(Left::Changes) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups),
@@ -277,7 +277,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             .collect();
         let questions = self.room.of(&ids)?;
         let unread = |error: StoreError| Refusal::new(format!("stages.read: {error}"));
-        let waits = Waits::of(&tasks, |id| self.store.text(id, TaskFile::Plan), &questions);
+        let waits = Waits::of(&tasks, |id| self.store.plan(id), &questions);
         let waits = waits.map_err(unread)?;
 
         let mut rows = Vec::new();

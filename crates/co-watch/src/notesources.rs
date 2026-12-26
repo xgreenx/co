@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Approvals, At, NoteId, Repo, WATCHER};
+use co_core::{At, NoteId, Repo, WATCHER};
 use co_github::{GitHub, GitHubError};
 use co_ledger::Signature;
 use co_ledger::notes::{Move, Moving, Notes, Quotation, Source};
+use co_store::settings::Settings;
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -26,7 +27,7 @@ pub struct NoteSources<G> {
     /// Where the files are read.
     pub github: Arc<G>,
     /// The patterns no line of the notes log may hold.
-    pub approvals: Approvals,
+    pub settings: Settings,
 }
 
 /// What the note sources duty keeps between passes.
@@ -127,7 +128,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
                         by: WATCHER,
                         at: At::from(now),
                     };
-                    let (_, line) = notes.move_to(id, moving, signature, &self.approvals)?;
+                    let (_, line) = notes.move_to(id, moving, signature, &self.settings.now().config.approvals)?;
                     lines.push(line);
                 }
             }

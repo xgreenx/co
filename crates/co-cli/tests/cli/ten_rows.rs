@@ -246,7 +246,7 @@ impl Case {
         let tasks = reading.tasks().expect("the tasks").tasks;
         let id: TaskId = self.task.parse().expect("an id");
         let questions = (*self.duty.room).of(&[id]).expect("its questions");
-        let waits = Waits::of(&tasks, |id| reading.text(id, TaskFile::Plan), &questions);
+        let waits = Waits::of(&tasks, |id| reading.plan(id), &questions);
         let waits = waits.expect("the plans");
         let rows = waits.rows(&self.task).iter();
         rows.map(|row| format!("{} {}", row.id(), waits.state(&self.task, row)))
@@ -289,7 +289,9 @@ impl Case {
             on_the_way: &OnTheWay::default(),
             now: Timestamp::now(),
         };
-        let piece = self.duty.offers.looks.company().next_piece(&looking);
+        let looks = &self.duty.offers.looks;
+        let set = looks.settings();
+        let piece = looks.company(&set).next_piece(&looking);
         Some(piece.expect("a look")?.row.id().to_owned())
     }
 

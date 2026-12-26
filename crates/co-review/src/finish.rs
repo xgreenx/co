@@ -14,7 +14,7 @@ use co_messages::envelope::MessageId;
 use co_store::called::called;
 use co_store::order::Subtask;
 use co_store::roster::Roster;
-use co_store::task::{Task, TaskFile, Tasks};
+use co_store::task::{Task, Tasks};
 use co_store::{LastPlanned, Plan, Row, Wait, Waits};
 use jiff::Timestamp;
 
@@ -490,11 +490,7 @@ impl Company<'_> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
         let task = store.load(task_id.as_str())?;
-        let row = Company::one_row(
-            task_id,
-            &Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()),
-            &words,
-        )?;
+        let row = Company::one_row(task_id, &*store.plan(&task.id)?, &words)?;
         let linked = task.prs.keys().cloned();
         let given = match how {
             How::Done(done) => done.results,
@@ -520,12 +516,8 @@ impl Company<'_> {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
             let tasks = write.tasks()?.tasks;
-            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), &told)?;
-            let row = Company::one_row(
-                task_id,
-                &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
-                &words,
-            )?;
+            let before = Waits::of(&tasks, |id| write.plan(id), &told)?;
+            let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
             let owner = self.owner_ended(&task, &staff, &row, how)?;
             if row.closed() {
                 let at = task.events.iter().rev().find_map(|event| match &event.body {
@@ -624,7 +616,7 @@ impl Company<'_> {
             };
             let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), &told)?;
+            let after = Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &told)?;
             let kept = Kept {
                 task: task_id.as_str(),
                 row: &row,

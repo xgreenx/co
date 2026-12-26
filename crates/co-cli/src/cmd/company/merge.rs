@@ -14,6 +14,7 @@ use co_messages::messages::record::{IdError, MergeLine};
 use co_messages::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, QueueCheck};
 use co_review::company::Company;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging, Reading, Trunk};
+use co_store::settings::Settings;
 use co_store::task::Tasks as _;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
@@ -237,8 +238,8 @@ impl MergeArgs {
         };
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
-        let approvals = &co.config.approvals;
-        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)?
+        let settings = Settings::of(co.build)?;
+        let doers = CompanyDoers::installed(github, co.build, &settings, &place.records_home()?, &place.state_dir()?)?
             .signed_by(place.app());
         let mains = place.mains().or_else(|why| {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;

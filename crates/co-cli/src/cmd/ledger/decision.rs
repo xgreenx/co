@@ -28,12 +28,11 @@ use co_review::holds::Untold;
 use co_review::new_features::{Named, NewFeatures, Touches};
 use co_review::plan::Planned;
 use co_review::split::SplitAnswer;
-use co_store::Plan;
 use co_store::log::LogRow as _;
 use co_store::roster::Roster;
 use co_store::spec::FeatureName;
 use co_store::store::Write;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 
 pub use asked::Asked;
 pub use confirm::DecisionConfirm;
@@ -561,7 +560,7 @@ impl Office<'_> {
         let Some(Level::Task { task, rows }) = decision.reach.as_ref().map(|reach| reach.level()) else {
             return Ok(Vec::new());
         };
-        let plan = Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str());
+        let plan = self.store.plan(task.as_str())?;
         let its: Vec<_> = plan
             .rows()
             .into_iter()

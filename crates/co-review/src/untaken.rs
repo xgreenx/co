@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::{At, Body, PieceNamed, Refusal, TaskId};
+use co_store::Row;
 use co_store::roster::{Member, Roster};
-use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row};
+use co_store::task::{Task, Tasks as _};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError, not_one};
@@ -98,7 +98,7 @@ impl Company<'_> {
         let member = self.standing(&*self.staff()?)?.session.clone();
         let store = self.store;
         store.write(|write| {
-            let named = Plan::from(write.text(task.as_str(), TaskFile::Plan)?.as_str()).named(words);
+            let named = write.plan(task.as_str())?.named(words);
             let [row] = &named[..] else {
                 return Err(not_one(task, words, &named).into());
             };

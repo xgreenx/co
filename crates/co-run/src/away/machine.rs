@@ -18,7 +18,7 @@ use co_core::{AsSeen as _, Repo, Sha, Whole as _, pattern};
 use regex::Regex;
 use serde::Serialize;
 
-use super::door::{JOB, Pieces, Side, relay};
+use super::door::{JOB, Pieces, REFUSED, Relayed, Side, relay};
 use super::{Job, Stays};
 
 /// What the machine says while every place is taken: how many calls came earlier.
@@ -156,8 +156,9 @@ impl Machine {
         }
     }
 
-    /// Makes the call for the process at the other end of `caller`, which decides what goes over.
-    pub fn relays(&self, caller: &UnixStream) -> io::Result<()> {
+    /// Makes the call for the process at the other end of `caller`, which decides what goes over, and answers what it came
+    /// to.
+    pub fn relays(&self, caller: &UnixStream) -> io::Result<Relayed> {
         match &self.call {
             Reach::Program(call) => relay(&mut Machine::command(call)?, caller),
             Reach::Door(_) => Err(io::Error::other("a call goes through one door")),
@@ -237,7 +238,7 @@ impl Machine {
                 let first = told
                     .ok()
                     .and_then(|()| heard.place(waits))
-                    .ok_or_else(Machine::closed)?;
+                    .ok_or_else(|| call.closed())?;
                 let base = BASE.captures(&first).ok_or_else(|| Machine::untaken(&first))?;
                 let base = base.get(1).and_then(|base| base.as_str().parse().ok());
                 files(base.as_ref())?
@@ -389,6 +390,16 @@ impl Call {
         }
     }
 
+    /// Why a call that ended without a word sends the run elsewhere.
+    fn closed(&self) -> Stays {
+        match self {
+            Call::Door { code, .. } if *code.lock().whole() == Some(REFUSED) => {
+                Stays::Shut("the other machine refuses the sign-in".to_owned())
+            }
+            Call::Child(_) | Call::Door { .. } => Machine::closed(),
+        }
+    }
+
     /// The lines that `out` says, a very long one in pieces.
     fn lines(out: impl Read + Send + 'static) -> Receiver<String> {
         let (told, lines) = mpsc::sync_channel(AHEAD);
@@ -489,7 +500,7 @@ impl<W: Write> Heard<'_, W> {
 
     /// The exit code of the job. None where its files went as a difference that the machine did not take.
     fn end(mut self, call: &mut Call, waits: &Path) -> Result<Option<i32>, Stays> {
-        let first = self.place(waits).ok_or_else(Machine::closed)?;
+        let first = self.place(waits).ok_or_else(|| call.closed())?;
         let started = STARTED.captures(&first).ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
         self.log

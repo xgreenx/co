@@ -12,9 +12,9 @@ use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::shelf::{LACKING, PERIOD, Pages, ShelfSources, TellsShelf, ToldPages};
 use co_core::daemon::Serves as _;
 use co_core::{At, Clock, Env, PrState, Refusal, Whole as _};
-use co_fixtures::github::{FakeGitHub, Repo as _};
+use co_fixtures::github::{Answer, FakeGitHub, Repo as _, ScriptedGh};
 use co_fixtures::tasks::AT;
-use co_github::{Association, FetchLogin, Headline, Login, Mirrors, Source};
+use co_github::{Association, Counts, FetchLogin, GitHub, Headline, Login, Mirrors, Part, Source};
 use co_reader::{Page, SlackLevel};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -59,9 +59,9 @@ impl Clock for Hands {
 }
 
 /// A company's checkout, and a GitHub of folders.
-struct Company {
+struct Company<G = FakeGitHub> {
     folder: TempDir,
-    shelf: TellsShelf<FakeGitHub>,
+    shelf: TellsShelf<G>,
     tasks: Arc<Tasks>,
     clock: Arc<Hands>,
 }
@@ -79,10 +79,6 @@ impl Pages for Tasks {
 impl Company {
     /// One whose settings open `repositories`, with the pull requests of both its own people and a stranger.
     fn that_opens(repositories: &[&str]) -> Result<Company, Box<dyn Error>> {
-        let folder = tempfile::tempdir()?;
-        let main = folder.path().join("company");
-        fs::create_dir_all(&main)?;
-        main.init("main");
         let newest = |repository: &&str| {
             let headline = |number: u64, author: &str, association: Association| -> Result<Headline, Box<dyn Error>> {
                 Ok(Headline {
@@ -107,6 +103,17 @@ impl Company {
                 .collect::<Result<BTreeMap<_, _>, Box<dyn Error>>>()?,
             ..FakeGitHub::default()
         };
+        Company::over(repositories, github)
+    }
+}
+
+impl<G: GitHub + Send + Sync> Company<G> {
+    /// One whose settings open `repositories`, with the pull requests that `github` tells of.
+    fn over(repositories: &[&str], github: G) -> Result<Company<G>, Box<dyn Error>> {
+        let folder = tempfile::tempdir()?;
+        let main = folder.path().join("company");
+        fs::create_dir_all(&main)?;
+        main.init("main");
         let sources = ShelfSources {
             copies: Mirrors {
                 folder: folder.path().join("copies"),
@@ -205,6 +212,20 @@ fn the_shelf_holds_main_s_files_the_company_s_requests_and_the_pages_for_telling
     assert_eq!(files, [format!("acme/shop {commit}")]);
     assert_eq!(requests, ["https://github.com/acme/shop/pull/1"]);
     assert_eq!(pages, ["told/fees.md: Fees are late today."]);
+    Ok(())
+}
+
+/// Break: start the threads that read the sources without the part they work for.
+#[test]
+fn the_calls_for_the_shelf_count_for_the_part_that_asks_for_it() -> Result<(), Box<dyn Error>> {
+    let script = ScriptedGh::new(&[Answer::failed("gh: Not Found (HTTP 404)")]);
+    let counts = Counts::default();
+    let company = Company::over(&["acme/shop"], script.gh().counted_in(counts.clone()))?;
+    company.hosts("acme/shop")?;
+    let part = Part::route("shelf");
+    part.clone().does(|| company.told())?;
+    let parts: Vec<Part> = counts.take().into_keys().map(|asked| asked.part).collect();
+    assert_eq!(parts, [part]);
     Ok(())
 }
 

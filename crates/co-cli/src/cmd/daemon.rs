@@ -3,6 +3,7 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
+mod compares;
 pub mod deciding;
 pub mod duties;
 pub mod fresh;
@@ -27,6 +28,7 @@ pub mod serves;
 pub mod spent;
 pub mod staffed;
 pub mod states;
+pub mod taking;
 pub mod tokens;
 pub mod train;
 pub mod untaken;
@@ -40,6 +42,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -49,10 +52,10 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, Wakes,
+    At, Build, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords, System,
+    SystemClock, Wakes,
 };
-use co_github::{Carry, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -73,6 +76,7 @@ use co_staff::staff::Standings;
 use co_store::called;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::Session;
+use co_store::settings::Settings;
 use co_store::store::{ReadStore, Store, Writers};
 use co_store::task::Task;
 use co_sys::ThisThread;
@@ -99,7 +103,7 @@ use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
-use calls::Calls;
+use calls::{Calls, Refusals};
 use common::Common;
 use duties::Starting;
 use hearing::StoreHearing;
@@ -123,6 +127,8 @@ const MESSAGES: &str = "messages";
 const READS: &str = "transcript-reads";
 /// The folder of the repositories' copies in the daemon's state.
 pub const MIRRORS: &str = "mirrors";
+/// The folder of the copies in which commits are compared, in the daemon's state: nothing else fetches into them.
+const COMPARED: &str = "compared";
 /// The file of GitHub's news that is taken and not told, in the daemon's state.
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -133,17 +139,17 @@ const GIT: Duration = Duration::from_secs(30);
 /// The tasks in the store, where the watcher records a linked PR's state on GitHub and takes the steps it decides,
 /// as co-watch.
 struct StoreSettles {
-    config: Config,
-    build: Build,
+    settings: Settings,
     store: Arc<Store>,
     room: Arc<Room>,
 }
 
 impl TaskSettles for StoreSettles {
     fn settled(&self, task: &Task, states: &[(&PullRequestRef, PrState)]) -> Result<(), Refusal> {
+        let set = self.settings.now();
         let company = Company {
-            config: &self.config,
-            build: &self.build,
+            config: &set.config,
+            build: &set.build,
             store: self.store.as_ref(),
             session: Session::watcher(),
             carry: Box::new(None::<Carry<'_>>),
@@ -389,6 +395,8 @@ impl Started {
 pub struct Daemon {
     /// Where it keeps its state and reads what Claude Code records of each session.
     home: Home,
+    /// The copies that commits are compared in, for its own parts and for the commands that ask it.
+    copies: Arc<Copies>,
     /// What it read of commits, for each of its parts that judges a pull request.
     known: Known,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
@@ -399,7 +407,8 @@ pub struct Daemon {
     socket: PathBuf,
     /// The settings of its company.
     build: Build,
-    config: Config,
+    /// Those of them that it takes as one set: the routing, the approvals, the roles and the limits.
+    settings: Settings,
     store: Arc<Store>,
     id: StoreId,
     /// The main checkout, whose `gh` the daemon reads GitHub through.
@@ -454,11 +463,11 @@ impl Daemon {
         let home = kind
             .home()
             .map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
-        let config = Config::load(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let settings = Settings::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let main = crate::Company::main_checkout_of(build)?;
         let store = match serves.copy() {
             Some(tasks) => Store::branch(tasks.to_owned(), Writers::Any, System::default()),
-            None => Store::company(&main, &config.approvals, System::default()),
+            None => Store::company(&main, &settings.now().config.approvals, System::default()),
         };
         let id = StoreId::of(store.root()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let socket = Socket::of(&id, kind)
@@ -472,12 +481,17 @@ impl Daemon {
         } else {
             store
         });
-        let known = Known::home(&home);
+        let copies = Arc::new(Copies::of(Mirrors {
+            folder: home.state_dir(&id).join(COMPARED),
+            source: serves.source(build.fetches_as()),
+        }));
+        let known = Known::home(&home).compared_by(copies.clone());
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::default(), Counts::default());
         let github = serves.github(&main, &refused, &asked);
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
+            copies,
             known,
             refused,
             asked,
@@ -486,7 +500,7 @@ impl Daemon {
             home,
             socket,
             build: build.clone(),
-            config,
+            settings,
             store,
             id,
             parts: match serves {
@@ -532,7 +546,8 @@ impl Daemon {
         let slack = chat
             .map(|tasks| self.slack_door(common.slack_sources(), common.released(), tasks))
             .transpose()?;
-        let calls = self.calls_door(Arc::clone(&common.identify))?;
+        let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock))?;
+        let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
@@ -563,19 +578,27 @@ impl Daemon {
         Arc::new(ChatTasks {
             file: HandedFile::of(&self.home.state_dir(&self.id)),
             settings: Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS)),
-            approvals: self.config.approvals.clone(),
+            tables: self.settings.clone(),
             now,
             clock: Arc::new(SystemClock),
         })
     }
 
     /// The door to the other machine; none but in the company's own daemon.
-    fn calls_door(&self, identify: Arc<dyn Identify>) -> Result<Option<(Calls, UnixListener)>, Refusal> {
+    fn calls_door(
+        &self,
+        identify: Arc<dyn Identify>,
+        sends: WatcherSends,
+    ) -> Result<Option<(Calls, UnixListener)>, Refusal> {
         if self.serves != Serves::Company {
             return Ok(None);
         }
         let program = env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let calls = Calls {
+            refusals: Refusals {
+                sends,
+                told: AtomicBool::new(false),
+            },
             installed: Installed { identify },
             program,
         };
@@ -678,8 +701,7 @@ impl Daemon {
             clock: clock.clone(),
         });
         let records = Arc::new(StoreSettles {
-            config: self.config.clone(),
-            build: self.build.clone(),
+            settings: self.settings.clone(),
             store: Arc::clone(&self.store),
             room: Arc::clone(room),
         });
@@ -687,10 +709,8 @@ impl Daemon {
             reads: WorkerReads {
                 staff,
                 plans: Arc::clone(self.store.reading()),
-                limits: self.limits()?,
                 checks,
-                config: self.config.clone(),
-                roles: self.config.roles.clone(),
+                settings: self.settings.clone(),
                 build: self.build.clone(),
                 reach,
                 carry: Arc::clone(&self.carry),
@@ -768,7 +788,7 @@ impl Daemon {
             file: self.home.state_dir(&self.id).join(dockerkeep::FILE),
             store: Arc::clone(self.store.reading()),
             sends: self.sends(room, staff, clock.clone())?,
-            secrets: Arc::new(self.config.approvals.clone()),
+            secrets: Arc::new(self.settings.clone()),
             clock,
         };
         let keep = DockerKeep::start(keeping);
@@ -787,24 +807,19 @@ impl Daemon {
             room: Arc::clone(room),
             staff: Arc::<KeptStaff>::clone(staff),
             clock,
-            limits: Arc::new(self.limits()?),
+            settings: self.settings.clone(),
         })
     }
 
-    /// What the members never take, as this co carries it.
-    fn limits(&self) -> Result<StaffLimits, Refusal> {
-        self.build.limits().map_err(|e| Refusal::new(format!("co daemon: {e}")))
-    }
-
     /// The standing members with their state, their unread messages counted in `room`.
-    fn standings(&self, room: &Arc<Room>, limits: StaffLimits) -> Standings {
+    fn standings(&self, room: &Arc<Room>) -> Standings {
         Standings {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(room),
             records: SessionRecords(self.home.claude_sessions()),
             wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
-            limits,
+            settings: self.settings.clone(),
         }
     }
 
@@ -880,10 +895,9 @@ impl Daemon {
     /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.
     fn screens(&self, staff: Arc<KeptStaff>, room: Arc<Room>) -> Arc<StoreScreens> {
         let build = Build::at(self.main.join(BUILD));
-        let approvals = self.config.approvals.clone();
         Arc::new(StoreScreens::of(
             build,
-            approvals,
+            self.settings.clone(),
             staff,
             Arc::clone(self.store.reading()),
             room,

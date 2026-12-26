@@ -82,7 +82,7 @@ impl Common<'_> {
             words: Arc::clone(&self.words),
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
-            limits: Arc::clone(&self.limits),
+            settings: self.daemon.settings.clone(),
             notices: WorkNotices {
                 room: Arc::clone(&self.room),
                 staff: self.staff.clone(),
@@ -90,7 +90,6 @@ impl Common<'_> {
                 turn: Mutex::default(),
             },
             questions: self.questioning(),
-            routing: self.daemon.config.routing.clone(),
             clock: self.clock.clone(),
             wakes,
         }

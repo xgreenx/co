@@ -8,7 +8,7 @@ use std::{io, slice, thread};
 
 use co_core::company::REPOSITORY;
 use co_core::daemon::{Handler, Serves as _};
-use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Build, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::button::Buttons;
@@ -32,6 +32,7 @@ use co_review::company::Company;
 use co_review::holds::{Holds, TellsStages};
 use co_review::state::Kept;
 use co_store::roster::Session;
+use co_store::settings::{Settings, SettingsSet};
 use co_store::store::Store;
 use co_store::task::Tasks as _;
 use co_watch::event::GitHubEvent;
@@ -57,7 +58,7 @@ const PRESSED: &str = "pressed-mirrors";
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
 pub struct LiveLooks {
     github: Arc<Gh>,
-    config: Config,
+    settings: Settings,
     build: Build,
     store: Arc<Store>,
     known: Known,
@@ -116,11 +117,16 @@ impl Holds for RoomHolds<'_> {
 }
 
 impl LiveLooks {
-    /// The company over the daemon's own mailroom.
-    pub fn company(&self) -> Company<'_> {
+    /// The settings for one look.
+    pub fn settings(&self) -> Arc<SettingsSet> {
+        self.settings.now()
+    }
+
+    /// The company over the daemon's own mailroom, by the settings `set`.
+    pub fn company<'a>(&'a self, set: &'a SettingsSet) -> Company<'a> {
         Company {
-            config: &self.config,
-            build: &self.build,
+            config: &set.config,
+            build: &set.build,
             store: &self.store,
             session: Session::watcher(),
             carry: Box::new(Some(self.carry())),
@@ -153,7 +159,8 @@ impl Judges for LiveLooks {
             home: &self.home,
             env: &env,
         };
-        Ok(self.company().whose(&*self.github, &self.buttons(), &files, line)?)
+        let set = self.settings.now();
+        Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
     }
 }
 
@@ -190,7 +197,8 @@ impl LineJudges for LiveLines {
         let env = Env::current();
         let main = MainHead::of(&env, &self.looks.main);
         let head = main.newest()?;
-        let config = main.gated_at(&head, &self.looks.config)?;
+        let set = self.looks.settings();
+        let config = main.gated_at(&head, &set.config)?;
         let brings = self.brings(pr, &main, &head)?;
         if !brings && !config.approvals.merge.by_itself().contains(&pr.repo) {
             return Ok(Standing::ByHand);
@@ -198,7 +206,7 @@ impl LineJudges for LiveLines {
         let mains = main.mains(&head)?;
         let mut company = Company {
             config: &config,
-            ..self.looks.company()
+            ..self.looks.company(&set)
         };
         let files = HeadCheck {
             repository: &REPOSITORY,
@@ -217,7 +225,8 @@ impl LineJudges for LiveLines {
     }
 
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
-        let company = self.looks.company();
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
         if complete.line.by == WATCHER {
             let env = Env::current();
             let LiveLooks { main, home, github, .. } = &self.looks;
@@ -229,7 +238,8 @@ impl LineJudges for LiveLines {
 
 impl Looks for LiveLooks {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
-        let mut company = self.company();
+        let set = self.settings.now();
+        let mut company = self.company(&set);
         Ok(company.look_at(&self.github, Some(self.carry()), &self.buttons(), act)?)
     }
 
@@ -278,7 +288,8 @@ impl KeptRequests for PressedRequests {
             };
         };
         let files = files.map(<[FileDiff]>::to_vec);
-        let (mut company, buttons) = (self.looks.company(), self.looks.buttons());
+        let set = self.looks.settings();
+        let (mut company, buttons) = (self.looks.company(&set), self.looks.buttons());
         let kept = Kept {
             ci,
             merge,
@@ -328,7 +339,7 @@ impl Daemon {
     pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> LiveLooks {
         LiveLooks {
             github: Arc::clone(github),
-            config: self.config.clone(),
+            settings: self.settings.clone(),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: self.known.clone(),
@@ -352,14 +363,13 @@ impl Daemon {
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
-        let approvals = &self.config.approvals;
         Ok(SelfMerging {
             staff: Arc::clone(staff),
             sending,
             judge: LiveLines {
                 looks: self.looks(room, &github, Arc::clone(staff) as _),
             },
-            acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
+            acting: CompanyDoers::installed(&github, &self.build, &self.settings, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
@@ -375,8 +385,7 @@ impl Daemon {
             return Ok(None);
         }
         let folder = self.home.state_dir(&self.id);
-        let approvals = &self.config.approvals;
-        let acting = CompanyDoers::installed(&self.github(), &self.build, approvals, &self.home, &folder)?;
+        let acting = CompanyDoers::installed(&self.github(), &self.build, &self.settings, &self.home, &folder)?;
         Ok(Some(LeftApprovalsDuty {
             acting,
             repos,
@@ -391,9 +400,8 @@ impl Daemon {
         github: &Arc<Gh>,
         staff: &Arc<dyn Staff>,
     ) -> Result<Pressing, ActsError> {
-        let approvals = &self.config.approvals;
         let folder = self.home.state_dir(&self.id);
-        let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
+        let doers = CompanyDoers::installed(github, &self.build, &self.settings, &self.home, &folder)?;
         Ok(Pressing {
             room: Arc::clone(room),
             staff: Arc::clone(staff),
@@ -407,7 +415,7 @@ impl Daemon {
             }),
             asked: Asked::default(),
             acting: Arc::new(doers),
-            secrets: Arc::new(self.config.approvals.clone()),
+            secrets: Arc::new(self.settings.clone()),
             busy: Busy::default(),
             waiting: Waiting::open(folder.join(Waiting::FILE)),
         })

@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
 use co_core::{
-    Build, Config, DecisionId, MemberName, Presence, Refusal, StaffLimits, StaffRow, SystemClock, TaskId, Told, Way,
-    WordId,
+    Build, DecisionId, MemberName, Presence, Refusal, StaffLimits, StaffRow, SystemClock, TaskId, Told, Way, WordId,
 };
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::assigned;
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
@@ -106,29 +106,26 @@ impl Said {
     pub(crate) fn open() -> Said {
         let page = Page::open();
         page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
-        let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
+        let settings = settings(StaffLimits::default());
         let room = page.room(Vec::new());
         let words = Arc::new(Words::open(
             &page.home.path().join("words"),
             Arc::new(Everybody(Arc::clone(&room))),
-            approvals.clone(),
+            settings.clone(),
             Arc::new(SystemClock),
         ));
         let store = Arc::new(Store::folder(page.home.path().join("tasks")));
-        let limits = Arc::new(StaffLimits::default());
         let questions = Questioning {
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: page.days.staff.clone(),
-                secrets: Arc::new(approvals),
+                secrets: Arc::new(settings.clone()),
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(SystemClock),
-                limits: Arc::clone(&limits),
-                roles: Arc::new(Build::compiled().roles().expect("the roles")),
+                settings: settings.clone(),
             },
             store: Arc::clone(store.reading()),
-            routing: routing.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(Unwritten), Arc::clone(&words))),
             build: Build::compiled(),
         };
@@ -137,7 +134,7 @@ impl Said {
             words,
             room: Arc::clone(&room),
             staff: page.days.staff.clone(),
-            limits,
+            settings,
             notices: WorkNotices {
                 room,
                 staff: page.days.staff.clone(),
@@ -145,7 +142,6 @@ impl Said {
                 turn: Mutex::default(),
             },
             questions,
-            routing,
             clock: Arc::new(SystemClock),
             wakes: mpsc::sync_channel(1).0,
         };
