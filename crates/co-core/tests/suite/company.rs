@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use co_core::company::Settings;
+use co_core::{
+    Repo,
+    company::Settings,
+};
 
 /// The settings of the example company, with `from` replaced by `to`.
 fn settings(from: &str, to: &str) -> Settings {
@@ -13,7 +16,8 @@ fn settings(from: &str, to: &str) -> Settings {
     read.unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Breaks: demand a repository; take a name from the folder on the disk; or keep what no repository's name may hold.
+/// Breaks: demand a repository; take a name from the folder on the disk; name an owner whom GitHub can have; or keep what no
+/// repository's name may hold.
 #[test]
 fn a_company_without_a_repository_is_called_by_its_checkout_s_folder() {
     let named = settings("sample = true", "sample = false");
@@ -23,7 +27,13 @@ fn a_company_without_a_repository_is_called_by_its_checkout_s_folder() {
     let gone = "repository = \"ada/company\"\n";
     let alone = settings(gone, "");
     assert!(!alone.remote);
-    assert_eq!(alone.repository, "local/company");
+    assert_eq!(alone.repository, "this.computer/company");
+    let repo: Repo = alone.repository.parse().expect("a repository");
+    assert!(
+        repo.owner().contains('.'),
+        "a login could be {}",
+        repo.owner()
+    );
     assert_eq!(alone.public_repositories, named.public_repositories);
 
     let text = include_str!("../../../co-fixtures/build/company.toml");
@@ -34,5 +44,5 @@ fn a_company_without_a_repository_is_called_by_its_checkout_s_folder() {
     );
     let spaced = Settings::read(Path::new("company.toml"), &spaced);
     let spaced = spaced.unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(spaced.repository, "local/our-shop");
+    assert_eq!(spaced.repository, "this.computer/our-shop");
 }

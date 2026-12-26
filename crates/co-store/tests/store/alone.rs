@@ -34,7 +34,7 @@ fn a_store_without_a_remote_takes_nothing_from_origin_and_owes_it_nothing()
             "alone::a_store_without_a_remote_takes_nothing_from_origin_and_owes_it_nothing",
         ])?);
     }
-    assert_eq!(REPOSITORY.to_string(), "local/company");
+    assert_eq!(REPOSITORY.to_string(), "this.computer/company");
     assert_eq!(Origin::company(&Env::current()), None);
 
     let clones = Clones::open();
