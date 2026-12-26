@@ -111,6 +111,13 @@ impl<'lock> Command<'lock> {
         &self.argv
     }
 
+    /// The same command with `argv` in place of its own.
+    #[cfg(feature = "test-helpers")]
+    pub fn with_argv(mut self, argv: impl IntoIterator<Item = String>) -> Command<'lock> {
+        self.argv = argv.into_iter().collect();
+        self
+    }
+
     /// How long it may run before it is ended.
     pub fn deadline(&self) -> Duration {
         self.deadline
@@ -188,6 +195,14 @@ pub enum RunError {
         code: Option<i32>,
         /// What it wrote to standard error.
         stderr: String,
+    },
+    /// Git read nothing of a clone that others write, for it starts in a sandbox alone.
+    #[error("{} is not read, for git starts there in a sandbox alone: {why}", .clone.display())]
+    Unread {
+        /// The clone.
+        clone: PathBuf,
+        /// Why the sandbox did not start.
+        why: String,
     },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]

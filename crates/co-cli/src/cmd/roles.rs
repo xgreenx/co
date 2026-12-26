@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, GitDir, HOST_SESSION, MANAGER, MemberName, PullRequestRef, Refusal, Sha, TaskId};
+use co_core::{Build, GitDir, HOST_SESSION, MANAGER, MemberName, PullRequestRef, Refusal, Sha, System, TaskId};
 use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
 use co_review::company::Pin;
 use co_roles::roles::{
-    Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
-    Roles, Served, TaskPin,
+    Catalog, Checkout, Compose, EXPORT, Folders, Member, Members, Pass, Personality, PinStateError, PinStates, Pins,
+    Reviewer, Roles, Served, TaskPin,
 };
 use co_store::called::called;
 use co_store::roster::Roster;
@@ -297,10 +297,13 @@ impl Run<'_, '_> {
             CatalogAction::Sync { pin, task: task_id } => self.sync(pin, task_id, out),
             CatalogAction::Card => self.card(out),
             CatalogAction::Release { task, work } => {
-                let folder = self.company.home()?.work();
+                let folders = Folders {
+                    work: self.company.home()?.work(),
+                    runner: &System::default(),
+                };
                 let removed = self
                     .members()?
-                    .release(self.root, task.as_deref(), work.as_ref(), &folder)
+                    .release(self.root, task.as_deref(), work.as_ref(), &folders)
                     .map_err(Run::refuse)?;
                 if let Some(removed) = removed {
                     out.print(format_args!("removed {}\n", removed.display()))?;

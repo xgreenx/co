@@ -124,6 +124,14 @@ impl Approver<'_> {
 /// What `co` offers a reviewer as the `back` of its approve, and says of it.
 pub(crate) struct Offer(Vec<String>);
 
+impl Offer {
+    /// Whether it holds a file. An approve that names none is refused where it does; else any change brings the request
+    /// back to its reviewer.
+    pub(crate) fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+}
+
 impl fmt::Display for Offer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -134,7 +142,7 @@ impl fmt::Display for Offer {
         match self.0.as_slice() {
             [] => write!(
                 f,
-                "\"back\": [\"<file>\"]. co has none to offer: name those you answer for."
+                "\"back\": [\"<file>\"]. co has none to offer: name those you answer for, else any change does."
             ),
             globs => write!(
                 f,

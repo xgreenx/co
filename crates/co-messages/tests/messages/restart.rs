@@ -12,6 +12,7 @@ use co_fixtures::member_name;
 use co_messages::envelope::{Received, ShowRoute, StandsRoute};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Item, OpenRoute};
+use co_store::roster::Directory;
 use serde::Serialize;
 
 use crate::messages::id;
@@ -94,7 +95,7 @@ fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
         offer: false,
         wake: None,
     };
-    let shown = Received::of(&sent, str::to_owned).expect("a message a session receives");
+    let shown = Received::of(&sent, &Directory::default()).expect("a message a session receives");
     let restart = daemon.serve(shown.clone());
     let answer = ask::<ShowRoute>(&daemon.socket(), &sent.id, DEADLINE).expect("the restarted daemon answers");
     assert_eq!(answer, shown);
