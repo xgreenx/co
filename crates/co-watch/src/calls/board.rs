@@ -121,7 +121,7 @@ pub struct OpenSeat {
 
 impl OpenSeat {
     /// Whether `member` may take it now.
-    fn free_for(&self, member: &str) -> bool {
+    pub(crate) fn free_for(&self, member: &str) -> bool {
         self.to.is_none() && self.able.contains(member)
     }
 }

@@ -1,6 +1,7 @@
 //! How many pull requests of a repository are open: no further one is opened while as many as may be are ready or
-//! finished, and where there are more, the authors of the youngest hear which other one theirs lies nearest to, and the
-//! command that joins them. Each hears of a request once.
+//! finished. Its author reads what each of those needs to come to its merge, and which one takes the change in. Where there
+//! are more, the authors of the youngest hear which other one theirs lies nearest to, and the command that joins them. Each
+//! hears of a request once.
 
 use std::{
     cmp::Reverse,
@@ -39,6 +40,7 @@ use co_github::{
         Change,
         Few,
         MENDS,
+        WAITS,
     },
     github::GitHub,
 };
@@ -93,6 +95,14 @@ use crate::{
     },
     prs::Hears,
     stages::Author,
+    standings::OpenRequests,
+};
+
+mod help;
+
+use help::{
+    Help,
+    Shared,
 };
 
 /// How often the duty looks.
@@ -221,6 +231,8 @@ pub struct Crowd<G> {
     pub pulls: Arc<OpenPulls<G>>,
     /// The review seats, and who reads.
     pub board: CallBoard,
+    /// The checks of the open requests, and whether each merges, as GitHub last told them.
+    pub standings: Arc<OpenRequests>,
     /// The finished changes that wait for a place.
     pub line: Arc<PlaceLine>,
     /// What finds a credential in a lead's reason, which refuses it.
@@ -326,14 +338,22 @@ impl<'l> Look<'l> {
         }
     }
 
+    /// The files of `change` that `one` changes too, where it takes that in: not one that somebody reads already, unless both
+    /// change a file.
+    fn takes(&self, one: &'l OpenPull, change: &Change<'_>) -> Option<Vec<&'l str>> {
+        let shared = change.shares(one);
+        let read = matches!(self.holds_up(one), HoldsUp::Readers(_));
+        (one.takes_in() && !(read && shared.is_empty())).then_some(shared)
+    }
+
     /// The one of `others` that `change` is best joined with, of those where that holds up least; none where none takes
-    /// another in.
+    /// it in.
     fn nearest(
         &self,
         change: &Change<'_>,
         others: impl Iterator<Item = &'l OpenPull>,
     ) -> Option<Nearest<'l>> {
-        let takes = others.filter(|one| one.takes_in());
+        let takes = others.filter(|one| self.takes(one, change).is_some());
         let takes: Vec<(HoldsUp, &OpenPull)> =
             takes.map(|one| (self.holds_up(one), one)).collect();
         let least = takes.iter().map(|(holds_up, _)| *holds_up).min()?;
@@ -341,7 +361,7 @@ impl<'l> Look<'l> {
         let takes: Vec<&OpenPull> = takes.map(|(_, one)| one).collect();
         let into = change.nearest(&takes)?;
         Some(Nearest {
-            shared: change.shares(into),
+            shared: Shared(change.shares(into)),
             author: self.author(&into.pr).map(|(_, name)| name),
             into,
         })
@@ -363,7 +383,7 @@ enum HoldsUp {
 struct Nearest<'l> {
     into: &'l OpenPull,
     /// The files both change.
-    shared: Vec<&'l str>,
+    shared: Shared<'l>,
     /// Who goes on with it, by name.
     author: Option<&'l str>,
 }
@@ -374,22 +394,14 @@ impl fmt::Display for Nearest<'_> {
         if let Some(author) = self.author {
             write!(f, ", {author}'s")?;
         }
-        match self.shared.as_slice() {
-            [] => f.write_str(", which changes no file of yours"),
-            [one] => write!(f, ", which changes {one} too"),
-            [one, rest @ ..] => write!(
-                f,
-                ", which changes {one} and {} more of your files",
-                rest.len()
-            ),
-        }
+        write!(f, ", which {}", self.shared)
     }
 }
 
 impl<G: GitHub> Crowd<G> {
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready or
-    /// finished. One that says why it stands alone is sent into no other, and waits for a place like the rest. One that
-    /// is finished waits in line from then on.
+    /// finished: what each of these needs, and which one takes it in. One that says why it stands alone is sent into no
+    /// other. One that is finished and says why it waits is in line for a place from then on.
     fn refusal(
         &self,
         asking: &Asking,
@@ -429,30 +441,43 @@ impl<G: GitHub> Crowd<G> {
             }
             let ahead = match taken.ahead {
                 0 => String::new(),
-                ahead => format!(", {ahead} in line before yours"),
+                1 => ", and 1 change is in line before yours".to_owned(),
+                ahead => format!(", and {ahead} changes are in line before yours"),
             };
             let done = taken.done;
-            let nearest = look.nearest(&change, others()).filter(|_| !change.alone());
-            let to_do = match nearest {
+            let told = self.standings.told();
+            let mut lines = String::new();
+            for one in others() {
+                let takes = look.takes(one, &change).filter(|_| !change.alone());
+                let stands = told.of(&one.pr);
+                let help = Help::of(&look, one, stands, asking.member.as_str(), takes);
+                lines.push_str(&format!("\n- {help}"));
+            }
+            let into = match look.nearest(&change, others()).filter(|_| !change.alone()) {
                 None if change.alone() => {
-                    "Yours says why it stands alone, so it joins none of them, and it needs a place like any \
-                     other"
-                        .to_owned()
+                    "Yours says why it stands alone, so it goes into none of them".to_owned()
                 }
-                Some(nearest) => format!(
-                    "Yours goes into another: nearest is {nearest}. `co pr join {}`, from the folder of your branch, puts \
-                     your commits onto its branch and tells its author",
-                    nearest.into.pr
-                ),
-                None => "None of them takes another in, as each says why it stands alone: keep yours on its branch, and ask \
-                         again once one of them merged"
-                    .to_owned(),
+                Some(nearest) => {
+                    let link = &nearest.into.pr;
+                    let ask = nearest.author.map_or_else(String::new, |author| {
+                        format!(
+                            "ask {author} first, by `co msg send {author} --body-file -`: a yes, or why not, comes within \
+                             minutes. Then "
+                        )
+                    });
+                    format!(
+                        "To put yours into one, the nearest is {nearest}: {ask}`co pr join {link}`, from the folder of your \
+                         branch, puts your commits onto its branch"
+                    )
+                }
+                None => "None of them takes yours in: each is read already or says why it stands alone".to_owned(),
             };
             let text = format!(
-                "{repo} has {done} open requests that are ready or finished, and at most {most} may be{ahead}. {to_do}. What is not \
-                 finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or a \
-                 file that the manager alone pushes joins no other: say why in a line of its text, `{ALONE} <why>`. It waits \
-                 for a place too. One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
+                "Refused: {repo} has {done} open requests, and at most {most} may be{ahead}. Work with their authors: help \
+                 one of them to its merge, or put your change into one together with its author.{lines}\n{into}.\nWhat is \
+                 not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
+                 a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
+                 One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
             );
             let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
             let row = match ask.own {
@@ -487,10 +512,18 @@ impl<G: GitHub> Crowd<G> {
                 None
             }
             Some((text, false, _)) => Some(format!(
-                "{text}. Once your own review of it at {} is recorded, ask again: then it waits in line for a place, and \
-                 you take other work meanwhile",
+                "{text}. Once your own review of it at {} is recorded, ask again: then you may put it \
+                 into one of them, or in line for a place",
                 tip.head.short_sha()
             )),
+            Some((text, true, _))
+                if !change.may_wait() && !self.line.holds(&ask.repo, &tip.branch) =>
+            {
+                Some(format!(
+                    "{text}. Does neither fit, no help and no join? Say why in one sentence, in a line of its text, \
+                     `{WAITS} <why>`, and ask again: then it waits in line for a place"
+                ))
+            }
             Some((text, true, row)) => {
                 let mends = change
                     .mends()
@@ -510,9 +543,9 @@ impl<G: GitHub> Crowd<G> {
                     ))
                 });
                 Some(format!(
-                    "{text}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}: it \
-                     counts as no work of yours, so take another piece, and you hear once a place is free. A push to `{}` makes \
-                     it work again",
+                    "{text}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}. \
+                     Help one of those above meanwhile: that is what frees a place, and you hear of it. A push to `{}` takes \
+                     yours out of the line",
                     first.unwrap_or_default(),
                     tip.branch
                 ))
