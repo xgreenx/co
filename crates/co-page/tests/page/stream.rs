@@ -1596,6 +1596,11 @@ impl Lists {
     /// What a caller of all lists that holds `held` hears once `part` moved.
     fn after(&self, held: &Held, part: Part) -> Heard {
         self.page.desk.said.mail.room.moved(part);
+        self.next(held)
+    }
+
+    /// What such a caller hears next.
+    fn next(&self, held: &Held) -> Heard {
         self.page
             .asks(Some(held), &LISTS, StreamRoute::POLL)
             .expect("the changes")
@@ -1668,8 +1673,15 @@ fn each_list_beside_the_table_sends_what_changed_alone() {
         wishes: Vec::new(),
         unread: 1,
     }));
-    let stored = lists.after(&griped.held, Part::Store);
-    assert_eq!(stored.keys(), [Key::Notes, Key::Wishes]);
+    // Each list is worked out by itself, so an answer may bring one of the two before the other.
+    let mut stored = lists.after(&griped.held, Part::Store);
+    let mut came = stored.keys();
+    if came.len() == 1 {
+        stored = lists.next(&stored.held);
+        came.extend(stored.keys());
+    }
+    came.sort();
+    assert_eq!(came, [Key::Notes, Key::Wishes]);
 
     lists.roles.is(Ok(Setups {
         roles: Vec::new(),
