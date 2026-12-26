@@ -5,10 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use co_core::{
-    Clock,
-    daemon::Handler,
-};
+use co_core::Clock;
 use co_ledger::{
     Projects,
     notes::Showings,
