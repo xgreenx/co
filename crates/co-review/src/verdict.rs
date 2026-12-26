@@ -1,7 +1,7 @@
 //! `co verdict`: a review of a PR or its author's self-review, a push's or a release's verdict, and a route agreement;
 //! a seat's review is typed fields (`co verdict --findings`), with a read since its own last one measured and capped.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::slice;
@@ -22,6 +22,7 @@ use crate::back::Approver;
 use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
+use crate::lifts::Lifter;
 use crate::live::{Live, OnPr};
 use crate::step::Seen;
 
@@ -482,6 +483,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let mut text = asked.text.map(str::to_owned);
         let mut back = Vec::new();
+        let mut lifts = BTreeMap::new();
         let (mut tags, mut read, mut since): (Vec<Tags>, Option<Scope>, Option<SinceBase>) = (Vec::new(), None, None);
         if asked.typed.is_some() || seated {
             let Some((on_pr, sha)) = pr.zip(sha) else {
@@ -501,8 +503,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             let found = task.verdict_times(on_pr.url, &member, &role).last().copied();
             let lead = self.config.roles.holder(TEAM_LEAD);
+            let plan = Plan::from(write.text(task_id, TaskFile::Plan)?.as_str());
+            let staff = Roster::of(self.store.as_ref())?;
+            let own_name = staff.by_session(&member).map(|own| own.name.as_str());
+            let own_name = own_name.or_else(|| task.names.get(&member).map(String::as_str));
+            let lifter = Lifter {
+                task: &task,
+                plan: &plan,
+                pr: on_pr.url,
+                member: &member,
+                name: own_name.unwrap_or_default(),
+                role: &role,
+                files: &head.files,
+                beside: beside.is_some(),
+            };
+            let ended = lifter.lifts(typed)?;
+            let theirs = ended
+                .iter()
+                .flat_map(|(lift, one)| lift.decided().map(|id| (id, Some(one.at))));
             let mut said = Vec::new();
-            for id in typed.decided() {
+            for (id, found) in typed.decided().map(|id| (id, found)).chain(theirs) {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
                         "{id} leaves a finding of the {} open: it is fixed, or carried on",
@@ -555,6 +575,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     return Err(Refusal::new(format!("no verdict is recorded. {offer}")).into());
                 }
             }
+            lifts = ended.iter().map(|(_, one)| (one.member.to_owned(), one.at)).collect();
             back = typed.back().unwrap_or_default().to_vec();
             tags = typed.tags();
             read = Some(typed.read());
@@ -590,6 +611,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             since_bytes,
             unled: !self.config.roles.has(TEAM_LEAD),
             beside,
+            lifts,
             back,
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());

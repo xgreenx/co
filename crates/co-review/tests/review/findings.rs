@@ -51,7 +51,16 @@ pub(crate) struct Doc<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) prior: Vec<Judged>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lifts: Vec<Lifted<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) back: Vec<&'a str>,
+}
+
+/// The judgement of another member's findings.
+#[derive(Clone, Serialize)]
+pub(crate) struct Lifted<'a> {
+    by: &'a str,
+    prior: Vec<Judged>,
 }
 
 pub(crate) const KEPT: Found = Found {
@@ -92,8 +101,16 @@ impl<'a> Doc<'a> {
             findings: findings.to_vec(),
             components: vec![HELD],
             prior: Vec::new(),
+            lifts: Vec::new(),
             back: Vec::new(),
         }
+    }
+
+    /// The document that judges the findings of `by` too.
+    pub(crate) fn lifting(mut self, by: &'a str, prior: &[Judged]) -> Doc<'a> {
+        let prior = prior.to_vec();
+        self.lifts.push(Lifted { by, prior });
+        self
     }
 
     /// The document after the reviewer's own `changes`, judging its findings.

@@ -1,13 +1,14 @@
 //! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use co_core::{Refusal, Tags};
+use co_core::{MANAGER, PullRequestRef, Refusal, SECURITY_AUDITOR, Tags};
 use co_github::PullRequest;
 use co_store::called::called;
 use co_store::store::ReadStore;
 
 use crate::change::{ChangeError, Checkout};
 use crate::company::{Company, CompanyError};
+use crate::lifts::Lifter;
 use crate::verdict::{Reviewer, Since};
 
 /// A PR's change as a member asks `co pr diff` for it.
@@ -116,9 +117,41 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
             }
         }
+        if let Some(reviewer) = &reviewer {
+            lines.extend(Self::others(reviewer, &pr.reference));
+        }
         lines.push(String::new());
         lines.push(String::from_utf8_lossy(&diff).into_owned());
         Ok(lines.join("\n"))
+    }
+
+    /// The findings by which other members of the reviewer's role ask for changes, which it may judge in their place; none
+    /// for the author, and for the manager, whose `changes` its giver alone ends.
+    fn others(reviewer: &Reviewer, pr: &PullRequestRef) -> Vec<String> {
+        let Reviewer { task, member, role } = reviewer;
+        let mut lines = Vec::new();
+        if task.self_reviewer(pr) == Some(member.as_str()) || *role == *MANAGER {
+            return lines;
+        }
+        for one in Lifter::others(task, pr, member, role) {
+            if one.verdict.findings.is_empty() {
+                continue;
+            }
+            let (by, whom) = (task.reviewer(one.member, one.verdict), called(role.as_str()));
+            lines.push(String::new());
+            lines.push(format!(
+                "{by} asks for changes as {whom}; a review that judges each of these ends that: \
+                 \"lifts\": [{{\"by\": \"{by}\", \"prior\": […]}}]"
+            ));
+            if *role == *SECURITY_AUDITOR {
+                lines.push(format!(
+                    "a detail may stand in a message alone: ask {by} or the author for it before you judge"
+                ));
+            }
+            let findings = one.verdict.findings.iter().enumerate();
+            lines.extend(findings.map(|(n, found)| Self::held(n + 1, found)));
+        }
+        lines
     }
 
     /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the

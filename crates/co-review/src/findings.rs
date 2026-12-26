@@ -1,6 +1,7 @@
 //! A review as typed fields, which `co verdict <task> <PR> --sha <head> --findings <file.json>` records: the decision,
 //! each finding with its trigger and fix tags, the components the diff can affect and, after the reviewer's own
-//! `changes`, its judgement of each finding there. co checks the fields, renders the thread text and keeps the tags
+//! `changes`, its judgement of each finding there. `lifts` judges the findings of other members of its role the same way, and
+//! ends their `changes` ([`crate::lifts`]). co checks the fields, renders the thread text and keeps the tags
 //! on the verdict. `read` is the reviewer's own word on what it read: the whole change, or only the change since its
 //! own last verdict. `answers` judges the author's answers to the questions its change was asked, and `own` answers those
 //! of the reviewer's role ([`crate::answers`]). An approve names in `back` the files whose change after it brings the
@@ -14,7 +15,8 @@
 //!  "findings": [{"where": "src/lib.rs:120", "text": "…", "trigger": "realistic", "fix": "small", "rule": "AB-01"}],
 //!  "components": [{"name": "co verdict's callers", "held": true, "why": "…"}],
 //!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1},
-//!            {"finding": 3, "fixed": false, "decided": "M-0007"}]}
+//!            {"finding": 3, "fixed": false, "decided": "M-0007"}],
+//!  "lifts": [{"by": "dev-2", "prior": [{"finding": 1, "fixed": true}]}]}
 //! ```
 
 use std::collections::BTreeMap;
@@ -263,6 +265,49 @@ pub struct Prior {
     decided: Option<Line>,
 }
 
+impl Prior {
+    /// The messages that `these` name as the team lead's word on a finding they leave open.
+    fn decided(these: &[Prior]) -> impl Iterator<Item = &str> {
+        these.iter().filter_map(|p| p.decided.as_ref()).map(|id| id.0.as_str())
+    }
+
+    /// `these` as the thread shows them, a line each. `said` holds the team lead's words that they name.
+    fn judged(these: &[Prior], said: &[Said<'_>]) -> String {
+        let judged = these.iter().map(|p| match (p.fixed, p.again, &p.decided) {
+            (true, ..) => format!("- {}: fixed", p.finding),
+            (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
+            (false, None, Some(id)) => {
+                let word = said.iter().find(|word| word.id() == id.0);
+                let title = word.map_or(called(TEAM_LEAD), Said::title);
+                let word = word.map_or_else(|| id.to_string(), Said::to_string);
+                format!("- {}: not fixed, the {title:#} leaves it open in {word}", p.finding)
+            }
+            (false, None, None) => format!("- {}: not fixed", p.finding),
+        });
+        judged.collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// The judgement of every finding of another member's `changes` in the reviewer's role, which ends it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lift {
+    by: Line,
+    prior: Vec<Prior>,
+}
+
+impl Lift {
+    /// The name of the member who asked for changes.
+    pub(crate) fn by(&self) -> &str {
+        &self.by.0
+    }
+
+    /// The messages it names as the team lead's word on a finding it leaves open.
+    pub(crate) fn decided(&self) -> impl Iterator<Item = &str> {
+        Prior::decided(&self.prior)
+    }
+}
+
 /// A review as typed fields.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -273,6 +318,8 @@ pub struct Findings {
     components: Vec<Component>,
     #[serde(default)]
     prior: Vec<Prior>,
+    #[serde(default)]
+    lifts: Vec<Lift>,
     #[serde(default, deserialize_with = "Entry::list")]
     answers: Vec<Given>,
     #[serde(default)]
@@ -339,11 +386,18 @@ impl Findings {
     }
 
     /// The messages `prior` names as the team lead's word on a finding it leaves open.
-    pub fn decided(&self) -> impl Iterator<Item = &str> {
-        self.prior
-            .iter()
-            .filter_map(|p| p.decided.as_ref())
-            .map(|id| id.0.as_str())
+    pub(crate) fn decided(&self) -> impl Iterator<Item = &str> {
+        Prior::decided(&self.prior)
+    }
+
+    /// Every message it names as the team lead's word, over a finding of the reviewer's own or of another member.
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        self.decided().chain(self.lifts.iter().flat_map(Lift::decided))
+    }
+
+    /// The `changes` of other members that it ends.
+    pub(crate) fn lifts(&self) -> &[Lift] {
+        &self.lifts
     }
 
     /// Why these findings cannot be recorded on a diff changing `files`, after the reviewer's own last verdict held
@@ -370,7 +424,7 @@ impl Findings {
                 )));
             }
         }
-        if let Some(why) = self.unjudged(files, before) {
+        if let Some(why) = self.unjudged(&self.prior, "your own", files, before) {
             return Some(why);
         }
         let kept = self.findings.iter().filter(|finding| finding.tags().kept()).count();
@@ -385,14 +439,20 @@ impl Findings {
         }
     }
 
-    /// Why `prior` does not judge each finding of `before` once, or an open one is carried on by no finding of this
-    /// review in its file, or two by one.
-    fn unjudged(&self, files: &[String], before: &[Tags]) -> Option<Refusal> {
-        let numbers: Vec<usize> = self.prior.iter().map(|p| p.finding).collect();
+    /// Why `lift` does not judge each finding of `before`, the last `changes` of the member it names, as `prior` has to
+    /// judge the reviewer's own.
+    pub(crate) fn unlifted(&self, lift: &Lift, files: &[String], before: &[Tags]) -> Option<Refusal> {
+        self.unjudged(&lift.prior, &format!("{}'s", lift.by()), files, before)
+    }
+
+    /// Why `prior` does not judge each finding of `before`, which is `whose`, once, or an open one is carried on by no
+    /// finding of this review in its file, or two by one.
+    fn unjudged(&self, prior: &[Prior], whose: &str, files: &[String], before: &[Tags]) -> Option<Refusal> {
+        let numbers: Vec<usize> = prior.iter().map(|p| p.finding).collect();
         let stray = Numbers::distinct(numbers.iter().copied().filter(|n| !(1..=before.len()).contains(n)));
         if !stray.is_empty() {
             return Some(Refusal::new(format!(
-                "prior names finding(s) {}, and your own last verdict on the PR holds {} typed finding(s)",
+                "prior names finding(s) {}, and {whose} last verdict on the PR holds {} typed finding(s)",
                 stray,
                 before.len()
             )));
@@ -404,10 +464,10 @@ impl Findings {
         let unjudged = Numbers((1..=before.len()).filter(|n| !numbers.contains(n)).collect());
         if !unjudged.is_empty() {
             return Some(Refusal::new(format!(
-                "prior does not judge finding(s) {unjudged} of your own last changes: one entry each, fixed or not"
+                "prior does not judge finding(s) {unjudged} of {whose} last changes: one entry each, fixed or not"
             )));
         }
-        for p in &self.prior {
+        for p in prior {
             if p.fixed && p.again.is_some() {
                 return Some(Refusal::new(format!(
                     "prior finding {} is fixed: it names no finding again",
@@ -444,7 +504,7 @@ impl Findings {
                 )));
             }
         }
-        let twice = Numbers::repeated(self.prior.iter().filter(|p| !p.fixed).filter_map(|p| p.again));
+        let twice = Numbers::repeated(prior.iter().filter(|p| !p.fixed).filter_map(|p| p.again));
         if !twice.is_empty() {
             return Some(Refusal::new(format!(
                 "prior carries more than one finding on as finding(s) {twice}"
@@ -479,18 +539,11 @@ impl Findings {
         });
         parts.push(format!("Components:\n{}", components.collect::<Vec<_>>().join("\n")));
         if !self.prior.is_empty() {
-            let judged = self.prior.iter().map(|p| match (p.fixed, p.again, &p.decided) {
-                (true, ..) => format!("- {}: fixed", p.finding),
-                (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
-                (false, None, Some(id)) => {
-                    let word = said.iter().find(|word| word.id() == id.0);
-                    let title = word.map_or(called(TEAM_LEAD), Said::title);
-                    let word = word.map_or_else(|| id.to_string(), Said::to_string);
-                    format!("- {}: not fixed, the {title:#} leaves it open in {word}", p.finding)
-                }
-                (false, None, None) => format!("- {}: not fixed", p.finding),
-            });
-            parts.push(format!("Prior findings:\n{}", judged.collect::<Vec<_>>().join("\n")));
+            parts.push(format!("Prior findings:\n{}", Prior::judged(&self.prior, said)));
+        }
+        for lift in &self.lifts {
+            let judged = Prior::judged(&lift.prior, said);
+            parts.push(format!("Lifts the changes of {}:\n{judged}", lift.by()));
         }
         if let Some(back) = &self.back {
             parts.push(format!(

@@ -40,6 +40,7 @@ use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
 
 mod back;
 mod handed;
+mod lifts;
 mod lock;
 
 /// An older commit of the PR.

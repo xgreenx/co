@@ -184,7 +184,7 @@ impl VerdictArgs {
             return out.print(asked);
         }
         let mut words = Vec::new();
-        for id in typed.iter().flat_map(Findings::decided) {
+        for id in typed.iter().flat_map(Findings::words) {
             let named = id
                 .parse::<MessageId>()
                 .map_err(|e| Refusal::new(format!("--findings: decided: {e}")))?;
@@ -289,6 +289,16 @@ impl VerdictArgs {
             );
         }
         // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
+        for lifted in recorded.body.lifts.keys() {
+            let by = task.reviewer(member, recorded.body);
+            let text = format!(
+                "{by}'s review of {pr} judged each finding of your changes there and ends it: read nothing again."
+            );
+            Post::landed(
+                post.tell(lifted, text, Kind::Notice),
+                format!("the word to {lifted} that its changes ended"),
+            );
+        }
         let round = written.round(co.carry.as_mut(), &mut post);
         Post::landed(round, format!("telling whose move {pr} is"));
         Ok(())

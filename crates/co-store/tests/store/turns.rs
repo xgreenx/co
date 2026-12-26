@@ -2,7 +2,7 @@
 //! objectors and the team lead, at the head the thread holds; how far a reviewer's reads of the change since its own
 //! last verdict reach; and a manager's handover. Each case writes the events the company's commands write.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -89,6 +89,7 @@ impl On<'_> {
             since_bytes: 0,
             unled: false,
             beside: None,
+            lifts: BTreeMap::new(),
             back: Vec::new(),
         }
     }
@@ -253,6 +254,7 @@ impl Case {
             since_bytes: since.map_or(0, |(_, bytes)| bytes),
             unled: false,
             beside: None,
+            lifts: BTreeMap::new(),
             back: Vec::new(),
         }
     }

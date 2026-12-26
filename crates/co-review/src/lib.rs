@@ -34,6 +34,7 @@ pub mod holds;
 pub mod last_row;
 pub mod learned;
 pub mod leave;
+mod lifts;
 mod lines;
 pub mod link;
 pub mod live;
