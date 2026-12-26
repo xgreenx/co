@@ -29,7 +29,7 @@ use crate::log::{Cursor, Entry, Grown, Kind, Log, PIECE};
 use crate::mail::Mail;
 use crate::refs::Words;
 use crate::reviews::Verdicts;
-use listing::Listing;
+use listing::{Folders, Listing};
 
 /// How long one answer serves every ask equal to its own: each session that draws the board asks once a minute.
 const SERVED_FOR: SignedDuration = SignedDuration::from_secs(60);
@@ -109,6 +109,8 @@ impl Held {
 pub(crate) struct Inner {
     phase: Phase,
     logs: BTreeMap<PathBuf, Held>,
+    /// The folders as the last listing left them.
+    folders: Folders,
     /// The subagents' meta files, by their session's name.
     metas: HashMap<String, Vec<Meta>>,
     mail: Mail,
@@ -140,6 +142,8 @@ pub struct Tally {
     served: Mutex<Option<Served>>,
     #[cfg(feature = "test-helpers")]
     opened: AtomicUsize,
+    #[cfg(feature = "test-helpers")]
+    folders_read: AtomicUsize,
 }
 
 impl Tally {
@@ -161,6 +165,8 @@ impl Tally {
             served: Mutex::new(None),
             #[cfg(feature = "test-helpers")]
             opened: AtomicUsize::new(0),
+            #[cfg(feature = "test-helpers")]
+            folders_read: AtomicUsize::new(0),
         }
     }
 
@@ -170,10 +176,22 @@ impl Tally {
         self.opened.load(Ordering::Relaxed)
     }
 
+    /// How many times it read which entries a folder has.
+    #[cfg(feature = "test-helpers")]
+    pub fn folders_read(&self) -> usize {
+        self.folders_read.load(Ordering::Relaxed)
+    }
+
     /// Counts `_reads` of a log, for the suites that ask how many there were.
     fn count(&self, _reads: usize) {
         #[cfg(feature = "test-helpers")]
         self.opened.fetch_add(_reads, Ordering::Relaxed);
+    }
+
+    /// Counts `_read` folders, for the suites that ask how many there were.
+    fn count_folders(&self, _read: usize) {
+        #[cfg(feature = "test-helpers")]
+        self.folders_read.fetch_add(_read, Ordering::Relaxed);
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -197,7 +215,7 @@ impl Tally {
     pub fn first_pass(&self) {
         let todo: Vec<PathBuf> = {
             let mut inner = self.lock();
-            self.begin(&mut inner);
+            self.begin(&mut inner, Timestamp::now());
             inner.pending.iter().cloned().collect()
         };
         for path in todo {
@@ -231,11 +249,11 @@ impl Tally {
     /// `pending` says that logs are left to read.
     pub fn answer(&self, ask: &Ask, now: Timestamp) -> Document {
         let mut inner = self.lock();
-        self.begin(&mut inner);
+        self.begin(&mut inner, now);
         if inner.phase == Phase::Ready {
-            self.read_on(&mut inner);
+            self.read_on(&mut inner, now);
         } else {
-            self.listed(&mut inner);
+            self.listed(&mut inner, now);
         }
         let mut document = self.attribute(&mut inner, ask, now);
         if ask.since.is_some() {
@@ -279,8 +297,8 @@ impl Tally {
     }
 
     /// Reads on every log that grew and the message log, then lets the read buffer go.
-    fn read_on(&self, inner: &mut Inner) {
-        for path in self.look(inner) {
+    fn read_on(&self, inner: &mut Inner, at: Timestamp) {
+        for path in self.look(inner, at) {
             self.read_whole(inner, &path);
         }
         self.read_mail(inner);
@@ -295,7 +313,7 @@ impl Tally {
     }
 
     /// Loads the kept reads and lists the logs, once: what grew since is left for the first pass.
-    fn begin(&self, inner: &mut Inner) {
+    fn begin(&self, inner: &mut Inner, at: Timestamp) {
         if inner.phase != Phase::Unloaded {
             return;
         }
@@ -315,7 +333,7 @@ impl Tally {
             Loaded::Dropped => inner.answered = self.kept.answered(),
         }
         inner.seen = self.kept.seen();
-        let todo = self.look(inner);
+        let todo = self.look(inner, at);
         inner.pending = todo.into_iter().collect();
         self.read_mail(inner);
         inner.phase = Phase::Reading;
@@ -323,8 +341,9 @@ impl Tally {
 
     /// Lists the logs and takes the subagents it found, with those under a folder it could not read as last listed, and
     /// how many places it could not read.
-    fn listed(&self, inner: &mut Inner) -> Listing {
-        let mut listing = Listing::of(&self.places);
+    fn listed(&self, inner: &mut Inner, at: Timestamp) -> Listing {
+        let mut listing = Listing::of(&self.places, &mut inner.folders, at);
+        self.count_folders(listing.read);
         for (session, metas) in mem::take(&mut inner.metas) {
             let stand: Vec<Meta> = metas.into_iter().filter(|meta| listing.missed(&meta.path)).collect();
             if !stand.is_empty() {
@@ -339,8 +358,8 @@ impl Tally {
     /// Lists the logs: a log gone is forgotten, a new one held, a shorter one read again from its start; one under a
     /// folder or file the listing could not read stands as last read. Returns those with bytes past what was read, and
     /// the new ones.
-    fn look(&self, inner: &mut Inner) -> Vec<PathBuf> {
-        let listing = self.listed(inner);
+    fn look(&self, inner: &mut Inner, at: Timestamp) -> Vec<PathBuf> {
+        let listing = self.listed(inner, at);
         let present: BTreeSet<&Path> = listing.found.iter().map(|found| found.path.as_path()).collect();
         let gone: Vec<PathBuf> = inner
             .logs

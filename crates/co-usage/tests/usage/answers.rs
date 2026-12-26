@@ -40,6 +40,35 @@ fn a_second_answer_with_no_new_line_reads_no_log() {
     assert_eq!(tally.opened(), read);
 }
 
+/// The answers come long after the folders were written, so what a listing read of them is kept. Breaks: read each folder
+/// at each answer; keep one that changed since; or keep one written in the moment of its listing.
+#[test]
+fn an_answer_reads_only_the_folders_that_changed() {
+    let company = company();
+    let later = "2200-01-01T00:00:00Z".parse().expect("a moment");
+    let at_once = company.tally();
+    at_once.first_pass();
+    let read = at_once.folders_read();
+    at_once.answer(&co(), Timestamp::UNIX_EPOCH);
+    assert_eq!(at_once.folders_read(), 2 * read, "each as new as its listing");
+
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.answer(&co(), later);
+    let read = tally.folders_read();
+    assert_eq!(tally.answer(&co(), later), before);
+    assert_eq!(tally.folders_read(), read);
+
+    company.transcript("cd2").write(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("n1", 77, vec![], ""),
+    ]);
+    company.running("cd2", "local_d", Some("idle"));
+    let after = tally.answer(&co(), later);
+    assert_eq!(tally.folders_read(), read + 1, "the folder of the new transcript");
+    assert_eq!(after.input("T-0001") - before.input("T-0001"), 77);
+}
+
 #[test]
 fn an_answer_reads_on_only_the_log_that_grew() {
     let company = company();
