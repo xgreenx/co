@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Presence, Refusal, RowCancelled};
+use co_core::{At, Event, Presence, Refusal, RowCancelled};
 use co_disk::KindName;
 use co_fixtures::clock::Hands;
 use co_github::Part as Costs;
@@ -27,11 +27,12 @@ use co_page::table::TableRoute;
 use co_page::tasks::{RowMore, Stand, TaskMore, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_store::Stage;
+use co_store::store::StoreError;
 use jiff::{SignedDuration, Timestamp};
 
 use co_fixtures::tasks::linked;
 
-use crate::day::{HIDDEN, Page as Waits, at};
+use crate::day::{HIDDEN, OPEN, Page as Waits, at, verdict};
 use crate::mail::Desk;
 use crate::table::{plan, standing};
 use crate::talk::{question, task};
@@ -512,6 +513,35 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
         (0, &None, &[][..])
     );
     assert_eq!((head.hidden, &epic.facts.cancelled[..]), (3, &[][..]));
+}
+
+/// Break: tell when a request's last event came in its task's entry, and each one sends all the task's decisions again.
+#[test]
+fn a_review_that_moves_no_request_on_sends_the_time_of_the_last_event_alone() {
+    let page = Page::open(&["Menu | dev-1 | any | 3 | | | | open"], Err(UNTOLD));
+    // Through the store: the kept staff follows its journal.
+    let review = |second| {
+        let event = Event {
+            at: at(second),
+            session: "local_dev".into(),
+            body: verdict(OPEN).into(),
+        };
+        let line = event.to_json().expect("a line");
+        let store = page.desk.said.page.store();
+        let written: Result<(), StoreError> = store.write(|write| write.add_lines("T-0001", &[line], "verdict"));
+        written.expect("a review");
+        page.desk.said.mail.room.moved(Part::Store);
+    };
+    page.desk.said.page.log("T-0001", 60, "local_dev", linked(OPEN));
+    review(61);
+    let first = page.since(None);
+    let requests = first.set.iter().find_map(|entry| match entry {
+        Entry::Epic(epic) => epic.more.as_ref().map(|more| more.prs.len()),
+        _ => None,
+    });
+    assert_eq!(requests, Some(1));
+    review(62);
+    assert_eq!(keys(&page.since(Some(&first.held))), [Key::Last(task("T-0001"))]);
 }
 
 /// Break: write the fields of the missing half flat beside the others, where a row reads back with an empty one.
