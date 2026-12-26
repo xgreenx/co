@@ -9,6 +9,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
 use co_cli::provenance::Provenance;
 use co_core::company::Settings;
@@ -20,6 +21,8 @@ use co_fixtures::store::GitStore;
 use co_review::merge::{Files, HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
+use co_sys::FileLock;
+use co_watch::followmain::{Followed, Follows as _};
 use tempfile::TempDir;
 
 use crate::ran::{Ran, short_home};
@@ -1316,6 +1319,30 @@ impl Origin {
         Ok(sha)
     }
 
+    /// Has the main checkout follow main: why it is held back, none where it stands at main then.
+    fn follows(&self) -> Result<Option<String>, Box<dyn Error>> {
+        let folder = self.folder.path().join("main");
+        let checkout = MainCheckout {
+            repository: "your-login/your-company".to_owned(),
+            folder: folder.clone(),
+            home: Home::at(self.sample.1.path()),
+            versions: self.folder.path().join("versions"),
+        };
+        let before = Origin::git(&folder, &["rev-parse", "HEAD"])?;
+        let followed = checkout.follow()?;
+        let after = Origin::git(&folder, &["rev-parse", "HEAD"])?;
+        Ok(match followed {
+            Followed::AtMain => {
+                assert_eq!(after, Origin::git(self.sample.0.path(), &["rev-parse", "main"])?);
+                None
+            }
+            Followed::Held(why) => {
+                assert_eq!(after, before, "it stays where it is");
+                Some(why)
+            }
+        })
+    }
+
     /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
     /// tells where the merge passes, else its faults or why it refused.
     fn lets(&self, pr: &str, sha: &str) -> Result<Result<Files, String>, Box<dyn Error>> {
@@ -1461,5 +1488,58 @@ fn a_head_hides_no_file_from_the_check() -> Outcome {
     Origin::git(sample, &["checkout", "--quiet", "main"])?;
     let refused = origin.lets(COMPANY, &linked)?.expect_err("a link leads to no file");
     assert!(refused.contains("roles.toml"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: move it past a file changed by hand, a version under way, a merge that says not yet, or a fault that it has not.
+#[test]
+fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
+    let origin = Origin::open()?;
+    let main = origin.folder.path().join("main");
+    assert_eq!(origin.follows()?, None, "nothing merged");
+    origin.commit("main", "docs/org.md", "A line.\n")?;
+
+    let by_hand = main.join("docs/keys.md");
+    let was = fs::read_to_string(&by_hand)?;
+    fs::write(&by_hand, format!("{was}By hand.\n"))?;
+    let why = origin.follows()?.ok_or("a file changed by hand")?;
+    assert!(why.contains("by hand:\ndocs/keys.md"), "{why}");
+    fs::write(&by_hand, was)?;
+
+    let versions = origin.folder.path().join("versions");
+    fs::create_dir_all(&versions)?;
+    fs::write(versions.join("under-way"), "next")?;
+    let version = FileLock::try_open(&versions.join("lock"))?.ok_or("the lock")?;
+    let why = origin.follows()?.ok_or("a version under way")?;
+    assert!(why.contains("`co version next` is under way"), "{why}");
+    drop(version);
+    fs::write(main.join("unknown.txt"), "Git does not know it.")?;
+    assert_eq!(origin.follows()?, None);
+
+    let at = origin.sample.0.path();
+    let words = [
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "--message",
+        "A key goes\n\nNot yet: after the restart.",
+    ];
+    Origin::git(at, &words)?;
+    let why = origin.follows()?.ok_or("a merge that says not yet")?;
+    assert!(why.contains("A key goes"), "{why}");
+    Origin::git(&main, &["merge", "--quiet", "--ff-only", "origin/main"])?;
+
+    origin.commit("main", "build/templates/brief/developer.md", STALE.0)?;
+    let why = origin.follows()?.ok_or("a fault of the settings")?;
+    assert!(why.contains(STALE.1), "{why}");
+    let mended = fs::read_to_string(at.join("build/templates/brief/developer.md"))?.replacen(STALE.0, "", 1);
+    fs::write(at.join("build/templates/brief/developer.md"), mended)?;
+    Origin::git(at, &["commit", "--quiet", "--all", "--message", "mended"])?;
+    assert_eq!(origin.follows()?, None, "its mend merged");
+
+    Origin::git(&main, &["switch", "--quiet", "--create", "work"])?;
+    origin.commit("main", "docs/org.md", "Another line.\n")?;
+    let why = origin.follows()?.ok_or("another branch")?;
+    assert!(why.contains("not on main"), "{why}");
     Ok(())
 }

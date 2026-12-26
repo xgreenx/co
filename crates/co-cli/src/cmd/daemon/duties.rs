@@ -13,6 +13,7 @@ mod days;
 mod deploys;
 mod disk_space;
 mod drill;
+mod follow_main;
 mod github_calls;
 mod gripes;
 mod last_merge;
@@ -107,6 +108,7 @@ impl<'c> Starting<'c> {
         starting.deploys()?;
         starting.disk_space()?;
         starting.drill()?;
+        starting.follow_main()?;
         starting.github_calls()?;
         starting.gripes()?;
         starting.last_merge()?;

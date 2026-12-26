@@ -21,6 +21,7 @@ mod dockerkeep;
 mod dockertests;
 mod drillwatch;
 mod duties;
+mod followmain;
 mod githubcalls;
 mod gripes;
 mod headchecks;

@@ -1,0 +1,132 @@
+//! The company's main checkout follows main: every session and the daemon read the settings there, so what merged holds
+//! only once it lies there. This duty has it moved at each push to main, and asks a team lead once where something holds
+//! it back.
+
+use std::io;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use co_core::{Refusal, Repo, TEAM_LEAD, Whole as _};
+use co_messages::messages::record::Wake;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::duty::{Duty, News, Tell};
+use crate::event::GitHubEvent;
+use crate::hook::Kind;
+use crate::prs::Hears;
+
+/// How often it looks with no news, for a push that nobody told of.
+const EVERY: Duration = Duration::from_secs(60 * 60);
+/// How soon it looks again while something holds the checkout back: nothing tells of the end of that.
+const AGAIN: Duration = Duration::from_secs(5 * 60);
+/// The branch that the checkout follows.
+const MAIN: &str = "main";
+
+/// Where the main checkout stands after a look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Followed {
+    /// At main.
+    AtMain,
+    /// It stays behind main, for this reason.
+    Held(String),
+}
+
+/// Who moves the main checkout.
+pub trait Follows: Send + 'static {
+    /// Moves it to main where nothing holds it back.
+    fn follow(&self) -> Result<Followed, Refusal>;
+}
+
+/// Hears a push to main of the company's repository.
+pub struct MainNews {
+    company: Repo,
+    bell: SyncSender<()>,
+}
+
+/// The bell that [`MainNews`] rings; the first who waits on it takes it.
+#[derive(Clone)]
+pub struct MainBell(Arc<Mutex<Option<Receiver<()>>>>);
+
+impl MainNews {
+    /// What hears of `company`, and what the duty waits on.
+    pub fn of(company: Repo) -> (MainNews, MainBell) {
+        // One place: news that waits already covers the next.
+        let (bell, rung) = mpsc::sync_channel(1);
+        (MainNews { company, bell }, MainBell(Arc::new(Mutex::new(Some(rung)))))
+    }
+}
+
+impl Hears for MainNews {
+    fn hear(&self, event: &GitHubEvent) {
+        if event.kind == Kind::Push && event.repo == self.company && event.branch.as_deref() == Some(MAIN) {
+            // Full or closed: a look is due already, or nobody looks.
+            let _ = self.bell.try_send(());
+        }
+    }
+}
+
+/// What the duty keeps between passes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FollowTold {
+    /// What a lead was told holds the checkout back; none once it stands at main.
+    held: Option<String>,
+}
+
+/// The duty.
+pub struct FollowMain<F> {
+    follows: F,
+    bell: MainBell,
+    /// Whether the last look left the checkout behind main.
+    held: bool,
+}
+
+impl<F: Follows> FollowMain<F> {
+    /// The duty that has `follows` move the checkout as `bell` rings.
+    pub fn of(follows: F, bell: MainBell) -> FollowMain<F> {
+        FollowMain {
+            follows,
+            bell,
+            held: false,
+        }
+    }
+}
+
+impl<F: Follows> Duty for FollowMain<F> {
+    const NAME: &'static str = "follow-main";
+    const EVERY: Duration = EVERY;
+    type Told = FollowTold;
+    type Error = Refusal;
+
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.held.then(|| now + AGAIN)
+    }
+
+    /// The first call takes the bell.
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        let bell = self.bell.0.lock().whole().take();
+        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+    }
+
+    fn pass(&mut self, told: &mut FollowTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        let held = match self.follows.follow()? {
+            Followed::AtMain => None,
+            Followed::Held(why) => Some(why),
+        };
+        self.held = held.is_some();
+        let new = held.as_ref().filter(|why| told.held.as_ref() != Some(why));
+        let tells = new.map(|why| {
+            let text = format!(
+                "**The main checkout stays behind main, so what merged does not hold yet.** {why}\nIt follows by itself \
+                 within {} minutes once that is over.",
+                AGAIN.as_secs() / 60
+            );
+            Tell::ask(TEAM_LEAD, text, Wake::Now)
+        });
+        let tells = tells.into_iter().collect();
+        told.held = held;
+        Ok(tells)
+    }
+}

@@ -23,6 +23,7 @@ use co_watch::conflicts::{ConflictNews, ConflictsHeard};
 use co_watch::crowded::{Crowd, OpenPulls};
 use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
+use co_watch::followmain::{MainBell, MainNews};
 use co_watch::hook::GitHubSettlements;
 use co_watch::offers::OfferNews;
 use co_watch::program::{Built, Program};
@@ -96,6 +97,10 @@ pub struct Common<'d> {
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
     pub train_heard: TrainBell,
+    /// What hears of a push to main of the company's repository.
+    pub main: Arc<MainNews>,
+    /// What it heard, for the duty.
+    pub main_heard: MainBell,
     /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
@@ -132,6 +137,7 @@ impl<'d> Common<'d> {
         let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
         let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, Release::workflow(), REPOSITORY.parse()?);
+        let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
@@ -202,6 +208,8 @@ impl<'d> Common<'d> {
             conflicts_heard,
             train: Arc::new(train),
             train_heard,
+            main: Arc::new(main),
+            main_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             calls: CallNews::of(Arc::clone(&room)),
