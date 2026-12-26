@@ -687,11 +687,9 @@ fn who_alone_can_fill_a_seat_is_told_of_no_time() {
     seats.github(Told { sha: NEXT, ..READY });
     let told = seats.turn();
     let (_, ask) = told.iter().find(|(to, _)| to == FIRST).unwrap();
-    for said in [ask, &again] {
-        assert!(
-            said.contains("your review again") && !said.contains("minutes"),
-            "{said}"
-        );
+    assert!(ask.contains("your review again") && !ask.contains("minutes"), "{ask}");
+    for _ in 0..2 {
+        assert_eq!(seats.take(FIRST, Some(URL)), Ok(format!("{URL} stays yours.")));
     }
 }
 
