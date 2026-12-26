@@ -1,8 +1,8 @@
 name: Release
 
-# Builds `co` for macOS on Apple's chips from every commit pushed to main, once `ci` passed it, and puts it into a
-# release: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state of
-# main, marked as a pre-release.
+# Builds `co` for macOS on Apple's chips from every commit pushed to main, beside its tests, and puts it into a release
+# once `ci` passed: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state
+# of main, marked as a pre-release.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
