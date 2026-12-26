@@ -226,7 +226,7 @@ fn a_push_is_refused_while_gh_s_login_is_closed() {
     assert!(refused.contains("nothing was sent"), "{refused}");
 }
 
-/// Break: place a push by `origin` alone.
+/// Breaks: place a push by `origin` alone, or by the first of its addresses.
 #[test]
 fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     let case = Case::new();
@@ -237,8 +237,19 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     clone.run(&["remote", "add", "engine", engine]);
     clone.run(&["remote", "add", "split", "https://github.com/ada/shed.git"]);
     clone.run(&["remote", "set-url", "--push", "split", engine]);
+    let shed = "https://github.com/ada/shed.git";
+    clone.run(&["remote", "add", "both", shed]);
+    clone.run(&[
+        "remote",
+        "set-url",
+        "--add",
+        "--push",
+        "both",
+        "https://example.com/engine.git",
+    ]);
+    clone.run(&["remote", "set-url", "--add", "--push", "both", engine]);
     let ends = "is for rows Lights of";
-    for remote in ["engine", "split"] {
+    for remote in ["engine", "split", "both"] {
         let refused = case.refused("ada", &["push", remote, "lights"]);
         assert!(refused.contains(ends), "{remote}: {refused}");
     }
@@ -252,6 +263,17 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     clone.commit_paths(&["a.txt"], "one");
     clone.run(&["config", "remote.pushDefault", "engine"]);
     assert!(case.refused("ada", &["push"]).contains(ends));
+    clone.run(&["config", "--unset", "remote.pushDefault"]);
+    for remote in ["origin", "split", "both"] {
+        clone.run(&["remote", "remove", remote]);
+    }
+    assert!(case.refused("ada", &["push"]).contains(ends), "the only remote");
+    clone.run(&["config", "remote.engine.url", shed]);
+    clone.run(&["config", "branch.lights.remote", engine]);
+    assert!(
+        case.refused("ada", &["push"]).contains(ends),
+        "an address in place of a remote"
+    );
     let told = case.goes("ada", &["push", "nowhere", "lights"]);
     assert!(told.contains("its remote is no GitHub repository co knows"), "{told}");
 }

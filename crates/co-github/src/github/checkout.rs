@@ -59,26 +59,40 @@ impl Git {
         self.git.command(args).cwd(cwd)
     }
 
-    /// The address that a push from `cwd` goes to: that of the remote `named`, else of the one that git's settings choose
-    /// for the current branch. None without such a remote.
-    pub fn push_address(&self, cwd: &Path, named: Option<&str>) -> Result<Option<String>> {
+    /// Each address that a push from `cwd` goes to: those of the remote `named`, which may be an address itself, else of
+    /// the one that git chooses for the current branch. None without such a remote.
+    pub fn push_addresses(&self, cwd: &Path, named: Option<&str>) -> Result<Vec<String>> {
         let remote = match named {
             Some(remote) => remote.to_owned(),
             None => self.push_remote(cwd)?,
         };
+        if remote.contains([':', '/']) {
+            return Ok(vec![remote]);
+        }
         let told = self
-            .command(cwd, &["remote", "get-url", "--push", "--", &remote])
+            .command(cwd, &["remote", "get-url", "--push", "--all", "--", &remote])
             .within(&self.git.process)?;
-        Ok(told.ok().then(|| told.stdout.trim().to_owned()))
+        Ok(match told.ok() {
+            true => told.stdout.lines().map(str::to_owned).collect(),
+            false => Vec::new(),
+        })
     }
 
-    /// The remote that a push from `cwd` goes to where nobody names one: `origin` without a setting.
+    /// The remote that a push from `cwd` goes to where nobody names one: that of git's settings, else the only one there
+    /// is, else `origin`.
     fn push_remote(&self, cwd: &Path) -> Result<String> {
         let branch = format!("refs/heads/{}", self.current_branch(cwd)?);
         let asks = ["for-each-ref", "--format=%(push:remotename)", &branch];
         let told = self.command(cwd, &asks).answer(&self.git.process)?;
-        let remote = told.lines().next().map(str::trim).filter(|remote| !remote.is_empty());
-        Ok(remote.unwrap_or("origin").to_owned())
+        if let Some(set) = told.lines().next().filter(|remote| !remote.is_empty()) {
+            return Ok(set.to_owned());
+        }
+        let remotes = self.command(cwd, &["remote"]).answer(&self.git.process)?;
+        let mut remotes = remotes.lines();
+        Ok(match (remotes.next(), remotes.next()) {
+            (Some(only), None) => only.to_owned(),
+            _ => "origin".to_owned(),
+        })
     }
 
     fn pin_once(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
