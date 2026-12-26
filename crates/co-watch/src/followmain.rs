@@ -1,13 +1,13 @@
 //! The company's main checkout follows main: every session and the daemon read the settings there, so what merged holds
 //! only once it lies there. This duty has it moved at each push to main, and asks a team lead once where something holds
-//! it back.
+//! it back that a person has to end.
 
 use std::io;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_core::{Refusal, Repo, TEAM_LEAD, Whole as _};
+use co_core::{Refusal, Repo, Sha, TEAM_LEAD, Whole as _};
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -22,14 +22,16 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How soon it looks again while something holds the checkout back: nothing tells of the end of that.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 /// The branch that the checkout follows.
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Where the main checkout stands after a look.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Followed {
     /// At main.
     AtMain,
-    /// It stays behind main, for this reason.
+    /// It stays behind main for this reason, which ends by itself.
+    Waits(String),
+    /// It stays behind main, for this reason, until somebody ends it.
     Held(String),
 }
 
@@ -37,6 +39,13 @@ pub enum Followed {
 pub trait Follows: Send + 'static {
     /// Moves it to main where nothing holds it back.
     fn follow(&self) -> Result<Followed, Refusal>;
+}
+
+/// Who knows how a commit came to main.
+pub trait Comes: Send + 'static {
+    /// Which of `commits`, main's newest first, came otherwise than by a merge of the company's own, and why; none where
+    /// each did. What cannot be told counts as otherwise.
+    fn otherwise(&self, commits: &[Sha]) -> Option<String>;
 }
 
 /// Hears a push to main of the company's repository.
@@ -80,7 +89,7 @@ pub struct FollowMain<F> {
     follows: F,
     bell: MainBell,
     /// Whether the last look left the checkout behind main.
-    held: bool,
+    behind: bool,
 }
 
 impl<F: Follows> FollowMain<F> {
@@ -89,7 +98,7 @@ impl<F: Follows> FollowMain<F> {
         FollowMain {
             follows,
             bell,
-            held: false,
+            behind: false,
         }
     }
 }
@@ -101,7 +110,7 @@ impl<F: Follows> Duty for FollowMain<F> {
     type Error = Refusal;
 
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
-        self.held.then(|| now + AGAIN)
+        self.behind.then(|| now + AGAIN)
     }
 
     /// The first call takes the bell.
@@ -111,11 +120,16 @@ impl<F: Follows> Duty for FollowMain<F> {
     }
 
     fn pass(&mut self, told: &mut FollowTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        let held = match self.follows.follow()? {
+        let followed = self.follows.follow()?;
+        self.behind = followed != Followed::AtMain;
+        let held = match followed {
             Followed::AtMain => None,
+            Followed::Waits(why) => {
+                tracing::info!(%why, "the main checkout waits behind main");
+                return Ok(Vec::new());
+            }
             Followed::Held(why) => Some(why),
         };
-        self.held = held.is_some();
         let new = held.as_ref().filter(|why| told.held.as_ref() != Some(why));
         let tells = new.map(|why| {
             let text = format!(

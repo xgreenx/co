@@ -42,6 +42,7 @@ mod offers;
 mod opening;
 mod overtime;
 mod ownlogin;
+mod ownmerges;
 mod pace;
 mod passedkeys;
 mod places;

@@ -7,9 +7,9 @@ use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 
-use co_core::{Env, Home, ORIGIN_MAIN, Refusal};
+use co_core::{Env, Home, ORIGIN_MAIN, Refusal, Sha};
 use co_sys::FileLock;
-use co_watch::followmain::{Followed, Follows};
+use co_watch::followmain::{Comes, Followed, Follows};
 
 use super::head::HeadCheck;
 use crate::cmd::update::version::UNDER_WAY;
@@ -19,18 +19,20 @@ use crate::provenance::Provenance;
 const NOT_YET: &str = "Not yet:";
 
 /// The company's main checkout.
-pub struct MainCheckout {
+pub struct MainCheckout<C> {
     /// The company's repository, as `owner/name`.
     pub repository: String,
     /// Its folder.
     pub folder: PathBuf,
     /// The home whose skills the check knows.
     pub home: Home,
+    /// What tells how a commit came to main.
+    pub comes: C,
     /// Where `co version` keeps its lock.
     pub versions: PathBuf,
 }
 
-impl Follows for MainCheckout {
+impl<C: Comes> Follows for MainCheckout<C> {
     fn follow(&self) -> Result<Followed, Refusal> {
         let env = Env::current();
         let check = HeadCheck {
@@ -72,12 +74,22 @@ impl Follows for MainCheckout {
                 "A merge says `{NOT_YET}`, so somebody pulls it by hand:\n{not_yet}"
             ));
         }
+        let commits: Vec<Sha> = git(&["rev-list", "--first-parent", &new])?
+            .lines()
+            .map(|commit| commit.parse().map_err(Refusal::of))
+            .collect::<Result<_, _>>()?;
+        if let Some(otherwise) = self.comes.otherwise(&commits) {
+            return held(format!(
+                "What lies on main came otherwise than by a merge of the company's own:\n{otherwise}\nLook at each, then \
+                 pull by hand."
+            ));
+        }
         // Held until the move is over, so that no version begins in between.
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", self.versions.display()));
         fs::create_dir_all(&self.versions).map_err(at)?;
-        let Some(_no_version) = FileLock::try_open(&self.versions.join("lock")).map_err(at)? else {
+        let Some(no_version) = FileLock::try_open(&self.versions.join("lock")).map_err(at)? else {
             let which = fs::read_to_string(self.versions.join(UNDER_WAY)).unwrap_or_default();
-            return held(format!("`co version {}` is under way.", which.trim()));
+            return Ok(Followed::Waits(format!("`co version {}` is under way.", which.trim())));
         };
         if let Some(faults) = check.new_between(&here, &main).map_err(Refusal::new)? {
             return held(format!(
@@ -85,11 +97,13 @@ impl Follows for MainCheckout {
                 Provenance::here()
             ));
         }
-        self.forward(&env, &main)
+        let followed = self.forward(&env, &main);
+        drop(no_version);
+        followed
     }
 }
 
-impl MainCheckout {
+impl<C> MainCheckout<C> {
     /// Moves it to `main`, which its commit leads to.
     fn forward(&self, env: &Env, main: &str) -> Result<Followed, Refusal> {
         let moved = Process::new(env.real_tool("git", &self.folder))

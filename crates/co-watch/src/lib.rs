@@ -47,6 +47,7 @@ pub mod notesources;
 pub mod offers;
 pub mod overtime;
 pub mod ownlogin;
+pub mod ownmerges;
 pub mod pace;
 pub mod passedkeys;
 mod plain;

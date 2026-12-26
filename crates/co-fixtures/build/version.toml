@@ -16,9 +16,10 @@
 # change to the pin stand there. A team lead hears what stops it.
 # `numbers = true` beside the row is for the company that `co` itself is made in: once a day the daemon also opens the
 # request that gives the state of main that serves the next number, with the notes in `changes/` as its news.
-# `follow = true`: the daemon moves the main checkout to main at each merge there, forward alone. It stays where it is, and
-# a team lead hears why, where `co settings check` finds a fault that the checkout does not have, where a file was changed
-# by hand, while a version is on its way, or where a commit's message has a line that begins with `Not yet:`.
+# `follow = true`: the daemon moves the main checkout to main at each merge there, forward alone. It waits
+# while a version is on its way. It stays where it is, and a team lead hears why, where a new commit is neither a merge of
+# the owner's nor one of a merge line with every review in, where `co settings check` finds a fault that the checkout does
+# not have, where a file was changed by hand, or where a commit's message has a line that begins with `Not yet:`.
 # Without the file only the trial on that store runs, once the program has read the settings.
 
 # How `co version` tries a version and looks at it once it serves.
