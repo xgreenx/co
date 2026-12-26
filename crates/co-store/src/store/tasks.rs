@@ -652,18 +652,23 @@ impl Write<'_> {
         text: Option<&str>,
     ) -> Result<Task, LoadError> {
         let task_id = self.spelt(task_id)?.to_owned();
-        let before = self.store.aside(|| self.shared(&task_id))?;
+        // The first event of a task opens it: there is none to read yet.
+        let before = match &body {
+            Body::Created(_) => None,
+            _ => Some(self.store.aside(|| self.shared(&task_id))?),
+        };
+        let number_of = |pr: &_| before.as_ref()?.shown.get(pr).copied();
         let event = Event {
             at: At::from(self.now()),
             session: writer.session.id.clone(),
-            body: body.by_first_name(|pr| before.shown.get(pr).copied()),
+            body: body.by_first_name(number_of),
         };
         if let Body::PrHelped(help) = &event.body {
             let path = format!("{task_id}/{}", Task::thread_path(&help.url));
             let new = Write::read(self, &path)?.is_none();
             self.add(&path, &Task::help_entry(event.at, help, new))?;
         }
-        if let Some(entry) = Entry::of(&event) {
+        if let Some((before, entry)) = before.as_ref().zip(Entry::of(&event)) {
             let name = match entry.subject() {
                 Subject::Change(number) => Some(ChangeName::from(*number)),
                 on => on.pull_request().map(NamesChange::name),
