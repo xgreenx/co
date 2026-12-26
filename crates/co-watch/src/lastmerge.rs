@@ -225,7 +225,7 @@ impl Merged {
         let finish = format!("`bin/co finish {task} {id} --seen \"<what, where, what it showed>\"`");
         let text = match with {
             With::Held if row.builds() == Some(false) => format!(
-                "Each request linked for your row `{id}` of {task} is merged, and the co that serves holds them:\n\
+                "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
                  {links}It changes no program, so there is nothing to look at: `bin/co finish {task} {id}` ends it, and \
                  you are free. Is something left? Link its next request with `bin/co pr link`."
             ),
