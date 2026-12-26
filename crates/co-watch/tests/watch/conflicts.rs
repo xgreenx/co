@@ -590,3 +590,60 @@ fn a_request_no_longer_followed_leaves_the_copy() {
     desk.look();
     assert_eq!(refs(&copy), "refs/heads/next\nrefs/requests/9");
 }
+
+/// Breaks: fail the pass for one account whose limit is used up; take its request for one that is not ours; or ask
+/// about it again only at the next whole look.
+#[test]
+fn a_paused_accounts_request_is_looked_at_once_its_limit_is_back() {
+    let mut desk = Desk::open();
+    let elsewhere = "https://github.com/elsewhere/shop/pull/3";
+    let linked = PrLinked {
+        url: elsewhere.parse().expect("a pull request"),
+        author: String::new(),
+    };
+    desk.tasks
+        .append("T-0001", &session(AUTHOR), linked.into(), None)
+        .expect("another request");
+    let head = desk.head().clone();
+    desk.stands(elsewhere.to_owned(), head);
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.insert("ada".to_owned());
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
+    desk.look();
+    assert!(desk.told.0.contains_key(&pull(9)), "it stands as it was told");
+    assert!(
+        desk.told.0.contains_key(&elsewhere.parse().expect("a pull request")),
+        "the other account's request is read"
+    );
+    assert_eq!(desk.duty.next(now()), Some(now() + Duration::from_secs(300)));
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.clear();
+    github.head_states.get_mut(URL).expect("the request").state = PrState::Merged;
+    desk.look();
+    assert!(
+        !desk.told.0.contains_key(&pull(9)),
+        "it is asked about without an event"
+    );
+}
+
+/// git brings a request's head and base also where GitHub does not tell of it. Breaks: pass over it when the conflicts are
+/// told, and its author never hears; or take it out of those the room knows.
+#[test]
+fn a_conflict_of_a_paused_accounts_request_is_told_and_known() {
+    let mut desk = Desk::open();
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.insert("ada".to_owned());
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    let by = URL.replace("/9", "/11");
+    assert_eq!(desk.look(), [conflict(&format!("{by} merged"))]);
+    let head = desk.head().sha.clone();
+    assert!(desk.room.mended_by(&pull(9), &head).is_some());
+
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
+    assert_eq!(desk.look(), []);
+    assert!(desk.room.mended_by(&pull(9), &head).is_some(), "it stands");
+}

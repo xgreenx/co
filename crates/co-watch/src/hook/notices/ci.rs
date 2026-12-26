@@ -6,7 +6,7 @@ use crate::hook::logged::Untold;
 use crate::hook::notices::Teller;
 use crate::hook::notices::told::Told;
 use co_core::{PullRequestRef, Sha};
-use co_github::{Ci, GitHub, GitHubError, Outcome, RequiredChecks};
+use co_github::{Answers, Ci, GitHub, GitHubError, Outcome, RequiredChecks};
 use std::slice;
 
 impl<G: GitHub> Teller<G> {
@@ -47,7 +47,11 @@ impl<G: GitHub> Teller<G> {
     /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, where the checks that
     /// its base's rules require passed, or all of them, or its head runs none: once for a head.
     pub(crate) fn complete(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
-        let read = self.reads.checks.read(slice::from_ref(pr), self.reads.clock.now());
+        let read = self
+            .reads
+            .checks
+            .read(slice::from_ref(pr), self.reads.clock.now())
+            .and_then(Answers::whole);
         let read = read.map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the checks of an approved PR were not read");
             Untold
@@ -107,6 +111,7 @@ impl<G: GitHub> Teller<G> {
             .reads
             .checks
             .read(slice::from_ref(pr), self.reads.clock.now())?
+            .whole()?
             .into_values()
             .next();
         match ci.as_ref().and_then(Ci::settles) {

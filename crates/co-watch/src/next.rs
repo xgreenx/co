@@ -328,6 +328,10 @@ pub enum Behind {
     Starting,
     /// The last whole read is this many minutes old.
     Minutes(i64),
+    /// The last whole read of some of them is this many minutes old, and the others are read.
+    Part(i64),
+    /// Some of them were never read whole, and the others are read.
+    Untold,
 }
 
 impl Behind {
@@ -335,12 +339,18 @@ impl Behind {
     const LATE: Duration = PERIOD.saturating_add(Duration::from_secs(60));
 
     /// How far `told` is behind at `now`.
-    pub(crate) fn of(told: &Told, now: Timestamp) -> Option<Behind> {
+    pub fn of(told: &Told, now: Timestamp) -> Option<Behind> {
         let Some(at) = told.at() else {
             return Some(Behind::Starting);
         };
-        let age = now.duration_since(at);
-        (age.unsigned_abs() >= Behind::LATE).then(|| Behind::Minutes(age.as_mins()))
+        let late = |at: Timestamp| {
+            let age = now.duration_since(at);
+            (age.unsigned_abs() >= Behind::LATE).then(|| age.as_mins())
+        };
+        late(at)
+            .map(Behind::Minutes)
+            .or_else(|| told.lacks_some().then_some(Behind::Untold))
+            .or_else(|| late(told.oldest()?).map(Behind::Part))
     }
 }
 
@@ -352,6 +362,11 @@ impl fmt::Display for Behind {
                  missing here",
             ),
             Behind::Minutes(minutes) => write!(f, "what GitHub told of the open requests is {minutes} minutes old"),
+            Behind::Part(minutes) => write!(f, "what GitHub told of some open requests is {minutes} minutes old"),
+            Behind::Untold => f.write_str(
+                "unread: some open requests on GitHub, where a limit is used up or a read failed, so a move may be missing \
+                 here",
+            ),
         }
     }
 }

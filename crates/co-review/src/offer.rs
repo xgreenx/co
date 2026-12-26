@@ -133,7 +133,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if first.is_empty() {
             return Ok(true);
         }
-        let states = github.pr_states(&first)?;
+        let states = github.pr_states(&first)?.whole()?;
         Ok(first.iter().all(|other| states.get(other) == Some(&PrState::Merged)))
     }
 

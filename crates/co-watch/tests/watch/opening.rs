@@ -74,6 +74,7 @@ fn the_staff_answers_while_the_approved_requests_wait_for_the_log() {
         settings: settings(StaffLimits::default()),
         github: Arc::new(FakeGitHub::new()),
         known: Known::new(start.tasks.root().join("known")),
+        unread: false,
     });
 }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use co_core::At;
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN, Setting};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Activity, GitHub, Login, Note};
+use co_github::{Activity, Answers, GitHub, Login, Note};
 
 const URL: &str = "https://github.com/acme/tools/pull/114";
 static OPENER: &Setting = &BOT_LOGIN;
@@ -147,6 +147,7 @@ impl<'a> Opened<'a> {
         let mut found = script
             .gh()
             .activity(&[URL.parse().expect("a PR link")])
+            .and_then(Answers::whole)
             .expect("the activity");
         let query = script.calls().concat().join(" ");
         assert_eq!(query.matches("lastEditedAt").count(), 2, "{query}");

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use co_core::{Env, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ConnectionError, Connections, Gh, GitHub as _, GitHubError, Limit, Payer, Reach, ReadTokens};
+use co_github::{Answers, ConnectionError, Connections, Gh, GitHub as _, GitHubError, Limit, Payer, Reach, ReadTokens};
 use jiff::{SignedDuration, Timestamp};
 use rustls::crypto::ring;
 use rustls::pki_types::pem::PemObject as _;
@@ -242,7 +242,7 @@ fn the_app_s_reads_share_one_connection() {
     let script = unasked();
     let gh = server.gh(&script);
     assert_eq!(main_of(&gh).expect("an answer"), "main");
-    let states = gh.pr_states(&[pull()]).expect("an answer");
+    let states = gh.pr_states(&[pull()]).and_then(Answers::whole).expect("an answer");
     assert_eq!(states[&pull()], PrState::Open);
     assert_eq!(main_of(&gh).expect("an answer"), "main");
     assert_eq!(server.on(), [0, 0, 0]);
@@ -503,7 +503,7 @@ fn a_refusal_means_the_same_on_both_ways() {
 /// The seconds a limit's refusal holds the next read.
 fn held(gh: &Gh) -> u64 {
     gh.pr_states(&[pull()]).expect_err("a refusal");
-    match gh.pr_states(&[pull()]) {
+    match gh.pr_states(&[pull()]).and_then(Answers::whole) {
         Err(GitHubError::Paused { left }) => left.as_secs(),
         read => panic!("{read:?}"),
     }
@@ -558,7 +558,7 @@ fn the_answers_tell_the_limits() {
     ]);
     let gh = server.gh(&unasked());
     main_of(&gh).expect("an answer");
-    gh.pr_states(&[pull()]).expect("an answer");
+    gh.pr_states(&[pull()]).and_then(Answers::whole).expect("an answer");
     let payer = Payer::App("acme".to_owned());
     let told = gh.limits(&payer).expect("the limits").expect("the App's");
     assert_eq!((told.rest, told.graphql), (limit(3), limit(4)));

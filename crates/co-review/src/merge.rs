@@ -13,8 +13,8 @@ use co_core::{
     PrState, PullRequestRef, Refusal, RowIdError, Ruling, SECURITY_AUDITOR, Sha, ShortSha as _, Verdict,
 };
 use co_github::{
-    Act, ActError, Acting, AskAgain, Before, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus,
-    Note, RequiredChecks, RollupState, Seen, TakenBack,
+    Act, ActError, Acting, Answers, AskAgain, Before, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState,
+    MergeStatus, Note, RequiredChecks, RollupState, Seen, TakenBack,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -636,7 +636,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return looked;
         }
         by.again.until(|| {
-            let states = github.merge_states(&unsettled);
+            let states = github.merge_states(&unsettled).and_then(Answers::whole);
             states.is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown))
         });
         self.look(github, requests)
@@ -768,7 +768,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     "GitHub shows no {part}, which {pr} links and which may not merge yet."
                 ))
             };
-            let head = github.heads(slice::from_ref(&part))?.remove(&part).ok_or_else(unread)?;
+            let head = github
+                .heads(slice::from_ref(&part))?
+                .whole()?
+                .remove(&part)
+                .ok_or_else(unread)?;
             if head.state == PrState::Merged {
                 continue;
             }

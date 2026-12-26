@@ -1180,3 +1180,31 @@ fn a_repair_by_another_member_goes_first_to_the_reader_and_not_to_the_merged_req
     let heard: Vec<&str> = developers.filter(|to| [AUTHOR, FIRST, SECOND].contains(to)).collect();
     assert_eq!(heard, [SECOND], "{calls:?}");
 }
+
+/// Breaks: call nobody while one account's limit is used up; or wait an hour with the request that was not read.
+#[test]
+fn a_paused_account_holds_up_the_calls_of_its_own_requests_alone() {
+    let mut seats = Seats::of(READY);
+    let elsewhere = "https://github.com/elsewhere/shop/pull/3";
+    seats.write(AUTHOR, linked(elsewhere));
+    let told = |paused: &[&str]| {
+        let mut github = FakeGitHub::from(READY);
+        READY.add(elsewhere, &mut github);
+        github.paused = paused.iter().map(|account| (*account).to_owned()).collect();
+        Arc::new(github)
+    };
+    seats.reads(told(&["elsewhere"]));
+    let calls = seats.turn();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|(_, text)| text.contains(URL)), "{calls:?}");
+    let now = NOW.parse::<jiff::Timestamp>().unwrap();
+    assert!(
+        seats
+            .duty
+            .next(now)
+            .is_some_and(|next| next <= now + Duration::from_secs(300))
+    );
+    seats.reads(told(&[]));
+    let calls = seats.turn();
+    assert!(calls.iter().any(|(_, text)| text.contains(elsewhere)), "{calls:?}");
+}
