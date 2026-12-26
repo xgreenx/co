@@ -111,8 +111,6 @@ name = "blank"
 text = "The guard is empty?"
 card = "cards/auditor.md:4"
 "#;
-/// A branch whose name draws the sets' questions, and one whose name draws the lot's own.
-const BRANCHES: [&str; 2] = ["one", "three"];
 /// The file the change adds, with one call and the line that bounds it.
 const ONE: &[&str] = &["fn go() {", "    http.get(first);", "    within(LIMIT);", "}"];
 /// The file with a second call.
@@ -272,18 +270,6 @@ impl Case {
         Ok(case)
     }
 
-    /// The same with a lot that compares `each` requests of a half, and no set that fits every change.
-    fn by_lot(each: usize) -> Outcome<Case> {
-        let case = Case::open("told")?;
-        let (stored, _) = SETS
-            .split_once("[[set]]\nname = \"general\"")
-            .ok_or("the general set")?;
-        let lot = format!("by_lot = {{ text = \"Look once more.\", each = {each} }}\n[[set]]");
-        case.set("questions.toml", &stored.replacen("[[set]]", &lot, 1))?;
-        case.set("scopes.toml", SCOPES)?;
-        Ok(case)
-    }
-
     /// The same with questions for reviewers alone.
     pub(crate) fn by_role() -> Outcome<Case> {
         let mut case = Case::open("told")?;
@@ -367,12 +353,6 @@ impl Case {
         let record = self.record()?;
         let of_kind = record.lines().filter(|line| line.contains(kind));
         Ok(of_kind.map(str::to_owned).collect())
-    }
-
-    /// The branch of `url` is `branch`.
-    fn branch(&mut self, url: &str, branch: &str) {
-        let pr = self.github.prs.get_mut(url).expect("the request");
-        pr.head_branch = branch.to_owned();
     }
 
     /// The settings file `name` holds `text`, in place of the example's.
@@ -1256,142 +1236,25 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask both halves the sets; draw anew at a later head; leave the half out of the record of one; ask the lot's
-/// question where no set fits.
+/// A version before drew a half for each request, and wrote it down. Breaks: refuse a line that names one, or ask such a
+/// request less than the sets that fit it.
 #[test]
-fn a_lot_asks_half_of_the_requests_one_question_in_place_of_the_sets() -> Outcome {
-    let stored = ["#[derive(Serialize)]", "struct Row;"];
-    let expected = [
-        (
-            "1. the change (stored-shape: src/net.rs:1): old-reader, old-rows",
-            "questions",
-        ),
-        ("1. the change: once-more", "once-more"),
-    ];
-    for (branch, (place, half)) in BRANCHES.into_iter().zip(expected) {
-        let mut case = Case::by_lot(1)?;
-        case.push(HEAD, &stored);
-        case.branch(URL, branch);
-        let asked = case.link("developer", None)?;
-        assert_eq!(places(&asked), [place], "{asked}");
-        let line = asked.contains("once-more: Look once more.\n");
-        assert_eq!(line, half == "once-more", "{asked}");
+fn a_request_that_was_in_a_half_is_asked_the_sets() -> Outcome {
+    let mut case = Case::with_sets("told")?;
+    case.push(HEAD, &["#[derive(Serialize)]", "struct Row;"]);
+    let asked = case.link("developer", None)?;
+    let halved = case
+        .record()?
+        .replace("\"points\":", "\"half\": \"once-more\", \"points\":");
+    assert!(halved.contains("once-more"), "{halved}");
+    std::fs::write(case.desk.store().root().join(case.record_path()), halved)?;
 
-        case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
-        for other in BRANCHES {
-            case.branch(URL, other);
-            assert_eq!(places(&case.link("developer", None)?), [place], "it stays in its half");
-        }
-        let record = case.record()?;
-        let said = format!("\"half\": \"{half}\"");
-        assert_eq!(record.matches(&said).count(), 2, "one line for each head: {record}");
+    case.push(&"c".repeat(40), &["#[derive(Clone, Serialize)]", "struct Row;"]);
 
-        let mut case = Case::by_lot(1)?;
-        case.push(HEAD, &["struct Row;"]);
-        case.branch(URL, branch);
-        assert_eq!(case.link("developer", None)?, "", "no set fits it");
-    }
+    assert_eq!(places(&case.link("developer", None)?), places(&asked));
     Ok(())
 }
 
-/// Breaks: leave out of one half a set that both are asked, or ask one of them the other sets too.
-#[test]
-fn a_set_for_both_halves_is_asked_beside_the_lot_s_question() -> Outcome {
-    let expected = [
-        &[
-            "1. the change (stored-shape: src/net.rs:1): old-reader, old-rows",
-            "2. the change: simpler",
-        ][..],
-        &["1. the change: simpler", "2. the change: once-more"],
-    ];
-    for (branch, expected) in BRANCHES.into_iter().zip(expected) {
-        let mut case = Case::by_lot(1)?;
-        let lot = "by_lot = { text = \"Look once more.\", each = 1 }\n[[set]]";
-        let both = SETS
-            .replacen("[[set]]", lot, 1)
-            .replace("any = true", "any = true\nboth_halves = true");
-        case.set("questions.toml", &both)?;
-        case.push(HEAD, &["#[derive(Serialize)]", "struct Row;"]);
-        case.branch(URL, branch);
-        assert_eq!(places(&case.link("developer", None)?), expected, "{branch}");
-    }
-    Ok(())
-}
-
-/// Breaks: count the author's own verdict as a review; count changes after the 24 hours; count a request that was asked
-/// after its review, or one that nothing fits; tell of changes before both halves are full.
-#[test]
-fn the_halves_of_a_lot_count_the_requests_a_review_asked_for_changes_in_a_day() -> Outcome {
-    let [questions, once_more] = BRANCHES;
-    let mut case = Case::by_lot(1)?;
-    case.push(HEAD, &["#[derive(Serialize)]"]);
-    let requests = [
-        (31, questions, "src/net.rs"),
-        (32, once_more, "src/net.rs"),
-        (33, questions, "docs/a.md"),
-        (34, once_more, "src/net.rs"),
-        (35, questions, "src/net.rs"),
-    ]
-    .map(|(number, branch, file)| (format!("https://github.com/{REPO}/pull/{number}"), branch, file));
-    let [first, second, _, _, late] = requests.each_ref().map(|(url, ..)| url.as_str());
-    let review = |url: &str, decision: Decision| Verdict {
-        decision,
-        ..approve(url, "developer", &[])
-    };
-    for (url, branch, file) in &requests {
-        case.github.add(url, HEAD, &[file]);
-        case.branch(url, branch);
-        let pr: PullRequestRef = url.parse()?;
-        case.desk.write_as(
-            "developer",
-            PrLinked {
-                url: pr.clone(),
-                author: String::new(),
-            },
-        )?;
-        if url == late {
-            case.desk.write_as("peer", review(url, Decision::Approve))?;
-        }
-        let at = AskedAt {
-            task_id: &case.desk.task,
-            pr: &pr,
-            sha: &case.head,
-            callers: &NoCallers,
-        };
-        case.desk.co("developer").ask_author(&case.github, at, None, false)?;
-    }
-    let told = |case: &Case| -> Outcome<String> { Ok(case.desk.co("peer").halves()?.to_string()) };
-    case.desk.write_as("developer", review(first, Decision::Changes))?;
-    case.desk.go_to("2026-12-17T11:00:00Z".parse()?);
-    for url in [first, second] {
-        case.desk.write_as("peer", review(url, Decision::Approve))?;
-    }
-    assert_eq!(
-        told(&case)?,
-        "questions: 0 of 1 count; left out: 1 within 24 hours of their first review, 0 without a review, 1 asked after \
-         it, 1 that no question fits\n\
-         once more: 0 of 1 count; left out: 1 within 24 hours of their first review, 1 without a review, 0 asked after \
-         it, 0 that no question fits\n\
-         How many were asked for changes is told once both halves are full.\n"
-    );
-    case.desk.go_to("2026-12-18T10:59:00Z".parse()?);
-    case.desk.write_as("peer", review(first, Decision::Changes))?;
-    case.desk.go_to("2026-12-18T11:01:00Z".parse()?);
-    case.desk.write_as("peer", review(second, Decision::Changes))?;
-    assert_eq!(
-        told(&case)?,
-        "questions: 1 of 1 count; left out: 0 within 24 hours of their first review, 0 without a review, 1 asked after \
-         it, 1 that no question fits\n  a review asked for changes within 24 hours of the first one: 1 of the first \
-         1\n\
-         once more: 1 of 1 count; left out: 0 within 24 hours of their first review, 1 without a review, 0 asked after \
-         it, 0 that no question fits\n  a review asked for changes within 24 hours of the first one: 0 of the first \
-         1\n"
-    );
-    Ok(())
-}
-
-/// What `co pr link` asks GitHub for a change of ten and of three hundred files, and then once more at the same head.
-///
 /// Break: read each file twice, or read a file again once the head's questions stand in the record.
 #[test]
 fn a_link_reads_the_files_of_the_head_once() -> Outcome {

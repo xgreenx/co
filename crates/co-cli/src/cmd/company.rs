@@ -6,7 +6,6 @@ mod handed;
 mod assign;
 mod diff;
 mod finish;
-mod halves;
 mod handover;
 mod hold;
 mod join;
@@ -66,7 +65,6 @@ use co_watch::ownlogin::Refused;
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
-pub use halves::HalvesArgs;
 pub use handover::HandoverArgs;
 pub use hold::HoldArgs;
 pub use join::JoinArgs;
@@ -147,7 +145,6 @@ handed! {
         Diff(DiffArgs),
         #[command(visible_alias = "check")]
         State(StateArgs),
-        Halves(HalvesArgs),
         Merge(MergeArgs),
         Link(LinkArgs),
         Join(JoinArgs),

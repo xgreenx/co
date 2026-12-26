@@ -21,15 +21,12 @@ use crate::scope::{InScope, ScopeName};
 
 mod asking;
 mod given;
-mod lot;
 mod traces;
 mod ways;
 
 pub use asking::{AskedAt, AskedTask, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, GivenTrace, Own};
-pub(crate) use lot::Half;
-pub use lot::Halves;
 use traces::{TraceAnswered, Traced};
 use ways::Followed;
 pub use ways::{AskedWay, Callers, NoCallers};
@@ -55,11 +52,6 @@ impl SetName {
     /// The set asked once for each call to another service.
     pub(crate) fn calls() -> SetName {
         SetName("calls".to_owned())
-    }
-
-    /// The set that stands in the place of all others in one half of a lot.
-    pub(crate) fn once_more() -> SetName {
-        SetName("once-more".to_owned())
     }
 
     /// The set asked once for each way up from the change that no test goes through.
@@ -163,9 +155,6 @@ enum RowBody {
 /// What a change asks at one head.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 struct AskedHere {
-    /// The half of the lot the pull request is in; none where none was on when it was first asked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    half: Option<Half>,
     points: Vec<AskedPoint>,
     /// How many different questions, from the first, stand before the author at one time; none for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
