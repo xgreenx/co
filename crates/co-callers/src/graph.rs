@@ -9,6 +9,7 @@ use crate::{Kind, Place};
 use co_core::Sha;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+use std::path::Path;
 
 /// The code at the head of a change: the items of the index by their numbers, then those that the change adds.
 pub(crate) struct Graph<'i> {
@@ -22,6 +23,8 @@ pub(crate) struct Graph<'i> {
     added: Vec<Added>,
     /// The changed items of the index, each with where it stands at the head.
     changed: BTreeMap<u32, Place>,
+    /// The changed files of which the index holds nothing.
+    unknown: Vec<&'i str>,
     /// What serves tests alone at the head.
     tests: TestCode<'i>,
     /// Who names an item on a new line.
@@ -74,6 +77,12 @@ impl<'i> Graph<'i> {
             tests: TestCode::of(texts).with(&index.test_modules),
             added: Vec::new(),
             changed: BTreeMap::new(),
+            unknown: change
+                .files
+                .keys()
+                .copied()
+                .filter(|file| !touched.contains_key(file))
+                .collect(),
             calls: HashMap::new(),
         };
         graph.find_changed(&touched);
@@ -112,9 +121,27 @@ impl<'i> Graph<'i> {
         }
     }
 
-    /// What is missing from the index.
-    pub(crate) fn gaps(&self) -> &'i [String] {
-        &self.index.gaps
+    /// What is missing from the index for this change, a sentence each.
+    pub(crate) fn gaps(&self) -> Vec<String> {
+        let files: BTreeSet<String> = self.unknown.iter().filter_map(|file| self.unread(file)).collect();
+        self.index.gaps.iter().cloned().chain(files).collect()
+    }
+
+    /// Why the index holds nothing of the changed `file`, where it holds code: a new one is no gap in a crate that was
+    /// read.
+    fn unread(&self, file: &str) -> Option<String> {
+        let lines = self.lines.get(file).filter(|_| file.ends_with(".rs"))?;
+        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(line).is_some());
+        defined.find(|(line, _)| !self.tests.holds(file, *line))?;
+        let mut outside = self.index.outside.iter();
+        if let Some((_, package)) = outside.find(|(folder, _)| Path::new(file).starts_with(folder)) {
+            return Some(format!(
+                "The code of `{package}` was not read: it is no member of the workspace."
+            ));
+        }
+        let hunks = self.change.files.get(file)?;
+        let new = matches!(hunks.parts.as_slice(), [all] if all.removed.is_empty() && all.added.len() == lines.len());
+        (!new).then(|| format!("The code of `{file}` was not read: it is in no crate that was compiled."))
     }
 
     /// Whether the compiler left the item out, so that who calls it is not known.
