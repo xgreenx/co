@@ -9,6 +9,7 @@ use std::process::Command;
 use tempfile::TempDir;
 
 use crate::Program as _;
+use crate::github::Repo as _;
 
 /// Each role's key, and what this company calls it.
 pub const CALLED: [(&str, &str); 10] = [
@@ -23,6 +24,29 @@ pub const CALLED: [(&str, &str); 10] = [
     ("release-operator", "waiter"),
     ("on-call", "night-watch"),
 ];
+
+/// A scope that each text is in, so that the texts of a change are read from GitHub.
+const SCOPES: &str = r#"
+comment = '^//'
+[[scope]]
+name = "text"
+files = ['\.md$']
+added = ['.']
+"#;
+/// One question for the author of a change and one for its reviewer.
+const QUESTIONS: &str = r#"
+author = "Show it."
+reviewer = "Before your verdict."
+asked_at_once = { small = 1, large = 1, lines = 100 }
+closing = { name = "claim", text = "Which claim did you check?", card = "cards/developer.md:9" }
+[[set]]
+name = "text"
+scopes = ["text"]
+[[set.question]]
+name = "reader"
+text = "Who reads it?"
+card = "cards/developer.md:4"
+"#;
 
 /// Its folder: the sample's tables, and `bin` with the settings that a program there serves.
 pub struct Renamed(TempDir);
@@ -51,6 +75,26 @@ impl Renamed {
     /// `name` in the company's folder.
     pub fn at(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
+    }
+
+    /// The company whose program is a copy of `program`, as a checkout on main: a program finds the main checkout by the
+    /// repository that its tables lie in, and a task's pin on origin's main there. It asks about each change and holds an
+    /// approve until it has, so that a text which the program cannot read from GitHub stops it.
+    pub fn serving(program: &Path) -> io::Result<Renamed> {
+        let company = Renamed::open()?;
+        for (table, text) in [("scopes.toml", SCOPES), ("questions.toml", QUESTIONS)] {
+            fs::write(company.at("build").join(table), text)?;
+        }
+        let outside = fs::read_to_string(company.at("build/outside.toml"))?;
+        let held = outside.replacen("\nmode = \"off\"\n", "\nmode = \"held\"\n", 1);
+        assert_ne!(held, outside, "the sample asks nothing about calls");
+        fs::write(company.at("build/outside.toml"), held)?;
+        let folder = company.at(".");
+        folder.init("main");
+        folder.commit_all("the company");
+        folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        company.at("bin/co").copy_of(program)?;
+        Ok(company)
     }
 
     /// Runs `tests` of the running suite, each by its whole name, as a program of this company.

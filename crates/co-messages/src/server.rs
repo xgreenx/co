@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use co_core::daemon::{self, Caller, Handler, Reply, Request, Stamp};
 use co_github::Part;
+#[cfg(target_os = "linux")]
+use co_sys::Process;
 #[cfg(target_os = "macos")]
 use nix::sys::socket::audit_token_t;
 use serde_json::value::RawValue;
@@ -73,7 +75,7 @@ impl Server {
     }
 
     /// Accepts connections on `listener` until it fails, answering each on a thread of its own for the process its
-    /// peer names. A connection past [`Limits::connections`], or whose peer cannot be read, is closed unanswered.
+    /// peer names. A connection past [`Limits::connections`] is closed unanswered; one whose peer cannot be read hears why.
     pub fn serve(self: Arc<Self>, listener: &UnixListener) -> io::Result<()> {
         for stream in listener.incoming() {
             let stream = match stream {
@@ -91,24 +93,29 @@ impl Server {
                 continue;
             };
             let caller = match Caller::peer(&stream) {
-                Ok(caller) => caller,
-                Err(error) => {
-                    tracing::warn!(%error, "co daemon: a connection's peer cannot be read");
+                Err(error) if Unaccepted::of(&error) == Unaccepted::ForNow => {
+                    // Linux names the peer by a descriptor: without one left it waits as an accept does.
+                    drop(stream);
+                    Unaccepted::outlast(error)?;
                     continue;
                 }
+                caller => caller,
             };
+            let pid = caller.as_ref().map_or(0, |caller| caller.pid);
             let server = Arc::clone(&self);
-            let spawned = thread::Builder::new()
-                .name(format!("co-daemon-{}", caller.pid))
-                .spawn(move || {
-                    if let Err(error) = server.answer(stream, &caller) {
-                        tracing::warn!(pid = caller.pid, %error, "co daemon: a connection failed");
-                    }
-                    drop(slot);
-                });
+            let spawned = thread::Builder::new().name(format!("co-daemon-{pid}")).spawn(move || {
+                let answered = match &caller {
+                    Ok(caller) => server.answer(stream, caller),
+                    Err(error) => server.turn_away(stream, error),
+                };
+                if let Err(error) = answered {
+                    tracing::warn!(pid, %error, "co daemon: a connection failed");
+                }
+                drop(slot);
+            });
             if let Err(error) = spawned {
                 // The unspawned closure dropped the connection and its slot with it.
-                tracing::warn!(pid = caller.pid, %error, "co daemon: no thread for a connection");
+                tracing::warn!(pid, %error, "co daemon: no thread for a connection");
             }
         }
         Ok(())
@@ -133,6 +140,18 @@ impl Server {
                 }
                 Next::Closed => return Ok(()),
             }
+        }
+    }
+
+    /// Refuses the first request on `stream`, whose peer cannot be read for `error`, and closes it.
+    pub fn turn_away(&self, stream: UnixStream, error: &io::Error) -> io::Result<()> {
+        tracing::warn!(%error, "co daemon: a connection's peer cannot be read");
+        let mut connection = Connection::of(stream, self.limits)?;
+        match connection.next()? {
+            Next::Request(_) | Next::TooLong => {
+                connection.send(&Reply::Refused(format!("the daemon can't tell who calls: {error}")))
+            }
+            Next::Closed => Ok(()),
         }
     }
 
@@ -296,15 +315,14 @@ impl Peer for Caller {
         }
     }
 
-    /// Linux names the peer by its pid alone, so the version is 0. [`Walk`](crate::members::Walk), which asks for the
-    /// process's version now, then names no member for it.
     #[cfg(target_os = "linux")]
     fn peer(stream: &UnixStream) -> io::Result<Caller> {
-        use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+        use std::os::fd::AsFd as _;
 
+        let (process, pid_version) = Process::connected(stream.as_fd())?;
         Ok(Caller {
-            pid: getsockopt(stream, PeerCredentials)?.pid(),
-            pid_version: 0,
+            pid: process.0,
+            pid_version,
         })
     }
 }

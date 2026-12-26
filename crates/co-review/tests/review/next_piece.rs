@@ -444,6 +444,46 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     Ok(())
 }
 
+/// Breaks: let an open repair by another member make the merged row its owner's work again; or let the owner's own repair
+/// leave it merged.
+#[test]
+fn a_repair_by_another_member_holds_no_owner_at_the_merged_row() -> Outcome {
+    const FIRST: &str = pr!(21);
+    const REPAIR: &str = pr!(22);
+    for (by, merged) in [("dev-two", true), ("dev-row", false)] {
+        let desk = desk()?;
+        desk.plan(&[
+            ("A", "free (developer)", "any", "open"),
+            ("F", "free (developer)", "any", "open"),
+        ])?;
+        desk.co("dev-row").take(desk.id(), "A")?;
+        for (who, url) in [("dev-row", FIRST), (by, REPAIR)] {
+            let author = String::new();
+            desk.write_as(who, PrLinked { url: pull(url), author })?;
+        }
+        let (row, beside) = ("A".to_owned(), Vec::new());
+        desk.write_as(
+            "dev-row",
+            PrRow {
+                url: pull(FIRST),
+                row,
+                beside,
+            },
+        )?;
+        let (url, state) = (pull(FIRST), PrState::Merged);
+        desk.write_as("manager", PrSettled { url, state })?;
+        let mended = desk.co(by).mended(desk.id(), &pull(FIRST))?;
+        desk.co(by).mends(desk.id(), &pull(REPAIR), &mended)?;
+
+        let task = desk.store().load(desk.id().as_str())?;
+        assert_eq!(task.merged_rows(None).contains_key("A"), merged, "{by}");
+        if merged {
+            assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+        }
+    }
+    Ok(())
+}
+
 /// Breaks: count from the first offer ever, and a lead hears that nobody took the row the moment it is offered anew; begin
 /// anew with each word of a member that leaves the row; or forget who stands before them in the new offer, and that one hears
 /// of the row twice.
