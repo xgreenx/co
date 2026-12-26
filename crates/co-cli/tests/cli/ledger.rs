@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -39,7 +40,7 @@ use co_messages::word::{self, ShowRoute, Word};
 use co_reader::Screen;
 use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
-use co_store::store::Writer;
+use co_store::store::{CURRENT, Writer};
 use co_store::task::{LoadError, NoCarry, TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
@@ -1958,6 +1959,58 @@ fn a_row_s_list_holds_what_holds_for_it() -> Outcome {
     );
     assert_eq!(end("manager"), Ok("P-0003 is over: the app is out\n".to_owned()));
     assert!(!desk.list(None)?.contains("keep it small"));
+    Ok(())
+}
+
+/// A gripe named on a closed task's subtask is listed and offered as a near one to its members only. Break: list the
+/// gripes, or look for near ones, without who may read their tasks.
+#[test]
+fn a_closed_tasks_gripes_stay_with_its_members() -> Outcome {
+    let desk = Desk::open();
+    desk.folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    fs::write(desk.folder.root().join("T-0008").join("plan.md"), ROWS)?;
+    let gripe = |text: &str, row: &str| -> Result<GripeArgs, Box<dyn Error>> {
+        Ok(GripeArgs {
+            row: Some(row.parse()?),
+            ..desk.gripe(text, "A")?
+        })
+    };
+    let sealed = gripe("The cellar key is lost", "T-0008/A")?;
+    desk.by("manager", |pen| sealed.run(pen))?;
+    let listed = |key: &str| desk.by(key, |pen| GripesArgs::list(false, &pen.office));
+    assert!(listed("manager")?.contains("cellar key"));
+    assert_eq!(listed("developer")?, "no open gripe\n");
+
+    let near = gripe("The cellar key is gone", "T-0008/A")?;
+    let recorded = desk.by("developer", |pen| near.run(pen))?;
+    assert!(recorded.starts_with("G-0002: "), "{recorded}");
+    Ok(())
+}
+
+/// The decisions of a task, one of them and the gripes answer from the logs they name. Break: read who the members of
+/// every task are for a task that anybody may read, and another task's unreadable log refuses all three.
+#[test]
+fn what_anybody_may_read_waits_for_no_other_tasks_log() -> Outcome {
+    let desk = Desk::open();
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let add = DecisionAdd {
+        settles: "ship A".into(),
+        reach: reach(&desk.task, Some("A"), "rows"),
+        ..decision("his words")
+    };
+    desk.add("manager", add)?;
+    let gripe = desk.gripe("The oven queue is long", "A")?;
+    desk.by("developer", |pen| gripe.run(pen))?;
+    desk.folder.create_up_to("T-0002", "Shut", &session("local_manager"));
+    let log = desk.folder.root().join("T-0002").join(CURRENT);
+    fs::set_permissions(&log, Permissions::from_mode(0o000))?;
+
+    assert!(desk.list(None)?.contains("ship A"));
+    let show = DecisionShow { id: "P-0001".parse()? };
+    let shown = desk.by("developer", |office| show.run(office))?;
+    assert!(shown.contains("his words"), "{shown}");
+    let gripes = desk.by("developer", |pen| GripesArgs::list(false, &pen.office))?;
+    assert!(gripes.contains("The oven queue is long"), "{gripes}");
     Ok(())
 }
 

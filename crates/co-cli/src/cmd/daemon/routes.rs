@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
+use super::common::Common;
 use super::fresh::Freshness;
 use super::moving::Moving;
 use super::news::News;
@@ -12,12 +13,10 @@ use super::pieces::Pieces;
 use super::rests::Rests;
 use super::states::States;
 use co_core::daemon::Handler;
-use co_core::{
-    At, Build, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
-};
+use co_core::{At, Clock, Env, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{FetchLogin, Gh, KeptCarry, Mirrors, Source};
+use co_github::{FetchLogin, Gh, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::decisions::KeptLedger;
 use co_ledger::notes::Showings;
@@ -30,10 +29,8 @@ use co_messages::envelope::{
 };
 use co_messages::files::Files;
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
-use co_messages::messages::room::Room;
 use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
-use co_messages::msg::begun::Begun;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::decisions::{DecisionsRoute, StoreDecisions};
 use co_messages::msg::delivered::Deliveries;
@@ -44,7 +41,6 @@ use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::{Challenges, Presses};
 use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::prompt::Prompting;
-use co_messages::msg::question::{Deciding, Questioning};
 use co_messages::msg::reads::Reading;
 use co_messages::msg::resolve::Resolving;
 use co_messages::msg::stands::Standing;
@@ -56,10 +52,8 @@ use co_messages::queue::{
     GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, SelfMergeRoute,
     SelfMergeSwitchRoute, SelfMergesRoute, UnholdRoute,
 };
-use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::underway::Underway;
-use co_messages::word::{self, WordMail, Words, WorkNotices};
+use co_messages::word::{self, WordMail, WorkNotices};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
@@ -74,7 +68,6 @@ use co_page::notes::LiveNotes;
 use co_page::roles::{Commits, RoleSetups};
 use co_page::rows::TaskPlan;
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
-use co_page::seen::Seen;
 use co_page::steps::TaskSteps;
 use co_page::stumble::Stumbles;
 use co_page::switches::Switched;
@@ -94,34 +87,24 @@ use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::roster::Callers;
-use co_usage::Tally;
-use co_watch::calls::{CallBoard, CallNews, CalledSends};
-use co_watch::conflicts::ConflictNews;
+use co_watch::calls::CalledSends;
 use co_watch::conflicts::given::{GivenRoute, Givens};
-use co_watch::deploys::RunNews;
-use co_watch::dockerkeep::DockerDesk;
 use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
-use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
+use co_watch::hook::{Arrivals, Misses};
 use co_watch::next::{NextRoute, Nexts};
-use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
 use co_watch::stages::StageReads;
-use co_watch::standings::{OpenRequests, RequestSources};
-use co_watch::unnamed::StoreScreens;
-use co_watch::versions::Versions;
+use co_watch::standings::RequestSources;
 
 use crate::cmd::page::secret::PageSecretAt;
 use crate::main_head::MainSettings;
 use crate::provenance::Provenance;
 
-use super::deciding::LedgerDecides;
-use super::hearing::StoreHearing;
 use super::managers::{Leads, Managers};
-use super::now::Now;
 use super::present::{AtLimits, Present, RestingAtLimits};
 use super::pressing::{PressNews, Takes, Tended};
-use super::{BUILD, Daemon, MIRRORS};
+use super::{Daemon, MIRRORS};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::slack::members::Members;
 use crate::cmd::slack::released::ReleasedTasks;
@@ -154,137 +137,7 @@ impl KnownChecks for LastChecks {
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
 
-/// What the handlers of a daemon's routes share.
-pub struct Routes<'d> {
-    daemon: &'d Daemon,
-    room: Arc<Room>,
-    staff: Arc<KeptStaff>,
-    github: Arc<Gh>,
-    clock: Arc<SystemClock>,
-    /// The judgements of members' stops.
-    hearing: Arc<StoreHearing>,
-    limits: Arc<StaffLimits>,
-    /// What the routes have read of GitHub to tell which earlier verdicts count.
-    carry: Arc<KeptCarry>,
-    /// The judge of what the owner's page shows.
-    screens: Arc<StoreScreens>,
-    /// Which asks their members have begun.
-    begun: Arc<Begun>,
-    /// The owner's words from the page.
-    words: Arc<Words>,
-    /// How far the owner read the talk of each task.
-    seen: Arc<Seen>,
-    /// What the routes hear for the duties and show of theirs.
-    followed: Followed,
-    /// The pinned versions.
-    versions: Arc<Versions<Gh>>,
-    /// Who wrote to whom, as the page shows it.
-    carried: Arc<Carried>,
-    /// What GitHub last told of the open requests.
-    standings: Arc<OpenRequests>,
-}
-
-/// What the routes hear for the duties that follow GitHub, and show of theirs.
-pub struct Followed {
-    /// What hears of the runs of the workflows that deploy something.
-    pub runs: Arc<RunNews>,
-    /// Those that go on.
-    pub underway: Arc<Underway>,
-    /// What hears of a push to a base and of a pull request.
-    pub conflicts: Arc<ConflictNews>,
-    /// What hears of a pull request with a merge line.
-    pub offers: OfferNews,
-    /// The same for the lines that merge by themselves: each duty takes what it hears.
-    pub merges: OfferNews,
-    /// What hears of the requests whose reviewers are called.
-    pub calls: CallNews,
-    /// Their open seats, by which an ask by hand is refused.
-    pub board: CallBoard,
-    /// Where members ask for Docker's machine; none where no settings describe one.
-    pub docker: Option<DockerDesk>,
-}
-
-impl<'d> Routes<'d> {
-    /// The routes of `daemon` over `room`, reading the members through `staff` and judging what the page shows by
-    /// `screens`.
-    pub fn of(
-        daemon: &'d Daemon,
-        room: Arc<Room>,
-        staff: Arc<KeptStaff>,
-        screens: Arc<StoreScreens>,
-        followed: Followed,
-    ) -> Result<Routes<'d>, Refusal> {
-        let clock = Arc::new(SystemClock);
-        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
-        let github = daemon.github();
-        let limits = Arc::new(daemon.limits()?);
-        let folder = daemon.home.words_dir(&daemon.id);
-        let seen = Seen::open(&folder, Arc::clone(&room), clock.clone());
-        let words = Words::open(
-            &folder,
-            Arc::new(Now {
-                room: Arc::clone(&room),
-                staff: Arc::clone(&staff),
-                limits: Arc::clone(&limits),
-                build: daemon.build.clone(),
-            }),
-            daemon.config.approvals.clone(),
-            clock.clone(),
-        );
-        let versions = Versions::of(
-            Build::at(daemon.main.join(BUILD)),
-            github.clone(),
-            screens.clone(),
-            clock.clone(),
-        );
-        let carried = Carried {
-            room: Arc::clone(&room),
-            staff: staff.clone(),
-            works: staff.clone(),
-            screens: screens.clone(),
-            clock: clock.clone(),
-            judged: Mutex::default(),
-        };
-        Ok(Routes {
-            versions: Arc::new(versions),
-            carried: Arc::new(carried),
-            standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
-            words: Arc::new(words),
-            seen: Arc::new(seen),
-            room,
-            staff,
-            carry: Arc::clone(&daemon.carry),
-            github,
-            clock,
-            hearing: Arc::new(hearing),
-            limits,
-            screens,
-            begun: Arc::default(),
-            followed,
-            daemon,
-        })
-    }
-
-    /// The owner's words.
-    pub fn words(&self) -> Arc<Words> {
-        Arc::clone(&self.words)
-    }
-
-    /// The judgements of members' stops the handlers ask.
-    pub fn hearing(&self) -> Arc<StoreHearing> {
-        Arc::clone(&self.hearing)
-    }
-
-    /// The company as it stands, for what somebody names in it.
-    pub fn now(&self) -> Now {
-        Now {
-            room: Arc::clone(&self.room),
-            staff: Arc::clone(&self.staff),
-            limits: Arc::clone(&self.limits),
-            build: self.daemon.build.clone(),
-        }
-    }
-
+impl Common<'_> {
     /// What the company's application in Slack answers from.
     pub fn slack_sources(&self) -> ShelfSources<Gh> {
         let told = ToldPages {
@@ -315,41 +168,6 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             written: Written::default(),
-        }
-    }
-
-    /// Which asks their members have begun, as each tool call's `msg.post` marks them.
-    pub fn begun(&self) -> Arc<Begun> {
-        Arc::clone(&self.begun)
-    }
-
-    /// What answers on the tasks' questions, by the members and by the owner.
-    pub fn questioning(&self) -> Questioning {
-        let decides = LedgerDecides {
-            store: Arc::clone(&self.daemon.store),
-            config: self.daemon.config.clone(),
-            build: self.daemon.build.clone(),
-        };
-        Questioning {
-            sending: self.sending(),
-            store: Arc::clone(self.daemon.store.reading()),
-            routing: self.daemon.config.routing.clone(),
-            build: self.daemon.build.clone(),
-            deciding: Arc::new(Deciding::by(Arc::new(decides), Arc::clone(&self.words))),
-        }
-    }
-
-    /// What sends the members' messages.
-    pub fn sending(&self) -> Sending {
-        Sending {
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            secrets: Arc::new(self.daemon.config.approvals.clone()),
-            settlements: Arc::new(GitHubSettlements(self.github.clone())),
-            hearing: self.hearing.clone(),
-            clock: self.clock.clone(),
-            limits: self.limits.clone(),
-            roles: Arc::new(self.daemon.config.roles.clone()),
         }
     }
 
@@ -391,16 +209,15 @@ impl<'d> Routes<'d> {
 
     /// The machine that Docker runs in, for the owner's page.
     fn docker(&self) -> Option<Arc<dyn OwnersMachine>> {
-        let desk = self.followed.docker.clone();
+        let desk = self.docker.clone();
         desk.map(|desk| Arc::new(desk) as Arc<dyn OwnersMachine>)
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
-    /// each, the listener's word of missed ones, which goes to `missing`, and `tally`'s; and the presses that its
+    /// each, the listener's word of missed ones, which goes to `missing`, and the tally's; and the presses that its
     /// daemon goes on with.
     pub fn server(
         &self,
-        tally: Arc<Tally>,
         arrived: SyncSender<()>,
         missing: SyncSender<()>,
         chat: Option<Members>,
@@ -447,7 +264,7 @@ impl<'d> Routes<'d> {
         handlers.extend(self.messages(takes.clone()));
         handlers.extend(self.views(buttons));
         handlers.push(Arc::new(disk));
-        handlers.push(tally);
+        handlers.push(self.tally.clone());
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         Ok((server, takes.map(|takes| Tended { takes, heard })))
     }
@@ -532,9 +349,9 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
-            begun: self.begun(),
+            begun: self.begun.clone(),
             decisions: decisions.clone(),
-            starts: self.followed.runs.clone(),
+            starts: self.runs.clone(),
             clock: self.clock.clone(),
         };
         let reading = Reading {
@@ -637,7 +454,7 @@ impl<'d> Routes<'d> {
         };
         let called = CalledSends {
             sending: sending.clone(),
-            board: self.followed.board.clone(),
+            board: self.board.clone(),
         };
         let givens = Givens {
             records: Records::of(home, id),
@@ -655,7 +472,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
-            Arc::new(self.followed.board.clone()),
+            Arc::new(self.board.clone()),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
@@ -720,7 +537,7 @@ impl<'d> Routes<'d> {
             Arc::new(pieces),
             Arc::new(news),
         ];
-        if let Some(docker) = &self.followed.docker {
+        if let Some(docker) = &self.docker {
             handlers.extend::<Handlers>(vec![
                 Arc::new(Served::<co_docker::HoldRoute, _>::of(docker.clone(), identify.clone())),
                 Arc::new(Served::<co_docker::ExtendRoute, _>::of(
@@ -823,11 +640,11 @@ impl<'d> Routes<'d> {
             prs.clone(),
             self.standings.clone(),
             presses,
-            self.followed.runs.clone(),
-            self.followed.conflicts.clone(),
-            Arc::new(self.followed.offers.clone()),
-            Arc::new(self.followed.merges.clone()),
-            Arc::new(self.followed.calls.clone()),
+            self.runs.clone(),
+            self.conflicts.clone(),
+            Arc::new(self.offers.clone()),
+            Arc::new(self.merges.clone()),
+            Arc::new(self.calls.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let approves = route.approves();
@@ -988,7 +805,7 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
         };
         let deploys = TaskDeploys {
-            underway: self.followed.underway.clone(),
+            underway: self.underway.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

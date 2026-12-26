@@ -101,9 +101,10 @@ pub struct RunNews {
 }
 
 /// What [`RunNews`] heard and the duty has not taken yet.
+#[derive(Clone)]
 pub struct Heard {
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
-    bell: Mutex<Option<Receiver<()>>>,
+    bell: Arc<Mutex<Option<Receiver<()>>>>,
 }
 
 impl RunNews {
@@ -128,7 +129,7 @@ impl RunNews {
         };
         let heard = Heard {
             started,
-            bell: Mutex::new(Some(rung)),
+            bell: Arc::new(Mutex::new(Some(rung))),
         };
         (news, heard)
     }
