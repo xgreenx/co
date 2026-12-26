@@ -227,7 +227,10 @@ impl Merges for Shop<'_> {
 
 impl HeadFiles for Shop<'_> {
     fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
-        Ok(self.faulty.clone().map_or(Files::Pass(None), Files::Faulty))
+        Ok(self
+            .faulty
+            .clone()
+            .map_or(Files::Clean("passes".to_owned()), Files::Faulty))
     }
 }
 
