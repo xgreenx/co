@@ -439,6 +439,12 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
     for line in [
         "cat work/secret".to_owned(),
         "cat work/a/b/secret".to_owned(),
+        "cat work/a/b/SECRET".to_owned(),
+        "cat WORK/A/b/Secret".to_owned(),
+        "cat team/a/b/K.SEAL".to_owned(),
+        "cat work/a/.CLOUD/x/y".to_owned(),
+        "mv work/a/b/secret work/a/b/SECRET && cat work/a/b/SECRET".to_owned(),
+        "echo x > work/a/b/SECRET".to_owned(),
         "cd work/a/.cloud/x && cat y".to_owned(),
         "grep -rh made work/a/b".to_owned(),
         "cat team/a/b/k.seal".to_owned(),
