@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Body,
     Build,
     Decision,
@@ -67,14 +68,23 @@ use co_github::{
     Settlement,
     Title,
 };
-use co_ledger::stages::{
-    Ask,
-    Stages,
-    TimeUsed,
+use co_ledger::{
+    gripes::Minutes,
+    stages::{
+        Ask,
+        Stages,
+        TimeUsed,
+    },
 };
 use co_messages::{
     members::KeptStaff,
     messages::room::Part,
+};
+use co_run::{
+    End,
+    Lane,
+    Runs,
+    What,
 };
 use co_store::{
     Stage,
@@ -95,6 +105,7 @@ use co_watch::{
     },
     program::Program,
     prs::Hears as _,
+    rowruns::RowRuns,
     stages::{
         LastTold,
         Learned,
@@ -114,6 +125,7 @@ use tempfile::TempDir;
 use crate::{
     crowded::event,
     moves::room,
+    places::Leaves as _,
     program::Holding,
 };
 
@@ -276,6 +288,7 @@ impl Epic {
             ))),
             held: Mutex::default(),
             line: Arc::new(line),
+            runs: Arc::new(RowRuns::of(None)),
             last: LastTold::open(self._kept.path().join(LastTold::FILE)),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
@@ -417,6 +430,98 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         first: None,
         works: None,
     }
+}
+
+/// The time of a row tells what its work went to: its member's runs, and the wait of its finished change for a place, by the
+/// row's name or by its draft. An ask opens no file of a run. Breaks: count another member's run, or one of another row;
+/// find the wait by the row's name alone; read the queue at the ask; or lose a run whose file comes after that of a later one.
+#[test]
+fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
+    let epic = Epic::open();
+    epic.timed(
+        "| task | owner | points | state |\n|---|---|---|---|\n\
+         | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n",
+    );
+    epic.takes("Oven");
+    let taken: Timestamp = AT.parse().expect("a moment");
+    let at = |minutes| taken + SignedDuration::from_mins(minutes);
+    let queue = tempfile::tempdir().expect("a folder");
+    let runs = Runs::at(queue.path()).expect("a queue");
+    let ran = |(owner, row): (&str, &str), times: [Option<i64>; 3]| {
+        let what = What {
+            owner: owner.to_owned(),
+            task: Some(epic.task.parse().expect("a task")),
+            row: Some(row.to_owned()),
+            repo: None,
+            clone: "/work/oven".into(),
+            folder: "".into(),
+            commit: None,
+            tree: None,
+            command: vec!["cargo".to_owned(), "test".to_owned()],
+            lane: Lane::Main,
+            front: None,
+            alone: false,
+            mac: None,
+            server: None,
+            public: false,
+            part: None,
+            in_turn: None,
+        };
+        let [added, started, ended] = times.map(|time| time.map(at));
+        let place = runs
+            .add(what, added.expect("a time").into())
+            .expect("a run");
+        let mut entry = place.entry().clone();
+        entry.started = started.map(At::from);
+        entry.ended = ended.map(At::from);
+        entry.end = Some(End::Passed);
+        let file = queue.path().join(format!("{}.json", entry.id));
+        fs::write(&file, serde_json::to_string(&entry).expect("json")).expect("a file");
+        runs.leaves(place);
+        file
+    };
+    let own = ("dry-developer", "Oven");
+    ran(own, [Some(1), Some(3), Some(8)]);
+    ran(("dry-peer", "Oven"), [Some(8), Some(8), Some(30)]);
+    ran(("dry-developer", "Door"), [Some(8), Some(8), Some(30)]);
+    let late = ran(own, [Some(9), Some(9), Some(13)]);
+    let hidden = queue.path().join("hidden");
+    fs::rename(&late, &hidden).expect("not there yet");
+    ran(own, [Some(13), Some(13), Some(14)]);
+
+    let kept = Arc::new(RowRuns::of(Some(runs.clone())));
+    kept.renew(at(20)).expect("the queue reads");
+    fs::rename(&hidden, &late).expect("it comes");
+    kept.renew(at(20)).expect("the queue reads");
+    let mut drafted = github();
+    drafted.ci.get_mut(URL).expect("the request").draft = true;
+    let mut reads = StageReads {
+        clock: Arc::new(Hands::at(at(34))),
+        ..epic.reads(drafted)
+    };
+    let since = |minutes| Finished {
+        since: at(minutes).into(),
+        ..finished(Some(URL), HEAD)
+    };
+    reads.line.join(since(20));
+    let asks = |reads: &StageReads<FakeGitHub>| {
+        Cost::of(&github(), || {
+            reads.serve(Ask::default()).expect("the store reads")
+        })
+    };
+    let (_, without) = asks(&reads);
+    reads.runs = kept;
+    let (stages, cost) = asks(&reads);
+    assert_eq!(cost.used.files, without.used.files, "it opens no run");
+    let time = stages.rows.values().next().and_then(|row| row.time);
+    let parts = time.expect("a time").parts_at(at(34));
+    let minutes = |minutes: Minutes| minutes.0;
+    assert_eq!(minutes(parts.queue), 2);
+    let work = parts.of_work.expect("the parts of its work");
+    assert_eq!(
+        [work.writing, work.tests, work.place, work.mends].map(minutes),
+        [8, 10, 14, 0]
+    );
 }
 
 /// Breaks: tell of no change of the line, and its author passes for writing until something else moves; or tell of one that
@@ -679,8 +784,12 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
             .map(|row| (row.to_owned(), (row != "Sign").then(|| used.to_owned())))
     };
     let work = |used: &str| {
+        let most = match used {
+            "0 min" => String::new(),
+            used => format!(", {used} of it writing"),
+        };
         format!(
-            "{used} of 55 min used: {used} of work, 0 min for reviews, 0 min in queues;"
+            "{used} of 55 min used: {used} of work{most}, 0 min for reviews, 0 min in queues;"
         )
     };
     assert_eq!(shown(40), rows(&format!("{} 15 min left", work("40 min"))));
@@ -803,7 +912,7 @@ fn a_row_taken_again_after_its_merge_counts_only_a_new_request() {
     assert_eq!(
         used(&mut reads).as_deref(),
         Some(
-            "5 min of 40 min used: 5 min of work, 0 min for reviews, 0 min in queues; 35 min left"
+            "5 min of 40 min used: 5 min of work, 5 min of it writing, 0 min for reviews, 0 min in queues; 35 min left"
         )
     );
 }

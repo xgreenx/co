@@ -44,6 +44,7 @@ use co_store::task::TaskFile;
 use co_sys::Used;
 use co_watch::{
     placeline::PlaceLine,
+    rowruns::RowRuns,
     stages::{
         LastTold,
         StageReads,
@@ -88,6 +89,7 @@ impl KeptAnswers for TaskFolder {
                 )
                 .expect("a line"),
             ),
+            runs: Arc::new(RowRuns::of(None)),
             last: LastTold::open(mail.join(LastTold::FILE)),
             clock: Arc::new(SystemClock),
         };
