@@ -48,8 +48,8 @@ checked_text!(
 pub struct Handing {
     /// The folder of what co keeps, which no member's command changes.
     state: PathBuf,
-    /// It lies below that one, in the folder of what members' commands keep.
-    folder: PathBuf,
+    /// Where in it this one lies, in the folder of what members' commands keep.
+    part: PathBuf,
 }
 
 /// A file that waits to be taken. Dropped, it is gone.
@@ -64,13 +64,13 @@ impl Handing {
     pub fn of(home: &Home, id: &StoreId) -> Handing {
         Handing {
             state: home.state(),
-            folder: home.members_dir(id).join("files"),
+            part: Home::members_part(id).join("files"),
         }
     }
 
     /// Lays what `from` still reads, up to one byte past the most a file may have, which refuses it once it is taken.
     pub fn lay(&self, from: impl Read) -> io::Result<Laid> {
-        self.folder.make_own()?;
+        self.folder().make_own()?;
         let name = LaidName::new()?;
         let path = self.path(&name);
         let mut file = OpenOptions::new()
@@ -94,8 +94,7 @@ impl Handing {
 
     /// The folder as it stands now, no part of its path below co's state a link.
     fn held(&self) -> io::Result<PlainFolder> {
-        let below = self.folder.strip_prefix(&self.state).map_err(io::Error::other)?;
-        PlainFolder::below(&self.state, below)
+        PlainFolder::below(&self.state, &self.part)
     }
 
     /// The file as it was laid: no link, and no other file's second name.
@@ -130,7 +129,11 @@ impl Handing {
         Ok(())
     }
 
+    fn folder(&self) -> PathBuf {
+        self.state.join(&self.part)
+    }
+
     fn path(&self, name: &LaidName) -> PathBuf {
-        self.folder.join(name.to_string())
+        self.folder().join(name.to_string())
     }
 }

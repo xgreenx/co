@@ -128,7 +128,12 @@ impl Home {
     /// The folder of what members' commands keep for the store `id`, beside the daemon's own. It is theirs alone:
     /// what the daemon or another session rests on lies in the daemon's.
     pub fn members_dir(&self, id: &StoreId) -> PathBuf {
-        self.state().join("members").join(id.as_str())
+        self.state().join(Home::members_part(id))
+    }
+
+    /// Where in [`Home::state`] that folder lies.
+    pub fn members_part(id: &StoreId) -> PathBuf {
+        Path::new("members").join(id.as_str())
     }
 
     /// The folder of the owner's words for the store `id`, with the files that came with them.
