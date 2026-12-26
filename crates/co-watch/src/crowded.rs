@@ -168,11 +168,6 @@ impl<'l> Look<'l> {
         }
     }
 
-    /// The links of those that are done.
-    fn requests(&self) -> Vec<&'l PullRequestRef> {
-        self.done.iter().map(|one| &one.pr).collect()
-    }
-
     /// The open row of `member`, who works in `repo`, that has no request yet; none where there are several. `plan` reads
     /// the rows of a task.
     fn row(&self, member: &str, repo: &Repo, plan: impl Fn(&str) -> Vec<Row>) -> Option<Subtask> {
@@ -309,7 +304,7 @@ impl<G: GitHub> Crowd<G> {
             let places = Places {
                 repo,
                 most,
-                done: &look.requests(),
+                done: &look.done,
                 now,
             };
             let branch = ask.tip.as_ref().map(|tip| tip.branch.as_str());
@@ -368,6 +363,13 @@ impl<G: GitHub> Crowd<G> {
                 tip.head.short_sha()
             )),
             Some((text, true, row)) => {
+                let mends = change.alone().then(|| self.stopped_by(&ask.repo)).flatten();
+                let mend = mends.as_ref().map_or_else(String::new, |run| {
+                    format!(
+                        ". The main branch is red, {run}, and yours stands alone, so it goes before all that mends nothing \
+                         there, and a team lead makes room for it"
+                    )
+                });
                 let before = self.line.join(Finished {
                     member: asking.member.to_string(),
                     name: asking.name.to_string(),
@@ -377,14 +379,26 @@ impl<G: GitHub> Crowd<G> {
                     tip: tip.clone(),
                     since: now.into(),
                     told: None,
+                    mends,
+                    room: false,
                 });
                 Some(format!(
-                    "{text}. Until it is joined or has a place it waits in line for a place, {before} before it: it counts as \
+                    "{text}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it: it counts as \
                      no work of yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",
                     tip.branch
                 ))
             }
         })
+    }
+
+    /// The red run that stops the merges in `repo`; none where that does not read.
+    fn stopped_by(&self, repo: &Repo) -> Option<String> {
+        let rows = MainRow::all(&self.build).ok()?;
+        let row = rows.iter().find(|row| row.repo == *repo)?;
+        let read = row.stopped_by(&*self.pulls.github).inspect_err(|error| {
+            tracing::warn!(%repo, %error, "crowded: whether the main branch is red did not read");
+        });
+        read.ok().flatten()
     }
 
     /// The open rows of `task`; none where its plan does not read.
@@ -410,11 +424,10 @@ impl<G: GitHub> Crowd<G> {
             let most = Few::of(&rows, repo.as_str()).most;
             tells.extend(self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open, now);
-                let done = look.requests();
                 let places = Places {
                     repo: &repo,
                     most,
-                    done: &done,
+                    done: &look.done,
                     now,
                 };
                 self.line.call(&places, &open)

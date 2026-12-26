@@ -1,5 +1,7 @@
 //! What a workflow run says of the files it tested, read from its jobs.
 
+use std::cmp::Reverse;
+
 use co_core::Conclusion;
 
 use super::actions::{JobAttempt, WorkflowRun};
@@ -79,6 +81,22 @@ impl Gate<'_> {
             Tested::Open if jobs.is_empty() => Ended::Broken(run.workflow.clone()),
             Tested::Open => Ended::NoMachine,
         })
+    }
+
+    /// The newest of `runs` whose end `tells` something, with that. `jobs` reads the jobs of a run by its number.
+    pub fn newest<T, E>(
+        self,
+        mut runs: Vec<WorkflowRun>,
+        jobs: impl Fn(u64) -> Result<Vec<JobAttempt>, E>,
+        tells: impl Fn(Ended) -> Option<T>,
+    ) -> Result<Option<(WorkflowRun, T)>, E> {
+        runs.sort_by_key(|run| Reverse(run.id));
+        for run in runs {
+            if let Some(told) = tells(self.ended(&run, || jobs(run.id))?) {
+                return Ok(Some((run, told)));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether a job of `attempt` was cancelled on its machine, by a person or for a newer run.
