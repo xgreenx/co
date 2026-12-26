@@ -25,7 +25,10 @@ use co_github::{
     GitHub as _,
     GitReads as _,
 };
-use co_messages::queue::QueueCheck;
+use co_messages::{
+    envelope::Kind,
+    queue::QueueCheck,
+};
 use co_review::shape::{
     Looked,
     ShapeToml,
@@ -36,6 +39,7 @@ use co_staff::{
     agent::Folders,
     architect::Architect,
 };
+use co_store::roster::Roster;
 
 use crate::{
     Checked,
@@ -90,6 +94,9 @@ struct AskArgs {
     /// The shape in words, before the code; - reads standard input.
     #[arg(long, value_name = "path")]
     body_file: Option<BodyFile>,
+    /// An architect that the shape goes to with the answer below it, as one message that asks for a yes.
+    #[arg(long, value_name = "member", requires = "body_file")]
+    to: Option<String>,
     /// The request whose code it reads, checked out here at its head.
     #[arg(long, value_name = "url")]
     code: Option<PullRequestRef>,
@@ -163,6 +170,15 @@ impl Command for ShapeArgs {
                     (_, Some(pr)) => Looked::Code { pr, files: &files },
                     (words, None) => Looked::Words(words.as_deref().unwrap_or_default()),
                 };
+                if let Some(to) = &ask.to {
+                    let staff = Roster::of(&**place.reader()?)?;
+                    let member = staff.member(to).or_else(|| staff.by_session(to));
+                    if to != ARCHITECT
+                        && member.is_none_or(|member| member.role != ARCHITECT)
+                    {
+                        return Err(Refusal::new(format!("{to} is no architect.")));
+                    }
+                }
                 let posed = co.pose(&settings, id, row, looked)?;
                 let main = place.main_checkout()?;
                 let pin = MainHead::of(place.env(), &main).pin()?;
@@ -202,12 +218,23 @@ impl Command for ShapeArgs {
                     seconds,
                     answer: answered.ok().map(|answer| answer.text),
                 };
-                out.print(Told {
+                let told = Told {
                     task: id,
                     asked: &asked,
                     open: true,
-                })?;
+                }
+                .to_string();
+                out.print(&told)?;
                 co.note_shape(id, asked)?;
+                if let Some((to, shape)) = ask.to.as_deref().zip(words) {
+                    let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
+                    let sent = place.tell(to, text, Kind::Ask).map_err(|why| {
+                        Refusal::new(format!(
+                            "the answer is kept, the shape is not sent: {why}\nSend it by `co msg send {to}`."
+                        ))
+                    })?;
+                    out.print(format_args!("sent to {sent}\n"))?;
+                }
             }
         }
         Ok(ExitCode::SUCCESS)

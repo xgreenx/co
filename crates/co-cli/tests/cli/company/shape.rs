@@ -45,8 +45,17 @@ fn runs(desk: &Desk, bin: &Path, args: &[&str]) -> Result<String, Refusal> {
     Ok(String::from_utf8(out).expect("text"))
 }
 
+/// The same, of words made here.
+fn asks(desk: &Desk, bin: &Path, args: &[String]) -> Result<String, Refusal> {
+    runs(
+        desk,
+        bin,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+}
+
 /// Breaks: ask with another card than the architect's of main's newest commit, or without saying how it gets there; keep
-/// no answer, and the same question is asked again; or keep silent about a proposal that nobody settled.
+/// no answer, and the same question is asked again; send the architect the shape without the answer, or somebody else both; or keep silent about a proposal that nobody settled.
 #[test]
 fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
     let desk = Desk::new();
@@ -76,21 +85,42 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
         "Fine.\\nAnother main object: the fire; falls away: the night rule; costs: a day";
     fs::write(bin.join("answer"), printed(another)).expect("an answer");
     let words = desk.saved("shape.md", "A grate that turns.");
-    let ask = ["shape", "ask", desk.task(), "Oven", "--body-file", &words];
+    desk.case.hire("arch-5", "architect");
+    let ask = [
+        "shape",
+        "ask",
+        desk.task(),
+        "Oven",
+        "--body-file",
+        &words,
+        "--to",
+    ];
+    let to = |member: &str| -> Vec<String> {
+        let ask = ask.iter().map(ToString::to_string);
+        ask.chain([member.to_owned()]).collect()
+    };
+    let nobody = asks(&desk, &bin, &to("dry-developer")).expect_err("a developer");
+    assert!(nobody.to_string().contains("is no architect"), "{nobody}");
 
-    let refused = runs(&desk, &bin, &ask).expect_err("no card is there");
+    let refused = asks(&desk, &bin, &to("arch-5")).expect_err("no card is there");
     assert!(refused.to_string().contains("`co roles card`"), "{refused}");
     let head = fs::read_to_string(main.join(".git/refs/heads/main")).expect("a commit");
     let cards = main.join(EXPORT).join(format!("{}{PROMPTS}", head.trim()));
     fs::create_dir_all(&cards).expect("a folder");
     fs::write(cards.join("architect.md"), "You are an architect.").expect("a card");
 
-    let told = runs(&desk, &bin, &ask).expect("an answer");
+    let told = asks(&desk, &bin, &to("arch-5")).expect("an answer");
     assert!(told.contains("**Another main object for"), "{told}");
+    let sent = desk.sent.inbox("arch-5").concat();
+    assert!(
+        sent.starts_with("A grate that turns.\n")
+            && sent.contains("**Another main object"),
+        "{sent}"
+    );
     let noted = |name: &str| fs::read_to_string(bin.join(name)).expect("claude ran");
     assert!(noted("argv").contains("\nYou are an architect.\n"));
     assert!(noted("asked").contains("A grate that turns."));
-    let again = runs(&desk, &bin, &ask).expect_err("it was asked");
+    let again = asks(&desk, &bin, &to("arch-5")).expect_err("it was asked");
     assert!(again.to_string().contains("it is asked once"), "{again}");
 
     let not = ["shape", "not", desk.task(), "Oven", "the fire is rented"];

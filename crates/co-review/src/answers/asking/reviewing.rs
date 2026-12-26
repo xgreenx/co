@@ -211,8 +211,7 @@ impl Company<'_, Store> {
             });
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
-        let design =
-            self.asks_code((&asker.task, at.pr), asker.role.as_str(), &asker.scopes)?;
+        let design = self.asks_code((&asker.task, at.pr), asker.role.as_str())?;
         let put = design
             + &uses.unwrap_or_default()
             + &calls

@@ -1766,52 +1766,49 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
     Ok(())
 }
 
-/// The architect of a request that brings a design asks one question first, and reads the answer where one came. Breaks: put
-/// it to another role, or for a change outside the scopes; or ask again for each push.
+/// The architect of a request asks one question first, and reads the answer where one came. Breaks: put it to another role; or
+/// take the answer about the shape in words for one about this code, or the other way round.
 #[test]
-fn an_architect_asks_about_a_design_before_it_reads_the_code() -> Outcome {
+fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let case = Case::by_role()?;
-    let shape = case.desk.co("architect").build.text("shape.toml")?;
-    case.set("shape.toml", &shape.replace("public-item", "stored-shape"))?;
     case.link("developer", None)?;
     let row = PrRow {
         url: pull(URL),
         row: "Net".to_owned(),
         beside: Vec::new(),
     };
-    case.desk.write_as("developer", row.clone())?;
-    let read = |case: &Case, key: &str| -> Outcome<String> {
+    case.desk.write_as("developer", row)?;
+    let read = |key: &str| -> Outcome<String> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
         let co = case.desk.co(key);
         let put = co.ask_reader(&case.github, pr, &NoCallers, None)?;
         Ok(put.unwrap_or_default())
     };
-    let ask = format!("`co shape ask T-0001 Net --code {URL}`");
-    let told = read(&case, "architect")?;
-    assert!(
-        told.starts_with("It brings a design.") && told.contains(&ask),
-        "{told}"
-    );
-    assert!(!read(&case, "peer")?.contains("co shape"), "a developer");
-
-    let asked = ShapeAsked {
-        row: "Net".to_owned(),
-        pr: None,
-        answer: Some("Another main object: the line".to_owned()),
-        seconds: 90,
+    let answers = |pr: Option<&str>, object: &str| -> Outcome {
+        let asked = ShapeAsked {
+            row: "Net".to_owned(),
+            pr: pr.map(pull),
+            answer: Some(format!("Another main object: {object}")),
+            seconds: 90,
+        };
+        case.desk.write_as("developer", asked)
     };
-    case.desk.write_as("developer", asked)?;
-    let told = read(&case, "architect")?;
+    let ask = format!("`co shape ask T-0001 Net --code {URL}`");
+    assert!(read("architect")?.contains(&ask));
+    assert!(!read("peer")?.contains("co shape"), "a developer");
+
+    answers(None, "the line")?;
+    let told = read("architect")?;
     assert!(
-        told.contains(":** the line\n") && !told.contains(&ask),
+        told.contains(":** the line\n") && told.contains(&ask),
         "{told}"
     );
-
-    // Its change stands in a scope that the settings of the question do not name.
-    let plain = Case::by_role()?;
-    plain.link("developer", None)?;
-    plain.desk.write_as("developer", row)?;
-    assert!(!read(&plain, "architect")?.contains("co shape"));
+    answers(Some(URL), "the net")?;
+    let told = read("architect")?;
+    assert!(
+        told.contains(":** the net\n") && !told.contains(&ask),
+        "{told}"
+    );
     Ok(())
 }
 

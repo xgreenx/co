@@ -29,13 +29,6 @@ impl Task {
             .rfind(|told| told.is(row, pr) && told.asked.answer.is_some())
     }
 
-    /// The newest answer about `row`, whatever it was about.
-    pub fn newest_shape(&self, row: &str) -> Option<&ShapeTold> {
-        self.shapes
-            .iter()
-            .rfind(|told| told.asked.row == row && told.asked.answer.is_some())
-    }
-
     /// The answer about `row` that nobody has spoken to yet, the newest one.
     pub fn open_shape(&self, row: &str) -> Option<&ShapeTold> {
         self.shapes.iter().rfind(|told| {

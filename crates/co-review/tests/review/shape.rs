@@ -246,17 +246,19 @@ fn a_proposal_that_is_not_taken_is_told_to_the_next_architect() -> Outcome {
     Ok(())
 }
 
-/// Breaks: say it where no architect agrees the route; or once the shape was asked about.
+/// Breaks: say it of a small row where no architect agrees the route; keep silent of a large one; or say it once the shape
+/// was asked about.
 #[test]
 fn a_taker_reads_of_the_question_where_an_architect_agrees() -> Outcome {
     let desk = desk()?;
-    let hint = || -> Outcome<String> {
+    let hint = |name: &str| -> Outcome<String> {
         let task = desk.store().reading().load(&desk.task)?;
         let rows = desk.store().reading().plan(&desk.task)?.rows();
-        let row = rows.iter().find(|row| row.id() == "Oven").ok_or("Oven")?;
+        let row = rows.iter().find(|row| row.id() == name).ok_or("the row")?;
         Ok(desk.co("dev-9").asks_words(&task, row)?)
     };
-    assert_eq!(hint()?, "", "no architect agrees");
+    assert_eq!(hint("Door")?, "", "no architect agrees");
+    assert!(!hint("Oven")?.is_empty(), "it is large");
     let routed = Routed {
         route: RouteName::Direct,
         answers: Default::default(),
@@ -264,13 +266,35 @@ fn a_taker_reads_of_the_question_where_an_architect_agrees() -> Outcome {
         note: String::new(),
     };
     desk.write_as("manager", routed)?;
-    let told = hint()?;
+    let told = hint("Door")?;
     assert!(
-        told.contains("`co shape ask T-0001 Oven --body-file"),
+        told.contains("`co shape ask T-0001 Door --body-file"),
         "{told}"
     );
+    assert!(hint("Oven")?.contains("--to <the architect>"));
     desk.answered(None, Some(ANOTHER))?;
-    assert_eq!(hint()?, "");
+    assert_eq!(hint("Oven")?, "");
+    Ok(())
+}
+
+/// Breaks: name a row that has a request; one that was asked about; or another member's.
+#[test]
+fn who_asks_an_architect_hears_of_its_row_without_a_request() -> Outcome {
+    let desk = desk()?;
+    let beside = |key: &str| -> Outcome<String> { Ok(desk.co(key).asks_beside()?) };
+    assert!(beside("dev-9")?.contains("`co shape ask T-0001 "));
+    assert_eq!(beside("dev-3")?, "", "it has no row");
+    for row in ["Door", "Roof"] {
+        let row = PrRow {
+            url: pull(ONE),
+            row: row.into(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-9", row)?;
+    }
+    assert!(beside("dev-9")?.contains("`co shape ask T-0001 Oven "));
+    desk.answered(None, Some(ANOTHER))?;
+    assert_eq!(beside("dev-9")?, "");
     Ok(())
 }
 

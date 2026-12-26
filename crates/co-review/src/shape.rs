@@ -1,5 +1,5 @@
 //! `shape.toml`: the one question that an architect with an empty memory gets about each design that an architect reviews,
-//! on its shape in words and on the code of its first request. Its answer is a proposal, which the reviewer judges.
+//! on its shape in words and on the code of each request. Its answer is a proposal, which the reviewer judges.
 
 use std::{
     fmt::{
@@ -30,26 +30,21 @@ use co_ledger::{
 };
 use co_store::{
     Plain,
+    Points,
     Row,
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        Take,
         Task,
         Tasks as _,
     },
 };
 use serde::Deserialize;
 
-use crate::{
-    company::{
-        Company,
-        CompanyError,
-    },
-    scope::{
-        InScope,
-        ScopeName,
-        Scopes,
-    },
+use crate::company::{
+    Company,
+    CompanyError,
 };
 
 /// The settings' name in the build folder.
@@ -64,8 +59,8 @@ const NO_PROOF: &str = "\"none\" is no proof that a shape is good: the question 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShapeToml {
-    /// The scopes of a change that brings a design, as `scopes.toml` names them.
-    scopes: Vec<ScopeName>,
+    /// From how many points of a row on whoever takes it reads of the question before the code.
+    points: Points,
     /// How hard the architect thinks, in claude's word.
     pub effort: String,
     /// The seconds it has.
@@ -92,12 +87,6 @@ impl ShapeToml {
     /// The settings in `build`; none where they hold no such file, and nothing is asked then.
     pub fn of(build: &Build) -> Result<Option<ShapeToml>, ConfigError> {
         build.read_if_there(SHAPE)
-    }
-
-    /// The first of its scopes that `scopes` does not hold: no change would stand in it.
-    pub fn unknown(&self, scopes: Option<&Scopes>) -> Option<&ScopeName> {
-        let holds = |name: &ScopeName| scopes.is_some_and(|scopes| scopes.holds(name));
-        self.scopes.iter().find(|name| !holds(name))
     }
 
     /// How long the architect has.
@@ -357,62 +346,93 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(decided.chain(refused).collect())
     }
 
-    /// What whoever takes `row` of `task` reads of the question where an architect agrees the shape before its code; empty
-    /// where none does, where nothing is asked, or where it was asked.
+    /// What whoever takes `row` of `task` reads of the question before its code, where its points or its route send the
+    /// shape to an architect; empty for any other, where nothing is asked, or where it was asked.
     pub fn asks_words(&self, task: &Task, row: &Row) -> Result<String, CompanyError> {
+        let Some(settings) = ShapeToml::of(self.build)? else {
+            return Ok(String::new());
+        };
+        let large = row.points.is_some_and(|points| points >= settings.points);
         let mut agree = task.route.iter().flat_map(|route| &route.agree);
-        let asked = !agree.any(|role| role == ARCHITECT)
-            || task.shape(row.id(), None).is_some()
-            || ShapeToml::of(self.build)?.is_none();
-        Ok(match asked {
-            true => String::new(),
-            false => format!(
-                "Before its code an architect with an empty memory is asked one question about its shape: `co shape ask {} {} \
-                 --body-file <the shape in words>`, by you or by whoever agrees it. {TAKES}\n",
-                task.id,
-                row.id()
-            ),
-        })
+        let seen = large || agree.any(|role| role == ARCHITECT);
+        if !seen || task.shape(row.id(), None).is_some() {
+            return Ok(String::new());
+        }
+        Ok(format!(
+            "Before its code its shape goes to an architect: `co shape ask {} {} --body-file <the shape in words> --to <the \
+             architect>` asks one question about it and sends both. {TAKES}\n",
+            task.id,
+            row.id()
+        ))
     }
 
-    /// What a reviewer in `role` reads before the code of `pr`, which stands in `scopes`: an architect alone, of a change
-    /// that brings a design. The answer about a row of it where one came, before its code or here, else how to ask. Empty
-    /// for anybody else, and where an earlier request of the row was asked about.
+    /// What this member reads after it asked an architect something: that a shape gets the question too, where it has a row
+    /// without a request whose shape nobody asked about. Empty where it has none, or where nothing is asked.
+    pub fn asks_beside(&self) -> Result<String, CompanyError> {
+        if ShapeToml::of(self.build)?.is_none() {
+            return Ok(String::new());
+        }
+        let store = self.store.as_ref();
+        let listing = store.tasks()?;
+        let staff = self.staff()?;
+        let Some(member) = staff.by_session(&self.session.id) else {
+            return Ok(String::new());
+        };
+        let mut open = Vec::new();
+        for task in listing.iter() {
+            let own = task.row_takes.iter().filter(|(row, take)| {
+                let linked = task.pr_rows.values().flatten().any(|one| one == *row);
+                take.name == member.name && !linked && task.shape(row, None).is_none()
+            });
+            let own: Vec<(&String, &Take)> = own.collect();
+            if own.is_empty() || !task.open() {
+                continue;
+            }
+            let plan = store.plan(&task.id)?;
+            let left = own
+                .into_iter()
+                .filter(|(row, _)| plan.unfinished_row(row).is_some());
+            open.extend(left.map(|(row, take)| (take.at, &task.id, row)));
+        }
+        let newest = open.into_iter().max();
+        Ok(newest.map_or_else(String::new, |(_, task, row)| {
+            format!(
+                "about the shape of a row? `co shape ask {task} {row} --body-file <it>` adds the question to it\n"
+            )
+        }))
+    }
+
+    /// What a reviewer in `role` reads before the code of `pr`, an architect alone: the answer about its shape in words, where
+    /// one came, and that about this code, else how to ask. Empty for anybody else.
     pub(crate) fn asks_code(
         &self,
         (task, pr): (&Task, &PullRequestRef),
         role: &str,
-        scopes: &[InScope],
     ) -> Result<String, CompanyError> {
-        let settings = ShapeToml::of(self.build)?.filter(|_| role == ARCHITECT);
-        let Some(settings) = settings else {
+        if role != ARCHITECT || ShapeToml::of(self.build)?.is_none() {
             return Ok(String::new());
-        };
+        }
         let task_id: TaskId = task.id.parse().map_err(Refusal::of)?;
         let rows = task.rows_of(pr);
-        let told = rows.iter().filter_map(|row| task.newest_shape(row));
-        if let Some(told) = told.max_by_key(|told| told.at) {
-            let here = told.asked.pr.as_ref().is_none_or(|asked| asked == pr);
-            let asked = Told {
+        let told = |pr| rows.iter().find_map(|row| task.shape(row, pr));
+        let (words, code) = (told(None), told(Some(pr)));
+        let mut text = String::new();
+        for told in [words, code].into_iter().flatten() {
+            let told = Told {
                 task: &task_id,
                 asked: &told.asked,
                 open: told.settled.is_none(),
             };
-            return Ok(match here {
-                true => format!("{asked}\n"),
-                false => String::new(),
-            });
+            let _ = writeln!(text, "{told}");
         }
-        let new = scopes
-            .iter()
-            .any(|one| settings.scopes.contains(&one.scope));
-        Ok(match rows.first().filter(|_| new) {
-            Some(row) => format!(
-                "It brings a design. Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} \
-                 --code {pr}`. An architect with an empty memory answers it, and you judge the answer. {TAKES}\n\n"
-            ),
-            None => String::new(),
-        })
+        if let Some(row) = rows.first().filter(|_| code.is_none()) {
+            let _ = writeln!(
+                text,
+                "Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} --code {pr}`. An \
+                 architect with an empty memory answers it, and you judge the answer. {TAKES}\n"
+            );
+        }
+        Ok(text)
     }
 }
 
