@@ -10,9 +10,16 @@ use std::{
     },
 };
 
+use co_cli::{
+    Company,
+    Context,
+    cmd::research::ResearchCommand,
+};
 use co_core::{
     Build,
-    company::CHECKOUT,
+    Env,
+    Refusal,
+    SystemClock,
 };
 use co_fixtures::{
     Program as _,
@@ -27,6 +34,7 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 const QUESTIONS: &str = r#"
 author = "Show each."
 reviewer = "Before your verdict."
+asked_at_once = { small = 3, large = 4, lines = 10, review = 3, first = 2 }
 [[set]]
 name = "design"
 role = "architect"
@@ -45,10 +53,7 @@ impl Desk {
             .env_clear()
             .env("CO_STORE", self.0.path().join("tasks"))
             .env("HOME", self.0.path())
-            .env(
-                "PATH",
-                format!("{}:/bin:/usr/bin", self.0.path().join("bin").display()),
-            )
+            .env("PATH", "/bin:/usr/bin")
             .output()?)
     }
 
@@ -72,12 +77,12 @@ impl Desk {
 
 /// Break: take a card from the working tree; tell an arm beside its number; start a round above the limit.
 #[test]
-fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number() -> Outcome
-{
+fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number()
+-> Outcome {
     let desk = Desk(tempfile::tempdir()?);
     let home = desk.0.path();
     fs::create_dir(home.join("tasks"))?;
-    let checkout = home.join(&*CHECKOUT);
+    let checkout = home.join("company");
     let card = checkout.join(AGENTS).join("architect.md");
     fs::create_dir_all(card.parent().ok_or("no folder")?)?;
     fs::write(&card, "---\nname: architect\n---\nYou design.\n")?;
@@ -102,19 +107,31 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number(
     let plan = fs::read_to_string(&file)?
         .replace("question = \"\"", "question = \"Which question helps?\"")
         .replace("# [bar]", "[bar]")
-        .replace("# hits", "hits")
-        .replace("# false", "false");
+        .replace("# hits_percent", "hits_percent")
+        .replace("# false_alarms_percent", "false_alarms_percent");
+
+    let path = format!("{}:/bin:/usr/bin", home.join("bin").display());
+    let env = [("HOME", home.as_os_str().to_owned()), ("PATH", path.into())];
+    let env = Env(env.map(|(name, value)| (name.into(), value)).into());
+    let run = || -> Outcome<Result<String, Refusal>> {
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&env, Build::at(checkout.join("build")), SystemClock),
+            out: &mut out,
+        };
+        let name = "wallet".parse()?;
+        let ran = ctx.run(ResearchCommand::Run { name });
+        Ok(ran.map(|_| String::from_utf8_lossy(&out).into_owned()))
+    };
 
     fs::write(&file, plan.replace("runs = 3", "runs = 5"))?;
-    let refused = desk.co(&["run", "wallet"])?;
-    let told = String::from_utf8(refused.stderr)?;
-    assert!(told.contains("the manager says yes first"), "{told}");
+    let refused = run()?.err().ok_or("it ran")?.to_string();
+    assert!(refused.contains("the manager says yes first"), "{refused}");
     assert!(!home.join("argv").exists());
 
     fs::write(&file, plan.replace("runs = 3", "runs = 1"))?;
-    let ran = desk.co(&["run", "wallet"])?;
-    let told = String::from_utf8(ran.stdout)?;
-    assert!(told.starts_with("4 of 4 agents answered in "), "{told}{:?}", ran.stderr);
+    let told = run()??;
+    assert!(told.starts_with("4 of 4 agents answered in "), "{told}");
     assert!(told.contains(" s, for $2.00: "), "{told}");
     assert!(!told.contains("new-way"), "{told}");
     for number in 1..=4 {
@@ -122,7 +139,11 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number(
         assert_eq!(fs::read_to_string(answer)?, "a guard");
     }
     let argv = fs::read_to_string(home.join("argv"))?;
-    assert_eq!(argv.matches("--system-prompt\nYou design.\n").count(), 4, "{argv}");
+    assert_eq!(
+        argv.matches("--system-prompt\nYou design.\n").count(),
+        4,
+        "{argv}"
+    );
     Ok(())
 }
 
@@ -138,8 +159,8 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
     let plan = fs::read_to_string(&file)?
         .replace("question = \"\"", "question = \"Which question helps?\"")
         .replace("# [bar]", "[bar]")
-        .replace("# hits", "hits")
-        .replace("# false", "false");
+        .replace("# hits_percent", "hits_percent")
+        .replace("# false_alarms_percent", "false_alarms_percent");
     let key = "key = \"cases/better-known/key.md\"\n";
     fs::write(&file, plan.replace(key, "good = true\n"))?;
 

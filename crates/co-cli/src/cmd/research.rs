@@ -101,7 +101,7 @@ impl Command for ResearchCommand {
                         ResearchToml::FILE
                     )));
                 }
-                let cards = Cards::of(ctx.company, &plan)?;
+                let cards = Cards::of(&ctx.company, &plan)?;
                 let questions = Questions::of(build)?;
                 let folder = research.next_round()?;
                 let ran = round.run(
