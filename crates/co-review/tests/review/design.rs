@@ -44,12 +44,13 @@ use crate::fixture::{
 const DESIGNS: &str = "acme/designs";
 const DRAFT: &str = "https://github.com/acme/designs/pull/7";
 
-/// A desk with an open row `Menu` and a finished one, in a company whose designs lie in [`DESIGNS`].
+/// A desk with the open rows `Menu` and `Door` and a finished one, in a company whose designs lie in [`DESIGNS`].
 fn desk() -> Outcome<Desk> {
     let desk = Desk::open()?.with_designs(DESIGNS)?;
     let head = "| row | owner | files | what | why | gives | state |\n|---|---|---|---|---|---|---|\n";
     let rows = "| Menu. dishes | free | a.rs | One list. | Two lists differ. | One price. | open |\n\
-                | Done. work | free | b.rs | It. | So. | That. | done |\n";
+                | Done. work | free | b.rs | It. | So. | That. | done |\n\
+                | Door. red | free | c.rs | A door. | It is wet. | A dry shop. | open |\n";
     fs::write(desk.path("plan.md"), format!("{head}{rows}"))?;
     Ok(desk)
 }
@@ -289,7 +290,7 @@ fn designs_alone_link_though_the_task_lacks_their_repository() -> Outcome {
 }
 
 /// Breaks: keep the draft from the architect who writes it, as its role reviews it; let that member take a ready one;
-/// or lose the row with the change of the author.
+/// or lose the row with the change of the author, or change it for one that the link names.
 #[test]
 fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
     let file = "designs/T-0001-Menu/design.md";
@@ -309,8 +310,11 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
             let task = desk.store().load(&desk.task)?;
             assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_architect"));
             assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
-            let row = desk.co("architect").row_of(desk.id(), &pull(DRAFT), None)?;
-            assert_eq!(row, RowOfPr::Named(named(&["Menu"])));
+            let mut co = desk.co("architect");
+            for row in [None, Some(co.open_row(desk.id(), "Door")?)] {
+                let of = co.row_of(desk.id(), &pull(DRAFT), row)?;
+                assert_eq!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
+            }
             assert_eq!(task.design_seats(&pull(DRAFT)).len(), 2);
         }
     }

@@ -781,7 +781,6 @@ impl Task {
                 {
                     let rows = self.rows_of(&tagged.url).to_vec();
                     self.names_rows(&tagged.url, None);
-                    self.last_rows.shift_remove(&tagged.url);
                     self.designs.insert(tagged.url.clone(), rows);
                 }
                 let tags = self.tags.entry(tagged.url.clone()).or_default();
