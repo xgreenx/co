@@ -126,8 +126,13 @@ pub enum CompanyError {
     #[error("GitHub is working out whether {0} merges: run it again.")]
     Unsettled(PullRequestRef),
     /// GitHub named two heads of this PR in two answers, twice: somebody pushed just now.
-    #[error("The head of {0} moved while GitHub was asked. Run it again.")]
-    Moved(PullRequestRef),
+    #[error("The head of {pr} moved while GitHub was asked. Run it again.")]
+    Moved {
+        /// The PR.
+        pr: PullRequestRef,
+        /// The two heads; the answers do not say which is newer.
+        heads: [Sha; 2],
+    },
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),

@@ -22,7 +22,7 @@ pub struct StateArgs {
     url: PullRequestRef,
 }
 
-/// How long git may take to tell a head.
+/// How long git may take to answer from the checkout.
 const GIT: Duration = Duration::from_secs(20);
 
 /// What git printed for `args` in the working folder; none where it failed.
@@ -37,17 +37,22 @@ impl StateArgs {
     fn pushed_after(told: &Head) -> Option<Sha> {
         let pushed = format!("refs/remotes/origin/{}", told.branch);
         let pushed: Sha = git(&["rev-parse", "--verify", "--quiet", &pushed])?.parse().ok()?;
-        let after =
-            pushed != told.sha && git(&["merge-base", "--is-ancestor", told.sha.as_str(), pushed.as_str()]).is_some();
-        after.then_some(pushed)
+        Self::follows(&told.sha, &pushed).then_some(pushed)
     }
 
-    /// The head that GitHub's own git names for the pull request.
-    fn head_by_git(&self) -> Option<Sha> {
-        let PullRequestRef { repo, number, .. } = &self.url;
-        let head = format!("refs/pull/{number}/head");
-        let told = git(&["ls-remote", &format!("https://github.com/{repo}"), &head])?;
-        told.split_whitespace().next()?.parse().ok()
+    /// The one of two heads that follows the other in this checkout; none where it lacks a commit or neither follows.
+    fn newer([one, other]: &[Sha; 2]) -> Option<Sha> {
+        let newer = match (Self::follows(one, other), Self::follows(other, one)) {
+            (true, _) => other,
+            (_, true) => one,
+            (false, false) => return None,
+        };
+        Some(newer.clone())
+    }
+
+    /// Whether `later` is another commit than `before` and holds it, as this checkout knows.
+    fn follows(before: &Sha, later: &Sha) -> bool {
+        before != later && git(&["merge-base", "--is-ancestor", before.as_str(), later.as_str()]).is_some()
     }
 }
 
@@ -72,8 +77,10 @@ impl Command for StateArgs {
             Ok(None) | Err(_) => {
                 let mut co = place.reviewing(&github)?;
                 match co.stands(&github, url) {
-                    Err(CompanyError::Moved(pr)) => {
-                        let head = self.head_by_git().ok_or(CompanyError::Moved(pr.clone()))?;
+                    Err(CompanyError::Moved { pr, heads }) => {
+                        let Some(head) = Self::newer(&heads) else {
+                            return Err(CompanyError::Moved { pr, heads }.into());
+                        };
                         ctx.out.print(JustPushed { pr, head })?;
                     }
                     state => ctx.out.print(state?)?,

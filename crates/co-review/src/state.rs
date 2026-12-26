@@ -334,7 +334,10 @@ impl Standing {
         }
         let Look { merge, activity, tips } = look;
         if ci.head != tips.head {
-            return Err(CompanyError::Moved(pr.clone()));
+            return Err(CompanyError::Moved {
+                pr: pr.clone(),
+                heads: [ci.head, tips.head],
+            });
         }
         let standing = Standing {
             pr: pr.clone(),
