@@ -24,8 +24,9 @@ pub struct Index {
     #[serde(default)]
     pub(crate) gaps: Vec<String>,
     /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
+    /// None where nothing was compiled.
     #[serde(default)]
-    pub(crate) outside: BTreeMap<String, String>,
+    pub(crate) outside: Option<BTreeMap<String, String>>,
 }
 
 /// A function, a constant or a type.

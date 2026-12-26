@@ -106,7 +106,7 @@ impl Index {
             item.off = joined.not_compiled.contains(&(item.at.file.clone(), item.at.line));
         }
         index.gaps = joined.gaps;
-        index.outside.clone_from(&compiled.outside);
+        index.outside = Some(compiled.outside.clone());
         let no_tests = compiled.no_tests.iter();
         index
             .gaps
@@ -122,7 +122,7 @@ impl Index {
             traits: rules.traits().map(|(name, kind)| (name.to_owned(), kind)).collect(),
             test_modules: code.tests.modules,
             gaps: Vec::new(),
-            outside: BTreeMap::new(),
+            outside: None,
         }
     }
 }

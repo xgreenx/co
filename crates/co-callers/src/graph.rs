@@ -128,14 +128,14 @@ impl<'i> Graph<'i> {
     }
 
     /// Why the index holds nothing of the changed `file`, where the change is in code: a new one is no gap in a crate that
-    /// was read.
+    /// was read, and an index made without the compiler read every file.
     fn unread(&self, file: &str) -> Option<String> {
         let hunks = self.change.files.get(file)?;
         if !file.ends_with(".rs") || self.tests.is_file(file) || !hunks.parts.iter().any(Hunk::changes_code) {
             return None;
         }
-        let mut outside = self.index.outside.iter();
-        if let Some((_, package)) = outside.find(|(folder, _)| Path::new(file).starts_with(folder)) {
+        let outside = self.index.outside.as_ref()?;
+        if let Some((_, package)) = outside.iter().find(|(folder, _)| Path::new(file).starts_with(folder)) {
             return Some(format!(
                 "The code of `{package}` was not read: it is no member of the workspace."
             ));
