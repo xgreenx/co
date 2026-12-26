@@ -401,6 +401,8 @@ fn the_command_for_the_rest_starts_where_this_one_did() -> Outcome {
         world.base
     );
     assert!(told.stdout.contains(&rest), "{told}");
+    let entries = world.co(&["of", "--since", &world.base])?;
+    assert!(entries.stdout.contains("command `go`\n"), "{entries}");
     Ok(())
 }
 
