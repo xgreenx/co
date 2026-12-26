@@ -700,6 +700,7 @@ impl Case {
         let pid = i32::try_from(child.id()).expect("a pid");
         let record = SessionRecord {
             pid: Some(pid),
+            session_id: Some(Case::conversation(child.id())),
             proc_start: Some(Pid(pid).read().expect("its process").start().started),
             host_session_id: Some(format!("local_{key}")),
             status: Some(status.to_owned()),
@@ -710,6 +711,22 @@ impl Case {
         fs::create_dir_all(&sessions).expect("the records' folder");
         fs::write(sessions.join(format!("{pid}.json")), record).expect("a record");
         Session(child)
+    }
+
+    /// The conversation of the session whose process is `pid`.
+    fn conversation(pid: u32) -> String {
+        format!("7d0c1f9e-5b2a-4c3d-8e4f-{pid:0>12}")
+    }
+
+    /// The conversation of `session` holds `tokens`, by its transcript's last call.
+    fn spent(&self, session: &Session, tokens: u64) {
+        let projects = self.home.path().join(".claude/projects/-dev");
+        fs::create_dir_all(&projects).expect("the transcripts' folder");
+        let call = format!(
+            r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":{tokens}}}}}}}"#
+        );
+        let file = format!("{}.jsonl", Case::conversation(session.0.id()));
+        fs::write(projects.join(file), call + "\n").expect("a transcript");
     }
 
     /// `text` written as the task's plan by `key`, built from the plan it holds: what `co plan` printed.

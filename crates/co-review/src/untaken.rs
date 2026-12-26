@@ -40,6 +40,8 @@ pub struct Untaken {
     pub row: Row,
     /// When the first one heard of that offer.
     pub since: Timestamp,
+    /// When the last one heard of it who gave no reason for leaving the row; `since` where each of them gave one.
+    pub asked: Timestamp,
     /// The sessions of those who heard, each with why it leaves the row to others, where it said so.
     pub heard: BTreeMap<String, Option<String>>,
 }
@@ -56,9 +58,9 @@ pub struct OfferedRow {
 }
 
 impl Untaken {
-    /// When its offer has stood for [`OFFERED`].
+    /// When each who may still take it had [`OFFERED`] for that.
     pub fn due(&self) -> Timestamp {
-        self.since.checked_add(OFFERED).unwrap_or(Timestamp::MAX)
+        self.asked.checked_add(OFFERED).unwrap_or(Timestamp::MAX)
     }
 
     /// `row` of `task` as the task's log tells who heard of it; none where nobody did since its last take.
@@ -88,10 +90,14 @@ impl Untaken {
                 _ => {}
             }
         }
+        let since = since?;
+        let silent = heard.values().filter(|(_, why)| why.is_none());
+        let asked = silent.map(|(at, _)| Timestamp::from(*at)).max();
         Some(Untaken {
             task: Arc::clone(task),
             row: row.clone(),
-            since: since?,
+            since,
+            asked: asked.unwrap_or(since),
             heard: heard
                 .into_iter()
                 .map(|(member, (_, why))| (member, why))

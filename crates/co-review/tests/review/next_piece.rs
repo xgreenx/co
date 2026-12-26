@@ -251,11 +251,11 @@ fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
     Ok(())
 }
 
-/// Breaks: put what is on its way to dev-row before the rest, and two turns that end at once go for one row; or leave out
-/// what somebody else heard of, and dev-two rests beside a free row.
+/// Breaks: name what is on its way to dev-row, and two turns that end at once go for one row; or leave it out for good, and
+/// dev-two rests beside a free row.
 #[test]
-fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
-    let desk = desk()?;
+fn a_row_that_somebody_else_hears_of_is_named_once_their_time_is_over() -> Outcome {
+    let mut desk = desk()?.later();
     desk.plan(&[
         ("F", "free (developer)", "any", "open"),
         ("G", "free (developer)", "any", "open"),
@@ -273,14 +273,14 @@ fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
     second
         .on_the_way
         .add(piece.given(member), desk.store().now());
-    let hears = || -> Outcome<Option<String>> {
+    let hears = |desk: &Desk| -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-two", Ended, &second)?;
         Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     };
-    assert_eq!(
-        [hears()?.as_deref(), hears()?.as_deref()],
-        [Some("G"), Some("F")]
-    );
+    assert_eq!(hears(&desk)?.as_deref(), Some("G"));
+    assert_eq!(hears(&desk)?, None, "dev-row has time to take F");
+    desk.go_to(desk.store().now() + SignedDuration::from_mins(4));
+    assert_eq!(hears(&desk)?.as_deref(), Some("F"));
     Ok(())
 }
 

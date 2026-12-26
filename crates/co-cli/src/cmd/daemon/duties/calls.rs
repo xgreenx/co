@@ -58,6 +58,7 @@ impl Starting<'_> {
                     .join(Pushes::FILE),
             ),
             sides: Arc::new(Bonded(Arc::clone(daemon.store.reading()))),
+            sizes: Arc::new(daemon.machine(staff)),
             looked: calls::Looked::default(),
         };
         self.start(calls)?;

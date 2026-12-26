@@ -1,5 +1,5 @@
-//! The free rows that nobody took minutes after their offer: whoever came to rest since hears of them, and their leads hear
-//! why nobody did.
+//! The free rows that nobody took minutes after their offer: the next members at rest hear of them, and their leads hear
+//! why nobody did once none is left.
 
 use std::{
     collections::{
@@ -19,9 +19,12 @@ use co_review::{
     untaken::Untaken,
 };
 use co_store::roster::Roster;
-use co_watch::duty::{
-    Duty,
-    Tell,
+use co_watch::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    resolved::Offer,
 };
 use jiff::Timestamp;
 
@@ -81,11 +84,25 @@ impl Duty for LeftFree {
         let (due, waits): (Vec<Untaken>, Vec<Untaken>) =
             all.into_iter().partition(|one| one.due() <= now);
         self.next = waits.iter().map(Untaken::due).min();
-        let mut tells = self.offers.to_others(&due)?;
+        let others = self.offers.to_others(&due)?;
         let key =
             |one: &Untaken| (one.task.id.clone(), one.row.id().to_owned(), one.since);
         let mut lists: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for one in due.iter().filter(|one| !told.contains(&key(one))) {
+        let mut heard: Self::Told = due.iter().chain(&waits).map(key).collect();
+        heard.retain(|key| told.contains(key));
+        let mut tells = Vec::new();
+        for (one, offer) in due.iter().zip(others) {
+            match offer {
+                Offer::Told(offered) if !offered.is_empty() => {
+                    tells.extend(offered);
+                    continue;
+                }
+                Offer::Beside => continue,
+                Offer::Told(_) | Offer::Nobody(_) => {}
+            }
+            if !heard.insert(key(one)) {
+                continue;
+            }
             let lead = one.task.standing_lead(&roster).unwrap_or(MANAGER);
             lists
                 .entry(lead)
@@ -94,14 +111,14 @@ impl Duty for LeftFree {
         }
         tells.extend(lists.into_iter().map(|(lead, rows)| {
             let text = format!(
-                "{NOBODY_TOOK}in the {} minutes after their offer. Change what keeps members from \
-                 them.\n{}",
+                "{NOBODY_TOOK}in the {} minutes after the last member at rest heard of them. Change what keeps members \
+                 from them.\n{}",
                 OFFERED.as_mins(),
                 rows.join("\n")
             );
             Tell::notice(lead, text, Wake::Now)
         }));
-        *told = due.iter().map(key).collect();
+        *told = heard;
         Ok(tells)
     }
 }
