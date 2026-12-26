@@ -6,6 +6,7 @@ pub mod common;
 pub mod copies;
 pub mod deciding;
 pub mod duties;
+pub mod early;
 pub mod free;
 pub mod fresh;
 pub mod gaps;
@@ -77,7 +78,7 @@ use co_slack::Doorkeeper;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::called;
-use co_store::publish::{LOG, Spawn};
+use co_store::publish::{Logs, Spawn};
 use co_store::roster::Session;
 use co_store::settings::Settings;
 use co_store::store::{ReadStore, Store, Writers};
@@ -482,7 +483,7 @@ impl Daemon {
         let store = Arc::new(if serves == Serves::Company {
             let program =
                 env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
-            store.publishing(Spawn::new(program, home.state_dir(&id).join(LOG)))
+            store.publishing(Spawn::new(program, Logs::of(&home, &id).daemon))
         } else {
             store
         });

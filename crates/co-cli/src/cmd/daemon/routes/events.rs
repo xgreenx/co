@@ -16,7 +16,7 @@ use co_page::table::WorkTable;
 use co_run::Runs;
 use co_shown::Line;
 use co_staff::staff::Standings;
-use co_store::publish::LOG;
+use co_store::publish::Logs;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::Arrivals;
 use co_watch::prs::{Hears, Prs};
@@ -124,7 +124,7 @@ impl Common<'_> {
             staff,
             clock: self.clock.clone(),
             store: Arc::clone(store.reading()),
-            publish_log: home.state_dir(id).join(LOG),
+            publish_logs: Logs::of(home, id),
             told: Arc::default(),
         };
         // The carry first: those after it read a PR's base as they hear of it.

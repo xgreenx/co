@@ -2,15 +2,18 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{At, Decision, PullRequestRef, Refuses, Replace as _, Sha};
+use co_core::daemon::Route;
+use co_core::{At, Decision, IfThere as _, PullRequestRef, Refuses, Replace as _, Sha};
+use co_sys::OwnFolder as _;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The folder of the kept words, in the store's own.
-const FOLDER: &str = "early";
+/// The folder of the kept words. Versions up to 0.8 kept them in `early`, where every member could write: nothing is read
+/// from there.
+const FOLDER: &str = "draft-words";
 
 /// What a reviewer wrote on a draft.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,50 +76,76 @@ pub struct EarlyError {
 
 impl Refuses for EarlyError {}
 
-/// The file of what one reviewer wrote on one request.
+/// `review.early`: what the caller wrote on a request while it was a draft. The daemon alone writes the files, so nobody
+/// puts words in a reviewer's mouth.
+pub struct EarlyRoute;
+
+impl Route for EarlyRoute {
+    const NAME: &'static str = "review.early";
+    type Ask = EarlyAsk;
+    type Answer = Option<Early>;
+}
+
+/// The caller's words on one request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlyAsk {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// The position that the caller reviews for, where it is not its own.
+    pub on_behalf: Option<String>,
+    /// What to do with them.
+    pub does: EarlyDoes,
+}
+
+/// What a caller does with its words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EarlyDoes {
+    /// Keeps these in place of what is kept.
+    Keep(Early),
+    /// Reads them.
+    Read,
+    /// Lets them go, as a verdict stands in their place.
+    Done,
+}
+
+/// The folder of the words, one file for each reviewer and request.
 #[derive(Clone, Debug)]
-pub struct EarlyFile(PathBuf);
+pub struct EarlyWords(PathBuf);
 
-impl EarlyFile {
-    /// The file in the store's own `folder` for `reviewer` on `pr`.
-    pub fn of(folder: &Path, reviewer: &str, pr: &PullRequestRef) -> EarlyFile {
-        let name = format!("{reviewer}-{}-{}.json", pr.repo, pr.number).replace(['/', ':'], "-");
-        EarlyFile(folder.join(FOLDER).join(name))
+impl EarlyWords {
+    /// Those in the daemon's folder `state`.
+    pub fn of(state: &Path) -> EarlyWords {
+        EarlyWords(state.join(FOLDER))
     }
 
-    /// Keeps `early` in place of what it holds.
-    pub fn keep(&self, early: &Early) -> Result<(), EarlyError> {
-        let write = || {
-            if let Some(folder) = self.0.parent() {
-                fs::create_dir_all(folder)?;
-            }
-            self.0.replace_with(&serde_json::to_vec(early)?)
+    /// Does what `ask` says for `reviewer`, and tells the words that are kept where it reads them.
+    pub fn does(&self, reviewer: &str, ask: &EarlyAsk) -> Result<Option<Early>, EarlyError> {
+        let file = self.file(reviewer, ask);
+        let done = match &ask.does {
+            EarlyDoes::Keep(early) => self.keep(&file, early).map(|()| None),
+            EarlyDoes::Read => EarlyWords::read(&file),
+            EarlyDoes::Done => fs::remove_file(&file).if_there().map(|_| None),
         };
-        write().map_err(|source| self.failed(source))
+        done.map_err(|source| EarlyError { path: file, source })
     }
 
-    /// What it holds; none where nothing is kept.
-    pub fn read(&self) -> Result<Option<Early>, EarlyError> {
-        match fs::read(&self.0) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            read => read
-                .and_then(|text| Ok(Some(serde_json::from_slice(&text)?)))
-                .map_err(|source| self.failed(source)),
-        }
+    fn file(&self, reviewer: &str, EarlyAsk { pr, on_behalf, .. }: &EarlyAsk) -> PathBuf {
+        let position = on_behalf
+            .iter()
+            .map(|position| format!("-{position}"))
+            .collect::<String>();
+        let name = format!("{reviewer}{position}-{}-{}.json", pr.repo, pr.number);
+        self.0.join(name.replace(['/', ':'], "-"))
     }
 
-    /// Lets the words go, as a verdict stands in their place.
-    pub fn done(&self) -> Result<(), EarlyError> {
-        match fs::remove_file(&self.0) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            removed => removed.map_err(|source| self.failed(source)),
-        }
+    fn keep(&self, file: &Path, early: &Early) -> io::Result<()> {
+        self.0.make_own()?;
+        file.replace_with(&serde_json::to_vec(early)?)
     }
 
-    fn failed(&self, source: io::Error) -> EarlyError {
-        EarlyError {
-            path: self.0.clone(),
-            source,
-        }
+    fn read(file: &Path) -> io::Result<Option<Early>> {
+        let text = fs::read(file).if_there()?;
+        Ok(text.map(|text| serde_json::from_slice(&text)).transpose()?)
     }
 }

@@ -133,6 +133,7 @@ impl<'d> Common<'d> {
             &daemon.main,
             daemon.folder(),
             &daemon.home.state_dir(&daemon.id),
+            &daemon.home.members_dir(&daemon.id),
         );
         let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
         let underway = Arc::new(Underway::of(Arc::clone(&room)));

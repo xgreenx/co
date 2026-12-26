@@ -125,6 +125,12 @@ impl Home {
         self.state().join(id.as_str())
     }
 
+    /// The folder of what members' commands keep for the store `id`, beside the daemon's own. Every member can write all
+    /// of it, so nothing that the daemon or another session trusts lies there.
+    pub fn members_dir(&self, id: &StoreId) -> PathBuf {
+        self.state().join("members").join(id.as_str())
+    }
+
     /// The folder of the owner's words for the store `id`, with the files that came with them.
     pub fn words_dir(&self, id: &StoreId) -> PathBuf {
         self.state_dir(id).join("words")

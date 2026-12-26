@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -20,7 +19,7 @@ use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::log::LogRow as _;
 use co_store::page::{Page, RowStages};
-use co_store::publish::LOG;
+use co_store::publish::Logs;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, Seating, Session, Sitter};
 use co_store::store::{ReadStore, Store, StoreError, Writer};
@@ -28,6 +27,14 @@ use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Tasks as _, Turn, 
 use serde::Deserialize;
 
 use crate::turns::{Case, On, id};
+
+/// The publishers' logs, as the table names them.
+fn logs() -> Logs {
+    Logs {
+        daemon: "/daemon.log".into(),
+        commands: "/commands.log".into(),
+    }
+}
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -394,7 +401,7 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
     assert_eq!(board.tasks[0].decisions, 2);
     let since = &board.tasks[0].prs[1].turn.since;
     let error = board.unreadable.get("T-0099").ok_or("T-0099 reads as unreadable")?;
-    let table = Table::of(&folder.store, Path::new(LOG), &decisions)?;
+    let table = Table::of(&folder.store, &logs(), &decisions)?;
     assert_eq!(
         table.to_string(),
         format!(
@@ -578,7 +585,7 @@ fn the_board_lists_the_questions_that_hold_a_task() -> Outcome {
     let printed = |questions: Asked| -> Result<_, BoardError> {
         let boards = Boards {
             store: Arc::new(ReadStore::folder(folder.store.root().to_owned())),
-            publish_log: LOG.into(),
+            publish_logs: logs(),
             settings: settings(StaffLimits::default()),
             decisions: Box::new(|_| BTreeMap::new()),
             questions: Arc::new(questions),
@@ -637,7 +644,7 @@ fn the_table_prints_each_pr_as_the_store_recorded_it() -> Outcome {
         let settled = PrSettled { url: pull(url), state };
         folder.append(&task, "manager", settled, None)?;
     }
-    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
+    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
     let lines: Vec<&str> = table.lines().skip(1).collect();
     assert_eq!(lines[..2], [format!("  {URL}  merged"), format!("  {FIRST}  closed")]);
     assert!(
@@ -666,7 +673,7 @@ fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
         state: PrState::Closed,
     };
     folder.append(&task, "manager", closed, None)?;
-    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
+    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
 
     assert_eq!(table.lines().nth(1), Some(format!("  {URL}  closed").as_str()));
     Ok(())
@@ -717,12 +724,12 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
             (&ids[1], None, None)
         ]
     );
-    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
+    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
     let orbits: Vec<&str> = table.lines().take(3).map(|line| &line[..5]).collect();
     assert_eq!(orbits, ["now  ", "later", "-    "]);
 
     folder.store.order_tasks(&[&ids[1], &ids[0], &ids[2]]);
-    let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
+    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
     let lines = table.lines().take(3).map(|line| line.split_whitespace().take(2));
     let places: Vec<String> = lines.map(|words| words.collect::<Vec<_>>().join(" ")).collect();
     assert_eq!(

@@ -3,6 +3,7 @@
 use std::env;
 use std::fmt::{self, Write as _};
 use std::fs;
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -33,7 +34,8 @@ pub enum CallersArgs {
     Of(OfArgs),
     /// Print every trace between what a change changes and the entry points, how many there are first.
     Traces(TracesArgs),
-    /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it.
+    /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
+    /// answers where the daemon has none.
     Keep(KeepArgs),
 }
 
@@ -69,7 +71,8 @@ pub struct KeepArgs {
     commit: Sha,
 }
 
-/// Follows the change of a pull request in the clone that the caller stands in.
+/// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
+/// reviewer is asked by is no index that a member made.
 #[derive(Debug)]
 pub struct InClone {
     here: Here,
@@ -156,8 +159,16 @@ impl Here {
         })
     }
 
-    fn shelf(&self, ctx: &Context<'_>) -> Result<Shelf, Refusal> {
-        Ok(Shelf::of(&ctx.company.state_dir()?, &self.repo))
+    /// The daemon's indexes, then those that this session made; without a session the daemon's alone.
+    fn shelves(&self, ctx: &Context<'_>) -> Result<Vec<Shelf>, Refusal> {
+        let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
+        Ok(iter::once(daemon).chain(self.own(ctx).ok()).collect())
+    }
+
+    /// The indexes that this session made.
+    fn own(&self, ctx: &Context<'_>) -> Result<Shelf, Refusal> {
+        let session = &ctx.company.session()?.id;
+        Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo))
     }
 
     /// Where the change that ends at `head` left origin's main.
@@ -209,17 +220,20 @@ impl OfArgs {
             base,
             head,
         };
-        match here.shelf(ctx)?.reaches(&asked, &System::default())? {
-            Answer::Reaches(reaches) => Ok(Told {
+        for shelf in here.shelves(ctx)? {
+            let Answer::Reaches(reaches) = shelf.reaches(&asked, &System::default())? else {
+                continue;
+            };
+            return Ok(Told {
                 reaches: &reaches,
                 names: self.names || !self.name.is_empty(),
                 only: &self.name,
                 stricter: &self.stricter,
                 most: self.most,
             }
-            .to_string()),
-            Answer::NoIndex { base } => Err(Here::no_index(&base)),
+            .to_string());
         }
+        Err(Here::no_index(&asked.base))
     }
 }
 
@@ -229,8 +243,11 @@ impl KeepArgs {
         let scip = fs::read(&self.scip)
             .map_err(|error| Refusal::new(format!("co callers: {}: {error}", self.scip.display())))?;
         let index = Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
-        here.shelf(ctx)?.keep(&index)?;
-        Ok(format!("The index of {} is kept.\n", self.commit.short_sha()))
+        here.own(ctx)?.keep(&index)?;
+        Ok(format!(
+            "The index of {} is kept for you alone.\n",
+            self.commit.short_sha()
+        ))
     }
 }
 

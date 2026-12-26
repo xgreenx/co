@@ -66,9 +66,10 @@ pub enum ShelfError {
 impl Refuses for ShelfError {}
 
 impl Shelf {
-    /// The indexes of `repo` below `state`, the folder of what co keeps between runs.
+    /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. Versions up
+    /// to 0.8 kept both in `callers`, where every member could write: nothing is read from there.
     pub fn of(state: &Path, repo: &Repo) -> Shelf {
-        Shelf(state.join("callers").join(repo.to_string()))
+        Shelf(state.join("indexes").join(repo.to_string()))
     }
 
     /// The indexes of branches, which stand apart from those of main.

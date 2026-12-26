@@ -50,17 +50,35 @@ impl World {
 
     /// `co callers <args>` in the clone.
     fn co(&self, args: &[&str]) -> Outcome<Done> {
+        self.co_as("local_reader", args)
+    }
+
+    /// `co callers <args>` run from `session`.
+    fn co_as(&self, session: &str, args: &[&str]) -> Outcome<Done> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
         command
             .arg("callers")
             .args(args)
             .env("CO_STORE", self.folder.path().join("tasks"))
             .env("HOME", self.folder.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", session)
             .current_dir(self.folder.path().join("station"));
         Done::of(command.output()?)
     }
+
+    /// Keeps an index with `items` of the base, as the daemon does.
+    fn indexed(&self, items: &str) -> Outcome {
+        let tasks = self.folder.path().join("tasks");
+        let state = Home::at(self.folder.path()).state_dir(&StoreId::of(&tasks)?);
+        let index = format!(
+            r#"{{"commit":"{}","items":[{items}],"traits":[],"test_modules":[]}}"#,
+            self.base
+        );
+        Ok(Shelf::of(&state, &"acme/station".parse()?).keep(&Index::read(index.as_bytes())?)?)
+    }
 }
 
+/// Break: keep an index by hand where another session reads it.
 #[test]
 fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     let world = World::new()?;
@@ -87,11 +105,13 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     let named = world.co(&["of", "--names"])?;
     let expected = format!("fresh, src/main.rs:3\n  no caller known\nBy the index of {short}.\n{GAP}");
     assert_eq!(named.stdout, expected, "{named}");
+    let other = world.co_as("local_other", &["of"])?;
+    assert!(other.stderr.contains("there is no index of"), "{other}");
     Ok(())
 }
 
-/// Breaks: look for the head in the reader's clone alone; or start from the main that the clone last fetched, and what
-/// others merged since counts as the change's.
+/// Breaks: look for the head in the reader's clone alone; start from the main that the clone last fetched, and what
+/// others merged since counts as the change's; or follow it by an index that a member made.
 #[test]
 fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Outcome {
     let world = World::new()?;
@@ -130,10 +150,15 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
         &pull.reference.repo,
         &[&pull.head_sha, &commit_id(&base)],
     );
-    let here = InClone::at(&company, &clone).ok_or("no clone")?;
-    let followed = here
-        .over(at_hand.checkout(), &pull)
-        .reaches(&pull.reference, &pull.head_sha);
+    let follow = || {
+        let here = InClone::at(&company, &clone).ok_or("no clone")?;
+        let followed = here.over(at_hand.checkout(), &pull);
+        Ok::<_, &str>(followed.reaches(&pull.reference, &pull.head_sha))
+    };
+    let by_hand = follow()?;
+    assert!(matches!(by_hand, Some(Answer::NoIndex { .. })), "{by_hand:?}");
+    world.indexed("")?;
+    let followed = follow()?;
     let Some(Answer::Reaches(reaches)) = followed else {
         return Err(format!("not followed: {followed:?}").into());
     };
@@ -205,12 +230,7 @@ fn the_command_for_the_rest_starts_where_this_one_did() -> Outcome {
     clone.commit_all("a longer main");
     let main = r#"{"name":"main","at":{"file":"src/main.rs","line":1},"first":1,"last":1,"is_type":false,"test":false,
         "entry":["command","go"],"tested":true,"callers":[]}"#;
-    let index = format!(
-        r#"{{"commit":"{}","items":[{main}],"traits":[],"test_modules":[]}}"#,
-        world.base
-    );
-    let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
-    Shelf::of(&state, &"acme/station".parse()?).keep(&Index::read(index.as_bytes())?)?;
+    world.indexed(main)?;
     let told = world.co(&["traces", "--since", &world.base, "--most", "0"])?;
     let rest = format!("`co callers traces HEAD --since {} --name 'main' --all`", world.base);
     assert!(told.stdout.contains(&rest), "{told}");
