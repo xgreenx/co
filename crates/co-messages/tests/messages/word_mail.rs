@@ -12,6 +12,7 @@ use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::files::{Attached, Files, Picked, Sum};
+use co_messages::messages::WATCHER;
 use co_messages::messages::record::Sent;
 use co_messages::msg::answer_files::{NoteFiles, NoteFilesRoute};
 use co_messages::queue::{Resolve, Resolved};
@@ -349,17 +350,19 @@ fn a_comment_nobody_answers_in_ten_minutes_is_told_to_the_managers_once() {
             ..post.next()
         };
         next.tend();
-        let lines = next.room.read(|mailroom| mailroom.watcher_lines(start().into()));
-        let mut told: Vec<_> = lines.heard().expect("the log").into_iter().collect();
-        told.retain(|(text, _)| text.contains("waits"));
-        told
+        let ids = next
+            .room
+            .read(|mailroom| mailroom.traffic().sent_since(WATCHER, start().into()));
+        let sent = ids.into_iter().map(|id| next.room.logged(id));
+        let waits = sent.filter(|sent| sent.text.contains("waits"));
+        waits.map(|sent| (sent.text, sent.to)).collect::<Vec<_>>()
     };
     assert_eq!(told(9), []);
     assert_eq!(told(61), [], "it is an old one");
     let text = format!(
         "W-0001 waits 10 minutes for its answer: About T-0001/Oven: is it off?\nAnswer it with `co msg send owner --re {oven}`."
     );
-    let once = [(text, [BOSS.to_owned()].into())];
+    let once = [(text, vec![BOSS.to_owned()])];
     assert_eq!(told(11), once);
     assert_eq!(told(12), once);
 }
