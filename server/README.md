@@ -7,7 +7,7 @@ A rented machine (Ubuntu 24.04) that runs the builds and tests of public reposit
 | Part | What it does |
 |---|---|
 | `setup.sh` | makes a fresh Ubuntu into the server; a second run brings it back to these files |
-| `host/door.py` | all that the queue's key can start: hands one job in, ten at once, and gives its answer back; further calls wait in a row |
+| `host/door.py` | all that the queue's key can start: hands one job in, fifteen at once, and gives its answer back; further calls wait in a row |
 | `host/job.py`, `units/build-job*` | one job for each connection, each as a user made for it |
 | `host/machine.py` | a virtual machine from a throwaway copy of an image |
 | `host/base.py`, `units/build-base@*` | looks every 15 minutes: tries a repository's image anew once `main` or `guest/` has changed, and each day; tries it before a job gets it |
