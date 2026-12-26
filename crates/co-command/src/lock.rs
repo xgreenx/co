@@ -1049,7 +1049,7 @@ impl LockFolder {
             rule("deny process-exec*", &self.filters(&lock.outside)),
             // A shell that this machine's own sign-in starts stands outside the lock, and so may another server of it.
             lock.closed_ports(),
-            "(deny job-creation)\n(deny appleevent-send)\n(deny file-mount)\n".to_owned(),
+            "(deny file-mount)\n(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
             rule("allow appleevent-send", &steered),
             rule(
                 "allow process-exec* (with no-sandbox)",

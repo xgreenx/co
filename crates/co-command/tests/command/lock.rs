@@ -252,20 +252,14 @@ fn call(name: &str, flag: u8) -> String {
 }
 
 /// Under either lock no file of a place, the place, a folder above it nor an open folder that holds one is copied
-/// whole, swapped or put in an image, and nothing is mounted; another folder is copied and put in an image. Breaks, each
-/// in turn: leave the places or the folders above them out of either profile's copies, and its session reads the word
-/// in the copy; let it mount, and the image is attached.
+/// whole, swapped or put in an image; another folder is copied and put in an image. Break: leave the places or the
+/// folders above them out of either profile's copies, and its session reads the word in the copy.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_folder_above_a_place_stays_one() -> Outcome {
     let home = Home::open()?;
     let copy = call("clonefile", 0);
     let swap = call("renamex_np", 2);
-    let made = Command::new("hdiutil")
-        .args(["create", "-quiet", "-srcfolder", "work", "made.dmg"])
-        .current_dir(&home.folder)
-        .status()?;
-    assert!(made.success());
     for session in ["member", "lead"] {
         let to = |from: &str| format!("{session}-{}", from.replace(['/', '.'], "-"));
         for (from, read) in [
@@ -286,9 +280,7 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
             format!(
                 "mkdir f-{session}; {swap} f-{session} keys; cat f-{session}/shut/word"
             ),
-            format!(
-                "hdiutil create -quiet -srcfolder keys {session}.dmg; hdiutil attach -nobrowse {session}.dmg"
-            ),
+            format!("hdiutil create -quiet -srcfolder keys {session}.dmg"),
         ] {
             let (_, said) = home.runs(session, &line)?;
             assert!(!said.contains("made up"), "{session}: {line}: {said}");
@@ -307,8 +299,87 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
             (true, "made up".to_owned()),
             "{session}"
         );
-        let (went, said) = home.runs(session, "hdiutil attach -nobrowse made.dmg")?;
-        assert!(!went, "{session}: {said}");
+    }
+    Ok(())
+}
+
+/// An image attached outside the lock and mounted nowhere, detached once it is dropped.
+#[cfg(target_os = "macos")]
+struct Attached {
+    /// The image's disk.
+    disk: String,
+    /// Its volume, which can be mounted.
+    volume: String,
+}
+
+#[cfg(target_os = "macos")]
+impl Attached {
+    /// `image`, attached.
+    fn of(image: &std::path::Path) -> Result<Attached, Box<dyn Error>> {
+        let done = Command::new("hdiutil")
+            .args(["attach", "-nomount", "-nobrowse"])
+            .arg(image)
+            .output()?;
+        let said = String::from_utf8(done.stdout)?;
+        let mut devices = said
+            .lines()
+            .filter_map(|line| line.split_whitespace().next());
+        let disk = devices.next().ok_or("no disk")?.to_owned();
+        let volume = devices.next_back().unwrap_or(&disk).to_owned();
+        Ok(Attached { disk, volume })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Attached {
+    fn drop(&mut self) {
+        let _ = Command::new("hdiutil")
+            .args(["detach", "-force", &self.disk])
+            .output();
+    }
+}
+
+/// Under either lock nothing is mounted over a folder, a kept one too. Break: leave the mounts out of either profile,
+/// and the kept folder shows the image's file.
+#[test]
+#[cfg(target_os = "macos")]
+fn nothing_is_mounted_over_a_folder() -> Outcome {
+    let home = Home::open()?;
+    for (folder, word) in [("held", "kept"), ("own", "theirs")] {
+        fs::create_dir_all(home.folder.join(folder))?;
+        fs::write(home.folder.join(folder).join("word"), word)?;
+    }
+    let table = TABLE.replace(
+        "kept = [\"~/settings.json\"]",
+        "kept = [\"~/settings.json\", \"~/held\"]",
+    );
+    home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
+    for image in ["own.dmg", "disk.dmg"] {
+        let made = Command::new("hdiutil")
+            .args(["create", "-quiet", "-srcfolder", "own", image])
+            .current_dir(&home.folder)
+            .status()?;
+        assert!(made.success(), "{image}");
+    }
+    let attached = Attached::of(&home.folder.join("disk.dmg"))?;
+    let held = home.folder.join("held");
+    for session in ["member", "lead"] {
+        for line in [
+            "hdiutil attach -nobrowse -mountpoint held own.dmg".to_owned(),
+            format!("diskutil mount -mountPoint held {}", attached.volume),
+        ] {
+            let ran = home.runs(session, &line);
+            let _ = Command::new("hdiutil")
+                .args(["detach", "-force"])
+                .arg(&held)
+                .output();
+            let (_, said) = ran?;
+            assert_eq!(
+                fs::read_to_string(held.join("word"))?,
+                "kept",
+                "{session}: {line}: {said}"
+            );
+        }
     }
     Ok(())
 }
@@ -574,12 +645,12 @@ fn a_port_named_twice_or_none_is_refused() -> Outcome {
     let home = Home::open()?;
     let zero = TABLE.replace("on = true", "on = true\nports = [0]");
     assert!(toml::from_str::<Lock>(&zero).is_err());
-    let twice = TABLE.replace("on = true", "on = true\nports = [5433, 445, 5433]");
+    let twice = TABLE.replace("on = true", "on = true\nports = [4711, 4712, 4711]");
     let why = toml::from_str::<Lock>(&twice)?
         .standing(&home.folder)
         .expect_err("a port twice")
         .to_string();
-    assert!(why.contains("5433"), "{why}");
+    assert!(why.contains("4711"), "{why}");
     Ok(())
 }
 
