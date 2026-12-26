@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fs,
+    slice,
     sync::{
         Arc,
         mpsc,
@@ -428,14 +429,14 @@ impl Folder {
 
     /// A new task `title` that works in `repo`; its id.
     fn create_in(&self, repo: &str, title: &str) -> Result<String, Box<dyn Error>> {
-        let writer = Writer {
+        let mut writer = Writer {
             session: &self.manager,
             routing: &self.routing,
             carry: &mut NoCarry,
         };
-        let task = self
-            .store
-            .write(|write| write.create(title, &[repo.into()], writer, &self.build))?;
+        let task = self.store.write(|write| {
+            write.create(title, &[repo.into()], writer.again(), &self.build)
+        })?;
         Ok(task.id)
     }
 
@@ -458,7 +459,7 @@ impl Folder {
         };
         let body = body.into();
         self.store
-            .append(task, |_| Ok::<_, LoadError>(body), writer, text)?;
+            .append(task, |_| Ok::<_, LoadError>(body.clone()), writer, text)?;
         Ok(())
     }
 
@@ -472,7 +473,7 @@ impl Folder {
         };
         let line = hired.line()?;
         self.store
-            .write(|write| write.add_lines("staff", &[line], "hire"))?;
+            .write(|write| write.add_lines("staff", slice::from_ref(&line), "hire"))?;
         Ok(())
     }
 }

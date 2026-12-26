@@ -1,5 +1,7 @@
 //! The plan rows of the notes a program could take the place of.
 
+use std::slice;
+
 use co_core::{
     NoteId,
     company::PROGRAM_REPOSITORY,
@@ -254,7 +256,7 @@ impl Desk {
     fn line(&self, line: Line) -> Outcome {
         Ok(self
             .store()
-            .write(|write| write.add_rows(&[line], "notes"))?)
+            .write(|write| write.add_rows(slice::from_ref(&line), "notes"))?)
     }
 
     fn notes(&self) -> Outcome<Notes> {

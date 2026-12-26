@@ -16,6 +16,7 @@ use std::{
         PathBuf,
     },
     process::Command,
+    slice,
     sync::LazyLock,
 };
 
@@ -370,7 +371,7 @@ impl Bench {
         let line = hired.line()?;
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
         Ok(())
     }
 
@@ -1609,7 +1610,7 @@ fn a_push_goes_by_a_standing_decision_that_both_name_at_the_commit() -> Outcome 
         by,
         &bench.config.approvals,
     )?;
-    store.write(|write| write.add_rows(&[line], "ended"))?;
+    store.write(|write| write.add_rows(slice::from_ref(&line), "ended"))?;
     let ended = missing("manager", "P-0007")
         .expect_err("it ended")
         .to_string();

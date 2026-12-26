@@ -166,7 +166,7 @@ impl Command for Note {
         let line = format!("{:?}", self.0);
         ctx.company
             .store(&checked)?
-            .log(NOTES, "note", |_| Ok::<_, StoreError>(vec![line]))
+            .log(NOTES, "note", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .map_err(|e| Refusal::new(e.to_string()))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -521,7 +521,7 @@ fn a_step_on_a_request_goes_on_over_a_message_about_another() {
             harness: "claude".to_owned(),
         };
         let line = lead.line().expect("a line");
-        let hired = |_: &_| Ok::<_, StoreError>(vec![line]);
+        let hired = |_: &_| Ok::<_, StoreError>(vec![line.clone()]);
         case.folder
             .store()
             .log(FOLDER, "staff", hired)
@@ -633,7 +633,7 @@ fn a_row_that_the_owners_stop_lets_go_on_goes_on_over_its_word() {
                 except: only(goes),
             };
             let line = held.line().expect("a line");
-            let held = |_: &_| Ok::<_, StoreError>(vec![line]);
+            let held = |_: &_| Ok::<_, StoreError>(vec![line.clone()]);
             case.folder
                 .store()
                 .log(FOLDER, "staff", held)
@@ -1407,6 +1407,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr push push:ada/company@fix --sha 0123456789abcdef0123456789abcdef01234567 --from .",
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
+                "pr helped https://github.com/ada/company/pull/9 mended --took 10m",
                 "pr unhold https://github.com/ada/company/pull/9",
                 "pr unhold https://github.com/ada/company/pull/9 --yes M-0012",
                 "self-merge on",

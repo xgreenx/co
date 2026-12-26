@@ -11,6 +11,7 @@ use std::{
     },
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
+    slice,
     sync::Arc,
     time::Duration,
 };
@@ -73,6 +74,7 @@ use co_core::{
     NoteId,
     PrLinked,
     Refusal,
+    ReposAdded,
     TaskId,
     Verdict,
     Way,
@@ -469,7 +471,7 @@ impl Desk {
         let body = body.into();
         self.folder.store().append(
             &self.task,
-            |_| Ok::<_, LoadError>(body),
+            |_| Ok::<_, LoadError>(body.clone()),
             writer,
             text,
         )?;
@@ -1496,6 +1498,50 @@ fn recall_says_where_else_to_look() -> Outcome {
     Ok(())
 }
 
+/// A member of a project that began before its record hears which texts are from before it, once, when no record with the
+/// owner's words holds half of the question; not when one does, nor for a bare id, nor on no task of the project. Breaks:
+/// tell it for every question; tell it to a caller on no task; count a record that shares one word as an answer.
+#[test]
+fn recall_names_the_texts_from_before_a_projects_record() -> Outcome {
+    let desk = Desk::open();
+    desk.add("manager", decision("the cellar stays locked"))?;
+    let garden = ReposAdded {
+        repos: vec!["acme/garden".to_owned()],
+    };
+    let manager = session("local_manager");
+    desk.folder
+        .append(&desk.task, &manager, garden.into(), None)?;
+    let asked = |key: &str, term: &str| {
+        let recall = RecallArgs {
+            terms: vec![term.to_owned()],
+            all: false,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let older = "\ngarden began before its record, which begins 2026-11-21; read first: docs/keys.md; gone: docs/plants.md\n";
+    for (key, term, told) in [
+        (
+            "developer",
+            "which gravel fills those raised cellar beds",
+            1,
+        ),
+        ("developer", "stays the cellar locked", 0),
+        ("developer", "P-0001", 0),
+        ("stranger", "which gravel fills those raised cellar beds", 0),
+    ] {
+        let printed = asked(key, term)?;
+        assert_eq!(
+            printed.matches(older).count(),
+            told,
+            "{key}, {term}: {printed}"
+        );
+    }
+    Ok(())
+}
+
 /// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members: recall finds its rows and threads
 /// for them alone. Break: read every task's files for any caller.
 #[test]
@@ -1581,7 +1627,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;
-        store.write(|write| write.add_rows(&[line], "decision"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
     }
     let first = |key: &str| -> Result<String, Refusal> {
         let recall = RecallArgs {
@@ -1876,7 +1922,7 @@ impl Desk {
         let id = added.note.id;
         self.folder
             .store()
-            .write(|write| write.add_rows(&[first], "note"))?;
+            .write(|write| write.add_rows(slice::from_ref(&first), "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
             Moving {
@@ -1895,7 +1941,7 @@ impl Desk {
         )?;
         self.folder
             .store()
-            .write(|write| write.add_rows(&[second], "note"))?;
+            .write(|write| write.add_rows(slice::from_ref(&second), "note"))?;
         Ok(id)
     }
 
@@ -2111,7 +2157,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         (parsers, topic("parser", "Where is its database?"), true),
     ];
     desk.folder.store().write(|write| {
-        for (form, found, live) in forms {
+        for (form, found, live) in forms.clone() {
             let known = Notes::of(write)?;
             let (standing, line) =
                 known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;

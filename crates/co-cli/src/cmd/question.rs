@@ -12,6 +12,7 @@ use co_core::{
     MemberName,
     QuestionId,
     Refusal,
+    TaskId,
     WordId,
     daemon::{
         Daemon,
@@ -22,6 +23,10 @@ use co_core::{
         Draft,
         Say,
     },
+};
+use co_ledger::{
+    Older,
+    Projects,
 };
 use co_messages::{
     awaited::{
@@ -47,6 +52,8 @@ use co_messages::{
     },
 };
 
+use co_store::task::Tasks as _;
+
 use super::{
     awaited::DetailsArgs,
     msg::{
@@ -57,6 +64,7 @@ use super::{
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
 };
 
@@ -208,9 +216,11 @@ impl Command for AskArgs {
                 let item = ask::<JoinRoute>(daemon, &Join { n, others }, ANSWER)?;
                 ctx.out.print(Joined(&item))?;
             }
-            None => ctx
-                .out
-                .print(format_args!("{}\n", At(&self.put(daemon, false)?)))?,
+            None => {
+                let task = self.about.task.clone();
+                let placed = self.put(daemon, false)?;
+                ctx.out.print(Asked::of(&placed, &task, &ctx.company))?;
+            }
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -263,8 +273,9 @@ impl Command for BlockArgs {
                 "a blocker holds its task with a question of its own: hear that item's answer with `co ask --same-as`",
             ));
         }
+        let task = self.ask.about.task.clone();
         let placed = self.ask.put(ctx.company.daemon()?, true)?;
-        ctx.out.print(format_args!("{}\n", At(&placed)))?;
+        ctx.out.print(Asked::of(&placed, &task, &ctx.company))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -318,6 +329,42 @@ impl AnswerArgs {
             },
         };
         Ok(Answering { id: self.id, act })
+    }
+}
+
+/// Where a question is that was just asked, and beside one on the owner's list where its project's older answers stand.
+struct Asked<'p> {
+    placed: &'p Placed,
+    older: Vec<Older>,
+}
+
+impl<'p> Asked<'p> {
+    /// The question `placed`, of `task`. It is asked by now, so what does not read here is told as a warning alone.
+    fn of(placed: &'p Placed, task: &TaskId, company: &Company<'_>) -> Asked<'p> {
+        let older = match placed.item {
+            Some(_) => Self::older(task, company).unwrap_or_else(|error| {
+                tracing::warn!(%task, %error, "co ask: where older answers stand was not read");
+                Vec::new()
+            }),
+            None => Vec::new(),
+        };
+        Asked { placed, older }
+    }
+
+    /// Where the older answers of `task`'s projects stand.
+    fn older(task: &TaskId, company: &Company<'_>) -> Result<Vec<Older>, Refusal> {
+        let task = company.reader()?.load(task.as_str())?;
+        let repos = task.repos.iter().map(String::as_str);
+        Ok(Projects::of(company.build())?.older(repos, company.build())?)
+    }
+}
+
+impl fmt::Display for Asked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{}", At(self.placed))?;
+        self.older
+            .iter()
+            .try_for_each(|older| writeln!(f, "{older}"))
     }
 }
 
