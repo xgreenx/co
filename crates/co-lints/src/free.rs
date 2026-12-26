@@ -1,10 +1,13 @@
 //! The free functions of a file whose first parameter is an object.
 
+use crate::foreign::Foreign;
 use crate::taken::Taken;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
-use syn::{Attribute, FnArg, GenericParam, ItemFn, ItemMod, Pat, Signature};
+use syn::{Attribute, FnArg, GenericParam, ItemFn, ItemMacro, ItemMod, Pat, Path, Signature, Token};
 
 /// The attributes that the compiler and `tracing` read. Any other hands the function, or the module around it, to a
 /// framework or to a macro, which wants it free.
@@ -65,13 +68,17 @@ impl From<syn::Error> for NotRust {
 impl Free {
     /// Those of the file `text`, tests and functions inside functions too, by line.
     pub fn of(text: &str) -> Result<Vec<Free>, NotRust> {
-        let mut functions = Functions(Vec::new());
-        functions.visit_file(&syn::parse_file(text)?);
-        Ok(functions.0)
+        let file = syn::parse_file(text)?;
+        let mut functions = Functions::default();
+        functions.foreign.visit_file(&file);
+        functions.visit_file(&file);
+        let Functions { mut met, handed, .. } = functions;
+        met.retain(|free| !handed.contains(&free.name));
+        Ok(met)
     }
 
     /// The function of `signature`, if its first parameter is an object.
-    fn from(signature: &Signature) -> Option<Free> {
+    fn from(signature: &Signature, foreign: &Foreign) -> Option<Free> {
         let FnArg::Typed(first) = signature.inputs.first()? else {
             return None;
         };
@@ -84,9 +91,9 @@ impl Free {
             GenericParam::Type(param) => Some(&param.ident),
             _ => None,
         });
-        let taken = Taken::of(&first.ty, &generics.collect::<Vec<_>>())?;
+        let taken = Taken::of(&first.ty, &generics.collect::<Vec<_>>(), foreign)?;
         // One that takes a value and gives another makes it from the first.
-        (taken.lent || !Taken::made(&signature.output)).then(|| Free {
+        (taken.lent || !Taken::made(&signature.output, foreign)).then(|| Free {
             line: signature.ident.span().start().line,
             name: signature.ident.to_string(),
             on: taken.name,
@@ -94,8 +101,15 @@ impl Free {
     }
 }
 
-/// The free functions met so far.
-struct Functions(Vec<Free>);
+/// What is met so far in a file.
+#[derive(Default)]
+struct Functions {
+    /// Its free functions.
+    met: Vec<Free>,
+    /// The names that a macro outside a function gets, as in `entrypoint!(process)`: it wants such a function free.
+    handed: BTreeSet<String>,
+    foreign: Foreign,
+}
 
 /// Whether each of `attributes` is one of [`KNOWN`].
 fn known(attributes: &[Attribute]) -> bool {
@@ -116,8 +130,16 @@ impl<'ast> Visit<'ast> for Functions {
 
     fn visit_item_fn(&mut self, function: &'ast ItemFn) {
         if known(&function.attrs) {
-            self.0.extend(Free::from(&function.sig));
+            self.met.extend(Free::from(&function.sig, &self.foreign));
         }
         visit::visit_item_fn(self, function);
+    }
+
+    fn visit_item_macro(&mut self, item: &'ast ItemMacro) {
+        let names = Punctuated::<Path, Token![,]>::parse_terminated;
+        // One that gets anything but names says nothing of a function here.
+        let names = item.mac.parse_body_with(names).into_iter().flatten();
+        let last = names.filter_map(|path| Some(path.segments.last()?.ident.to_string()));
+        self.handed.extend(last);
     }
 }

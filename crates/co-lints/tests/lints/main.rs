@@ -50,6 +50,10 @@ fn plain_data_a_list_and_what_a_trait_stands_for_are_no_object() {
         "shown: Box<dyn Display>",
         "at: Option<Duration>",
         "path: &Path",
+        "key: &Pubkey",
+        "json: &serde_json::Value",
+        "table: &mut toml::Table",
+        "value: toml::value::Value",
         "end: fn(&Row)",
     ];
     for first in plain {
@@ -63,6 +67,52 @@ fn plain_data_a_list_and_what_a_trait_stands_for_are_no_object() {
         "row: Row<'_>",
     ] {
         assert_eq!(named(&format!("fn f<'a>({first}) {{}}")), ["f on Row"], "{first}");
+    }
+}
+
+/// Breaks: go by the name alone, so a type of ours passes; read no group and no other name of a `use`; or take every type
+/// of these crates for plain data.
+#[test]
+fn a_name_that_ours_may_have_too_is_plain_data_by_its_crate() {
+    let function = "fn f(first: &Table) {} fn g(first: &Json) {} fn h(first: &Map) {}";
+    let uses = [
+        (
+            "use toml::Table; use serde_json::Value as Json;",
+            ["h on Map"].as_slice(),
+        ),
+        (
+            "use {toml::{Table, map::Map}, serde_json::value::{Value as Json}};",
+            &["h on Map"],
+        ),
+        (
+            "use crate::plan::{Table, Json};",
+            &["f on Table", "g on Json", "h on Map"],
+        ),
+        ("use toml::*;", &["f on Table", "g on Json", "h on Map"]),
+    ];
+    for (brought, on) in uses {
+        assert_eq!(named(&format!("{brought} {function}")), on, "{brought}");
+    }
+}
+
+/// Breaks: name a function that a macro gets; or spare one whose name stands in a macro's other words, or in a macro that is
+/// called inside a function.
+#[test]
+fn a_function_that_a_macro_gets_by_name_stays_free() {
+    let functions = "fn process(row: &Row) {} fn other(row: &Row) {}";
+    for given in ["sdk::entrypoint!(process);", "group!(benches, crate::process,);"] {
+        assert_eq!(named(&format!("{functions} {given}")), ["other on Row"], "{given}");
+    }
+    for given in [
+        "table!(process: other);",
+        "macro_rules! process { () => {} }",
+        "fn a() { run!(process); }",
+    ] {
+        assert_eq!(
+            named(&format!("{functions} {given}")),
+            ["process on Row", "other on Row"],
+            "{given}"
+        );
     }
 }
 
