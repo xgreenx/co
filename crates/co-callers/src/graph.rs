@@ -29,7 +29,7 @@ pub(crate) struct Graph<'i> {
     moves: &'i Change<'i>,
     texts: &'i Texts,
     /// The same by their lines.
-    lines: HashMap<&'i str, Vec<&'i str>>,
+    lines: BTreeMap<&'i str, Vec<&'i str>>,
     /// What the index does not hold: what the change adds, and what others added since the index was made.
     added: Vec<Added>,
     /// The numbers of those that the change adds.

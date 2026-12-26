@@ -198,3 +198,33 @@ fn of_two_with_one_name_each_has_its_own_traces() {
         assert_eq!(traces.count(("Reading::from", at)), Count::All(0));
     }
 }
+
+/// Break: walk the files that differ in the order of a hash.
+#[test]
+fn the_same_change_is_told_the_same_each_time() {
+    let post = Post::new();
+    let callers: Vec<String> = (0..6).map(|n| format!("by{n}")).collect();
+    for by in &callers {
+        post.write(
+            &format!("crates/post/src/{by}.rs"),
+            &format!("pub fn {by}() {{\n    deep::down();\n}}\n"),
+        );
+    }
+    post.write("crates/post/src/deep.rs", "pub fn down() {\n    3;\n}\n");
+    let calls: String = callers.iter().map(|by| format!("    {by}::{by}();\n")).collect();
+    let head = post.change(&[("    1;\n", calls.as_str())]);
+    let told = || {
+        let traces = post
+            .index
+            .traces(&post.asked(&post.base, &head), &System::default())
+            .expect("traces");
+        let each: Vec<String> = traces.each("deep::down").map(|way| told(&way)).collect();
+        assert_eq!(each.len() % 6, 0);
+        let first = traces.shortest("deep::down").first().map(told);
+        (each, first)
+    };
+    let all: Vec<_> = (0..20).map(|_| told()).collect();
+    let orders: BTreeSet<_> = all.iter().map(|(each, _)| each.clone()).collect();
+    let firsts: BTreeSet<_> = all.iter().map(|(_, first)| first.clone()).collect();
+    assert_eq!((orders.len(), firsts.len()), (1, 1), "{firsts:?}");
+}
