@@ -84,6 +84,14 @@ pub enum GitHubError {
     /// Not asked yet, so whoever answers from what it keeps has no word on it, or left empty in GitHub's answer.
     #[error("GitHub has not told it yet")]
     Unasked,
+    /// Not fetched: the last fetch of the repository's copy ran past its time a moment ago.
+    #[error("the copy of {repo} fetches nothing for another {} s: its last fetch ran past its time", left.as_secs())]
+    Resting {
+        /// The repository.
+        repo: Repo,
+        /// How long the rest lasts from here.
+        left: Duration,
+    },
     /// GitHub answered with a shape this crate does not read.
     #[error("{what} read as {answer:?}")]
     Shape {
@@ -242,6 +250,7 @@ impl GitHubError {
             | Self::Connection { .. }
             | Self::Limited { .. }
             | Self::Paused { .. }
+            | Self::Resting { .. }
             | Self::Untold(_)
             | Self::Late(_)
             | Self::OwnersLogin

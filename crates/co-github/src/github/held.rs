@@ -118,13 +118,24 @@ pub(crate) fn in_parts(
     Ok(texts)
 }
 
-/// GitHub's routes for what git holds of one repository, for a read that no copy answers.
+/// GitHub's routes for where a branch of one repository stands, and for what git holds of it where no copy answers.
 pub(crate) struct Uncopied<'a> {
     api: &'a Api,
     repo: &'a Repo,
 }
 
 impl Uncopied<'_> {
+    /// The commit that `name`, a branch or what else names one, stands at now.
+    fn tip(&self, name: &str) -> Result<Sha> {
+        let (repo, query) = (self.repo, FilesAt::query(0));
+        let found: FilesAt = self.api.repository(repo, &query, &[("ref", name)])?;
+        let commit = found.commit.ok_or_else(|| GitHubError::NoRef {
+            repo: repo.to_owned(),
+            refs: name.to_owned(),
+        })?;
+        Ok(commit.oid)
+    }
+
     /// GitHub's compare of `base...head`, read as a `T`.
     pub(crate) fn compared<T: DeserializeOwned>(
         &self,
@@ -230,38 +241,70 @@ impl Uncopied<'_> {
 }
 
 impl Gh {
-    /// What holds a copy of `repo`: only those of the App's accounts are copied, since a copy holds the whole history.
+    /// What holds a copy of `repo`: a copy holds the whole history, so where the company has an App only those of its
+    /// accounts are copied.
     fn copy_of(&self, repo: &Repo) -> Option<&dyn TellsCompares> {
         let copies = self.copies.as_deref()?;
-        self.api.app(repo.owner()).map(|_| copies)
+        let tokens = self.api.tokens.as_deref();
+        tokens
+            .is_none_or(|tokens| tokens.copies(repo.owner()))
+            .then_some(copies)
     }
 
-    /// What `copy` reads of the copy of `repo`; where there is none, or it does not tell, what `github` reads. That there are
-    /// too many commits for a list is an answer.
+    /// What `copy` reads of the copy of `repo` for a question that names a request; where there is none, or it does not
+    /// tell, what `github` reads. That there are too many commits for a list is an answer.
     pub(crate) fn held<T>(
         &self,
         repo: &Repo,
         copy: impl FnOnce(&dyn TellsCompares) -> Result<T>,
         github: impl FnOnce(&Uncopied<'_>) -> Result<T>,
     ) -> Result<T> {
+        // GitHub would list the first of them and not say so.
+        let last = |why: &GitHubError| matches!(why, GitHubError::TooMany { .. });
+        self.told(repo, copy, last, github)
+    }
+
+    /// What `copy` reads of the copy of `repo` for a question that names commits: the copy's word is the last, also that
+    /// the repository has no such commit. GitHub is asked where there is no copy, and where the copy can't be read.
+    pub(crate) fn held_at<T>(
+        &self,
+        repo: &Repo,
+        copy: impl FnOnce(&dyn TellsCompares) -> Result<T>,
+        github: impl FnOnce(&Uncopied<'_>) -> Result<T>,
+    ) -> Result<T> {
+        self.told(repo, copy, GitHubError::answered, github)
+    }
+
+    /// What `copy` reads, its error too where `last` says so; else what `github` reads.
+    fn told<T>(
+        &self,
+        repo: &Repo,
+        copy: impl FnOnce(&dyn TellsCompares) -> Result<T>,
+        last: impl FnOnce(&GitHubError) -> bool,
+        github: impl FnOnce(&Uncopied<'_>) -> Result<T>,
+    ) -> Result<T> {
         if let Some(copies) = self.copy_of(repo) {
             match copy(copies) {
                 Ok(told) => return Ok(told),
-                // GitHub would list the first of them and not say so.
-                Err(why @ GitHubError::TooMany { .. }) => return Err(why),
+                Err(why) if last(&why) => return Err(why),
                 Err(why) => {
                     tracing::warn!(%repo, %why, "co: GitHub is asked for what the copy does not tell");
                 }
             }
         }
-        github(&Uncopied {
-            api: &self.api,
-            repo,
-        })
+        github(&self.uncopied(repo))
     }
 
-    /// The same of two commits. Where a branch stands is GitHub's to say, so it is asked where one of `ends` is no
-    /// commit's id.
+    /// GitHub's routes for `repo`.
+    fn uncopied<'a>(&'a self, repo: &'a Repo) -> Uncopied<'a> {
+        Uncopied {
+            api: &self.api,
+            repo,
+        }
+    }
+
+    /// The same of the two `ends`. Where a branch stands is GitHub's to say, so it is asked for the commit of an end that
+    /// is no commit's id.
     pub(crate) fn held_between<T>(
         &self,
         repo: &Repo,
@@ -269,15 +312,16 @@ impl Gh {
         copy: impl FnOnce(&dyn TellsCompares, (&Sha, &Sha)) -> Result<T>,
         github: impl FnOnce(&Uncopied<'_>) -> Result<T>,
     ) -> Result<T> {
-        match ends.0.parse().ok().zip(ends.1.parse().ok()) {
-            Some((base, head)) => {
-                self.held(repo, |copies| copy(copies, (&base, &head)), github)
-            }
-            None => github(&Uncopied {
-                api: &self.api,
-                repo,
-            }),
+        if self.copy_of(repo).is_none() {
+            return github(&self.uncopied(repo));
         }
+        let stands = |end: &str| end.parse().or_else(|_| self.uncopied(repo).tip(end));
+        let base = stands(ends.0)?;
+        let head = match ends.0 == ends.1 {
+            true => base.clone(),
+            false => stands(ends.1)?,
+        };
+        self.held_at(repo, |copies| copy(copies, (&base, &head)), github)
     }
 
     /// Where the ends of `pr` stand now.
