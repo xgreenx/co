@@ -526,7 +526,7 @@ fn who_has_a_look_is_not_free_between_two_turns() {
 
     let opened = LookOpened {
         row: "A".into(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
     };
     let given = LookGiven {
         row: "A".into(),
