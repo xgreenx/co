@@ -848,7 +848,7 @@ impl AddArgs {
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
         };
-        if what.server.is_none() && queue.hosted(&what, &lanes)? {
+        if what.server.is_none() && queue.hosted(&what, lanes)? {
             what.server = Some(SANDBOXED.to_owned());
         }
         if lanes.leaves(&what) {
