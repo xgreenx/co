@@ -16,6 +16,8 @@ use std::ops::Range;
 pub(crate) struct Graph<'i> {
     index: &'i Index,
     change: &'i Change<'i>,
+    /// All that is another way at the head than the index has it, by whomever.
+    moves: &'i Change<'i>,
     texts: &'i Texts,
     /// The same by their lines.
     lines: HashMap<&'i str, Vec<&'i str>>,
@@ -36,21 +38,36 @@ pub(crate) struct Names {
     pub(crate) how: How,
 }
 
+/// Who names an item.
+#[derive(Debug, Default)]
+pub(crate) struct Callers {
+    pub(crate) names: Vec<Names>,
+    /// Who named it when the index was made, and another change than this one took that away.
+    pub(crate) gone: Vec<u32>,
+}
+
 /// The items of the index in each file that a change touches.
 type Touched<'i> = BTreeMap<&'i str, Vec<(u32, &'i Item)>>;
 
 impl<'i> Graph<'i> {
-    /// `index` after `change` to the commit `head`, where the changed files have the `texts`.
-    pub(crate) fn of(index: &'i Index, change: &'i Change<'i>, texts: &'i Texts, head: &Sha) -> Graph<'i> {
+    /// `index` after `change` to the commit `head`, where the changed files have the `texts`. `moves` is all that differs
+    /// between the index's commit and the head.
+    pub(crate) fn of(
+        index: &'i Index,
+        (change, moves): (&'i Change<'i>, &'i Change<'i>),
+        texts: &'i Texts,
+        head: &Sha,
+    ) -> Graph<'i> {
         let mut touched = Touched::new();
         for (number, item) in (0..).zip(&index.items) {
-            if change.0.contains_key(item.at.file.as_str()) {
+            if change.files.contains_key(item.at.file.as_str()) {
                 touched.entry(&item.at.file).or_default().push((number, item));
             }
         }
         let mut graph = Graph {
             index,
             change,
+            moves,
             texts,
             lines: texts
                 .iter()
@@ -97,10 +114,20 @@ impl<'i> Graph<'i> {
         }
     }
 
+    /// What is missing from the index.
+    pub(crate) fn gaps(&self) -> &'i [String] {
+        &self.index.gaps
+    }
+
+    /// Whether the compiler left the item out, so that who calls it is not known.
+    pub(crate) fn is_off(&self, number: u32) -> bool {
+        self.item(number).is_some_and(|item| item.off)
+    }
+
     /// Whether the change adds the item: all its lines are new ones.
     pub(crate) fn is_new(&self, number: u32) -> bool {
         let (place, body) = (self.place(number), self.body(number));
-        let hunks = self.change.0.get(place.file.as_str());
+        let hunks = self.change.files.get(place.file.as_str());
         self.added(number).is_some()
             || hunks.is_some_and(|hunks| {
                 let whole = |hunk: &Hunk<'_>| hunk.new.start <= place.line && body.end <= hunk.new.end;
@@ -109,7 +136,7 @@ impl<'i> Graph<'i> {
                         .iter()
                         .any(|line| defines(&place.file, line) == Some(own(self.name(number))))
                 };
-                hunks.0.iter().any(|hunk| whole(hunk) && !was(hunk))
+                hunks.parts.iter().any(|hunk| whole(hunk) && !was(hunk))
             })
     }
 
@@ -151,7 +178,7 @@ impl<'i> Graph<'i> {
 
     /// Where the line `line` of `file` in the index stands at the head.
     fn line(&self, file: &str, line: u32) -> u32 {
-        self.change.0.get(file).map_or(line, |hunks| hunks.moved(line))
+        self.moves.files.get(file).map_or(line, |hunks| hunks.moved(line))
     }
 
     /// What the item is to a person or a program, and whether a test starts there.
@@ -190,32 +217,63 @@ impl<'i> Graph<'i> {
     }
 
     /// Who names the item at the head, tests left out.
-    pub(crate) fn callers(&self, number: u32) -> Vec<Names> {
-        let mut callers = Vec::new();
+    pub(crate) fn callers(&self, number: u32) -> Callers {
+        let mut callers = Callers::default();
         if let Some(item) = self.item(number) {
             for call in &item.callers {
                 let Some(by) = self.item(call.by).filter(|by| !by.test) else {
                     continue;
                 };
-                if !self.takes_out(item, call.line, by) {
-                    callers.push(Names {
+                match self.call_line(item, call.line, &by.at.file) {
+                    Some(line) => callers.names.push(Names {
                         by: call.by,
-                        line: self.line(&by.at.file, call.line),
+                        line,
                         how: call.how,
-                    });
+                    }),
+                    None if self.takes_out(&by.at.file, call.line) => {}
+                    None => callers.gone.push(call.by),
                 }
             }
         }
         // After those that the index is sure of: a caller named twice counts by the first.
-        callers.extend(self.calls.get(&number).into_iter().flatten());
+        callers.names.extend(self.calls.get(&number).into_iter().flatten());
+        let Callers { names, gone } = &mut callers;
+        gone.retain(|by| !names.iter().any(|name| name.by == *by));
         callers
     }
 
-    /// Whether the change takes out the line on which `by` names `item`, and names it nowhere in its place.
-    fn takes_out(&self, item: &Item, line: u32, by: &Item) -> bool {
-        let hunks = self.change.0.get(by.at.file.as_str());
-        let hunk = hunks.and_then(|hunks| hunks.0.iter().find(|hunk| hunk.old.contains(&line)));
-        hunk.is_some_and(|hunk| !hunk.removed.is_empty() && !hunk.added.iter().any(|text| text.holds(own(&item.name))))
+    /// Where the call of `item` on the line `line` of `file` stands at the head; none where it is gone. A line that never
+    /// named it, as `.into()` names no `from`, says nothing of that.
+    fn call_line(&self, item: &Item, line: u32, file: &str) -> Option<u32> {
+        let Some(hunks) = self.moves.files.get(file) else {
+            return Some(line);
+        };
+        if hunks.gone {
+            return None;
+        }
+        let moved = hunks.moved(line);
+        let Some(hunk) = hunks.parts.iter().find(|hunk| hunk.old.contains(&line)) else {
+            return Some(moved);
+        };
+        let name = own(&item.name);
+        let was = hunk.removed.get((line - hunk.old.start) as usize);
+        if !was.is_some_and(|text| text.holds(name)) {
+            return Some(moved);
+        }
+        let named = (hunk.new.start..).zip(&hunk.added);
+        let named = named.filter(|(_, text)| text.holds(name)).map(|(line, _)| line);
+        named.min_by_key(|line| line.abs_diff(moved))
+    }
+
+    /// Whether the change itself takes out the line `line` of `file`.
+    fn takes_out(&self, file: &str, line: u32) -> bool {
+        if self.change.gone.contains(file) {
+            return true;
+        }
+        let hunks = self.change.files.get(file);
+        let hunk = hunks.and_then(|hunks| hunks.parts.iter().find(|hunk| hunk.old.contains(&line)));
+        // Of another change's lines it holds no text.
+        hunk.is_some_and(|hunk| !hunk.removed.is_empty())
     }
 
     /// Finds the items that the change changes, and reads the ones it adds. One that goes in one place and comes in
@@ -225,13 +283,20 @@ impl<'i> Graph<'i> {
         // Those whose first line goes though the rest stays, as when another function takes over what they held.
         let mut beheaded: Vec<(&str, u32)> = Vec::new();
         let mut new: Vec<(&str, &str, u32)> = Vec::new();
-        for (file, hunks) in &self.change.0 {
+        for (file, hunks) in &self.change.files {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in hunks.0.iter().filter(|hunk| hunk.changes_code(script::is_script(file))) {
+            for hunk in hunks
+                .parts
+                .iter()
+                .filter(|hunk| hunk.changes_code(script::is_script(file)))
+            {
                 let mut here: BTreeSet<&str> = BTreeSet::new();
                 for (number, item) in hunk.innermost(items) {
                     let own = own(&item.name);
-                    let stays = || hunk.added.iter().any(|line| defines(file, line) == Some(own));
+                    let defined = |lines: &[&str]| lines.iter().any(|line| defines(file, line) == Some(own));
+                    // One that a macro makes has no definition: it stays where the macro's call still names it.
+                    let made = || !defined(&hunk.removed) && hunk.added.iter().any(|line| line.holds(own));
+                    let stays = || defined(&hunk.added) || made();
                     if item.test {
                         continue;
                     }
@@ -274,7 +339,7 @@ impl<'i> Graph<'i> {
 
     /// Finds who names an item on a new line: one that stays as it is too, since what changed may lie below it.
     fn join_new_lines(&mut self, touched: &Touched<'i>) {
-        let new = self.change.0.values().flat_map(|hunks| &hunks.0);
+        let new = self.change.files.values().flat_map(|hunks| &hunks.parts);
         let said: HashSet<&str> = new
             .flat_map(|hunk| &hunk.added)
             .flat_map(|text| text.words())
@@ -310,12 +375,12 @@ impl<'i> Graph<'i> {
             }
         }
         let mut found = Vec::new();
-        for (file, hunks) in self.change.0.iter().filter(|(file, _)| !self.tests.is_file(file)) {
+        for (file, hunks) in self.change.files.iter().filter(|(file, _)| !self.tests.is_file(file)) {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
             let is_script = script::is_script(file);
             let text = self.texts.get(*file).filter(|_| is_script);
             let imports = text.map(|text| script::imports(text)).unwrap_or_default();
-            for hunk in &hunks.0 {
+            for hunk in &hunks.parts {
                 let code = (hunk.new.start..).zip(&hunk.added).filter(|(line, text)| {
                     !runs_nothing(text, is_script) && !self.tests.holds(file, *line) && !imports.contains(line)
                 });

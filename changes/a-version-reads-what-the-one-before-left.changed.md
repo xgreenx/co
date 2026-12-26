@@ -1,0 +1,1 @@
+- **The trial of a version reads the records of the one before.** The daemon that serves writes its duties' records over a store of made-up content, and the daemon under trial has to read them. The trial says how many there were, or which duty can't read its own and why. `co update try` does the same where a program serves at `bin/co-current`.

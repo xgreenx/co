@@ -22,6 +22,8 @@ use crate::done::Done;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
+/// What an index says that an indexer made without compiling the code.
+const GAP: &str = "Many calls are missing: the code was read, not compiled.\n";
 /// The one file of the clone, before its change.
 const CODE: &str = "fn main() {}\n";
 
@@ -80,10 +82,10 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
 
     let answered = world.co(&["of"])?;
     let short = &world.base[..7];
-    let expected = format!("No entry point known for 1: fresh.\nBy the index of {short}.\n");
+    let expected = format!("No entry point known for 1: fresh.\nBy the index of {short}.\n{GAP}");
     assert_eq!(answered.stdout, expected, "{answered}");
     let named = world.co(&["of", "--names"])?;
-    let expected = format!("fresh, src/main.rs:3\n  no caller known\nBy the index of {short}.\n");
+    let expected = format!("fresh, src/main.rs:3\n  no caller known\nBy the index of {short}.\n{GAP}");
     assert_eq!(named.stdout, expected, "{named}");
     Ok(())
 }
@@ -157,7 +159,7 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     let short = &world.base[..7];
 
     let answered = world.co(&["traces"])?;
-    let expected = format!("fresh, src/main.rs:3: no entry point known\nBy the index of {short}.\n");
+    let expected = format!("fresh, src/main.rs:3: no entry point known\nBy the index of {short}.\n{GAP}");
     assert_eq!(answered.stdout, expected, "{answered}");
     let other = world.co(&["traces", "--name", "other"])?;
     assert!(other.stdout.starts_with("It changes no such function"), "{other}");

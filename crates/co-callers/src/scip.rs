@@ -28,6 +28,8 @@ pub(crate) struct Occurrence<'s> {
     pub(crate) symbol: &'s str,
     /// The lines of the whole item, where the name is defined here.
     pub(crate) defines: Option<RangeInclusive<u32>>,
+    /// Whether it means this one, and no other of its name.
+    pub(crate) sure: bool,
 }
 
 /// The files of the index `bytes`.
@@ -79,6 +81,7 @@ impl<'s> Occurrence<'s> {
             column,
             symbol,
             defines: (roles & Occurrence::DEFINITION != 0).then(|| whole.unwrap_or(at)),
+            sure: true,
         })
     }
 }

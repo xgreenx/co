@@ -1,8 +1,12 @@
 //! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
 //! such as rust-analyzer wrote of it.
+//!
+//! `co-callers compile <folder> <commit> <index>`: makes it out of the calls that the compiler lists. The folder keeps the
+//! build for the next commit. As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
 
-use co_callers::Index;
-use co_core::{Refusal, System};
+use co_callers::lists::{Compile, FOLDER};
+use co_callers::{Build, Index};
+use co_core::{Refusal, Sha, System};
 use std::env;
 use std::fs;
 use std::io::{self, Write as _};
@@ -10,9 +14,15 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    if env::var_os(FOLDER).is_some() {
+        return compile();
+    }
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [scip, commit, index] => make(scip, commit, index),
-        _ => Err(Refusal::new("co-callers <scip> <commit> <index>")),
+        [word, folder, commit, index] if word == "compile" => compiled(folder, commit, index),
+        _ => Err(Refusal::new(
+            "co-callers <scip> <commit> <index>, or co-callers compile <folder> <commit> <index>",
+        )),
     };
     match made {
         Ok(()) => ExitCode::SUCCESS,
@@ -24,13 +34,46 @@ fn main() -> ExitCode {
     }
 }
 
+/// Compiles the crate that cargo names, and ends as the compiler does.
+fn compile() -> ExitCode {
+    let ended = Compile::of(env::args_os().skip(1).collect()).and_then(|call| call.run());
+    match ended {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)),
+        Err(error) => {
+            writeln!(io::stderr(), "co-callers: {error}").ok();
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Writes the index of `commit`, whose SCIP file is `scip`, to `index`.
 fn make(scip: &str, commit: &str, index: &str) -> Result<(), Refusal> {
     let bytes = fs::read(scip).map_err(|error| Refusal::new(format!("{scip}: {error}")))?;
     let commit = commit
         .parse()
         .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
-    let made = Index::of(Path::new("."), commit, &bytes, &System::default())?;
+    write(&Index::of(Path::new("."), commit, &bytes, &System::default())?, index)
+}
+
+/// Writes the index of `commit`, compiled in `folder`, to `index`.
+fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
+    let refused = |error| Refusal::new(format!("{folder}: {error}"));
+    fs::create_dir_all(folder).map_err(refused)?;
+    let commit: Sha = commit
+        .parse()
+        .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
+    let build = Build {
+        clone: Path::new("."),
+        folder: &Path::new(folder).canonicalize().map_err(refused)?,
+        program: &env::current_exe().map_err(refused)?,
+    };
+    let runner = System::default();
+    let compiled = build.run(&commit, &runner)?;
+    write(&Index::of_compiled(build.clone, commit, &compiled, &runner)?, index)
+}
+
+fn write(made: &Index, index: &str) -> Result<(), Refusal> {
     let text = made
         .written()
         .map_err(|error| Refusal::new(format!("{index}: {error}")))?;

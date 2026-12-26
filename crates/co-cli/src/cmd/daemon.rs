@@ -13,7 +13,7 @@ pub mod installed;
 pub mod locked;
 pub mod managers;
 pub mod moving;
-mod needing;
+pub mod needing;
 pub mod news;
 pub mod now;
 mod open_files;
@@ -494,7 +494,7 @@ impl Daemon {
         });
         let known = Known::new(state).compared_by(Arc::new(copies));
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let (refused, asked) = (Refused::default(), Counts::default());
+        let (refused, asked) = (Refused::logged(), Counts::default());
         let github = serves.github(&main, &refused, &asked);
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {

@@ -2,7 +2,9 @@
 //! reach it.
 
 mod code;
+mod compiled;
 mod doors;
+mod lists;
 mod page;
 
 use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, TraceShelf, WIDE, Way};

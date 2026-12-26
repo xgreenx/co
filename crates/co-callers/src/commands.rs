@@ -18,13 +18,14 @@ impl<'c, 's> Commands<'c, 's> {
             words: BTreeMap::new(),
             seen: BTreeSet::new(),
         };
+        // One that a test defines may read a part of the commands as if it were all.
+        let parsers = || code.derives("Parser").filter(|parser| !code.is_test(parser));
         // One that another type holds is reached through that one, which knows its word.
-        let held: BTreeSet<&str> = code
-            .derives("Parser")
+        let held: BTreeSet<&str> = parsers()
             .chain(code.derives("Subcommand"))
             .flat_map(|holds| code.types_in(holds).filter(move |held| *held != holds))
             .collect();
-        let (inner, outer): (Vec<_>, Vec<_>) = code.derives("Parser").partition(|parser| held.contains(parser));
+        let (inner, outer): (Vec<_>, Vec<_>) = parsers().partition(|parser| held.contains(parser));
         for parser in outer.into_iter().chain(inner) {
             commands.follow(parser, "");
         }

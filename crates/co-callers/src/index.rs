@@ -4,6 +4,7 @@ use crate::{Kind, Place};
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::ops::Not;
 
 /// The number of the form below, raised with each change of a field: a file of another form is passed over.
 pub(crate) const FORM: u32 = 2;
@@ -21,6 +22,9 @@ pub struct Index {
     pub(crate) used: BTreeSet<String>,
     /// The files of the modules that are compiled for tests alone, without their ending.
     pub(crate) test_modules: BTreeSet<String>,
+    /// What is missing from it, a sentence each.
+    #[serde(default)]
+    pub(crate) gaps: Vec<String>,
 }
 
 /// A function, a constant or a type.
@@ -40,6 +44,9 @@ pub(crate) struct Item {
     pub(crate) test: bool,
     /// What a person or a program knows it as.
     pub(crate) entry: Option<(Kind, String)>,
+    /// Whether the compiler left it out: it is for another system, or under a feature that is off.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) off: bool,
     /// Whether a test starts at this entry point.
     pub(crate) tested: bool,
     /// Who names it.
@@ -64,7 +71,7 @@ pub(crate) enum How {
     Named,
     /// By the trait it belongs to, so that another type may be meant.
     Trait,
-    /// By a word on a new line, which the index has not read.
+    /// By a bare word: one on a new line, which the index has not read, or one that several items bear.
     Word,
     /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
     Type,

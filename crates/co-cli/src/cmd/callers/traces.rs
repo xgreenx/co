@@ -110,7 +110,12 @@ impl TracesArgs {
             let names: Vec<&str> = circle.into_iter().take(self.most).collect();
             writeln!(out, "In a circle, each once on a trace: {}{more}.", names.join(", "))?;
         }
-        write!(out, "{}", By(&traces.index, traces.behind))
+        let by = By {
+            index: &traces.index,
+            behind: traces.behind,
+            gaps: &traces.gaps,
+        };
+        write!(out, "{by}")
     }
 }
 
