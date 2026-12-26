@@ -32,6 +32,7 @@ kept = ["~/settings.json"]
 outside = ["/usr/bin/ssh"]
 free_programs = ["/bin/ps"]
 steered = ["org.example.Browser"]
+vars = { OWN_CONFIG = "~/work/a word" }
 "#;
 
 impl Home {
@@ -172,6 +173,18 @@ fn a_session_that_is_not_locked_runs_as_without_the_lock() -> Outcome {
     Ok(())
 }
 
+/// Breaks: set it for every session, and the owner's programs read the members' file; or set none.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_locked_command_alone_starts_with_the_variables_of_the_table() -> Outcome {
+    let home = Home::open()?;
+    let line = "echo \"$OWN_CONFIG\"";
+    let path = format!("{}/work/a word\n", home.folder.display());
+    assert_eq!(home.runs("member", line)?, (true, path));
+    assert_eq!(home.runs("owner", line)?, (true, "\n".to_owned()));
+    Ok(())
+}
+
 /// Break: leave the look at `off` out of the script, and the first line is refused.
 #[test]
 #[cfg(target_os = "macos")]
@@ -246,6 +259,16 @@ fn nothing_under_the_lock_signs_in_to_this_machine() -> Outcome {
     let line = format!("nc -z 127.0.0.1 {}", other.local_addr()?.port());
     assert!(home.runs("member", &line)?.0, "another port of this machine is closed");
     Ok(())
+}
+
+/// Break: write any text into the script, which every command runs.
+#[test]
+fn what_is_no_variable_s_name_is_refused() {
+    for name in ["", "own", "1A", "A B", "A=1", "A;B", "Ä"] {
+        let table = TABLE.replace("OWN_CONFIG", &format!("\"{name}\""));
+        let why = toml::from_str::<Lock>(&table).expect_err(name).to_string();
+        assert!(why.contains("names no variable"), "{why}");
+    }
 }
 
 #[test]
