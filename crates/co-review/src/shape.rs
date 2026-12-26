@@ -50,7 +50,8 @@ use crate::company::{
 /// The settings' name in the build folder.
 const SHAPE: &str = "shape.toml";
 /// What an answer takes, below each word that asks for one.
-const TAKES: &str = "It takes two minutes, and its answer holds up nothing.";
+const TAKES: &str = "It takes some minutes, longer than a session waits for a command, so run it in the background. \
+                     Its answer holds up nothing.";
 /// What an answer without another object proves, below each.
 const NO_PROOF: &str = "\"none\" is no proof that a shape is good: the question found the better one in about half of the cases \
                         that it was tried on.";
