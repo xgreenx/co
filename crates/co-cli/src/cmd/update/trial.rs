@@ -554,6 +554,11 @@ impl<'a> Running<'a> {
         self.child.id()
     }
 
+    /// Whether it ended by itself.
+    pub(crate) fn has_ended(&mut self) -> bool {
+        self.ended || matches!(self.child.try_wait(), Ok(Some(_)))
+    }
+
     /// Waits for the line of its log that holds each of `words`.
     pub(crate) fn until(&mut self, words: &[&str]) -> Result<(), Refusal> {
         let mut last = String::new();

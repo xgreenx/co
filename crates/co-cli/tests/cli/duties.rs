@@ -241,20 +241,12 @@ mod sandboxed {
         store
     }
 
-    /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
-    /// told of it, which the lead hears; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-    /// whole folder; copy links; leave the hold; tell nobody; call the lead once;
-    /// name the store's author for the copy's first commit alone.
-    #[test]
-    fn a_rehearsal_serves_a_copy_and_tells_a_lead_what_it_found() {
-        let company = Renamed::open().expect("a company");
-        let program = company.at("bin/co");
-        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
-        let (home, store, lead) = (short_home(), store(), Lead::default());
-        let second = Duration::from_secs(1);
+    /// What the lead hears, once, of a rehearsal under `home` by `program` over a copy of `store`.
+    fn found(home: &Path, store: &Path, program: &Path) -> Vec<Fault> {
+        let (lead, second) = (Lead::default(), Duration::from_secs(1));
         let rehearsed = Company {
-            home: &Home::at(home.path()),
-            store: store.path(),
+            home: &Home::at(home),
+            store,
             pace: Pace {
                 begins: second,
                 rests: second * 5,
@@ -266,15 +258,45 @@ mod sandboxed {
             "0.3.0".parse().expect("a version"),
             "a".repeat(40).parse().expect("a commit"),
         );
-
-        let why = rehearsed
-            .rehearse(version, commit, &program, &lead)
-            .expect_err("nobody was told of the ask")
-            .to_string();
-
+        let why = rehearsed.rehearse(version, commit, program, &lead);
+        let why = why.expect_err("something was wrong").to_string();
         let told = lead.told.take();
         assert_eq!(told.len(), 1, "{why}");
-        assert_eq!(told[0].faults, [Fault::Untold], "{why}");
+        told[0].faults.clone()
+    }
+
+    /// Breaks: take what the rehearsal lacks for the daemon's end; take the daemon's end for that.
+    #[test]
+    fn a_rehearsal_that_does_not_run_through_blames_the_daemon_alone_where_it_ended() {
+        let company = Renamed::open().expect("a company");
+        let program = company.at("bin/co");
+        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        let (home, store) = (short_home(), store());
+        let staff = store.path().join("staff/events.jsonl");
+        let whole = fs::read_to_string(&staff).expect("the staff");
+        let alone: Vec<&str> = whole.lines().filter(|line| !line.contains("\"developer\"")).collect();
+
+        fs::write(&staff, alone.join("\n") + "\n").expect("the staff");
+        let nobody = found(home.path(), store.path(), &program);
+        fs::write(&staff, whole).expect("the staff");
+        fs::write(&program, "no program").expect("a file");
+        let ended = found(home.path(), store.path(), &program);
+
+        assert_eq!((nobody, ended), (vec![Fault::Unrehearsed], vec![Fault::Stopped]));
+    }
+
+    /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
+    /// told of it, which the lead hears; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
+    /// whole folder; copy links; leave the hold; tell nobody; call the lead once;
+    /// name the store's author for the copy's first commit alone.
+    #[test]
+    fn a_rehearsal_serves_a_copy_and_tells_a_lead_what_it_found() {
+        let company = Renamed::open().expect("a company");
+        let program = company.at("bin/co");
+        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        let (home, store) = (short_home(), store());
+
+        assert_eq!(found(home.path(), store.path(), &program), [Fault::Untold]);
         let left: Vec<PathBuf> = fs::read_dir(home.path().join(".cache/duties"))
             .expect("the rehearsals")
             .map(|entry| entry.expect("one").path().join("h/store"))

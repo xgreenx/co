@@ -62,7 +62,7 @@ pub(crate) const CURRENT: &str = "co-current";
 /// The workspace of a checkout that pins no commit.
 const WORKSPACE: &str = "build/rust";
 /// The folder of the work folder where a pinned commit is built.
-const BUILDS: &str = "co-update";
+pub(crate) const BUILDS: &str = "co-update";
 /// The company's settings, which stand beside its binary as `bin/co-<tree>.toml`.
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.

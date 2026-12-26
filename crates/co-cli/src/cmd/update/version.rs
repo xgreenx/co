@@ -446,7 +446,17 @@ impl Way<'_> {
 
     /// The folder of the trials, one for each commit.
     pub(crate) fn folder(&self) -> PathBuf {
-        self.update.builds.join("versions")
+        Way::folder_in(&self.update.builds)
+    }
+
+    /// The same, in the update's folder `builds`.
+    pub(crate) fn folder_in(builds: &Path) -> PathBuf {
+        builds.join("versions")
+    }
+
+    /// The report of the last rehearsal that `co version` began of the version of `commit`, in the update's folder `builds`.
+    pub(crate) fn report(builds: &Path, commit: &Sha) -> PathBuf {
+        Way::folder_in(builds).join(commit.as_str()).join(REHEARSED)
     }
 
     /// The folder of the trial of `version`.
