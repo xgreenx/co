@@ -521,6 +521,28 @@ fn an_asker_moves_an_ask_that_names_a_member() {
     assert!(asks.moves(AUTHOR, id).is_err(), "it moved");
 }
 
+/// Break: name somebody free for an ask on funds, or let the command move it.
+#[test]
+fn an_ask_on_funds_or_a_credential_is_its_readers_alone() {
+    for text in [
+        "Where do the Funds go?",
+        "Is the private-key, there?",
+        "It waits by P-0007: why?",
+    ] {
+        let mut asks = Asks::new();
+        asks.ask(AUTHOR, &[FIRST], text);
+        asks.told("2026-12-18T10:00:00Z");
+        let told = asks.turn("2026-12-18T10:10:00Z");
+        let [(_, _, says)] = told.as_slice() else {
+            panic!("one word: {told:?}")
+        };
+        assert!(says.ends_with(" after ten minutes and is waiting."), "{says}");
+        let room = Arc::clone(&asks.desk.duties.sends.room);
+        let id = room.read(|mailroom| mailroom.inbox(FIRST).queue().next().expect("the ask").id);
+        assert!(asks.moves(AUTHOR, id).is_err(), "{text}");
+    }
+}
+
 /// Break: use up the one move while nobody is free.
 #[test]
 fn an_ask_to_a_role_waits_for_the_first_member_that_is_free() {

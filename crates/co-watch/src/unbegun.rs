@@ -57,6 +57,20 @@ pub struct Unbegun<A> {
     pub clocks: Clocks,
 }
 
+/// The words, in small letters, of an ask that nobody but its reader is offered: on funds, or on what a place closed to
+/// most members holds.
+const ALONE: [&str; 9] = [
+    "funds",
+    "credential",
+    "credentials",
+    "password",
+    "passwords",
+    "private key",
+    "private keys",
+    "passkey",
+    "secrets",
+];
+
 /// When each open ask's time began to run.
 #[derive(Debug, Default)]
 pub struct Clocks {
@@ -178,6 +192,30 @@ impl Over {
         PullRequestRef::sole_link(&self.ask.text)
             .is_some_and(|pr| index.tasks().any(|task| task.settled.contains_key(&pr)))
     }
+
+    /// Whether no move takes it from `reader`: it went to several, moved before or names a decision of the owner's, or the
+    /// reader parked it, judged the pull request it asks a review of, or read it and works, maybe on the answer.
+    fn stays(&self, review: Option<&Review>, reader: &StaffRow) -> bool {
+        self.kept
+            || self.ask.to.len() != 1
+            || self.ask.moved_from.is_some()
+            || DecisionId::named_in(&self.ask.text).next().is_some()
+            || match review {
+                Some(review) => review.judged.contains(&reader.session),
+                None => self.read && reader.state == Presence::Working,
+            }
+    }
+
+    /// Whether it holds one of [`ALONE`].
+    fn alone(&self) -> bool {
+        let text = self.ask.text.to_lowercase();
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let said = format!(" {} ", words.join(" "));
+        ALONE.iter().any(|word| said.contains(&format!(" {word} ")))
+    }
 }
 
 /// The staff as a pass reads it, once.
@@ -202,6 +240,31 @@ impl Staffed<'_> {
         };
         self.rows.iter().filter(takes).map(|row| row.session.as_str()).collect()
     }
+
+    /// To whom its asker may give `over`; nobody where it stays with `reader`.
+    fn by_hand(&self, sends: &WatcherSends, over: &Over, review: Option<&Review>, reader: &StaffRow) -> Vec<&str> {
+        match over.stays(review, reader) || over.alone() || reader.role == MANAGER {
+            true => Vec::new(),
+            false => self.able(sends, over, review, reader),
+        }
+    }
+
+    /// The move of `over` from `reader` to one of `able`.
+    fn moving<'m>(
+        &'m self,
+        over: &Over,
+        review: Option<&'m Review>,
+        reader: &'m StaffRow,
+        able: &'m [&'m str],
+    ) -> Move<'m> {
+        Move {
+            ask: over.ask.id,
+            pr: review.map(|review| &review.pr),
+            from: &reader.session,
+            able,
+            directory: self.directory,
+        }
+    }
 }
 
 /// The two members of an ask.
@@ -210,43 +273,6 @@ struct Between<'a> {
     reader: &'a StaffRow,
     /// Who gets its answer.
     asker: &'a StaffRow,
-}
-
-/// An ask that its asker gives to another member of its reader's role.
-struct ByHand<'a> {
-    sends: &'a WatcherSends,
-    begun: &'a Begun,
-}
-
-impl ByHand<'_> {
-    /// The move of `over` from `reader`; none for an ask that went to several, moved before, or whose reader may be
-    /// writing the answer, and while nobody is free.
-    fn moving<'a>(
-        &self,
-        over: &Over,
-        reader: &'a StaffRow,
-        able: &'a [&'a str],
-        staff: &Staffed<'a>,
-    ) -> Option<Move<'a>> {
-        let stays = over.ask.to.len() != 1
-            || over.ask.moved_from.is_some()
-            || reader.role == MANAGER
-            || (over.read && reader.state == Presence::Working);
-        (!stays && !able.is_empty()).then_some(Move {
-            ask: over.ask.id,
-            pr: None,
-            from: &reader.session,
-            able,
-            directory: staff.directory,
-        })
-    }
-
-    /// Who would get `over` now.
-    fn to(&self, over: &Over, reader: &StaffRow, staff: &Staffed<'_>) -> Option<String> {
-        let able = staff.able(self.sends, over, None, reader);
-        self.sends
-            .next_for(&self.moving(over, reader, &able, staff)?, self.begun)
-    }
 }
 
 /// `msg.move`'s answer.
@@ -280,20 +306,17 @@ impl<A: Attendance + Sync> Answer<MoveRoute> for MovesByHand<A> {
             rows: &rows,
             directory: &members.directory,
         };
-        let nobody = || {
+        let stays = || {
             Refusal::new(format!(
-                "{id} stays: its reader works on it, it moved before, or nobody else is free"
+                "{id} stays: its reader works on it, parked it or alone may have it, it moved before, or nobody else is free"
             ))
         };
-        let reader = rows.iter().find(|row| row.session == held.0).ok_or_else(nobody)?;
-        let by_hand = ByHand {
-            sends: &self.sends,
-            begun: &self.begun,
-        };
-        let able = staff.able(&self.sends, &over, None, reader);
-        let moving = by_hand.moving(&over, reader, &able, &staff).ok_or_else(nobody)?;
+        let reader = rows.iter().find(|row| row.session == held.0).ok_or_else(stays)?;
+        let review = self.staff.read(|index, _| Review::of(index, &over.ask))?;
+        let able = staff.by_hand(&self.sends, &over, review.as_ref(), reader);
+        let moving = staff.moving(&over, review.as_ref(), reader, &able);
         let to = self.sends.move_on(&moving, &self.begun).map_err(Refusal::of)?;
-        to.map(|to| members.directory.label(&to).to_owned()).ok_or_else(nobody)
+        to.map(|to| members.directory.label(&to).to_owned()).ok_or_else(stays)
     }
 }
 
@@ -319,9 +342,7 @@ impl Over {
 }
 
 impl<A: Attendance> Unbegun<A> {
-    /// Whether `over` moved to a free member in the reader's position: a first read or an ask to a role, asked of one
-    /// member, which moved from none before, that no decision gives to its reader and its reader did not park. An ask to a
-    /// role that its reader read stays while that one works: it may be writing the answer.
+    /// Whether `over`, an ask for a review or to a role, moved to a free member in `reader`'s place.
     fn moved(
         &self,
         over: &Over,
@@ -329,33 +350,16 @@ impl<A: Attendance> Unbegun<A> {
         reader: &StaffRow,
         staff: &Staffed<'_>,
     ) -> Result<bool, NoticeError> {
-        let ask = &over.ask;
-        let stays = over.kept
-            || ask.to.len() != 1
-            || ask.moved_from.is_some()
-            // An ask that names a decision of the owner's is its reader's alone.
-            || DecisionId::named_in(&ask.text).next().is_some()
-            || match review {
-                Some(review) => review.judged.contains(&reader.session),
-                None => {
-                    let to_role = staff.directory.is_role(&ask.address) && ask.address != MANAGER;
-                    !to_role || (over.read && reader.state == Presence::Working)
-                }
-            };
-        if stays {
+        let address = &over.ask.address;
+        let to_role = staff.directory.is_role(address) && address != MANAGER;
+        if over.stays(review, reader) || (review.is_none() && !to_role) {
             return Ok(false);
         }
         let able = staff.able(&self.sends, over, review, reader);
         if able.is_empty() {
             return Ok(false);
         }
-        let moving = Move {
-            ask: ask.id,
-            pr: review.map(|review| &review.pr),
-            from: &reader.session,
-            able: &able,
-            directory: staff.directory,
-        };
+        let moving = staff.moving(over, review, reader, &able);
         Ok(self.sends.move_on(&moving, &self.begun)?.is_some())
     }
 
@@ -369,11 +373,9 @@ impl<A: Attendance> Unbegun<A> {
     ) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
         let Some(Review { pr, .. }) = review else {
-            let next = ByHand {
-                sends: &self.sends,
-                begun: &self.begun,
-            };
-            let next = next.to(over, reader, staff);
+            let able = staff.by_hand(&self.sends, over, None, reader);
+            let moving = staff.moving(over, None, reader, &able);
+            let next = self.sends.next_for(&moving, &self.begun);
             let way = next.map(|to| {
                 let name = staff.directory.label(&to);
                 format!(" {name} is free: `co msg move {asked}` gives it to them, where not {first} alone can answer.")
