@@ -201,7 +201,7 @@ fn jobs_that_arrive_during_a_round_are_done_together_in_the_next() {
 /// round.
 #[test]
 fn who_has_an_answer_waits_for_no_later_round() {
-    for _ in 0..20 {
+    let meet = || {
         let line = Together::<u8, u8>::default();
         let answers = |jobs: Vec<u8>| jobs.iter().map(|job| job + 10).collect::<Vec<_>>();
         let (began, begins) = channel();
@@ -244,5 +244,6 @@ fn who_has_an_answer_waits_for_no_later_round() {
             });
             assert_eq!(last, Some(14));
         });
-    }
+    };
+    (0..20).for_each(|_| meet());
 }

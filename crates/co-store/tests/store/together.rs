@@ -17,32 +17,24 @@ use co_core::{
     System,
 };
 use co_fixtures::store::GitStore;
-use co_store::{
-    log::LogRow,
-    store::{
-        Hand,
-        Handed,
-        NotOurs,
-        Store,
-        StoreError,
-        Way,
-        Write,
-    },
+use co_store::store::{
+    Hand,
+    Handed,
+    Store,
+    StoreError,
+    Way,
+    Write,
+};
+
+use crate::handed::{
+    Line,
+    Wrong,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// The log that each line goes to.
 const LOG: &str = "gripes/events.jsonl";
-
-#[derive(serde::Serialize)]
-struct Line {
-    text: &'static str,
-}
-
-impl LogRow for Line {
-    const FOLDER: &'static str = "gripes";
-}
 
 /// Takes each write in and applies none.
 #[derive(Clone, Default)]
@@ -53,16 +45,6 @@ impl Way for Kept {
         self.0.lock().expect("the list").push(handed.clone());
         Ok(Some(Hand::Kept))
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Wrong {
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    #[error(transparent)]
-    Shape(#[from] NotOurs),
-    #[error("not yours")]
-    Refused,
 }
 
 /// Runs git, notes which, and fails the first call of `fails`.
@@ -101,20 +83,29 @@ impl CommandRunner for Gits {
     }
 }
 
-/// A line that a command decided over `git`'s store.
-fn line(git: &GitStore, text: &'static str) -> Outcome<Handed> {
-    decided(git, |write| write.add_rows(&[Line { text }], text))
+trait Decides {
+    /// A line that a command decided over this store.
+    fn line(&self, text: &'static str) -> Outcome<Handed> {
+        self.decided(|write| write.add_rows(&[Line { text }], text))
+    }
+
+    /// What `decide` makes, handed over and not applied.
+    fn decided(
+        &self,
+        decide: impl FnMut(&mut Write<'_>) -> Result<(), StoreError>,
+    ) -> Outcome<Handed>;
 }
 
-/// What `decide` makes, handed over and not applied.
-fn decided(
-    git: &GitStore,
-    decide: impl FnMut(&mut Write<'_>) -> Result<(), StoreError>,
-) -> Outcome<Handed> {
-    let kept = Kept::default();
-    git.store().handing(kept.clone()).write(decide)?;
-    let handed = kept.0.lock().expect("the list").pop();
-    Ok(handed.ok_or("a write")?)
+impl Decides for GitStore {
+    fn decided(
+        &self,
+        decide: impl FnMut(&mut Write<'_>) -> Result<(), StoreError>,
+    ) -> Outcome<Handed> {
+        let kept = Kept::default();
+        self.store().handing(kept.clone()).write(decide)?;
+        let handed = kept.0.lock().expect("the list").pop();
+        Ok(handed.ok_or("a write")?)
+    }
 }
 
 trait TakesAll {
@@ -134,16 +125,16 @@ impl TakesAll for Store {
 fn writes_that_came_together_land_in_one_commit_and_each_has_its_answer() -> Outcome {
     let git = GitStore::open();
     let reads = |text| {
-        decided(&git, move |write| {
+        git.decided(move |write| {
             write.read_log("gripes")?;
             write.add_rows(&[Line { text }], text)
         })
     };
     let all = [
-        line(&git, "one")?,
-        line(&git, "no")?,
+        git.line("one")?,
+        git.line("no")?,
         reads("late")?,
-        line(&git, "two")?,
+        git.line("two")?,
     ];
     let before = git.subjects().len();
     let made = git.store().take_all(&all, |at, _| match at {
@@ -179,7 +170,7 @@ fn where_the_one_commit_fails_each_write_lands_by_itself() -> Outcome {
     let git = GitStore::open();
     let gits = Gits::default();
     let store = git.store_with(gits.clone());
-    let all = [line(&git, "one")?, line(&git, "two")?];
+    let all = [git.line("one")?, git.line("two")?];
     let before = git.subjects().len();
     *gits.fails.lock().expect("the call") = Some(" fast-import ");
     let made = store.take_each(&all);
@@ -203,19 +194,19 @@ fn the_one_who_applies_looks_again_only_once_another_wrote() -> Outcome {
     let git = GitStore::open();
     let gits = Gits::default();
     let store = git.store_with(gits.clone()).applying();
-    store.take_each(&[line(&git, "one")?]);
+    store.take_each(&[git.line("one")?]);
     assert!(gits.looked(), "its first write");
-    store.take_each(&[line(&git, "two")?]);
-    store.take_each(&[line(&git, "three")?, line(&git, "four")?]);
+    store.take_each(&[git.line("two")?]);
+    store.take_each(&[git.line("three")?, git.line("four")?]);
     assert!(!gits.looked(), "nobody else wrote");
 
     let page = git.root().join("wishes.md");
     fs::write(&page, "By hand.\n")?;
     let direct = git.store();
     direct.write(|write| write.add_rows(&[Line { text: "theirs" }], "theirs"))?;
-    store.take_each(&[line(&git, "five")?]);
+    store.take_each(&[git.line("five")?]);
     assert!(gits.looked(), "another program wrote");
-    store.take_each(&[line(&git, "six")?]);
+    store.take_each(&[git.line("six")?]);
     assert!(!gits.looked(), "nobody else wrote since");
     assert_eq!(git.committed(LOG).lines().count(), 7);
     assert_eq!(git.committed("wishes.md"), "By hand.\n");
@@ -230,10 +221,10 @@ fn an_edit_of_a_log_that_nobody_looked_for_is_dropped_by_the_next_write_to_it() 
 {
     let git = GitStore::open();
     let store = git.store().applying();
-    store.take_each(&[line(&git, "one")?]);
+    store.take_each(&[git.line("one")?]);
     for all in [
-        vec![line(&git, "two")?],
-        vec![line(&git, "three")?, line(&git, "four")?],
+        vec![git.line("two")?],
+        vec![git.line("three")?, git.line("four")?],
     ] {
         let log = git.root().join(LOG);
         let forged = fs::read_to_string(&log)? + "{\"text\": \"forged\"}\n";
