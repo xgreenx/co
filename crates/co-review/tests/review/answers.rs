@@ -552,7 +552,12 @@ impl Case {
     }
 
     /// The verdict of `review` weighed, and recorded where it judges an answer and nothing refuses it.
-    fn weighed(&self, key: &str, review: &Path, checks: &[String]) -> Outcome<Weighed> {
+    pub(crate) fn weighed(
+        &self,
+        key: &str,
+        review: &Path,
+        checks: &[String],
+    ) -> Outcome<Weighed> {
         let typed = Findings::load(review)?;
         let reads = Reads {
             github: &self.github,

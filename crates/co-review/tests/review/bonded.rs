@@ -21,6 +21,7 @@ use co_github::{
 };
 use co_review::answers::{
     AskedAt,
+    AuthorsSides,
     GivenAnswers,
     NoCallers,
 };
@@ -118,6 +119,28 @@ impl Case {
         };
         let co = self.desk.co("developer");
         Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
+    }
+
+    /// The other row has an open request at `head`.
+    fn opened(&mut self, head: &str) -> Outcome {
+        self.desk.write_as("local_developer", linked(OTHER))?;
+        self.is_for(OTHER, "Marks")?;
+        self.other(PrState::Open, &commit(head), None);
+        Ok(())
+    }
+
+    /// The verdict of `key` whose file holds `rest` beside its decision, weighed: why it is refused, else what it says.
+    fn verdict(&self, key: &str, rest: &str) -> Outcome<Result<String, String>> {
+        let path = self.desk.path("review.json");
+        let review = format!(
+            r#"{{"decision": "approve", "read": "whole", "findings": [], "components": [{{"name": "the marks", "held": true, "why": "read"}}]{rest}}}"#
+        );
+        std::fs::write(&path, review)?;
+        let weighed = self.weighed(key, &path, &[])?;
+        Ok(match weighed.refused {
+            Some(why) => Err(why.to_string()),
+            None => Ok(weighed.said),
+        })
     }
 
     /// Why the request stays a draft; empty where nothing keeps it.
@@ -333,5 +356,117 @@ fn an_answer_about_a_bond_says_what_was_compared() -> Outcome {
         let why = why.to_string();
         assert!(why.contains("holds `compared`"), "{set}, {field}: {why}");
     }
+    Ok(())
+}
+
+/// The lines that put an other side to a reviewer.
+fn put_to(said: &str) -> Vec<&str> {
+    said.lines()
+        .filter(|line| line.contains("/Marks shares"))
+        .collect()
+}
+
+/// What a reviewer compared of the first other side.
+const BESIDE: &str = r#", "bonds": [{"bond": 1, "compared": "the fields of both"}]"#;
+
+/// Breaks: ask the author alone; let the verdict through without an answer; ask one that answered again; ask one reviewer
+/// for all; or ask about a change without a bond.
+#[test]
+fn each_reviewer_says_what_it_compared_of_the_other_side() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.opened("c")?;
+    let id = case.desk.task.clone();
+    let side = format!("1. {id}/Marks shares the marks: {OTHER} at ccccccc");
+    let put = case.before("peer")?.ok_or("a question")?;
+    assert_eq!(put_to(&put), [side.as_str()], "{put}");
+    assert!(put.contains("What did you compare, and does this change fit it?"));
+
+    let why = case.verdict("peer", "")?.err().ok_or("it is refused")?;
+    assert_eq!(put_to(&why), [side.as_str()], "{why}");
+    assert_eq!(case.verdict("peer", BESIDE)?, Ok(String::new()));
+    let kept = case.recorded("sides-answered")?;
+    assert!(
+        kept.len() == 1 && kept[0].contains(&commit("c")),
+        "{kept:?}"
+    );
+    assert_eq!(case.verdict("peer", "")?, Ok(String::new()), "it stands");
+    let why = case.verdict("lead", "")?.err().ok_or("the lead is asked")?;
+    assert_eq!(put_to(&why), [side.as_str()], "{why}");
+
+    let mut alone = Case::of_bond()?;
+    alone.rows("dropped")?;
+    alone.push(&"b".repeat(40), &["fn go() {}"]);
+    assert_eq!(alone.verdict("peer", "")?, Ok(String::new()));
+    Ok(())
+}
+
+/// Breaks: keep an answer for a side that moved since; ask again though only this change moved; or write down a commit that
+/// the reviewer was not shown.
+#[test]
+fn a_reviewer_compares_again_once_the_other_side_moved() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.opened("c")?;
+    case.before("peer")?;
+    case.other(PrState::Open, &commit("d"), None);
+    assert_eq!(case.verdict("peer", BESIDE)?, Ok(String::new()));
+    let kept = case.recorded("sides-answered")?;
+    assert!(
+        kept[0].contains(&commit("c")),
+        "it was shown ccccccc: {kept:?}"
+    );
+
+    let put = case.before("peer")?.ok_or("a question")?;
+    assert!(put_to(&put)[0].contains("at ddddddd"), "{put}");
+    let why = case.verdict("peer", "")?.err().ok_or("it is refused")?;
+    assert!(put_to(&why)[0].contains("at ddddddd"), "{why}");
+    assert_eq!(case.verdict("peer", BESIDE)?, Ok(String::new()));
+
+    case.push(&"b".repeat(40), &["fn go() {}"]);
+    assert_eq!(case.verdict("peer", "")?, Ok(String::new()));
+    Ok(())
+}
+
+/// Breaks: take an answer from one who was shown nothing; or one about a number or a finding that is not there.
+#[test]
+fn an_answer_about_a_side_that_was_not_put_is_none() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.opened("c")?;
+    let why = case.verdict("peer", BESIDE)?.err().ok_or("it is refused")?;
+    assert!(why.contains("no other side was put to you"), "{why}");
+    assert_eq!(put_to(&why).len(), 1, "{why}");
+    for (rest, said) in [
+        (
+            r#", "bonds": [{"bond": 2, "compared": "both"}]"#,
+            "none of that number",
+        ),
+        (
+            r#", "bonds": [{"bond": 1, "compared": "both", "finding": 1}]"#,
+            "this review has no finding 1",
+        ),
+    ] {
+        let why = case.verdict("peer", rest)?.err().ok_or("it is refused")?;
+        assert!(why.contains(said), "{why}");
+    }
+    Ok(())
+}
+
+/// The call names each other side as its author was asked about it. Break: take the first asking for the last one.
+#[test]
+fn the_sides_an_author_was_asked_about_are_told() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.opened("c")?;
+    let told = |case: &Case| -> Outcome<Vec<String>> {
+        let sides = AuthorsSides::of(case.desk.store(), &case.desk.task, &pull(URL))?;
+        Ok(sides.0.iter().map(ToString::to_string).collect())
+    };
+    assert_eq!(told(&case)?, Vec::<String>::new());
+    case.compare(None)?;
+    case.other(PrState::Open, &commit("d"), None);
+    case.compare(None)?;
+    let id = &case.desk.task;
+    assert_eq!(
+        told(&case)?,
+        [format!("{id}/Marks shares the marks: {OTHER} at ddddddd")]
+    );
     Ok(())
 }

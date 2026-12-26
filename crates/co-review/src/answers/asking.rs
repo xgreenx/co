@@ -89,6 +89,7 @@ use crate::{
     verdict::Judgment,
 };
 
+mod by_bond;
 mod by_content;
 mod by_trace;
 mod early;

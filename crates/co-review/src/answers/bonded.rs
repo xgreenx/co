@@ -11,10 +11,12 @@ use co_core::{
     TaskId,
 };
 use co_github::GitHub;
+use co_ledger::LogError;
 use co_store::{
     store::ReadStore,
-    task::Tasks as _,
+    task::Tasks,
 };
+use indexmap::IndexMap;
 use serde::{
     Deserialize,
     Serialize,
@@ -27,6 +29,7 @@ use super::{
     AskedLine,
     AskedPlace,
     AskedPoint,
+    Grounds,
     Question,
     RowBody,
     SetName,
@@ -238,6 +241,118 @@ impl AnswerLog {
             }
         }
         moved
+    }
+}
+
+/// The other sides of a change's bonds as its author was last asked about them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AuthorsSides(pub Vec<AskedBond>);
+
+impl AuthorsSides {
+    /// Those of the pull request `pr` by the log in the folder of `task_id`; none where its author was asked about none.
+    pub fn of(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+        pr: &PullRequestRef,
+    ) -> Result<AuthorsSides, LogError> {
+        let log = AnswerLog::of(tasks, task_id, pr)?;
+        let asked = log.0.iter().rev().find_map(|row| match &row.body {
+            RowBody::Asked(asked) => Some(asked),
+            _ => None,
+        });
+        let points = asked.into_iter().flat_map(AskedHere::bonds);
+        let sides = points.filter_map(|point| match &point.place {
+            AskedPlace::Bond(bond) => Some(bond.clone()),
+            _ => None,
+        });
+        Ok(AuthorsSides(sides.collect()))
+    }
+}
+
+/// What a reviewer compared of the other side of a bond.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) struct SideAnswered {
+    /// The question, the one that the author answers.
+    #[serde(flatten)]
+    to: Question,
+    #[serde(flatten)]
+    grounds: Grounds,
+    /// The commit of the other side that the reviewer was shown; none while its row had no request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compared: Option<Sha>,
+    /// The number of the review's finding it led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finding: Option<usize>,
+}
+
+impl AskedPoint {
+    /// The commit at which it puts the other side of a bond.
+    fn side(&self) -> Option<&Sha> {
+        match &self.place {
+            AskedPlace::Bond(bond) => bond.commit(),
+            _ => None,
+        }
+    }
+
+    /// The answer `grounds` to its question `name`, for the commit it was put at.
+    pub(crate) fn compared(
+        &self,
+        name: &QuestionName,
+        grounds: Grounds,
+        finding: Option<usize>,
+    ) -> SideAnswered {
+        SideAnswered {
+            to: self.question(name),
+            grounds,
+            compared: self.side().cloned(),
+            finding,
+        }
+    }
+}
+
+impl AnswerLog {
+    /// The other sides that were put last to `session` at `sha`; none where none was.
+    pub(crate) fn sides_put(&self, session: &str, sha: &Sha) -> Option<&Vec<AskedPoint>> {
+        self.0.iter().rev().find_map(|row| match &row.body {
+            RowBody::SidesPut { points, .. }
+                if row.session == session && row.sha == *sha =>
+            {
+                Some(points)
+            }
+            _ => None,
+        })
+    }
+
+    /// What `session` compared, its newest answer about each other side.
+    pub(crate) fn sides_answered(&self, session: &str) -> Vec<&SideAnswered> {
+        let mine = self.0.iter().filter(|row| row.session == session);
+        let answers = mine.filter_map(|row| match &row.body {
+            RowBody::SidesAnswered { answers, .. } => Some(answers),
+            _ => None,
+        });
+        let newest: IndexMap<&Question, &SideAnswered> = answers
+            .flatten()
+            .map(|answer| (&answer.to, answer))
+            .collect();
+        newest.into_values().collect()
+    }
+
+    /// Those of `sides` that `session` has not compared at the commit they stand at.
+    pub(crate) fn open_to(
+        &self,
+        session: &str,
+        sides: Vec<AskedPoint>,
+    ) -> Vec<AskedPoint> {
+        let answers = self.sides_answered(session);
+        let is_open = |point: &AskedPoint| {
+            point.questions.iter().any(|name| {
+                let to = point.question(name);
+                !answers.iter().any(|answer| {
+                    answer.to == to && answer.compared.as_ref() == point.side()
+                })
+            })
+        };
+        sides.into_iter().filter(is_open).collect()
     }
 }
 

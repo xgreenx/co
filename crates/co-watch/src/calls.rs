@@ -127,6 +127,13 @@ const PAUSE: Duration = Duration::from_secs(60);
 /// How long after a read that GitHub refused it is asked again.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 
+/// Who knows with which rows of other repositories the rows of a request do one thing.
+pub trait KnowsSides: Send + Sync {
+    /// Each of them with what both share, and its request at the commit that the author of `pr`, of `task`, compared; none
+    /// where it has none.
+    fn sides(&self, task: &str, pr: &PullRequestRef) -> Vec<String>;
+}
+
 /// The duty: one pass at each change of a task and each event of a request.
 pub struct Calls<G, A> {
     /// The staff, whose tasks and roster the pass reads.
@@ -149,6 +156,8 @@ pub struct Calls<G, A> {
     pub board: CallBoard,
     /// Where it is written whom the files that the approves name would have called.
     pub pushes: Pushes,
+    /// What a request does one thing with, which its reviewers read beside it.
+    pub sides: Arc<dyn KnowsSides>,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -160,6 +169,8 @@ struct Reviews {
     vacant: Vec<Vacant>,
     /// Whose changes stand, by name, so that its author has to push.
     changes: Vec<String>,
+    /// What it does one thing with.
+    sides: Vec<String>,
 }
 
 /// What a pass leaves for the next one.
@@ -349,6 +360,8 @@ struct Round<'a> {
     sha: &'a Sha,
     members: &'a Members,
     rows: &'a [StaffRow],
+    /// What it does one thing with.
+    sides: &'a [String],
     /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
 }
@@ -408,7 +421,11 @@ impl Words {
     /// What is said of `vacant`; `alone` where one member keeps it until its verdict.
     fn of(round: &Round<'_>, vacant: &Vacant, alone: bool) -> Words {
         let Round {
-            open, sha, members, ..
+            open,
+            sha,
+            members,
+            sides,
+            ..
         } = round;
         let Open {
             pr,
@@ -439,9 +456,17 @@ impl Words {
                  for {minutes} more."
             ),
         };
+        let beside: String = sides
+            .iter()
+            .map(|side| {
+                format!(
+                    "\n- **Read beside it, since they do one thing together:** {side}"
+                )
+            })
+            .collect();
         let ask = |what: &str, since: &str| {
             format!(
-                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}\n`co pr diff {pr}{since}` shows it, and `co \
+                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}{beside}\n`co pr diff {pr}{since}` shows it, and `co \
                  verdict {task} {pr} --sha <head> --findings <file>` ends this ask. After a push, read the newest commit: \
                  no other call comes before your verdict.{until}"
             )
@@ -702,6 +727,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         Ok(Reviews {
             vacant: vacant.collect(),
             changes,
+            sides: self.sides.sides(&open.task, pr),
         })
     }
 
@@ -1149,6 +1175,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let Some(Reviews {
                 vacant: seats,
                 changes,
+                sides,
             }) = vacant.get(&one.pr)
             else {
                 continue;
@@ -1175,6 +1202,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 sha: &sha,
                 members: &members,
                 rows,
+                sides,
                 helpers: self.helpers(one, &members.roster),
             };
             let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =
