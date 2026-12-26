@@ -11,10 +11,21 @@ use co_cli::cmd::{
     offer::LiveOffers,
 };
 use co_core::{
+    Body,
     Build,
+    Found,
     Home,
+    LookEnded,
+    LookOpened,
 };
-use co_fixtures::store::git;
+use co_fixtures::{
+    pr,
+    store::git,
+    tasks::{
+        pull,
+        session,
+    },
+};
 use co_messages::{
     members::KeptStaff,
     messages::{
@@ -86,6 +97,16 @@ impl Offers {
 
     /// The rows that the next pass offers to anybody.
     fn next(&mut self) -> BTreeSet<String> {
+        let told = self.told();
+        let rows = told.iter().filter_map(|text| {
+            let before = text.split_once(" is free for a ")?.0;
+            Some(before.rsplit(' ').next()?.to_owned())
+        });
+        rows.collect()
+    }
+
+    /// What the next pass tells anybody.
+    fn told(&mut self) -> Vec<String> {
         let root = self.case.folder.root();
         git(root, &["add", "-A"]);
         let message = format!("{}: plan.md", self.case.task);
@@ -94,12 +115,44 @@ impl Offers {
             .duty
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
-        let rows = tells.iter().filter_map(|tell| {
-            let before = tell.text.split_once(" is free for a ")?.0;
-            Some(before.rsplit(' ').next()?.to_owned())
-        });
-        rows.collect()
+        tells.into_iter().map(|tell| tell.text).collect()
     }
+}
+
+/// Break: offer a row that a look opened again like one that nobody built.
+#[test]
+fn a_row_that_a_look_opened_again_is_offered_with_what_was_found() {
+    let mut offers = Offers::new();
+    offers.case.plans();
+    let opened = LookOpened {
+        row: "Page".into(),
+        requests: BTreeSet::from([pull(pr!(21))]),
+    };
+    let ended = LookEnded {
+        row: "Page".into(),
+        found: Found::Fails("the list is empty\nand its head too".into()),
+    };
+    for body in [Body::from(opened), Body::from(ended)] {
+        let by = session("local_manager");
+        let written = offers
+            .case
+            .folder
+            .append(&offers.case.task, &by, body, None);
+        written.expect("an event");
+    }
+    let told = offers.told();
+    let of = |row: &str| {
+        let head = format!(" row {row} is free for a ");
+        let text = told.iter().find(|text| text.contains(&head));
+        text.expect("it is offered").as_str()
+    };
+    assert!(
+        of("Page")
+            .contains("\nIt is built; the last look found: the list is empty\n| Page: "),
+        "{}",
+        of("Page")
+    );
+    assert!(!of("Docs").contains("built"), "{}", of("Docs"));
 }
 
 /// Breaks: let a row outside be taken; hold the rows left out too; or keep a member from ending the row it has.

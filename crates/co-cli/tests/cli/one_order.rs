@@ -462,3 +462,36 @@ fn a_wrong_place_key_or_base_sets_nothing() {
     set("manager", &global.key("B3"), "1", &base);
     assert_eq!(global.reads(), "B2* A1 A2 A3 B1 B3");
 }
+
+/// `Till` of the second task shares the prices with `Fee` of the first. Breaks: print a bond at the row alone whose cell
+/// names it; or leave it out where a write of that row prints what it did.
+#[test]
+fn a_row_that_shares_with_another_task_s_row_is_shown_so_at_both() {
+    let case = Case::new();
+    let head =
+        "| task | owner | after | points | shares | state |\n|---|---|---|---|---|---|\n";
+    let shares = format!(
+        "| Till: its part | free (developer) |  | 1 | {}: the prices | open |\n",
+        case.one("Fee")
+    );
+    let path = case.staffed.folder.root().join(&case.second);
+    fs::write(path.join("plan.md"), format!("{head}{shares}")).expect("a plan");
+    let till = format!("{}/Till", case.second);
+    let bond = |with: &str| format!("shares the prices with {with}");
+
+    let first = case.co("dev-1", &["order", &case.first]);
+    let fee = first
+        .lines()
+        .find(|line| line.starts_with(&case.one("Fee")));
+    assert!(fee.expect("the row").contains(&bond(&till)), "{first}");
+    assert_eq!(first.matches("shares").count(), 1, "{first}");
+    let second = case.co("dev-1", &["order", &case.second]);
+    assert!(second.contains(&bond(&case.one("Fee"))), "{second}");
+
+    let said = case.co(
+        "team-lead",
+        &["plan", "row", &case.one("Fee"), "--set", "points=2"],
+    );
+    let line = format!("{} {}\n", case.one("Fee"), bond(&till));
+    assert!(said.contains(&line), "{said}");
+}
