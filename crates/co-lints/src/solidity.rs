@@ -73,6 +73,8 @@ pub struct Solidity<'c> {
     pub home: &'c Path,
     /// What starts forge and solc.
     pub runner: &'c dyn CommandRunner,
+    /// Which compilers may start.
+    pub rules: &'c LintRules,
 }
 
 /// What a lint says of a place, before its line is known.
@@ -163,6 +165,7 @@ impl Solidity<'_> {
             folder: self.clone.join(folder),
             home: self.home,
             runner: self.runner,
+            rules: self.rules,
         }
     }
 

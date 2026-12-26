@@ -665,9 +665,11 @@ version = "0.1.0"
 dependencies = [
  "cargo_metadata",
  "co-core",
+ "hex",
  "proc-macro2",
  "serde",
  "serde_json",
+ "sha2",
  "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
