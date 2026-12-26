@@ -40,6 +40,7 @@ mod opening;
 mod overtime;
 mod pace;
 mod passedkeys;
+mod places;
 mod power;
 mod prs;
 mod published;

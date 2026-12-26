@@ -15,6 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
+use crate::places::Leaves as _;
 
 const NOW: &str = "2026-12-18T00:00:00+00:00";
 const ADA: &str = "dry-ada";
@@ -71,7 +72,7 @@ impl Case {
         entry.end = Some(end);
         let file = self.folder.path().join(format!("{}.json", entry.id));
         fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
-        drop(place);
+        self.runs.leaves(place);
     }
 
     /// Whom a pass told, and what.
@@ -172,7 +173,7 @@ fn a_member_hears_that_its_run_died() {
     let case = Case::new();
     let place = case.add(ADA);
     assert_eq!(case.told(), []);
-    drop(place);
+    case.runs.leaves(place);
     assert_eq!(case.told(), case.notice(1, "died"));
 }
 
@@ -188,7 +189,7 @@ fn a_run_taken_out_is_told_unless_its_owner_did_it() {
             at: now(),
         };
         case.runs.take_out(place.id(), &out, GRACE).expect("it is out");
-        drop(place);
+        case.runs.leaves(place);
     }
     assert_eq!(case.told(), case.notice(2, "taken out by dry-manager: answered"));
 }
@@ -257,7 +258,7 @@ fn a_hold_somebody_else_ended_is_told_without_a_command() {
         at: now(),
     };
     case.runs.take_out(hold.id(), &out, GRACE).expect("it is out");
-    drop(hold);
+    case.runs.leaves(hold);
     let text = "**Run 1 taken out by dry-manager: enough.** It was your hold of the queue.";
     assert_eq!(case.told(), [("local_ada".to_owned(), text.to_owned())]);
 }
