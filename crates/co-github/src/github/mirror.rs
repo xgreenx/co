@@ -28,7 +28,6 @@ use co_core::{
     Repo,
     RunError,
     Sha,
-    System,
 };
 use co_sys::OwnFolder as _;
 
@@ -484,7 +483,9 @@ impl Mirror<'_> {
         let names = paths.iter().map(|path| format!("{commit}:{path}\n"));
         let asks: String = iter::once(format!("{commit}\n")).chain(names).collect();
         let read = |how: &str| {
-            let done = System::default()
+            let done = self
+                .git
+                .process
                 .run(&self.command(&["cat-file", how]).input(asks.clone()))
                 .and_then(Done::checked);
             done.map(|done| done.stdout)
