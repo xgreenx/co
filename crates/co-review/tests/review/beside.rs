@@ -34,6 +34,7 @@ fn beside(rows: &[[&str; 5]]) -> Outcome<Vec<String>> {
     let first = FreeRow {
         task: desk.task.clone(),
         row: Plan::from(plan.as_str()).open_rows().remove(0),
+        reopened: None,
     };
     let rows = co
         .members_now(&roster)?

@@ -81,9 +81,20 @@ pub struct FreeRow {
     pub task: String,
     /// The row.
     pub row: Row,
+    /// What [`Task::reopened`] says of it; none for one that somebody is about to take.
+    pub reopened: Option<String>,
 }
 
 impl FreeRow {
+    /// `row` of `task`.
+    pub fn of(task: &Task, row: &Row) -> FreeRow {
+        FreeRow {
+            task: task.id.clone(),
+            row: row.clone(),
+            reopened: task.reopened(row.id()),
+        }
+    }
+
     /// Its task and its id.
     pub(crate) fn id(&self) -> (String, String) {
         (self.task.clone(), self.row.id().to_owned())
@@ -126,7 +137,8 @@ impl FreeRow {
     }
 }
 
-/// The command that takes it where it is free, its name and its first sentence.
+/// The command that takes it where it is free, its name, its first sentence, and what a last look found that opened it
+/// again.
 impl fmt::Display for FreeRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (id, label) = (self.row.id(), Label::from(self.row.label.as_str()));
@@ -136,8 +148,11 @@ impl fmt::Display for FreeRow {
             name => name,
         };
         write!(f, "`co take {} {id}`: {name}", self.task)?;
-        match label.says {
-            Some(says) => write!(f, ". {says}"),
+        if let Some(says) = label.says {
+            write!(f, ". {says}")?;
+        }
+        match &self.reopened {
+            Some(reopened) => write!(f, " ({reopened})"),
             None => Ok(()),
         }
     }

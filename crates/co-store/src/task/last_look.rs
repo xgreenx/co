@@ -1,18 +1,27 @@
 //! The look at a plan row whose work is merged: whether it works live, seen by somebody other than its builder.
 
-use std::collections::BTreeSet;
+use std::{
+    cmp::Reverse,
+    collections::BTreeSet,
+    fmt,
+};
 
 use co_core::{
     At,
+    Beginning,
     Body,
     Event,
     Found,
     LookOpened,
+    OneLine as _,
     PullRequestRef,
 };
 
 use super::Task;
 use crate::plan::Row;
+
+/// The most letters of what a look found that a list of rows shows.
+const FOUND_SHOWN: usize = 150;
 
 /// The open look at a plan row. The row's last take names who built it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,9 +58,9 @@ pub struct Looker {
     pub at: At,
 }
 
-/// A look that showed that a row does not work.
+/// A look that ended with what it showed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FailedLook {
+pub struct EndedLook {
     /// The merged requests it was about.
     pub requests: BTreeSet<PullRequestRef>,
     /// The session name of who looked; none for one that nobody took.
@@ -59,7 +68,24 @@ pub struct FailedLook {
     /// When it said so.
     pub at: At,
     /// What it saw.
-    pub saw: String,
+    pub found: Found,
+}
+
+impl fmt::Display for EndedLook {
+    /// `rel-1 saw at 2026-12-24T09:30:00+00:00 that it works: both rows show`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let by = self.by.as_deref().unwrap_or("somebody");
+        let (works, saw) = match &self.found {
+            Found::Works(saw) => ("it works", saw),
+            Found::Fails(saw) => ("it does not work", saw),
+        };
+        write!(
+            f,
+            "{by} saw at {} that {works}: {}",
+            self.at,
+            saw.one_line()
+        )
+    }
 }
 
 /// The last look at a plan row.
@@ -68,9 +94,11 @@ pub enum RowLook {
     /// It is open.
     Open(LastLook),
     /// It showed that the row does not work, and nobody took the row since.
-    Failed(FailedLook),
-    /// It is over; it was about these merged requests.
-    Over(BTreeSet<PullRequestRef>),
+    Failed(EndedLook),
+    /// It ended with what it showed: the row works, or somebody took it since to mend it.
+    Over(EndedLook),
+    /// It ended without a word, as somebody took the row or it was closed; it was about these merged requests.
+    Dropped(BTreeSet<PullRequestRef>),
 }
 
 impl RowLook {
@@ -78,15 +106,14 @@ impl RowLook {
     fn requests(&self) -> &BTreeSet<PullRequestRef> {
         match self {
             RowLook::Open(look) => &look.requests,
-            RowLook::Failed(look) => &look.requests,
-            RowLook::Over(requests) => requests,
+            RowLook::Failed(look) | RowLook::Over(look) => &look.requests,
+            RowLook::Dropped(requests) => requests,
         }
     }
 }
 
 impl Task {
-    /// What the last look at `row` came to so far: who has it, or what it saw where the row does not work and nobody took
-    /// it since.
+    /// What the last look at `row` came to so far: who has it, or who saw what, also once somebody mends it.
     pub fn look_tells(&self, row: &str) -> Option<String> {
         match self.row_looks.get(row)? {
             RowLook::Open(look) => {
@@ -103,12 +130,49 @@ impl Task {
                     }
                 })
             }
-            RowLook::Failed(FailedLook { by, at, saw, .. }) => {
-                let by = by.as_deref().unwrap_or("somebody");
-                Some(format!("{by} saw at {at} that it does not work: {saw}"))
-            }
-            RowLook::Over(_) => None,
+            RowLook::Failed(look) | RowLook::Over(look) => Some(look.to_string()),
+            RowLook::Dropped(_) => None,
         }
+    }
+
+    /// The looks that closed a row, each with the row's id, the newest first.
+    pub fn closing_looks(&self) -> Vec<(&str, &EndedLook)> {
+        let mut looks: Vec<(&str, &EndedLook)> = self
+            .row_looks
+            .iter()
+            .filter_map(|(row, look)| match look {
+                RowLook::Over(look) if !look.found.fails() => Some((row.as_str(), look)),
+                _ => None,
+            })
+            .collect();
+        looks.sort_by_key(|(_, look)| Reverse(look.at));
+        looks
+    }
+
+    /// Whether a look saw that `row` does not work with `requests`, those it has now: nothing that mends it is there yet.
+    pub fn is_unmended<'r>(
+        &self,
+        row: &str,
+        requests: impl IntoIterator<Item = &'r PullRequestRef>,
+    ) -> bool {
+        match self.row_looks.get(row) {
+            Some(RowLook::Failed(look) | RowLook::Over(look)) if look.found.fails() => {
+                requests.into_iter().all(|pr| look.requests.contains(pr))
+            }
+            _ => false,
+        }
+    }
+
+    /// What whoever may take `row` reads of it where a look found that it does not work and nobody took it since: that it is
+    /// built, and the first words of what was found.
+    pub fn reopened(&self, row: &str) -> Option<String> {
+        let RowLook::Failed(look) = self.row_looks.get(row)? else {
+            return None;
+        };
+        let (Found::Works(saw) | Found::Fails(saw)) = &look.found;
+        let first = saw.lines().next().unwrap_or_default();
+        let first = first.first_words(FOUND_SHOWN);
+        Some(format!("built; the last look found: {first}"))
     }
 
     /// The open look at `row`: its builder has nothing left to do there, so it counts among nobody's rows in work.
@@ -165,7 +229,11 @@ impl Task {
     /// The look at the row that `named` gives is over, whatever it came to.
     fn ends_look(&mut self, named: &str) {
         if let Some(look) = self.row_looks.get_mut(Row::id_of(named)) {
-            *look = RowLook::Over(look.requests().clone());
+            *look = match look.clone() {
+                RowLook::Open(open) => RowLook::Dropped(open.requests),
+                RowLook::Failed(ended) => RowLook::Over(ended),
+                ended => ended,
+            };
         }
     }
 
@@ -212,17 +280,17 @@ impl Task {
                 let Some(look) = self.open_look(row).cloned() else {
                     return;
                 };
-                let look = match &ended.found {
-                    Found::Works(_) => RowLook::Over(look.requests),
-                    Found::Fails(saw) => {
-                        self.row_takes.shift_remove(row);
-                        RowLook::Failed(FailedLook {
-                            requests: look.requests,
-                            by: look.holder.map(|holder| holder.name),
-                            at: event.at,
-                            saw: saw.clone(),
-                        })
-                    }
+                let seen = EndedLook {
+                    requests: look.requests,
+                    by: look.holder.map(|holder| holder.name),
+                    at: event.at,
+                    found: ended.found.clone(),
+                };
+                let look = if ended.found.fails() {
+                    self.row_takes.shift_remove(row);
+                    RowLook::Failed(seen)
+                } else {
+                    RowLook::Over(seen)
                 };
                 self.row_looks.insert(row.to_owned(), look);
             }

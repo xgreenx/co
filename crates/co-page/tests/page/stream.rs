@@ -29,9 +29,13 @@ use co_core::{
 use co_disk::KindName;
 use co_fixtures::clock::Hands;
 use co_github::Part as Costs;
-use co_ledger::stages::Stages;
+use co_ledger::{
+    gripes::Minutes,
+    stages::Stages,
+};
 use co_messages::{
     button::Mark,
+    envelope::Kind,
     messages::{
         record::{
             Awaited,
@@ -41,19 +45,34 @@ use co_messages::{
         room::Part,
     },
     traffic::{
+        Moved as Message,
         Moves,
         OpenAsk,
+        Start,
         TrafficRoute,
         Waits as Waiting,
     },
     word::Word,
 };
 use co_page::{
+    day::{
+        Ask as DayAsk,
+        Day,
+        DayRoute,
+        Did,
+        Happened,
+    },
     disk::{
         DiskFacts,
         DiskRoute,
         DiskStands,
         ShownKind,
+    },
+    gripes::{
+        Griped,
+        GripesRoute,
+        ShownGripe,
+        Stands,
     },
     link::PrLink,
     mail::{
@@ -71,6 +90,14 @@ use co_page::{
         Merges,
         MergesRoute,
     },
+    notes::{
+        Learned,
+        NotesRoute,
+    },
+    roles::{
+        RolesRoute,
+        Setups,
+    },
     runs::{
         How,
         QueuedRun,
@@ -85,13 +112,19 @@ use co_page::{
         Entry,
         Held,
         Key,
+        Lately,
         OpenMail,
         OpenWork,
+        RecentDay,
         Source,
         Stream,
         StreamRoute,
         Streams,
         Topic,
+    },
+    switches::{
+        Switches,
+        SwitchesRoute,
     },
     table::TableRoute,
     tasks::{
@@ -103,7 +136,12 @@ use co_page::{
         TasksRoute,
     },
     waits::WaitsRoute,
+    wishes::{
+        Wishes,
+        WishesRoute,
+    },
 };
+use co_shown::Line;
 use co_store::{
     Stage,
     store::StoreError,
@@ -1497,4 +1535,326 @@ fn the_reads_beside_the_table_cost_the_route_that_asks() {
         *open.costs.lock().expect("the parts"),
         ["route page.stream"]
     );
+}
+
+/// The lists the page shows beside the table, each a topic of its own.
+struct Lists {
+    page: Page,
+    switches: Arc<Kept<SwitchesRoute>>,
+    notes: Arc<Kept<NotesRoute>>,
+    gripes: Arc<Kept<GripesRoute>>,
+    wishes: Arc<Kept<WishesRoute>>,
+    roles: Arc<Kept<RolesRoute>>,
+}
+
+const LISTS: [Topic; 5] = [
+    Topic::Switches,
+    Topic::Notes,
+    Topic::Gripes,
+    Topic::Wishes,
+    Topic::Roles,
+];
+
+impl Lists {
+    /// Nothing switched, and the gripes `griped`; the other lists empty.
+    fn of(griped: Vec<ShownGripe>) -> Lists {
+        let switches = Kept::of(Switches {
+            stopped: None,
+            quiet: None,
+        });
+        let notes = Kept::of(Learned {
+            notes: Vec::new(),
+            waiting: 0,
+            unread: 0,
+        });
+        let gripes = Kept::of(Griped { gripes: griped });
+        let wishes = Kept::of(Wishes {
+            wishes: Vec::new(),
+            unread: 0,
+        });
+        let roles = Kept::of(Setups {
+            roles: Vec::new(),
+            unread: 0,
+        });
+        let sources: Vec<Arc<dyn Source>> = vec![
+            switches.clone(),
+            notes.clone(),
+            gripes.clone(),
+            wishes.clone(),
+            roles.clone(),
+        ];
+        Lists {
+            page: Page::telling(sources, Desk::open(BEGAN)),
+            switches,
+            notes,
+            gripes,
+            wishes,
+            roles,
+        }
+    }
+
+    /// What a caller of all lists that holds `held` hears once `part` moved.
+    fn after(&self, held: &Held, part: Part) -> Heard {
+        self.page.desk.said.mail.room.moved(part);
+        self.page
+            .asks(Some(held), &LISTS, StreamRoute::POLL)
+            .expect("the changes")
+    }
+}
+
+fn gripe(n: u32, text: &Line) -> ShownGripe {
+    ShownGripe {
+        id: format!("G-{n:04}").parse().expect("a gripe's id"),
+        text: text.clone(),
+        times: 1,
+        by: vec!["ada".parse().expect("a name")],
+        lost: Minutes(5),
+        since: at(n),
+        stands: Stands::Open,
+    }
+}
+
+/// Each list beside the table comes whole at first, then each change of it alone. Breaks: leave a list out of the
+/// stream; send a whole list again for one gripe; or send a list that its part did not change.
+#[test]
+fn each_list_beside_the_table_sends_what_changed_alone() {
+    let screen = Waits::open().days.screens.screen().expect("the judge");
+    let text = Line::of("The queue of runs is long", &screen, &[]).expect("a line");
+    let lists = Lists::of(vec![gripe(1, &text), gripe(2, &text)]);
+    let first = lists
+        .page
+        .asks(None, &LISTS, Duration::ZERO)
+        .expect("the whole");
+    let gripes = |ns: &[u32]| {
+        ns.iter()
+            .map(|n| Key::Gripe(format!("G-{n:04}").parse().expect("a gripe's id")))
+            .collect::<Vec<_>>()
+    };
+    assert!(first.whole);
+    for key in [
+        Key::Switches,
+        Key::Notes,
+        Key::Gripes,
+        Key::Wishes,
+        Key::Roles,
+    ]
+    .into_iter()
+    .chain(gripes(&[1, 2]))
+    {
+        assert!(first.keys().contains(&key), "{key:?}");
+    }
+
+    lists.switches.is(Ok(Switches {
+        stopped: Some(at(3)),
+        quiet: None,
+    }));
+    let stopped = lists.after(&first.held, Part::Store);
+    assert_eq!(stopped.keys(), [Key::Switches]);
+
+    let mut named = gripe(2, &text);
+    named.times = 2;
+    lists.gripes.is(Ok(Griped {
+        gripes: vec![gripe(1, &text), named],
+    }));
+    let griped = lists.after(&stopped.held, Part::Store);
+    assert_eq!(griped.keys(), gripes(&[2]));
+
+    lists.notes.is(Ok(Learned {
+        notes: Vec::new(),
+        waiting: 1,
+        unread: 0,
+    }));
+    lists.wishes.is(Ok(Wishes {
+        wishes: Vec::new(),
+        unread: 1,
+    }));
+    let stored = lists.after(&griped.held, Part::Store);
+    assert_eq!(stored.keys(), [Key::Notes, Key::Wishes]);
+
+    lists.roles.is(Ok(Setups {
+        roles: Vec::new(),
+        unread: 1,
+    }));
+    let staffed = lists.after(&stored.held, Part::Staff);
+    assert_eq!(staffed.keys(), [Key::Roles]);
+}
+
+fn said(n: u32, second: u32) -> Message {
+    Message {
+        id: message(n),
+        at: at(second),
+        from: "ada".parse().expect("a name"),
+        to: vec!["bo".parse().expect("a name")],
+        kind: Kind::Ask,
+        re: None,
+        task: None,
+    }
+}
+
+/// The messages of the last half hour and the tasks' last minute come each once, and go as they leave their window
+/// though nothing else moves. Breaks: send a message or an event again with the next one; keep one that left its
+/// window; or send the day for a change the tasks did not make.
+#[test]
+fn messages_and_events_come_once_and_go_with_their_window() {
+    let clock = Hands::at(at(10).into());
+    let messages = Kept::of(Moves {
+        asks: Vec::new(),
+        older: None,
+        messages: vec![said(1, 10)],
+        more: false,
+    });
+    let happened = Happened {
+        at: at(10),
+        task: "T-0001".parse().expect("a task"),
+        by: None,
+        did: Did::Created,
+    };
+    let days = Kept::of(Day {
+        events: vec![happened.clone(), happened.clone()],
+        titles: Default::default(),
+        next: None,
+        unread: 0,
+    });
+    let sources: Vec<Arc<dyn Source>> = vec![
+        Arc::new(Lately {
+            messages: messages.clone(),
+            clock: Arc::new(clock.clone()),
+        }),
+        Arc::new(RecentDay {
+            days: days.clone(),
+            clock: Arc::new(clock.clone()),
+        }),
+    ];
+    let page = Page::telling(sources, Desk::open(BEGAN));
+    let topics = [Topic::Messages, Topic::Day];
+    let first = page.asks(None, &topics, Duration::ZERO).expect("the whole");
+    let task = || "T-0001".parse().expect("a task");
+    assert_eq!(
+        first.keys(),
+        [
+            Key::Messages,
+            Key::Message(message(1)),
+            Key::Day,
+            Key::Happened(task(), at(10), 0),
+            Key::Happened(task(), at(10), 1),
+        ]
+    );
+
+    days.is(Ok(Day {
+        events: vec![happened.clone(), happened],
+        titles: Default::default(),
+        next: None,
+        unread: 0,
+    }));
+    page.desk.said.mail.room.moved(Part::Store);
+    let quiet = Heard::from(page.each(Some(&first.held), &topics));
+    assert_eq!(quiet.keys(), []);
+
+    messages.is(Ok(Moves {
+        asks: Vec::new(),
+        older: None,
+        messages: Vec::new(),
+        more: false,
+    }));
+    // Out of the window once its last second is over.
+    let out = at(10) + Lately::<Kept<TrafficRoute>>::WINDOW + Duration::from_secs(1);
+    clock.set(out.into());
+    let left = Heard::from(page.each(Some(&first.held), &topics));
+    assert_eq!(left.gone, [Key::Message(message(1))]);
+}
+
+/// The messages between members as `msg.traffic` keeps them: those at `since` or later.
+struct MessagesSince(Vec<Message>);
+
+impl Serves for MessagesSince {
+    type Route = TrafficRoute;
+    type Error = Refusal;
+
+    fn serve(&self, start: Start) -> Result<Moves, Refusal> {
+        let Start::MessagesSince(since) = start else {
+            return Err(Refusal::new("only the messages since a moment"));
+        };
+        let messages = self.0.iter().filter(|message| message.at >= since);
+        Ok(Moves {
+            asks: Vec::new(),
+            older: None,
+            messages: messages.cloned().collect(),
+            more: false,
+        })
+    }
+}
+
+/// The tasks' events as `page.day` keeps them: those at `since` or later.
+struct EventsSince(Vec<Happened>);
+
+impl Serves for EventsSince {
+    type Route = DayRoute;
+    type Error = Refusal;
+
+    fn serve(&self, ask: DayAsk) -> Result<Day, Refusal> {
+        let since = ask
+            .since
+            .ok_or_else(|| Refusal::new("only the events since a moment"))?;
+        let events = self.0.iter().filter(|event| event.at >= since);
+        Ok(Day {
+            events: events.cloned().collect(),
+            titles: Default::default(),
+            next: None,
+            unread: 0,
+        })
+    }
+}
+
+/// A window is due again once its oldest entry left the answer, which keeps it for the whole second at the window's end,
+/// since its moments are to the second. Breaks: be due at the oldest entry's moment and the window alone, so that the
+/// topic is worked out anew at each rest of that second.
+#[test]
+fn a_window_is_due_again_once_its_oldest_entry_left_the_answer() {
+    let clock = Hands::at(at(10).into());
+    let happened = Happened {
+        at: at(10),
+        task: "T-0001".parse().expect("a task"),
+        by: None,
+        did: Did::Created,
+    };
+    let lately = Lately {
+        messages: Arc::new(MessagesSince(vec![said(1, 10)])),
+        clock: Arc::new(clock.clone()),
+    };
+    let day = RecentDay {
+        days: Arc::new(EventsSince(vec![happened])),
+        clock: Arc::new(clock.clone()),
+    };
+    let windows: [(&dyn Source, Duration); 2] = [
+        (&lately, Lately::<MessagesSince>::WINDOW),
+        (&day, RecentDay::<EventsSince>::WINDOW),
+    ];
+    for (source, window) in windows {
+        clock.set(at(10).into());
+        let next = source.tell().expect("the window").next.expect("due again");
+        let edge = Timestamp::from(at(10) + window)
+            .checked_add(SignedDuration::from_millis(500))
+            .expect("a moment");
+        clock.set(edge);
+        let told = source.tell().expect("the window");
+        assert_eq!(
+            told.entries.len(),
+            2,
+            "the oldest stays: {:?}",
+            source.topic()
+        );
+        assert!(
+            Timestamp::from(next) > edge,
+            "{:?} is due at {next}",
+            source.topic()
+        );
+        clock.set(next.into());
+        let told = source.tell().expect("the window");
+        assert_eq!(
+            told.entries.len(),
+            1,
+            "the oldest left: {:?}",
+            source.topic()
+        );
+    }
 }

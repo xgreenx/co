@@ -592,12 +592,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 .and_then(|steps| steps.of_row(row.id()));
             // Its builder is done with a row that somebody looks at, whatever steps are open.
             let to_do = steps.filter(|_| task.open_look(row.id()).is_none());
-            let mut stood = Stood::of(
-                &waits.state(&task.id, row),
-                &requests,
-                to_do,
-                task.moved(row, prs),
-            );
+            let state = waits.state(&task.id, row);
+            let mut stood = Stood::of(&state, &requests, to_do, task.moved(row, prs));
+            // Its requests all merged, and a look saw that they do not do: it is as before its first one.
+            if task.is_unmended(row.id(), prs.iter().copied()) {
+                stood.next = Next::of(&state, &[], to_do);
+            }
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;
             }

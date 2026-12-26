@@ -32,6 +32,11 @@ impl ClosedTasks {
             .map(ClosedTasks)
     }
 
+    /// Each of them.
+    pub fn ids(&self) -> impl Iterator<Item = &TaskId> {
+        self.0.iter().map(|(task, _)| task)
+    }
+
     /// The first of them `text` names: by its id, or as its folders and branches spell it, `t8`, `t8fix`.
     pub fn named(&self, text: &str) -> Option<&TaskId> {
         self.0
