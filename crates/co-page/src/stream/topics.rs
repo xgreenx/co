@@ -6,6 +6,7 @@ use std::thread;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Refusal, ScopedAnswer as _};
+use co_github::Beside as _;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use serde::de::IntoDeserializer as _;
@@ -310,7 +311,7 @@ where
 
     fn tell(&self) -> Result<Told, Refusal> {
         let (table, open) = thread::scope(|scope| {
-            let open = scope.spawn(|| self.open.serve(()));
+            let open = scope.beside(|| self.open.serve(()));
             (self.table.serve(()), open.joined())
         });
         Ok(Told {
