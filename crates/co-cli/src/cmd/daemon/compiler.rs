@@ -48,10 +48,15 @@ const LONGEST: Duration = Duration::from_secs(90 * 60);
 const GB: u64 = 1_000_000_000;
 /// From this many GB on, what the builds of one repository left goes: cargo removes none of it.
 const MOST_GB: u64 = 12;
-/// This many GB beyond what a run of the queue needs stay free, or what a build left goes at once.
-const BEYOND_GB: u64 = 5;
 /// The variables that a build gets. The code it compiles starts programs of its own, which would read a token here.
-const KEPT: [&str; 5] = ["PATH", "HOME", "TMPDIR", "CARGO_HOME", "RUSTUP_HOME"];
+const KEPT: [&str; 6] = [
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+];
 
 /// Compiles in a folder for each repository, which holds the build for its next commit.
 #[derive(Debug)]
@@ -88,12 +93,17 @@ impl Compiles for OwnCompiler {
 
     fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String> {
         let folder = self.folder.join(repo.to_string());
+        let give_back = || {
+            if let Err(error) = self.give_back(&folder) {
+                tracing::warn!(%repo, %error, "what the build of an index left stays");
+            }
+        };
+        // What the last build left may be what the disk lacks for this one.
+        give_back();
         let made = self
             .make(&folder, copy, commit)
             .map_err(|error| error.to_string());
-        if let Err(error) = self.give_back(&folder) {
-            tracing::warn!(%repo, %error, "what the build of an index left stays");
-        }
+        give_back();
         made
     }
 }
@@ -162,12 +172,13 @@ impl OwnCompiler {
 
     /// Removes what the build in `folder` left where it is too much, or where the queue's runs need the room.
     fn give_back(&self, folder: &Path) -> Result<(), Refusal> {
+        if !folder.exists() {
+            return Ok(());
+        }
         let failed =
             |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
         let left = Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
-        let least = self.least()?;
-        let short =
-            least > 0 && folder.free_space().map_err(failed)? / GB < least + BEYOND_GB;
+        let short = folder.free_space().map_err(failed)? / GB < self.least()?;
         if short || left / GB >= MOST_GB {
             fs::remove_dir_all(folder).if_there().map_err(failed)?;
         }

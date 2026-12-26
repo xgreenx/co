@@ -470,8 +470,8 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
 }
 
 /// The daemon's own way, with the real compiler. Breaks: have cargo call another program than this one; read the folder's
-/// files in place of the commit's; hand a build script the daemon's tokens; keep what a commit left that does not compile for an index; or tell more than its first
-/// error.
+/// files in place of the commit's; hand a build script the daemon's tokens; build on a full disk, or keep there what a build
+/// left; keep what a commit left that does not compile for an index; or tell more than its first error.
 #[test]
 fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     let world = World::new()?;
@@ -509,6 +509,8 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     assert_eq!(index.commit(), &good);
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("depart"), "{written}");
+    let left = compiler.folder.join("acme/station");
+    assert!(left.exists(), "the next build goes on from this one");
     let why = compiler
         .index(&repo, &clone, &bad)
         .expect_err("it calls nothing");
@@ -516,5 +518,17 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         why,
         "error[E0425]: cannot find function `arrive` in this scope, at src/main.rs:2:5"
     );
+    // No disk has so much room.
+    let lanes = "programs = [\"cargo\"]\nprograms_need_gb = 1000000000\n";
+    fs::create_dir_all(world.folder.path().join("build"))?;
+    fs::write(world.folder.path().join("build/lanes.toml"), lanes)?;
+    let why = compiler
+        .index(&repo, &clone, &good)
+        .expect_err("the disk is full");
+    assert!(
+        why.ends_with("no build starts with fewer than 1000000000"),
+        "{why}"
+    );
+    assert!(!left.exists(), "what the builds left goes");
     Ok(())
 }
