@@ -44,6 +44,8 @@ const PARTITION: &str = "aws";
 const API_VERSION: &str = "2011-06-15";
 /// The version of AWS's policy language.
 const POLICY_VERSION: &str = "2012-10-17";
+/// How many characters of a policy AWS takes with a call.
+const POLICY_MOST: usize = 2048;
 
 /// The accounts a member gets sessions of, and how the daemon signs in.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -89,7 +91,11 @@ pub struct Profile {
     /// The role.
     pub role: Role,
     /// The managed policies that cut its rights: a session may do what the role and one of them allow.
+    #[serde(default)]
     pub policies: Vec<String>,
+    /// The calls that cut its rights, in place of `policies`: a session may do what the role allows and these name.
+    #[serde(default)]
+    pub actions: Vec<Action>,
     /// The buckets whose objects a session never reads.
     #[serde(default)]
     pub closed_buckets: Vec<String>,
@@ -140,6 +146,46 @@ impl fmt::Display for Role {
     }
 }
 
+/// One call of AWS, as a policy names it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Action(String);
+
+/// A text that names no call, or more than one.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} names no single call, such as ec2:DescribeVpcs")]
+pub struct NoAction(String);
+
+impl FromStr for Action {
+    type Err = NoAction;
+
+    fn from_str(text: &str) -> Result<Action, NoAction> {
+        let service = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let one = text.split_once(':').is_some_and(|(of, call)| {
+            !of.is_empty()
+                && of.chars().all(service)
+                && call.starts_with(|c: char| c.is_ascii_uppercase())
+                && call.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        one.then(|| Action(text.to_owned()))
+            .ok_or_else(|| NoAction(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for Action {
+    type Error = NoAction;
+
+    fn try_from(text: String) -> Result<Action, NoAction> {
+        text.parse()
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl AwsAccounts {
     /// The accounts in the folder `build`; none without the file. It says whether the file reads: what a session may do is
     /// what main holds.
@@ -153,14 +199,23 @@ impl AwsAccounts {
         Build::parse::<AwsAccounts>(FILE, text)?.checked()
     }
 
-    /// Itself, each profile with what no session does, unless nothing cuts one or no program signs in for it.
+    /// Itself, each profile with what no session does, unless one is not cut in one way, or no program signs in for it.
     fn checked(mut self) -> Result<AwsAccounts, AwsError> {
         for profile in self.profile.values_mut() {
             profile.closed_actions.clone_from(&self.closed_actions);
         }
         for (name, profile) in &self.profile {
-            if profile.policies.is_empty() {
-                return Err(AwsError::Uncut(name.clone()));
+            match (profile.policies.is_empty(), profile.actions.is_empty()) {
+                (true, true) => return Err(AwsError::Uncut(name.clone())),
+                (false, false) => return Err(AwsError::CutTwice(name.clone())),
+                _ => {}
+            }
+            let length = Policy::of(profile).to_string().chars().count();
+            if length > POLICY_MOST {
+                return Err(AwsError::Long {
+                    profile: name.clone(),
+                    length,
+                });
             }
             if self.refused.contains_key(name) {
                 return Err(AwsError::Both(name.clone()));
@@ -203,9 +258,20 @@ pub enum AwsError {
     /// The company hands out none.
     #[error("the company has no {FILE}, so `co` hands out no session of AWS")]
     NoAccounts,
-    /// A profile without a policy would give all that its role may.
-    #[error("{FILE}: {0:?} names no policy, so nothing would cut its role")]
+    /// A profile without a policy or a call would give all that its role may.
+    #[error("{FILE}: {0:?} names neither `policies` nor `actions`, so nothing would cut its role")]
     Uncut(String),
+    /// AWS lets a session do what either allows.
+    #[error("{FILE}: {0:?} names both `policies` and `actions`, and a session could do what either allows: keep one")]
+    CutTwice(String),
+    /// AWS refuses the policy that the table makes of a profile.
+    #[error("{FILE}: the policy of {profile:?} is {length} characters long, and AWS takes {POLICY_MOST}: name less")]
+    Long {
+        /// The profile.
+        profile: String,
+        /// The policy's length in characters.
+        length: usize,
+    },
     /// A profile both given and refused.
     #[error("{FILE}: {0:?} stands under both `profile` and `refused`")]
     Both(String),
@@ -481,13 +547,7 @@ impl AssumeRole<'_> {
 
     /// The call's fields.
     fn fields(&self) -> Vec<(String, String)> {
-        let Profile {
-            role,
-            policies,
-            closed_buckets,
-            closed_actions,
-            ..
-        } = self.profile;
+        let Profile { role, policies, .. } = self.profile;
         let mut fields = vec![
             ("Action".to_owned(), "AssumeRole".to_owned()),
             ("Version".to_owned(), API_VERSION.to_owned()),
@@ -497,15 +557,15 @@ impl AssumeRole<'_> {
         ];
         let numbered = (1..).zip(policies);
         fields.extend(numbered.map(|(n, policy)| (format!("PolicyArns.member.{n}.arn"), policy.clone())));
-        if !closed_buckets.is_empty() || !closed_actions.is_empty() {
-            let policy = Policy::closing(closed_buckets, closed_actions);
+        let policy = Policy::of(self.profile);
+        if !policy.statement.is_empty() {
             fields.push(("Policy".to_owned(), policy.to_string()));
         }
         fields
     }
 }
 
-/// A policy that a session gets beside the managed ones.
+/// The policy written for a session.
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Policy {
@@ -513,30 +573,48 @@ struct Policy {
     statement: Vec<Statement>,
 }
 
-/// What a policy forbids.
+/// What a policy allows or forbids.
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Statement {
-    effect: &'static str,
+    effect: Effect,
     action: Vec<String>,
     resource: Vec<String>,
 }
 
+/// Whether a statement allows or forbids; what one forbids, none allows.
+#[derive(Serialize)]
+enum Effect {
+    Allow,
+    Deny,
+}
+
 impl Policy {
-    /// No object of `buckets` is read, and none of `actions` is done anywhere.
-    fn closing(buckets: &[String], actions: &[String]) -> Policy {
-        let objects = buckets.iter().map(|bucket| format!("arn:{PARTITION}:s3:::{bucket}/*"));
-        let closed = [
-            (vec!["s3:GetObject*".to_owned()], objects.collect()),
-            (actions.to_owned(), vec!["*".to_owned()]),
+    /// What `profile` says itself: its calls are allowed, no object of its closed buckets is read, and none of the closed
+    /// actions is done anywhere.
+    fn of(profile: &Profile) -> Policy {
+        let everywhere = || vec!["*".to_owned()];
+        let buckets = profile.closed_buckets.iter();
+        let objects = buckets.map(|bucket| format!("arn:{PARTITION}:s3:::{bucket}/*"));
+        let statements = [
+            Statement {
+                effect: Effect::Allow,
+                action: profile.actions.iter().map(Action::to_string).collect(),
+                resource: everywhere(),
+            },
+            Statement {
+                effect: Effect::Deny,
+                action: vec!["s3:GetObject*".to_owned()],
+                resource: objects.collect(),
+            },
+            Statement {
+                effect: Effect::Deny,
+                action: profile.closed_actions.clone(),
+                resource: everywhere(),
+            },
         ];
-        let statements = closed.map(|(action, resource)| Statement {
-            effect: "Deny",
-            action,
-            resource,
-        });
         // AWS refuses a statement without an action or a place.
-        let whole = |closed: &Statement| !closed.action.is_empty() && !closed.resource.is_empty();
+        let whole = |statement: &Statement| !statement.action.is_empty() && !statement.resource.is_empty();
         Policy {
             version: POLICY_VERSION,
             statement: statements.into_iter().filter(whole).collect(),

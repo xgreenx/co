@@ -20,6 +20,12 @@ role = "arn:aws:iam::123456789012:role/company"
 policies = ["arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]
 closed_buckets = ["acme-state"]
 
+# `actions` in place of `policies` names each call that a session may make; all else stays closed.
+[profile.prod]
+sign_in = "company"
+role = "arn:aws:iam::210987654321:role/company"
+actions = ["cloudwatch:GetMetricStatistics", "rds:DescribeDBInstances"]
+
 # The profiles nobody gets a session of, and what to do instead.
 [refused]
 billing = "a team lead looks there"

@@ -29,6 +29,9 @@ closed_buckets = ["acme-state"]
 billing = "a team lead looks there"
 "#;
 
+/// What cuts the profile in [`TABLE`].
+const POLICIES: &str = r#"policies = ["arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]"#;
+
 /// What curl reads for dev-1's session of `test`.
 const ASKED: &str = r#"url = "https://sts.us-east-1.amazonaws.com/"
 silent
@@ -57,8 +60,10 @@ fn noon() -> Timestamp {
 struct Programs {
     /// The program of each call, in order.
     started: Arc<Mutex<Vec<String>>>,
-    /// Whether curl was started with [`ASKED`] and no more in its environment than a PATH, at each of its calls.
+    /// Whether curl was started with `asked` and no more in its environment than a PATH, at each of its calls.
     as_asked: Arc<Mutex<Vec<bool>>>,
+    /// What curl is to read.
+    asked: String,
     signs_in: &'static str,
     /// AWS's refusal, else it gives a session that ends an hour after the clock's time.
     refusal: Option<&'static str>,
@@ -82,7 +87,7 @@ impl CommandRunner for Programs {
             ("curl", refusal) => {
                 let expected = Command::new(["curl", "-q", "--config", "-"].map(str::to_owned), command.deadline())
                     .env(Env([("PATH".into(), "/bin:/usr/bin".into())].into()))
-                    .input(ASKED);
+                    .input(self.asked.clone());
                 self.as_asked.lock().expect("the calls").push(*command == expected);
                 refusal.map_or_else(|| (0, self.gives()), |refusal| (22, refusal.to_owned()))
             }
@@ -125,6 +130,7 @@ impl Desk {
         let programs = Programs {
             started: Arc::default(),
             as_asked: Arc::default(),
+            asked: ASKED.to_owned(),
             signs_in,
             refusal,
             after: 0,
@@ -171,6 +177,22 @@ fn a_session_is_the_cut_role_s_in_the_member_s_name() {
     };
     assert_eq!(session, handed);
     assert_eq!(desk.started(), ["/bin/signs-in", "curl"]);
+    assert_eq!(*desk.programs.as_asked.lock().expect("the calls"), [true]);
+}
+
+/// Break: send a managed policy beside the calls, or let a named call pass where it is closed.
+#[test]
+fn a_session_may_do_what_its_profile_names_and_no_more() {
+    let mut desk = Desk::new();
+    desk.lay(&TABLE.replace(
+        POLICIES,
+        r#"actions = ["rds:DescribeDBInstances", "lambda:ListFunctions"]"#,
+    ));
+    let managed = "data-urlencode = \"PolicyArns.member.1.arn=arn:aws:iam::aws:policy/job-function/ViewOnlyAccess\"\n";
+    let allowed = r#"\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"rds:DescribeDBInstances\",\"lambda:ListFunctions\"],\"Resource\":[\"*\"]},"#;
+    desk.programs.asked = ASKED.replace(managed, "").replace(r#"\"Statement\":["#, allowed);
+    desk.sessions = Sessions::of(desk.programs.clone(), desk.programs.clock.clone());
+    desk.session("dev-1", "test").expect("a session");
     assert_eq!(*desk.programs.as_asked.lock().expect("the calls"), [true]);
 }
 
@@ -238,10 +260,17 @@ fn a_refused_or_unknown_profile_starts_no_program() {
 #[test]
 fn a_table_that_would_give_too_much_does_not_read() {
     let desk = Desk::new();
-    let policies = r#"policies = ["arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]"#;
     for (from, to, why) in [
-        (policies, "policies = []", "names no policy"),
-        (policies, "", "missing field `policies`"),
+        (POLICIES, "policies = []", "names neither"),
+        (POLICIES, "", "names neither"),
+        (
+            "closed_buckets",
+            "actions = [\"rds:DescribeEvents\"]\nclosed_buckets",
+            "names both",
+        ),
+        (POLICIES, "actions = [\"rds:*\"]", "no single call"),
+        (POLICIES, "actions = [\"*\"]", "no single call"),
+        (POLICIES, "actions = [\"DescribeEvents\"]", "no single call"),
         ("billing =", "test =", "under both"),
         ("sign_in = \"company\"", "sign_in = \"other\"", "no program \"other\""),
         ("role/company", "user/company", "is no role"),
@@ -252,6 +281,25 @@ fn a_table_that_would_give_too_much_does_not_read() {
         let said = desk.accounts().expect_err(why).to_string();
         assert!(said.contains(why), "{said}");
     }
+}
+
+/// Break: leave a policy to AWS that it refuses, or count one character less than it does.
+#[test]
+fn a_policy_longer_than_aws_takes_does_not_read() {
+    let desk = Desk::new();
+    let read = |call: usize| {
+        let actions = format!("actions = [\"rds:D{}\"]", "x".repeat(call));
+        desk.lay(&TABLE.replace(POLICIES, &actions));
+        desk.accounts()
+    };
+    // What the rest of the policy takes.
+    let rest = 277;
+    read(2048 - rest).expect("the longest that AWS takes");
+    let why = read(2049 - rest).expect_err("one too long").to_string();
+    assert_eq!(
+        why,
+        "aws.toml: the policy of \"test\" is 2049 characters long, and AWS takes 2048: name less"
+    );
 }
 
 /// Break: need the file.
