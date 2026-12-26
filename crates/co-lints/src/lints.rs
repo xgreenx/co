@@ -98,6 +98,34 @@ impl Lint {
             reads: &[".sol"],
             finds: Finds::InTree(|tree| tree.untested()),
         },
+        Lint {
+            name: "nested-deep",
+            question: "Can the inner part be a function of its own, or an early return take a level away?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.nested_past(5)),
+        },
+        Lint {
+            name: "nested-too-deep",
+            question: "Which part becomes a function of its own?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.nested_past(6)),
+        },
+        Lint {
+            name: "stored-form",
+            question: "Does this read what the version before wrote, and that version what this one writes?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.stored_forms()),
+        },
+        Lint {
+            name: "ask-in-loop",
+            question: "Can one ask give all, or can they run side by side?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.asks_in_loops()),
+        },
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.

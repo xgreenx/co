@@ -11,6 +11,8 @@
 )]
 
 mod apart;
+mod asks;
+mod attributes;
 mod change;
 mod copies;
 mod find;
@@ -18,8 +20,11 @@ mod foreign;
 mod free;
 mod growth;
 mod lints;
+mod nested;
 mod script;
+mod since;
 mod standing;
+mod stored;
 mod taken;
 mod tree;
 mod untested;

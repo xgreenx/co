@@ -656,15 +656,15 @@ impl Hears for PlaceLine {
                 gone = event.deletes_branch();
                 self.change(|line| {
                     line.retain_mut(|one| {
-                        if moved(one) {
-                            if gone {
-                                return false;
-                            }
-                            one.tip.head = head.clone();
-                            one.pushed(now);
-                            return one.told.is_some() || one.first.is_some();
+                        if !moved(one) {
+                            return true;
                         }
-                        true
+                        if gone {
+                            return false;
+                        }
+                        one.tip.head = head.clone();
+                        one.pushed(now);
+                        one.told.is_some() || one.first.is_some()
                     });
                 });
             }
