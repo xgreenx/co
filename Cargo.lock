@@ -776,6 +776,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-ledger",
+ "co-lints",
  "co-messages",
  "co-store",
  "co-sys",

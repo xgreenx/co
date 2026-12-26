@@ -9,6 +9,7 @@ use co_github::{
     GitHub,
     github::pull_request::PullRequest,
 };
+use co_lints::Linted;
 use co_store::{
     Row,
     store::ReadStore,
@@ -26,7 +27,10 @@ use super::{
     Standing,
 };
 use crate::{
-    answers::NoCallers,
+    answers::{
+        NoCallers,
+        SetName,
+    },
     company::{
         Company,
         CompanyError,
@@ -111,11 +115,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Why `pr` stays a draft: no open task links it, its author has questions at its head to answer, or nobody can tell
     /// how to see one of its rows live. None once each is answered, and for an author outside the staff; those past the
-    /// limit hold nothing back.
+    /// limit hold nothing back, and of what the lints find, `linted`, only what an approve waits for.
     pub fn stays_draft(
         &self,
         github: &impl GitHub,
         pr: &PullRequest,
+        linted: Option<&Linted>,
     ) -> Result<Option<String>, CompanyError> {
         let Some(questions) = self.questions_asked()? else {
             return Ok(None);
@@ -137,11 +142,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             pr: link,
             sha: &pr.head_sha,
             callers: &NoCallers,
+            linted,
         };
         let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
         let waits = |head: &AskedHead| {
             let open = head.questions(|standing| *standing == Standing::Open);
-            open.iter().any(|question| !head.is_later(question))
+            open.iter().any(|question| {
+                !head.is_later(question)
+                    && (question.set != SetName::lints()
+                        || questions.holds(&question.set, &question.question))
+            })
         };
         let untold = self.untold_looks(task, link)?;
         let asked = head.filter(waits).map(|head| {
