@@ -37,7 +37,7 @@ pub struct CarryAsk {
     pub pr: PullRequestRef,
     /// The question.
     pub asked: CarryQuestion,
-    /// For who merges: how long ago it began. Nothing read before then answers it.
+    /// For who merges: how long ago it began, a minute at most. Nothing read before then answers it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<Duration>,
 }
@@ -243,7 +243,8 @@ impl<'a> Lent<'a> {
             None => {
                 let mut asking = Asking {
                     daemon: self.daemon,
-                    since: self.since.map(|began| now.saturating_sub(began)),
+                    // A longer age would let the daemon answer by a read from the merge's start.
+                    since: self.since.map(|began| now.saturating_sub(began).min(FRESH)),
                     within: if self.held { LOCKED } else { ANSWERS },
                     silent: None,
                 };

@@ -1,4 +1,5 @@
-//! What two commits differ by, told from the daemon's own copies of the repositories. GitHub's compare lists at most 300 files, leaves out long patches and takes from an hourly limit.
+//! What two commits differ by, told from the daemon's own copies of the repositories. GitHub's compare lists at most 300
+//! files, leaves out long patches and takes from an hourly limit.
 
 use std::collections::HashMap;
 use std::fmt::Debug;

@@ -1485,30 +1485,33 @@ mod announced {
         }
     }
 
-    /// A merge of several asks the daemon again what it was told a minute ago, but for one that writes. Break: keep an
-    /// answer for as long as the command runs.
+    /// A merge of several asks the daemon again what it was told a minute ago, but for one that writes. It takes
+    /// nothing that the daemon read more than a minute ago. Breaks: keep an answer for as long as the command runs; send the
+    /// whole time since the merge began.
     #[test]
     fn what_the_daemon_told_a_command_stands_for_a_minute() {
         let given = verdict(&"b".repeat(40), Some(&"f".repeat(40)));
         let daemon = Lends {
             carry: Kept::of(one_pr(), &TempDir::new().expect("a folder")).carry,
-            answers: Cell::new(2),
+            answers: Cell::new(3),
             asked: RefCell::default(),
         };
         let time = Cell::new(Duration::ZERO);
         let mut carry = Lent::new(&daemon, Box::new(|| time.get())).anew();
         for (at, held, left) in [
-            (0, false, 1),
-            (59, false, 1),
-            (60, true, 1),
-            (60, false, 0),
-            (119, false, 0),
+            (0, false, 2),
+            (59, false, 2),
+            (60, true, 2),
+            (60, false, 1),
+            (185, false, 0),
         ] {
             time.set(at * SECOND);
             carry.hold(held);
             assert!(carry.on_base(&pull(URL), &given).expect("an answer"));
             assert_eq!(daemon.answers.get(), left, "after {at} s");
         }
+        let asked = daemon.asked.borrow();
+        assert!(asked.contains(r#""since":{"secs":60,"nanos":0}"#), "{asked}");
     }
 
     /// The daemon takes the parents of a commit from GitHub alone. Break: keep what an ask names.
