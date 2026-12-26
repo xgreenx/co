@@ -450,23 +450,24 @@ fn a_verdict_alone_asks_github_for_no_base_again() {
 }
 
 /// Breaks: wait for the checks before a seat is open again; pass over the free member who knows the request; or wait
-/// for one who is at work, also where they asked for changes; or leave out that another can end those.
+/// for one who is at work, also where they asked for changes; leave out that another can end those; or open
+/// the seat of one whose changes have no findings, which nobody else can end.
 #[test]
 fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
     use Decision::{Approve, Changes};
     let ran = [RollupState::Pending, RollupState::Failure, RollupState::Success].map(Some);
     for checks in ran.into_iter().chain([None]) {
-        for (decision, state, told) in [
-            (Approve, Presence::Idle, FIRST),
-            (Approve, Presence::Working, SECOND),
-            (Changes, Presence::Idle, FIRST),
-            (Changes, Presence::Working, SECOND),
+        for (decision, findings, state, told) in [
+            (Approve, 0, Presence::Idle, FIRST),
+            (Approve, 0, Presence::Working, SECOND),
+            (Changes, 1, Presence::Idle, FIRST),
+            (Changes, 1, Presence::Working, SECOND),
+            (Changes, 0, Presence::Working, FIRST),
         ] {
             let mut seats = Seats::of(READY);
             seats.called();
             seats.take(FIRST, None).unwrap();
-            let findings = vec![found(); usize::from(decision == Changes)];
-            seats.found(FIRST, "developer", decision, findings);
+            seats.found(FIRST, "developer", decision, vec![found(); findings]);
             assert_eq!(seats.called(), Vec::<String>::new(), "{decision:?}");
             assert_eq!(seats.open(FIRST), 0, "its verdict ends the ask");
 
@@ -491,6 +492,25 @@ fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
             assert_eq!(seats.called(), Vec::<String>::new());
         }
     }
+}
+
+/// Break: ask the last reader again without a word of another's changes, which hold the merge on.
+#[test]
+fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    for member in [FIRST, SECOND] {
+        seats.found(member, "developer", Decision::Changes, vec![found()]);
+    }
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.github(Told { sha: NEXT, ..READY });
+    let told = seats.turn();
+    let (_, ask) = told.iter().find(|(to, _)| to == SECOND).unwrap();
+    assert!(ask.contains("your review again") && !ask.contains("--since"), "{ask}");
+    assert!(
+        ask.contains(&format!("{} asked for changes that still stand", name(FIRST))),
+        "{ask}"
+    );
 }
 
 /// Breaks: leave a call with a member that went off; or leave its ask open beside the one that takes its place.
