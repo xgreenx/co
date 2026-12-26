@@ -23,6 +23,7 @@ pub use door::{JOB, Relayed};
 use git::{Change, Git};
 pub use machine::{Machine, Parcel, Reach};
 use macos::MacCode;
+pub use seen::Look;
 use seen::{GitHub, Shown};
 pub use sends::Sends;
 
@@ -179,11 +180,11 @@ pub struct Away<'a> {
 impl Away<'_> {
     /// Where `what`, added at `since`, runs.
     pub fn goes(&self, what: &What, since: At) -> Goes {
-        Goes::of(what, &self.job(what, since))
+        Goes::of(what, &self.job(what, since, None))
     }
 
-    /// The job of `what`, added at `since`; the reason where it stays.
-    pub fn job(&self, what: &What, since: At) -> Result<Job, Stays> {
+    /// The job of `what`, added at `since`; the reason where it stays. GitHub is asked here unless `look` has.
+    pub fn job(&self, what: &What, since: At, look: Option<Look>) -> Result<Job, Stays> {
         if what.mac.is_some() {
             return Err(Stays::here("it is for this machine"));
         }
@@ -204,7 +205,10 @@ impl Away<'_> {
             address: self.github,
             runner: self.runner,
         };
-        let shown = github.shown(&git, repo)?;
+        let shown = match look {
+            Some(look) => look.came(),
+            None => github.shown(&git, repo),
+        }?;
         let files = Files {
             own: git.beyond(commit, &shown.heads)?,
             git: &git,

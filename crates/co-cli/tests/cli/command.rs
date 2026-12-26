@@ -1242,7 +1242,8 @@ fn a_command_that_waits_is_not_timed() {
         "update",
         "version 0.3.0",
         "cargo +nightly fmt --check",
-        "run add -- cargo test",
+        "run turn {}",
+        "run call",
         "agent",
         "webhook",
         "msg wait",
@@ -1258,6 +1259,7 @@ fn a_command_that_waits_is_not_timed() {
         "msg inbox",
         "msg send dev-2 --body-file -",
         "hook stop",
+        "run add -- cargo test",
         "wait list",
     ] {
         assert!(!waits(line), "{line}");

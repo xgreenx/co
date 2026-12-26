@@ -6,10 +6,12 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use co_core::{At, Build, CommandRunner, Done, RunError, Sha, System};
-use co_run::{Away, Files, Goes, Job, Lane, Lanes, Search, Stays, What};
+use co_run::{Away, Files, Goes, Job, Lane, Lanes, Machine, Reach, Search, Sends, Stays, What};
 use tempfile::TempDir;
 
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -221,7 +223,7 @@ impl Bench {
 
     fn since(&self, what: &What, added: &str) -> Outcome<Result<Job, Stays>> {
         let added: At = added.parse()?;
-        self.asks(&Finds, &System::default(), |away| away.job(what, added))
+        self.asks(&Finds, &System::default(), |away| away.job(what, added, None))
     }
 
     fn job(&self, what: &What) -> Outcome<Job> {
@@ -262,6 +264,52 @@ impl CommandRunner for Counts {
         self.0.fetch_add(1, Ordering::Relaxed);
         System::default().run(command)
     }
+}
+
+/// Counts the questions to GitHub.
+#[derive(Default)]
+struct Asks(AtomicUsize);
+
+impl CommandRunner for Asks {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let asks = command.argv().iter().any(|word| word == "ls-remote");
+        self.0.fetch_add(usize::from(asks), Ordering::Relaxed);
+        System::default().run(command)
+    }
+}
+
+/// Break: ask GitHub again what the look has asked, or ask it for a run that no machine takes.
+#[test]
+fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.run(&TEST)?;
+    let github = format!("file://{}", bench.folder().join("github").display());
+    let asked = Arc::<Asks>::default();
+    let sends = |machine| -> Outcome<Sends<'_>> {
+        Ok(Sends {
+            leaves: bench.lanes.leaving().ok_or("nothing leaves")?.clone(),
+            github: &github,
+            search: &Finds,
+            runner: asked.clone(),
+            machine,
+        })
+    };
+    let repo = "acme/tool".parse()?;
+    let there = sends(Ok(Machine {
+        call: Reach::Program(Vec::new()),
+        opens: Duration::ZERO,
+        silent: Duration::ZERO,
+        kept: 0,
+    }))?;
+    let look = there.look(&bench.clone, &repo).ok_or("no look")?;
+    assert_eq!(there.goes(&what, LATER.parse()?, Some(look)), Goes::There);
+    assert_eq!(asked.0.load(Ordering::Relaxed), 1);
+    assert_eq!(there.goes(&what, LATER.parse()?, None), Goes::There);
+    assert_eq!(asked.0.load(Ordering::Relaxed), 2);
+
+    let nowhere = sends(Err(Stays::Here("there is no other machine".to_owned())))?;
+    assert!(nowhere.look(&bench.clone, &repo).is_none());
+    Ok(())
 }
 
 /// Break: start one git for each file, or for each branch that nobody may see.
@@ -372,7 +420,7 @@ fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
     let bench = Bench::open()?;
     let what = bench.run(&TEST)?;
     let added: At = LATER.parse()?;
-    let said = |says| bench.asks(&Finds, &Says(says), |away| away.job(&what, added));
+    let said = |says| bench.asks(&Finds, &Says(says), |away| away.job(&what, added, None));
     let hidden = said("fatal: could not read Username for 'https://github.com': terminal prompts disabled")?;
     assert!(matches!(hidden, Err(Stays::Here(why)) if why.contains("no stranger")));
     let lost = said("fatal: unable to access 'https://github.com/': Could not resolve host")?;
@@ -753,7 +801,7 @@ fn a_search_that_does_not_run_keeps_the_changes_here() -> Outcome {
     let bench = Bench::open()?;
     let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
     let added: At = LATER.parse()?;
-    let stays = bench.asks(&Broken, &System::default(), |away| away.job(&what, added))?;
+    let stays = bench.asks(&Broken, &System::default(), |away| away.job(&what, added, None))?;
     assert!(matches!(stays, Err(Stays::Shut(why)) if why.contains("did not run: no words")));
     Ok(())
 }
