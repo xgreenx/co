@@ -107,6 +107,16 @@ impl Found {
         new.map(String::as_str).collect()
     }
 
+    /// `faults` found here, a line each, a file of the checkout by its path in it: one laid for a look has another folder at
+    /// the next.
+    pub fn listed(&self, faults: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+        let folder = format!("{}/", self.root.display());
+        let faults = faults.into_iter();
+        faults
+            .map(|fault| format!("\n- {}", fault.as_ref().replace(&folder, "")))
+            .collect()
+    }
+
     /// `fault` without the checkout's folder and the line of a file it names.
     fn said(&self, fault: &str) -> String {
         let fault = fault.replace(&self.root.display().to_string(), "");

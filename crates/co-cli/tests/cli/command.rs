@@ -926,6 +926,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "self-merge list",
                 "roles hook",
                 "roles sync",
+                "roles card",
                 "roles release --task T-0001",
                 "roles gen",
                 "roles check",

@@ -18,7 +18,7 @@ use co_run::{End, Entry, Lane, Runs, Seen, State};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, STORE_REST, Tell};
 use crate::listed::FirstFew;
 use crate::runwatch::JobLog;
 
@@ -216,6 +216,7 @@ impl RunEnds {
 }
 
 impl Duty for RunEnds {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "run-ends";
 
     type Told = RunEndsTold;
