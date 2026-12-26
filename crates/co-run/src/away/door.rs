@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use co_core::{Exited, Whole as _};
 
@@ -131,7 +132,9 @@ pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<()> {
     }
     // The wait goes without the lock, which the thread above needs to end the call.
     let exited = Exited::watch(&child.lock().whole());
-    exited.wait()?;
+    if let Ok(ended) = exited.within(Duration::MAX) {
+        ended?;
+    }
     let status = child.lock().whole().wait()?;
     told?;
     says.end(status.code().unwrap_or(-1))?;
