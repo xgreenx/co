@@ -231,9 +231,18 @@ jobs:
           build=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
             .jobs[] | select(.name == "Build") | .id')
           why=$(gh api "repos/$GH_REPO/check-runs/$build/annotations" --jq '.[].message')
-          echo "$why"
-          # One that gave way to a newer state ends in the same way.
-          if ! grep -qF 'was not acquired by Runner' <<< "$why"; then exit; fi
+          # GitHub's text is printed, never read as a command to the runner.
+          word=$(openssl rand -hex 16)
+          { echo "::stop-commands::$word"; echo "$why"; echo "::$word::"; }
+          case "$why" in
+            *'was not acquired by Runner'*) ;;
+            # It gave way to a newer state.
+            *'higher priority waiting request'*) exit ;;
+            *)
+              echo "::warning::no machine took the build, and GitHub's reason is none that this job knows: it is not tried again"
+              exit
+              ;;
+          esac
           newer=$(gh run list --workflow release.yml --branch main --limit 50 --json databaseId \
             --jq ".[].databaseId | select(. > $GITHUB_RUN_ID)")
           for run in $newer; do
