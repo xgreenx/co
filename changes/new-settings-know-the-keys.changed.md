@@ -1,1 +1,0 @@
-- **The settings that a new company begins with know every kind of key** that the day's reader had in a list of its own. Copy `[threads]` and `[notes]` of `sample/build/approvals.toml` into yours, or its day's reader stops at fewer of them than before.

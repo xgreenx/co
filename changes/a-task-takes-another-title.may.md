@@ -1,1 +1,0 @@
-- **A task takes another title:** `co task title <task> "<title>"`, for its manager or team lead.
