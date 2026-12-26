@@ -627,10 +627,6 @@ fn members_leave_the_login_what_merges_need() {
         clock.pass(SignedDuration::from_mins(1));
         let refused = reads.read("dev-1", &one, STOPS, on_ada).expect_err("a refusal");
         assert!(matches!(refused, ReadError::Over(Over::Left { .. })), "{refused}");
-        let own = reads.call("dev-1", STOPS).expect_err("a refusal");
-        assert!(matches!(own, ReadError::Over(Over::Left { .. })), "{own}");
-        let told = reads.call("dev-1", ReadLimits::default()).expect("it goes on");
-        assert!(matches!(told, Some(Over::Left { .. })), "{told:?}");
         let rate = read("api rate_limit").expect("a read");
         assert!(
             reads.read("dev-1", &rate, STOPS, on_ada).is_ok(),

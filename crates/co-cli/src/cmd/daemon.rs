@@ -946,7 +946,7 @@ impl Daemon {
         let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
         OwnersReads {
             lead: Arc::new(lead),
-            gh: (self.serves == Serves::Company).then(|| Arc::new(gh)),
+            gh: (self.serves == Serves::Company).then_some(gh),
             // A verdict waits for no limit of the App's.
             github: self
                 .serves

@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::Path;
 use std::slice;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use co_core::daemon::{Daemon, Route as _, Unanswered};
@@ -12,8 +11,8 @@ use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, ci_at, opened};
 use co_github::{
     Activity, Association, Cause, CheckStands, Committed, Compare, DaemonReads, FileDiff, Gh, GitHub, GitHubError,
-    GitHubReview, GitHubRoute, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged, Meter,
-    Note, OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
+    GitHubReview, GitHubRoute, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged, Note,
+    OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
     Settlement, Title, Told, Touched,
 };
 use serde_json::value::{RawValue, to_raw_value};
@@ -412,9 +411,9 @@ fn of_many_requests_the_daemon_is_asked_for_those_the_app_may_not_read() {
     assert_eq!(gh.tokens(), ["reads-acme"]);
 }
 
-/// Break: take a used-up count for a daemon that doesn't answer.
+/// Break: refuse with the daemon's no what the open login could read.
 #[test]
-fn an_open_login_reads_on_but_for_a_member_without_reads() {
+fn an_open_login_reads_on_where_the_daemon_does_not() {
     let gh = ScriptedGh::new(&[Answer::ok("[]")]);
     let open = |daemon| DaemonReads {
         app: gh.gh().app_alone(),
@@ -424,9 +423,6 @@ fn an_open_login_reads_on_but_for_a_member_without_reads() {
     let refused = open(Says(|| Err("not for you".to_owned())));
     assert_eq!(refused.reviews(&pr()).expect("its own"), Vec::new());
     assert_eq!(gh.tokens().len(), 1);
-    let spent = open(Says(|| Ok(Told::Spent("used up".to_owned()))));
-    let why = spent.reviews(&pr()).expect_err("no read left").to_string();
-    assert_eq!((why.as_str(), gh.tokens().len()), ("used up", 1));
 }
 
 /// A daemon that has no place for the first ask.
@@ -527,7 +523,7 @@ fn a_caller_names_neither_the_base_of_a_request_nor_a_head_it_left() {
         };
         ask.of(&daemon.0)
     };
-    assert!(matches!(read(&opened(pr(), HEAD)), Told::Read { .. }));
+    assert!(matches!(read(&opened(pr(), HEAD)), Told::Read(_)));
     let moved = read(&opened(pr(), OLDER));
     assert!(
         matches!(&moved, Told::Unread(Cause { why, answered: true, .. }) if why.contains("moved from")),
@@ -545,49 +541,4 @@ fn a_read_names_all_it_shows() {
     let link = |n: usize| format!("https://github.com/acme/r{n}/pull/1").parse().expect("a link");
     let prs: Vec<PullRequestRef> = (0..21).map(link).collect();
     assert_eq!(Read::Checks { prs }.repos().len(), 21);
-}
-
-/// Lets out as many calls as it holds.
-struct Purse(AtomicUsize);
-
-impl Meter for Purse {
-    fn call(&self) -> Result<(), String> {
-        let left = self
-            .0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1));
-        left.map(drop).map_err(|_| "used up".to_owned())
-    }
-}
-
-/// Break: count a list as one call, however many pages it has, follow a page without its count, or take the head off a
-/// page before its link is read.
-#[test]
-fn each_page_on_the_owners_login_is_a_call_of_its_own() {
-    let page = |next: &str, body: &str| Answer::ok(format!("HTTP/2.0 200 OK\r\nLink: {next}\r\n\r\n{body}"));
-    let next = "<https://api.github.com/repositories/1/pulls/7/reviews?page=2>; rel=\"next\"";
-    let last = "<https://api.github.com/repositories/1/pulls/7/reviews?page=1>; rel=\"prev\"";
-    let read = Read::Reviews { pr: pr() };
-    for (calls, whole) in [(2, true), (1, false), (0, false)] {
-        for hears_limits in [false, true] {
-            let gh = ScriptedGh::new(&[page(next, "[]"), page(last, "[]")]);
-            let github = match hears_limits {
-                true => gh.gh().hearing_limits(),
-                false => gh.gh(),
-            };
-            let told = read.of(&github.metered(Purse(AtomicUsize::new(calls))));
-            match whole {
-                true => assert!(matches!(told, Told::Read { .. }), "{told:?}"),
-                false => assert!(matches!(&told, Told::Spent(why) if why == "used up"), "{told:?}"),
-            }
-            assert_eq!(gh.tokens().len(), calls);
-        }
-    }
-}
-
-/// Break: count what the App reads on its own limit.
-#[test]
-fn the_apps_calls_ask_no_meter() {
-    let gh = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
-    let github = gh.gh().reading_with(Installed).metered(Purse(AtomicUsize::new(0)));
-    assert_eq!(github.repo_default_branch(&repo("acme/r")).expect("the App's"), "main");
 }

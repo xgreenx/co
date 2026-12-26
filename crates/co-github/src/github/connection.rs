@@ -37,7 +37,7 @@ const BODY: usize = 64 * 1024 * 1024;
 /// How many redirects one read follows.
 const REDIRECTS: usize = 3;
 /// How many pages one read follows: GitHub's longest list, a pull request's files, has 30 of them.
-pub(crate) const PAGES: usize = 100;
+const PAGES: usize = 100;
 
 /// Where the reads go, whom they trust and how long they wait.
 #[derive(Clone, Debug)]
@@ -254,18 +254,8 @@ impl Head {
 
     /// The next page's address.
     fn next(&self) -> Option<&str> {
-        Links(self.link.as_deref()?).next()
-    }
-}
-
-/// The `Link` head of an answer.
-pub(crate) struct Links<'a>(pub(crate) &'a str);
-
-impl<'a> Links<'a> {
-    /// The next page's address.
-    pub(crate) fn next(&self) -> Option<&'a str> {
         // An address may hold a comma itself: each link goes from one `<` to the next.
-        let mut links = self.0.split('<').filter_map(|link| link.split_once('>'));
+        let mut links = self.link.as_deref()?.split('<').filter_map(|link| link.split_once('>'));
         let (address, _) = links.find(|(_, about)| about.contains("rel=\"next\""))?;
         Some(address)
     }

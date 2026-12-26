@@ -22,7 +22,6 @@ mod graphql;
 mod listed;
 pub mod login;
 pub mod merging;
-pub mod meter;
 pub mod mirror;
 pub mod object;
 pub mod pause;

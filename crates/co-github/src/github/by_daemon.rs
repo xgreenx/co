@@ -48,12 +48,7 @@ impl Route for GitHubRoute {
 #[serde(rename_all = "snake_case")]
 pub enum Told {
     /// What the method of [`GitHub`] gives that the read names.
-    Read {
-        /// The answer.
-        answer: Box<RawValue>,
-        /// The limit that the member's reads are past, for the member.
-        past: Option<String>,
-    },
+    Read(Box<RawValue>),
     /// GitHub's list is cut short, as [`GitHubError::Capped`] says.
     Capped {
         /// The list.
@@ -65,8 +60,6 @@ pub enum Told {
     },
     /// The read failed.
     Unread(Cause),
-    /// The member has no read left for now, and why.
-    Spent(String),
     /// As many of the member's reads run as may at once. The answer comes at once, so that who waits holds no connection.
     Full,
 }
@@ -75,7 +68,6 @@ impl From<GitHubError> for Told {
     fn from(error: GitHubError) -> Told {
         match error {
             GitHubError::Capped { what, listed, cap } => Told::Capped { what, listed, cap },
-            GitHubError::Spent(why) => Told::Spent(why),
             error => Told::Unread(Cause::from(&error)),
         }
     }
@@ -333,10 +325,7 @@ impl Read {
 
 impl Told {
     fn whole(answer: &impl Serialize) -> Result<Told> {
-        Ok(Told::Read {
-            answer: to_raw_value(answer).map_err(GitHubError::untold)?,
-            past: None,
-        })
+        Ok(Told::Read(to_raw_value(answer).map_err(GitHubError::untold)?))
     }
 }
 
@@ -463,20 +452,10 @@ impl Told {
     /// The answer as the type of the method it was asked for.
     fn read<T: DeserializeOwned>(self) -> Result<T> {
         match self {
-            Told::Read { answer, past } => {
-                if let Some(past) = past {
-                    tracing::warn!("co: {past}");
-                }
-                serde_json::from_str(answer.get()).map_err(GitHubError::untold)
-            }
+            Told::Read(answer) => serde_json::from_str(answer.get()).map_err(GitHubError::untold),
             Told::Full => Err(GitHubError::untold("as many of your reads run as may at once")),
             Told::Capped { what, listed, cap } => Err(GitHubError::Capped { what, listed, cap }),
             Told::Unread(cause) => Err(GitHubError::Told(cause)),
-            Told::Spent(why) => Err(GitHubError::Told(Cause {
-                why,
-                answered: true,
-                limited: false,
-            })),
         }
     }
 }

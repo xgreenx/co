@@ -72,12 +72,7 @@ impl Desk {
         Desk {
             reads: OwnersReads {
                 lead: lead.clone(),
-                gh: Some(Arc::new(OwnersGh::of(
-                    Echo,
-                    SystemClock,
-                    "gh".into(),
-                    "/home/ada".into(),
-                ))),
+                gh: Some(OwnersGh::of(Echo, SystemClock, "gh".into(), "/home/ada".into())),
                 github: github.gh(),
                 build: Build::at(build.path()),
                 installed: Installed {
@@ -209,7 +204,7 @@ fn the_settings_say_how_many_reads_there_are_and_whether_more_are_refused() {
 fn a_read_of_cos_own_has_the_same_bounds() {
     let desk = Desk::new();
     let own = desk.own(process::id(), &trunk("ada/company"));
-    assert!(matches!(own, Ok(Told::Read { .. })), "{own:?}");
+    assert!(matches!(own, Ok(Told::Read(_))), "{own:?}");
     let outside = desk.own(process::id(), &trunk("eve/secret"));
     assert!(
         outside.as_ref().is_err_and(|why| why.contains("eve/secret")),
@@ -232,33 +227,4 @@ fn a_read_of_cos_own_has_the_same_bounds() {
     other.wait().expect("it ends");
     let why = refused.expect_err("a refusal");
     assert!(why.contains("the installed co alone"), "{why}");
-}
-
-/// Break: give each route a count of its own, or let a member or a lead not hear of a limit that a read is past.
-#[test]
-fn both_routes_share_a_members_reads() {
-    let desk = Desk::new();
-    let settings = |stops: bool| {
-        let text = format!("[reads]\nan_hour = 2\nstops = {stops}\n");
-        fs::write(desk.build.path().join("budget.toml"), text).expect("the settings");
-    };
-    let past = || match desk.own(process::id(), &trunk("ada/company")) {
-        Ok(Told::Read { past, .. }) => past,
-        other => panic!("{other:?}"),
-    };
-    settings(false);
-    assert!(matches!(desk.ask(process::id(), &VIEW), Ok(Answered::Shown(_))));
-    assert_eq!(past(), None);
-    let told = past().expect("a word to the member");
-    assert!(told.contains("past the 2 reads an hour"), "{told}");
-    assert!(past().is_some());
-    let heard = desk.lead.0.lock().expect("the messages").clone();
-    assert!(matches!(heard.as_slice(), [one] if one.ends_with(&told)), "{heard:?}");
-
-    settings(true);
-    let spent = desk.own(process::id(), &trunk("ada/company"));
-    assert!(
-        matches!(&spent, Ok(Told::Spent(why)) if why.contains("past the 2 reads an hour")),
-        "{spent:?}"
-    );
 }

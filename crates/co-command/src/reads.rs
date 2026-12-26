@@ -1014,7 +1014,7 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     }
 
     /// Whether a team lead has not heard of `member` within the hour, and does now.
-    pub fn tells_lead(&self, member: &str) -> bool {
+    fn tells_lead(&self, member: &str) -> bool {
         let now = self.clock.now();
         let mut members = self.members.lock().whole();
         let spent = members.entry(member.to_owned()).or_default();
@@ -1026,7 +1026,7 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     }
 
     /// Lets a read of `member` that shows `repos` run until the answer is dropped, where [`OwnersGh::read`] would read
-    /// each of them. Its calls count by [`OwnersGh::call`].
+    /// each of them.
     pub fn allow<'a>(
         &'a self,
         member: &'a str,
@@ -1038,12 +1038,6 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             self.shows(repo, &installed)?;
         }
         Ok(running)
-    }
-
-    /// Counts one more call of `member` before it goes out, and tells the limit it is past; refused where that stops.
-    pub fn call(&self, member: &str, limits: ReadLimits) -> Result<Option<Over>, ReadError> {
-        let counted = self.count(member, 1, limits)?;
-        Ok(counted.or(self.leaves_enough(limits)?))
     }
 
     /// An error unless a member may read `repo`: the App is on its account, or everybody may.
@@ -1085,7 +1079,8 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             if parts.len() >= MOST / PAGE || self.clock.now() >= ends {
                 return Err(ReadError::More);
             }
-            *over = over.or(self.call(member, limits)?);
+            let counted = self.count(member, 1, limits)?;
+            *over = over.or(counted).or(self.leaves_enough(limits)?);
         }
     }
 

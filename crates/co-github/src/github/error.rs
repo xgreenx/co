@@ -182,9 +182,6 @@ pub enum GitHubError {
     /// A read that co's daemon made for this process failed.
     #[error("{}", .0.why)]
     Told(Cause),
-    /// Not asked: the one it is read for has no call left on the owner's login.
-    #[error("{0}")]
-    Spent(String),
     /// Not asked: it takes the owner's login of GitHub, which this process does not use.
     #[error("it takes the owner's login of GitHub, which is closed to this process")]
     OwnersLogin,
