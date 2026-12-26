@@ -1,0 +1,1 @@
+- **A start of the daemon no longer uses up GitHub's hourly limit.** Whether the program that serves holds each merge was one call for each of them, twice over. The daemon's own copy of the repository now answers for all.

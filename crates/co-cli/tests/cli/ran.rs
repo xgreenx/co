@@ -1,6 +1,6 @@
 //! `co` run as a program, and a home to run it under.
 
-use std::io::Write as _;
+use std::io::{self, ErrorKind, Write};
 use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
@@ -11,6 +11,19 @@ pub(crate) fn short_home() -> TempDir {
         .prefix("co")
         .tempdir_in("/tmp")
         .expect("a short home")
+}
+
+/// An output whose reader is gone.
+pub(crate) struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// How a run of `co` ended.

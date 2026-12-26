@@ -45,7 +45,7 @@ use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
 use co_messages::queue::{HeldPr, HoldsRoute, Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk};
 use co_review::company::{Assignment, Company, Took};
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -171,6 +171,12 @@ impl TellsQuestions for crate::Company<'_> {
     }
 }
 
+impl TellsStages for &crate::Company<'_> {
+    fn stages(&self) -> Option<Stages> {
+        crate::Company::stages(self, None).ok()
+    }
+}
+
 impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
@@ -219,6 +225,7 @@ impl crate::Company<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
             questions: Box::new(self),
+            stages: Box::new(self),
         })
     }
 

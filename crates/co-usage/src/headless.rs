@@ -11,7 +11,8 @@ use serde::Deserialize;
 use crate::tokens::Tokens;
 
 /// The switches that keep the user's own context out of a session's first request, beside `--setting-sources ""`.
-const SWITCHES: [&str; 3] = [
+const SWITCHES: [&str; 4] = [
+    "CLAUDE_CODE_DISABLE_ATTACHMENTS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
@@ -61,7 +62,7 @@ impl Headless<'_> {
             Some((name.clone(), value.clone()))
         });
         let switches = SWITCHES.map(|name| (name.into(), "1".into()));
-        Env(kept.chain(switches).collect()).attaching_nothing()
+        Env(kept.chain(switches).collect())
     }
 }
 

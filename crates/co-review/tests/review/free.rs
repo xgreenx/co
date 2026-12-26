@@ -8,7 +8,7 @@ use co_fixtures::tasks::pull;
 use co_review::company::Took;
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome, Refused as _};
+use crate::fixture::{Desk, Outcome, Refused as _, also};
 
 /// The head of a plan's table.
 const HEAD: &str = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n";
@@ -143,7 +143,7 @@ fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Out
         desk.free_to("dev-a")?,
         format!("Free for you, the one to take first at the top:\n- `co take {task} Later`: Bake more")
     );
-    desk.co("dev-a").take(desk.id(), "Later")?;
+    desk.co("dev-a").take(desk.id(), also("Later"))?;
     Ok(())
 }
 
@@ -158,7 +158,7 @@ fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
     fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
     let first = "Free for you, the one to take first at the top:";
     let free = format!("- `co take {task} B`: Two");
-    assert_eq!(desk.free_to("dev-b")?, format!("{first}\n{free}"));
+    assert_eq!(desk.free_to("dev-b")?, "No row is free for you now.", "it has its own");
     assert_eq!(
         desk.free_to("dev-a")?,
         format!("{first}\n{free}\n- `co take {task} A`: One (It names dev-b, who has not begun it.)")

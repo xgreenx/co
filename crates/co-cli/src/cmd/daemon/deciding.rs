@@ -86,6 +86,7 @@ impl Decides for LedgerDecides {
                 carry: Box::new(None::<Carry<'_>>),
                 holds: Box::new(Untold),
                 questions: Box::new(Untold),
+                stages: Box::new(Untold),
             };
             // The decision stands; its page is printed again with the task's next change.
             if let Err(error) = company.print_decisions(write, about.task.as_str()) {
