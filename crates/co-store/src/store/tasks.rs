@@ -159,7 +159,7 @@ impl ReadStore {
         for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
             let path = self.root.join(&id).join(CURRENT);
             let read = match fs::metadata(&path) {
-                Ok(file) if file.is_file() => FileStamp::try_from(&file).map(Some),
+                Ok(file) if file.is_file() => FileStamp::told_by(&file).map(Some),
                 Ok(_) => Ok(None),
                 // A name that is no folder holds no log.
                 Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
