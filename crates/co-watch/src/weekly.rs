@@ -28,10 +28,10 @@ use co_messages::{
 use co_run::Runs;
 use co_store::{
     called::called,
+    stamp::UtcDay as _,
     store::ReadStore,
     task::Tasks as _,
 };
-use co_usage::stamp::UtcDay as _;
 use jiff::{
     Timestamp,
     civil::{

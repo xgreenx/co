@@ -39,7 +39,7 @@ use co_github::{
     Times,
 };
 use co_messages::messages::record::Wake;
-use co_usage::stamp::UtcDay as _;
+use co_store::stamp::UtcDay as _;
 use jiff::{
     SignedDuration,
     Timestamp,

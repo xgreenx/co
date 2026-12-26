@@ -1,5 +1,7 @@
 //! The steps in which a row of a plan is built: who writes them, how many there are, and who says that one is done.
 
+use std::fmt;
+
 use co_core::{
     At,
     MANAGER,
@@ -39,6 +41,39 @@ use crate::{
         Rewrite,
     },
 };
+
+/// A row whose steps hold more than one merge to come, so more than one request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Apart {
+    row: Subtask,
+    merges: usize,
+}
+
+impl Apart {
+    /// `row` with `steps`, where several merges are still to come.
+    pub fn of(row: &Subtask, steps: &Steps) -> Option<Apart> {
+        let merges = steps.merges_left();
+        (merges > 1).then(|| Apart {
+            row: row.clone(),
+            merges,
+        })
+    }
+}
+
+impl fmt::Display for Apart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Apart { row, merges } = self;
+        writeln!(
+            f,
+            "{row} has {merges} open steps `merged:`. Does it need more than one request? Then each is a row of its own, which \
+             the {:#} writes with `co plan row {}/<new row> --below {} …`: two members build them at once. One that needs \
+             another names it in its `after` cell.",
+            called(TEAM_LEAD),
+            row.task,
+            row.row
+        )
+    }
+}
 
 /// The steps of a row after a write.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +176,8 @@ impl Company<'_> {
         Ok(steps.of_row(&row.row).cloned().unwrap_or_default())
     }
 
-    /// Refused where a row of `points` has another number of steps than `list`, or one of them holds a credential.
+    /// Refused where a row of `points` has another number of steps than `list`, its last one lasts, or one of them holds a
+    /// credential.
     fn fits(
         &self,
         row: &Subtask,
@@ -155,6 +191,15 @@ impl Company<'_> {
                 list.iter().len(),
                 wanted.start(),
                 wanted.end()
+            )));
+        }
+        if let Some(step) = list.look()
+            && let Some(span) = step.lasts()
+        {
+            return Err(Refusal::new(format!(
+                "the last step of {row} takes `{span}`: {step}\nA row ends with one look at it live. Measure on a copy or a \
+                 trial daemon, in a step before the merge, and let the last step say what one look shows. What only time \
+                 shows is a reminder, which holds no row: `co remind add <YYYY-MM-DD> \"<what to see>\" --row {row}`"
             )));
         }
         list.iter()
@@ -272,6 +317,31 @@ impl Company<'_> {
             Some((from.row, left.clone()))
         });
         Ok(left.collect())
+    }
+
+    /// The rows that the write `planned` of a plan of `task` opened with steps for more than one request.
+    pub fn apart(
+        &self,
+        task: &TaskId,
+        planned: &Planned,
+    ) -> Result<Vec<Apart>, CompanyError> {
+        if planned.file != HandFile::Plan {
+            return Ok(Vec::new());
+        }
+        let before = Plan::from(planned.before.as_str());
+        let new = Plan::from(planned.after.as_str()).new_rows(&before);
+        if new.is_empty() {
+            return Ok(Vec::new());
+        }
+        let steps = RowSteps::of(&**self.store, task.as_str())?;
+        let apart = new.iter().filter_map(|row| {
+            let named = Subtask {
+                task: task.clone(),
+                row: row.id().to_owned(),
+            };
+            Apart::of(&named, steps.of_row(row.id())?)
+        });
+        Ok(apart.collect())
     }
 
     /// The done steps that `lines`, which `write` is about to add to `task`, take out of its rows, each with its row.

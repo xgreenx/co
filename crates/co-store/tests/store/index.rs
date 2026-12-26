@@ -222,11 +222,18 @@ fn ids<'t>(tasks: impl IntoIterator<Item = &'t Task>) -> Vec<&'t str> {
     tasks.into_iter().map(|task| task.id.as_str()).collect()
 }
 
-/// The tasks that link the pull request `url`.
-fn linking<'i>(index: &'i Index, url: &str) -> Vec<&'i str> {
-    ids(index
-        .tasks()
-        .filter(|task| task.prs.contains_key(&pull(url))))
+/// The tasks behind a pull request.
+trait Linking {
+    /// The tasks that link the pull request `url`.
+    fn linking(&self, url: &str) -> Vec<&str>;
+}
+
+impl Linking for Index {
+    fn linking(&self, url: &str) -> Vec<&str> {
+        ids(self
+            .tasks()
+            .filter(|task| task.prs.contains_key(&pull(url))))
+    }
 }
 
 /// A log cut into parts reads as the whole one, on the disk and by the kept index, at each moment of a cut. Breaks: leave
@@ -520,7 +527,7 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     logs.add("T-0001", head)?;
     let index = logs.updated()?;
     let added = "https://github.com/ada/company/pull/11";
-    assert_eq!(linking(&index, added), Vec::<&str>::new());
+    assert_eq!(index.linking(added), Vec::<&str>::new());
     assert_eq!(
         (ids(index.open()), index.broken().len()),
         (vec!["T-0001"], 0),
@@ -528,7 +535,7 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     );
     logs.add("T-0001", &format!("{tail}\n"))?;
     let index = logs.updated()?;
-    assert_eq!(linking(&index, added), ["T-0001"]);
+    assert_eq!(index.linking(added), ["T-0001"]);
     Ok(())
 }
 
@@ -544,7 +551,7 @@ fn a_log_written_over_is_folded_again() -> Outcome {
     fs::write(&renamed, text.replace("company/pull/9", "company/pull/8"))?;
     fs::rename(&renamed, &log)?;
     let index = logs.updated()?;
-    assert_eq!(linking(&index, URL), Vec::<&str>::new());
+    assert_eq!(index.linking(URL), Vec::<&str>::new());
     let first = text
         .lines()
         .next()
@@ -609,7 +616,7 @@ fn a_last_line_with_bytes_that_are_no_utf8_folds() -> Outcome {
     logs.updated()?;
     logs.write("T-0001", &[("local_member", linked(URL))])?;
     let index = logs.updated()?;
-    assert_eq!(linking(&index, URL), ["T-0001"]);
+    assert_eq!(index.linking(URL), ["T-0001"]);
     Ok(())
 }
 

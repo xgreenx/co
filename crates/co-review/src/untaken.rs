@@ -26,7 +26,7 @@ use crate::{
     company::{
         Company,
         CompanyError,
-        not_one,
+        NotOne as _,
     },
     next_piece::OFFERED,
 };
@@ -142,7 +142,7 @@ impl Company<'_> {
         store.write(|write| {
             let named = write.plan(task.as_str())?.named(words);
             let [row] = &named[..] else {
-                return Err(not_one(task, words, &named).into());
+                return Err(task.not_one(words, &named).into());
             };
             if row.free_for().is_none() {
                 let refused = format!(

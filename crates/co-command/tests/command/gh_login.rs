@@ -206,9 +206,16 @@ impl<'a> Write<'a> {
     }
 }
 
-/// The token gh runs with, if any.
-fn token(env: &Env) -> Option<&OsStr> {
-    env.0.get(OsStr::new("GH_TOKEN")).map(OsString::as_os_str)
+/// The token that gh is started with.
+trait GhToken {
+    /// The token gh runs with, if any.
+    fn gh_token(&self) -> Option<&OsStr>;
+}
+
+impl GhToken for Env {
+    fn gh_token(&self) -> Option<&OsStr> {
+        self.0.get(OsStr::new("GH_TOKEN")).map(OsString::as_os_str)
+    }
 }
 
 /// A call that writes on issues and pull requests alone gets a token that writes no code. Break: name `ready` among
@@ -278,7 +285,7 @@ fn reads_merges_and_shell_aliases_run_on_the_owners_login() {
             .env(args, &[("GH_TOKEN", "mine")], &app)
             .expect("an environment");
         assert_eq!(
-            token(&env),
+            env.gh_token(),
             None,
             "{args:?} runs on the owner's login, without the member's token"
         );
@@ -318,11 +325,15 @@ fn a_read_the_app_sees_whole_runs_with_its_reading_token() {
         let env = folder
             .env(args, &[("GH_TOKEN", "mine")], &app)
             .expect("an environment");
-        assert_eq!(token(&env), Some(OsStr::new("reads-ada")), "{args:?}");
+        assert_eq!(env.gh_token(), Some(OsStr::new("reads-ada")), "{args:?}");
         let env = folder
             .env(args, &[], &NoInstallation)
             .expect("an environment");
-        assert_eq!(token(&env), None, "{args:?} where the App is not installed");
+        assert_eq!(
+            env.gh_token(),
+            None,
+            "{args:?} where the App is not installed"
+        );
     }
     assert_eq!(
         app.asked.borrow().as_slice(),
@@ -355,7 +366,7 @@ fn a_read_the_app_sees_a_part_of_runs_on_the_owners_login() {
         let env = folder
             .env(args, &[], &App::default())
             .expect("an environment");
-        assert_eq!(token(&env), None, "{args:?}");
+        assert_eq!(env.gh_token(), None, "{args:?}");
     }
 }
 
@@ -374,7 +385,7 @@ fn a_read_that_names_its_repository_takes_no_other_account() {
         let env = folder
             .env(args, &given, &App::default())
             .expect("an environment");
-        assert_eq!(token(&env), Some(OsStr::new(reads)), "{args:?}");
+        assert_eq!(env.gh_token(), Some(OsStr::new(reads)), "{args:?}");
     }
 }
 
@@ -387,7 +398,7 @@ fn a_watch_starts_with_a_new_token() {
     let env = folder
         .env(&args, &[], &App::default())
         .expect("an environment");
-    assert_eq!(token(&env), Some(OsStr::new("reads-ada-for-an-hour")));
+    assert_eq!(env.gh_token(), Some(OsStr::new("reads-ada-for-an-hour")));
 }
 
 #[test]
@@ -431,7 +442,12 @@ fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_th
             .env(call.args, call.given, &app)
             .expect("an environment");
         let expected = format!("app-token-for-{}", call.repo);
-        assert_eq!(token(&env), Some(OsStr::new(&expected)), "{:?}", call.args);
+        assert_eq!(
+            env.gh_token(),
+            Some(OsStr::new(&expected)),
+            "{:?}",
+            call.args
+        );
     }
     let asked = [
         "owner/named",
@@ -512,12 +528,12 @@ fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write
                 .expect("an environment")
         };
         assert_eq!(
-            token(&env(&["run", "list"])),
+            env(&["run", "list"]).gh_token(),
             expected.map(OsStr::new),
             "{config:?}"
         );
         assert_eq!(
-            token(&env(&comment)),
+            env(&comment).gh_token(),
             Some(OsStr::new("app-token-for-owner/asked"))
         );
     }
@@ -599,7 +615,7 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
         let env = folder
             .env(args, &[("GH_TOKEN", "mine")], &app)
             .expect("gh auth status runs");
-        assert_eq!(token(&env), None, "{args:?} runs on the owner's login");
+        assert_eq!(env.gh_token(), None, "{args:?} runs on the owner's login");
     }
     assert_eq!(
         app.asked.borrow().as_slice(),
@@ -663,7 +679,7 @@ fn gh_config_runs_only_list_and_get_of_the_keys_gh_documents() {
         let env = folder
             .env(args, &[("GH_TOKEN", "mine")], &app)
             .expect("a documented key's read runs");
-        assert_eq!(token(&env), None, "{args:?} runs on the owner's login");
+        assert_eq!(env.gh_token(), None, "{args:?} runs on the owner's login");
     }
 }
 
@@ -855,7 +871,7 @@ fn a_write_runs_on_the_login_the_company_names_for_its_act() {
         let env = folder
             .env_by(&acts, args, &[], &App::default())
             .expect("an environment");
-        assert_eq!(token(&env), expected.map(OsStr::new), "{args:?}");
+        assert_eq!(env.gh_token(), expected.map(OsStr::new), "{args:?}");
     }
 }
 
@@ -883,7 +899,7 @@ fn a_gh_api_call_that_merges_nothing_keeps_the_apps_token() {
             .env(args, &[], &App::default())
             .expect("an environment");
         assert_eq!(
-            token(&env),
+            env.gh_token(),
             Some(OsStr::new("app-token-for-o/r")),
             "{args:?}"
         );
@@ -967,7 +983,10 @@ fn a_call_that_may_name_another_repository_runs_as_the_app() {
         let env = folder
             .env_by(&acts, args, &given, &App::default())
             .expect("an environment");
-        assert!(token(&env).is_some(), "{args:?} runs on the owner's login");
+        assert!(
+            env.gh_token().is_some(),
+            "{args:?} runs on the owner's login"
+        );
     }
 }
 
@@ -1228,7 +1247,7 @@ fn without_an_app_every_write_runs_on_the_login_gh_holds() {
         let env = folder
             .env_by(&none, args, &[], &app)
             .expect("an environment");
-        assert_eq!(token(&env), None, "{args:?}");
+        assert_eq!(env.gh_token(), None, "{args:?}");
     }
     assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0]);
 }
@@ -1268,7 +1287,7 @@ fn a_closed_login_stops_no_write_of_the_app() {
         .env(&args, &given, &App::default())
         .expect("an environment");
     assert_eq!(settings(&closed), Some("/var/empty".into()));
-    assert_eq!(token(&closed), Some(OsStr::new("app-token-for-o/r")));
+    assert_eq!(closed.gh_token(), Some(OsStr::new("app-token-for-o/r")));
 }
 
 /// Breaks: leave a read that the daemon doesn't run without any login, or give it the App's while the owner's is open;
@@ -1300,13 +1319,13 @@ fn a_closed_login_leaves_a_read_the_app_s() {
             let env = folder.env(args, &[("HOME", &name)], &App::default());
             let env = env.unwrap_or_else(|e| panic!("{args:?}: {e}"));
             let given = (mode == 0).then_some(OsStr::new(reads));
-            assert_eq!(token(&env), given, "{mode:o} {args:?}");
+            assert_eq!(env.gh_token(), given, "{mode:o} {args:?}");
         }
         for args in elsewhere {
             let env = folder.env(args, &[("HOME", &name)], &OnlyOn("o"));
             let env = env.unwrap_or_else(|e| panic!("{args:?}: {e}"));
             let given = (mode == 0).then_some(OsStr::new("reads-o"));
-            assert_eq!(token(&env), given, "{mode:o} {args:?}");
+            assert_eq!(env.gh_token(), given, "{mode:o} {args:?}");
         }
     }
 }

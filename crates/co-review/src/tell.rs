@@ -5,14 +5,14 @@ use co_core::{
     Told,
     attached::Attached,
 };
-use co_store::task::{
-    Task,
-    Tasks as _,
+use co_store::{
+    stamp::UtcDay as _,
+    task::{
+        Task,
+        Tasks as _,
+    },
 };
-use jiff::{
-    Timestamp,
-    tz::TimeZone,
-};
+use jiff::Timestamp;
 
 use crate::company::{
     Company,
@@ -41,12 +41,11 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id)?;
             self.takes_note(&task, &told)?;
-            let day = |moment: Timestamp| moment.to_zoned(TimeZone::UTC).date();
-            let today = day(write.now());
+            let today = write.now().utc_day();
             let member = task.member_of(&self.session);
-            let again = task
-                .notes()
-                .any(|note| Some(note.by) == member && day(note.at.into()) == today);
+            let again = task.notes().any(|note| {
+                Some(note.by) == member && Timestamp::from(note.at).utc_day() == today
+            });
             self.append(write, task_id, told.into(), None)?;
             Ok(again)
         })

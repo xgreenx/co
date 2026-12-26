@@ -501,7 +501,7 @@ impl FromStr for Known {
 co_core::as_text!(Known);
 
 /// Refuses `texts` when one holds a credential `approvals` names.
-pub(crate) fn refuse_secret<'a>(
+pub fn refuse_secret<'a>(
     texts: impl IntoIterator<Item = &'a str>,
     approvals: &Approvals,
 ) -> Result<(), Refusal> {

@@ -8,6 +8,8 @@ use std::{
 
 use co_core::{
     PrOutside,
+    PrRow,
+    PrSettled,
     PrState,
     Sha,
     Subject,
@@ -27,6 +29,7 @@ use co_fixtures::{
         FakeGitHub,
     },
     tasks::{
+        BASE_TIP,
         HEAD,
         REPO,
         URL,
@@ -36,6 +39,8 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    Compare,
+    FileDiff,
     PR_FILES,
     RollupState,
 };
@@ -53,6 +58,7 @@ use co_review::{
         Live,
         Reads,
     },
+    look::LookWords,
     merge::MergeRequest,
     verdict::Judgment,
 };
@@ -1078,6 +1084,92 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     Ok(())
 }
 
+/// Whoever looks at a row at the end knows how from the request on. Breaks: open a request with a row that nobody said how to
+/// see live; ask it of a row that changes no program, or that ended; let one row's words stand for another, or replace them;
+/// take the words of a member for another's row, or of a request that closed unmerged; or write twice what is said again.
+#[test]
+fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live()
+-> Outcome {
+    let case = Case::open("told")?;
+    std::fs::write(
+        case.desk.path("plan.md"),
+        "| task | owner | state |\n|---|---|---|\n\
+         | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+         | Door: it is red | dry-peer (took; was free (developer)) | open |\n\
+         | Words: the price list [no build] | dry-developer | open |\n\
+         | Roof: it is dry | dry-developer | done |\n",
+    )?;
+    let id = case.desk.id();
+    let of_rows = |row: &str, beside: &[&str]| {
+        let named = PrRow {
+            url: pull(URL),
+            row: row.to_owned(),
+            beside: beside.iter().map(|&row| row.to_owned()).collect(),
+        };
+        case.desk.write_as("local_developer", named)
+    };
+    let pr = case.github.prs.get(URL).ok_or("the request")?;
+    let stays = || case.desk.co("developer").stays_draft(&case.github, pr);
+    let say = |key: &str, rows: &[&str], how: &str| -> Outcome {
+        let words = LookWords {
+            how: how.parse()?,
+            shows: "one key".parse()?,
+        };
+        let rows: Vec<String> = rows.iter().map(|&row| row.to_owned()).collect();
+        Ok(case.desk.co(key).say_look(id, &pull(URL), &rows, &words)?)
+    };
+    let task = || case.desk.store().load(&case.desk.task);
+    let how = |row: &str| -> Outcome<Option<String>> {
+        Ok(task()?.look_of(row).map(|look| look.how.clone()))
+    };
+    case.link("developer", Some(&ANSWERS))?;
+    of_rows("Words", &["Roof"])?;
+    assert_eq!(stays()?, None, "nothing of it is to be seen live");
+
+    of_rows("Lock", &["Door", "Words"])?;
+    let why = stays()?.ok_or("it is open")?;
+    let asked: Vec<&str> = why
+        .lines()
+        .filter_map(|line| line.split('`').next())
+        .collect();
+    assert_eq!(
+        asked[1..],
+        ["- Lock, dry-developer's: ", "- Door, dry-peer's: "],
+        "{why}"
+    );
+    assert!(say("developer", &[], "shop lock").is_err(), "which row?");
+    assert!(
+        say("peer", &["Lock"], "shop lock").is_err(),
+        "another's row"
+    );
+    assert!(
+        say("developer", &["Roof"], "shop roof").is_err(),
+        "no row of it"
+    );
+
+    say("developer", &["Lock"], "shop lock")?;
+    let left = case.desk.co("developer").asks_looks(id, &pull(URL))?;
+    assert!(
+        left.contains("- Door") && !left.contains("- Lock"),
+        "{left}"
+    );
+    say("peer", &["Door"], "the door")?;
+    assert_eq!(stays()?, None);
+    let events = task()?.events.len();
+    say("peer", &["Door"], "the door")?;
+    assert_eq!(task()?.events.len(), events, "said twice, written once");
+    assert_eq!(how("Lock")?.as_deref(), Some("shop lock"));
+    assert_eq!(how("Door")?.as_deref(), Some("the door"));
+
+    let closed = PrSettled {
+        url: pull(URL),
+        state: PrState::Closed,
+    };
+    case.desk.write_as("local_developer", closed)?;
+    assert_eq!(how("Lock")?, None);
+    Ok(())
+}
+
 /// Breaks: ask the author from outside by `co pr link`, or hold its request back as a draft; let the approve or the merge
 /// wait for its answers; or record an answer or a judgement of one.
 #[test]
@@ -1261,6 +1353,225 @@ fn a_file_github_gives_no_patch_of_is_named() -> Outcome {
         said,
         "not read for the questions: src/net.rs, GitHub gives no patch\n"
     );
+    Ok(())
+}
+
+/// Breaks: name the file as unread where the repository's copy holds its patch, or take the copy's word on another head.
+#[test]
+fn a_patch_that_github_leaves_out_comes_from_the_copy() -> Outcome {
+    let with_patches = Case::open("told")?.link("developer", None)?;
+    let mut case = Case::open("told")?;
+    let patch = case.github.patches.remove("src/net.rs");
+    let file = FileDiff {
+        filename: "src/net.rs".to_owned(),
+        status: "added".to_owned(),
+        previous_filename: None,
+        blob: None,
+        changes: 4,
+        patch,
+    };
+    let compare = Compare {
+        files: vec![file],
+        merge_base: BASE_TIP.to_owned(),
+    };
+    let base = commit_id(BASE_TIP).to_string();
+    let ends = (base, case.head.to_string());
+    case.github.compares.insert(ends, compare);
+    assert_eq!(case.link("developer", None)?, with_patches);
+    Ok(())
+}
+
+/// Breaks: take a compare that lacks more patches in place of the list; or ask for one because of a file that
+/// only moved, or of a picture.
+#[test]
+fn the_copy_only_fills_what_the_list_lacks() -> Outcome {
+    let mut case = Case::open("told")?;
+    let whole = case.link("developer", None)?;
+    let github = &mut case.github;
+    github.add(URL, HEAD, &["src/net.rs", "src/moved.rs", "sign.png"]);
+    let old = "src/old.rs".to_owned();
+    github.renamed.insert("src/moved.rs".to_owned(), old);
+    github.take_calls();
+    assert_eq!(case.link("developer", None)?, whole);
+    assert!(!case.github.take_calls().contains_key("compare"));
+
+    let github = &mut case.github;
+    github.add(URL, HEAD, &["src/net.rs", "src/far.rs"]);
+    let bare = ["src/net.rs", "src/far.rs"].map(|name| FileDiff {
+        filename: name.to_owned(),
+        status: "modified".to_owned(),
+        previous_filename: None,
+        blob: None,
+        changes: 0,
+        patch: None,
+    });
+    let compare = Compare {
+        files: bare.into(),
+        merge_base: BASE_TIP.to_owned(),
+    };
+    let ends = (commit_id(BASE_TIP).to_string(), case.head.to_string());
+    case.github.compares.insert(ends, compare);
+    let said = case.weigh("peer", &[], &[])?.said;
+    assert!(said.contains("src/net.rs:2 `http.get(first);`"), "{said}");
+    Ok(())
+}
+
+/// Breaks: ask about a call that a formatter only broke anew; or pass over a call whose code changed.
+#[test]
+fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
+    // Each is the line before, those after, and whether the code is the same.
+    let changes: &[(&str, &[&str], bool)] = &[
+        (
+            "http.get(first, second);",
+            &["http.get(", "    first,", "    second,", ");"],
+            true,
+        ),
+        ("http.get(first);", &["http", "    .get(first);"], true),
+        ("http.get(first)", &["http.get(", "    first,", ")"], true),
+        ("http.get([1, 2]);", &["http.get([", "  1, 2,", "]);"], true),
+        ("http.get((1, 2));", &["http.get((", "  1, 2,", "));"], true),
+        ("http.get(first);", &["http.get(second);"], false),
+        ("http.get(first);", &["http.get(first, second);"], false),
+        // A group is no tuple of one.
+        ("http.get((first));", &["http.get((first,));"], false),
+        ("http.get(\"a b\");", &["http.get(\"a  b\");"], false),
+        (
+            "http.get(r#\"a \" b\"#);",
+            &["http.get(r#\"a \"  b\"#);"],
+            false,
+        ),
+        ("http.get('\"', a );", &["http.get('\"', a);"], true),
+        ("http.get(' ');", &["http.get('\u{a0}');"], false),
+        (
+            "http.get('\\n',' ', a );",
+            &["http.get('\\n', ' ', a);"],
+            true,
+        ),
+        ("http.get::<'a, 'b>(c );", &["http.get::<'a, 'b>(c);"], true),
+        (
+            "http.get('\\\"', \"a b\");",
+            &["http.get('\\\"', \"a  b\");"],
+            false,
+        ),
+        ("http.get(a & &b);", &["http.get(a && b);"], false),
+        ("http.get(a as u8);", &["http.get(asu8);"], false),
+        // The braces of a lone expression mean nothing, and those of a statement do.
+        (
+            "go(|a| http.get(a));",
+            &["go(|a| {", "    http.get(a)", "});"],
+            true,
+        ),
+        (
+            "go(|a| -http.get(a));",
+            &["go(|a| {", "    -http.get(a)", "});"],
+            true,
+        ),
+        (
+            "go(|a| http.get(a));",
+            &["go(|a| {", "    http.get(a);", "});"],
+            false,
+        ),
+        (
+            "go(|a| b + http.get(a).c());",
+            &["go(|a| { b + http.get(a) }.c());"],
+            false,
+        ),
+        (
+            "A => http.get(a), B => 1,",
+            &["A => {", "  http.get(a)", "}", "B => 1,"],
+            true,
+        ),
+        (
+            "A => http.get(a), B => 1,",
+            &["A => {", "  http.get(a);", "}", "B => 1,"],
+            false,
+        ),
+        ("loop { http.get(a) }", &["loop http.get(a)"], false),
+        // A comment ends with its line.
+        ("http.get(a); // b", &["http.get(a);", "// b"], true),
+        ("// a", &["//", "http.get(a);"], false),
+        ("// a http.get(b);", &["// a", "http.get(b);"], false),
+    ];
+    for (before, after, same) in changes {
+        let mut case = Case::open("told")?;
+        case.push(HEAD, after);
+        let added: String = after.iter().map(|line| format!("+{line}\n")).collect();
+        let patch = format!("@@ -1 +1,{} @@\n-{before}\n{added}", after.len());
+        case.github.patches.insert("src/net.rs".to_owned(), patch);
+        let asked = case.link("developer", None)?;
+        assert_eq!(!asked.contains("http.get("), *same, "{before}: {asked}");
+    }
+    Ok(())
+}
+
+/// A hunk may begin inside a text or a comment of several lines, which the file alone tells. Breaks: read each hunk as code
+/// from its first line, and a line break behind `--` in SQL, which decides whether the next line runs, is asked nothing; or
+/// go on so where the sides of an earlier hunk end within different things.
+#[test]
+fn a_hunk_begins_in_what_the_file_says() -> Outcome {
+    // Each is the head, the hunk's lines, where it begins, and whether the code is the same.
+    let text = "@@ -2 +2,2 @@\n--- open http.get(a)\n+-- open\n+http.get(a)\n";
+    let later = "@@ -4 +4,2 @@\n-http.get(a, b);\n+http.get(a,\n+    b);\n";
+    let opens = "@@ -1 +1 @@\n-let a = 1;\n+let a = r#\"\n";
+    let cases: &[(&str, String, bool)] = &[
+        (
+            "let a = \"\n-- open\nhttp.get(a)\n\";",
+            text.to_owned(),
+            false,
+        ),
+        (
+            "let a = r#\"\n-- open\nhttp.get(a)\n\"#;",
+            text.to_owned(),
+            false,
+        ),
+        ("/* a\n-- open\nhttp.get(a)\n*/", text.to_owned(), false),
+        (
+            "/* \" */ let c = 'c';\nlet a = \"\n\";\nhttp.get(a,\n    b);",
+            later.to_owned(),
+            true,
+        ),
+        (
+            "let a = '\\\"';\n// \"\n;\nhttp.get(a,\n    b);",
+            later.to_owned(),
+            true,
+        ),
+        (
+            "let a = r#\"\n\"\n\"#;\nhttp.get(a,\n    b);",
+            later.to_owned(),
+            true,
+        ),
+        (
+            "let a = r#\"\n\"#;\n;\nhttp.get(a,\n    b);",
+            format!("{opens}{later}"),
+            false,
+        ),
+    ];
+    for (head, patch, same) in cases {
+        let mut case = Case::open("told")?;
+        case.push(HEAD, &head.lines().collect::<Vec<_>>());
+        let patches = &mut case.github.patches;
+        patches.insert("src/net.rs".to_owned(), patch.clone());
+        let asked = case.link("developer", None)?;
+        assert_eq!(!asked.contains("http.get("), *same, "{head}: {asked}");
+    }
+    Ok(())
+}
+
+/// Break: take the layout of a language for nothing where it means something.
+#[test]
+fn the_layout_of_another_language_is_code() -> Outcome {
+    let mut case = Case::open("told")?;
+    let settings = SETTINGS.replace("MODE", "told");
+    case.set("outside.toml", &settings.replace("\".rs\"", "\".py\""))?;
+    case.github.add(URL, HEAD, &["src/net.py"]);
+    let patch = "@@ -1 +1,2 @@\n-http.get(first);\n+http.get(\n+    first);\n";
+    let file = "src/net.py".to_owned();
+    case.github.patches.insert(file.clone(), patch.to_owned());
+    let key = (REPO.to_owned(), file, HEAD.to_owned());
+    let text = "http.get(\n    first);".to_owned();
+    case.github.texts.insert(key, text);
+    let asked = case.link("developer", None)?;
+    assert!(asked.contains("src/net.py:1 `http.get(`"), "{asked}");
     Ok(())
 }
 

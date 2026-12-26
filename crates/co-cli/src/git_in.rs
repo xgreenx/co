@@ -19,10 +19,7 @@ use co_core::{
     System,
 };
 use co_github::FetchesMain as _;
-use co_store::origin::{
-    Origin,
-    REWRITES,
-};
+use co_store::origin::Origin;
 
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -95,14 +92,8 @@ impl<'a> GitIn<'a> {
     /// Where the folder's pushes and fetches go: the company's address, where its `origin` names the same repository and
     /// none of git's settings sends the address elsewhere.
     pub(crate) fn address(&self) -> Result<String, Refusal> {
-        let told = |args: &[&str]| -> Result<String, Refusal> {
-            Ok(String::from_utf8_lossy(&self.ended(args, "")?.stdout).into_owned())
-        };
-        let named = told(&["config", "--get", "remote.origin.url"])?;
-        let rewrites = told(&["config", "-z", "--get-regexp", REWRITES])?;
         let company = Origin::company(self.env);
-        let address = company.checked(&named)?;
-        company.unrewritten(&rewrites)?;
+        let address = company.of_checkout(|args| self.ended(args, ""))?;
         Ok(address.to_owned())
     }
 

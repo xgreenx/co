@@ -35,6 +35,7 @@ use co_github::{
     Gate,
     GitHubError,
     JobAttempt,
+    MainRow,
     NO_MACHINE,
     Tested,
     WorkflowRun,
@@ -50,6 +51,7 @@ use regex::{
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
 
 use crate::{
@@ -142,13 +144,31 @@ pub struct Watched {
     pub gate: Option<String>,
 }
 
-/// `build/runs.toml`: its `[[watch]]` rows, and the workflows whose runs a manager's `co run stop` ends.
+/// `build/runs.toml`: its `[[watch]]` rows, the workflows whose runs a manager's `co run stop` ends, and its `[[main]]`
+/// rows as `M`, [`IgnoredAny`] where nobody asks for them.
 #[derive(Default, Deserialize)]
-struct RunsFile {
+struct RunsFile<M = IgnoredAny> {
     #[serde(default)]
     watch: Vec<Watched>,
     #[serde(default)]
     stops: Vec<Stops>,
+    #[serde(default = "Vec::new")]
+    main: Vec<M>,
+}
+
+impl WatchedRows {
+    /// Those in `build`, by one read of the file; none where there is no such file.
+    pub fn of(build: &Build) -> Result<WatchedRows, RunsFileError> {
+        let Some(file) = build.read_if_there::<RunsFile<MainRow>>(WatchedRows::FILE)?
+        else {
+            return Ok(WatchedRows::default());
+        };
+        Ok(WatchedRows {
+            runs: Watched::judged(file.watch)?,
+            mains: MainRow::judged(file.main)?,
+            stops: Stops::named(file.stops),
+        })
+    }
 }
 
 /// A row of `[[stops]]`: the workflows of a repository, by file name, whose runs a manager's `co run stop` ends.
@@ -157,6 +177,19 @@ struct RunsFile {
 struct Stops {
     repo: Repo,
     workflows: Vec<String>,
+}
+
+impl Stops {
+    /// The workflows that `rows` name, by repository and file name.
+    fn named(rows: Vec<Stops>) -> BTreeSet<(Repo, String)> {
+        let named = rows.into_iter().flat_map(|row| {
+            let repo = row.repo;
+            row.workflows
+                .into_iter()
+                .map(move |workflow| (repo.clone(), workflow))
+        });
+        named.collect()
+    }
 }
 
 /// Why `build/runs.toml` gave no rows.
@@ -182,27 +215,25 @@ impl Watched {
     /// The workflows, by repository and file name, that `[[stops]]` of `runs.toml` in `build` names, whose runs a
     /// manager's `co run stop` ends; none where it names none.
     pub fn stops(build: &Build) -> Result<BTreeSet<(Repo, String)>, ConfigError> {
-        let file: Option<RunsFile> = build.read_if_there(WatchedRows::FILE)?;
-        let rows = file.map(|file| file.stops).unwrap_or_default();
-        let named = rows.into_iter().flat_map(|row| {
-            let repo = row.repo;
-            row.workflows
-                .into_iter()
-                .map(move |workflow| (repo.clone(), workflow))
-        });
-        Ok(named.collect())
+        let file: RunsFile = build.read_if_there(WatchedRows::FILE)?.unwrap_or_default();
+        Ok(Stops::named(file.stops))
     }
 
     /// The `[[watch]]` rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Watched>, RunsFileError> {
         let file: RunsFile = build.read_if_there(WatchedRows::FILE)?.unwrap_or_default();
-        match file.watch.iter().find(|row| {
+        Watched::judged(file.watch)
+    }
+
+    /// `rows`, refused where one of `workflow_run` filters by branch or is held.
+    fn judged(rows: Vec<Watched>) -> Result<Vec<Watched>, RunsFileError> {
+        match rows.iter().find(|row| {
             row.event == "workflow_run" && (!row.branch.is_empty() || row.held)
         }) {
             Some(row) => Err(RunsFileError::WorkflowRunFiltered {
                 repo: row.repo.clone(),
             }),
-            None => Ok(file.watch),
+            None => Ok(rows),
         }
     }
 

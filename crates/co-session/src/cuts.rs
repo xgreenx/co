@@ -141,6 +141,16 @@ pub struct Verdict {
     pub line: String,
 }
 
+impl Verdict {
+    /// It waits, since `why` keeps its cuts from being told.
+    pub fn untold(why: impl fmt::Display) -> Verdict {
+        Verdict {
+            on: false,
+            line: format!("cannot tell: {why}; wait for {OWNER}"),
+        }
+    }
+}
+
 impl Cuts<'_> {
     /// How long after a marker it can be judged: the other members' markers of the same cut are written by then.
     const SETTLE: Duration = Duration::from_secs(5);
@@ -281,7 +291,7 @@ impl Cuts<'_> {
         let go = |line: String| Verdict { on: true, line };
         let (marked, prompts) = match self.judged(member) {
             Ok(read) => read,
-            Err(why) => return wait(format!("cannot tell: {why}; wait for {OWNER}")),
+            Err(why) => return Verdict::untold(why),
         };
         if let Some(stop) = self.stopped(member) {
             return wait(stop.line(label));
@@ -475,12 +485,15 @@ impl Cuts<'_> {
 }
 
 impl Stopped {
+    /// What the member reads where nobody can tell whether a stop of its stands.
+    pub fn unread(why: impl fmt::Display) -> String {
+        format!("cannot tell whether a stop of yours stands: {why}; wait for {OWNER}")
+    }
+
     /// What the member reads first while it stands; `label` names a member as the member reads it.
     pub fn line(&self, label: impl Fn(&str) -> String) -> String {
         match self {
-            Self::Unread { why, .. } => format!(
-                "cannot tell whether a stop of yours stands: {why}; wait for {OWNER}"
-            ),
+            Self::Unread { why, .. } => Stopped::unread(why),
             Self::By { at, others } => {
                 let with = if others.is_empty() {
                     "alone".to_owned()
