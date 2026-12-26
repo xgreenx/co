@@ -44,8 +44,8 @@ pub struct RunOrders {
     pub acts: Arc<Acts>,
     /// The workflows that deploy, by repository and file name, whose runs no order touches.
     pub deploys: BTreeSet<(Repo, String)>,
-    /// The repositories where a stop ends a run, as the company names them.
-    pub stops: BTreeSet<Repo>,
+    /// The workflows, by repository and file name, whose runs a stop ends, as the company names them.
+    pub stops: BTreeSet<(Repo, String)>,
     /// How GitHub is asked again for an end it doesn't show yet.
     pub again: AskAgain,
     /// The copies of the repositories, in which a start again reads the workflows at the run's head.
@@ -99,8 +99,8 @@ impl RunOrders {
         }
     }
 
-    /// Why `now` takes order `does`: a run of another's code, one that waits for a person, one that deploys, or a start
-    /// again of one whose inputs GitHub doesn't tell again.
+    /// Why `now` takes order `does`: a run of another's code, one that waits for a person, one that deploys, a stop of a
+    /// workflow that `[[stops]]` doesn't name, or a start again of one whose inputs GitHub doesn't tell again.
     fn refuses(&self, run: &RunRef, now: &ActionsRun, does: OnRun) -> Option<String> {
         let file = now.workflow();
         let deploys = self.deploys.contains(&(run.repo.clone(), file.to_owned()));
@@ -112,6 +112,10 @@ impl RunOrders {
             Some(format!("{run} waits for an environment's approval"))
         } else if deploys {
             Some(format!("{run} is of {file}, which deploys: its owner starts it"))
+        } else if does == OnRun::Stop && !self.stops.contains(&(run.repo.clone(), file.to_owned())) {
+            Some(format!(
+                "{run} is of {file}, which `[[stops]]` in runs.toml doesn't name: its owner stops it"
+            ))
         } else if does == OnRun::Again && now.event.hides_inputs() {
             Some(format!(
                 "{run} was started by hand or by a program, with inputs GitHub doesn't tell again"
@@ -214,9 +218,9 @@ impl Answer<RunOrderRoute> for Arc<RunOrders> {
                 run.repo
             )));
         }
-        if order.does == OnRun::Stop && !self.stops.contains(&run.repo) {
+        if order.does == OnRun::Stop && !self.stops.iter().any(|(repo, _)| *repo == run.repo) {
             return Err(Refusal::new(format!(
-                "a run of {} is stopped only where `stops` in runs.toml names its repository",
+                "a run of {} is stopped only where `[[stops]]` in runs.toml names its workflow",
                 run.repo
             )));
         }

@@ -1,5 +1,5 @@
-# The workflow runs a role is told of. `stops` names the repositories where a manager's `co run stop` ends a run;
-# without it nothing is stopped.
+# The workflow runs a role is told of. Each `[[stops]]` row names a repository and the workflows, by file name, whose runs
+# a manager's `co run stop` ends; any other run is not stopped.
 [[watch]]
 repo = "acme-labs/browser-tests"
 workflows = ["live.yml", "live-nightly.yml"]
