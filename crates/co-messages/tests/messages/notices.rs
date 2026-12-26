@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{At, Clock, CompanySession, Limit, Never, StaffLimits};
 use co_fixtures::member_name;
+use co_fixtures::settings::settings;
 use co_fixtures::store::{command, repository};
 use co_fixtures::tasks::{HEAD, URL, pull};
 use co_messages::envelope::{
@@ -685,7 +686,7 @@ impl Desk {
             room: Arc::clone(&self.room),
             staff: Arc::new(Fixed(reach)),
             clock: Arc::new(Stopped),
-            limits: Arc::default(),
+            settings: settings(StaffLimits::default()),
         }
     }
 }
@@ -842,12 +843,13 @@ fn a_watcher_s_message_to_a_member_that_is_off_goes_to_the_managers() {
     };
     let name = reach.directory.label(ME).to_owned();
     let sends = WatcherSends {
-        limits: Arc::new(StaffLimits {
+        settings: settings(StaffLimits {
             limits: vec![Limit {
                 member: member_name(&name),
                 never: Never::Anything,
                 reason: "a test".into(),
             }],
+            ..StaffLimits::default()
         }),
         ..desk.watcher(reach)
     };

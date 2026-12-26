@@ -46,3 +46,22 @@ fn an_account_without_a_token_is_told_to_the_leads_once_a_day() {
     refused.note("acme", &"GitHub answered 502");
     assert_eq!(pass(27).len(), 2);
 }
+
+/// Break: forget a refusal before its message is out.
+#[test]
+fn a_refusal_whose_message_did_not_go_out_is_told_at_the_next_look() {
+    let refused = Refused::default();
+    let mut duty = OwnLogin {
+        refused: refused.clone(),
+    };
+    refused.note("acme", &"the key is not read");
+    let now = Timestamp::UNIX_EPOCH;
+    let mut lost = OwnLoginTold::default();
+    let unsent = duty.pass(&mut lost, now).expect("a pass");
+    assert_eq!(unsent.len(), 2);
+
+    let mut told = OwnLoginTold::default();
+    let minute = Duration::from_secs(60);
+    assert_eq!(duty.pass(&mut told, now + minute).expect("a pass"), unsent);
+    assert_eq!(duty.pass(&mut told, now + 2 * minute).expect("a pass"), []);
+}

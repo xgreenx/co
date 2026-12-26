@@ -16,7 +16,7 @@ use co_core::{
     At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, RoleKey, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
-use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry, Measured};
+use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, Head, KeptCarry, Measured};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Wake;
@@ -25,6 +25,7 @@ use co_store::OwnerCell;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, Standing};
+use co_store::settings::{Settings, SettingsSet};
 use co_store::store::ReadStore;
 use co_store::task::{Asking, Cast, OwnChecks, Task, Tasks as _, Turn};
 use jiff::Timestamp;
@@ -65,7 +66,7 @@ pub struct Calls<G, A> {
     /// Which earlier verdicts count at a head, kept by the events that come.
     pub carry: Arc<KeptCarry>,
     /// Which reviews a request needs.
-    pub config: Config,
+    pub settings: Settings,
     /// Who is at work, at rest or off.
     pub attendance: A,
     /// What GitHub told of.
@@ -86,8 +87,26 @@ pub struct Looked {
     /// The open seats of each request at the commit named, and how many events its task had then: they stay the same
     /// until another event or commit.
     vacant: HashMap<PullRequestRef, (usize, Sha, Vec<Vacant>)>,
+    /// The settings they were found by: another set may ask for other reviews.
+    by: Option<Arc<SettingsSet>>,
     /// When a request whose files did not read is read again, or a seat that was taken goes back to its role.
     next: Option<Timestamp>,
+}
+
+impl Looked {
+    /// Whether the open seats of `one`, which is ready, are not known at its commit, its task's last event and `set`.
+    fn moved(&self, one: &Open, set: &Arc<SettingsSet>) -> bool {
+        let Some(live) = self.live.get(&one.pr).filter(|live| live.ready) else {
+            return false;
+        };
+        let known = self.vacant.get(&one.pr).filter(|_| self.found_by(set));
+        known.is_none_or(|(events, sha, _)| *events != one.events || *sha != live.sha)
+    }
+
+    /// Whether the open seats were found by `set`.
+    fn found_by(&self, set: &Arc<SettingsSet>) -> bool {
+        self.by.as_ref().is_some_and(|by| Arc::ptr_eq(by, set))
+    }
 }
 
 /// A request as GitHub told it.
@@ -181,7 +200,7 @@ impl Open {
     /// Those of `index`, each once, by the task it belongs to.
     fn all(
         (index, roster): (&Index, &Roster),
-        config: &Config,
+        set: &Arc<SettingsSet>,
         questions: &TaskQuestions,
         looked: &Looked,
     ) -> Vec<Open> {
@@ -191,13 +210,15 @@ impl Open {
             for (pr, author) in task.unsettled_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
                 let ours = owner.is_some_and(|owner| owner.id == task.id)
-                    && task.linked_at(pr).is_some_and(|at| config.routing.calls_reviewers(at));
+                    && task
+                        .linked_at(pr)
+                        .is_some_and(|at| set.config.routing.calls_reviewers(at));
                 if !ours || questions.blocks(task, pr) {
                     continue;
                 }
                 let author = task.member_id(author);
                 let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                let same = looked.vacant.get(pr).is_some_and(|(then, ..)| *then == events);
+                let same = looked.vacant.get(pr).is_some_and(|(then, ..)| *then == events) && looked.found_by(set);
                 open.push(Open {
                     pr: pr.clone(),
                     task: task.id.clone(),
@@ -208,7 +229,7 @@ impl Open {
                         .standing_lead(roster)
                         .filter(|lead| *lead != author)
                         .map(str::to_owned),
-                    own: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
+                    own: OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links),
                     events,
                     changed: (!same).then(|| Arc::clone(task)),
                 });
@@ -386,11 +407,23 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             return Ok(());
         }
         let mut unread = false;
-        for (pr, head) in self.github.heads(&due)? {
-            let ready = head.state == PrState::Open && !head.draft;
-            let files = match ready.then(|| self.github.whole_files(&pr)).transpose() {
-                // A list cut short names no file for sure: the reviews every request needs stand then.
-                Ok(files) => files.flatten().unwrap_or_default(),
+        let heads = self.github.heads(&due)?;
+        let is_ready = |head: &Head| head.state == PrState::Open && !head.draft;
+        let asked: Vec<PullRequestRef> = heads
+            .iter()
+            .filter(|(_, head)| is_ready(head))
+            .map(|(pr, _)| pr.clone())
+            .collect();
+        let mut paths = self.github.changed_paths(&asked)?;
+        for (pr, head) in heads {
+            let ready = is_ready(&head);
+            let files = match paths.remove(&pr).flatten() {
+                Some(paths) => Ok(paths),
+                None if ready => self.alone(&pr),
+                None => Ok(Vec::new()),
+            };
+            let files = match files {
+                Ok(files) => files,
                 Err(error) => {
                     // The others are called all the same; the next pass reads this one again.
                     tracing::warn!(%error, %pr, "co_watch::calls: its files did not read");
@@ -402,15 +435,22 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 sha: head.sha,
                 ready,
                 draft: head.state == PrState::Open && head.draft,
-                files: files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect(),
+                files,
                 read: now,
             };
-            looked.insert(pr, live);
+            self.looked.live.insert(pr, live);
         }
         if unread {
             self.wake(now + AGAIN);
         }
         Ok(())
+    }
+
+    /// Every path `pr` changes, by a question of its own.
+    fn alone(&self, pr: &PullRequestRef) -> Result<Vec<String>, GitHubError> {
+        // A list cut short names no file for sure: the reviews every request needs stand then.
+        let files = self.github.whole_files(pr)?.unwrap_or_default();
+        Ok(files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect())
     }
 
     /// Has the next pass come at `then` at the latest: no event tells of it.
@@ -420,13 +460,19 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 
     /// The open seats of `task`'s request `open` at `live`'s commit: each group its route names there that no verdict
     /// fills, but for one whose changes its author has to answer.
-    fn vacant(&self, open: &Open, task: &Task, live: &Live, carry: &mut Carry<'_>) -> Result<Vec<Vacant>, CarryError> {
+    fn vacant(
+        &self,
+        config: &Config,
+        (open, live): (&Open, &Live),
+        task: &Task,
+        carry: &mut Carry<'_>,
+    ) -> Result<Vec<Vacant>, CarryError> {
         let pr = &open.pr;
         let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
-        let mut groups = self.config.required(&pr.repo, &live.files, GateName::Merge, &tags);
+        let mut groups = config.required(&pr.repo, &live.files, GateName::Merge, &tags);
         if open.own {
             let tags: Vec<&Group> = tags.iter().collect();
-            let every = self.config.whatever_it_changes(&pr.repo, &live.files, &tags);
+            let every = config.whatever_it_changes(&pr.repo, &live.files, &tags);
             groups.retain(|group| !every.contains(&group));
         }
         // A request's merge takes no manager's verdict.
@@ -506,9 +552,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     }
 
     /// The open seats of each of `open`, which GitHub told as ready, and the requests of which that is not known.
-    fn vacancies(&mut self, open: &[Open]) -> (HashMap<PullRequestRef, Vec<Vacant>>, BTreeSet<String>) {
+    fn vacancies(
+        &mut self,
+        open: &[Open],
+        set: &Arc<SettingsSet>,
+    ) -> (HashMap<PullRequestRef, Vec<Vacant>>, BTreeSet<String>) {
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
+        let moved = open.iter().filter(|one| self.looked.moved(one, set)).map(|one| &one.pr);
+        carry.expect(&moved.collect::<Vec<_>>());
         let (mut vacant, mut kept, mut unknown) = (HashMap::new(), HashMap::new(), BTreeSet::new());
         for one in open {
             let Some(live) = self.looked.live.get(&one.pr) else {
@@ -520,13 +572,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 continue;
             }
             let before = self.looked.vacant.get(&one.pr);
-            let same = before.filter(|(events, sha, _)| *events == one.events && *sha == live.sha);
+            let same = before.filter(|_| !self.looked.moved(one, set));
             let pushed = before.is_none_or(|(_, sha, _)| *sha != live.sha);
             let mut judged = |task: &Task| {
                 if pushed {
                     self.written(one, task, live, &mut carry);
                 }
-                self.vacant(one, task, live, &mut carry)
+                self.vacant(&set.config, (one, live), task, &mut carry)
             };
             let seats = match (same, &one.changed) {
                 (Some((.., seats)), _) => Ok(seats.clone()),
@@ -557,6 +609,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
         }
         self.looked.vacant = kept;
+        self.looked.by = Some(Arc::clone(set));
         (vacant, unknown)
     }
 
@@ -591,7 +644,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 
     /// Who can fill `vacant`; `busy` read another seat of the request.
     fn sitters(&self, round: &Round<'_>, vacant: &Vacant, busy: &BTreeSet<String>) -> Sitters {
-        let seating = round.members.roster.seating(&self.sends.limits);
+        let seating = round.members.roster.seating(&self.sends.settings.now().limits);
         let able: BTreeSet<String> = seating
             .takers(&round.open.pr, &vacant.group)
             .filter(|session| *session != round.open.author && !round.helpers.contains(*session))
@@ -796,16 +849,17 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
         let members = self.staff.members()?;
+        let set = self.settings.now();
         let mut open = self
             .staff
-            .read(|index, roster| Open::all((index, roster), &self.config, &questions, &self.looked))?;
+            .read(|index, roster| Open::all((index, roster), &set, &questions, &self.looked))?;
         open.retain(|open| {
             let holds = self.sends.room.held(&members.directory, slice::from_ref(&open.pr));
             holds.is_empty()
         });
         self.looked.next = None;
         self.look(&open, now)?;
-        let (vacant, unknown) = self.vacancies(&open);
+        let (vacant, unknown) = self.vacancies(&open, &set);
 
         let stop = members.roster.hold.clone().map_or(Standing::Going, Standing::Held);
         let mut rows = None;

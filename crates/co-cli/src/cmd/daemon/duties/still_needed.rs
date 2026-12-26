@@ -17,7 +17,7 @@ impl Starting<'_> {
         let needed = StillNeeded {
             store: daemon.store.clone(),
             sends: self.duties.sends.clone(),
-            routing: daemon.config.routing.clone(),
+            settings: daemon.settings.clone(),
             owner: Needing {
                 questions: common.questioning(),
                 staff: Arc::clone(staff),

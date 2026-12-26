@@ -4,8 +4,9 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Build, Config};
+use co_core::StaffLimits;
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::TaskFolder;
 use co_github::{FetchLogin, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
@@ -70,7 +71,7 @@ fn the_staff_answers_while_the_approved_requests_wait_for_the_log() {
     start.answers_beside(Approved {
         staff: Arc::clone(&start.staff),
         room: Arc::clone(&start.room),
-        config: Config::load(&Build::compiled()).expect("the settings"),
+        settings: settings(StaffLimits::default()),
         github: Arc::new(FakeGitHub::new()),
         known: Known::new(start.tasks.root().join("known")),
     });

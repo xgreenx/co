@@ -13,7 +13,6 @@ mod crowded;
 mod days;
 mod deploys;
 mod disk_space;
-mod drill;
 mod github_calls;
 mod gripes;
 mod last_merge;
@@ -120,10 +119,6 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["disk-space"],
         start: |starting| starting.disk_space(),
-    },
-    Timed {
-        names: &["drill"],
-        start: |starting| starting.drill(),
     },
     Timed {
         names: &["github-calls"],
@@ -319,7 +314,7 @@ impl<'c> Starting<'c> {
     /// Who of the standing members is present.
     fn present(&self) -> Result<Present, Refusal> {
         let Common { daemon, room, .. } = self.common;
-        Ok(Present(daemon.standings(room, daemon.limits()?)))
+        Ok(Present(daemon.standings(room)))
     }
 
     /// This machine's queue of builds and tests.

@@ -319,8 +319,10 @@ pub enum Batch {
     Heads,
     /// `pr_states`.
     PrStates,
-    /// `bases`.
-    Bases,
+    /// `tips`.
+    Tips,
+    /// `changed_paths`.
+    ChangedPaths,
     /// `settlements`.
     Settlements,
     /// `by_insider`, which asks for one post.
@@ -838,12 +840,31 @@ impl GitHub for FakeGitHub {
         self.merge_state_of(prs)
     }
 
-    /// The branch and tip of each of `prs`, a PR with no tip given at its branch's own.
-    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
-        self.called("bases", prs.len());
+    /// The ends of each of `prs`, a PR with no tip given at its branch's own. One whose parents nobody tells is left
+    /// out.
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<ByPr<Tips>> {
+        self.called("tips", prs.len());
         self.pull_reads.fetch_add(1, Ordering::Relaxed);
-        let bases = self.prs.iter().map(|(url, pr)| (url.clone(), self.base(pr))).collect();
-        self.by_pr(Batch::Bases, &bases, prs)
+        let asked = self.prs.iter().filter(|(_, pr)| prs.contains(&pr.reference));
+        let tips = asked.filter_map(|(url, pr)| {
+            let head = pr.head_sha.clone();
+            let parents = self.parents_at(&head).ok()?;
+            let base = self.base(pr);
+            Some((url.clone(), Tips { base, head, parents }))
+        });
+        self.by_pr(Batch::Tips, &tips.collect(), prs)
+    }
+
+    /// The paths of each of `prs` whose files a test gave, but for one with a rename.
+    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>> {
+        self.called("changed_paths", prs.len());
+        let paths = self.files.iter().map(|(url, files)| {
+            (
+                url.clone(),
+                (!files.iter().any(|path| self.renamed.contains_key(path))).then(|| files.clone()),
+            )
+        });
+        self.by_pr(Batch::ChangedPaths, &paths.collect(), prs)
     }
 
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {

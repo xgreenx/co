@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::daemon::{Route, Serves, Unanswered, ask};
-use co_core::{Build, Config, Refusal, TaskId};
+use co_core::{Build, Refusal, TaskId};
 use co_github::Carry;
 use co_ledger::stages::{Ask, Stages};
 use co_ledger::{Projects, Reminders};
@@ -19,6 +19,7 @@ use co_review::split::{Splits as _, UNREAD};
 use co_store::order::Subtask;
 use co_store::page::{Page, RowStages};
 use co_store::roster::{Directory, Session};
+use co_store::settings::{Settings, SettingsSet};
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 use co_watch::stages::StageReads;
@@ -259,8 +260,8 @@ impl crate::Company<'_> {
 
 /// The daemon's own answers, over the store and the mailroom that it keeps.
 pub struct KeptPages<G> {
-    /// The settings read as it started.
-    pub config: Config,
+    /// The settings that count now.
+    pub settings: Settings,
     /// The company's build.
     pub build: Build,
     /// The tasks.
@@ -272,11 +273,11 @@ pub struct KeptPages<G> {
 }
 
 impl<G: Send + Sync> KeptPages<G> {
-    fn pages(&self) -> Pages<'_> {
+    fn pages<'a>(&'a self, set: &'a SettingsSet) -> Pages<'a> {
         Pages {
             company: Company {
-                config: &self.config,
-                build: &self.build,
+                config: &set.config,
+                build: &set.build,
                 store: &*self.store,
                 session: Session::watcher(),
                 carry: Box::new(None::<Carry<'_>>),
@@ -301,7 +302,7 @@ impl<G: Send + Sync> Serves for TellsPages<G> {
         if self.0.build.closed_tasks()?.named(task.as_str()).is_some() {
             return Err(Refusal::new(format!("co task show: {task} stays with its members")));
         }
-        self.0.pages().page(&task)
+        self.0.pages(&self.0.settings.now()).page(&task)
     }
 }
 
@@ -313,6 +314,6 @@ impl<G: Send + Sync> Serves for TellsOrders<G> {
     type Error = Refusal;
 
     fn serve(&self, which: Which) -> Result<Ordered, Refusal> {
-        self.0.pages().order(&which)
+        self.0.pages(&self.0.settings.now()).order(&which)
     }
 }

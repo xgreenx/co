@@ -58,14 +58,9 @@ const LINES: &[Line] = &[
             LOG,
             STAMP,
             Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
                 what: What::Asked,
-                each: 2,
-                why: "the parents of each head and the base of each request",
+                each: 1,
+                why: "the ends of each request, all in one call",
             },
         ],
         again: &[],
@@ -80,14 +75,9 @@ const LINES: &[Line] = &[
                 why: "breach: a turn that tells anything looks at each task's log twice",
             },
             Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
                 what: What::Asked,
-                each: 4,
-                why: "the merge state, the checks and the base of each request, and the parents of its head",
+                each: 3,
+                why: "the merge state, the checks and the ends of each request, each kind in one call",
             },
         ],
         again: &[],
@@ -145,14 +135,9 @@ const LINES: &[Line] = &[
             LOG,
             STAMP,
             Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
                 what: What::Asked,
-                each: 3,
-                why: "the head, its parents and the base of each approved request",
+                each: 2,
+                why: "the head and the ends of each approved request, each kind in one call",
             },
         ],
         again: &[
@@ -186,14 +171,9 @@ const LINES: &[Line] = &[
             LOG,
             STAMP,
             Grows {
-                what: What::Calls,
-                each: 3,
-                why: "breach: the base, the parents of the head and the files of each request are asked for by a call each",
-            },
-            Grows {
                 what: What::Asked,
-                each: 4,
-                why: "the head, its parents, the base and the files of each request",
+                each: 3,
+                why: "the head, the ends and the files of each request, each kind in one call",
             },
         ],
         again: &[],
@@ -344,11 +324,6 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
-        of: "drill",
-        first: &[],
-        again: &[],
-    },
-    Line {
         of: "github-calls",
         first: &[],
         again: &[],
@@ -398,29 +373,50 @@ const LINES: &[Line] = &[
     },
 ];
 
-/// The duties without a line: one that gets its line leaves, and none comes in.
-const UNMEASURED: &[&str] = &[
-    "alerts",
-    "callers-index",
-    "company-checks",
-    "conflicts",
-    "costs",
-    "daily",
-    "dayreader",
-    "deploys",
-    "left-free",
-    "locked sessions",
-    "note-sources",
-    "old-rehearsals",
-    "power",
-    "safeguards",
-    "selfmerge",
-    "slow-builds",
-    "stuck",
-    "toolless",
-    "train",
-    "unmerged",
-    "weekly-pace",
+/// The duties without a line, each with why: one that gets its line leaves.
+const UNMEASURED: &[(&str, &str)] = &[
+    ("alerts", "it reads the alerts of a cluster"),
+    (
+        "callers-index",
+        "it asks for the runs of a workflow, which the tests' company has none of",
+    ),
+    ("company-checks", "it starts the programs that the settings name"),
+    ("conflicts", "git tries each merge in a clone"),
+    ("costs", "it reads the hours that a version served"),
+    ("daily", "it reads the numbers of a cluster"),
+    ("dayreader", "it reads transcripts"),
+    (
+        "deploys",
+        "it asks for the runs of a workflow, which the tests' company has none of",
+    ),
+    (
+        "left-free",
+        "it stands in `co-cli`, out of reach of the tests that count",
+    ),
+    ("locked sessions", "it reads the sessions' own records"),
+    (
+        "note-sources",
+        "it grows with the notes, which the tests' company has none of",
+    ),
+    ("old-rehearsals", "it lists the folder of the rehearsals"),
+    ("power", "it asks the machine for its battery"),
+    ("safeguards", "it reads transcripts"),
+    (
+        "selfmerge",
+        "what judges a merge asks GitHub, and the tests would count a double of it",
+    ),
+    (
+        "slow-builds",
+        "it reads the staff's log and one file, however many tasks there are",
+    ),
+    (
+        "stuck",
+        "it reads the sessions' own records, and the transcript of a member at a question",
+    ),
+    ("toolless", "it reads transcripts"),
+    ("train", "it reads one file and starts a program"),
+    ("unmerged", "it reads nothing and turns one switch off"),
+    ("weekly-pace", "it reads what the accounts used, out of transcripts"),
 ];
 
 /// What is wrong with the lists above, where `duties` are all that the daemon may run: a duty in none of them or in
@@ -428,15 +424,21 @@ const UNMEASURED: &[&str] = &[
 pub fn unlisted<'d>(duties: impl IntoIterator<Item = &'d str>) -> Vec<String> {
     let duties: Vec<&str> = duties.into_iter().collect();
     let measured = |name: &str| LINES.iter().any(|line| line.of == name);
+    let excused = |name: &str| UNMEASURED.iter().any(|(duty, _)| *duty == name);
     let mut faults = Vec::new();
     for name in &duties {
-        match (measured(name), UNMEASURED.contains(name)) {
-            (false, false) => faults.push(format!("the duty `{name}` has no line in co_fixtures::cost::lines")),
+        match (measured(name), excused(name)) {
+            (false, false) => faults.push(format!(
+                "the duty `{name}` has no line in co_fixtures::cost::lines, nor a reason there"
+            )),
             (true, true) => faults.push(format!("the duty `{name}` has a line and still counts as unmeasured")),
             _ => {}
         }
     }
-    let gone = UNMEASURED.iter().filter(|name| !duties.contains(name));
+    let gone = UNMEASURED
+        .iter()
+        .map(|(name, _)| name)
+        .filter(|name| !duties.contains(name));
     faults.extend(gone.map(|name| format!("no duty is called `{name}`")));
     faults
 }

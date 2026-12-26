@@ -178,7 +178,6 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),
     typed("developer", "note moment"),
     typed("developer", "cut").may(&[LOGS, STAMPS]),
-    typed("developer", "staff card").may(&[NAMED]),
     typed("developer", "wait list"),
     typed("developer", "knowledge load"),
     typed("developer", "knowledge check"),
@@ -193,11 +192,6 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
     typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
-    typed("manager", "task new --repo ada/company Another").may(&[
-        LOGS,
-        STAMPS,
-        grows(What::Programs, 0, "git tells which commit the task stands on"),
-    ]),
     typed("manager", "remind add 2027-01-02 look").may(&[LOGS, STAMPS]),
     typed("manager", "remind move R-0001 2027-01-03").may(&[LOGS, STAMPS]),
     typed("manager", "remind done R-0001").may(&[LOGS, STAMPS]),
@@ -237,7 +231,8 @@ pub(super) const ASKS: &[Asks] = &[
 ];
 
 /// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
-/// depends on the programs that run beside it.
+/// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
+/// tables for its main, so what they need is there in one checkout and not in another.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "answer",
@@ -274,6 +269,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "memory read",
     "msg gate",
     "msg hand",
+    "msg move",
     "msg park",
     "msg ring",
     "msg wait",
@@ -308,9 +304,11 @@ pub(super) const UNMEASURED: &[&str] = &[
     "roles sync",
     "route",
     "run add",
+    "run again",
     "run call",
     "run hold",
     "run out",
+    "run stop",
     "run turn",
     "self-merge hand",
     "self-merge list",
@@ -326,6 +324,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "slack key",
     "slack look",
     "slack say",
+    "staff card",
     "staff hold",
     "staff let",
     "staff lift",
@@ -334,6 +333,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "task copy",
     "task keep-back",
     "task merges",
+    "task new",
     "timeout",
     "update duties",
     "update fetch",

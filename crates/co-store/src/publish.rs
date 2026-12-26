@@ -50,10 +50,11 @@ const LOCK: &str = "co-publish.lock";
 /// were.
 const PUSHES: &str = "co-publish.pushes";
 /// The variable git counts its settings from the environment by; without it a push goes as whoever runs it.
-const CONFIG_COUNT: &str = "GIT_CONFIG_COUNT";
-/// The names of the `n`th setting's key and value, git reading only those below [`CONFIG_COUNT`].
-const CONFIG_KEY: &str = "GIT_CONFIG_KEY_";
-const CONFIG_VALUE: &str = "GIT_CONFIG_VALUE_";
+pub const CONFIG_COUNT: &str = "GIT_CONFIG_COUNT";
+/// The prefix of the `n`th setting's key, git reading only those below [`CONFIG_COUNT`].
+pub const CONFIG_KEY: &str = "GIT_CONFIG_KEY_";
+/// The prefix of the `n`th setting's value, git reading only those below [`CONFIG_COUNT`].
+pub const CONFIG_VALUE: &str = "GIT_CONFIG_VALUE_";
 /// The credential helper every URL takes: set empty, it drops the helpers the system's and the user's git settings
 /// named, the owner's keychain among them.
 const HELPER: &str = "credential.helper";

@@ -10,15 +10,14 @@ use std::{fmt, fs, io};
 
 use co_core::company::OWNER;
 use co_core::details::Draft;
-use co_core::{
-    Body, IfThere as _, LastChange as _, MANAGER, Needed, Orbit, QuestionId, Refusal, Routing, TaskId, WATCHER,
-};
+use co_core::{Body, IfThere as _, LastChange as _, MANAGER, Needed, Orbit, QuestionId, Refusal, TaskId, WATCHER};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_messages::question::{About, Asking as Question};
 use co_store::goal::Goal;
 use co_store::raised::{Answer, TellsQuestions as _};
 use co_store::roster::{EndedHold, Hold, Roster, RosterError, Session};
+use co_store::settings::Settings;
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Task, TaskFile, Tasks as _, Telling};
 use co_store::{Label, Plan};
@@ -292,7 +291,7 @@ pub struct StillNeeded<O> {
     /// The log with the questions, and what takes an ask back.
     pub sends: WatcherSends,
     /// Whom each role escalates to, for the log's writer.
-    pub routing: Routing,
+    pub settings: Settings,
     /// Who asks the owner.
     pub owner: O,
 }
@@ -368,9 +367,10 @@ impl<O: Owner> StillNeeded<O> {
             let words = questions.answer(&question).and_then(Answer::words);
             if words.is_some_and(|words| words.starts_with("yes")) {
                 let session = Session::watcher();
+                let set = self.settings.now();
                 let writer = Writer {
                     session: &session,
-                    routing: &self.routing,
+                    routing: &set.config.routing,
                     carry: &mut NoCarry,
                 };
                 let because = Some(format!("{OWNER} answered {question}"));

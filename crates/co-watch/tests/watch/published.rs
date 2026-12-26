@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use co_core::{Build, Config, ReleaseRef, WATCHER};
+use co_core::{ReleaseRef, StaffLimits, WATCHER};
 use co_fixtures::github::{Asked, FakeGitHub};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
@@ -48,12 +49,11 @@ impl Desk {
         let text = format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}");
         let plan = tasks.root().join(TASK).join(TaskFile::Plan.to_string());
         std::fs::write(plan, text).expect("a plan");
-        let config = Config::load(&Build::compiled()).expect("the build's config");
         let duty = Releases {
             store: Arc::new(Store::folder(tasks.root())),
             github: Arc::new(github),
             room: Arc::clone(&company.room),
-            routing: config.routing,
+            settings: settings(StaffLimits::default()),
         };
         Desk {
             tasks,

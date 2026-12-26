@@ -4,7 +4,8 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Approvals, Build, Config, System};
+use co_core::{Approvals, Build, Config, StaffLimits, System};
+use co_fixtures::settings::settings;
 use co_reader::{Day, DayReader, DayText, Key, Read, Row, Voice};
 use regex::Regex;
 
@@ -252,7 +253,7 @@ fn read(claude: &Caught, said: &str) -> Read {
         program: claude.program(),
         env: claude.env(),
         folder: PathBuf::from("/"),
-        approvals: approvals(),
+        settings: settings(StaffLimits::default()),
     };
     let text = day(vec![row("06:00", Voice::Owner, said)], &[]).text(DOLLARS);
     reader.read(&text, "a-model", 2.0).expect("claude runs")

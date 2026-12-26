@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use co_core::{
     At, Body, Build, Config, Decision, Doer, Left, PrRow, PrSettled, PrState, Presence, PullRequestRef, QuestionId,
-    Refusal, Routing, Sha, StaffLimits, StaffRow, Subject, TakeSaid, Taken, TaskId, Verdict,
+    Refusal, Sha, StaffLimits, StaffRow, Subject, TakeSaid, Taken, TaskId, Verdict,
 };
 use co_fixtures::AnySystem;
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::cost::{Cost, FEW, Line, MANY};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at};
 use co_fixtures::pr;
+use co_fixtures::settings::{configured, settings};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, step, verdict_of};
 use co_github::{
     Act, ActError, Acting, Activity, Before, GitHub as _, Head, HeldBack, Known, MergeState, MergeStatus, OpenPull,
@@ -284,7 +285,7 @@ impl Company {
         Approved {
             staff: self.staff(),
             room: Arc::clone(&self.desk.room),
-            config: Config::load(&Build::compiled()).unwrap(),
+            settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
         }
@@ -323,7 +324,7 @@ impl Company {
             sends: self.desk.duties.sends.clone(),
             carry: self.desk.carry(&self.github),
             github: Arc::clone(&self.github),
-            routing: self.desk.tasks.routing().clone(),
+            settings: settings(StaffLimits::default()),
             looked: Looked::default(),
         }
     }
@@ -332,7 +333,7 @@ impl Company {
         Authorless {
             staff: self.staff(),
             sends: self.desk.duties.sends.clone(),
-            limits: StaffLimits::default(),
+            settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
         }
@@ -350,10 +351,6 @@ impl Company {
         DueReminders {
             store: Arc::clone(self.desk.store.reading()),
         }
-    }
-
-    fn routing(&self) -> Routing {
-        self.desk.tasks.routing().clone()
     }
 
     fn runs(&self) -> Runs {
@@ -394,7 +391,7 @@ impl Company {
             store: Arc::clone(&self.desk.store),
             github: Arc::clone(&self.github),
             room: Arc::clone(&self.desk.room),
-            routing: self.routing(),
+            settings: settings(StaffLimits::default()),
         }
     }
 
@@ -403,7 +400,7 @@ impl Company {
             runs: self.runs(),
             store: Arc::clone(&self.desk.store),
             room: Arc::clone(&self.desk.room),
-            routing: self.routing(),
+            settings: settings(StaffLimits::default()),
         }
     }
 
@@ -411,7 +408,7 @@ impl Company {
         StillNeeded {
             store: Arc::clone(&self.desk.store),
             sends: self.desk.duties.sends.clone(),
-            routing: self.routing(),
+            settings: settings(StaffLimits::default()),
             owner: NobodyAsks,
         }
     }
@@ -453,7 +450,7 @@ impl Company {
             sends: self.desk.duties.sends.clone(),
             carry: self.desk.carry(&self.github),
             github: Arc::clone(&self.github),
-            config,
+            settings: configured(config, StaffLimits::default()),
             attendance: self.at_rest(),
             news: CallNews::of(Arc::clone(&self.desk.room)),
             board: CallBoard::default(),
@@ -522,8 +519,7 @@ impl Company {
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),
             clock: Arc::new(StoppedAt(NOW.parse().unwrap())),
-            limits: Arc::default(),
-            roles: Arc::new(Build::compiled().roles().unwrap()),
+            settings: settings(StaffLimits::default()),
         };
         let news = OfferNews::of(Arc::clone(&self.desk.room));
         Offers::of(self.staff(), sending, Arc::clone(&self.github), OfTheCompany, news)

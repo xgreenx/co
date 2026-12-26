@@ -23,6 +23,7 @@ use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
+use co_store::settings::Settings;
 use co_store::task::Task;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,7 @@ pub struct LeadLast<G> {
     /// Which earlier verdicts count at a head, kept by the events that come.
     pub carry: Arc<KeptCarry>,
     /// Whose lead's verdict the reviewers' calls ask for: this duty asks of those only the changes to decide.
-    pub routing: Routing,
+    pub settings: Settings,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -312,9 +313,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
+        let set = self.settings.now();
         let open = self
             .staff
-            .read(|index, roster| Open::all((index, roster), &questions, &self.routing, &self.looked))?;
+            .read(|index, roster| Open::all((index, roster), &questions, &set.config.routing, &self.looked))?;
         let (mut wanted, unknown) = self.wanted(open);
         let waits = self.looked.waits.values().filter_map(|(_, wait)| wait.as_ref());
         self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();

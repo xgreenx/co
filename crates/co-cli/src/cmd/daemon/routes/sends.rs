@@ -9,17 +9,21 @@ use co_messages::files::Files;
 use co_messages::members::KeptBlockers;
 use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
+use co_messages::msg::moved::MoveRoute;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::resolve::Resolving;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::queue::{GateRoute, ResolveRoute};
 use co_watch::calls::{CalledSends, HearRoute, SeatTakes, TakeRoute};
+use co_watch::unbegun::MovesByHand;
 
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::managers::Managers;
+use crate::cmd::daemon::present::Present;
+use crate::cmd::daemon::taking::Taking;
 
 impl Common<'_> {
     /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
@@ -61,10 +65,21 @@ impl Common<'_> {
                 room: self.room.clone(),
                 staff: self.staff.clone(),
                 clock: self.clock.clone(),
-                limits: self.limits.clone(),
+                settings: self.daemon.settings.clone(),
             },
         };
+        let by_hand = MovesByHand {
+            sends: takes.sends.clone(),
+            begun: self.begun.clone(),
+            staff: self.staff.clone(),
+            attendance: Present(self.daemon.standings(&self.room)),
+        };
         vec![
+            Arc::new(Taking {
+                build: self.daemon.build.clone(),
+                settings: self.daemon.settings.clone(),
+                calls: self.calls.clone(),
+            }),
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
@@ -73,6 +88,7 @@ impl Common<'_> {
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<MoveRoute, _>::of(by_hand, identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending, identify.clone())),

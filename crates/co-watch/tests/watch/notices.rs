@@ -18,6 +18,7 @@ use co_core::{
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, app, ci_at};
 use co_fixtures::member_name;
+use co_fixtures::settings::configured;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
@@ -366,17 +367,17 @@ impl Worker {
         };
         let known = Known::home(&on.home);
         let carry = KeptCarry::new(on.github.clone(), known, Carry::monotonic());
+        let config = Config {
+            routing: routing.clone(),
+            roles: on.roles.clone(),
+            ..Config::load(&Build::compiled()).expect("the build's tables")
+        };
         let ports = GitHubPorts {
             reads: WorkerReads {
                 staff,
                 plans: Arc::clone(on.store.reading()),
-                limits: on.limits.clone(),
                 checks: Arc::new(HeadChecks::of(Arc::clone(&on.github), Arc::new(Room::opening()))),
-                config: Config {
-                    routing: routing.clone(),
-                    ..Config::load(&Build::compiled()).expect("the build's tables")
-                },
-                roles: on.roles.clone(),
+                settings: configured(config, on.limits.clone()),
                 build: on.build.clone(),
                 reach: Arc::clone(&on.reach),
                 carry: Arc::new(carry),
@@ -688,6 +689,7 @@ impl Watched {
                     never: Never::Anything,
                     reason: "a test".into(),
                 }],
+                ..StaffLimits::default()
             },
             ..Ground::of(&folder, github)
         };
@@ -1909,7 +1911,7 @@ fn a_push_whose_carry_was_not_read_is_told_at_the_next_event() {
     let watched = Watched::with(github, false, judged);
 
     watched.event(Kind::PullRequest, Some(9));
-    watched.fail_next(Batch::Bases);
+    watched.fail_next(Batch::Tips);
     watched.a_minute_on(3);
     watched.event(Kind::PullRequestReview, Some(9));
 
@@ -3447,7 +3449,7 @@ fn what_is_left_is_told_at_the_next_event_after_a_read_of_it_failed() {
         folder.approve(&task.id, "local_developer", BEFORE);
         decided(folder, &task.id, LEAD, Decision::Approve);
     });
-    watched.fail_next(Batch::Bases);
+    watched.fail_next(Batch::Tips);
     watched.event(Kind::CheckSuite, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), complete(&watched));

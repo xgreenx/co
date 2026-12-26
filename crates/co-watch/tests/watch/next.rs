@@ -17,6 +17,7 @@ use co_core::{
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, app, ci_at};
 use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
+use co_fixtures::settings::{configured, settings};
 use co_fixtures::staff::{fired, hired};
 use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
 use co_github::carry::FRESH;
@@ -863,7 +864,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let queues = Queues {
         store: Arc::clone(desk.folder.shared().reading()),
         standings: standings.clone(),
-        limits: StaffLimits::default(),
+        settings: settings(StaffLimits::default()),
     };
     let manager = Asking {
         name: member_name("manager"),
@@ -879,7 +880,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let reading = github.clone();
     let looks = RequestSources {
         store: Arc::clone(desk.folder.shared().reading()),
-        merge: desk.config.approvals.merge.clone(),
+        settings: configured(desk.config.clone(), StaffLimits::default()),
         github: github.clone(),
         carry,
         checks: Box::new(move |prs| reading.checks(prs)),
@@ -916,7 +917,10 @@ fn a_request_that_github_did_not_tell_of_is_logged_once() {
     let cache = TempDir::new().expect("a folder");
     let standings = Arc::new(OpenRequests::of(room(cache.path())));
     let look = |parents_fail: bool| {
+        // The parents come with the ends of all requests, and by a question of their own where those fail.
+        let failing = parents_fail.then_some(Batch::Tips).into_iter().collect();
         let mut github = FakeGitHub {
+            failing,
             parents_fail,
             parents_of: BTreeMap::from([(MERGED.to_owned(), vec![HEAD.to_owned()])]),
             compare_any: Some(Compare {
@@ -931,7 +935,7 @@ fn a_request_that_github_did_not_tell_of_is_logged_once() {
         let known = TempDir::new().expect("a folder");
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
-            merge: desk.config.approvals.merge.clone(),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(github, Known::new(known.path()), Carry::monotonic())),
             checks: Box::new(move |prs| reading.checks(prs)),
@@ -983,7 +987,7 @@ fn a_draft_waits_for_no_role() {
         let reading = github.clone();
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
-            merge: desk.config.approvals.merge.clone(),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
             checks: Box::new(move |prs| reading.checks(prs)),
@@ -992,7 +996,7 @@ fn a_draft_waits_for_no_role() {
         let queues = Queues {
             store: Arc::clone(desk.folder.shared().reading()),
             standings,
-            limits: StaffLimits::default(),
+            settings: settings(StaffLimits::default()),
         };
         let queue = queues.serve(()).expect("the queue").queue;
         queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>()
@@ -1489,7 +1493,7 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     let reading = github.clone();
     let looks = RequestSources {
         store: Arc::clone(desk.folder.shared().reading()),
-        merge: desk.config.approvals.merge.clone(),
+        settings: configured(desk.config.clone(), StaffLimits::default()),
         github: github.clone(),
         carry: Arc::new(KeptCarry::new(
             github.clone(),
@@ -1564,7 +1568,7 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
         let reading = github.clone();
         RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
-            merge: desk.config.approvals.merge.clone(),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
             checks: Box::new(move |prs| reading.checks(prs)),
@@ -1615,7 +1619,7 @@ fn the_heads_under_review_are_not_known_before_the_first_look() {
         let reading = github.clone();
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
-            merge: desk.config.approvals.merge.clone(),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
             checks: Box::new(move |prs| reading.checks(prs)),
@@ -1647,7 +1651,7 @@ fn a_requests_files_are_read_once_whoever_asks() {
         let reading = github.clone();
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
-            merge: desk.config.approvals.merge.clone(),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(
                 github.clone(),
@@ -1701,7 +1705,7 @@ fn an_event_has_the_thread_look_again() {
     let begun = looks_begun.clone();
     let looks = RequestSources {
         store: Arc::clone(desk.folder.shared().reading()),
-        merge: desk.config.approvals.merge.clone(),
+        settings: configured(desk.config.clone(), StaffLimits::default()),
         github: github.clone(),
         carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
         checks: Box::new(move |prs| {
