@@ -6,6 +6,7 @@ mod decisions;
 mod deploys;
 mod disk;
 mod follow;
+mod gripes;
 mod history;
 mod list;
 mod look;

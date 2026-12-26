@@ -8,6 +8,7 @@ mod decisions;
 mod deploys;
 mod disk;
 mod follow;
+mod gripes;
 mod history;
 mod look;
 mod merges;
@@ -51,6 +52,7 @@ use co_page::decisions::DecisionsRoute;
 use co_page::deploys::DeploysRoute;
 use co_page::disk::DiskRoute;
 use co_page::follow::FollowRoute;
+use co_page::gripes::GripesRoute;
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
 use co_page::mail::MailRoute;
@@ -115,6 +117,7 @@ fn main() -> Outcome<ExitCode> {
         (MergesRoute::NAME, json(&merges::sample()?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
         (RunsRoute::NAME, json(&runs::sample()?)?),
+        (GripesRoute::NAME, json(&gripes::sample()?)?),
         (NotesRoute::NAME, json(&company.learned()?)?),
         (DayRoute::NAME, json(&day::sample()?)?),
         (HistoryRoute::NAME, json(&history::sample()?)?),
