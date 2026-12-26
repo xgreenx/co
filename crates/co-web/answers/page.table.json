@@ -259,6 +259,7 @@
       "ready_to_merge": 1
     }
   },
+  "hidden": 0,
   "bases": {
     "board": 1,
     "global": 1
