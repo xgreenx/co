@@ -24,6 +24,7 @@ use co_run::{End, Entry, Lane, Runs, What};
 use co_store::roster::Change;
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
+use co_sys::Used;
 use co_watch::duty::Passed;
 use co_watch::rowfree::{Limits, Rowfree, TakesBack};
 use co_watch::unbegun::Attendance;
@@ -240,8 +241,13 @@ impl Case {
 
     /// A run of the peer for the task that ended then.
     fn run(&self, ended: &str) {
+        self.runs("dry-peer", AT, ended);
+    }
+
+    /// A run of `owner` for the task.
+    fn runs(&self, owner: &str, added: &str, ended: &str) {
         let what = What {
-            owner: "dry-peer".to_owned(),
+            owner: owner.to_owned(),
             task: Some(TASK.parse().unwrap()),
             row: None,
             repo: None,
@@ -258,7 +264,7 @@ impl Case {
             part: None,
         };
         let runs = Runs::at(self.queue.path()).unwrap();
-        let place = runs.add(what, AT.parse().unwrap()).unwrap();
+        let place = runs.add(what, added.parse().unwrap()).unwrap();
         let mut entry: Entry = place.entry().clone();
         entry.ended = Some(ended.parse().unwrap());
         entry.end = Some(End::Failed(Some(101)));
@@ -297,19 +303,22 @@ impl Case {
     /// The cook takes a step each hour up to `now`.
     fn works(&self, now: &str) {
         let now: Timestamp = now.parse().unwrap();
-        let mut log = fs::File::options()
-            .append(true)
-            .open(self.desk.store.root().join(TASK).join("events.jsonl"))
-            .unwrap();
         while self.worked.get() + SignedDuration::from_hours(1) <= now {
             self.worked.set(self.worked.get() + SignedDuration::from_hours(1));
-            let event = Event {
-                at: self.worked.get().into(),
-                session: COOK.to_owned(),
-                body: step(Step::Execution, "on it"),
-            };
-            writeln!(log, "{}", event.to_json().unwrap()).unwrap();
+            self.steps(COOK, self.worked.get());
         }
+    }
+
+    /// `member` takes a step in the task then.
+    fn steps(&self, member: &str, at: Timestamp) {
+        let log = self.desk.store.root().join(TASK).join("events.jsonl");
+        let mut log = fs::File::options().append(true).open(log).unwrap();
+        let event = Event {
+            at: at.into(),
+            session: member.to_owned(),
+            body: step(Step::Execution, "on it"),
+        };
+        writeln!(log, "{}", event.to_json().unwrap()).unwrap();
     }
 
     /// Whom a pass told, and what.
@@ -426,6 +435,33 @@ fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
         ]
     );
     assert_eq!(case.told_at(NEXT), [], "a later pass");
+}
+
+/// Breaks, each in turn: read the queue for a row whose member took a step; go on past the run that a row asks for; or
+/// past the row's take where its member asked for none.
+#[test]
+fn a_pass_reads_the_queue_only_as_far_back_as_a_row_asks() {
+    let read = |case: &Case| {
+        case.told();
+        let before = Used::so_far().files;
+        // The store stands as the first pass read it.
+        case.told();
+        Used::so_far().files - before
+    };
+    let case = Case::new();
+    for added in ["2026-12-17T08:00:00+00:00", "2026-12-17T09:00:00+00:00", AT] {
+        case.runs("dry-cook", added, added);
+    }
+    assert_eq!(
+        read(&case),
+        2,
+        "the one since the take, and the one that shows the rest to be older"
+    );
+    case.run(AT);
+    case.runs("dry-cook", "2026-12-17T10:01:00+00:00", AT);
+    assert_eq!(read(&case), 2, "the newest one, and the member's own");
+    case.steps(PEER, LATELY.parse().unwrap());
+    assert_eq!(read(&case), 0);
 }
 
 /// Breaks, each in turn: count no answer as a sign of work; ask once alone; leave the question open where work shows.
